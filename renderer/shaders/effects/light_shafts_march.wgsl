@@ -2,6 +2,7 @@
 @group(1) @binding(0) var<uniform> effects: Effects;
 @group(1) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(1) @binding(2) var shadow_sampler: sampler_comparison;
+@group(1) @binding(7) var lamp_shadow_map: texture_depth_2d_array;
 @group(1) @binding(8) var cloud_shadow_map: texture_2d<f32>;
 @group(1) @binding(9) var cloud_sampler: sampler;
 
@@ -52,23 +53,61 @@ fn dust(p: vec3<f32>) -> f32 {
     return d;
 }
 
+// The shadow map of a beam's lamp, if it has one: the slot whose view is
+// from the lamp (its clip w nought at the apex), else -1.
+fn beam_shadow_slot(apex: vec3<f32>) -> i32 {
+    let count = u32(effects.lamp_shadow_params.x);
+    for (var s = 0u; s < count; s = s + 1u) {
+        let c = effects.lamp_shadows[s] * vec4<f32>(apex, 1.0);
+        if (abs(c.w) < 0.05) { return i32(s); }
+    }
+    return -1;
+}
+
+// Whether a beam's lamp reaches a point of the air (testers 2026-11-28: the
+// air lit behind trains and inside the cab): one compare in its map, faded
+// by the slot's weight as the surfaces' are; 1 off the map.
+fn beam_reaches(slot: i32, p: vec3<f32>) -> f32 {
+    if (slot < 0) { return 1.0; }
+    let s = u32(slot);
+    let clip = effects.lamp_shadows[s] * vec4<f32>(p, 1.0);
+    if (clip.w <= 0.0) { return 1.0; }
+    let ndc = clip.xyz / clip.w;
+    let uv = ndc.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }
+    let lit = textureSampleCompareLevel(lamp_shadow_map, shadow_sampler, uv, s, ndc.z);
+    return mix(1.0, lit, effects.lamp_shadow_keys[s].w);
+}
+
+// Whether a point is inside the cab (the room): the lamps outside light no
+// air in it.
+fn in_room(p: vec3<f32>) -> bool {
+    if (shafts.eye.w <= 0.0) { return false; }
+    let q = (shafts.to_room * vec4<f32>(p, 1.0)).xyz;
+    return all(q >= shafts.room_lower.xyz) && all(q <= shafts.room_upper.xyz);
+}
+
 // The lamps' light at a point of the air (as the snowflakes take it,
 // weather_particles.wgsl): brightest near the lamp, soft to the cone's edge
-// and its reach.
-fn beam_light(p: vec3<f32>) -> vec3<f32> {
+// and its reach, falling off as the square of the distance (2026-11-28: with
+// the eye in a beam the air glowed as bright a hundred metres off as at the
+// lamp, the frame one wash), unless something stands between.
+fn beam_light(p: vec3<f32>, slots: array<i32, 4>) -> vec3<f32> {
     var light = vec3<f32>(0.0);
     let n = u32(shafts.beam.x);
     for (var k = 0u; k < n; k = k + 1u) {
         let apex = shafts.beams[k * 3u];
         let axis = shafts.beams[k * 3u + 1u];
         let v = p - apex.xyz;
+        var slot = -1;
+        if (k < 4u) { slot = slots[k]; }
         if (axis.w < 0.0) {
             // A lamp shining every way (a platform's): a glowing ball of air
             // round it, brighter towards it.
             let d = length(v);
             if (d >= apex.w) { continue; }
             let near = 1.0 - d / apex.w;
-            light = light + shafts.beams[k * 3u + 2u].xyz * near * near * 2.0;
+            light = light + shafts.beams[k * 3u + 2u].xyz * near * near * 2.0 * beam_reaches(slot, p);
             continue;
         }
         let along = dot(v, axis.xyz);
@@ -80,7 +119,10 @@ fn beam_light(p: vec3<f32>) -> vec3<f32> {
         let core = 1.0 - smoothstep(0.3, 1.0, off);
         let halo = 0.22 * exp(-max(off - 0.7, 0.0) * 1.6);
         let reach = 1.0 - along / apex.w;
-        light = light + shafts.beams[k * 3u + 2u].xyz * max(core, halo) * reach * reach * (6.0 / (1.0 + along * 0.12));
+        let fall = 6.0 / (1.0 + along * 0.12 + along * along * 0.03);
+        let lit = max(core, halo) * reach * reach * fall;
+        if (lit <= 1e-4) { continue; }
+        light = light + shafts.beams[k * 3u + 2u].xyz * lit * beam_reaches(slot, p);
     }
     return light;
 }
@@ -99,13 +141,18 @@ fn beams_in_air(eye: vec3<f32>, dir: vec3<f32>, nearest: f32, jitter: f32) -> ve
     }
     let end = min(nearest * 0.98, reach);
     if (end <= 0.0) { return vec3<f32>(0.0); }
+    // The nearest four beams' shadow maps, found once.
+    var slots = array<i32, 4>(-1, -1, -1, -1);
+    for (var k = 0u; k < min(n, 4u); k = k + 1u) { slots[k] = beam_shadow_slot(shafts.beams[k * 3u].xyz); }
     let steps = 24u;
     var light = vec3<f32>(0.0);
     for (var i = 0u; i < steps; i = i + 1u) {
         let a = (f32(i) + jitter) / f32(steps);
         let t = end * a * a;
         let dt = end * (2.0 * f32(i) + 1.0) / f32(steps * steps);
-        light = light + beam_light(eye + dir * t) * exp(-sigma * t) * sigma * dt;
+        let p = eye + dir * t;
+        if (in_room(p)) { continue; }
+        light = light + beam_light(p, slots) * exp(-sigma * t) * sigma * dt;
     }
     // 0.4 until v0.39.6: beside the lit flakes near the eye the haze from
     // the lamps to them hardly showed, the beam seemed to start where the

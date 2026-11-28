@@ -1251,7 +1251,13 @@ public:
                 }
                 ImGui::TextDisabled("%s", tr("(1: a smooth push of the bogie, harder with the speed and on the diverging route; 0: none)"));
             }
-            if (scene.networked()) ImGui::TextDisabled("%s", tr("No pause in a network game: the others play on."));
+            if (scene.networked()) {
+                ImGui::TextDisabled("%s", tr("No pause in a network game: the others play on."));
+                // The network game's save: the player's train (its place and
+                // the rest are the server's placements).
+                if (ImGui::Button(tr("Save my train (F2)"))) panel.save_request = tr("quick save");
+                ImGui::TextDisabled("%s", tr("Its cab, brakes and devices go to the server and are kept here; when the train is yours again they are offered back."));
+            }
             else ImGui::Checkbox(tr("Pause (Pause or F1)"), &panel.paused);
             if (const auto folder = scene.saves_folder(); !folder.empty()) {
                 // Saved games: as RTS, F2 saves at once (the quick save).
@@ -4087,7 +4093,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // Ctrl+F2 is the console's.
             const bool ctrl_down = glfwGetKey(window.get(), GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window.get(), GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
             const bool f2 = !imgui_has_keyboard() && !ctrl_down && glfwGetKey(window.get(), GLFW_KEY_F2) == GLFW_PRESS;
-            if (f2 && !panel.quick_save_key_down && !scene.saves_folder().empty()) panel.save_request = tr("quick save");
+            if (f2 && !panel.quick_save_key_down && (!scene.saves_folder().empty() || scene.networked())) panel.save_request = tr("quick save");
             panel.quick_save_key_down = f2;
             // --save-game-after: once, that long after the loading ended.
             if (scene.loading().done && scripted_save_loaded_at < 0.0) scripted_save_loaded_at = now;
@@ -4099,7 +4105,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (!panel.save_request.empty()) {
                 const auto name = std::exchange(panel.save_request, {});
                 const auto error = scene.save_game(name);
-                panel.game_status = error.empty() ? trf("saved: %s", name.c_str()) : error;
+                panel.game_status = !error.empty() ? error
+                                    : scene.networked() ? std::string(tr("your train saved: on the server and here (offered back when you join again)"))
+                                                        : trf("saved: %s", name.c_str());
                 panel.game_status_until = ImGui::GetTime() + 8.0;
                 if (error.empty()) panel.save_choice = 0;
             }

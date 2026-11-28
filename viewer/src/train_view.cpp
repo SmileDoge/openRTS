@@ -6594,21 +6594,23 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     // OPENRTS_TEST_SWITCHES=<id>:<state>,... (automated runs): the player's
     // cab's switches put there once, 3 s after the train stands (the ЭПК key,
     // the КЛУБ's power, the 367's working position).
+    // <id>:<state>[@<s>]: at that time (3 s without; a brake valve worked).
     if (static const char* switches = std::getenv("OPENRTS_TEST_SWITCHES"); switches && legacy_ && placed()) {
         static double since = 0.0;
-        static bool done = false;
+        static std::set<std::size_t> done;
         since += elapsed;
-        if (!done && since >= 3.0) {
-            done = true;
-            for (std::string rest = switches; !rest.empty();) {
-                unsigned id = 0, state = 0;
-                if (std::sscanf(rest.c_str(), "%u:%u", &id, &state) == 2) {
-                    legacy_->set_switch(id, state);
-                    std::fprintf(stderr, "[test] switch %u -> %u\n", id, state);
-                }
-                const auto comma = rest.find(',');
-                rest = comma == std::string::npos ? std::string{} : rest.substr(comma + 1);
+        std::size_t index = 0;
+        for (std::string rest = switches; !rest.empty(); ++index) {
+            unsigned id = 0, state = 0;
+            double at = 3.0;
+            const int got = std::sscanf(rest.c_str(), "%u:%u@%lf", &id, &state, &at);
+            if (got >= 2 && since >= at && !done.contains(index)) {
+                done.insert(index);
+                legacy_->set_switch(id, state);
+                std::fprintf(stderr, "[test] %.0f s: switch %u -> %u\n", since, id, state);
             }
+            const auto comma = rest.find(',');
+            rest = comma == std::string::npos ? std::string{} : rest.substr(comma + 1);
         }
     }
     // OPENRTS_DRIVE=<m/s> (automated runs): the player's train held at that speed.
@@ -6640,7 +6642,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             std::cout << "change cab hook " << static_cast<int>(clock) << " s:";
             const auto& cars = units_.front().train->cars();
             for (std::size_t i = 0; i < cars.size(); ++i)
-                if (cars[i].definition && cars[i].definition->engine) std::cout << " car " << i + 1 << " MR " << cars[i].main_reservoir << " TM " << cars[i].pipe;
+                std::cout << " car " << i + 1 << " MR " << cars[i].main_reservoir << " TM " << cars[i].pipe << " TC " << cars[i].cylinder;
             if (legacy_) {
                 std::cout << "; player " << legacy_->player() + 1;
                 if (const auto* out = legacy_->output(legacy_->player())) {

@@ -50,6 +50,7 @@ private:
     void signals(NetSession& net, const TrainView& trains);
 
     bool back_ = false;                                      // the routes looked for the other way
+    bool back_by_hand_ = false;                              // turned by the button: no more following its motion
     std::optional<std::pair<std::uint32_t, bool>> picked_;   // a route's ID, from its end
     bool hold_ = false;
     int priority_ = 0;

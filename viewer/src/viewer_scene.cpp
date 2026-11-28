@@ -1929,7 +1929,13 @@ public:
         return names;
     }
     [[nodiscard]] std::string save_game(const std::string& name) override {
-        if (net_) return tr("saving is not available in a network game yet");
+        // A network game: the player's own train, to the server and kept
+        // here (NetSession::save_now); the rest is the server's.
+        if (net_) {
+            if (!train_) return tr("there is no game to save");
+            net_->save_now();
+            return {};
+        }
         if (!train_ || !track_) return tr("there is no game to save");
         if (train_->loading_game()) return tr("the saved game is still being put back");
         std::string clean;

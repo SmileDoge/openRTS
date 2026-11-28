@@ -416,15 +416,22 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
                 for (const auto j : net::junctions_under(network, *train)) under_others.insert(j);
         }
     }
+    junction_clock_ = t;
     for (const auto& w : wanted) {
         const bool ours = std::any_of(owned_.begin(), owned_.end(), [&](const auto& o) { return o.second.train != 0 && o.second.train == w.owner; });
         if (!ours || console_) continue;
+        // The server refused it a moment ago: its branch stands.
+        if (const auto refused = refused_junctions_.find(w.node); refused != refused_junctions_.end()) {
+            if (t < refused->second) continue;
+            refused_junctions_.erase(refused);
+        }
         // Not under another player's train, nor just in front of it.
         if (under_others.contains(w.node)) continue;
         auto* state = network.junction(w.node);
         if (!state || state->selected == w.branch) continue;
         state->selected = w.branch;
         request_junction(w.node, w.branch);
+        asked_junctions_[w.node] = {w.branch, t};
     }
     // Switches thrown by hand on foot: the server decides.
     for (const auto& [node, branch] : trains.take_junction_throws()) ask_junction(node, branch);
@@ -538,8 +545,16 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         if (const auto time = net::decode_time(body)) time_of_day_ = *time;
         return;
     case P(net::Package::junction):
-        if (const auto j = net::decode_junction(body); j && !net::set_junction(network, *j)) {
-            std::cout << "net: junction " << j->node() << " branch " << j->branch << " does not fit" << std::endl;
+        if (const auto j = net::decode_junction(body)) {
+            // The answer to ours: another branch is a refusal.
+            if (const auto asked = asked_junctions_.find(j->node()); asked != asked_junctions_.end()) {
+                if (asked->second.first != j->branch && junction_clock_ - asked->second.second < 5.0) {
+                    refused_junctions_[j->node()] = junction_clock_ + 5.0;
+                    std::cout << "net: junction " << j->node() << " to " << asked->second.first << " refused: it stays at " << j->branch << std::endl;
+                }
+                asked_junctions_.erase(asked);
+            }
+            if (!net::set_junction(network, *j)) std::cout << "net: junction " << j->node() << " branch " << j->branch << " does not fit" << std::endl;
         }
         return;
     case P(net::Package::signal_head):
@@ -1665,15 +1680,19 @@ void NetSession::send_states(TrainView& trains, const double t) {
             }
             restore_asked_.reset();
         }
-        if (t < own.next_state) continue;
+        const bool asked = save_now_ && id == driven;
+        if (asked) save_now_ = false;
+        if (t < own.next_state && !asked) continue;
         own.next_state = t + 30.0;
         const auto text = trains.own_state(own.train);
         if (text.empty()) continue;
-        // Not while the kept ones are offered: the state now may be the one to be replaced.
-        if (id == driven && !states_offer_ && t - own.ours_since >= 40.0) {
-            const bool dated = t >= own.next_keep;
+        // Not while the kept ones are offered: the state now may be the one
+        // to be replaced (a save asked for is kept all the same).
+        if (id == driven && ((!states_offer_ && t - own.ours_since >= 40.0) || asked)) {
+            const bool dated = asked || t >= own.next_keep;
             if (dated) own.next_keep = t + 300.0;
             keep_state(own, trains, text, t, dated);
+            if (asked) std::cout << "net: train " << id << ": saved by the player (the server and here)" << std::endl;
         }
         net::Bytes packed(4 + compressBound(static_cast<uLong>(text.size())));
         const auto size = static_cast<std::uint32_t>(text.size());

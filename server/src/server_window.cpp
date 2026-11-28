@@ -1595,7 +1595,18 @@ private:
         if (key != flip_key_) {
             flip_key_ = key;
             flip_ = false;
+            flip_by_hand_ = false;
             picked_.reset();
+        }
+        // Rear first while it runs so (driven from its rear cab), till the
+        // button turns it by hand (organisers 2026-11-28).
+        if (!flip_by_hand_) {
+            for (const auto& t : game.trains()) {
+                if (t.id == selected_train_ && std::abs(t.speed) >= 0.3f && (t.speed < 0.0f) != flip_) {
+                    flip_ = t.speed < 0.0f;
+                    picked_.reset();
+                }
+            }
         }
         if (const auto from = game.next_from(selected_train_, flip_)) {
             current_at_ = from->at;
@@ -1715,6 +1726,7 @@ private:
             ImGui::TextUnformatted(current_text_.c_str());
             if (ImGui::Button(flip_ ? tr("Direction: back (change)") : tr("Direction: ahead (change)"))) {
                 flip_ = !flip_;
+                flip_by_hand_ = true;
                 picked_.reset();
             }
             ImGui::TextDisabled("%s", tr("green: main track; lilac: onto a wrong track; [П] a platform, then the track's length"));
@@ -2144,6 +2156,7 @@ private:
     std::optional<RouteChoice> picked_, hovered_;
     bool routes_tab_open_ = false;
     bool flip_ = false;
+    bool flip_by_hand_ = false;
     std::string flip_key_, avail_key_, ways_key_;
     std::map<std::pair<std::size_t, bool>, std::optional<simulation::RouteLeg>> ways_;
     std::vector<StationRoutes::Choice> avail_;

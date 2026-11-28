@@ -738,8 +738,22 @@ void ConsolePanel::station_routes(NetSession& net, const net::ConsoleState& stat
         if (key != next_key_) {
             next_key_ = key;
             back_ = false;
+            back_by_hand_ = false;
             picked_.reset();
             next_asked_ = -10.0;
+        }
+        // The way it moves (organisers 2026-11-28: driven from its rear cab
+        // the train went "back" here while it went ahead for its driver):
+        // rear first while it runs so, till the button turns it by hand.
+        if (!back_by_hand_) {
+            for (const auto& t : state.trains) {
+                if (t.id != selected_train_ || std::abs(t.speed) < 0.3f) continue;
+                if ((t.speed < 0.0f) != back_) {
+                    back_ = t.speed < 0.0f;
+                    picked_.reset();
+                    next_asked_ = -10.0;
+                }
+            }
         }
         const double now = ImGui::GetTime();
         if (now - next_asked_ >= 3.0) {
@@ -758,6 +772,7 @@ void ConsolePanel::station_routes(NetSession& net, const net::ConsoleState& stat
         }
         if (ImGui::Button(back_ ? tr("Direction: back (change)") : tr("Direction: ahead (change)"))) {
             back_ = !back_;
+            back_by_hand_ = true;
             picked_.reset();
             next_asked_ = -10.0;
         }

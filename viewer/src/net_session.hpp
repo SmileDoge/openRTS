@@ -35,6 +35,10 @@ class TrainView;
 // train's owner for its look (state_request 2); nothing else yet.
 class NetSession {
 public:
+    // The player's save (F2 in a network game): the driven train's state sent
+    // to the server at once (its placements and autosave keep it) and kept
+    // here as a dated copy, offered back when the train is his again.
+    void save_now() noexcept { save_now_ = true; }
     // `early`: packages that came with the snapshot, after its end.
     // `console`: logged in as the dispatcher's console (--mp-console).
     NetSession(std::shared_ptr<net::RtsConnection> connection, net::Snapshot snapshot,
@@ -88,6 +92,13 @@ public:
     // sends its route's junctions); rts_server.exe sets it as sent, its lock
     // byte too (0x40C52C), and sends everyone the result.
     void request_junction(std::uint32_t node, std::uint32_t branch);
+    // Switches our train set and asked the server for (node: branch, when),
+    // and those it refused, left to its word till then (2026-11-28: asked
+    // again each step, a refused switch went back and forth here, the
+    // КЛУБ reading another signal's red).
+    std::map<std::uint32_t, std::pair<std::uint32_t, double>> asked_junctions_;
+    std::map<std::uint32_t, double> refused_junctions_;
+    double junction_clock_ = 0.0;
     // A hand switch thrown on foot (0x4642, rts1.exe 0x4D1EB8: the junction
     // and the branch): the server throws it unless it is locked or reserved
     // (rts_server.exe 0x40C5A4) and sends everyone the result.
@@ -291,6 +302,7 @@ private:
     // The folder of an own train's states kept here: by its name and cars.
     [[nodiscard]] std::filesystem::path kept_states_folder(const Owned& own, const TrainView& trains) const;
     void keep_state(const Owned& own, const TrainView& trains, const std::string& text, double t, bool dated);
+    bool save_now_ = false; // F2: the driven train's state to the server and kept here, at once
     std::optional<std::filesystem::path> restore_asked_;
 
 public:

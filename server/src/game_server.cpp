@@ -1374,13 +1374,20 @@ void GameServer::tick(const double now) {
     // theirs come from their owners, 0x460A).
     for (const auto& w : impl.network.take_wanted_switches()) {
         bool own = false;
-        for (const auto& [_, t] : impl.trains) {
+        std::uint32_t server_train = 0;
+        for (const auto& [tid, t] : impl.trains) {
             if (t.sim && t.sim->id() == w.owner) {
                 own = t.owner == 0;
+                server_train = tid;
                 break;
             }
         }
+        // Not one the dispatcher locked, nor one another train's laid route
+        // holds (2026-11-28: every other way respects the hold; the
+        // server's own trains threw them, the route's way and its signals
+        // changing under it).
         if (!own || impl.locked.contains(w.node)) continue;
+        if (const auto holder = impl.holder(w.node); holder && *holder != server_train) continue;
         if (auto* state = impl.network.junction(w.node)) state->selected = w.branch;
     }
     if (now >= impl.next_junction_check) {
