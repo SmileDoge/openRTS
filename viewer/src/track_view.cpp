@@ -6,7 +6,6 @@
 #ifdef OPENRTS_HAS_WGPU
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <vector>
 
 #ifdef OPENRTS_HAS_IMGUI
@@ -54,13 +53,7 @@ TrackView::TrackView(std::unique_ptr<simulation::TrackNetwork> network, const fo
     : network_(std::move(network)), origin_(origin) {
     joints_ = network_->measure_joints(3);
     visible_ = remembered("track_lines").value_or("0") == "1";
-    float seconds = 4.0f;
-    if (const auto saved = remembered("junction_throw_seconds")) {
-        char* end = nullptr;
-        const float value = std::strtof(saved->c_str(), &end);
-        if (end && *end == '\0' && std::isfinite(value)) seconds = value;
-    }
-    network_->set_throw_seconds(seconds);
+    network_->set_throw_seconds(4.0f);
 }
 
 glm::vec3 TrackView::local(const simulation::TrackPoint& point, const float lift) const {
@@ -263,11 +256,6 @@ void TrackView::draw_overlay() const {
                 visible_ ? "" : tr(" (hidden: T)"));
     ImGui::Text(tr("Joints: median %.1f mm, p95 %.1f cm, max %.2f m"), joints_.median * 1000.0, joints_.p95 * 100.0,
                 joints_.max);
-    float seconds = network_->throw_seconds();
-    if (ImGui::SliderFloat(tr("Switch throw time"), &seconds, 0.0f, 10.0f, "%.1f s")) {
-        network_->set_throw_seconds(seconds);
-    }
-    if (ImGui::IsItemDeactivatedAfterEdit()) remember("junction_throw_seconds", std::to_string(network_->throw_seconds()));
     for (const auto& joint : joints_.worst) {
         ImGui::Text(tr("  worst: %s node %u%s%u  %.2f m"), joint.between_nodes ? tr("pin") : tr("section"), joint.node,
                     joint.between_nodes ? " -> " : " #",
