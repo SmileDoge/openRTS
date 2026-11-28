@@ -546,6 +546,19 @@ void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, c
             ImGui::EndDisabled();
             ImGui::SameLine();
             if (ImGui::Button(tr("Remove"))) net.send_command("remove " + id);
+            // Its kind, the train left where it stands (as RTS's console).
+            {
+                static constexpr const char* words[] = {"static", "player", "loose"};
+                static constexpr std::uint16_t kinds[] = {0, 1, 3};
+                ImGui::TextUnformatted(tr("Kind:"));
+                for (int k = 0; k < 3; ++k) {
+                    ImGui::SameLine();
+                    const bool now = chosen->kind == kinds[k];
+                    ImGui::BeginDisabled(now);
+                    if (ImGui::RadioButton(kind_name(kinds[k]), now)) net.send_command("kind " + id + " " + words[k]);
+                    ImGui::EndDisabled();
+                }
+            }
             // Its route to a signal.
             ImGui::SetNextItemWidth(200.0f);
             ImGui::InputTextWithHint("##route_to", tr("signal (litera), e.g. NM1"), signal_, sizeof signal_);

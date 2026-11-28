@@ -171,6 +171,10 @@ public:
     [[nodiscard]] std::optional<std::uint32_t> add_train(NewTrain train, std::string& error);
     bool assign(std::uint32_t train, std::string_view nick, std::string& error);
     bool unassign(std::uint32_t train, std::string& error);
+    // Its kind changed where it stands (the organisers, 2026-11-28, as RTS's
+    // console does): 0 STATIC (taken back from its driver), 1 PLAYER (its
+    // driver kept), 3 LOOSE (taken back, rolling).
+    bool set_kind(std::uint32_t train, std::uint16_t kind, std::string& error);
     bool remove_train(std::uint32_t train, std::string& error);
     // The console's train form (testers, 2026-11-21): its number (0x4605 to
     // everyone, as rts_server.exe sends it when the console changes it: RTS

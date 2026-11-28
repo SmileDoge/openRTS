@@ -2242,6 +2242,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Pick a train in the list: the map shows it.", "Выберите поезд в списке — карта покажет его."},
         {"Put it on the track", "Поставить на путь"},
         {"Remove", "Удалить"},
+        {"Kind:", "Тип:"},
         {"Resume", "Продолжить"},
         {"Send", "Отправить"},
         {"Set the route", "Задать маршрут"},

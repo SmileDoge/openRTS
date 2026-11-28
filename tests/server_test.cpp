@@ -933,6 +933,18 @@ void helpers() {
     check(game.users().size() == 3 && game.users()[1].helping == 1, "the users: Bob helps on train 1");
     // Train 1 taken from Alice: the help ends.
     check(game.unassign(1, error), "train 1 back: " + error);
+    // Its kind changed where it stands (PLAYER, nobody's still), and back.
+    {
+        const auto kind_of = [&] {
+            for (const auto& s : game.standing_trains())
+                if (s.id == 1) return static_cast<int>(s.kind);
+            return -1;
+        };
+        check(kind_of() == 0, "train 1 STATIC once taken back");
+        check(game.set_kind(1, 1, error) && kind_of() == 1, "train 1 made PLAYER where it stands: " + error);
+        check(!game.set_kind(1, 2, error), "TRAFFIC is not given by hand");
+        check(game.set_kind(1, 0, error) && kind_of() == 0, "train 1 STATIC again");
+    }
     game.tick(now += 0.1);
     bob = notes(2);
     alice = notes(1);

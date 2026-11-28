@@ -1674,6 +1674,33 @@ bool GameServer::unassign(const std::uint32_t train, std::string& error) {
     return true;
 }
 
+bool GameServer::set_kind(const std::uint32_t train, const std::uint16_t kind, std::string& error) {
+    auto& impl = *impl_;
+    auto* t = impl.train(train);
+    if (!t) {
+        error = "no train " + std::to_string(train);
+        return false;
+    }
+    if (kind != kind_static && kind != kind_player && kind != kind_loose) {
+        error = "the kind is STATIC, PLAYER or LOOSE";
+        return false;
+    }
+    if (kind == kind_static) return unassign(train, error);
+    if (kind == kind_loose && t->owner && !unassign(train, error)) return false;
+    t->record.kind = kind;
+    if (kind == kind_loose) t->record.stands = false;
+    if (t->owner) {
+        if (const auto owner = impl.users.find(t->owner); owner != impl.users.end() && owner->second.connection)
+            transport_.send(owner->second.connection, assign_package(train, true, t->number, t->record.subtype, t->record.kind));
+    }
+    const auto info = info_package(t->record, t->number);
+    for (auto& [_, user] : impl.users) {
+        if (user.playing && user.connection) transport_.send(user.connection, info);
+    }
+    impl.note("train " + std::to_string(train) + " is " + (kind == kind_player ? "PLAYER" : "LOOSE") + " now");
+    return true;
+}
+
 std::vector<simulation::CarId> GameServer::car_ids(const std::uint32_t train) const {
     const auto it = impl_->trains.find(train);
     if (it == impl_->trains.end() || !it->second.sim) return {};

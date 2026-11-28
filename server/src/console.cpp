@@ -49,6 +49,7 @@ constexpr const char* help_text =
     "  place \"<consist>\" <node> <offset> <forward|back> [number]  a train (STATIC) with its front at a place of the track\n"
     "  assign <train> <nick>          give a player a train (they drive it)\n"
     "  unassign <train>               take it back (it stands, STATIC)\n"
+    "  kind <train> static|player|loose  its kind changed where it stands\n"
     "  remove <train>                 delete a train\n"
     "  weather [clear|snow|rain|storm|dynamic [seed]]  the weather while the game runs (openRTS players)\n"
     "  placement save <name>          every train on the track saved (its cars, place, number, name, kind, state, chocks)\n"
@@ -613,6 +614,16 @@ std::string run_command(GameServer& server, ServerRoute& route, const std::strin
         }
         if (command == "unassign") return done(server.unassign(*train, error), "train " + std::to_string(*train) + " is nobody's");
         return done(server.remove_train(*train, error), "train " + std::to_string(*train) + " removed");
+    }
+    if (command == "kind") {
+        const auto train = number_of(arg(1));
+        const auto which = lower(arg(2));
+        const std::optional<std::uint16_t> kind = which == "static" ? std::optional<std::uint16_t>{0}
+                                                : which == "player" ? std::optional<std::uint16_t>{1}
+                                                : which == "loose"  ? std::optional<std::uint16_t>{3}
+                                                                    : std::nullopt;
+        if (!train || !kind) return "usage: kind <train> static|player|loose";
+        return done(server.set_kind(*train, *kind, error), "train " + std::to_string(*train) + " is " + std::string(arg(2)) + " now");
     }
     // Placements: every train on the track saved, and put back.
     if (command == "placement") {
