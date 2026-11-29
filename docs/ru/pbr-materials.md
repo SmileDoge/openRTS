@@ -282,7 +282,8 @@ layout: "mrao"`. Если вместо этого написать `roughness_ma
 5. **Проверить в openRTS.** Новый рендер с HDR и PBR; в панели графики
    «Показать материал (проверка)» показывает цветом базовый цвет,
    шероховатость, металличность, нормали после карты, затенение (карты и
-   GTAO) или свечение (`--material-view base|roughness|metallic|normal|ao|emissive`
+   GTAO) или свечение (`--material-view base|roughness|metallic|normal|ao|emissive`, и маска
+   теней лучами: `rays-sun|rays-lamps|rays-pick`, docs/ray-tracing.md
    на один запуск). Файлы отслеживаются: сохранили материал или карту —
    модель перерисовалась. Инспектор (F12, «PBR-материал (openRTS)»)
    показывает материал части, откуда взято каждое поле (RTS, текстура,

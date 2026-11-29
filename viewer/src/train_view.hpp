@@ -1161,6 +1161,9 @@ private:
     int pending_dll_tries_ = 0;
     float pending_game_wait_ = 0.0f; // s the saved trains waited for their shapes
     bool pending_engineer_in_cab_ = false;
+    // Where he was in the cab (its car in the driven train, his spot), put
+    // back with him (a debug view in the cab, 2026-11-30).
+    std::optional<std::pair<std::size_t, Engineer::Spot>> pending_engineer_spot_;
     void apply_saved_game();
     // The route path each train was given (assign_route_path), for a save.
     std::unordered_map<std::uint64_t, std::string> route_path_of_;

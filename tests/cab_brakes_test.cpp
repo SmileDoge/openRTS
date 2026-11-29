@@ -525,6 +525,17 @@ void valve334() {
         rig.run(1.0f);
         check(rig.out.emergency && near(rig.out.equalising, 4.6f), "334 at 0: emergency");
     }
+    {
+        // I: the УР up to the main reservoir as the 395's I, the pipe fed
+        // through the relay valve.
+        Rig rig(5.0f);
+        rig.controls.valve334 = 5;
+        rig.run(3.0f, true);
+        check(rig.out.equalising > 5.3f && rig.out.feed && !rig.out.direct && !rig.out.emergency && !rig.out.braking,
+              "334 at 5 (I): the УР up to the main reservoir: " + std::to_string(rig.out.equalising));
+        rig.run(60.0f, true);
+        check(near(rig.out.equalising, 8.5f, 0.05f), "334 at 5 (I): the УР at the main reservoir: " + std::to_string(rig.out.equalising));
+    }
 }
 
 int main() {

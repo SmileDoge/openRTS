@@ -78,6 +78,9 @@ public:
     // formats::cutoff_byte's: a texel casts with its alpha over it; kind 0
     // a mask, 1 transmission: the layer its alpha as it is), an instance's
     // geometries from its custom data on; opaque: layer opaque_layer.
+    // 256 layers: the device's array limit (a Novokuznetsk view alone had
+    // 235 cut-outs, 2026-11-29); one without a layer is out of the rays,
+    // the untraced cascades (scene_effects) cast its shadow.
     static constexpr std::uint32_t mask_size = 512, max_masks = 256;
     static constexpr std::uint32_t max_uvs = 4u << 20, max_entries = 1u << 18;
     static constexpr std::uint32_t opaque_layer = 0xFFFFFFFFu;

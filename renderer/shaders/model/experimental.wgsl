@@ -228,6 +228,10 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
         // Debug view: the base colour (the texture times the factor).
         return debug_view(base, coverage);
     }
+    if (effects.views.x > 6.5) {
+        // Debug views of the shadows by rays (common/ray_shadow).
+        return debug_view(effects_ray_debug(u32(effects.views.x + 0.5) - 7u, input.clip), coverage);
+    }
     if (!unlit) {
         let sun = frame.lights[0];
         let sun_colour = to_linear(sun.diffuse.xyz);
@@ -452,7 +456,7 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
         }
         colour = colour + glow;
     }
-    if (effects.views.x > 5.5) {
+    if (effects.views.x > 5.5 && effects.views.x < 6.5) {
         // Debug view: the emission.
         return debug_view(colour * select(0.0, 1.0, any(draw.emissive.xyz > vec3<f32>(0.0))), coverage);
     }

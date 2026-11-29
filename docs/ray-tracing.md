@@ -58,14 +58,78 @@ passes.
 pre-pass runs whenever shadows by rays are on): from each pixel's depth the
 world point and the surface's normal (the nearer neighbours on each axis),
 one ray towards a point of the sun's disc (0.27 degrees, widened by the
-shadow softness), another point each pixel and frame (the temporal AA
-averages them); the first hit ends it. The point is pushed off its surface
+shadow softness); the first hit ends it. The disc is 25 points of a
+golden-angle spiral, pixel (x, y) takes point 5 s + t, s = (x + 2 y) mod 5,
+t = y mod 5: any 5 x 5 block (the blur's box) holds all 25, any five of a
+row or a column every radius band; with the temporal AA the pattern turns
+by the golden ratio each frame, without it it stands still. The blur (5 x
+5) takes the neighbours on the pixel's plane: within 1% and 2 cm of the
+depth its slope (the nearer neighbour's step on each axis) gives there.
+Until 2026-11-29 a random point a pixel (its radius and angle from one
+noise) and neighbours within 2% of the pixel's own depth: a surface seen
+edge on kept its row only, and without the TAA a cab's window frame by its
+curtain had its penumbra in dashes (testers). The same cost: the forest
+view's ray pass 1.01 ms without the TAA, 1.08 with it (1280 x 720, RTX 4070
+Ti SUPER), the random point's 1.41. The point is pushed off its surface
 by 2 cm plus 1 mm a metre from the eye. It writes the mask (R32F, the
 frame's size); the lit shaders read it (`common/ray_shadow`, binding 14 of
 the effects' group; `common/ray_shadow_off`'s 1 without ray queries). A
 point before the pre-pass's surface (glass, a blended body) takes what is
 behind it. The sun's shadow is the least of the cascades' and the mask's,
 times the clouds'.
+
+**Reading the mask (2026-11-30, testers).** The mask is a value a pixel of
+the pre-pass; a fragment of another surface there (a polygon's edge drawn
+by the MSAA, a cut-out's edge or a grating's wire the pre-pass's alpha test
+left out) took the background's, often lit: edges and wires shone in the
+lamps' light at night. `common/ray_shadow` reads the pre-pass's depth
+(binding 15) and takes the fragment's own pixel when the pre-pass drew it
+there (its depth within 2e-5), else of the eight round it the one nearest
+its depth; a fragment on none of them (within 1% and 1 cm: before the
+surface, glass, or a sliver the pre-pass has not) takes the darkest of the
+nine, a lamp's among those that traced it. A lamp not among a pixel's three
+takes the darkest of the nine round it that traced it (taken as unshadowed,
+a lamp one pixel dropped shone through a grating in speckles). Once a
+fragment (`var<private>`).
+- **The sun on a surface the rays saw** (on it, the sun's ray traced there:
+  the mask's alpha bit 24) takes the rays' shadow with the **untraced
+  cascades'** alone, not the cascades': their texels showed as steps along
+  thin casters (wires, a mast's head) under the rays' smooth shadow. The
+  untraced cascades (`SceneEffects`, binding 16, half the cascades' size,
+  drawn every frame with their matrices, depth slots 51-54) hold only the
+  primitives the rays do not see (`ModelRenderer::in_rays` false: a cut-out
+  without its mask layer, the 256 layers full, a blended body). The
+  cascades take everything again (the light shafts and the glass read
+  them). A surface facing away from the sun (no ray traced) keeps the
+  cascades' least: foliage lit on both sides keeps its volume's shade.
+- **The lamps picked on either side of the surface** (2026-11-30): the
+  strength a pixel ranks its lamps by is the front side's, else a tenth of
+  the back side's (a lamp behind fills a free place only: ranked alike,
+  lamps behind a cab's wall could take the places of one lighting it
+  through a window). The
+  normal from the depth is not the model's the lighting takes; by its sign
+  alone a lamp near the edge of facing a car's side was picked by some
+  pixels and not their neighbours (a speckled band, found in Nsight: the
+  keys flipped), and where it was not the lighting lit the side
+  unshadowed, through the car. Behind the surface its ray meets it.
+- **The lamps kept for a frame** (viewer_scene, 2026-11-30): on the
+  experimental path a scenery lamp stays while its own reach
+  (`renderer::light_bounding_sphere`: a cone's by its spread, as it lights)
+  meets the view, not RTS's shorter reach: a station lamp behind the cab
+  lighting its pillar through the window was dropped as the head turned,
+  its light and its rays with it. RTS's path keeps RTS's test.
+- **The debug views** (the graphics panel's "Show the material (a check)",
+  7 .. 9; `--material-view rays-sun|rays-lamps|rays-pick`): the mask as each
+  fragment reads it. The sun: grey its light (through glass its tint),
+  purple over where its ray was not traced (facing away: the maps' shadow);
+  the lamps: each traced one its colour, bright lit, dim in shadow, black
+  none; whose pixel: green the fragment's own, yellow a neighbour's (an
+  edge), red none (glass, a sliver). At night the sun's view stripes the
+  ground: the hidden sun lies on the horizon, `n · sun` about 0.
+- **The frame's edges:** the normal of the first and last rows and columns
+  came from the pixel itself as its own neighbour (the nearest of all): no
+  normal, their light wrong; the neighbour inside the frame now, in the
+  blur's slope too.
 
 Until the mask (the first version) each lit fragment traced four rays
 itself: every overdrawn fragment paid, and the heavier shader ran slower;
@@ -164,7 +228,11 @@ ray tracing tier 1.2; inline ray queries on shader model 6.9 with
 
 A cut-out with a mask (renderer/opacity_micromap.hpp): each triangle cut
 into 256 micro-triangles (level 4), each opaque or transparent where every
-mask texel under it is, else unknown (the texture's edge). The hardware
+mask texel the rays read there is (half a texel round it: the shader takes
+the mask between the four nearest texels, solid at half or more, as the
+drawing filters it; the nearest texel alone cut a curtain's edge into
+texel squares in its shadow, 2026-11-29), else unknown (the texture's
+edge). The hardware
 takes the opaque and skips the transparent itself; only the unknown reach
 the shader's candidate loop and its mask. Equal micromaps shared, a
 triangle all one state a special index. Baked on a worker thread of its

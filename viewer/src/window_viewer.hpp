@@ -60,6 +60,9 @@ struct WindowOptions {
     // --save-game-after <s> <name>: save the game once, that long after the
     // loading ended (scripted checks of the saved games).
     std::optional<std::pair<double, std::string>> save_game_after;
+    // --save-view-after <s> (automated runs): a debug view saved once (as
+    // Ctrl+F6), s seconds after the world loaded.
+    std::optional<double> save_view_after;
     // --cab-shadows on|off: this run's shadow map around the cab.
     std::optional<bool> cab_shadows;
     std::int32_t time_of_day = 12 * 3600; // seconds

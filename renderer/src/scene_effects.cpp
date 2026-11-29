@@ -95,6 +95,7 @@ struct EffectsUniform {
     // x: the material debug view (SceneEffectSettings::material_view); y:
     // the height maps' relief out to this many metres (0: off), z: its steps at most.
     glm::vec4 views{0.0f};
+    glm::vec4 rays{0.0f};
 };
 static_assert(sizeof(EffectsUniform) % 16 == 0);
 
@@ -269,6 +270,10 @@ struct Texture {
 
 } // namespace
 
+std::pair<glm::vec3, float> light_bounding_sphere(const ModelExtraLight& light) {
+    return light_sphere(light);
+}
+
 // A cone light's cone for the clusters (kinds 1 and 4, one lamp): its apex,
 // axis (unit), reach from the apex and the tangent of its half angle, as
 // physical_light and light_factor bound it (d <= 1, 0 < z <= reach). A
@@ -297,13 +302,23 @@ std::optional<ExtraLightCone> extra_light_cone(const ModelExtraLight& light) {
 
 
 WGPUBindGroupLayout create_scene_effects_layout(const WGPUDevice device) {
-    std::array<WGPUBindGroupLayoutEntry, 15> entries{};
-    const std::uint32_t entry_count = 15;
+    std::array<WGPUBindGroupLayoutEntry, 17> entries{};
+    const std::uint32_t entry_count = 17;
+    // The untraced cascades (shadows by rays: what the rays do not see).
+    entries[16].binding = 16;
+    entries[16].visibility = WGPUShaderStage_Fragment;
+    entries[16].texture.sampleType = WGPUTextureSampleType_Depth;
+    entries[16].texture.viewDimension = WGPUTextureViewDimension_2DArray;
     // The sun's shadows by rays, a value a pixel (effects/ray_shadow; ray_scene.hpp).
     entries[14].binding = 14;
     entries[14].visibility = WGPUShaderStage_Fragment;
     entries[14].texture.sampleType = WGPUTextureSampleType_Uint;
     entries[14].texture.viewDimension = WGPUTextureViewDimension_2D;
+    // The pre-pass's depth they were traced from (common/ray_shadow's pick).
+    entries[15].binding = 15;
+    entries[15].visibility = WGPUShaderStage_Fragment;
+    entries[15].texture.sampleType = WGPUTextureSampleType_Depth;
+    entries[15].texture.viewDimension = WGPUTextureViewDimension_2D;
     entries[0].binding = 0;
     entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
     entries[0].buffer.type = WGPUBufferBindingType_Uniform;
@@ -412,6 +427,7 @@ struct SceneEffects::Impl {
     Texture ray_mask;        // the sun's shadows by rays at the frame's size (with the pre-pass), blurred
     Texture ray_raw;         // the rays' own, before the blur
     Texture ray_stand_in;    // 1 x 1, all lit (no mask: the binding's)
+    Texture ray_depth_stand_in; // 1 x 1 depth (no pre-pass: the binding's)
     bool ao_is_real = false;
     bool ao_half = false;    // ao_raw at half the size: the low quality's pipelines
 
@@ -526,7 +542,41 @@ struct SceneEffects::Impl {
     // The trains' depth for the temporal AA: the last slot (a slot keeps one
     // list of instances a frame; another pass's would be lost).
     static constexpr std::uint32_t moving_slot = check_slot + max_cascades;
-    static_assert(moving_slot + 1 == ModelRenderer::depth_slots, "the renderers' depth slots");
+    // The untraced cascades (shadows by rays), one slot each.
+    static constexpr std::uint32_t untraced_slot = moving_slot + 1;
+    static_assert(untraced_slot + max_cascades == ModelRenderer::depth_slots, "the renderers' depth slots");
+    // Their map: half the cascades' size (a few cut-outs, mostly soft), drawn
+    // every frame with the cascades' matrices; 1 x 1 without rays.
+    Texture untraced;
+    std::array<WGPUTextureView, max_cascades> untraced_layers{};
+    void ensure_untraced(const bool wanted) {
+        const std::uint32_t size = wanted ? (std::max)(map_size() / 2u, 256u) : 1;
+        const std::uint32_t layers = wanted ? max_cascades : 1;
+        if (untraced.texture && untraced.width == size && untraced.layers == layers) return;
+        for (auto& layer : untraced_layers) {
+            if (layer) wgpuTextureViewRelease(layer);
+            layer = nullptr;
+        }
+        untraced.release();
+        untraced = make_texture(device, shadow_format, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding, size, size,
+                                layers, WGPUTextureViewDimension_2DArray);
+        if (wanted && untraced.texture) {
+            for (std::uint32_t i = 0; i < layers; ++i) {
+                const WGPUTextureViewDescriptor layer{
+                    .format = shadow_format,
+                    .dimension = WGPUTextureViewDimension_2D,
+                    .baseMipLevel = 0,
+                    .mipLevelCount = 1,
+                    .baseArrayLayer = i,
+                    .arrayLayerCount = 1,
+                    .aspect = WGPUTextureAspect_DepthOnly,
+                };
+                untraced_layers[i] = wgpuTextureCreateView(untraced.texture, &layer);
+            }
+        }
+        release_groups();
+    }
+    void record_untraced(WGPUCommandEncoder encoder, const DepthDraw& draw) const;
     struct StillCache {
         bool valid = false;
         std::uint64_t generation = 0;
@@ -649,6 +699,7 @@ struct SceneEffects::Impl {
     ~Impl() {
         release_groups();
         ray_stand_in.release();
+        ray_depth_stand_in.release();
         for (auto& layer : shadow_layers) {
             if (layer) wgpuTextureViewRelease(layer);
         }
@@ -867,9 +918,11 @@ struct SceneEffects::Impl {
         if (!groups_stale) return;
         release_groups();
         {
-            std::array<WGPUBindGroupEntry, 15> entries{};
-            const std::uint32_t entry_count = 15;
+            std::array<WGPUBindGroupEntry, 17> entries{};
+            const std::uint32_t entry_count = 17;
+            entries[16] = {.binding = 16, .textureView = untraced.view};
             entries[14] = {.binding = 14, .textureView = ray_mask.view ? ray_mask.view : ray_stand_in.view};
+            entries[15] = {.binding = 15, .textureView = ray_mask.view && depth.view ? depth.view : ray_depth_stand_in.view};
             entries[0] = {.binding = 0, .buffer = uniform, .size = sizeof(EffectsUniform)};
             entries[1] = {.binding = 1, .textureView = shadow.view};
             entries[8] = {.binding = 8, .textureView = cloud_view ? cloud_view : cloud_stand_in.view};
@@ -1300,8 +1353,11 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
         impl.sky_sampler = wgpuDeviceCreateSampler(device, &sky);
     }
     impl.ensure_shadow(false);
+    impl.ensure_untraced(false);
     impl.ensure_lamp_shadow(false);
     impl.ensure_ao(false, 1, 1);
+    impl.ray_depth_stand_in = make_texture(device, depth_format, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment, 1, 1, 1,
+                                           WGPUTextureViewDimension_2D);
     // The mask's stand-in: everything lit, no lamp traced.
     impl.ray_stand_in = make_texture(device, ray_mask_format, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, 1, 1, 1,
                                      WGPUTextureViewDimension_2D);
@@ -1367,6 +1423,7 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
         return value && value[0] == '0';
     }();
     const bool rays = active && s.shadows && s.ray_shadows && ray_queries() && impl.ray_pipeline && !rays_refused;
+    impl.ensure_untraced(rays);
     ray_shadows_wanted() = rays;
     impl.ensure_ao(active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays), (std::max)(view.width, 1u), (std::max)(view.height, 1u),
                    s.occlusion_low);
@@ -1497,10 +1554,13 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
                                 std::clamp((std::max)(sky.openness, std::clamp(s.sky_light_tunnel, 0.0f, 0.5f)), 0.0f, 1.0f), 0.0f};
     frame.sky_tune = glm::vec4{std::clamp(s.sky_light_strength, 0.0f, 2.0f), std::clamp(s.sky_reflection_strength, 0.0f, 2.0f),
                                std::clamp(s.sky_reflection_indoors, 0.0f, 1.0f), 0.0f};
-    frame.views = glm::vec4{static_cast<float>(std::clamp(s.material_view, 0, 6)), s.parallax ? std::clamp(s.parallax_distance, 0.0f, 200.0f) : 0.0f,
+    frame.views = glm::vec4{static_cast<float>(std::clamp(s.material_view, 0, 9)), s.parallax ? std::clamp(s.parallax_distance, 0.0f, 200.0f) : 0.0f,
                             static_cast<float>(std::clamp(s.parallax_steps, 8, 64)), 0.0f};
     impl.rays_this_frame = ray_shadows_wanted() && impl.camera_depth_wanted && impl.ray_mask.view;
     frame.views.w = impl.rays_this_frame ? 1.0f + static_cast<float>(impl.frame_index % 1024u) : 0.0f;
+    // The frames averaged (the TAA, DLAA through it): the sun's points turned
+    // each frame; else still (turning, they would shimmer).
+    frame.rays = glm::vec4{s.temporal_aa ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
 
     const auto queue = wgpuDeviceGetQueue(impl.device);
     wgpuQueueWriteBuffer(queue, impl.uniform, 0, &frame, sizeof(frame));
@@ -1977,6 +2037,30 @@ void SceneEffects::Impl::record_working(const WGPUCommandEncoder encoder, const 
     }
 }
 
+// The untraced cascades: each cascade's casters the rays do not see, with
+// its matrix as the shaders read it (none: cleared, all lit).
+void SceneEffects::Impl::record_untraced(const WGPUCommandEncoder encoder, const DepthDraw& draw) const {
+    if (!rays_this_frame || !untraced_layers[0]) return;
+    for (std::uint32_t i = 0; i < cascade_count && i < max_cascades; ++i) {
+        const WGPURenderPassDepthStencilAttachment attachment{
+            .view = untraced_layers[i],
+            .depthLoadOp = WGPULoadOp_Clear,
+            .depthStoreOp = WGPUStoreOp_Store,
+            .depthClearValue = 1.0f,
+            .depthReadOnly = false,
+            .stencilLoadOp = WGPULoadOp_Undefined,
+            .stencilStoreOp = WGPUStoreOp_Undefined,
+            .stencilReadOnly = true,
+        };
+        const auto timestamps = render_pass_timestamps(GpuPass::sun_shadows);
+        const WGPURenderPassDescriptor descriptor{.depthStencilAttachment = &attachment, .timestampWrites = timestamps ? &*timestamps : nullptr};
+        const auto pass = wgpuCommandEncoderBeginRenderPass(encoder, &descriptor);
+        if (draw) draw(pass, untraced_slot + i, frame.cascades[i], DepthPassKind::sun_shadow, DepthCasters::untraced);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+    }
+}
+
 void SceneEffects::Impl::record_shadow(const WGPUCommandEncoder encoder, const std::uint32_t layer, const std::uint32_t slot,
                                        const DepthDraw& draw) const {
     record_depth(encoder, shadow_layers[layer], cascade_matrices[layer], slot, draw,
@@ -2121,12 +2205,13 @@ void SceneEffects::record(const WGPUCommandEncoder encoder, const DepthDraw& dra
     for (std::uint32_t k = 0; k < impl.lamp_shadow_count; ++k) {
         if (impl.lamp_redraw[k]) impl.record_depth(encoder, impl.lamp_layers[k], impl.lamp_matrices[k], Impl::lamp_slot + k, draw, GpuPass::lamp_shadows);
     }
+    impl.record_untraced(encoder, draw);
     impl.record_camera(encoder, draw);
 }
 
 void SceneEffects::record_parallel(const WGPUDevice device, TaskPool& pool, const DepthDraw& draw) {
     auto& impl = *impl_;
-    impl.parallel_buffers.assign(impl.active ? impl.cascade_count + 2 + max_lamp_shadows : 0, nullptr);
+    impl.parallel_buffers.assign(impl.active ? impl.cascade_count + 3 + max_lamp_shadows : 0, nullptr);
     impl.parallel_ms.assign(impl.parallel_buffers.size(), 0.0f);
     if (!impl.active) return;
     std::vector<std::function<void()>> tasks;
@@ -2173,6 +2258,12 @@ void SceneEffects::record_parallel(const WGPUDevice device, TaskPool& pool, cons
             encode(impl.cascade_count, "cab focus", [&](const WGPUCommandEncoder encoder) {
                 impl.record_shadow(encoder, impl.focus_layer, Impl::focus_slot, draw);
             });
+        });
+    }
+    if (impl.rays_this_frame) {
+        tasks.emplace_back([encode, &impl, draw] {
+            encode(impl.cascade_count + 2 + max_lamp_shadows, "untraced cascades",
+                   [&](const WGPUCommandEncoder encoder) { impl.record_untraced(encoder, draw); });
         });
     }
     for (std::uint32_t k = 0; k < impl.lamp_shadow_count; ++k) {

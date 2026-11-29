@@ -280,6 +280,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     // --view first: it sets what to open and the conditions; later flags win.
     std::string view_mode;
     std::string view_content;
+    std::filesystem::path view_save;
     for (std::size_t i = 0; i + 1 < flags.size(); ++i) {
         if (flags[i] != "--view") continue;
         std::string error;
@@ -300,6 +301,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             view_mode = "--" + view->mode;
             view_content = view->content;
         }
+        // Its saved game (a train in it), beside it: started from.
+        if (!view->save.empty()) view_save = file.parent_path() / std::filesystem::path(std::u8string(view->save.begin(), view->save.end()));
         options.view = std::move(view);
     }
     if (mode == "--view") {
@@ -537,6 +540,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         } else if (flags[i] == "--compress-textures" && has_value) {
             const std::string value(flags[++i]);
             options.compress_textures = value == "off" ? 0 : value == "memory" ? 1 : 2;
+        } else if (flags[i] == "--save-view-after" && has_value) {
+            options.save_view_after = std::atof(std::string(flags[++i]).c_str());
         } else if (flags[i] == "--save-game-after" && i + 2 < flags.size()) {
             const double after = std::atof(std::string(flags[++i]).c_str());
             options.save_game_after = std::pair{after, std::string(flags[++i])};
@@ -565,8 +570,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.ground_bounce = static_cast<float>(std::atof(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--material-view" && has_value) {
             const std::string view(flags[++i]);
-            const char* names[] = {"none", "base", "roughness", "metallic", "normal", "ao", "emissive"};
-            for (int k = 0; k < 7; ++k) {
+            const char* names[] = {"none", "base", "roughness", "metallic", "normal", "ao", "emissive", "rays-sun", "rays-lamps", "rays-pick"};
+            for (int k = 0; k < 10; ++k) {
                 if (view == names[k]) options.material_view = k;
             }
         } else if (flags[i] == "--auto-exposure" && has_value) {
@@ -654,6 +659,9 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         }
         path = server_route;
     }
+
+    // A debug view with a train: its saved game, unless --load gives one.
+    if (load_game.empty() && !view_save.empty()) load_game = view_save;
 
     // --load: a saved game (docs/saves.md). Its header names the route, the
     // scenario and the clock: the world starts so, the save goes over it.

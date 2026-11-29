@@ -197,6 +197,26 @@ int main(int argc, char** argv) {
     where("seated");
     check(std::abs(camera.position.y - (2.5f + 0.81f)) < 0.01f, "seated: the eye is Height1 above Pos1");
 
+    // His place kept and put back (a saved game, a debug view in the cab,
+    // 2026-11-30): seated, the head turned; then standing by the chair.
+    {
+        const auto eye_seated = camera.position;
+        engineer.put(*cab, {.seated = true, .chair = 0, .look_yaw = 0.7f, .look_pitch = -0.3f});
+        run({}, 0.1f);
+        const auto kept = engineer.spot();
+        check(kept.seated && kept.chair == 0 && std::abs(kept.look_yaw - 0.7f) < 1e-4f && std::abs(camera.pitch + 0.3f) < 1e-4f &&
+                  glm::distance(camera.position, eye_seated) < 0.01f,
+              "put seated: the same eye, the head turned as given and kept");
+        engineer.put(*cab, {.seated = false, .chair = 0, .feet = engineer.spot().feet, .look_yaw = 0.0f, .look_pitch = -0.05f});
+        const auto standing = engineer.spot();
+        engineer.put(*cab, standing);
+        run({}, 0.1f);
+        check(engineer.mode() == Engineer::Mode::standing && glm::distance(engineer.spot().feet, standing.feet) < 0.05f,
+              "put standing: by the chair, the feet as kept");
+        engineer.sit(0);
+        run({}, 0.1f);
+    }
+
     // The mouse: the train brake valve from the seat.
     {
         const auto& sd = cab->description();

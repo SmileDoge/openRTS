@@ -409,6 +409,10 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.dll_ed9m_rear COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_ED9M-0062 mdd_ED9M-0062_G mdd_ED9M-0062_M mdd_ED9M-0062_P mdd_ED9M-0062_GR
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/ed9m_rear.script" --seconds 11)
+    # The ЭР9П's 334 on openRTS's cab brakes: I charges, V vents.
+    add_test(NAME openrts.content.dll_er9p_334 COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_ER9P-199 mdd_ER9P_01 mdd_ER9P_02 mdd_ER9P_03 mdd_ER9P_09! --brakes openrts
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/er9p_334.script" --seconds 18)
     # The EP20's two cabs: openRTS's valve takes the working one's handle.
     add_test(NAME openrts.content.dll_ep20_cabs COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP20-063 mdd_EP20-063 --start on --air own

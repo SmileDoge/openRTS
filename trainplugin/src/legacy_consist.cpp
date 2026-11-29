@@ -2852,8 +2852,28 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
             ri.date_day = local.tm_mday;
             ri.date_weekday = local.tm_wday;
         }
+        // Engine::ALSNOn as the train's DLL left it: Brakes.dll's recorder
+        // reads the shared field. The ТУ2's tu2.dll keeps it 1; with SL_SETUP
+        // 0x20 and no ЭПК key Brakes.dll leaves it so, and the "ALSN off on
+        // the move" 12 s rule (КОН) never runs. Ours kept its own 0 and vented
+        // the pipe 12 s after starting on openRTS's brakes (testers
+        // 2026-11-29). Where the DLL does not touch it, it is ours as written
+        // before its Run (alsn_on_word).
+        car.state.alsn_on = out.engine.alsn_on != 0;
         simulation::step_recorder(car.state, p.settings, ri, car.out);
         simulation::recorder_switched(car.state, p.settings, ri, car.out);
+        // OPENRTS_RECORDER_TRACE (a check): each second the recorder's ALSN,
+        // the train DLL's ALSNOn, the КОН timer and its vent.
+        if (static const bool trace = std::getenv("OPENRTS_RECORDER_TRACE") != nullptr; trace) {
+            static double clock = 0.0, next = 0.0;
+            clock += request.dt;
+            if (clock >= next) {
+                next = clock + 1.0;
+                std::printf("recorder %zu: t %.1f SL_SETUP %u powered %d dll ALSNOn %u ALSN %d КОН %.1f vent %d speed %.2f\n", i, clock,
+                            p.settings.setup, ri.powered ? 1 : 0, static_cast<unsigned>(out.engine.alsn_on), car.state.alsn_on ? 1 : 0,
+                            static_cast<double>(car.state.kon_timer), car.out.vent ? 1 : 0, static_cast<double>(ri.speed));
+            }
+        }
         // Brakes.dll's odometer goes on in its Run all the same: the same.
         car.last_var4 = var_bits(4);
         car.last_ep = var_at(40, 0.0f);

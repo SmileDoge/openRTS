@@ -145,7 +145,7 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     bool emergency = false;
     // The 334 (§10, "The 334") as the 395's position its lamps, the ЭПТ's
     // commands and the sounds go by: 0 VI; 1 V, or VЭ with the ЭПТ on (the
-    // pipe held, no venting); 2 III; 3 .. 5 II (3 holding the ЭПТ).
+    // pipe held, no venting); 2 III; 3, 4 II (3 holding the ЭПТ); 5 I.
     std::optional<ValvePosition> valve = c.valve;
     bool hold334 = false;
     if (c.valve334) {
@@ -153,17 +153,28 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
         valve = k <= 0   ? ValvePosition::emergency
               : k == 1   ? (c.ep_on ? ValvePosition::ep_service : ValvePosition::service)
               : k == 2   ? ValvePosition::lap
+              : k >= 5   ? ValvePosition::charge
                          : ValvePosition::running;
         hold334 = k == 3;
-        if (k == 1) {
-            // Braking: the УР down without the ЭПТ; with it the ЭПТ alone.
+        if (k >= 5) {
+            // I: the УР to the main reservoir as the 395's I (Brakes.dll's
+            // is at 8 atm in two seconds), the pipe fed through the relay
+            // valve, not straight.
+            ur += (std::min)((std::max)(n.charge_ur_gain * (mr - ur), 0.0f), n.charge_ur_rate) * dt;
+            ur = (std::min)(ur, mr);
+        } else if (k == 1) {
+            // Braking: the УР down without the ЭПТ; with it the ЭПТ alone,
+            // the pipe lapped as in III (Brakes.dll's: the cylinders full,
+            // the pipe down by its leaks; fed, the distributors let the
+            // cylinders off under the ЭПТ).
             if (!c.ep_on) ur = (std::max)(ur - n.service * dt, 0.0f);
+            else out.feed = false;
             out.braking = true;
         } else if (k == 2) {
             if (ur > air.pipe) ur = (std::max)(ur - n.lap_ur_rate * dt, air.pipe);
             out.feed = false;
         } else if (k >= 3) {
-            // Train and charge: the УР to the charging pressure either way.
+            // II, IIA: the УР to the charging pressure either way.
             const float top = (std::min)(charging, mr);
             ur += std::clamp(top - ur, -n.valve334_rate * dt, n.valve334_rate * dt);
         } else {

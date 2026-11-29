@@ -601,6 +601,18 @@ void Engineer::walk_outside(const glm::vec3& step, const Outdoors& outdoors, con
     if (support) settle(*support, elapsed);
 }
 
+void Engineer::put(const CabView& cab, const Spot& spot) {
+    if (spot.seated) {
+        sit(spot.chair);
+    } else {
+        stand_by(cab, spot.chair);
+        if (mode_ == Mode::standing) feet_ = spot.feet;
+    }
+    look_yaw_ = spot.look_yaw;
+    look_pitch_ = spot.look_pitch;
+    look_kept_ = true;
+}
+
 void Engineer::shift(const glm::vec3& delta) noexcept {
     if (mode_ != Mode::outside) return;
     feet_ += delta;
@@ -769,7 +781,9 @@ void Engineer::update(CabView& cab, const EngineerControls& controls, const glm:
 
     // The head: relative to the car inside, to the world outside.
     if (inside()) {
-        if (rebase_) {
+        if (look_kept_) {
+            look_kept_ = false; // put(): as given
+        } else if (rebase_) {
             look_yaw_ = camera.yaw - base; // the same heading in the next car
             look_pitch_ = camera.pitch;
             rebase_ = false;

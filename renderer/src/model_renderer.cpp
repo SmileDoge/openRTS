@@ -3311,6 +3311,26 @@ void ModelRenderer::prepare() {
 // (not blended, not cut out: the maps keep those), their BLAS made as they
 // first come (some hundreds a frame at most), the TLAS built every frame
 // (bound in the effects' group, it must be).
+// Whether the ray scene takes a primitive, by its material and mask (its
+// geometry aside): the untraced cascades (DepthCasters::untraced) draw the
+// others.
+bool ModelRenderer::in_rays(const RenderModel::Impl& model, const std::size_t index) {
+    using Kind = formats::ShadowCaster::Kind;
+    const auto& draw = model.draws[index];
+    const auto fixed = rts::apply_material(draw.material);
+    const bool blend_shader =
+        draw.material.shader == rts::NamedShader::blend_a_tex || draw.material.shader == rts::NamedShader::blend_a_tex_diff;
+    // A mask without its own (the masks' array or the UVs' buffer full)
+    // nearly all opaque counts as solid (a body with a mask for its rails
+    // and ladders, a wheel's disc: their shadows were rings, testers
+    // 2026-11-27); the rest stays out.
+    const bool casts = draw.ray_kind == Kind::solid || draw.ray_mask >= 0 || (draw.ray_kind == Kind::mask && draw.opaque_share >= 0.9f);
+    // A transmission (glass) only with its own layer; drawn without
+    // depth too.
+    if (draw.ray_kind == Kind::transmission) return draw.ray_mask >= 0 && draw.range.index_count >= 3;
+    return draw.material.depth_write && (!fixed.blend || blend_shader) && casts && draw.range.index_count >= 3;
+}
+
 void ModelRenderer::build_ray_scene() {
 #ifdef OPENRTS_HAS_RAY_QUERY
     if (!impl_ || !ray_queries() || !impl_->device) return;
@@ -3324,21 +3344,8 @@ void ModelRenderer::build_ray_scene() {
     pending.reserve(64);
     builds.reserve(64);
     // Whether the ray scene takes a primitive (opaque: the rays read no texture).
-    const auto traced = [](const RenderModel::Impl::Draw& draw, const GpuGeometry& geometry) {
-        using Kind = formats::ShadowCaster::Kind;
-        const auto fixed = rts::apply_material(draw.material);
-        const bool blend_shader =
-            draw.material.shader == rts::NamedShader::blend_a_tex || draw.material.shader == rts::NamedShader::blend_a_tex_diff;
-        // A mask without its own (the masks' array or the UVs' buffer full)
-        // nearly all opaque counts as solid (a body with a mask for its rails
-        // and ladders, a wheel's disc: their shadows were rings, testers
-        // 2026-11-27); the rest stays out.
-        const bool casts = draw.ray_kind == Kind::solid || draw.ray_mask >= 0 || (draw.ray_kind == Kind::mask && draw.opaque_share >= 0.9f);
-        // A transmission (glass) only with its own layer; drawn without
-        // depth too.
-        if (draw.ray_kind == Kind::transmission)
-            return draw.ray_mask >= 0 && draw.range.index_count >= 3 && geometry.vertex_count > 0;
-        return draw.material.depth_write && (!fixed.blend || blend_shader) && casts && draw.range.index_count >= 3 && geometry.vertex_count > 0;
+    const auto traced = [](const RenderModel::Impl& model, const std::size_t index, const GpuGeometry& geometry) {
+        return in_rays(model, index) && geometry.vertex_count > 0;
     };
     // A geometry's entry in the cut-outs' table: (its UVs' first, its mask
     // layer), or opaque (a solid one, or the buffer full).
@@ -3431,7 +3438,7 @@ void ModelRenderer::build_ray_scene() {
                     bool omm_pending = false;
                     for (const auto index : model.draws_at(level)) {
                         const auto& draw = model.draws[index];
-                        if (!traced(draw, geometry)) continue;
+                        if (!traced(model, index, geometry)) continue;
                         std::uint32_t flags = 0;
                         const auto entry = entry_of(model, index, flags);
                         entries.insert(entries.end(), entry.begin(), entry.end());
@@ -3509,7 +3516,7 @@ void ModelRenderer::build_ray_scene() {
                 if (impl_->hides(queued, draw)) continue;
                 auto& state = model.blas_state[index];
                 if (state == 0) {
-                    if (!traced(draw, geometry)) {
+                    if (!traced(model, index, geometry)) {
                         state = 2;
                         continue;
                     }
@@ -3696,12 +3703,10 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     if (!impl_->uploaded || impl_->depth_batches.empty() || !impl_->depth_binding) return;
     auto& impl = *impl_;
     const bool shadow = kind != DepthPassKind::camera;
-    // The sun's cascades with shadows by rays: the cut-outs alone (the rest
-    // the rays see, build_ray_scene).
-    bool rays_cast = false;
-#ifdef OPENRTS_HAS_RAY_QUERY
-    rays_cast = kind == DepthPassKind::sun_shadow && ray_shadows_wanted();
-#endif
+    // The untraced cascades (shadows by rays): what the rays do not see
+    // alone. The sun's other cascades take everything (the light shafts
+    // and the glass read them; until 2026-11-30 they left out the moving
+    // primitives the rays saw).
     {
         // The view-projection, and for the camera's pass the frame's portals.
         struct {
@@ -3735,15 +3740,7 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     ids.reserve(impl.depth_id_total);
     for (const auto& batch : impl.depth_batches) {
         if (batch.shadow_only && !shadow) continue;
-#ifdef OPENRTS_HAS_RAY_QUERY
-        if (rays_cast) {
-            const auto& model = *batch.model;
-            const auto index = static_cast<std::size_t>(batch.draw - model.draws.data());
-            if (index < model.blas_state.size() && model.blas_state[index] == 1) continue;
-        }
-#else
-        static_cast<void>(rays_cast);
-#endif
+        if (casters == DepthCasters::untraced && in_rays(*batch.model, static_cast<std::size_t>(batch.draw - batch.model->draws.data()))) continue;
         if ((casters == DepthCasters::still && batch.moving) || (casters == DepthCasters::moving && !batch.moving)
             || (casters == DepthCasters::trains && !batch.train))
             continue;

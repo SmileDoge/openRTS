@@ -3440,6 +3440,13 @@ std::string TrainView::save_game() const {
         }
     }
     out << "[engineer]\nin_cab=" << (engineer_.inside() && engineer_car_ == cab_car_ ? 1 : 0) << '\n';
+    // His place: the cab's car, seated or standing, the chair, the feet (cab
+    // space) and the head's turn.
+    if (engineer_.inside() && engineer_car_ == cab_car_ && cab_car_ != SIZE_MAX) {
+        const auto spot = engineer_.spot();
+        out << "spot=" << cab_car_ << ' ' << (spot.seated ? 1 : 0) << ' ' << spot.chair << ' ' << spot.feet.x << ' ' << spot.feet.y << ' '
+            << spot.feet.z << ' ' << spot.look_yaw << ' ' << spot.look_pitch << '\n';
+    }
     if (activity_) {
         // The scenario's traffic: which services started (or were given
         // up), which are held, and the block points' states.
@@ -3462,6 +3469,7 @@ std::string TrainView::load_game(const std::string& text) {
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> dlls;
     std::set<std::uint32_t> held;
     bool in_cab = false;
+    std::optional<std::pair<std::size_t, Engineer::Spot>> engineer_spot;
     std::string section;
     std::istringstream input(text);
     for (std::string line; std::getline(input, line);) {
@@ -3487,6 +3495,17 @@ std::string TrainView::load_game(const std::string& text) {
         }
         if (section == "[engineer]" && key == "in_cab") {
             in_cab = value == "1";
+            continue;
+        }
+        if (section == "[engineer]" && key == "spot") {
+            std::istringstream fields(value);
+            std::size_t car{};
+            int seated = 1;
+            Engineer::Spot spot;
+            if (fields >> car >> seated >> spot.chair >> spot.feet.x >> spot.feet.y >> spot.feet.z >> spot.look_yaw >> spot.look_pitch) {
+                spot.seated = seated != 0;
+                engineer_spot = std::pair{car, spot};
+            }
             continue;
         }
         if (section == "[scenario]") {
@@ -3614,6 +3633,7 @@ std::string TrainView::load_game(const std::string& text) {
     pending_dlls_ = std::move(dlls);
     pending_dll_tries_ = 0;
     pending_engineer_in_cab_ = in_cab;
+    pending_engineer_spot_ = in_cab ? engineer_spot : std::nullopt;
     if (activity_) services_held_ = std::move(held);
     request_trains(std::move(trains), tr("saved game"));
     return {};
@@ -4176,8 +4196,27 @@ void TrainView::apply_saved_game() {
         unit.settle();
     }
     pending_game_.clear();
-    if (pending_engineer_in_cab_ && cab_) set_engineer(true);
+    // In the cab he was in, where he was in it.
+    if (pending_engineer_in_cab_ && pending_engineer_spot_ && !units_.empty() && pending_engineer_spot_->first != cab_car_)
+        change_cab(pending_engineer_spot_->first);
+    if (pending_engineer_in_cab_ && cab_) {
+        set_engineer(true);
+        if (pending_engineer_spot_ && pending_engineer_spot_->first == cab_car_) {
+            auto spot = pending_engineer_spot_->second;
+            // OPENRTS_CAB_LOOK_ADD=<yaw>,<pitch> (radians; automated checks):
+            // the head turned that much more than saved.
+            if (const char* add = std::getenv("OPENRTS_CAB_LOOK_ADD")) {
+                float yaw = 0.0f, pitch = 0.0f;
+                if (std::sscanf(add, "%f,%f", &yaw, &pitch) >= 1) {
+                    spot.look_yaw += yaw;
+                    spot.look_pitch += pitch;
+                }
+            }
+            engineer_.put(*cab_, spot);
+        }
+    }
     pending_engineer_in_cab_ = false;
+    pending_engineer_spot_.reset();
 }
 
 std::string TrainView::load_situation(const std::filesystem::path& file) {
@@ -6714,6 +6753,29 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             }
             const auto comma = rest.find(',');
             rest = comma == std::string::npos ? std::string{} : rest.substr(comma + 1);
+        }
+        // Once a second: the speed, the traction and the line at the
+        // first electric car (what a DLL train pulls with, and on what).
+        static double logged = 0.0;
+        if (since - logged >= 1.0 && !units_.empty() && units_.front().train) {
+            logged = since;
+            const auto& cars = units_.front().train->cars();
+            float force = 0.0f, power = 0.0f, brake = 0.0f, cylinder = 0.0f, handbrake = 0.0f;
+            const simulation::CarState* line = nullptr;
+            for (const auto& car : cars) {
+                force += car.force;
+                power += car.power;
+                brake += car.brake_force;
+                cylinder = (std::max)(cylinder, car.cylinder);
+                handbrake = (std::max)(handbrake, car.handbrake);
+                if (!line && car.line_voltage >= 0.0f) line = &car;
+            }
+            std::fprintf(stderr,
+                         "[test] %.0f s: %.1f km/h, force %.1f kN, brake %.1f kN (pipe %.2f, cylinders up to %.2f, handbrake %.2f), "
+                         "power %.0f kW, line %.0f V %.0f Hz %.1f A%s\n",
+                         since, std::abs(cars.front().velocity) * 3.6f, force / 1000.0f, brake / 1000.0f, cars.front().pipe, cylinder,
+                         handbrake, power / 1000.0f, line ? line->line_voltage : -1.0f, line ? line->line_frequency : 0.0f,
+                         line ? line->line_current : 0.0f, line && line->line_burnt ? " burnt" : "");
         }
     }
     // OPENRTS_TEST_OWN_STATE=<file>[@<s>] (automated runs): a network

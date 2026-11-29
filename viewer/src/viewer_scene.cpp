@@ -1961,10 +1961,17 @@ public:
             return {};
         }
         if (!train_ || !track_) return tr("there is no game to save");
-        if (train_->loading_game()) return tr("the saved game is still being put back");
         std::string clean;
         for (const char c : name) clean += (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') ? '_' : c;
         if (clean.empty()) return tr("give the save a name");
+        std::error_code fs_error;
+        std::filesystem::create_directories(saves_folder(), fs_error);
+        return save_game_file(saves_folder() / std::filesystem::path(std::u8string(clean.begin(), clean.end())).replace_extension(".save"));
+    }
+    [[nodiscard]] bool viewing_cab() const override { return train_ && train_->viewing_inside(); }
+    [[nodiscard]] std::string save_game_file(const std::filesystem::path& file) override {
+        if (net_ || !train_ || !track_) return tr("there is no game to save");
+        if (train_->loading_game()) return tr("the saved game is still being put back");
         std::ostringstream out;
         out << std::setprecision(17);
         out << "# openRTS saved game\nversion=1\nroute=" << route_.filename() << '\n';
@@ -1980,9 +1987,6 @@ public:
         }
         out << "@@ trains\n" << train_->save_game();
         if (activity_) out << "@@ activity\n" << activity_->save();
-        std::error_code fs_error;
-        std::filesystem::create_directories(saves_folder(), fs_error);
-        const auto file = saves_folder() / std::filesystem::path(std::u8string(clean.begin(), clean.end())).replace_extension(".save");
         std::ofstream output(file, std::ios::binary | std::ios::trunc);
         output << out.str();
         if (!output) return tr("the save could not be written");
@@ -2884,8 +2888,15 @@ private:
                     const auto row = lamp.array_count >= 2 ? lamp.array_count : 1u;
                     const float half_row = glm::length(step) * static_cast<float>(row - 1) * 0.5f;
                     const glm::vec3 middle = at + step * (static_cast<float>(row - 1) * 0.5f);
-                    if (!frustum.intersects_sphere(middle, reach + half_row)) continue;
                     auto light = scenery_light(lamp, instance.transform);
+                    // The experimental path: kept while its own reach (a
+                    // cone's by its spread, as it lights) meets the view.
+                    // RTS's reach is shorter for a wide cone: a station lamp
+                    // behind the cab lit its pillar through the window and was
+                    // dropped as the head turned, its light with it (testers
+                    // 2026-11-29). RTS's path keeps RTS's test.
+                    const float bound = experimental_ ? (std::max)(reach, renderer::light_bounding_sphere(light).second) : reach;
+                    if (!frustum.intersects_sphere(middle, bound + half_row)) continue;
                     light.owner = static_cast<std::uint32_t>(index + 1); // its instance's tag (submit)
                     if (fade.level < 1.0f) {
                         // RTS's packing (0x4AEBEC) scales red and alpha by the
@@ -2913,7 +2924,7 @@ private:
                             const glm::vec3 shift = step * static_cast<float>(n);
                             const glm::vec3 place = at + shift;
                             if (lamp.distance > 0.0f && glm::distance(eye, place) > lamp.distance * distance_scale) continue;
-                            if (!frustum.intersects_sphere(place, reach)) continue;
+                            if (!frustum.intersects_sphere(place, bound)) continue;
                             auto one = light;
                             one.to_light = light.to_light * glm::translate(glm::mat4{1.0f}, -shift);
                             light_rings_.add(one, place, reach);

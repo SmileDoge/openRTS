@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <glm/mat4x4.hpp>
@@ -59,6 +60,11 @@ struct ModelExtraLight {
     // (inverse square) in place of `diffuse` and the fall-off. w 0: none.
     glm::vec4 photometric{0.0f};
 };
+
+// A light's own reach as a sphere round the lamp (its shape's: a cone's by
+// its spread), as the experimental path lights by it: its clusters, and
+// the scenery's lamps kept for a frame (viewer_scene) when it reaches the view.
+[[nodiscard]] std::pair<glm::vec3, float> light_bounding_sphere(const ModelExtraLight& light);
 
 // A cone light's cone (kinds 1 and 4, one lamp): its apex, axis (unit),
 // reach from the apex and the tangent of its half angle, as the shaders'
@@ -233,7 +239,9 @@ enum class DepthPassKind { shadow, camera, sun_shadow };
 // trains, road traffic, crossing gates, switch blades). The sun's shadow cache
 // keeps the still ones' depth between frames (SceneEffects). `trains`: the
 // trains alone (set_train; the temporal AA's moving models).
-enum class DepthCasters : std::uint8_t { all, still, moving, trains };
+// untraced: the primitives the rays do not see (a cut-out without its mask
+// layer, a blended body): the sun's shadows by rays take theirs from maps.
+enum class DepthCasters : std::uint8_t { all, still, moving, trains, untraced };
 
 struct ModelFrameContext {
     glm::mat4 view_projection{1.0f};
@@ -499,6 +507,9 @@ public:
     void prepare();
     // prepare()'s last step: the ray scene's TLAS (ray_scene.hpp).
     void build_ray_scene();
+    // Whether the ray scene takes a model's primitive `index` (its material
+    // and mask): the untraced cascades draw the others.
+    [[nodiscard]] static bool in_rays(const RenderModel::Impl& model, std::size_t index);
     // Depth only, for SceneEffects (the experimental path): every surface
     // that writes depth and is not blended, from `view_projection`, in depth
     // slot `slot` (< depth_slots); a shadow pass takes the casters out of
@@ -508,8 +519,9 @@ public:
     void render_depth(WGPURenderPassEncoder pass, std::uint32_t slot, const glm::mat4& view_projection, DepthPassKind kind,
                       std::uint32_t skip_owner = 0, DepthCasters casters = DepthCasters::all);
     // Depth slots: the cascades, the camera, the focus, 8 lamps, the shadow
-    // cache's pieces (8 a cascade) and its check (a cascade each).
-    static constexpr std::uint32_t depth_slots = 51;
+    // cache's pieces (8 a cascade), its check (a cascade each), the moving
+    // models' camera depth and the untraced cascades (one each).
+    static constexpr std::uint32_t depth_slots = 55;
     // An instance out of view that casts a shadow into it: shadow passes only.
     void submit_shadow_caster(RenderModel& model, const ModelTransform& transform);
     // Group 2 of the experimental path (SceneEffects::bind_group); nullptr: a

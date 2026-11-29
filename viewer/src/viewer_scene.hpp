@@ -319,6 +319,10 @@ public:
     [[nodiscard]] virtual std::optional<ServerClock> server_clock() const { return std::nullopt; }
     [[nodiscard]] virtual std::vector<std::string> saved_games() const { return {}; }
     [[nodiscard]] virtual std::string save_game(const std::string& /*name*/) { return "nothing to save"; }
+    // The same into `file` (a debug view's own save, beside it).
+    [[nodiscard]] virtual std::string save_game_file(const std::filesystem::path& /*file*/) { return "nothing to save"; }
+    // The engineer inside the driven train's cab (seated or on foot there).
+    [[nodiscard]] virtual bool viewing_cab() const { return false; }
     [[nodiscard]] virtual std::string load_game(const std::filesystem::path& /*file*/) { return "nothing to load into"; }
     // A loaded game's clock, once: the window's clock takes it.
     struct SavedClock {

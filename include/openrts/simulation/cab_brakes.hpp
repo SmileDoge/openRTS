@@ -90,9 +90,11 @@ struct CabBrakeControls {
     // The driver's valve's position (its handle, its КПТ, or the train's
     // DLL taking it as IV); none: no valve in this cab.
     std::optional<ValvePosition> valve = ValvePosition::running;
-    // The 334's state in its place (BR_334ID, the ЭР2's and ЭР9's valve):
-    // 0 emergency, 1 braking (with the ЭПТ on: the ЭПТ alone, the pipe held),
-    // 2 lap (ЭПТ hold), 3 train with the ЭПТ held, 4 and 5 train and charge.
+    // The 334's position in its place (BR_334ID, the ЭР9П's valve), from V
+    // as Brakes.dll counts it (the handle's state turned by BR_FLIPCABS):
+    // 0 V emergency, 1 IV braking (with the ЭПТ on: the ЭПТ alone, the pipe
+    // held), 2 III lap (ЭПТ hold), 3 II train with the ЭПТ held, 4 IIA train
+    // and charge, 5 I charge (the УР to the main reservoir, as the 395's I).
     std::optional<int> valve334;
     // The handle rests in its position (not passing through): VЭ and V lower
     // the УР only then.

@@ -1247,8 +1247,15 @@ The train emits events for sound and, later, signals:
   - follows the train (V);
   - free fly stays;
   - cab view is the cab step.
-- **Debug views:** saved views (Ctrl+F6) also record the train: consist, position
-  and speed. A run can then be restarted exactly.
+- **Debug views:** a view saved (Ctrl+F6) with a train in a single player
+  game (2026-11-30) has the game saved beside it (`<view>.save`, docs/saves.md:
+  the trains, their place, state, DLLs, the junctions) and `save = ...` in
+  it; `cab = 1` when the engineer was in the cab. `--view` starts from that
+  save (as `--load`) and, from the cab, keeps the engineer's camera: the same
+  cab's car, his chair (seated) or feet (standing) and the head's turn. A cab
+  picture reopens as it was. `--save-view-after <s>` saves one in automated
+  runs; `OPENRTS_CAB_LOOK_ADD=<yaw>,<pitch>` (radians) turns the head that
+  much more than saved (a check of what depends on the view).
 
 ## 5. Rendering the train
 

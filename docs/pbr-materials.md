@@ -279,7 +279,8 @@ index with the image. `openrts-shape export` writes each part's steadiest
 5. **Check it in openRTS.** The experimental renderer with HDR and PBR;
    the graphics panel's "Show the material (a check)" shows the base colour,
    roughness, metallic, the normals after the map, the occlusion (the map's
-   and GTAO's) or the emission as the colour (`--material-view base|roughness|metallic|normal|ao|emissive`
+   and GTAO's) or the emission as the colour (`--material-view base|roughness|metallic|normal|ao|emissive`, and the
+   shadows by rays' mask: `rays-sun|rays-lamps|rays-pick`, docs/ray-tracing.md
    for one run). Files are watched: saving a material or a map redraws the
    model. The inspector (F12, "PBR material (openRTS)") shows a part's
    material, where each field came from (RTS, texture, texture variant,
