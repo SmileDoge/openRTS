@@ -149,6 +149,23 @@ int main() {
     }
     std::filesystem::remove_all(folder, error);
 
+    // openRTS's КЛУБ after RTS's fields (47 the permitted speed, 48 why):
+    // none without the КЛУБ; read back with it; a '#' in the text a space.
+    {
+        TapeRecord k = r;
+        check(k.klub_permitted < 0.0f && tape_line(k) == expected, "no КЛУБ: the line as RTS's");
+        k.klub_permitted = 43.0f;
+        k.klub_why = "стрелка по отклонению (ЭК) 43";
+        const auto with = tape_line(k);
+        check(with.size() > 2 && with.compare(with.size() - 2, 2, "\r\n") == 0 &&
+                  with.find("#43#стрелка по отклонению (ЭК) 43\r\n") != std::string::npos,
+              "the КЛУБ's fields at the line's end");
+        const auto read = parse_tape_line(with);
+        check(read && std::abs(read->klub_permitted - 43.0f) < 1e-3f && read->klub_why == k.klub_why, "the КЛУБ's fields read back");
+        k.klub_why = "a#b";
+        check(tape_line(k).find("#a b\r\n") != std::string::npos, "a '#' in the reason a space");
+    }
+
     // Read back: the fields where lenta.xls takes them, the pressures in atm.
     const auto near = [](const double a, const double b, const double within) { return std::abs(a - b) <= within; };
     const auto back = parse_tape_line(expected);

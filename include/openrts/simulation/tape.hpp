@@ -46,6 +46,12 @@ struct TapeRecord {
     bool ep = false;             // ЭПТ engaged (BrakeSystemsEngaged bit 1)
     float equalising{};          // atm (Engine::UR)
     float ordinate = -1.0f;      // km by the kilometre posts (train +0x70), -1 none
+    // openRTS's, after RTS's fields (lenta.xls reads up to 44): 47 the
+    // КЛУБ's permitted speed as its screen shows it (km/h, -1 no КЛУБ), 48
+    // why (klub_why_text, UTF-8, no '#'): testers 2026-11-29, to catch a
+    // 40 for a moment.
+    float klub_permitted = -1.0f;
+    std::string klub_why;
 };
 
 // The record's line as RTS writes it, "\r\n" included.

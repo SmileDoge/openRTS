@@ -3,7 +3,8 @@
 Status: a design under discussion (2026-11-06). Step 1 (`CarId`) is built
 (2026-11-23, "Step 1: CarId" below), step 2 too (the doors, the lights,
 the pantographs: "Step 2: ..."), step 3 ("Step 3: the cab's state"), step 4 ("Step 4:
-modules"); the rest is not.
+modules"); step 5 is begun ("Step 5: the step leaves the viewer"); the rest
+is not.
 - The plan it serves is the roadmap step "Cars as entities"
   (`roadmap.md`); the replaceable train systems there build on it.
 - **Proposed** marks what this document suggests; the user's questions are
@@ -350,6 +351,54 @@ What drives a car is one interface, `CarModule` (`train.hpp`, the former
 - **Tests:** `openrts.train` "module blocks" (the block written, restored;
   an old save; another version and another module left out), the rest of
   the suite unchanged.
+
+### Step 5: the step leaves the viewer (begun 2026-11-29)
+
+The aim (the user's answer 6 below): the openRTS server runs the trains,
+DLLs included, the client sends its hand and draws. Today `TrainView`
+(some 13 000 lines) steps the trains and draws them in one class. In
+parts, each built and checked on its own, the trains behaving as before:
+1. **`TrainRun`** (built 2026-11-29, `train_run.hpp`): the simulation's
+   train without the drawing: the `Train`, its role
+   (`TrainRole`: driven, AI, standing), category, the traffic (controller,
+   settings, `TrafficTuning`, waits, platform stops), the sleep of a
+   STATIC consist, its place in the DLL host, remote or not, its scenario
+   service. `TrainView::Unit` is one (its cars' drawing, the interpolation,
+   the helpers' F5 beside). The step's parts: `step_sleep`,
+   `step_traffic` (it returns the couplings the traffic asks for) and
+   `step_physics` (it returns the events, by train, in order). The viewer
+   answers what they return (sounds, messages, couplings, cuts).
+   Test: `openrts.path` runs a traffic train by hand and through the
+   step: the same top speed and end.
+2. **The DLLs' world:** what `feed_world` gives a train's DLLs (the
+   signals ahead, the limits, the track items, the ALSN, the ЭК) from the
+   simulation's objects, out of the viewer.
+3. **The DLL host and the cab apart:** `LegacyCab` (viewer) becomes the
+   host's driver for a train (`trainplugin`) and the cab's input (the
+   viewer: keys, the mouse, a helper's hand).
+4. **The cars apart:** `TrainView::Car`'s simulation (sound triggers and
+   variables as data, the DLLs' outputs) into the components; the viewer
+   keeps the models, the sounds, the picking.
+5. **A world of trains** (`TrainRun`s, couplings and cuts, the step's
+   order) the viewer and the server both hold.
+6. **The server runs a train:** the engineer sends his hand (as a
+   helper's), the server steps it and sends the cab and the motion.
+
+**Who runs a train** (the user, 2026-11-29): a server setting, the
+default for the trains, "the client" (as today) or "the server", and per
+train in the dispatcher's train menu. A coupling of two players' trains
+under the server makes one train with two engineers, each at his own
+engine's controls (double heading, a banker).
+
+**Threads** (the user, 2026-11-29): the trains' physics in parallel. In a
+step the trains touch each other only at the meetings (couplings), done
+before; then each `Train::step` reads the track and the signals and
+writes only its own. So `step_physics` runs the trains on the task pool,
+each train's events kept apart and joined in the trains' order after
+(the same result whichever thread ran which). The traffic's orders read
+the others' places, so they stay before, in one thread (or on the pool
+against a copy of the places). On the server a train's DLL host is its own
+process already; its steps are asked in parallel the same way.
 
 ## The user's answers (2026-11-24)
 

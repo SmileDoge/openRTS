@@ -127,6 +127,9 @@ struct LegacyConsist::KlubCar {
     std::uint32_t ek_logged_object = ~0u;
     float ek_turn_hold = 0.0f;   // m: the head over a switch the map's way takes off the straight
     float ek_turn_speed = 0.0f;  // m/s: that switch's (switch_speed)
+    // The permitted speed's reason last logged (KlubState::why, its speed).
+    std::uint8_t logged_why = 0xFF;
+    int logged_why_speed = -1;
 };
 
 namespace {
@@ -2354,8 +2357,10 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
                     car.ek_turn_speed = car.ek_turn_hold > 0.0f ? (std::min)(car.ek_turn_speed, v) : v;
                     car.ek_turn_hold = 12.0f;
                 }
-                if (car.ek_turn_hold > 0.0f)
+                if (car.ek_turn_hold > 0.0f) {
                     in.limit = in.limit < 0.0f ? car.ek_turn_speed : (std::min)(in.limit, car.ek_turn_speed);
+                    in.limit_switch = in.limit == car.ek_turn_speed; // KlubWhy: the switch's
+                }
                 float speed = -1.0f, distance = -1.0f;
                 const auto need = [](const float v, const double d) { return v * v + 1.2 * d; }; // v² + 2·0.6 m/s²·d
                 for (const auto& [v, d] : target.limits) {
@@ -2373,6 +2378,9 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
                 }
                 in.next_limit = speed;
                 in.next_limit_distance = distance;
+                // A switch's (its turn at that place), not a speed post's.
+                for (const auto& [d, v] : target.turns)
+                    if (v == speed && std::abs(d - static_cast<double>(distance)) < 0.5) in.next_limit_switch = true;
             }
             in.ek = {.given = true, .matched = target.matched, .has_target = target.has_target, .distance = static_cast<float>(target.distance)};
             if (target.matched && target.has_target && world.route_database && target.unit >= 0
@@ -2409,6 +2417,18 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             test_track > 0 && car.state.track == 0)
             car.state.track = static_cast<std::uint32_t>(test_track) & 0x7Fu;
         simulation::step_klub(car.state, p.settings, in, car.out);
+        // The log: why the permitted speed is what it is, when that changes
+        // (the kind and its speed; a curve's metres run down every step).
+        if (i == leading && in.powered) {
+            const int why_speed = static_cast<int>(std::lround(car.state.why_speed));
+            if (car.state.why != car.logged_why || why_speed != car.logged_why_speed) {
+                car.logged_why = car.state.why;
+                car.logged_why_speed = why_speed;
+                if (const auto text = simulation::klub_why_text(car.state); !text.empty())
+                    std::cout << "КЛУБ: допустимая " << static_cast<int>(std::lround(simulation::klub_why_permitted(car.state))) << " — " << text
+                              << std::endl;
+            }
+        }
         // OPENRTS_KLUB_TRACE=1: what the КЛУБ reckons, once a second.
         if (static const bool trace = std::getenv("OPENRTS_KLUB_TRACE") != nullptr; trace && i == leading) {
             static double clock = 0.0, next = 0.0;

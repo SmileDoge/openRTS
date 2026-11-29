@@ -157,6 +157,8 @@ public:
         if (consist_) consist_->set_own_klub(own);
     }
     [[nodiscard]] std::size_t klub_cars() const { return consist_ ? consist_->klub_cars() : 0; }
+    // openRTS's КЛУБ on car `car` of the driven train (null: none working there).
+    [[nodiscard]] const simulation::KlubState* klub_state(const std::size_t car) const { return consist_ ? consist_->klub_state(car) : nullptr; }
     [[nodiscard]] std::size_t without_brakes_dll() const { return consist_ ? consist_->without_brakes_dll() : 0; }
     [[nodiscard]] std::size_t take_restored() { return consist_ ? consist_->take_restored() : 0; }
     bool reconsist(const core::Vfs& vfs, const std::vector<std::vector<LegacyCarRef>>& trains,

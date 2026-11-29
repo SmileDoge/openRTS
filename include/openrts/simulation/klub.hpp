@@ -138,6 +138,9 @@ struct KlubInputs {
     KlubSignal cab_signal{.aspect = {0, 0, 0, 0}};
     bool cars_ahead = false;
     float limit = -1.0f, next_limit = -1.0f, next_limit_distance = -1.0f; // m/s, m/s, m
+    // The ЭК's: the limit in force, the next one, a switch its way takes off
+    // the straight (not a speed post): KlubWhy says so.
+    bool limit_switch = false, next_limit_switch = false;
     // The cab.
     bool powered = true;   // every KLUB_PIT on
     bool epk_key = true;   // the ЭПК key (Engine::ALSNOn)
@@ -240,6 +243,13 @@ struct KlubState {
     bool kon_vented = false;              // + 20
     bool epk_bit = false;                 // var + 32 bit 1
     float drawn_permitted{};              // the permitted speed as the screen shows it (САУТ's under it), set at each redraw
+    // Why the permitted speed is what it is (openRTS, the tape's field 48
+    // and the log: testers 2026-11-29, to catch a 40 for a moment): a
+    // KlubWhy, the speed (km/h) and the metres it names; the target the
+    // signal's (else the next limit).
+    std::uint8_t why{};
+    float why_speed{}, why_distance{};
+    bool target_signal = false;
     bool saut_rules = false;              // САУТ's speed in place of the КЛУБ's (the screen's "С", "САУТ" on the БЛОК)
     // Command 799 waits for its speed: on white only once it is entered (the
     // real КЛУБ-У's way; Brakes.dll's is on white at once, at the speed
@@ -292,6 +302,33 @@ struct KlubState {
     float saut_service = 0.0f;
     float saut_service_timer = 0.0f;
 };
+
+// What set the КЛУБ's permitted speed (KlubState::why).
+enum class KlubWhy : std::uint8_t {
+    none,
+    limit,          // the limit in force (the route's, a speed post's)
+    limit_switch,   // the ЭК's switch passed off the straight
+    limit_rising,   // a higher limit waits until the train has run its length
+    curve_signal,   // braking to the signal ahead's speed
+    curve_stop,     // braking to the signal ahead (КЖ, no codes: to stop)
+    curve_limit,    // braking to the next limit (a speed post)
+    curve_switch,   // braking to the next limit, the ЭК's switch off the straight
+    red_yellow,     // КЖ: 60 at most
+    button_20,      // the 20 km/h button (КЖ, no codes)
+    no_codes,       // no codes: 0
+    white,          // white: 40
+    white_speed,    // white: the speed entered (799, 809)
+    shunting,       // the shunting mode: 60
+    saut,           // САУТ's speed
+    floor_10,       // 10 at least
+};
+// The reason in Russian, for the tape and the log: "стрелка по отклонению
+// (ЭК) 43 через 240 м" and the like; none: empty.
+[[nodiscard]] std::string klub_why_text(const KlubState& s);
+// The permitted speed the reason is for: this step's, САУТ's as drawn.
+[[nodiscard]] inline float klub_why_permitted(const KlubState& s) noexcept {
+    return s.why == static_cast<std::uint8_t>(KlubWhy::saut) ? s.drawn_permitted : s.permitted;
+}
 
 // openRTS's САУТ brakes as the real САУТ-ЦМ does (testers 2026-11-26: it
 // only cut traction, as Brakes.dll's): over the permitted speed a service

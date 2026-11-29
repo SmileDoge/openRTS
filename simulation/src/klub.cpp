@@ -118,9 +118,11 @@ void alsn(KlubState& s, const KlubInputs& in) {
     // lower speed now by the curve (0.08 km/h a metre). The signal being
     // nearer is not enough: a yellow's 60 at the entry signal hid the 43 of
     // the side track's switches just past it (testers 2026-11-29).
+    s.target_signal = false;
     if (s.signal.speed_limit >= 0.0f &&
         static_cast<double>(s.signal.speed_limit) * 3.6 + static_cast<double>(s.signal.distance) * 0.08 <
             static_cast<double>(s.target_speed) + static_cast<double>(s.target_distance) * 0.08) {
+        s.target_signal = true;
         s.target_speed = static_cast<float>(kmh_of(s.signal.speed_limit));
         s.target_distance = s.signal.distance;
     }
@@ -133,6 +135,35 @@ void alsn(KlubState& s, const KlubInputs& in) {
     if (s.saut_from_50 > 9999.0f) s.saut_from_50 = 0.0f;
     s.signal_metres = static_cast<float>(whole(s.signal.distance));
 }
+
+} // namespace
+
+std::string klub_why_text(const KlubState& s) {
+    const auto speed = static_cast<int>(std::lround(s.why_speed));
+    const auto metres = static_cast<int>(std::lround(s.why_distance));
+    const auto ahead = [&](const char* what) { return std::string(what) + " " + std::to_string(speed) + " через " + std::to_string(metres) + " м"; };
+    switch (static_cast<KlubWhy>(s.why)) {
+    case KlubWhy::none: return {};
+    case KlubWhy::limit: return "ограничение пути " + std::to_string(speed);
+    case KlubWhy::limit_switch: return "стрелка по отклонению (ЭК) " + std::to_string(speed);
+    case KlubWhy::limit_rising: return "ограничение " + std::to_string(speed) + " до прохода длины поезда";
+    case KlubWhy::curve_signal: return ahead("торможение к светофору:");
+    case KlubWhy::curve_stop: return "торможение к светофору: остановка через " + std::to_string(metres) + " м";
+    case KlubWhy::curve_limit: return ahead("торможение к ограничению");
+    case KlubWhy::curve_switch: return ahead("торможение к стрелке по отклонению (ЭК)");
+    case KlubWhy::red_yellow: return "КЖ: 60";
+    case KlubWhy::button_20: return "кнопка 20";
+    case KlubWhy::no_codes: return "нет кодов АЛСН";
+    case KlubWhy::white: return "белый: 40";
+    case KlubWhy::white_speed: return "белый: " + std::to_string(speed) + " (введена)";
+    case KlubWhy::shunting: return "маневровый режим: 60";
+    case KlubWhy::saut: return "САУТ " + std::to_string(speed);
+    case KlubWhy::floor_10: return "не ниже 10";
+    }
+    return {};
+}
+
+namespace {
 
 // _Run before the КЛУБ: the ALSN delay; Б after КЖ is К.
 void delay(KlubState& s, const KlubSettings& k, const KlubInputs& in) {
@@ -230,12 +261,24 @@ void update(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sou
         }
     }
     // The curve: 0.08 km/h a metre.
+    // The limit in force: a switch's, one waiting for the train's length, the route's.
+    const auto by_limit = [&] {
+        const auto why = (s.limit_marks & 0x40000) ? KlubWhy::limit_rising : in.limit_switch ? KlubWhy::limit_switch : KlubWhy::limit;
+        s.why = static_cast<std::uint8_t>(why);
+        s.why_speed = s.limit;
+        s.why_distance = 0.0f;
+    };
+    s.why = static_cast<std::uint8_t>(KlubWhy::none);
     if (aspect <= 1 && in.powered && klub_ek(s)) {
         if (static_cast<float>(whole(s.limit)) * 12.5f <= s.signal_metres) {
             s.marks &= ~2u;
             s.permitted = s.limit;
+            by_limit();
         } else {
             s.permitted = static_cast<float>(static_cast<double>(s.signal_metres) * 0.08);
+            s.why = static_cast<std::uint8_t>(KlubWhy::curve_stop);
+            s.why_speed = 0.0f;
+            s.why_distance = s.signal_metres;
             if (!(s.marks & 2)) {
                 s.marks |= 2;
                 sound.notice();
@@ -248,29 +291,50 @@ void update(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sou
             (forced && s.target_speed <= 0.0f)) {
             s.marks &= ~2u;
             s.permitted = s.limit;
+            by_limit();
         } else {
             s.permitted = static_cast<float>(static_cast<double>(s.target_distance) * 0.08 + s.target_speed);
+            const auto why = s.target_signal ? KlubWhy::curve_signal : in.next_limit_switch ? KlubWhy::curve_switch : KlubWhy::curve_limit;
+            s.why = static_cast<std::uint8_t>(why);
+            s.why_speed = s.target_speed;
+            s.why_distance = s.target_distance;
             if (!(s.marks & 2)) {
                 s.marks |= 2;
                 sound.notice();
             }
         }
     }
+    const auto set_why = [&](const KlubWhy why, const float speed) {
+        s.why = static_cast<std::uint8_t>(why);
+        s.why_speed = speed;
+        s.why_distance = 0.0f;
+    };
     if (aspect == 1) {
         s.signal.speed_limit = 0.0f;
-        if (s.permitted > 60.0f) s.permitted = 60.0f;
+        if (s.permitted > 60.0f) {
+            s.permitted = 60.0f;
+            set_why(KlubWhy::red_yellow, 60.0f);
+        }
     }
-    if (s.permitted < 10.0f) s.permitted = 10.0f;
+    if (s.permitted < 10.0f) {
+        s.permitted = 10.0f;
+        set_why(KlubWhy::floor_10, 10.0f);
+    }
     if (aspect >= 2 && aspect != 8) s.flags &= ~f::permit_20;
     if (aspect != 0 && aspect != 8) s.flags &= ~f::white_permit;
     if (s.flags & f::permit_20) {
-        if (no_codes(aspect) || aspect == 1) s.permitted = 20.0f;
+        if (no_codes(aspect) || aspect == 1) {
+            s.permitted = 20.0f;
+            set_why(KlubWhy::button_20, 20.0f);
+        }
     } else if (no_codes(aspect)) {
         s.permitted = 0.0f;
+        set_why(KlubWhy::no_codes, 0.0f);
     }
     if ((s.flags & f::white_permit) && no_codes(aspect)) {
         aspect = 2;
         s.permitted = 40.0f;
+        set_why(KlubWhy::white, 40.0f);
     }
     const double kmh = kmh_of(in.speed);
     if (kmh <= s.permitted) s.flags &= ~f::over_permitted;
@@ -284,11 +348,16 @@ void update(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sou
     if (s.flags & f::white_799) {
         aspect = 2;
         s.permitted = static_cast<float>(s.white_speed);
+        set_why(KlubWhy::white_speed, s.permitted);
     }
-    if ((s.flags & f::white_809) && aspect == 2) s.permitted = static_cast<float>(s.white_speed);
+    if ((s.flags & f::white_809) && aspect == 2) {
+        s.permitted = static_cast<float>(s.white_speed);
+        set_why(KlubWhy::white_speed, s.permitted);
+    }
     if (!(s.flags & f::train_mode)) {
         aspect = 2;
         s.permitted = 60.0f;
+        set_why(KlubWhy::shunting, 60.0f);
     }
     // Periodic vigilance.
     if (!(k.setup & 4) || (s.device & d::tskbm_on) || (in.speed <= 0.1f && in.speed >= -0.1f) || (s.flags & f::traction_262)) {
@@ -375,12 +444,14 @@ void update(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sou
             if (s.drawn_permitted > saut_permitted) {
                 s.drawn_permitted = saut_permitted;
                 s.saut_rules = true;
+                set_why(KlubWhy::saut, saut_permitted);
             }
         } else if (static_cast<double>(saut_permitted) + 5.0 < static_cast<double>(s.drawn_permitted)) {
             // Without the УКБМ Brakes.dll keeps it (the ЭП1's run:
             // klub_ep1): the permitted speed itself.
             s.permitted = s.drawn_permitted = static_cast<float>(static_cast<double>(saut_permitted) + 5.0);
             s.saut_rules = true;
+            set_why(KlubWhy::saut, s.permitted);
         }
     }
     if (s.drawn_permitted < 0.0f) s.drawn_permitted = 0.0f;

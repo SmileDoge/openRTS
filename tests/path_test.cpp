@@ -16,6 +16,7 @@
 #include <openrts/simulation/speed_limits.hpp>
 #include <openrts/simulation/traffic.hpp>
 #include <openrts/simulation/train.hpp>
+#include <openrts/simulation/train_run.hpp>
 #include <openrts/simulation/train_route.hpp>
 
 namespace {
@@ -334,6 +335,36 @@ void test_traffic() {
         check(p && p->finished && a.speed() == 0.0 && p->head <= end + 0.01 && p->head > end - 2.0,
               "it stands at its end point (within 1 m short of it)");
         for (const auto& car : a.cars()) check(car.velocity == 0.0f, "its cars stand as one");
+
+        // The same run as the simulation's step (train_run.hpp, the viewer's
+        // and the server's): step_traffic then step_physics, the same speeds
+        // and end (docs/car-architecture.md step 5).
+        auto net_b = station();
+        simulation::TrainRun run;
+        run.train = std::make_unique<simulation::Train>(stock.cars());
+        run.role = simulation::TrainRole::ai;
+        run.freight = true;
+        check(run.train->place(*net_b, 1, 300.0, true, &error), "the run's train placed: " + error);
+        run.train->set_kinematic(true);
+        simulation::Dispatcher dispatcher_b(*net_b);
+        dispatcher_b.assign(run.train->id(), east, simulation::build_route(*net_b, east));
+        const simulation::SpeedLimits limits_b(*net_b, 0.0f);
+        run.traffic = std::make_unique<TrafficDriver>(TrafficSettings{.max_speed = 20.0f, .acceleration = 0.5f, .deceleration = 0.5f});
+        const std::vector<const simulation::Train*> trains_b{run.train.get()};
+        dispatcher_b.update(trains_b);
+        std::vector<simulation::TrainRun*> runs{&run};
+        double top_b = 0.0;
+        for (int i = 0; i < static_cast<int>(600.0 / simulation::train_step); ++i) {
+            simulation::step_sleep(runs);
+            check(simulation::step_traffic(runs, {.dispatcher = dispatcher_b, .signals = nullptr, .limits = limits_b}).empty(), "no coupling");
+            (void)simulation::step_physics(runs);
+            dispatcher_b.update(trains_b);
+            top_b = (std::max)(top_b, run.train->speed());
+            if (const auto* q = dispatcher_b.progress(run.train->id()); q && q->finished) break;
+        }
+        const auto* q = dispatcher_b.progress(run.train->id());
+        check(q && p && q->finished && std::abs(q->head - p->head) < 0.01 && std::abs(top_b - top) < 1e-6,
+              "the run's step: the same top speed and end as the controller stepped by hand");
     }
 
     // A block point holds it short of the point; released, it goes on.

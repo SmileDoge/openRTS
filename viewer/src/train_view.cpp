@@ -284,42 +284,10 @@ struct TrainView::Car {
     std::vector<std::vector<std::uint32_t>> pending_aux_triggers; // per library
 };
 
-struct TrainView::Unit {
-    std::unique_ptr<simulation::Train> train;
+// The simulation's train (simulation::TrainRun: the train, its role,
+// traffic, the DLL host's place, ...) and what draws it.
+struct TrainView::Unit : simulation::TrainRun {
     std::vector<Car> cars;
-    Role role = Role::standing;
-    std::string name;
-    bool freight = true; // no passenger cars: freight speed limits
-    // The server's category in a network game (0x4607 / 0x4605); without
-    // one, from the cars (`freight`).
-    std::optional<simulation::TrainCategory> category;
-    // Put down from Track control as cold, on or running (TrainView::spawn):
-    // its DLLs' start when the player takes it; none: the Train window's.
-    std::optional<int> start_state;
-    // RTS's "Cast to PLAYER" (2026-11-22): a standing train whose DLLs run
-    // in the host beside the driven one (as its cut-off parts' do), so it
-    // stays as it was left and the player can get in. Track control puts
-    // trains down so; "Static" ends it (the DLLs keep their state parked).
-    bool live = false;
-    [[nodiscard]] simulation::TrainCategory speed_category() const noexcept {
-        return category.value_or(simulation::category_from_cars(freight));
-    }
-    // Role::ai: RTS's traffic (docs/traffic.md), one body on its path; the
-    // scenario's speeds and rates, else default_traffic_settings.
-    std::unique_ptr<simulation::TrafficDriver> traffic;
-    std::optional<simulation::TrafficSettings> traffic_settings;
-    TrafficTuning tuning; // Track control's own (not a scenario's)
-    simulation::TrafficPlatformStops platform_stops;
-    // A scenario's traffic train: removed at its path's end (not NO_REMOVE)
-    // or at its remove time, and then only away from the player unless
-    // FORCE_REMOVAL; WaitHere's time left (infinity: for good).
-    bool scenario_traffic = false;
-    bool remove_at_end = true;
-    bool force_removal = false;
-    std::optional<std::int32_t> remove_time;
-    double wait_here = 0.0;
-    float wait_left = -1.0f; // s still to wait at a waiting point
-    float still = 0.0f;      // s standing still (RTS: a LOOSE train becomes STATIC after 30 s)
     std::vector<simulation::CarPlacement> previous, current;
     std::vector<double> previous_travelled, current_travelled;
     // Each car's bogies' wheels turned (CarState::rolled: they stand in a
@@ -332,18 +300,10 @@ struct TrainView::Unit {
     // The bodies on their springs (CarState::body) at the last two steps:
     // drawn between them like the placements, not stepping at 20 Hz.
     std::vector<BodyOffset> previous_body, current_body;
-    // Its cars are in the DLL host (the driven train, or a part cut off from
-    // it): host_train is its train there (0: the driven one).
-    bool host = false;
-    std::size_t host_train = SIZE_MAX;
-    // Driven by another client: moved by the network, no physics (add_remote).
-    bool remote = false;
     // A remote train as its owner sent it for his helpers (0x45E5): its
     // driven car, that car's УР and the couplers' forces for F5 (the air
     // and the cars' forces go into its cars' states).
     std::optional<ShownCars> shown;
-    // A scenario's train: its service and number in it (start_activity).
-    std::optional<std::pair<std::uint32_t, std::uint32_t>> activity_id;
 
     // Both interpolation ends at the train's present state.
     void settle() {
@@ -2599,67 +2559,19 @@ void TrainView::step_trains() {
         break; // the list changed; the rest meet on the next step
     }
 
-    // STATIC consists (RTS train type 0): a standing train with nobody at
-    // its handles goes to sleep after 30 s below 0.3 m/s, as RTS turns a
-    // LOOSE train STATIC (0x424488); a meeting that moved it wakes it (RTS:
-    // pushed without coupling it becomes LOOSE and moves on).
-    for (auto& unit : units_) {
-        auto& train = *unit.train;
-        if (unit.remote) continue;
-        if (train.asleep()) {
-            if (unit.role != Role::standing || std::abs(train.speed()) > 0.01) {
-                train.set_asleep(false);
-                unit.still = 0.0f;
-            }
-            continue;
-        }
-        if (unit.role != Role::standing || !train.placed() || train.derailed()) {
-            unit.still = 0.0f;
-            continue;
-        }
-        unit.still = std::abs(train.speed()) < 0.3 ? unit.still + static_cast<float>(simulation::train_step) : 0.0f;
-        if (unit.still > 30.0f) train.set_asleep(true);
-    }
-    // Traffic (RTS's TRAFFIC trains, docs/traffic.md): its controller sets
-    // the acceleration of the one body; the others' ends ahead stop it.
-    std::vector<simulation::Train*> placed_trains;
-    for (auto& unit : units_)
-        if (unit.train->placed()) placed_trains.push_back(unit.train.get());
-    std::vector<std::pair<std::size_t, bool>> traffic_couplings; // unit, its leading end the front
-    for (auto& unit : units_) {
-        if (unit.role != Role::ai || !unit.traffic || !unit.train->placed() || unit.remote) continue;
-        auto orders = simulation::traffic_orders(*unit.train, *dispatcher_, signals_, *limits_, unit.speed_category(),
-                                                 unit.traffic->settings(), unit.wait_left, placed_trains);
-        if (unit.tuning.stop_at_platforms)
-            simulation::platform_stop_orders(*unit.train, *dispatcher_, (std::max)(unit.tuning.platform_wait, 1.0f), unit.platform_stops, orders);
-        // Coupling to a train standing ahead (Track control's "couples"):
-        // no stop 10 m short of it, a creep at 1 m/s over the last 15 m, the
-        // couplers met (coupled after the step, the units then merged).
-        if (unit.tuning.couple && !orders.hold) {
-            const auto* progress = dispatcher_->progress(unit.train->id());
-            const bool lead = progress ? progress->front_leads : true;
-            if (const auto contact = simulation::end_contact(*unit.train, lead, placed_trains, 80.0);
-                contact && std::abs(contact->other->speed()) < 0.01) {
-                const double gap = contact->gap;
-                std::erase_if(orders.targets, [&](const simulation::TrafficTarget& t) {
-                    return t.speed <= 0.0f && t.distance >= gap - 15.0 && t.distance <= gap + 1.0;
-                });
-                orders.targets.push_back({1.0f, gap - 15.0});
-                orders.targets.push_back({0.0f, gap - 0.2});
-                if (gap < 1.0 && std::abs(unit.train->speed()) < 0.02)
-                    traffic_couplings.push_back({static_cast<std::size_t>(&unit - units_.data()), lead});
-            }
-        }
-        if (unit.wait_here > 0.0) {
-            orders.hold = true;
-            if (std::abs(unit.train->speed()) < 0.05) unit.wait_here -= simulation::train_step;
-        }
-        unit.traffic->step(simulation::train_step, *unit.train, orders);
-    }
+    // The simulation's step (train_run.hpp): the sleep of STATIC consists,
+    // traffic, physics; what it returns answered here (couplings, cuts,
+    // sounds, messages).
+    std::vector<simulation::TrainRun*> runs;
+    runs.reserve(units_.size());
+    for (auto& unit : units_) runs.push_back(&unit);
+    simulation::step_sleep(runs);
+    const auto traffic_couplings = simulation::step_traffic(runs, {.dispatcher = *dispatcher_, .signals = signals_, .limits = *limits_});
     // The traffic trains up against the cars they couple to: coupled, the
     // traffic train going on with them (its path and settings kept).
     for (auto it = traffic_couplings.rbegin(); it != traffic_couplings.rend(); ++it) {
-        const auto [u, front] = *it;
+        const auto u = it->run;
+        const auto front = it->front;
         if (u >= units_.size()) continue;
         const auto n = units_[u].cars.size();
         if (n == 0) continue;
@@ -2668,11 +2580,15 @@ void TrainView::step_trains() {
             std::cout << "traffic " << name << ": coupled, " << message_ << std::endl;
     }
     std::vector<std::pair<std::size_t, std::size_t>> breaks;
-    for (std::size_t u = 0; u < units_.size(); ++u) {
+    // The couplings above may have merged units: the runs again.
+    runs.clear();
+    for (auto& unit : units_) runs.push_back(&unit);
+    for (const auto& happened : simulation::step_physics(runs)) {
+        const auto u = happened.run;
+        if (u >= units_.size()) continue;
         auto& unit = units_[u];
-        if (unit.remote) continue;
-        unit.train->step();
-        for (const auto& event : unit.train->take_events()) {
+        {
+            const auto& event = happened.event;
             auto* car = event.car < unit.cars.size() ? &unit.cars[event.car] : nullptr;
             switch (event.kind) {
             case simulation::TrainEventKind::joint:
@@ -10553,6 +10469,16 @@ simulation::TapeRecord TrainView::tape_record(const std::size_t u, const std::si
     r.length = train.length();
     r.season = season_;
     r.weather = weather_;
+    // openRTS's КЛУБ: its permitted speed and why (the tape's 47, 48), the
+    // car's own or the driven car's.
+    if (u == 0 && legacy_) {
+        const auto* klub = legacy_->klub_state(i);
+        if (!klub) klub = legacy_->klub_state(driven_car());
+        if (klub) {
+            r.klub_permitted = simulation::klub_why_permitted(*klub);
+            r.klub_why = simulation::klub_why_text(*klub);
+        }
+    }
     return r;
 }
 
