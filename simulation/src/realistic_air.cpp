@@ -47,6 +47,13 @@ constexpr float emergency_rate = -2.5f;    // atm/s: only a pipe vented right th
 constexpr float relay_gain = 0.40f;        // m³/(s·atm)
 constexpr float relay_feed = 0.150f;       // m³·atm/s
 constexpr float relay_vent = 0.080f;
+// The 395's atmospheric channel of the equalising piston (the TM excess after
+// I): a real orifice, so its flow falls with the pipe pressure; the chamber
+// itself is a 0.1 l volume and vents in milliseconds, while the train's pipe
+// follows through this. Sized for the real I -> II equalisation: 8 -> 5 atm at
+// the engine in about half a second to a second, not the relay's service vent
+// and not the earlier 15 s crawl.
+constexpr float crane_vent_gain = 0.015f;  // m³/s per atm, 395 chamber target
 // I: the 395's wide channel from the main reservoir straight into the pipe,
 // past the relay (Крылов, «Автоматические тормоза подвижного состава»,
 // 1983, the 395 in I): the pipe at the engine runs ahead of the УР, the
@@ -220,8 +227,9 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 if (d.emergency && !crane) {
                     flow[i] -= emergency_valve * car.pipe * h;
                 } else {
+                    const float vent = crane ? crane_vent_gain * car.pipe : relay_vent;
                     float q = relay_gain * (target - car.pipe);
-                    q = std::clamp(q, -relay_vent, relay_feed);
+                    q = std::clamp(q, -vent, relay_feed);
                     // Feeding needs the main reservoir above the pipe, and
                     // the valve not in III (lap without feed: its leaks are
                     // not made up; until 2026-11-18 it held the pipe as IV).

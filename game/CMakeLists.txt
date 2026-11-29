@@ -9,7 +9,8 @@ if(TARGET openrts_viewer_core)
         src/consist_editor.cpp
         src/scenario_editor.cpp
         src/menu/ui_image.cpp
-        src/menu/ui_sound.cpp)
+        src/menu/ui_sound.cpp
+        src/consist_editor.cpp)
     openrts_configure_target(openrts_game)
     openrts_add_icon(openrts_game)
     openrts_embed_dllhost(openrts_game)

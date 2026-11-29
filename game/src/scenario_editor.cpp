@@ -1,0 +1,2345 @@
+#include "scenario_editor.hpp"
+
+#include "ui_dialog.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <future>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#define IMGUI_DEFINE_MATH_OPERATORS
+#include <imgui.h>
+
+#include <openrts/core/vfs.hpp>
+#include <openrts/formats/activity.hpp>
+#include <openrts/formats/route_world.hpp>
+#include <openrts/formats/track_database.hpp>
+#include <openrts/formats/train_path.hpp>
+#include <openrts/simulation/track_network.hpp>
+#include <openrts/trackmap/track_map.hpp>
+#include <openrts/ui/fonts.hpp>
+
+namespace openrts::game {
+
+namespace {
+
+constexpr ImU32 colour(const int r, const int g, const int b, const int a = 255) {
+    return IM_COL32(r, g, b, a);
+}
+constexpr ImU32 white = colour(245, 247, 250);
+constexpr ImU32 grey = colour(158, 164, 176);
+constexpr ImU32 dim = colour(116, 122, 134);
+constexpr ImU32 accent = colour(82, 132, 255);
+constexpr ImU32 panel = colour(20, 22, 26, 238);
+constexpr ImU32 panel_line = colour(255, 255, 255, 28);
+constexpr ImU32 row_hover = colour(32, 35, 42, 255);
+constexpr ImU32 danger = colour(255, 112, 112);
+constexpr ImU32 good = colour(126, 214, 148);
+
+constexpr ImVec4 text_grey{0.62f, 0.64f, 0.69f, 1.0f};
+constexpr ImVec4 text_dim{0.46f, 0.48f, 0.53f, 1.0f};
+constexpr ImVec4 text_white{0.96f, 0.97f, 0.98f, 1.0f};
+constexpr ImVec4 text_danger{1.0f, 0.44f, 0.44f, 1.0f};
+constexpr ImVec4 text_good{0.49f, 0.84f, 0.58f, 1.0f};
+
+std::string lower(const std::string_view text) { return core::fold_case(text); }
+
+bool has_extension(const std::string_view name, const std::string_view extension) {
+    if (name.size() < extension.size()) return false;
+    return lower(name.substr(name.size() - extension.size())) == extension;
+}
+
+void text_at(ImDrawList* draw, ImFont* font, const float size, const ImVec2 at, const ImU32 colour_,
+             const std::string_view text) {
+    draw->AddText(font, size, at, colour_, text.data(), text.data() + text.size());
+}
+
+ImVec2 text_size(ImFont* font, const float size, const std::string_view text) {
+    return font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.data(), text.data() + text.size());
+}
+
+bool panel_begin(const char* id, const ImVec2 size, const float radius = 16.0f, const bool scroll = false) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, panel);
+    ImGui::PushStyleColor(ImGuiCol_Border, panel_line);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, radius);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 14.0f));
+    const ImGuiWindowFlags flags = scroll ? ImGuiWindowFlags_None : (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    return ImGui::BeginChild(id, size, ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, flags);
+}
+
+void panel_end() {
+    ImGui::EndChild();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+}
+
+bool menu_button(const char* label, const ImVec2 size = {0.0f, 0.0f}, const bool primary = false) {
+    if (primary) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.32f, 0.52f, 1.0f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.40f, 0.60f, 1.0f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.26f, 0.44f, 0.90f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_Text, text_white);
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.13f, 0.14f, 0.17f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.19f, 0.21f, 0.26f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.23f, 0.26f, 0.32f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_Text, text_white);
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4{1.0f, 1.0f, 1.0f, 0.10f});
+    const bool pressed = ImGui::Button(label, size);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(4);
+    return pressed;
+}
+
+void section(const char* text) {
+    ImGui::Dummy(ImVec2{0.0f, 6.0f});
+    ImGui::TextColored(text_grey, "%s", text);
+    ImGui::Separator();
+    ImGui::Dummy(ImVec2{0.0f, 2.0f});
+}
+
+std::string utf8_path(const std::filesystem::path& path) {
+    const auto text = path.u8string();
+    return std::string(text.begin(), text.end());
+}
+
+std::string virtual_text(const std::filesystem::path& path) {
+    std::string text = utf8_path(path);
+    std::replace(text.begin(), text.end(), '\\', '/');
+    return text;
+}
+
+std::string trim(std::string text) {
+    const auto not_space = [](const unsigned char c) { return c != ' ' && c != '\t' && c != '\r' && c != '\n'; };
+    text.erase(text.begin(), std::find_if(text.begin(), text.end(), not_space));
+    text.erase(std::find_if(text.rbegin(), text.rend(), not_space).base(), text.end());
+    return text;
+}
+
+bool text_input(const char* id, std::string& value, const std::size_t capacity = 256, const ImGuiInputTextFlags flags = 0) {
+    std::vector<char> buffer(capacity, '\0');
+    std::snprintf(buffer.data(), capacity, "%s", value.c_str());
+    if (ImGui::InputText(id, buffer.data(), capacity, flags)) {
+        value.assign(buffer.data());
+        return true;
+    }
+    return false;
+}
+
+bool text_area(const char* id, std::string& value, const std::size_t capacity = 1024) {
+    std::vector<char> buffer(capacity, '\0');
+    std::snprintf(buffer.data(), capacity, "%s", value.c_str());
+    if (ImGui::InputTextMultiline(id, buffer.data(), capacity, ImVec2{-1.0f, 80.0f})) {
+        value.assign(buffer.data());
+        return true;
+    }
+    return false;
+}
+
+bool list_combo(const char* id, int& index, const std::vector<std::string>& items, const char* empty = "—") {
+    const std::string preview = index >= 0 && static_cast<std::size_t>(index) < items.size() ? items[static_cast<std::size_t>(index)] : empty;
+    bool changed = false;
+    if (ImGui::BeginCombo(id, preview.c_str())) {
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Selectable(items[i].c_str(), static_cast<int>(i) == index)) {
+                index = static_cast<int>(i);
+                changed = true;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+std::string time_text(const int seconds) {
+    const int clamped = std::clamp(seconds, 0, 24 * 3600 - 1);
+    char buffer[16];
+    std::snprintf(buffer, sizeof(buffer), "%02d:%02d", clamped / 3600, (clamped / 60) % 60);
+    return buffer;
+}
+
+bool time_edit(const char* id, int& seconds, const int max_hours = 23) {
+    int hours = std::clamp(seconds / 3600, 0, max_hours);
+    int minutes = std::clamp((seconds / 60) % 60, 0, 59);
+    ImGui::PushID(id);
+    ImGui::SetNextItemWidth(74.0f);
+    bool changed = ImGui::DragInt("##hours", &hours, 0.2f, 0, max_hours, "%d ч");
+    ImGui::SameLine(0.0f, 4.0f);
+    ImGui::SetNextItemWidth(74.0f);
+    changed |= ImGui::DragInt("##minutes", &minutes, 0.4f, 0, 59, "%d мин");
+    ImGui::PopID();
+    if (changed) seconds = std::clamp(hours, 0, max_hours) * 3600 + std::clamp(minutes, 0, 59) * 60;
+    return changed;
+}
+
+bool optional_time(const char* id, std::optional<std::int32_t>& value, const int max_hours = 23) {
+    bool has = value.has_value();
+    bool changed = false;
+    ImGui::PushID(id);
+    if (ImGui::Checkbox("##given", &has)) {
+        changed = true;
+        if (has) value = value.value_or(0);
+        else value.reset();
+    }
+    if (has) {
+        ImGui::SameLine(0.0f, 6.0f);
+        int seconds = value.value_or(0);
+        if (time_edit("##at", seconds, max_hours)) {
+            value = seconds;
+            changed = true;
+        }
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+bool optional_speed(const char* id, std::optional<float>& value) {
+    bool has = value.has_value();
+    bool changed = false;
+    ImGui::PushID(id);
+    if (ImGui::Checkbox("##given", &has)) {
+        changed = true;
+        if (has) value = value.value_or(0.0f);
+        else value.reset();
+    }
+    if (has) {
+        ImGui::SameLine(0.0f, 6.0f);
+        float kmh = value.value_or(0.0f) * 3.6f;
+        ImGui::SetNextItemWidth(120.0f);
+        if (ImGui::DragFloat("##kmh", &kmh, 0.5f, 0.0f, 250.0f, "%.0f км/ч")) {
+            value = std::max(0.0f, kmh) / 3.6f;
+            changed = true;
+        }
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+formats::ActivityPoint to_activity(const simulation::TrackPoint& point) {
+    return formats::ActivityPoint{point.tile_x, point.tile_z, point.x, point.y, point.z};
+}
+
+simulation::TrackPoint to_track(const formats::ActivityPoint& point) {
+    simulation::TrackPoint track;
+    track.tile_x = point.tile_x;
+    track.tile_z = point.tile_z;
+    track.x = point.x;
+    track.y = point.y;
+    track.z = point.z;
+    return track;
+}
+
+double world_x(const formats::ActivityPoint& point) { return static_cast<double>(point.tile_x) * formats::route_tile_size + point.x; }
+double world_z(const formats::ActivityPoint& point) { return static_cast<double>(point.tile_z) * formats::route_tile_size + point.z; }
+
+// The point on the other side of `start` from `heading`: the same train
+// standing the other way round.
+formats::ActivityPoint mirrored(const formats::ActivityPoint& start, const formats::ActivityPoint& heading) {
+    const double x = 2.0 * world_x(start) - world_x(heading);
+    const double z = 2.0 * world_z(start) - world_z(heading);
+    const int tile_x = static_cast<int>(std::floor(x / formats::route_tile_size));
+    const int tile_z = static_cast<int>(std::floor(z / formats::route_tile_size));
+    return formats::ActivityPoint{tile_x, tile_z, x - static_cast<double>(tile_x) * formats::route_tile_size, start.y,
+                                  z - static_cast<double>(tile_z) * formats::route_tile_size};
+}
+
+std::string first_letter(const std::string& text) {
+    if (text.empty()) return "?";
+    std::size_t length = 1;
+    const unsigned char lead = static_cast<unsigned char>(text.front());
+    if ((lead & 0xE0u) == 0xC0u) length = 2;
+    else if ((lead & 0xF0u) == 0xE0u) length = 3;
+    else if ((lead & 0xF8u) == 0xF0u) length = 4;
+    return text.substr(0, std::min(length, text.size()));
+}
+
+const char* service_short(const formats::ActivityServiceType type) {
+    switch (type) {
+    case formats::ActivityServiceType::player: return "PLAYER";
+    case formats::ActivityServiceType::standing: return "STATIC";
+    case formats::ActivityServiceType::traffic: return "TRAFFIC";
+    default: return "OTHER";
+    }
+}
+
+const char* service_ru(const formats::ActivityServiceType type) {
+    switch (type) {
+    case formats::ActivityServiceType::player: return "Игровая";
+    case formats::ActivityServiceType::standing: return "Стоянка";
+    case formats::ActivityServiceType::traffic: return "Трафик";
+    default: return "Другая";
+    }
+}
+
+ImU32 service_colour(const formats::ActivityServiceType type) {
+    switch (type) {
+    case formats::ActivityServiceType::player: return accent;
+    case formats::ActivityServiceType::standing: return good;
+    case formats::ActivityServiceType::traffic: return colour(240, 170, 90);
+    default: return grey;
+    }
+}
+
+std::string sanitise_stem(const std::string& name) {
+    std::string out;
+    for (const unsigned char byte : name) {
+        if (byte >= 128 || std::isalnum(byte) || byte == ' ' || byte == '-' || byte == '_') out.push_back(static_cast<char>(byte));
+        else out.push_back('_');
+    }
+    out = trim(out);
+    while (out.find("  ") != std::string::npos) out.replace(out.find("  "), 2, " ");
+    if (out.empty()) out = "scenario";
+    return out;
+}
+
+} // namespace
+
+struct ScenarioEditor::Impl {
+    std::shared_ptr<core::Vfs> vfs;
+    std::filesystem::path root;
+    bool loaded = false;
+    bool active = false;
+    bool back_requested = false;
+
+    std::vector<std::string> routes;
+    std::vector<std::string> consists;
+    int route_index = -1;
+    std::vector<formats::TrainPath> paths;
+
+    struct Row {
+        std::string file;
+        std::string name;
+        formats::Activity activity;
+    };
+    std::vector<Row> rows;
+    int scenario_index = -1;
+
+    formats::Activity document;
+    std::string file_stem;
+    bool has_document = false;
+    bool exists = false;
+    bool dirty = false;
+
+    int selected_service = -1;
+    int selected_train = -1;
+    int selected_stop = -1;
+    int selected_global_event = -1;
+    int selected_service_event = -1;
+    int selected_menu = -1;
+
+    // "Взять сигнал с карты" for a SignalOverride block: the scope of the
+    // event and the path to the block inside its tree.
+    bool picking_signal = false;
+    bool pick_global = true;
+    int pick_service = -1;
+    int pick_event = -1;
+    bool pick_outcome = false;
+    std::string pick_path;
+
+    struct NetworkResult {
+        std::unique_ptr<simulation::TrackNetwork> network;
+        std::string error;
+    };
+    std::unique_ptr<simulation::TrackNetwork> network;
+    std::unique_ptr<trackmap::TrackMap> map;
+    std::future<NetworkResult> network_future;
+    bool network_loading = false;
+    bool map_fitted = false;
+    bool want_fit = false;
+    std::string network_error;
+    std::vector<std::string> stations;
+
+    std::string status;
+    bool status_error = false;
+    std::vector<std::string> problems;
+
+    enum class Pending { none, back, route, scenario, create, duplicate };
+    Pending pending = Pending::none;
+    int pending_index = -1;
+    bool open_discard = false;
+    bool open_delete = false;
+
+    // --- content -----------------------------------------------------------
+
+    void set_content(std::shared_ptr<core::Vfs> content, std::filesystem::path installation) {
+        if (loaded && vfs == content && root == installation) return;
+        vfs = std::move(content);
+        root = std::move(installation);
+        loaded = true;
+        rescan();
+    }
+
+    void rescan() {
+        stop_network();
+        routes.clear();
+        consists.clear();
+        paths.clear();
+        route_index = -1;
+        rows.clear();
+        scenario_index = -1;
+        document = {};
+        file_stem.clear();
+        has_document = false;
+        exists = false;
+        dirty = false;
+        selected_service = selected_train = selected_stop = -1;
+        status.clear();
+        status_error = false;
+        if (!vfs) {
+            status = "Папка игры не задана: выберите её в настройках.";
+            status_error = true;
+            return;
+        }
+        scan_routes();
+        scan_consists();
+        if (routes.empty()) {
+            status = "В этой папке нет маршрутов (ROUTES).";
+            status_error = true;
+            return;
+        }
+    }
+
+    void scan_routes() {
+        const auto folder = core::VirtualPath::parse("ROUTES");
+        if (!folder) return;
+        for (const auto& entry : vfs->list(*folder)) {
+            if (!entry.directory) continue;
+            bool track = false;
+            for (const auto& file : vfs->list(entry.path))
+                if (!file.directory && has_extension(file.path.filename(), ".trk")) track = true;
+            if (track) routes.emplace_back(entry.path.filename());
+        }
+        std::sort(routes.begin(), routes.end(),
+                  [](const std::string& a, const std::string& b) { return core::fold_case(a) < core::fold_case(b); });
+    }
+
+    void scan_consists() {
+        std::set<std::string> seen;
+        std::vector<core::VirtualPath> stack;
+        for (const auto* name : {"TRAINS/CONSISTS_RTS", "TRAINS/CONSISTS"})
+            if (const auto folder = core::VirtualPath::parse(name)) stack.push_back(*folder);
+        while (!stack.empty()) {
+            const auto folder = stack.back();
+            stack.pop_back();
+            for (const auto& entry : vfs->list(folder)) {
+                if (entry.directory) {
+                    stack.push_back(entry.path);
+                    continue;
+                }
+                std::string name(entry.path.filename());
+                if (!has_extension(name, ".con")) continue;
+                name.resize(name.size() - 4);
+                if (seen.insert(core::fold_case(name)).second) consists.push_back(name);
+            }
+        }
+        std::sort(consists.begin(), consists.end(),
+                  [](const std::string& a, const std::string& b) { return core::fold_case(a) < core::fold_case(b); });
+    }
+
+    [[nodiscard]] std::optional<core::VirtualPath> route_path() const {
+        if (route_index < 0 || static_cast<std::size_t>(route_index) >= routes.size()) return std::nullopt;
+        return core::VirtualPath::parse("ROUTES/" + routes[static_cast<std::size_t>(route_index)]);
+    }
+
+    void select_route(const int index) {
+        if (index < 0 || static_cast<std::size_t>(index) >= routes.size()) return;
+        if (index == route_index) return;
+        const auto route = core::VirtualPath::parse("ROUTES/" + routes[static_cast<std::size_t>(index)]);
+        if (!route) return;
+        stop_network();
+        route_index = index;
+        paths = formats::load_train_paths(*vfs, *route);
+        refresh_scenarios();
+        start_network();
+    }
+
+    void refresh_scenarios() {
+        rows.clear();
+        scenario_index = -1;
+        document = {};
+        file_stem.clear();
+        has_document = false;
+        exists = false;
+        dirty = false;
+        selected_service = selected_train = selected_stop = -1;
+        selected_global_event = selected_service_event = -1;
+        selected_menu = -1;
+        picking_signal = false;
+        const auto route = route_path();
+        if (!route) return;
+        for (auto& file : formats::load_activities(*vfs, *route))
+            rows.push_back(Row{file.file, file.activity.name, std::move(file.activity)});
+        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+            const int by_name = core::fold_case(a.name).compare(core::fold_case(b.name));
+            return by_name != 0 ? by_name < 0 : core::fold_case(a.file) < core::fold_case(b.file);
+        });
+        if (!rows.empty()) select_scenario(0);
+    }
+
+    void select_scenario(const int index) {
+        if (index < 0 || static_cast<std::size_t>(index) >= rows.size()) return;
+        scenario_index = index;
+        document = rows[static_cast<std::size_t>(index)].activity;
+        file_stem = rows[static_cast<std::size_t>(index)].file;
+        has_document = true;
+        exists = true;
+        dirty = false;
+        selected_service = document.services.empty() ? -1 : 0;
+        selected_train = selected_service >= 0 && !document.services[static_cast<std::size_t>(selected_service)].trains.empty() ? 0 : -1;
+        selected_stop = -1;
+        selected_global_event = document.global_events.empty() ? -1 : 0;
+        selected_service_event = -1;
+        selected_menu = document.menus.empty() ? -1 : 0;
+        picking_signal = false;
+        status.clear();
+        status_error = false;
+        if (!document.ok()) {
+            status = "Файл прочитан с ошибкой: " + document.error;
+            status_error = true;
+        }
+    }
+
+    [[nodiscard]] std::string unique_stem(const std::string& base) const {
+        const auto dir = root / "ROUTES" / routes[static_cast<std::size_t>(route_index)] / "RTS_ACT";
+        const auto taken = [&](const std::string& stem) {
+            for (const auto& row : rows)
+                if (core::fold_case(row.file) == core::fold_case(stem)) return true;
+            std::error_code error;
+            return std::filesystem::exists(dir / (stem + ".act"), error);
+        };
+        std::string stem = sanitise_stem(base);
+        if (!taken(stem)) return stem;
+        for (int i = 2; i < 100; ++i) {
+            const std::string candidate = stem + "_" + std::to_string(i);
+            if (!taken(candidate)) return candidate;
+        }
+        return stem + "_new";
+    }
+
+    void new_document() {
+        if (route_index < 0) return;
+        document = {};
+        document.route_id = routes[static_cast<std::size_t>(route_index)];
+        document.name = "Новый сценарий";
+        document.starts_in = "start";
+        document.ends_in = "end";
+        document.start_time = 8 * 3600;
+        document.duration = 3600;
+        document.season = 1;
+        document.weather = 0;
+
+        formats::ActivityService service;
+        service.id = 1;
+        service.name = "Игровая служба";
+        service.type = formats::ActivityServiceType::player;
+        service.type_name = "PLAYER";
+        service.starts = "SINGLE";
+        if (!paths.empty()) service.path = paths.front().file;
+        formats::ActivityTrain train;
+        train.id = 1;
+        if (!consists.empty()) train.consist = consists.front();
+        train.start_time = document.start_time;
+        train.max_speed = 25.0f;
+        train.service_type = "PASSENGER";
+        train.state = 1;
+        service.trains.push_back(train);
+        document.services.push_back(service);
+        document.player_train = formats::Activity::PlayerTrain{1, 1, 0, "CABIN"};
+
+        file_stem = unique_stem("scenario");
+        has_document = true;
+        exists = false;
+        dirty = true;
+        selected_service = 0;
+        selected_train = 0;
+        selected_stop = -1;
+        selected_global_event = -1;
+        selected_service_event = -1;
+        selected_menu = -1;
+        picking_signal = false;
+        status = "Новый сценарий: сохраните его, чтобы он появился в списке.";
+        status_error = false;
+    }
+
+    void duplicate_document() {
+        if (!has_document) return;
+        formats::Activity copy = document;
+        copy.name = document.name.empty() ? "Сценарий (копия)" : document.name + " (копия)";
+        document = std::move(copy);
+        file_stem = unique_stem(document.name);
+        exists = false;
+        dirty = true;
+        status = "Копия создана: сохраните её под своим именем.";
+        status_error = false;
+    }
+
+    bool save_document() {
+        if (!has_document) return false;
+        if (route_index < 0) {
+            status = "Не выбран маршрут.";
+            status_error = true;
+            return false;
+        }
+        if (!event_names_ok()) {
+            status = "У событий есть блоки без имени — заполните их перед сохранением.";
+            status_error = true;
+            return false;
+        }
+        if (!exists) file_stem = unique_stem(document.name);
+        else if (file_stem.empty()) file_stem = unique_stem(document.name);
+        const auto dir = root / "ROUTES" / routes[static_cast<std::size_t>(route_index)] / "RTS_ACT";
+        std::error_code error;
+        std::filesystem::create_directories(dir, error);
+        const auto target = dir / (file_stem + ".act");
+        std::string message;
+        if (!formats::save_activity(target, document, message)) {
+            status = message.empty() ? "Не удалось сохранить сценарий." : message;
+            status_error = true;
+            return false;
+        }
+        exists = true;
+        dirty = false;
+        status = "Сохранено: " + utf8_path(target);
+        status_error = false;
+        bool found = false;
+        for (auto& row : rows) {
+            if (core::fold_case(row.file) != core::fold_case(file_stem)) continue;
+            row.name = document.name;
+            row.activity = document;
+            found = true;
+        }
+        if (!found) rows.push_back(Row{file_stem, document.name, document});
+        for (std::size_t i = 0; i < rows.size(); ++i)
+            if (core::fold_case(rows[i].file) == core::fold_case(file_stem)) scenario_index = static_cast<int>(i);
+        return true;
+    }
+
+    void delete_document() {
+        if (!exists || route_index < 0) return;
+        const auto target = root / "ROUTES" / routes[static_cast<std::size_t>(route_index)] / "RTS_ACT" / (file_stem + ".act");
+        std::error_code error;
+        std::filesystem::remove(target, error);
+        if (error) {
+            status = "Не удалось удалить файл: " + error.message();
+            status_error = true;
+            return;
+        }
+        status = "Удалено: " + utf8_path(target);
+        status_error = false;
+        const int was = scenario_index;
+        refresh_scenarios();
+        if (!rows.empty()) select_scenario(std::min(was, static_cast<int>(rows.size()) - 1));
+    }
+
+    void request(const Pending action, const int index = -1) {
+        if (dirty) {
+            pending = action;
+            pending_index = index;
+            open_discard = true;
+            return;
+        }
+        perform(action, index);
+    }
+
+    void perform(const Pending action, const int index) {
+        switch (action) {
+        case Pending::back:
+            active = false;
+            back_requested = true;
+            break;
+        case Pending::route: select_route(index); break;
+        case Pending::scenario: select_scenario(index); break;
+        case Pending::create: new_document(); break;
+        case Pending::duplicate: duplicate_document(); break;
+        case Pending::none: break;
+        }
+        pending = Pending::none;
+        pending_index = -1;
+    }
+
+    void touch() { dirty = true; }
+
+    // --- track map ---------------------------------------------------------
+
+    void start_network() {
+        stop_network();
+        const auto route = route_path();
+        if (!route) return;
+        const auto content = vfs;
+        const std::string text = route->str();
+        network_loading = true;
+        network_error.clear();
+        network_future = std::async(std::launch::async, [content, text]() {
+            NetworkResult result;
+            const auto parsed = core::VirtualPath::parse(text);
+            if (!parsed) {
+                result.error = "Некорректный путь маршрута.";
+                return result;
+            }
+            result.network = simulation::TrackNetwork::load(*content, *parsed, &result.error);
+            if (!result.network && result.error.empty()) result.error = "Не удалось прочитать путевую сеть.";
+            return result;
+        });
+    }
+
+    void stop_network() {
+        if (network_future.valid()) network_future.wait();
+        network_future = {};
+        network_loading = false;
+        map.reset();
+        network.reset();
+        stations.clear();
+        network_error.clear();
+        map_fitted = false;
+        want_fit = false;
+    }
+
+    void poll_network() {
+        if (!network_loading || !network_future.valid()) return;
+        if (network_future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        auto result = network_future.get();
+        network_loading = false;
+        if (!result.network) {
+            network_error = result.error.empty() ? "Не удалось прочитать путевую сеть." : result.error;
+            return;
+        }
+        network = std::move(result.network);
+        map = std::make_unique<trackmap::TrackMap>(*network, formats::RoutePosition{});
+        map->overlay = [this](ImDrawList* draw) {
+            if (!map) return;
+            if (picking_signal && network) {
+                for (const auto& item : network->database().items) {
+                    if (item.kind != formats::TrackItemKind::signal || !item.has_position) continue;
+                    const auto at = map->screen(
+                        to_track(formats::ActivityPoint{item.tile_x, item.tile_z, item.x, item.y, item.z}));
+                    draw->AddCircleFilled(at, 4.0f, IM_COL32(255, 190, 80, 140), 12);
+                    draw->AddCircle(at, 7.0f, IM_COL32(255, 190, 80, 235), 12, 1.6f);
+                }
+            }
+            const auto* train = selected_train_ptr();
+            if (!train || !train->start || !train->heading) return;
+            const ImVec2 rear = map->screen(to_track(*train->start));
+            const ImVec2 front = map->screen(to_track(*train->heading));
+            trackmap::draw_direction_arrow(draw, front, rear, accent, IM_COL32(0, 0, 0, 200), 6.0f);
+        };
+        collect_stations();
+        want_fit = true;
+    }
+
+    void collect_stations() {
+        stations.clear();
+        if (!network) return;
+        for (const auto& item : network->database().items) {
+            if (item.kind != formats::TrackItemKind::platform) continue;
+            const std::string name = trim(item.station);
+            if (name.empty()) continue;
+            const bool known = std::any_of(stations.begin(), stations.end(), [&](const std::string& station) {
+                return core::fold_case(station) == core::fold_case(name);
+            });
+            if (!known) stations.push_back(name);
+        }
+        std::sort(stations.begin(), stations.end(),
+                  [](const std::string& a, const std::string& b) { return core::fold_case(a) < core::fold_case(b); });
+    }
+
+    [[nodiscard]] std::vector<simulation::TrackPoint> fit_points() const {
+        std::vector<simulation::TrackPoint> points;
+        if (!network) return points;
+        for (std::uint32_t i = 1; i < network->node_count(); ++i) {
+            const auto* node = network->node(i);
+            if (!node) continue;
+            if (node->kind == formats::TrackNodeKind::vector) {
+                if (const auto p = network->point(i, 0.0)) points.push_back(*p);
+                if (const auto p = network->point(i, node->length)) points.push_back(*p);
+            } else if (const auto p = network->node_position(i)) {
+                points.push_back(*p);
+            }
+        }
+        return points;
+    }
+
+    // --- selection helpers -------------------------------------------------
+
+    [[nodiscard]] formats::ActivityService* selected_service_ptr() {
+        if (selected_service < 0 || static_cast<std::size_t>(selected_service) >= document.services.size()) return nullptr;
+        return &document.services[static_cast<std::size_t>(selected_service)];
+    }
+
+    [[nodiscard]] formats::ActivityTrain* selected_train_ptr() {
+        auto* service = selected_service_ptr();
+        if (!service || selected_train < 0 || static_cast<std::size_t>(selected_train) >= service->trains.size()) return nullptr;
+        return &service->trains[static_cast<std::size_t>(selected_train)];
+    }
+
+    [[nodiscard]] formats::ActivityStop* selected_stop_ptr() {
+        auto* train = selected_train_ptr();
+        if (!train || selected_stop < 0 || static_cast<std::size_t>(selected_stop) >= train->schedule.size()) return nullptr;
+        return &train->schedule[static_cast<std::size_t>(selected_stop)];
+    }
+
+    void clamp_selection() {
+        if (document.services.empty()) {
+            selected_service = selected_train = selected_stop = -1;
+            return;
+        }
+        selected_service = std::clamp(selected_service, 0, static_cast<int>(document.services.size()) - 1);
+        auto& service = document.services[static_cast<std::size_t>(selected_service)];
+        if (service.trains.empty()) selected_train = selected_stop = -1;
+        else {
+            selected_train = std::clamp(selected_train, 0, static_cast<int>(service.trains.size()) - 1);
+            auto& schedule = service.trains[static_cast<std::size_t>(selected_train)].schedule;
+            if (schedule.empty()) selected_stop = -1;
+            else selected_stop = std::clamp(selected_stop, 0, static_cast<int>(schedule.size()) - 1);
+        }
+    }
+
+    [[nodiscard]] std::uint32_t next_service_id() const {
+        std::uint32_t id = 0;
+        for (const auto& service : document.services) id = std::max(id, service.id);
+        return id + 1;
+    }
+
+    [[nodiscard]] std::uint32_t next_train_id(const formats::ActivityService& service) const {
+        std::uint32_t id = 0;
+        for (const auto& train : service.trains) id = std::max(id, train.id);
+        return id + 1;
+    }
+
+    void add_service(const formats::ActivityServiceType type) {
+        formats::ActivityService service;
+        service.id = next_service_id();
+        service.type = type;
+        service.type_name = service_short(type);
+        service.name = std::string("Служба ") + std::to_string(service.id);
+        service.starts = type == formats::ActivityServiceType::player ? "SINGLE" : "NONE";
+        if (!paths.empty()) service.path = paths.front().file;
+        formats::ActivityTrain train;
+        train.id = 1;
+        if (!consists.empty()) train.consist = consists.front();
+        if (type == formats::ActivityServiceType::player) {
+            train.start_time = document.start_time;
+            train.state = 1;
+        }
+        train.max_speed = 25.0f;
+        train.service_type = type == formats::ActivityServiceType::traffic ? "FREIGHT" : "PASSENGER";
+        service.trains.push_back(train);
+        document.services.push_back(service);
+        selected_service = static_cast<int>(document.services.size()) - 1;
+        selected_train = 0;
+        selected_stop = -1;
+        touch();
+    }
+
+    void add_train() {
+        auto* service = selected_service_ptr();
+        if (!service) return;
+        formats::ActivityTrain train;
+        train.id = next_train_id(*service);
+        if (!consists.empty()) train.consist = consists.front();
+        train.max_speed = 25.0f;
+        train.service_type = service->type == formats::ActivityServiceType::traffic ? "FREIGHT" : "PASSENGER";
+        if (service->type == formats::ActivityServiceType::player) {
+            train.start_time = document.start_time;
+            train.state = 1;
+        }
+        service->trains.push_back(train);
+        selected_train = static_cast<int>(service->trains.size()) - 1;
+        selected_stop = -1;
+        touch();
+    }
+
+    void add_stop() {
+        auto* train = selected_train_ptr();
+        if (!train) return;
+        formats::ActivityStop stop;
+        if (!stations.empty()) stop.station = stations.front();
+        stop.arrival = document.start_time;
+        stop.departure = document.start_time;
+        train->schedule.push_back(stop);
+        selected_stop = static_cast<int>(train->schedule.size()) - 1;
+        touch();
+    }
+
+    // --- map actions -------------------------------------------------------
+
+    void place_selected(const simulation::TrackLocation& location) {
+        auto* train = selected_train_ptr();
+        if (!train || !network) {
+            status = "Сначала выберите поезд в списке служб.";
+            status_error = true;
+            return;
+        }
+        const auto start = network->point(location.node, location.offset);
+        if (!start) return;
+        const double step = location.forward ? 20.0 : -20.0;
+        std::optional<simulation::TrackPoint> ahead = network->point(location.node, location.offset + step);
+        if (!ahead) ahead = network->point(location.node, location.offset - step);
+        if (!ahead) ahead = network->point(location.node, location.offset + step * 0.25);
+        if (!ahead) {
+            status = "Не удалось определить направление пути в этой точке.";
+            status_error = true;
+            return;
+        }
+        train->start = to_activity(*start);
+        train->heading = to_activity(*ahead);
+        touch();
+        status = "Поезд " + std::to_string(train->id) + " поставлен на путь. Развернуть можно кнопкой в свойствах.";
+        status_error = false;
+    }
+
+    void flip_selected() {
+        auto* train = selected_train_ptr();
+        if (!train || !train->start || !train->heading) return;
+        train->heading = mirrored(*train->start, *train->heading);
+        touch();
+    }
+
+    void clear_selected() {
+        auto* train = selected_train_ptr();
+        if (!train) return;
+        train->start.reset();
+        train->heading.reset();
+        touch();
+    }
+
+    // --- validation --------------------------------------------------------
+
+    void validate() {
+        problems.clear();
+        if (route_index < 0) problems.emplace_back("Не выбран маршрут.");
+        if (!has_document) {
+            problems.emplace_back("Сценарий не открыт.");
+            return;
+        }
+        if (trim(document.name).empty()) problems.emplace_back("У сценария нет названия.");
+        if (document.services.empty()) problems.emplace_back("В сценарии нет ни одной службы.");
+        bool player_service = false;
+        std::set<std::uint32_t> service_ids;
+        for (std::size_t s = 0; s < document.services.size(); ++s) {
+            const auto& service = document.services[s];
+            const std::string prefix = "Служба " + std::to_string(service.id) + ": ";
+            if (service.id == 0) problems.emplace_back(prefix + "ID не может быть 0.");
+            if (!service_ids.insert(service.id).second) problems.emplace_back(prefix + "повторяющийся ID службы.");
+            if (trim(service.name).empty()) problems.emplace_back(prefix + "нет названия.");
+            if (service.type == formats::ActivityServiceType::player) player_service = true;
+            if (service.type == formats::ActivityServiceType::traffic && trim(service.path).empty())
+                problems.emplace_back(prefix + "трафику нужен путь (.pat).");
+            if (service.trains.empty()) {
+                problems.emplace_back(prefix + "нет поездов.");
+                continue;
+            }
+            std::set<std::uint32_t> train_ids;
+            for (const auto& train : service.trains) {
+                const std::string who = "поезд " + std::to_string(train.id) + ": ";
+                if (train.id == 0) problems.emplace_back(prefix + who + "ID не может быть 0.");
+                if (!train_ids.insert(train.id).second) problems.emplace_back(prefix + who + "повторяющийся ID.");
+                if (trim(train.consist).empty()) problems.emplace_back(prefix + who + "не выбран состав.");
+                else if (!consists.empty()) {
+                    const bool known = std::any_of(consists.begin(), consists.end(), [&](const std::string& name) {
+                        return core::fold_case(name) == core::fold_case(train.consist);
+                    });
+                    if (!known) problems.emplace_back(prefix + who + "состав «" + train.consist + "» не найден в TRAINS.");
+                }
+                if (service.type != formats::ActivityServiceType::traffic && (!train.start || !train.heading))
+                    problems.emplace_back(prefix + who + "не расставлен на карте.");
+                if (train.start_time && train.remove_time && *train.start_time >= *train.remove_time)
+                    problems.emplace_back(prefix + who + "время снятия не позже времени появления.");
+                for (const auto& stop : train.schedule)
+                    if (stop.departure < stop.arrival) problems.emplace_back(prefix + who + "остановка «" + stop.station + "»: уход раньше прихода.");
+            }
+        }
+        std::set<std::uint32_t> global_event_ids;
+        for (const auto& event : document.global_events) {
+            const std::string prefix = "Событие " + std::to_string(event.id) + ": ";
+            if (event.id == 0) problems.emplace_back(prefix + "ID не может быть 0.");
+            if (!global_event_ids.insert(event.id).second) problems.emplace_back(prefix + "повторяющийся ID события.");
+            if (event.conditions.empty()) problems.emplace_back(prefix + "нет условия.");
+            if (event.outcomes.empty()) problems.emplace_back(prefix + "нет результата.");
+            if (!nodes_named(event.conditions) || !nodes_named(event.outcomes)) problems.emplace_back(prefix + "блок без имени.");
+        }
+        for (const auto& service : document.services) {
+            std::set<std::uint32_t> event_ids;
+            for (const auto& event : service.events) {
+                const std::string prefix =
+                    "Служба " + std::to_string(service.id) + ", событие " + std::to_string(event.id) + ": ";
+                if (!event_ids.insert(event.id).second) problems.emplace_back(prefix + "повторяющийся ID события.");
+                if (event.conditions.empty()) problems.emplace_back(prefix + "нет условия.");
+                if (event.outcomes.empty()) problems.emplace_back(prefix + "нет результата.");
+                if (!nodes_named(event.conditions) || !nodes_named(event.outcomes))
+                    problems.emplace_back(prefix + "блок без имени.");
+            }
+        }
+        std::set<std::int32_t> menu_ids;
+        for (const auto& menu : document.menus) {
+            const std::string prefix = "Меню " + std::to_string(menu.id) + ": ";
+            if (menu.id <= 0) problems.emplace_back(prefix + "ID должен быть положительным.");
+            else if (!menu_ids.insert(menu.id).second) problems.emplace_back(prefix + "повторяющийся ID.");
+            if (trim(menu.name).empty()) problems.emplace_back(prefix + "нет названия.");
+            std::set<std::int32_t> item_ids;
+            for (const auto& item : menu.items) {
+                const std::string who = "пункт " + std::to_string(item.id) + ": ";
+                if (item.id <= 0) problems.emplace_back(prefix + who + "ID должен быть положительным.");
+                else if (!item_ids.insert(item.id).second) problems.emplace_back(prefix + who + "повторяющийся ID.");
+                if (trim(item.label).empty()) problems.emplace_back(prefix + who + "нет текста.");
+            }
+        }
+
+        std::vector<const formats::ActivityNode*> menu_selects;
+        std::vector<const formats::ActivityNode*> signal_overrides;
+        std::vector<const formats::ActivityNode*> show_menus;
+        const auto scan_event = [&](const formats::ActivityEvent& event) {
+            collect_named(event.conditions, "OnMenuSelect", menu_selects);
+            collect_named(event.outcomes, "SignalOverride", signal_overrides);
+            collect_named(event.outcomes, "ShowActivityMenu", show_menus);
+        };
+        for (const auto& event : document.global_events) scan_event(event);
+        for (const auto& service : document.services)
+            for (const auto& event : service.events) scan_event(event);
+
+        const auto has_menu = [&](const int id) {
+            return std::any_of(document.menus.begin(), document.menus.end(),
+                               [&](const formats::ActivityMenu& menu) { return menu.id == id; });
+        };
+        for (const auto* node : menu_selects) {
+            int menu_id = 0;
+            int item_id = 0;
+            if (!int_value(*node, 0, menu_id) || !int_value(*node, 1, item_id)) {
+                problems.emplace_back("OnMenuSelect: нужны MenuID и MenuItemID.");
+                continue;
+            }
+            const auto menu = std::find_if(document.menus.begin(), document.menus.end(),
+                                           [&](const formats::ActivityMenu& entry) { return entry.id == menu_id; });
+            if (menu == document.menus.end()) {
+                problems.emplace_back("OnMenuSelect ссылается на меню " + std::to_string(menu_id) + ", которого нет.");
+                continue;
+            }
+            const bool item_known = std::any_of(menu->items.begin(), menu->items.end(),
+                                                [&](const formats::ActivityMenuItem& item) { return item.id == item_id; });
+            if (!item_known)
+                problems.emplace_back("OnMenuSelect: в меню " + std::to_string(menu_id) + " нет пункта " +
+                                      std::to_string(item_id) + ".");
+        }
+        for (const auto* node : signal_overrides) {
+            const formats::ActivityNode* position = nullptr;
+            for (const auto& child : node->children)
+                if (core::fold_case(child.name) == "position") position = &child;
+            if (!position || position->values.size() < 5)
+                problems.emplace_back("SignalOverride: нет точки Position с пятью координатами.");
+        }
+        for (const auto* node : show_menus) {
+            int menu_id = 0;
+            if (!int_value(*node, 0, menu_id) || !has_menu(menu_id))
+                problems.emplace_back("ShowActivityMenu ссылается на меню, которого нет.");
+        }
+        if (!player_service) problems.emplace_back("Нет игровой (PLAYER) службы.");
+        if (document.player_train) {
+            const auto* service = document.service(document.player_train->service);
+            if (!service) problems.emplace_back("Игрок должен ехать в службе, которой нет.");
+            else if (!service->train(document.player_train->train)) problems.emplace_back("Игрок должен ехать в поезде, которого нет.");
+        }
+        if (!document.route_id.empty() && route_index >= 0 &&
+            core::fold_case(document.route_id) != core::fold_case(routes[static_cast<std::size_t>(route_index)]))
+            problems.emplace_back("RouteID сценария не совпадает с выбранным маршрутом.");
+    }
+
+    // --- drawing -----------------------------------------------------------
+
+    void draw_header(const ImVec2 display) {
+        ImGui::SetCursorScreenPos(ImVec2{24.0f, 24.0f});
+        if (menu_button("<", ImVec2{36.0f, 36.0f})) request(Pending::back);
+
+        auto* draw = ImGui::GetWindowDrawList();
+        text_at(draw, ui::heading_font(), 29.0f, ImVec2{74.0f, 22.0f}, white, "Редактор сценариев");
+        text_at(draw, ui::small_font(), 13.0f, ImVec2{76.0f, 57.0f}, dim,
+                "Службы, поезда и расстановка на карте маршрута");
+        if (has_document && dirty) {
+            const auto size = text_size(ui::heading_font(), 29.0f, "Редактор сценариев");
+            text_at(draw, ui::small_font(), 13.0f, ImVec2{76.0f + size.x + 18.0f, 58.0f}, accent, "● не сохранено");
+        }
+
+        float right = display.x - 24.0f;
+        const auto place = [&](const char* label, const float width, const bool primary, const bool enabled) {
+            right -= width;
+            ImGui::SetCursorScreenPos(ImVec2{right, 24.0f});
+            ImGui::BeginDisabled(!enabled);
+            const bool pressed = menu_button(label, ImVec2{width, 32.0f}, primary);
+            ImGui::EndDisabled();
+            right -= 8.0f;
+            return pressed;
+        };
+        if (place("Сохранить", 100.0f, true, has_document)) save_document();
+        if (place("Новый", 86.0f, false, true)) request(Pending::create);
+        if (place("Дублировать", 116.0f, false, has_document)) request(Pending::duplicate);
+        if (place("Удалить", 88.0f, false, has_document && exists)) open_delete = true;
+    }
+
+    void draw_left(const ImVec2 display, const float top, const float height) {
+        if (!panel_begin("##scenario_left", ImVec2{320.0f, height})) {
+            panel_end();
+            return;
+        }
+        ImGui::TextColored(text_grey, "Маршрут");
+        int route = route_index;
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo("##route", route, routes, "нет маршрутов") && route != route_index) request(Pending::route, route);
+
+        ImGui::Dummy(ImVec2{0.0f, 8.0f});
+        ImGui::TextColored(text_grey, "Сценарии  (%d)", static_cast<int>(rows.size()));
+        ImGui::Separator();
+        const float list_height = std::max(80.0f, height - 170.0f);
+        ImGui::BeginChild("##scenario_list", ImVec2{0.0f, list_height}, ImGuiChildFlags_None, ImGuiWindowFlags_None);
+        if (rows.empty()) ImGui::TextColored(text_dim, "В RTS_ACT нет сценариев.");
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            const bool selected = static_cast<int>(i) == scenario_index;
+            if (ImGui::Selectable(rows[i].name.empty() ? rows[i].file.c_str() : rows[i].name.c_str(), selected,
+                                  ImGuiSelectableFlags_None, ImVec2{0.0f, 36.0f}))
+                request(Pending::scenario, static_cast<int>(i));
+            if (ImGui::IsItemHovered()) {
+                ImGui::BeginTooltip();
+                ImGui::TextUnformatted(rows[i].file.c_str());
+                ImGui::EndTooltip();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::Dummy(ImVec2{0.0f, 6.0f});
+        if (menu_button("Новый сценарий", ImVec2{-1.0f, 34.0f})) request(Pending::create);
+
+        if (network_loading) ImGui::TextColored(text_dim, "Загрузка путевой сети…");
+        else if (!network_error.empty()) ImGui::TextColored(text_danger, "Карта: %s", network_error.c_str());
+        else if (map) ImGui::TextColored(text_dim, "Станций на карте: %d", static_cast<int>(stations.size()));
+        panel_end();
+        (void)display;
+        (void)top;
+    }
+
+    void draw_scenario_fields() {
+        section("Сценарий");
+        ImGui::TextColored(text_dim, "Название");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (text_input("##name", document.name, 160)) touch();
+        ImGui::TextColored(text_dim, "Описание");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (text_area("##description", document.description, 1024)) touch();
+
+        if (ImGui::BeginTable("##scenario_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Начало");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##starts", document.starts_in, 64)) touch();
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Конец");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##ends", document.ends_in, 64)) touch();
+
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Время начала");
+            if (time_edit("##start_time", document.start_time)) touch();
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Длительность");
+            int duration_minutes = std::max(0, document.duration / 60);
+            ImGui::SetNextItemWidth(110.0f);
+            if (ImGui::DragInt("##duration", &duration_minutes, 1.0f, 0, 24 * 60, "%d мин")) {
+                document.duration = duration_minutes * 60;
+                touch();
+            }
+
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Сезон");
+            int season = std::clamp(document.season, 0, 3);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##season", &season, "Весна\0Лето\0Осень\0Зима\0")) {
+                document.season = season;
+                touch();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Погода");
+            int weather = std::clamp(document.weather, 0, 2);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##weather", &weather, "Ясно\0Снег\0Дождь\0")) {
+                document.weather = weather;
+                touch();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TextColored(text_dim, "Тип (ActivityType)");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (text_input("##type", document.type, 96)) touch();
+    }
+
+    void draw_services() {
+        section("Службы");
+        const float list_height = std::min(132.0f, std::max(52.0f, static_cast<float>(document.services.size()) * 30.0f + 4.0f));
+        ImGui::BeginChild("##service_list", ImVec2{0.0f, list_height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_None);
+        for (std::size_t i = 0; i < document.services.size(); ++i) {
+            const auto& service = document.services[i];
+            ImGui::PushID(static_cast<int>(i));
+            char text[256];
+            std::snprintf(text, sizeof(text), "%u  %s  [%s]", service.id, service.name.c_str(), service_short(service.type));
+            if (ImGui::Selectable(text, static_cast<int>(i) == selected_service, ImGuiSelectableFlags_None, ImVec2{0.0f, 26.0f})) {
+                selected_service = static_cast<int>(i);
+                selected_train = service.trains.empty() ? -1 : 0;
+                selected_stop = -1;
+                selected_service_event = -1;
+            }
+            ImGui::PopID();
+        }
+        if (document.services.empty()) ImGui::TextColored(text_dim, "Служб пока нет.");
+        ImGui::EndChild();
+
+        if (menu_button("+ Игровая", ImVec2{110.0f, 30.0f})) add_service(formats::ActivityServiceType::player);
+        ImGui::SameLine(0.0f, 6.0f);
+        if (menu_button("+ Стоянка", ImVec2{110.0f, 30.0f})) add_service(formats::ActivityServiceType::standing);
+        ImGui::SameLine(0.0f, 6.0f);
+        if (menu_button("+ Трафик", ImVec2{104.0f, 30.0f})) add_service(formats::ActivityServiceType::traffic);
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::BeginDisabled(selected_service < 0);
+        if (menu_button("Удалить", ImVec2{92.0f, 30.0f})) {
+            document.services.erase(document.services.begin() + selected_service);
+            clamp_selection();
+            touch();
+        }
+        ImGui::EndDisabled();
+    }
+
+    void draw_service_fields() {
+        auto* service = selected_service_ptr();
+        if (!service) return;
+        section("Служба");
+        if (ImGui::BeginTable("##service_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "ID");
+            int id = static_cast<int>(service->id);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##service_id", &id, 0.2f, 0, 9999)) {
+                service->id = static_cast<std::uint32_t>(std::max(0, id));
+                touch();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Тип");
+            int type = static_cast<int>(service->type);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##service_type", &type, "Игровая\0Стоянка\0Трафик\0Другая\0")) {
+                service->type = static_cast<formats::ActivityServiceType>(type);
+                service->type_name = service_short(service->type);
+                touch();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TextColored(text_dim, "Название");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (text_input("##service_name", service->name, 128)) touch();
+
+        ImGui::TextColored(text_dim, "Путь (.pat)");
+        std::vector<std::string> options;
+        for (const auto& path : paths) options.push_back(path.file);
+        int path_index = -1;
+        for (std::size_t i = 0; i < options.size(); ++i)
+            if (core::fold_case(options[i]) == core::fold_case(service->path)) path_index = static_cast<int>(i);
+        if (!service->path.empty() && path_index < 0) options.push_back(service->path);
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo("##service_path", path_index, options, "нет пути") && path_index >= 0) {
+            service->path = options[static_cast<std::size_t>(path_index)];
+            touch();
+        }
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(text_dim, "Path задаёт маршрут поезда; сигналы на нём открывают события SignalOverride.");
+        ImGui::PopTextWrapPos();
+
+        const std::vector<std::string> starts{"NONE", "SINGLE", "SERIAL"};
+        int starts_index = 0;
+        for (std::size_t i = 0; i < starts.size(); ++i)
+            if (core::fold_case(starts[i]) == core::fold_case(service->starts)) starts_index = static_cast<int>(i);
+        ImGui::TextColored(text_dim, "Появление (ServiceStarts)");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo("##service_starts", starts_index, starts)) {
+            service->starts = starts[static_cast<std::size_t>(starts_index)];
+            touch();
+        }
+    }
+
+    void draw_trains() {
+        auto* service = selected_service_ptr();
+        if (!service) return;
+        section("Поезда");
+        std::vector<std::string> labels;
+        for (const auto& train : service->trains) labels.push_back("#" + std::to_string(train.id) + "  " + train.consist);
+        int train = selected_train;
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo("##train_pick", train, labels, "нет поездов") && train != selected_train) {
+            selected_train = train;
+            selected_stop = -1;
+        }
+        if (menu_button("+ Поезд", ImVec2{100.0f, 30.0f})) add_train();
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::BeginDisabled(selected_train < 0);
+        if (menu_button("Удалить поезд", ImVec2{136.0f, 30.0f})) {
+            service->trains.erase(service->trains.begin() + selected_train);
+            clamp_selection();
+            touch();
+        }
+        ImGui::EndDisabled();
+
+        auto* edited = selected_train_ptr();
+        if (!edited) {
+            ImGui::TextColored(text_dim, "Выберите поезд, чтобы задать состав и время.");
+            return;
+        }
+        if (ImGui::BeginTable("##train_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "ID поезда");
+            int id = static_cast<int>(edited->id);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##train_id", &id, 0.2f, 0, 9999)) {
+                edited->id = static_cast<std::uint32_t>(std::max(0, id));
+                touch();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Состояние");
+            int state = edited->state.value_or(-1) + 1;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##train_state", &state, "по умолчанию\0холодный (0)\0включён (1)\0работает (2)\0работает (3)\0")) {
+                if (state == 0) edited->state.reset();
+                else edited->state = state - 1;
+                touch();
+            }
+            ImGui::EndTable();
+        }
+
+        ImGui::TextColored(text_dim, "Состав (.con)");
+        int consist_index = -1;
+        for (std::size_t i = 0; i < consists.size(); ++i)
+            if (core::fold_case(consists[i]) == core::fold_case(edited->consist)) consist_index = static_cast<int>(i);
+        std::vector<std::string> options = consists;
+        if (!edited->consist.empty() && consist_index < 0) options.push_back(edited->consist);
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo("##train_consist", consist_index, options, "нет состава") && consist_index >= 0) {
+            edited->consist = options[static_cast<std::size_t>(consist_index)];
+            touch();
+        }
+
+        ImGui::TextColored(text_dim, "Максимальная скорость");
+        if (optional_speed("##train_speed", edited->max_speed)) touch();
+        ImGui::TextColored(text_dim, "Время появления");
+        if (optional_time("##train_start", edited->start_time)) touch();
+        ImGui::TextColored(text_dim, "Время снятия");
+        if (optional_time("##train_remove", edited->remove_time)) touch();
+
+        ImGui::TextColored(text_dim, "Расстановка (TrainPlacement)");
+        if (edited->start && edited->heading) ImGui::TextColored(text_good, "задана на карте");
+        else ImGui::TextColored(text_danger, "не задана: кликните по пути на карте ниже");
+        ImGui::BeginDisabled(!edited->start);
+        if (menu_button("Развернуть", ImVec2{104.0f, 28.0f})) flip_selected();
+        ImGui::SameLine(0.0f, 6.0f);
+        if (menu_button("Сбросить", ImVec2{96.0f, 28.0f})) clear_selected();
+        ImGui::EndDisabled();
+    }
+
+    void draw_schedule() {
+        auto* train = selected_train_ptr();
+        if (!train) return;
+        section("Остановки (TrainSchedule)");
+        const float list_height = std::min(126.0f, std::max(46.0f, static_cast<float>(train->schedule.size()) * 28.0f + 4.0f));
+        ImGui::BeginChild("##stop_list", ImVec2{0.0f, list_height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_None);
+        for (std::size_t i = 0; i < train->schedule.size(); ++i) {
+            const auto& stop = train->schedule[i];
+            ImGui::PushID(static_cast<int>(i));
+            char text[256];
+            std::snprintf(text, sizeof(text), "%d. %s   %s – %s", static_cast<int>(i) + 1,
+                          stop.station.empty() ? "(станция)" : stop.station.c_str(), time_text(stop.arrival).c_str(),
+                          time_text(stop.departure).c_str());
+            if (ImGui::Selectable(text, static_cast<int>(i) == selected_stop, ImGuiSelectableFlags_None, ImVec2{0.0f, 24.0f}))
+                selected_stop = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (train->schedule.empty()) ImGui::TextColored(text_dim, "Остановок нет.");
+        ImGui::EndChild();
+        if (menu_button("+ Остановка", ImVec2{118.0f, 28.0f})) add_stop();
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::BeginDisabled(selected_stop < 0);
+        if (menu_button("Удалить", ImVec2{86.0f, 28.0f})) {
+            train->schedule.erase(train->schedule.begin() + selected_stop);
+            clamp_selection();
+            touch();
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::BeginDisabled(selected_stop <= 0);
+        if (menu_button("Вверх", ImVec2{76.0f, 28.0f})) {
+            std::swap(train->schedule[static_cast<std::size_t>(selected_stop)],
+                      train->schedule[static_cast<std::size_t>(selected_stop) - 1]);
+            --selected_stop;
+            touch();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::BeginDisabled(selected_stop < 0 || selected_stop + 1 >= static_cast<int>(train->schedule.size()));
+        if (menu_button("Вниз", ImVec2{70.0f, 28.0f})) {
+            std::swap(train->schedule[static_cast<std::size_t>(selected_stop)],
+                      train->schedule[static_cast<std::size_t>(selected_stop) + 1]);
+            ++selected_stop;
+            touch();
+        }
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+
+        auto* stop = selected_stop_ptr();
+        if (!stop) return;
+        ImGui::TextColored(text_dim, "Станция");
+        ImGui::SetNextItemWidth(-92.0f);
+        if (text_input("##stop_station", stop->station, 96)) touch();
+        ImGui::SameLine(0.0f, 6.0f);
+        if (ImGui::Button("Станции##pick", ImVec2{86.0f, 0.0f})) ImGui::OpenPopup("##station_pick");
+        if (ImGui::BeginPopup("##station_pick")) {
+            if (stations.empty()) ImGui::TextColored(text_dim, "На маршруте нет платформ.");
+            for (const auto& station : stations)
+                if (ImGui::Selectable(station.c_str())) {
+                    stop->station = station;
+                    touch();
+                }
+            ImGui::EndPopup();
+        }
+        ImGui::TextColored(text_dim, "Приход");
+        if (time_edit("##stop_arrival", stop->arrival)) touch();
+        ImGui::TextColored(text_dim, "Уход");
+        if (time_edit("##stop_departure", stop->departure)) touch();
+        if (ImGui::BeginTable("##stop_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Пропусков");
+            int skipped = stop->skipped;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##stop_skipped", &skipped, 0.1f, 0, 99)) {
+                stop->skipped = std::max(0, skipped);
+                touch();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Пассажиров");
+            float passengers = stop->passengers;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragFloat("##stop_passengers", &passengers, 0.5f, 0.0f, 5000.0f, "%.0f")) {
+                stop->passengers = std::max(0.0f, passengers);
+                touch();
+            }
+            ImGui::EndTable();
+        }
+        if (ImGui::Checkbox("Не сообщать, если станция не найдена", &stop->suppress_errors)) touch();
+    }
+
+    // --- events ------------------------------------------------------------
+
+    static constexpr std::array<const char*, 14> condition_names{
+        "OnStart",      "ActivityStarts",  "OnActivationLevel", "ReachLocation", "ReachVelocity", "CoupleCars",
+        "ReachReversePoint", "ActivateOnTime", "ActivateByTimer", "PlayerBoardsTrain", "WagonState", "UncoupleCars",
+        "OnMenuSelect",     "OnCloseMessageBox"};
+    static constexpr std::array<const char*, 22> outcome_names{
+        "ShowMessage",   "PostMessage",     "ShowHint",        "Suspend",         "SetSpeedLimit",     "AssignService",
+        "EnableEvent",   "DisableEvent",    "ActivateEvent",   "SetActivationLevel", "IncreaseActivationLevel",
+        "SuccessfullyCompleteActivity",      "ActivityFailed",  "SendSoundTrigger", "WaitHere",          "ModifyWagons",
+        "ModifyVelocity",    "SignalOverride", "SetSignalMode", "ShowActivityMenu", "SetMainMenu",   "ModifyMenuItem"};
+
+    static bool nodes_named(const std::vector<formats::ActivityNode>& nodes) {
+        for (const auto& node : nodes) {
+            if (trim(node.name).empty()) return false;
+            if (!nodes_named(node.children)) return false;
+        }
+        return true;
+    }
+
+    static void collect_named(const std::vector<formats::ActivityNode>& nodes, const std::string_view name,
+                              std::vector<const formats::ActivityNode*>& out) {
+        for (const auto& node : nodes) {
+            if (core::fold_case(node.name) == core::fold_case(name)) out.push_back(&node);
+            collect_named(node.children, name, out);
+        }
+    }
+
+    static bool int_value(const formats::ActivityNode& node, const std::size_t index, int& value) {
+        if (index >= node.values.size()) return false;
+        try {
+            std::size_t used = 0;
+            value = std::stoi(node.values[index], &used);
+            return used > 0;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    [[nodiscard]] bool event_names_ok() const {
+        for (const auto& event : document.global_events)
+            if (!nodes_named(event.conditions) || !nodes_named(event.outcomes)) return false;
+        for (const auto& service : document.services)
+            for (const auto& event : service.events)
+                if (!nodes_named(event.conditions) || !nodes_named(event.outcomes)) return false;
+        return true;
+    }
+
+    static std::string node_caption(const formats::ActivityNode& node) {
+        std::string text = node.name.empty() ? "(без имени)" : node.name;
+        if (!node.values.empty()) {
+            text += " (";
+            for (std::size_t i = 0; i < node.values.size(); ++i) {
+                if (i > 0) text += " ";
+                text += node.values[i];
+            }
+            text += ")";
+        }
+        return text;
+    }
+
+    // Finds or creates a child block and sets its values (SignalOverride presets).
+    static void set_node_values(formats::ActivityNode& node, const char* name, const std::initializer_list<const char*> values) {
+        for (auto& child : node.children) {
+            if (core::fold_case(child.name) == core::fold_case(name)) {
+                child.values.assign(values.begin(), values.end());
+                return;
+            }
+        }
+        formats::ActivityNode child;
+        child.name = name;
+        child.values.assign(values.begin(), values.end());
+        node.children.push_back(std::move(child));
+    }
+
+    // Resolves a condition/outcome tree path (e.g. "global_outcomes/0/1") to its node.
+    formats::ActivityNode* node_at_path(const std::string& path) {
+        const auto slash = path.find('/');
+        if (slash == std::string::npos) return nullptr;
+        const auto scope = path.substr(0, slash);
+        std::vector<formats::ActivityNode>* nodes = nullptr;
+        if (scope == "global_conditions" || scope == "global_outcomes") {
+            if (selected_global_event < 0 || static_cast<std::size_t>(selected_global_event) >= document.global_events.size())
+                return nullptr;
+            auto& event = document.global_events[static_cast<std::size_t>(selected_global_event)];
+            nodes = scope == "global_conditions" ? &event.conditions : &event.outcomes;
+        } else if (scope == "service_conditions" || scope == "service_outcomes") {
+            auto* service = selected_service_ptr();
+            if (!service || selected_service_event < 0 ||
+                static_cast<std::size_t>(selected_service_event) >= service->events.size())
+                return nullptr;
+            auto& event = service->events[static_cast<std::size_t>(selected_service_event)];
+            nodes = scope == "service_conditions" ? &event.conditions : &event.outcomes;
+        } else {
+            return nullptr;
+        }
+        std::size_t at = slash + 1;
+        formats::ActivityNode* node = nullptr;
+        while (at < path.size()) {
+            const auto next = path.find('/', at);
+            const auto index = static_cast<std::size_t>(std::stoul(path.substr(at, next == std::string::npos ? std::string::npos : next - at)));
+            if (index >= nodes->size()) return nullptr;
+            node = &(*nodes)[index];
+            if (next == std::string::npos) return node;
+            nodes = &node->children;
+            at = next + 1;
+        }
+        return node;
+    }
+
+    static std::string point_number(const float value) {
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%.4f", value);
+        return buffer;
+    }
+
+    // One condition/outcome block.  Returns true when it should be removed.
+    bool draw_node(formats::ActivityNode& node, const std::string& path) {
+        ImGui::PushID(path.c_str());
+        bool remove = false;
+        const ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth |
+                                         (node.children.empty() ? ImGuiTreeNodeFlags_Leaf : 0);
+        const auto caption = node_caption(node);
+        const bool open = ImGui::TreeNodeEx("##node", flags, "%s", caption.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("×")) remove = true;
+        if (open) {
+            ImGui::TextColored(text_dim, "Имя блока");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##node_name", node.name, 64)) touch();
+            if (node.name == "SignalOverride") {
+                ImGui::TextColored(text_dim, "Сигнал задаётся точкой Position — её можно взять с карты.");
+                if (menu_button("Взять сигнал с карты", ImVec2{200.0f, 26.0f})) {
+                    picking_signal = true;
+                    pick_path = path;
+                    status = "Кликните по сигналу на карте маршрута.";
+                    status_error = false;
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (menu_button("Открыть сигнал", ImVec2{150.0f, 26.0f})) {
+                    set_node_values(node, "SetAspect", {"-1", "STOP_AND_PROCEED"});
+                    set_node_values(node, "SetDrawState", {"-1", "-2"});
+                    touch();
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (menu_button("Вернуть сигнал", ImVec2{150.0f, 26.0f})) {
+                    set_node_values(node, "Cancel", {});
+                    touch();
+                }
+            }
+            int erase_value = -1;
+            for (std::size_t i = 0; i < node.values.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::SetNextItemWidth(-44.0f);
+                if (text_input("##value", node.values[i], 256)) touch();
+                ImGui::SameLine();
+                if (ImGui::SmallButton("×")) erase_value = static_cast<int>(i);
+                ImGui::PopID();
+            }
+            if (erase_value >= 0) {
+                node.values.erase(node.values.begin() + erase_value);
+                touch();
+            }
+            if (ImGui::SmallButton("+ значение")) {
+                node.values.emplace_back();
+                touch();
+            }
+            std::vector<int> erase_children;
+            for (std::size_t i = 0; i < node.children.size(); ++i) {
+                if (draw_node(node.children[i], path + "/" + std::to_string(i))) erase_children.push_back(static_cast<int>(i));
+            }
+            for (auto it = erase_children.rbegin(); it != erase_children.rend(); ++it) {
+                node.children.erase(node.children.begin() + *it);
+                touch();
+            }
+            if (ImGui::SmallButton("+ дочерний блок")) {
+                formats::ActivityNode child;
+                child.name = "Text";
+                node.children.push_back(std::move(child));
+                touch();
+            }
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+        return remove;
+    }
+
+    void draw_node_list(std::vector<formats::ActivityNode>& nodes, const std::string& id, const char* button,
+                        const char* const* names, const int count) {
+        std::vector<int> erase;
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (draw_node(nodes[i], id + "/" + std::to_string(i))) erase.push_back(static_cast<int>(i));
+        }
+        for (auto it = erase.rbegin(); it != erase.rend(); ++it) {
+            nodes.erase(nodes.begin() + *it);
+            touch();
+        }
+        ImGui::PushID(id.c_str());
+        if (menu_button(button, ImVec2{150.0f, 28.0f})) ImGui::OpenPopup("##add_node");
+        if (ImGui::BeginPopup("##add_node")) {
+            for (int i = 0; i < count; ++i) {
+                if (ImGui::Selectable(names[i])) {
+                    nodes.emplace_back();
+                    nodes.back().name = names[i];
+                    touch();
+                }
+            }
+            ImGui::Separator();
+            if (ImGui::Selectable("Другой блок…")) {
+                nodes.emplace_back();
+                touch();
+            }
+            ImGui::EndPopup();
+        }
+        ImGui::PopID();
+    }
+
+    // Ready-made events for the scenarios' usual jobs: menus and signals.
+    void add_event_template(std::vector<formats::ActivityEvent>& events, int& selected, const int kind) {
+        formats::ActivityEvent event;
+        event.id = 0;
+        for (const auto& other : events) event.id = std::max(event.id, other.id);
+        ++event.id;
+        event.activation_level = 1;
+        event.enabled = true;
+        const int menu_id = document.menus.empty() ? 1 : document.menus.front().id;
+        const int item_id = document.menus.empty() || document.menus.front().items.empty()
+                                ? 1
+                                : document.menus.front().items.front().id;
+        switch (kind) {
+        case 1: // Show a menu: the DSP/DNC talks begin here.
+            event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
+            event.outcomes.push_back(
+                formats::ActivityNode{"ShowActivityMenu", {std::to_string(menu_id)}, {}});
+            break;
+        case 2: { // The player picked an item: answer with a message.
+            event.conditions.push_back(
+                formats::ActivityNode{"OnMenuSelect", {std::to_string(menu_id), std::to_string(item_id)}, {}});
+            formats::ActivityNode message{"ShowMessage", {}, {}};
+            message.children.push_back(formats::ActivityNode{"Text", {"Ответ дежурного."}, {}});
+            message.children.push_back(formats::ActivityNode{"Title", {"ДСП"}, {}});
+            event.outcomes.push_back(std::move(message));
+            break;
+        }
+        case 3: { // Open the signal the player's route needs.
+            event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
+            formats::ActivityNode signal{"SignalOverride", {}, {}};
+            signal.children.push_back(formats::ActivityNode{"SetAspect", {"-1", "STOP_AND_PROCEED"}, {}});
+            signal.children.push_back(formats::ActivityNode{"SetDrawState", {"-1", "-2"}, {}});
+            event.outcomes.push_back(std::move(signal));
+            break;
+        }
+        case 4: { // Return the signal to its own logic.
+            event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
+            formats::ActivityNode signal{"SignalOverride", {}, {}};
+            signal.children.push_back(formats::ActivityNode{"Cancel", {}, {}});
+            event.outcomes.push_back(std::move(signal));
+            break;
+        }
+        default:
+            event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
+            event.outcomes.push_back(formats::ActivityNode{"ShowMessage", {}, {}});
+            break;
+        }
+        events.push_back(std::move(event));
+        selected = static_cast<int>(events.size()) - 1;
+        touch();
+    }
+
+    void draw_event_block(std::vector<formats::ActivityEvent>& events, int& selected, const std::string& id) {
+        const float list_height = std::min(150.0f, std::max(54.0f, static_cast<float>(events.size()) * 27.0f + 4.0f));
+        const std::string list_id = "##" + id + "_events";
+        ImGui::BeginChild(list_id.c_str(), ImVec2{0.0f, list_height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_None);
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            const auto& event = events[i];
+            const auto condition = event.conditions.empty() ? std::string("—") : node_caption(event.conditions.front());
+            const auto outcome = event.outcomes.empty() ? std::string("—") : node_caption(event.outcomes.front());
+            char text[512];
+            std::snprintf(text, sizeof(text), "%u  %s → %s%s", event.id, condition.c_str(), outcome.c_str(),
+                          event.enabled ? "" : "  (выкл)");
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Selectable(text, static_cast<int>(i) == selected, ImGuiSelectableFlags_None, ImVec2{0.0f, 25.0f}))
+                selected = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (events.empty()) ImGui::TextColored(text_dim, "Событий нет.");
+        ImGui::EndChild();
+
+        if (selected < 0 || static_cast<std::size_t>(selected) >= events.size()) selected = events.empty() ? -1 : 0;
+        ImGui::BeginDisabled(events.empty());
+        if (menu_button("Удалить событие", ImVec2{140.0f, 28.0f})) {
+            events.erase(events.begin() + selected);
+            selected = events.empty() ? -1 : std::min(selected, static_cast<int>(events.size()) - 1);
+            touch();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, 6.0f);
+        const std::string template_popup = "##event_template_" + id;
+        if (menu_button("+ Событие", ImVec2{116.0f, 28.0f})) ImGui::OpenPopup(template_popup.c_str());
+        if (ImGui::BeginPopup(template_popup.c_str())) {
+            if (ImGui::Selectable("Пустое событие (OnStart → ShowMessage)")) {
+                add_event_template(events, selected, 0);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Переговоры: показать меню ДСП")) {
+                add_event_template(events, selected, 1);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Переговоры: ответ на пункт меню")) {
+                add_event_template(events, selected, 2);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::Separator();
+            if (ImGui::Selectable("Открыть сигнал (SignalOverride)")) {
+                add_event_template(events, selected, 3);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Вернуть сигнал (Cancel)")) {
+                add_event_template(events, selected, 4);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+        if (selected < 0) return;
+
+        auto& event = events[static_cast<std::size_t>(selected)];
+        ImGui::Dummy(ImVec2{0.0f, 4.0f});
+        if (ImGui::BeginTable(("##" + id + "_event_grid").c_str(), 2, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "ID");
+            int event_id = static_cast<int>(event.id);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt(("##" + id + "_event_id").c_str(), &event_id, 0.2f, 1, 9999)) {
+                event.id = static_cast<std::uint32_t>(std::max(1, event_id));
+                touch();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Уровень (ActivationLevel)");
+            int level = event.activation_level;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt(("##" + id + "_event_level").c_str(), &level, 0.2f, 0, 99)) {
+                event.activation_level = std::max(0, level);
+                touch();
+            }
+            ImGui::EndTable();
+        }
+        if (ImGui::Checkbox(("Включено##" + id).c_str(), &event.enabled)) touch();
+        ImGui::SameLine();
+        if (ImGui::Checkbox(("Постоянное##" + id).c_str(), &event.permanent)) touch();
+
+        ImGui::Dummy(ImVec2{0.0f, 2.0f});
+        ImGui::TextColored(text_grey, "Условия (Action)");
+        draw_node_list(event.conditions, id + "_conditions", "+ условие", condition_names.data(),
+                       static_cast<int>(condition_names.size()));
+        ImGui::Dummy(ImVec2{0.0f, 2.0f});
+        ImGui::TextColored(text_grey, "Результаты (Outcome)");
+        draw_node_list(event.outcomes, id + "_outcomes", "+ результат", outcome_names.data(),
+                       static_cast<int>(outcome_names.size()));
+    }
+
+    void draw_events() {
+        section("События сценария (GlobalEvents)");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(text_dim,
+                           "SignalOverride открывает сигналы, ShowActivityMenu и OnMenuSelect ведут переговоры с ДСП/ДНЦ.");
+        ImGui::PopTextWrapPos();
+        ImGui::PushID("global_events");
+        draw_event_block(document.global_events, selected_global_event, "global");
+        ImGui::PopID();
+        if (auto* service = selected_service_ptr()) {
+            section("События службы (ServiceEvents)");
+            ImGui::PushID("service_events");
+            draw_event_block(service->events, selected_service_event, "service");
+            ImGui::PopID();
+        }
+    }
+
+    void draw_menus() {
+        section("Меню F8 и переговоры (ActivityMenus)");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(text_dim,
+                           "Пункты меню — переговоры с ДСП/ДНЦ. ShowActivityMenu открывает меню, выбор ловит условие "
+                           "OnMenuSelect, ответы показывают ShowMessage/PostMessage.");
+        ImGui::PopTextWrapPos();
+        const float list_height = std::min(120.0f, std::max(52.0f, static_cast<float>(document.menus.size()) * 30.0f + 4.0f));
+        ImGui::BeginChild("##menu_list", ImVec2{0.0f, list_height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_None);
+        for (std::size_t i = 0; i < document.menus.size(); ++i) {
+            const auto& menu = document.menus[i];
+            ImGui::PushID(static_cast<int>(i));
+            char text[256];
+            std::snprintf(text, sizeof(text), "%d  %s%s", menu.id, menu.name.c_str(), menu.main ? "  [главное]" : "");
+            if (ImGui::Selectable(text, static_cast<int>(i) == selected_menu, ImGuiSelectableFlags_None, ImVec2{0.0f, 25.0f}))
+                selected_menu = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (document.menus.empty()) ImGui::TextColored(text_dim, "Меню пока нет.");
+        ImGui::EndChild();
+
+        if (selected_menu < 0 || static_cast<std::size_t>(selected_menu) >= document.menus.size())
+            selected_menu = document.menus.empty() ? -1 : 0;
+        ImGui::BeginDisabled(document.menus.empty());
+        if (menu_button("Удалить меню", ImVec2{130.0f, 28.0f})) {
+            document.menus.erase(document.menus.begin() + selected_menu);
+            selected_menu = document.menus.empty() ? -1 : std::min(selected_menu, static_cast<int>(document.menus.size()) - 1);
+            touch();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, 6.0f);
+        if (menu_button("+ Меню", ImVec2{110.0f, 28.0f})) {
+            formats::ActivityMenu menu;
+            menu.id = 1;
+            for (const auto& other : document.menus) menu.id = std::max(menu.id, other.id + 1);
+            menu.name = "Меню ДСП";
+            document.menus.push_back(std::move(menu));
+            selected_menu = static_cast<int>(document.menus.size()) - 1;
+            touch();
+        }
+        if (selected_menu < 0) return;
+
+        auto& menu = document.menus[static_cast<std::size_t>(selected_menu)];
+        ImGui::Dummy(ImVec2{0.0f, 4.0f});
+        if (ImGui::BeginTable("##menu_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "MenuID");
+            int id = menu.id;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::DragInt("##menu_id", &id, 0.2f, 1, 9999)) {
+                menu.id = std::max(1, id);
+                touch();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextColored(text_dim, "Название");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##menu_name", menu.name, 96)) touch();
+            ImGui::EndTable();
+        }
+        if (ImGui::Checkbox("Главное меню (MainActivityMenu)", &menu.main)) touch();
+
+        ImGui::TextColored(text_dim, "Пункты меню");
+        int erase_item = -1;
+        for (std::size_t i = 0; i < menu.items.size(); ++i) {
+            auto& item = menu.items[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::SetNextItemWidth(-132.0f);
+            if (text_input("##item_label", item.label, 96)) touch();
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(54.0f);
+            int item_id = item.id;
+            if (ImGui::DragInt("##item_id", &item_id, 0.2f, 1, 9999)) {
+                item.id = std::max(1, item_id);
+                touch();
+            }
+            ImGui::SameLine();
+            if (ImGui::Checkbox("вкл", &item.enabled)) touch();
+            ImGui::SameLine();
+            if (ImGui::Checkbox("вид", &item.visible)) touch();
+            ImGui::SameLine();
+            if (ImGui::SmallButton("×")) erase_item = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (erase_item >= 0) {
+            menu.items.erase(menu.items.begin() + erase_item);
+            touch();
+        }
+        if (menu_button("+ Пункт", ImVec2{100.0f, 26.0f})) {
+            formats::ActivityMenuItem item;
+            item.id = 1;
+            for (const auto& other : menu.items) item.id = std::max(item.id, other.id + 1);
+            item.label = "Пункт";
+            menu.items.push_back(std::move(item));
+            touch();
+        }
+    }
+
+    void draw_centre(const ImVec2 display, const float top, const float height, const float width) {
+        if (!panel_begin("##scenario_centre", ImVec2{width, height}, 16.0f, true)) {
+            panel_end();
+            return;
+        }
+        if (!has_document) {
+            ImGui::Dummy(ImVec2{0.0f, 20.0f});
+            ImGui::TextColored(text_dim, "Выберите сценарий слева или создайте новый.");
+            panel_end();
+            return;
+        }
+        draw_scenario_fields();
+        draw_services();
+        draw_service_fields();
+        draw_trains();
+        draw_schedule();
+        draw_events();
+        draw_menus();
+        panel_end();
+        (void)display;
+        (void)top;
+    }
+
+    void draw_player_and_rules() {
+        section("Игрок в поезде");
+        bool has_player = document.player_train.has_value();
+        if (ImGui::Checkbox("PlayerStartsInTrain", &has_player)) {
+            if (has_player) {
+                formats::Activity::PlayerTrain player;
+                if (!document.services.empty()) {
+                    player.service = document.services.front().id;
+                    if (!document.services.front().trains.empty()) player.train = document.services.front().trains.front().id;
+                }
+                player.area = "CABIN";
+                document.player_train = player;
+            } else {
+                document.player_train.reset();
+            }
+            touch();
+        }
+        if (document.player_train) {
+            std::vector<std::string> labels;
+            int service_index = -1;
+            for (std::size_t i = 0; i < document.services.size(); ++i) {
+                labels.push_back("#" + std::to_string(document.services[i].id) + " " + document.services[i].name);
+                if (document.services[i].id == document.player_train->service) service_index = static_cast<int>(i);
+            }
+            ImGui::TextColored(text_dim, "Служба");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (list_combo("##player_service", service_index, labels) && service_index >= 0) {
+                document.player_train->service = document.services[static_cast<std::size_t>(service_index)].id;
+                touch();
+            }
+            std::vector<std::string> trains;
+            int train_index = -1;
+            const auto* service = document.service(document.player_train->service);
+            if (service)
+                for (std::size_t i = 0; i < service->trains.size(); ++i) {
+                    trains.push_back("#" + std::to_string(service->trains[i].id));
+                    if (service->trains[i].id == document.player_train->train) train_index = static_cast<int>(i);
+                }
+            ImGui::TextColored(text_dim, "Поезд");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (list_combo("##player_train", train_index, trains) && service && train_index >= 0) {
+                document.player_train->train = service->trains[static_cast<std::size_t>(train_index)].id;
+                touch();
+            }
+            int wagon = static_cast<int>(document.player_train->wagon);
+            ImGui::TextColored(text_dim, "Вагон (с 0)");
+            ImGui::SetNextItemWidth(90.0f);
+            if (ImGui::DragInt("##player_wagon", &wagon, 0.1f, 0, 99)) {
+                document.player_train->wagon = static_cast<std::uint32_t>(std::max(0, wagon));
+                touch();
+            }
+            ImGui::TextColored(text_dim, "Место (CABIN)");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##player_area", document.player_train->area, 32)) touch();
+        }
+
+        section("Правила отказа");
+        const char* tri[] = {"по умолчанию", "да", "нет"};
+        const auto rule = [&](const char* label, std::optional<bool>& flag) {
+            int value = !flag ? 0 : (*flag ? 1 : 2);
+            ImGui::TextColored(text_dim, "%s", label);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo((std::string("##rule_") + label).c_str(), &value, tri, 3)) {
+                if (value == 0) flag.reset();
+                else flag = value == 1;
+                touch();
+            }
+        };
+        rule("Сход с рельсов", document.fail_on_derail);
+        rule("Разрыв сцепки", document.fail_on_coupling_break);
+        rule("Проезд стрелки против", document.fail_on_forcing_junction);
+        rule("Проезд красного", document.fail_on_passing_red_signal);
+        rule("Проезд запрещающего", document.fail_on_passing_stop_signal);
+    }
+
+    void draw_right(const ImVec2 display, const float top, const float height, const float width) {
+        if (!panel_begin("##scenario_right", ImVec2{width, height}, 16.0f, true)) {
+            panel_end();
+            return;
+        }
+        if (!has_document) {
+            ImGui::TextColored(text_dim, "Сценарий не открыт.");
+            panel_end();
+            return;
+        }
+        draw_player_and_rules();
+        section("Проверка");
+        if (problems.empty()) {
+            ImGui::TextColored(text_good, "Проблем не найдено.");
+        } else {
+            ImGui::PushTextWrapPos(0.0f);
+            for (const auto& problem : problems) ImGui::TextColored(text_danger, "• %s", problem.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        section("Файл");
+        if (route_index >= 0) ImGui::TextWrapped("Маршрут: %s", routes[static_cast<std::size_t>(route_index)].c_str());
+        ImGui::TextWrapped("Файл: %s.act", file_stem.c_str());
+        if (exists) ImGui::TextColored(text_dim, "Сохранён в RTS_ACT (UTF-16LE, .bak рядом).");
+        else ImGui::TextColored(text_dim, "Ещё не сохранён.");
+        if (!status.empty()) {
+            ImGui::Dummy(ImVec2{0.0f, 6.0f});
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(status_error ? text_danger : text_grey, "%s", status.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        panel_end();
+        (void)display;
+        (void)top;
+    }
+
+    void fill_marks() {
+        if (!map) return;
+        map->marks.clear();
+        for (std::size_t s = 0; s < document.services.size(); ++s) {
+            const auto& service = document.services[s];
+            for (std::size_t t = 0; t < service.trains.size(); ++t) {
+                const auto& train = service.trains[t];
+                if (!train.start) continue;
+                trackmap::MapMark mark;
+                mark.at = to_track(*train.start);
+                mark.letter = std::to_string(train.id);
+                mark.colour = service_colour(service.type);
+                mark.letter_colour = colour(12, 14, 18);
+                const bool selected = static_cast<int>(s) == selected_service && static_cast<int>(t) == selected_train;
+                mark.radius = selected ? 11.0f : 7.0f;
+                mark.ring = selected;
+                map->marks.push_back(std::move(mark));
+            }
+        }
+    }
+
+    // The TDB signal nearest to a map point (for SignalOverride's Position).
+    const formats::TrackItem* nearest_signal_item(const ImVec2 mouse) {
+        if (!network || !map) return nullptr;
+        const formats::TrackItem* best = nullptr;
+        float best_distance = 20.0f;
+        for (const auto& item : network->database().items) {
+            if (item.kind != formats::TrackItemKind::signal || !item.has_position) continue;
+            const auto at = map->screen(
+                to_track(formats::ActivityPoint{item.tile_x, item.tile_z, item.x, item.y, item.z}));
+            const float dx = at.x - mouse.x;
+            const float dy = at.y - mouse.y;
+            const float distance = std::sqrt(dx * dx + dy * dy);
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = &item;
+            }
+        }
+        return best;
+    }
+
+    void take_signal(const formats::TrackItem& item) {
+        auto* node = node_at_path(pick_path);
+        picking_signal = false;
+        pick_path.clear();
+        if (!node) {
+            status = "Не удалось найти блок SignalOverride — выберите его заново.";
+            status_error = true;
+            return;
+        }
+        formats::ActivityNode position;
+        position.name = "Position";
+        position.values = {std::to_string(item.tile_x), std::to_string(item.tile_z), point_number(item.x),
+                           point_number(item.y), point_number(item.z)};
+        bool replaced = false;
+        for (auto& child : node->children) {
+            if (core::fold_case(child.name) == "position") {
+                child = std::move(position);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) node->children.insert(node->children.begin(), std::move(position));
+        touch();
+        status = "Сигнал взят с карты: " + (item.name.empty() ? std::string("сигнал") : item.name) + ".";
+        status_error = false;
+    }
+
+    void draw_map(const ImVec2 display, const float y, const float height) {
+        if (!panel_begin("##scenario_map", ImVec2{display.x - 48.0f, height})) {
+            panel_end();
+            return;
+        }
+        ImGui::TextColored(text_grey, "Карта маршрута");
+        ImGui::SameLine();
+        if (status.empty()) {
+            ImGui::TextColored(text_dim, "— клик по пути ставит выбранный поезд; колесо — масштаб, правая кнопка — сдвиг");
+        } else {
+            ImGui::TextColored(status_error ? text_danger : text_good, "%s", status.c_str());
+        }
+        if (map) {
+            ImGui::SameLine(std::max(0.0f, ImGui::GetWindowContentRegionMax().x - 176.0f));
+            if (menu_button("Показать весь маршрут", ImVec2{168.0f, 26.0f})) want_fit = true;
+        }
+        ImGui::Separator();
+        if (network_loading) {
+            ImGui::Dummy(ImVec2{0.0f, 12.0f});
+            ImGui::TextColored(text_grey, "Чтение путевой сети маршрута…");
+        } else if (!network_error.empty()) {
+            ImGui::TextColored(text_danger, "Карта недоступна: %s", network_error.c_str());
+            if (menu_button("Повторить", ImVec2{110.0f, 28.0f})) start_network();
+        } else if (map) {
+            fill_marks();
+            ImGui::BeginChild("##map_canvas", ImVec2{0.0f, 0.0f}, ImGuiChildFlags_None,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            const auto frame = map->draw(nullptr);
+            ImGui::EndChild();
+            if (want_fit) {
+                map->fit(fit_points(), 2.0);
+                want_fit = false;
+            }
+            if (frame.left_click) {
+                if (picking_signal) {
+                    if (const auto* signal = nearest_signal_item(frame.mouse)) {
+                        take_signal(*signal);
+                    } else {
+                        status = "Рядом с кликом нет сигнала — кликните ближе к оранжевой отметке.";
+                        status_error = true;
+                    }
+                } else if (const auto track = map->nearest_track(frame.mouse, 14.0)) {
+                    place_selected(*track);
+                }
+            }
+        } else {
+            ImGui::TextColored(text_dim, "Путевая сеть не загружена.");
+        }
+        panel_end();
+        (void)y;
+    }
+
+    void draw_modals() {
+        constexpr ImVec2 dialogue_size{780.0f, 300.0f};
+        if (open_discard) {
+            ImGui::OpenPopup("Несохранённые изменения");
+            open_discard = false;
+        }
+        bool discard_closed = false;
+        if (dialogs::begin_dialogue("Несохранённые изменения", "Несохранённые изменения", dialogue_size, discard_closed)) {
+            if (discard_closed) pending = Pending::none;
+            dialogs::dialogue_text_wrap(dialogue_size);
+            ImGui::TextUnformatted("В сценарии есть несохранённые изменения.");
+            ImGui::TextDisabled("Если продолжить без сохранения, правки будут потеряны.");
+            ImGui::PopTextWrapPos();
+            constexpr float cancel_width = 140.0f;
+            constexpr float discard_width = 170.0f;
+            constexpr float save_width = 180.0f;
+            constexpr float gap = 16.0f;
+            dialogs::dialogue_actions(dialogue_size, cancel_width + gap + discard_width + gap + save_width);
+            if (menu_button("Отмена", {cancel_width, 44.0f})) {
+                pending = Pending::none;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine(0.0f, gap);
+            if (menu_button("Не сохранять", {discard_width, 44.0f})) {
+                dirty = false;
+                ImGui::CloseCurrentPopup();
+                perform(pending, pending_index);
+            }
+            ImGui::SameLine(0.0f, gap);
+            if (menu_button("Сохранить", {save_width, 44.0f}, true)) {
+                if (save_document()) {
+                    ImGui::CloseCurrentPopup();
+                    perform(pending, pending_index);
+                }
+            }
+            ImGui::EndPopup();
+        }
+
+        if (open_delete) {
+            ImGui::OpenPopup("Удалить сценарий");
+            open_delete = false;
+        }
+        bool delete_closed = false;
+        if (dialogs::begin_dialogue("Удалить сценарий", "Удаление сценария", dialogue_size, delete_closed)) {
+            (void)delete_closed;
+            dialogs::dialogue_text_wrap(dialogue_size);
+            ImGui::Text("Удалить «%s» и файл %s.act?", document.name.c_str(), file_stem.c_str());
+            ImGui::TextColored(text_danger, "Предыдущая версия останется в .bak, но в списке сценария не будет.");
+            ImGui::PopTextWrapPos();
+            constexpr float cancel_width = 180.0f;
+            constexpr float delete_width = 190.0f;
+            constexpr float gap = 16.0f;
+            dialogs::dialogue_actions(dialogue_size, cancel_width + gap + delete_width);
+            if (menu_button("Отмена", {cancel_width, 44.0f})) ImGui::CloseCurrentPopup();
+            ImGui::SameLine(0.0f, gap);
+            if (menu_button("Удалить", {delete_width, 44.0f}, true)) {
+                delete_document();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    }
+
+    void draw() {
+        active = true;
+        poll_network();
+        validate();
+
+        ImGui::PushFont(ui::body_font());
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 14.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 8.0f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4{0.12f, 0.13f, 0.16f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4{0.15f, 0.16f, 0.20f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4{0.18f, 0.19f, 0.24f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4{0.15f, 0.16f, 0.20f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4{0.19f, 0.21f, 0.26f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4{0.22f, 0.25f, 0.31f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4{0.09f, 0.10f, 0.12f, 0.99f});
+        ImGui::PushStyleColor(ImGuiCol_TitleBg, ImVec4{0.09f, 0.10f, 0.12f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_TitleBgActive, ImVec4{0.12f, 0.13f, 0.16f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4{0.02f, 0.02f, 0.03f, 0.75f});
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4{1.0f, 1.0f, 1.0f, 0.13f});
+
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        auto* draw_list = ImGui::GetWindowDrawList();
+        draw_list->AddRectFilledMultiColor(ImVec2{0.0f, 0.0f}, ImVec2{display.x, display.y}, colour(9, 10, 13),
+                                           colour(12, 14, 19), colour(8, 9, 12), colour(11, 12, 16));
+
+        constexpr float top = 108.0f;
+        constexpr float margin = 24.0f;
+        constexpr float left_width = 320.0f;
+        constexpr float right_width = 380.0f;
+        constexpr float gap = 16.0f;
+        constexpr float map_height = 300.0f;
+        const float panels_bottom = std::max(top + 260.0f, display.y - margin - map_height - gap);
+        const float height = panels_bottom - top;
+        const float centre_x = margin + left_width + gap;
+        const float right_x = std::max(centre_x + 380.0f, display.x - margin - right_width);
+        const float centre_width = std::max(360.0f, right_x - gap - centre_x);
+
+        draw_header(display);
+        ImGui::SetCursorScreenPos(ImVec2{margin, top});
+        draw_left(display, top, height);
+        ImGui::SetCursorScreenPos(ImVec2{centre_x, top});
+        draw_centre(display, top, height, centre_width);
+        if (right_x + right_width <= display.x - margin + 1.0f) {
+            ImGui::SetCursorScreenPos(ImVec2{right_x, top});
+            draw_right(display, top, height, right_width);
+        }
+        ImGui::SetCursorScreenPos(ImVec2{margin, display.y - margin - map_height});
+        draw_map(display, display.y - margin - map_height, map_height);
+
+        draw_modals();
+
+        const auto& io = ImGui::GetIO();
+        if (!io.WantTextInput && !ImGui::IsAnyItemActive() &&
+            !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                if (picking_signal) {
+                    picking_signal = false;
+                    pick_path.clear();
+                    status = "Выбор сигнала отменён.";
+                    status_error = false;
+                } else {
+                    request(Pending::back);
+                }
+            }
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save_document();
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false)) request(Pending::create);
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) request(Pending::duplicate);
+        }
+
+        ImGui::PopStyleColor(11);
+        ImGui::PopStyleVar(5);
+        ImGui::PopFont();
+    }
+};
+
+ScenarioEditor::ScenarioEditor() : impl_(std::make_unique<Impl>()) {}
+ScenarioEditor::~ScenarioEditor() = default;
+
+void ScenarioEditor::set_content(std::shared_ptr<core::Vfs> vfs, std::filesystem::path root) {
+    impl_->set_content(std::move(vfs), std::move(root));
+}
+
+void ScenarioEditor::open() {
+    impl_->active = true;
+    impl_->back_requested = false;
+    if (!impl_->vfs) {
+        impl_->status = "Папка игры не задана: выберите её в настройках.";
+        impl_->status_error = true;
+        return;
+    }
+    if (impl_->routes.empty()) impl_->rescan();
+    if (impl_->route_index < 0 && !impl_->routes.empty()) impl_->select_route(0);
+    if (impl_->route_index >= 0 && impl_->rows.empty() && !impl_->network_loading) impl_->refresh_scenarios();
+    if (impl_->route_index >= 0 && !impl_->map && !impl_->network_loading && impl_->network_error.empty())
+        impl_->start_network();
+}
+
+bool ScenarioEditor::take_back_request() {
+    if (!impl_->back_requested) return false;
+    impl_->back_requested = false;
+    impl_->active = false;
+    return true;
+}
+
+void ScenarioEditor::draw() { impl_->draw(); }
+
+bool ScenarioEditor::active() const { return impl_->active; }
+
+} // namespace openrts::game

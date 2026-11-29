@@ -118,13 +118,21 @@ void draw_drive_panel(const DrivePanelData& data) {
     draw->AddTriangleFilled(ImVec2{x + 295.95f, y + 79.75f}, ImVec2{x + 347.05f, y + 79.75f},
                             ImVec2{x + 321.5f, y + 124.0f},
                             data.vigilance && data.vigilance_lit ? red_colour : dark_red_colour);
-    const ImU32 tape = data.tape_recording ? tape_on_colour : tape_off_colour;
+    const ImU32 tape = data.cassette_error ? red_colour
+                       : data.cassette_recording ? tape_on_colour
+                       : data.cassette_inserted ? IM_COL32(255, 190, 0, 255)
+                       : tape_off_colour;
     draw->AddCircle(ImVec2{x + 308.5f, y + 167.0f}, 9.5f, tape, 24, 2.0f);
     draw->AddCircle(ImVec2{x + 335.5f, y + 167.0f}, 9.5f, tape, 24, 2.0f);
     draw->AddLine(ImVec2{x + 308.5f, y + 157.5f}, ImVec2{x + 335.5f, y + 157.5f}, tape, 2.0f);
     draw->AddLine(ImVec2{x + 321.5f, y + 134.0f}, ImVec2{x + 321.5f, y + 152.0f}, tape, 2.0f);
     draw->AddTriangleFilled(ImVec2{x + 314.9f, y + 144.9f}, ImVec2{x + 329.1f, y + 144.9f},
                             ImVec2{x + 321.5f, y + 152.7f}, tape);
+    if (!data.cassette_state.empty()) {
+        const std::string cassette_line = std::string(tr("CASSETTE: ")) + data.cassette_state;
+        at_baseline(draw, tiny, 10.0f, x + 31.2f, y + 207.0f, tape,
+                    cassette_line.c_str(), 0.85f);
+    }
 
     char acceleration[80];
     std::snprintf(acceleration, sizeof acceleration, tr("Acceleration: %.1f m/s2"), data.acceleration);

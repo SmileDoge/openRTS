@@ -108,19 +108,19 @@ BodyModes body_modes(const formats::WagonDefinition& wagon, const float mass, co
         // suspension's range, not an RTS oscillator's.
         const double k = wagon.frame_spring_stiffness;
         hz = std::clamp(std::sqrt(k / m) / (2.0 * pi), 0.8, 2.6);
-        damping = wagon.frame_spring_damping > 0.0 ? std::clamp(wagon.frame_spring_damping / (2.0 * std::sqrt(k * m)), 0.2, 0.5) : 0.3;
+        damping = wagon.frame_spring_damping > 0.0 ? std::clamp(wagon.frame_spring_damping / (2.0 * std::sqrt(k * m)), 0.24, 0.5) : 0.3;
     } else {
         switch (wagon.kind) {
         case formats::WagonKind::passenger:
             hz = 1.1;
-            damping = 0.3;
+            damping = 0.34;
             break;
         case formats::WagonKind::engine:
             // A locomotive's secondary suspension is stiffer and better
             // damped than a passenger car's; its sway sits above the
             // bogies' hunting rather than on it.
             hz = 1.45;
-            damping = 0.4;
+            damping = 0.45;
             sway_ratio = 0.95;
             roll_ratio = 0.9;
             roll_damping_ratio = 1.25;
@@ -129,7 +129,7 @@ BodyModes body_modes(const formats::WagonDefinition& wagon, const float mass, co
         case formats::WagonKind::freight:
             // Stiff, and lower when loaded.
             hz = std::clamp(2.3 * std::sqrt((std::max)(static_cast<double>(wagon.mass), 1000.0) / m), 1.3, 2.6);
-            damping = 0.2;
+            damping = 0.23;
             roll_ratio = 0.9;
             break;
         default:
@@ -147,7 +147,7 @@ BodyModes body_modes(const formats::WagonDefinition& wagon, const float mass, co
     modes.vertical_damping = static_cast<float>(damping * spread(0.15));
     // More damping aside than up and down: the smooth sway is calmer, the
     // junctions throw it instead (testers, 2026-11-12: "поменять демпфера").
-    modes.lateral_damping = static_cast<float>(damping * 2.4 * spread(0.15));
+    modes.lateral_damping = static_cast<float>(damping * 2.6 * spread(0.15));
     modes.roll_damping = static_cast<float>(damping * roll_damping_ratio * spread(0.15));
     modes.surge_damping = 0.35f;
     modes.hunting_wavelength = static_cast<float>(16.0 + 12.0 * s.unit());

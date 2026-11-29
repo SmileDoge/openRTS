@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #ifdef OPENRTS_HAS_WGPU
 #include <cstdint>

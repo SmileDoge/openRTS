@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Consists (.con) and rolling stock (.wag, .eng with their .rtswag / .rtseng
 // companions and RTSInclude files), read as rts1.exe reads them: values,

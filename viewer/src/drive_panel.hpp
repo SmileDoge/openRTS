@@ -24,6 +24,10 @@ struct DrivePanelData {
     bool vigilance = false;
     bool vigilance_lit = false;
     bool tape_recording = false;
+    bool cassette_inserted = false;
+    bool cassette_recording = false;
+    bool cassette_error = false;
+    std::string cassette_state;
     // ТМ, УР, ПМ, ТЦ in kgf/cm² (atm); NaN where the train has no such value.
     float pressures[4] = {};
     bool signal = false;

@@ -1,4 +1,4 @@
-#include "launcher.hpp"
+﻿#include "launcher.hpp"
 
 #include <algorithm>
 #include <array>
@@ -55,6 +55,7 @@
 
 #include "exit_codes.hpp"
 #include "account.hpp"
+#include "consist_editor.hpp"
 #include "menu/ui_image.hpp"
 #include "viewer_state.hpp"
 #include "window_mode.hpp"
@@ -823,12 +824,14 @@ struct Launcher::State {
         vfs.reset();
         status.clear();
         if (!is_installation(root)) {
+            editor.set_content(nullptr, {});
             status = tr("There is no ROUTES folder here: give the build folder.");
             return;
         }
         vfs = std::make_shared<core::Vfs>();
         core::mount_installation(*vfs, root, core::load_installation_config(root));
         vfs->build_index();
+        editor.set_content(vfs, root);
         if (const auto folder = core::VirtualPath::parse("ROUTES")) {
             for (const auto& entry : vfs->list(*folder)) {
                 if (!entry.directory) continue;
@@ -2901,6 +2904,7 @@ std::string Launcher::attach(const viewer::SceneGpu& gpu, viewer::ViewerCamera&)
 void Launcher::detach() {
     state_->editor.detach();
     if (state_->images) state_->images->clear();
+    state_->editor.detach();
 }
 
 std::optional<SessionRequest> Launcher::take_session_request() {

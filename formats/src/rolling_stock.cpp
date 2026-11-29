@@ -1,4 +1,4 @@
-#include <openrts/formats/rolling_stock.hpp>
+﻿#include <openrts/formats/rolling_stock.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -43,7 +43,8 @@ constexpr double psi_to_atm = 0.06807351940095303158;
 // Reads consecutive values of the block `keyword` found in `within`.
 class Values {
 public:
-    Values(std::string_view text, std::optional<TextRange> block) : text_(text), block_(block) {
+    Values(std::string_view text, std::optional<TextRange> block, std::string_view display = {})
+        : text_(text), display_(display), block_(block) {
         if (block_) at_ = block_->begin;
     }
     [[nodiscard]] bool found() const noexcept { return block_.has_value(); }
@@ -62,7 +63,8 @@ public:
     double quantity() { return take(rts_quantity(here())); }
     double product() { return take(rts_product(here())); }
     std::string token() {
-        auto value = block_ ? rts_token(text_, at_, block_->end) : std::string{};
+        const auto source = display_.empty() ? text_ : display_;
+        auto value = block_ ? rts_token(source, at_, block_->end) : std::string{};
         advance();
         return value;
     }
@@ -76,16 +78,17 @@ private:
         if (block_) at_ = rts_next(text_, at_, block_->end);
     }
     std::string_view text_;
+    std::string_view display_;
     std::optional<TextRange> block_;
     std::size_t at_{};
 };
 
-[[nodiscard]] Values values(std::string_view text, std::string_view keyword, TextRange within) {
-    return Values(text, rts_find(text, keyword, within));
+[[nodiscard]] Values values(std::string_view text, std::string_view keyword, TextRange within, std::string_view display = {}) {
+    return Values(text, rts_find(text, keyword, within), display);
 }
 
-[[nodiscard]] Values values(std::string_view text, std::string_view keyword) {
-    return values(text, keyword, {0, text.size()});
+[[nodiscard]] Values values(std::string_view text, std::string_view keyword, std::string_view display = {}) {
+    return values(text, keyword, {0, text.size()}, display);
 }
 
 [[nodiscard]] bool contains(std::string_view text, std::optional<TextRange> range, std::string_view word) {
@@ -1008,17 +1011,20 @@ std::string set_override_sensor418(const std::string_view text, const std::optio
     return set_override_line(text, "ortsbrakesensor418", *fitted ? "\tORTSBrakeSensor418 ( 1 )" : "\tORTSBrakeSensor418 ( 0 )");
 }
 
-ConsistDefinition parse_consist(const std::string_view bytes, const bool /*preserve_case*/) {
+ConsistDefinition parse_consist(const std::string_view bytes, const bool preserve_case) {
     ConsistDefinition consist;
     std::string error;
-    auto text = detail::rts_text(bytes, error);
-    if (!text) return {.error = error};
-    detail::rts_blank_comments(*text);
-    const std::string_view t = *text;
+    auto original = detail::decode_text(bytes, error);
+    if (!original) return {.error = error};
+    std::string lowered = *original;
+    for (auto& c : lowered) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    detail::rts_blank_comments(lowered);
+    const std::string_view t = lowered;
+    const std::string_view o = *original;
 
     const auto config = rts_find(t, "traincfg");
     if (!config) return {.error = "no TrainCfg block"};
-    consist.name = rts_token(t, config->begin, config->end);
+    consist.name = preserve_case ? rts_token(o, config->begin, config->end) : rts_token(t, config->begin, config->end);
     consist.max_velocity = static_cast<float>(values(t, "maxvelocity").atof());
     if (auto durability = values(t, "durability"); durability.found()) {
         consist.durability = static_cast<float>(durability.atof());
@@ -1043,7 +1049,7 @@ ConsistDefinition parse_consist(const std::string_view bytes, const bool /*prese
         const auto block = is_engine ? *engine : *wagon;
         ConsistEntry entry{.engine = is_engine};
         if (auto uid = values(t, "uid", block); uid.found()) entry.uid = static_cast<std::uint32_t>(rts_atoi(uid.here()));
-        auto data = values(t, is_engine ? "enginedata" : "wagondata", block);
+        auto data = values(t, is_engine ? "enginedata" : "wagondata", block, preserve_case ? o : t);
         entry.name = data.token();
         entry.folder = data.token();
         entry.flipped = rts_find(t, "flip", block).has_value();
@@ -1068,8 +1074,9 @@ ConsistDefinition parse_consist(const std::string_view bytes, const bool /*prese
             }
             if (auto mass = values(t, "freightanimmass", anim); mass.found()) f.mass = static_cast<float>(mass.quantity());
             if (auto volume = values(t, "freightanimvolume", anim); volume.found()) f.volume = static_cast<float>(volume.atof());
-            f.cargo_type = values(t, "freightanimcargotype", anim).token();
+            f.cargo_type = values(t, "freightanimcargotype", anim, preserve_case ? o : t).token();
             if (auto id = values(t, "freightanimcargoid", anim); id.found()) f.cargo_id = rts_atoi(id.here());
+            f.raw = std::string(o.substr(anim.begin, anim.end - anim.begin));
             entry.freight.push_back(std::move(f));
         }
         if (!entry.name.empty()) consist.entries.push_back(std::move(entry));
@@ -1078,6 +1085,7 @@ ConsistDefinition parse_consist(const std::string_view bytes, const bool /*prese
     if (consist.entries.empty()) consist.error = "consist has no engines or wagons";
     return consist;
 }
+
 
 std::optional<core::VirtualPath> find_consist(const core::Vfs& vfs, const std::string_view name) {
     if (name.find('/') != std::string_view::npos || name.find('\\') != std::string_view::npos) {

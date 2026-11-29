@@ -37,6 +37,11 @@ struct BrakeCrane395Config {
     float k4_relay = 10.0f;    // its extra opening with the pressure difference
     float a1 = 1.0f;           // the equalising piston's area factor
 
+    // The reducer's opening threshold: the real valve starts feeding when УР
+    // is 0.1 atm below the charging pressure (the screenshot's II physics),
+    // then feeds until it reaches it again.
+    float ii_feed_deadband = 0.1f;
+
     // RK4's internal step. RRS integrates the same chamber at its solver's
     // step; 0.5 ms keeps K2/Vbp inside RK4's stability region.
     float max_substep = 0.0005f;
@@ -62,6 +67,11 @@ public:
     // The pressure the valve gives the pipe for the coming step, taken after
     // preStep and before RK4 (RRS's getBrakePipeInitPressure()).
     [[nodiscard]] float boundary_pipe() const noexcept { return boundary_pipe_; }
+    // What the engine's pipe node follows after the step: I's wide-channel
+    // chamber, II's equalising piston (2 p0 - УР while the УР is below the
+    // charging pressure, else the УР itself); < 0 in the other positions.
+    // This is the hybrid's pipe target, not RRS's separate `pTM1`.
+    [[nodiscard]] float pipe_target() const noexcept;
     [[nodiscard]] float equalising() const noexcept { return equalising_; }
     [[nodiscard]] bool initialized() const noexcept { return initialized_; }
     [[nodiscard]] ValvePosition position() const noexcept { return position_; }
@@ -86,6 +96,9 @@ private:
     float charge_pressure_ = 5.0f;
     float feed_line_ = 0.0f;
     ValvePosition position_ = ValvePosition::running;
+    // II's reducer: opens 0.1 atm below the charging pressure, then feeds
+    // until УР is back at it (a pulse, not a permanent feed).
+    bool ii_feed_open_ = false;
     bool initialized_ = false;
 };
 

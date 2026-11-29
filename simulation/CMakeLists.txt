@@ -15,6 +15,7 @@ add_library(openrts_simulation STATIC
     src/klub_screen.cpp
     src/saut.cpp
     src/recorder.cpp
+    src/cassette_recorder.cpp
     src/milepost.cpp
     src/electronic_map.cpp
     src/driver_valve.cpp

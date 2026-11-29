@@ -1952,6 +1952,7 @@ private:
         bool operator==(const BrakeControls&) const = default;
     };
     BrakeControls brake_log_last_;
+    [[nodiscard]] BrakeControls brake_controls_at(std::size_t unit, std::size_t car) const;
     void open_brake_log();
     void close_brake_log();
     void log_brakes(double dt);

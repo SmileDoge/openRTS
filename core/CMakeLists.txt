@@ -1,4 +1,4 @@
-add_library(openrts_core STATIC
+﻿add_library(openrts_core STATIC
     src/core.cpp
     src/crypto.cpp
     src/directory_watcher.cpp

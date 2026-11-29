@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -6571,6 +6572,26 @@ void TrainView::draw_hud() {
         const double acceleration = states.empty() ? 0.0 : states.front().acceleration;
         data.acceleration = std::abs(acceleration) < 0.005 ? 0.0 : (drive_train.speed() >= 0.0f ? acceleration : -acceleration);
         data.tape_recording = tape_rolling();
+        const auto cassette_state = cassette_recorder_.state();
+        data.cassette_inserted = cassette_inserted_;
+        data.cassette_recording = cassette_recording();
+        data.cassette_error = cassette_state == simulation::CassetteRecorderState::error ||
+                              !cassette_last_error_.empty();
+        if (cassette_state == simulation::CassetteRecorderState::error) {
+            data.cassette_state = tr("ERROR");
+        } else if (cassette_state == simulation::CassetteRecorderState::initializing) {
+            data.cassette_state = tr("INIT");
+        } else if (data.cassette_recording) {
+            data.cassette_state = tr("RECORDING");
+        } else if (cassette_state == simulation::CassetteRecorderState::completed) {
+            data.cassette_state = tr("STOPPED");
+        } else if (cassette_inserted_) {
+            data.cassette_state = cassette_last_error_.empty() ? tr("INSERTED") : cassette_last_error_;
+        } else if (!cassette_last_error_.empty()) {
+            data.cassette_state = cassette_last_error_;
+        } else {
+            data.cassette_state = tr("NO CASSETTE");
+        }
         const auto driven = driven_car();
         const auto* car = driven < states.size() ? &states[driven] : (states.empty() ? nullptr : &states.front());
         // The locomotive's vigilance check: openRTS's KLUB's sign, else the
@@ -7442,6 +7463,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             if (unit.previous_body.size() != unit.current_body.size()) unit.previous_body = unit.current_body;
         }
         update_tape();
+        update_cassette();
     }
     update_timetable(input, elapsed);
 
@@ -10776,6 +10798,31 @@ void TrainView::take_dll_tape() {
     const auto at = tape_car();
     if (at && at->first == 0 && at->second == i && !request.restart) return;
     start_tape(0, i);
+}
+
+TrainView::BrakeControls TrainView::brake_controls_at(const std::size_t u, const std::size_t i) const {
+    BrakeControls now;
+    if (u >= units_.size() || !units_[u].train) return now;
+    const auto& train = *units_[u].train;
+    if (i >= train.cars().size()) return now;
+    const auto* asked = train.demands_of(i);
+    const auto* out = dll_car(u, i) ? dll_output(u, i) : nullptr;
+    int position = -1;
+    if (out && out->has_engine && legacy_) {
+        const auto controls = legacy_->cab_brakes(units_[u].host_train, i);
+        position = controls.position;
+    } else if (driver_ && u == 0 && i == driven_car()) {
+        position = static_cast<int>(driver_->brake);
+    }
+    now.position = position;
+    now.ep = asked && (asked->systems & 2u) != 0;
+    now.independent = asked ? std::round(asked->independent_brake * 10.0f) / 10.0f : -1.0f;
+    now.emergency = asked && asked->emergency;
+    now.throttle = out && out->has_engine ? static_cast<int>(out->engine.throttle)
+                                          : driver_ ? static_cast<int>(driver_->throttle) : 0;
+    now.reverser = out && out->has_engine ? out->engine.reverse
+                                          : driver_ ? driver_->reverser : 0;
+    return now;
 }
 
 void TrainView::update_tape() {

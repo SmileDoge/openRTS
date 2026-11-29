@@ -50,6 +50,77 @@ using formats::WagonDefinition;
     return car.definition->length;
 }
 
+// The signed curvature of the section under a bogie, along its travel. A
+// turnout's two routes meet at an angle, so a chord between bogies on
+// different nodes measures that angle as well as the curve and throws the
+// body sideways; this reads the rails themselves instead.
+[[nodiscard]] float section_curvature(const TrackNetwork& network, const TrackTraveller& traveller) {
+    const auto* node = network.node(traveller.node());
+    if (!node || node->kind != formats::TrackNodeKind::vector) return 0.0f;
+    const auto section = traveller.section();
+    if (section >= node->sections.size()) return 0.0f;
+    const auto* definition = node->sections[section].definition;
+    if (!definition || !definition->curved || definition->radius <= 1.0f ||
+        definition->angle_degrees == 0.0f) {
+        return 0.0f;
+    }
+    float curvature = 1.0f / definition->radius;
+    if (definition->angle_degrees < 0.0f) curvature = -curvature;
+    if (!traveller.forward()) curvature = -curvature;
+    return curvature;
+}
+
+[[nodiscard]] bool junction_pin(const TrackNetwork& network, const NetworkNode& node, const std::size_t end) {
+    if (end >= node.pins.size()) return false;
+    const auto* other = network.node(node.pins[end].node);
+    return other && other->kind == formats::TrackNodeKind::junction;
+}
+
+// The curved track around a junction is a turnout: its diverging route and
+// the short reverse arcs of a crossover ladder. Unlike a line's curve, it is
+// not superelevated for the speed through it: the track there is all but
+// level, so the synthetic cant must not bank the car by the line's five
+// degrees. A turnout's arcs are short and sharp, and sit near the junction
+// even when they are not the node's first or last section (Kaluga-2 6b: four
+// 25 m arcs of R 191 m inside two nodes); a line's curve is long, or made of
+// chunks of a gentler radius (R 377 m), and keeps its cant.
+[[nodiscard]] bool turnout_section(const TrackNetwork& network, const TrackTraveller& traveller) {
+    const auto* node = network.node(traveller.node());
+    if (!node || node->kind != formats::TrackNodeKind::vector || node->sections.empty()) return false;
+    const auto section = traveller.section();
+    if (section >= node->sections.size()) return false;
+    const auto& span = node->sections[section];
+    const bool first = junction_pin(network, *node, 0) && span.start <= 0.5;
+    const bool last = junction_pin(network, *node, 1) && span.start + span.length >= node->length - 0.5;
+    if (first || last) return true;
+    const auto* definition = span.definition;
+    if (!definition || !definition->curved || definition->radius <= 2.0f || definition->radius > 300.0f) {
+        return false;
+    }
+    if (span.length > 40.0 || std::abs(definition->angle_degrees) < 5.0f) return false;
+    double to_junction = 1.0e9;
+    if (junction_pin(network, *node, 0)) to_junction = (std::min)(to_junction, span.start);
+    if (junction_pin(network, *node, 1)) {
+        to_junction = (std::min)(to_junction, node->length - (span.start + span.length));
+    }
+    return to_junction <= 80.0;
+}
+
+// A car may bank in a curve up to 5.4 degrees, never farther. The limit
+// covers both the synthetic track cant and the body's roll, so a car caught
+// mid-roll while the cant is still winding on cannot lean past it either.
+constexpr float max_lean = 5.4f * 0.01745329251994329577f;
+
+void cap_lean(CarState& car) {
+    car.cant = std::clamp(car.cant, -max_lean, max_lean);
+    const float lean = car.cant + car.body_turn[0];
+    if (lean > max_lean) {
+        car.body_turn[0] = max_lean - car.cant;
+    } else if (lean < -max_lean) {
+        car.body_turn[0] = -max_lean - car.cant;
+    }
+}
+
 [[nodiscard]] float mass_of(const CarState& car) {
     return static_cast<float>(car_mass(car));
 }
@@ -562,11 +633,17 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
     demands.equalising_kept = crane_.equalising();
     demands.emergency = crane_.emergency();
     demands.pipe_feed = crane_.feed();
-    // I's wide channel is the openRTS direct feed (the tuned 0.16 branch);
-    // from II on the pipe follows the crane's own chamber, as RRS's boundary.
-    const bool direct = position == ValvePosition::charge;
-    demands.pipe_direct = direct;
-    demands.pipe_target = direct ? -1.0f : crane_.boundary_pipe();
+    // The engine's pipe follows the crane's equalising piston: I's wide-channel
+    // chamber, II's `2 p0 - УР` pulse (then the УР); the other positions keep
+    // the relay on the УР, and VI keeps its emergency vent. Using the piston's
+    // target here, not the local 1e-4 m³ chamber, is what makes I -> II a fast
+    // equalisation instead of a stale-chamber step.
+    demands.pipe_direct = false;
+    if (position == ValvePosition::charge || position == ValvePosition::running) {
+        demands.pipe_target = crane_.pipe_target();
+    } else {
+        demands.pipe_target = -1.0f;
+    }
     demands.systems = out.systems;
     if (out.ep_value >= 0.0f) {
         demands.ep_value = out.ep_value;
@@ -2172,6 +2249,7 @@ void Train::sway() {
                         car.body_rate[axis] = 0.0f;
                         car.body_turn[axis] = motion.pose_turn[axis];
                     }
+                    cap_lean(car);
                     continue;
                 }
             }
@@ -2190,6 +2268,7 @@ void Train::sway() {
                 car.body_rate[axis] = motion.shift_rate[axis];
                 car.body_turn[axis] = motion.pose_turn[axis];
             }
+            cap_lean(car);
         }
         return;
     }
@@ -2231,6 +2310,7 @@ void Train::sway() {
             if (std::abs(car.body[axis]) < 0.001f) car.body[axis] = 0.0f;
             if (std::abs(car.body_rate[axis]) < 0.001f) car.body_rate[axis] = 0.0f;
         }
+        cap_lean(car);
     }
 }
 
@@ -2392,12 +2472,34 @@ void Train::move_and_update(const double front_moved, const double rear_moved) {
             if (turn > pi * 0.5) turn -= pi;
             if (turn < -pi * 0.5) turn += pi;
             car.curvature = distance > 0.5 ? static_cast<float>(turn / distance) : 0.0f;
+            // Across a node boundary the chord also carries the angle
+            // between the two node headings: at a turnout that is the
+            // diverge angle, not curvature, and it can throw the body
+            // aside. Average the sections the two bogies actually stand
+            // on, each by the length it covers under the wheelbase, so
+            // entering a curve stays smooth. Both bogies on one node keep
+            // the chord, which is exact there.
+            if (front.node() != rear.node()) {
+                const auto* front_node = network_->node(front.node());
+                const auto* rear_node = network_->node(rear.node());
+                if (front_node && rear_node) {
+                    const double rear_span = rear.forward() ? rear_node->length - rear.offset() : rear.offset();
+                    const double front_span = front.forward() ? front.offset() : front_node->length - front.offset();
+                    if (rear_span + front_span > 0.5) {
+                        car.curvature = static_cast<float>((section_curvature(*network_, rear) * rear_span +
+                                                            section_curvature(*network_, front) * front_span) /
+                                                           (rear_span + front_span));
+                    }
+                }
+            }
         }
         {
-            const float target = cant_angle(car.curvature, car.radius, settings_.cant_reference);
+            float target = cant_angle(car.curvature, car.radius, settings_.cant_reference);
+            if (turnout_section(*network_, front) || turnout_section(*network_, rear)) target *= 0.2f;
             const float pace = (std::max)(std::abs(car.velocity), 5.0f);
             const float alpha = 1.0f - std::exp(-pace * static_cast<float>(train_step) / 25.0f);
             car.cant += (target - car.cant) * alpha;
+            cap_lean(car);
         }
         // Rail joints (RTS 0x4F5B34): a junction event when a bogie changes
         // node; a joint event when it passes a rail joint along the node,
