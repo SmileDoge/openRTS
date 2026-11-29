@@ -576,6 +576,9 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
         const auto* train = trains.train_by_id(summary.id);
         if (!train || !train->placed()) continue;
         trackmap::MapTrain t{.id = summary.id, .derailed = summary.derailed};
+        t.rear_first = summary.role == TrainView::Role::driven ? trains.driven_from_rear()
+                     : network_actions_.rear_first           ? network_actions_.rear_first(summary.id)
+                                                             : false;
         t.colour = summary.role == TrainView::Role::driven ? IM_COL32(200, 30, 200, 255)
                  : summary.role == TrainView::Role::ai     ? IM_COL32(40, 60, 220, 255)
                                                            : IM_COL32(140, 120, 20, 255);

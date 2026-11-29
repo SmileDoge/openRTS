@@ -234,6 +234,15 @@ LoginResult RtsConnection::connect(const std::string& address, const std::u16str
     result.reply = std::move(reply);
 
     socket_ = static_cast<std::uintptr_t>(s);
+    {
+        std::lock_guard lock(out_mutex_);
+        out_.clear();
+        out_bytes_ = 0;
+        out_stop_ = false;
+        out_failed_ = false;
+        out_idle_ = true;
+    }
+    writer_ = std::thread([this] { write_loop(); });
     connected_ = true;
     reader_ = std::thread([this] { read_loop(); });
     return result;
@@ -257,12 +266,85 @@ void RtsConnection::read_loop() {
     queue_.push_back({id(Package::server_down), {}});
 }
 
-bool RtsConnection::send(const std::uint16_t package, const ByteView body) {
+namespace {
+
+// Queued and not written (the link stalls): past this, the packages a newer
+// one would supersede go first, oldest first; those without a key stay.
+constexpr std::size_t send_queue_cap = 4u << 20;
+// One write takes queued packages up to this size together (each was its
+// own send() before: thousands of tiny segments a second with TCP_NODELAY).
+constexpr std::size_t send_batch = 64u << 10;
+
+} // namespace
+
+bool RtsConnection::send(const std::uint16_t package, const ByteView body, const std::uint64_t replace) {
     if (!connected_) return false;
     WireWriter w;
     w.frame(package, body);
-    std::lock_guard lock(send_mutex_);
-    return write_all(as_socket(socket_), w.data().data(), w.data().size());
+    auto bytes = w.take();
+    {
+        std::lock_guard lock(out_mutex_);
+        if (out_stop_ || out_failed_) return false;
+        if (replace != 0) {
+            for (auto& queued : out_) {
+                if (queued.id == package && queued.replace == replace) {
+                    out_bytes_ = out_bytes_ - queued.bytes.size() + bytes.size();
+                    queued.bytes = std::move(bytes);
+                    return true;
+                }
+            }
+        }
+        out_bytes_ += bytes.size();
+        out_.push_back({package, replace, std::move(bytes)});
+        out_idle_ = false;
+        for (auto it = out_.begin(); out_bytes_ > send_queue_cap && it != out_.end();) {
+            if (it->replace != 0 && std::next(it) != out_.end()) {
+                out_bytes_ -= it->bytes.size();
+                it = out_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    out_wake_.notify_one();
+    return true;
+}
+
+std::size_t RtsConnection::queued_bytes() const {
+    std::lock_guard lock(out_mutex_);
+    return out_bytes_;
+}
+
+void RtsConnection::write_loop() {
+    const auto s = as_socket(socket_);
+    std::vector<std::uint8_t> batch;
+    std::unique_lock lock(out_mutex_);
+    for (;;) {
+        out_wake_.wait(lock, [&] { return !out_.empty() || out_stop_; });
+        if (out_.empty()) break; // closing, all written
+        batch.clear();
+        while (!out_.empty() && (batch.empty() || batch.size() + out_.front().bytes.size() <= send_batch)) {
+            auto& front = out_.front();
+            batch.insert(batch.end(), front.bytes.begin(), front.bytes.end());
+            out_bytes_ -= front.bytes.size();
+            out_.pop_front();
+        }
+        lock.unlock();
+        const bool ok = write_all(s, batch.data(), batch.size());
+        lock.lock();
+        if (!ok) {
+            out_failed_ = true;
+            out_.clear();
+            out_bytes_ = 0;
+            break;
+        }
+        if (out_.empty()) {
+            out_idle_ = true;
+            out_drained_.notify_all();
+        }
+    }
+    out_idle_ = true;
+    out_drained_.notify_all();
 }
 
 std::vector<ReceivedPackage> RtsConnection::receive() {
@@ -358,6 +440,14 @@ void RtsConnection::close_datagrams() {
 
 void RtsConnection::close() {
     close_datagrams();
+    // What is queued goes out first (an orderly close), a second at most:
+    // on a dead link the writer waits in send() till the shutdown below.
+    {
+        std::unique_lock lock(out_mutex_);
+        out_stop_ = true;
+        out_wake_.notify_all();
+        if (writer_.joinable()) out_drained_.wait_for(lock, std::chrono::seconds(1), [&] { return out_idle_ || out_failed_; });
+    }
     const auto s = as_socket(socket_);
     if (s != no_socket) {
 #ifdef _WIN32
@@ -366,6 +456,7 @@ void RtsConnection::close() {
         shutdown(s, SHUT_RDWR);
 #endif
     }
+    if (writer_.joinable()) writer_.join();
     if (reader_.joinable()) reader_.join();
     if (s != no_socket) close_socket(s);
     socket_ = static_cast<std::uintptr_t>(no_socket);

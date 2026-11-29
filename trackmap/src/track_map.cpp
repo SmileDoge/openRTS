@@ -660,9 +660,11 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
         // The way it faces: an arrow ahead of its head, along its first car
         // (the whole train when that is too short on the screen to tell).
         if (!train.cars.empty()) {
-            const auto head = at(train.cars.front().first);
-            auto behind = at(train.cars.front().second);
-            if (std::hypot(head.x - behind.x, head.y - behind.y) < 3.0f) behind = at(train.cars.back().second);
+            const auto& lead = train.rear_first ? train.cars.back() : train.cars.front();
+            const auto head = at(train.rear_first ? lead.second : lead.first);
+            auto behind = at(train.rear_first ? lead.first : lead.second);
+            if (std::hypot(head.x - behind.x, head.y - behind.y) < 3.0f)
+                behind = at(train.rear_first ? train.cars.front().first : train.cars.back().second);
             const ImU32 fill = train.derailed ? IM_COL32(255, 0, 0, 255) : train.colour;
             const ImU32 edge = train.id == selected_train ? IM_COL32(255, 255, 255, 255) : IM_COL32(20, 20, 20, 255);
             draw_direction_arrow(draw, head, behind, fill, edge, std::clamp(width * 1.8f, 12.0f, 24.0f));

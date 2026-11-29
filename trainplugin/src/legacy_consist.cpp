@@ -433,6 +433,20 @@ public:
         }
         if (own_brakes) {
             step_own_brakes(dt, inputs, demands, out, ids, cab, vent);
+            // OPENRTS_OWN_BRAKES_TRACE=1: the driven car's cab brakes, once a second.
+            if (static const bool trace = std::getenv("OPENRTS_OWN_BRAKES_TRACE") != nullptr; trace) {
+                trace_clock_ += dt;
+                if (trace_clock_ >= 1.0) {
+                    trace_clock_ = 0.0;
+                    std::fprintf(stderr, "own brakes: car %zu cab %zu valve id %d state %d position %d pipe %.2f ur %.2f demand ur %.2f emergency %d vent %d\n",
+                                 car_ + 1, cab, ids.valve,
+                                 ids.valve >= 0 && static_cast<std::size_t>(ids.valve) < out.switches.size()
+                                     ? static_cast<int>(out.switches[static_cast<std::size_t>(ids.valve)].state)
+                                     : -1,
+                                 controls_.position, inputs.train_pipe, brakes_state_.valve.equalising, demands.equalising,
+                                 demands.emergency ? 1 : 0, vent ? 1 : 0);
+                }
+            }
             return;
         }
         const auto valve = ids.valve;
@@ -649,6 +663,7 @@ private:
     simulation::CabBrakeState brakes_state_;
     float saut_ur_ = 0.0f; // the УР openRTS's САУТ has taken down to (0: none)
     bool brakes_started_ = false;
+    double trace_clock_ = 0.0;
 };
 
 } // namespace
@@ -2021,8 +2036,13 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
     const std::size_t end = train_first_.size() > 1 ? train_first_[1] : 0;
     // The leading car (dllhost Host::signals: the train's front as it runs).
     const std::size_t leading = request.train_direction ? first : (end > first ? end - 1 : first);
+    // Its signals: ahead of the train's front, or, driven from the rear
+    // cab (the train runs the other way, RTS train +4 bit 0x40), the chain
+    // behind its rear, as RTS's rear pass gives them (testers 2026-11-28:
+    // from an ЭП2Д's rear cab the КЛУБ read the signals behind the driver,
+    // КЖ for good).
     std::vector<simulation::KlubSignal> signals;
-    for (const auto& g : request.alsn_ahead) {
+    for (const auto& g : request.train_direction ? request.alsn_ahead : request.alsn_behind) {
         simulation::KlubSignal k;
         k.distance = g.distance;
         std::memcpy(k.aspect, g.aspect, sizeof k.aspect);
@@ -2080,7 +2100,26 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         in.dt = request.dt;
         in.speed = flipped ? -input.velocity : input.velocity;
         in.signals = signals;
-        if (i == leading && !request.signals_ahead.empty()) {
+        // The cab's own next signal: the front's, or from the rear cab the
+        // first train signal of the rear pass (RTS: the last car's
+        // Cabin::Signal when the train runs the other way).
+        const dllhost::SignalInput* rear_first = nullptr;
+        if (!request.train_direction)
+            for (const auto& g : request.alsn_behind)
+                if (g.flags & 1u) {
+                    rear_first = &g;
+                    break;
+                }
+        if (i == leading && !request.train_direction && rear_first) {
+            const auto& g = *rear_first;
+            in.cab_signal.distance = g.distance;
+            std::memcpy(in.cab_signal.aspect, g.aspect, sizeof in.cab_signal.aspect);
+            in.cab_signal.flags = g.flags;
+            in.cab_signal.speed_limit = g.speed_limit;
+        } else if (i == leading && !request.train_direction) {
+            in.cab_signal = {};
+            in.cab_signal.speed_limit = -1.0f;
+        } else if (i == leading && !request.signals_ahead.empty()) {
             const auto& g = request.signals_ahead.front();
             in.cab_signal.distance = g.distance;
             std::memcpy(in.cab_signal.aspect, g.aspect, sizeof in.cab_signal.aspect);
@@ -2262,7 +2301,7 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             car.state.track = static_cast<std::uint32_t>(test_track) & 0x7Fu;
         simulation::step_klub(car.state, p.settings, in, car.out);
         // OPENRTS_KLUB_TRACE=1: what the КЛУБ reckons, once a second.
-        if (static const bool trace = std::getenv("OPENRTS_KLUB_TRACE") != nullptr; trace) {
+        if (static const bool trace = std::getenv("OPENRTS_KLUB_TRACE") != nullptr; trace && i == leading) {
             static double clock = 0.0, next = 0.0;
             clock += in.dt;
             if (clock >= next) {

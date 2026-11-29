@@ -538,6 +538,41 @@ bool development_build(const fs::path& folder) {
     return false;
 }
 
+std::optional<Release> release_from_page(const std::string_view html, std::string& error) {
+    constexpr std::string_view needle = "/releases/tag/";
+    std::size_t at = std::string_view::npos;
+    if (const auto canonical = html.find("rel=\"canonical\""); canonical != std::string_view::npos) {
+        const auto end = html.find('>', canonical);
+        const auto start = html.rfind('<', canonical);
+        if (end != std::string_view::npos && start != std::string_view::npos) {
+            const auto found = html.substr(start, end - start).find(needle);
+            if (found != std::string_view::npos) at = start + found;
+        }
+    }
+    if (at == std::string_view::npos) at = html.find(needle);
+    if (at == std::string_view::npos) {
+        error = "no release tag on the page";
+        return std::nullopt;
+    }
+    at += needle.size();
+    std::size_t end = at;
+    while (end < html.size() && html[end] != '"' && html[end] != '\'' && html[end] != '/' && html[end] != '?' && html[end] != '#'
+           && html[end] != '<' && !std::isspace(static_cast<unsigned char>(html[end])))
+        ++end;
+    Release release;
+    release.tag = std::string(html.substr(at, end - at));
+    if (release.tag.empty() || !parse_version(release.tag)) {
+        error = "no release tag on the page";
+        return std::nullopt;
+    }
+    constexpr std::string_view base = "https://github.com/SmileDoge/openRTS/releases";
+    release.title = "openRTS " + release.tag;
+    release.page = std::string(base) + "/tag/" + release.tag;
+    release.archive_name = std::string(archive_prefix) + "-" + release.tag + ".zip";
+    release.archive_url = std::string(base) + "/download/" + release.tag + "/" + release.archive_name;
+    return release;
+}
+
 #ifdef _WIN32
 namespace {
 
@@ -796,12 +831,25 @@ void Updater::check(std::string current) {
     }
     worker_ = std::thread([this, current = std::move(current)] {
         std::string detail;
-        const auto body = http_get(std::string(latest_release_url), detail);
-        if (!body) {
-            set_stage(Stage::failed, "Could not ask GitHub for the latest version", detail);
-            return;
+        auto body = http_get(std::string(latest_release_url), detail);
+        std::optional<Release> release;
+        if (body) {
+            release = parse_release(*body, detail);
+        } else {
+            // The API refused (its limit for this address) or is out of
+            // reach: the release page tells the tag too.
+            std::string page_error;
+            if (const auto page = http_get(std::string(latest_release_page), page_error)) {
+                release = release_from_page(*page, page_error);
+                if (!release) detail += "; " + page_error;
+            } else {
+                detail += "; " + page_error;
+            }
+            if (!release) {
+                set_stage(Stage::failed, "Could not ask GitHub for the latest version", detail);
+                return;
+            }
         }
-        auto release = parse_release(*body, detail);
         if (!release) {
             set_stage(Stage::failed, "Could not read the latest release", detail);
             return;

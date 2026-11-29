@@ -130,6 +130,7 @@ struct TrainSummary {
     bool placed = false; // on the server's track
     bool stands = false;
     float speed{};
+    bool rear_first = false; // the way it runs for its routes (Train::rear_first)
     std::string where;   // "node 12 at 340.1 m"
 };
 
@@ -171,6 +172,8 @@ public:
     [[nodiscard]] std::optional<std::uint32_t> add_train(NewTrain train, std::string& error);
     bool assign(std::uint32_t train, std::string_view nick, std::string& error);
     bool unassign(std::uint32_t train, std::string& error);
+    // A TDB signal item's name for the journal (the route database's).
+    void set_signal_namer(std::function<std::string(std::uint32_t)> namer);
     // Its kind changed where it stands (the organisers, 2026-11-28, as RTS's
     // console does): 0 STATIC (taken back from its driver), 1 PLAYER (its
     // driver kept), 3 LOOSE (taken back, rolling).

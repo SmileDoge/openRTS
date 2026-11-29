@@ -226,7 +226,13 @@ int main(int argc, char** argv) {
             const auto id = static_cast<std::uint32_t>(std::atoi(argv[n]));
             const auto* node = network->node(id);
             if (!node) continue;
-            std::printf("node %u:\n", id);
+            std::printf("node %u (%s, %zu pins:", id, node->kind == formats::TrackNodeKind::junction ? "junction" : "vector", node->pins.size());
+            for (const auto& pin : node->pins) std::printf(" %u/%u", pin.node, static_cast<unsigned>(pin.direction));
+            if (node->kind == formats::TrackNodeKind::junction) {
+                if (const auto* state = network->junction(id)) std::printf("; selected %u", state->selected);
+                if (node->shape) std::printf("; shape %s main %d", node->shape->file_name.c_str(), node->shape->main_route.value_or(-1));
+            }
+            std::printf("):\n");
             for (const auto& entry : node->items) {
                 if (entry.item >= items.size()) continue;
                 const auto& item = items[entry.item];
@@ -234,6 +240,9 @@ int main(int argc, char** argv) {
                 if (const auto post = formats::speed_post(item)) {
                     std::printf(" flags 0x%X limit %d resume %d warning %d pass %d freight %d speed %.0f km/h number %.0f", post->flags,
                                 post->limit, post->resume, post->warning, post->passenger, post->freight, post->speed * 3.6, post->number);
+                    // Which way it is for (SpeedLimits: along / against the node).
+                    const simulation::SpeedLimits limits(*network, -1.0f);
+                    if (const auto* on = limits.post(entry.item)) std::printf(" angle %.3f along %d against %d", post->angle, on->along, on->against);
                 }
                 if (!item.name.empty()) std::printf(" '%s'", item.name.c_str());
                 if (!item.station.empty()) std::printf(" station '%s'", item.station.c_str());

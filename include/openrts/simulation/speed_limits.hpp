@@ -59,7 +59,9 @@ public:
 
     // The limit for a train moving the way it last moved; `category` picks
     // the posts it obeys (applies).
-    [[nodiscard]] SpeedLimit evaluate(const Train& train, TrainCategory category, double look_ahead = 3000.0) const;
+    // `rear_cab`: driven from the cab facing the train's rear (RTS train +4
+    // bit 0x40): that end leads while the train stands or runs rear first.
+    [[nodiscard]] SpeedLimit evaluate(const Train& train, TrainCategory category, double look_ahead = 3000.0, bool rear_cab = false) const;
     // The limit in force for a train travelling `forward` on `node` at
     // `offset`: the nearest applicable post behind, else the route's limit.
     [[nodiscard]] float limit_at(std::uint32_t node, double offset, bool forward, TrainCategory category) const;

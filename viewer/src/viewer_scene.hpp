@@ -386,6 +386,8 @@ public:
     // The player's train's place this frame (route space; the temporal AA's
     // trains move by it), none without one.
     [[nodiscard]] virtual std::optional<glm::vec3> player_train_place() const { return std::nullopt; }
+    // The body (place and turn, route space) of the car the camera rides in.
+    [[nodiscard]] virtual std::optional<glm::mat4> riding_body() const { return std::nullopt; }
     // The room the engineer is in (the cab's or salon's box), for the light
     // shafts' dust (renderer/light_shafts.hpp).
     [[nodiscard]] virtual std::optional<renderer::LightShaftRoom> light_shaft_room() const { return std::nullopt; }

@@ -727,6 +727,44 @@ void game() {
             old.resize(old.size() - 4); // no segment count: a server before
             const auto read = net::decode_console_state(old);
             check(read && read->trains.size() == 1 && read->segments.empty(), "console_state without segments (an older server)");
+            // Rear first (0.52.0): bit 1 of the stands byte only while it
+            // stands; moving, the speed's sign. A console before reads the
+            // byte as a bool, so a moving train must still send 0.
+            net::ConsoleState ways;
+            ways.trains.push_back({.id = 1, .speed = 0.0f, .stands = true, .rear_first = true});
+            ways.trains.push_back({.id = 2, .speed = -5.0f, .stands = false, .rear_first = true});
+            ways.trains.push_back({.id = 3, .speed = 5.0f, .stands = false, .rear_first = false});
+            const auto ways_bytes = net::encode_console_state(ways);
+            const auto ways_back = net::decode_console_state(ways_bytes);
+            check(ways_back && ways_back->trains.size() == 3 && ways_back->trains[0].stands && ways_back->trains[0].rear_first &&
+                      !ways_back->trains[1].stands && ways_back->trains[1].rear_first && !ways_back->trains[2].stands &&
+                      !ways_back->trains[2].rear_first,
+                  "console_state: the way a train runs, standing and moving");
+            {
+                // The stands byte of the moving train (an old console's bool).
+                net::WireReader r(ways_bytes);
+                r.f32();
+                r.u8();
+                r.u8();
+                r.u32(); // no users
+                r.u32(); // trains
+                std::uint8_t moving_byte = 0xFF;
+                for (int i = 0; i < 2; ++i) {
+                    r.u32();
+                    r.u32();
+                    r.u16();
+                    r.u16();
+                    r.u8();
+                    r.u32();
+                    r.u32();
+                    r.f32();
+                    const auto b = r.u8();
+                    r.u32();
+                    r.text_u32();
+                    if (i == 1) moving_byte = b;
+                }
+                check(r.ok() && moving_byte == 0, "console_state: a moving rear-first train reads as moving to an older console");
+            }
             net::ConsoleNext n{.train = 3, .back = true, .found = true, .rear_first = true, .after = 7, .after_name = u"Н1"};
             n.routes.push_back({.route = 555, .reverse = true, .main_track = true, .platform = true, .track_length = 850.0f, .distance = 1200.0f,
                                 .station = u"Ст", .name = u"Маршрут"});
@@ -829,8 +867,19 @@ void fast_positions() {
     const auto body = net::encode_openrts_motion(m);
     const auto back = net::decode_openrts_motion(body);
     check(back && back->train == 1 && back->sent_ms == 1234 && back->node == 1 && back->offset == 50.0f && back->speed == 12.5f &&
-              back->acceleration == 0.3f && body.size() == 25,
-          "fast positions: the motion's 25 bytes read back");
+              back->acceleration == 0.3f && back->rear_cab == 0xFF && body.size() == 26,
+          "fast positions: the motion's 26 bytes read back (the cab end since 2026-11-28)");
+    {
+        // An older openRTS's 25 bytes: no cab end.
+        auto old = body;
+        old.pop_back();
+        const auto read = net::decode_openrts_motion(old);
+        check(read && read->rear_cab == 0xFF && read->speed == 12.5f, "an older motion without the cab end reads");
+        auto rear = m;
+        rear.rear_cab = 1;
+        const auto again = net::decode_openrts_motion(net::encode_openrts_motion(rear));
+        check(again && again->rear_cab == 1, "the rear cab told");
+    }
     check(!net::decode_openrts_motion(net::Bytes(body.begin(), body.begin() + 20)), "fast positions: a short motion is refused");
     game.received(1, P(Package::openrts_train_motion), body);
     check(ids(take(rec, 2)) == std::vector<std::uint16_t>{P(Package::openrts_train_motion)} && take(rec, 1).empty(),
@@ -2016,6 +2065,10 @@ void session(const std::filesystem::path& root) {
     const auto next = s->command("next " + std::to_string(trains.front().id), quit);
     check(next.find("552  Краснодар-1: НМ4БП => Н1") != std::string::npos && next.find("from the train") != std::string::npos,
           "next lists the routes from the train's head");
+    // Not a number: an answer, not the end of the server (std::stoul threw
+    // through every caller before; review of 2026-11-29).
+    check(s->command("next abc", quit).rfind("usage", 0) == 0 && s->command("next 99999999999999", quit).rfind("usage", 0) == 0,
+          "next with a bad train number answers with its usage");
     // The same for a remote console (console_next_reply), through its codec.
     {
         const auto listed = net::decode_console_next(net::encode_console_next(s->game().next_routes(trains.front().id, false)));

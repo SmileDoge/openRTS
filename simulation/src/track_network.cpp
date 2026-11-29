@@ -150,10 +150,10 @@ void TrackNetwork::release_junction(const std::uint32_t node, const std::uint64_
     state->selected = target;
 }
 
-void TrackNetwork::want_switch(const std::uint32_t node, const std::uint32_t branch, const std::uint64_t owner) {
+void TrackNetwork::want_switch(const std::uint32_t node, const std::uint32_t branch, const std::uint64_t owner, const bool run_through) {
     // Nobody takes them (a single player's track): a bound, not a leak.
     if (wanted_.size() >= 4096) wanted_.erase(wanted_.begin(), wanted_.begin() + 2048);
-    wanted_.push_back({node, branch, owner});
+    wanted_.push_back({node, branch, owner, run_through});
 }
 
 std::optional<std::uint32_t> TrackNetwork::junction_for_object(const std::int32_t tile_x, const std::int32_t tile_z,

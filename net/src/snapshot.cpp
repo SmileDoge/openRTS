@@ -944,6 +944,7 @@ Bytes encode_openrts_motion(const OpenrtsMotion& m) {
     w.u8(m.direction);
     w.f32(m.speed);
     w.f32(m.acceleration);
+    w.u8(m.rear_cab);
     return w.take();
 }
 
@@ -957,6 +958,7 @@ std::optional<OpenrtsMotion> decode_openrts_motion(const ByteView body) {
     m.direction = r.u8();
     m.speed = r.f32();
     m.acceleration = r.f32();
+    if (r.ok() && !r.at_end()) m.rear_cab = r.u8();
     if (!r.ok() || !std::isfinite(m.offset) || !std::isfinite(m.speed) || !std::isfinite(m.acceleration)) return std::nullopt;
     return m;
 }
@@ -1477,7 +1479,10 @@ Bytes encode_console_state(const ConsoleState& s) {
         w.u32(t.owner);
         w.u32(t.route_junctions);
         w.f32(t.speed);
-        w.u8(t.stands ? 1 : 0);
+        // Bit 1 (rear first) only with bit 0 (stands): a console before
+        // 0.52.0 reads the byte as a bool, so a moving train sends 0 and its
+        // way is its speed's sign.
+        w.u8(static_cast<std::uint8_t>(t.stands ? 1 | (t.rear_first ? 2 : 0) : 0));
         w.u32(t.cars);
         w.text_u32(t.first_car);
     }
@@ -1530,7 +1535,9 @@ std::optional<ConsoleState> decode_console_state(const ByteView body) {
             t.owner = r.u32();
             t.route_junctions = r.u32();
             t.speed = r.f32();
-            t.stands = r.u8() != 0;
+            const auto stands = r.u8();
+            t.stands = (stands & 1) != 0;
+            t.rear_first = t.stands ? (stands & 2) != 0 : t.speed < -0.01f;
             t.cars = r.u32();
             t.first_car = r.text_u32();
             s.trains.push_back(std::move(t));

@@ -141,7 +141,8 @@ void draw_state_offer(NetSession& net, const TrainView& trains) {
         ImGui::TextUnformatted(tr("This train's state was saved on this computer on this server. Put one back?"));
         static int chosen = 0;
         if (chosen >= static_cast<int>(kept.size())) chosen = 0;
-        if (ImGui::BeginListBox("##offered_states", ImVec2(320.0f, 0.0f))) {
+        ImGui::TextDisabled("%s", tr("Look at the pressures: a train kept braked comes back braked."));
+        if (ImGui::BeginListBox("##offered_states", ImVec2(560.0f, 0.0f))) {
             for (int i = 0; i < static_cast<int>(kept.size()); ++i)
                 if (ImGui::Selectable(kept[static_cast<std::size_t>(i)].label.c_str(), i == chosen)) chosen = i;
             ImGui::EndListBox();

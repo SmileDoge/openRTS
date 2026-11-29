@@ -29,6 +29,9 @@ struct MapTrain {
     std::string label; // by its head
     ImU32 colour{};
     bool derailed = false;
+    // It runs rear first (driven from its rear cab, 2026-11-28): the arrow at
+    // its last car, pointing past it.
+    bool rear_first = false;
     std::vector<std::pair<simulation::TrackPoint, simulation::TrackPoint>> cars; // front, rear
 };
 

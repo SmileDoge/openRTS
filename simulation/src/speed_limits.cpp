@@ -155,9 +155,19 @@ std::vector<std::pair<double, double>> SpeedLimits::mileposts_along(const TrackT
     return result;
 }
 
-SpeedLimit SpeedLimits::evaluate(const Train& train, const TrainCategory category, const double distance) const {
+SpeedLimit SpeedLimits::evaluate(const Train& train, const TrainCategory category, const double distance, const bool rear_cab) const {
     SpeedLimit result;
-    const auto lead = train.leading_end();
+    auto lead = train.leading_end();
+    // From the rear cab the rear leads unless the train runs front first
+    // (testers 2026-11-28: the limits ahead were the front's, behind the
+    // driver of a train driven from its rear cab).
+    if (rear_cab && train.speed() <= 0.1) {
+        if (const auto rear = train.rear_end()) {
+            TrackTraveller turned = *rear;
+            turned.reverse();
+            lead = turned;
+        }
+    }
     if (!lead) return result;
     // The trailing end facing the way of travel.
     const auto front = train.front_end();

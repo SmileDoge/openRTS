@@ -4542,6 +4542,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                              .steady_view_projection = steady_projection * frame.view,
                                                              .eye = frame.eye,
                                                              .train = scene.player_train_place(),
+                                                             .riding = scene.riding_body(),
                                                              .width = static_cast<std::uint32_t>(width),
                                                              .height = static_cast<std::uint32_t>(height)});
                 toned = temporal_aa->resolve(encoder, hdr_view, effects.camera_depth(), motion,
@@ -4564,6 +4565,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                              .steady_view_projection = steady_projection * frame.view,
                                                              .eye = frame.eye,
                                                              .train = scene.player_train_place(),
+                                                             .riding = scene.riding_body(),
                                                              .width = static_cast<std::uint32_t>(width),
                                                              .height = static_cast<std::uint32_t>(height)},
                                                             dlss->motion_view());

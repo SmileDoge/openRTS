@@ -26,6 +26,7 @@ struct BrakeSettings {
     bool no_brakes_dll = true; // no_brakes_dll: not loaded where all of it is openRTS's (from the next train)
     bool klub_objects = false; // klub_objects
     bool saut_brakes = true;   // saut_brakes: openRTS's САУТ brakes (simulation::saut_service_braking())
+    bool ek_switches = true;   // ek_switches: the ЭК's limits at switches (simulation::ek_switch_limits())
     bool klub_map = true;      // klub_map
     bool operator==(const BrakeSettings&) const = default;
 };

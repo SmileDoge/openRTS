@@ -193,18 +193,44 @@ float switch_speed(const formats::TrackShapeDefinition* shape, const formats::Tr
 }
 
 namespace {
-// The lowest speed of the junctions between `from`'s end in `forward` and
-// vector node `to` (the switch_speed of each).
+// The speed through a switch along one of its shape's paths: none (-1) on a
+// straight path, else as switch_speed by the path's own sharpest curve (an
+// English switch's curved path 25). 2026-11-28: the way's turns were the
+// branches off the shape's MainRoute, and shapes whose MainRoute is the
+// curved branch gave 40 km/h at switches passed straight (testers).
+[[nodiscard]] float path_speed(const formats::TrackShapeDefinition* shape, const std::size_t path, const formats::TrackSectionLibrary& sections) {
+    if (!shape || path >= shape->paths.size()) return switch_turn_speed; // not known: as a turn
+    float radius = 0.0f;
+    for (const auto index : shape->paths[path].sections) {
+        const auto* section = sections.section(index);
+        if (section && section->radius > 0.0f && (radius == 0.0f || section->radius < radius)) radius = section->radius;
+    }
+    if (radius == 0.0f) return -1.0f; // straight
+    std::string name = shape->file_name;
+    for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (name.find("slip") != std::string::npos) return 25.0f / 3.6f;
+    if (radius >= 1100.0f) return 120.0f / 3.6f;
+    if (radius >= 600.0f) return 80.0f / 3.6f;
+    return switch_turn_speed;
+}
+
+// The lowest speed of the switches between `from`'s end in `forward` and
+// vector node `to`, along the branch each is passed by (path_speed; branch
+// k of a junction its shape's path k - 1); -1 when every one is passed on a
+// straight path.
 [[nodiscard]] float junctions_speed(const TrackNetwork& network, const std::uint32_t from, const bool forward, const std::uint32_t to) {
-    float speed = -1.0f;
     const auto* node = network.node(from);
     if (!node || node->pins.size() < 2) return switch_turn_speed;
     struct Pending {
         formats::TrackPin pin;
+        std::uint32_t came_from{};
         int depth{};
         float speed{};
     };
-    std::vector<Pending> stack{{node->pins[forward ? 1 : 0], 0, -1.0f}};
+    bool reached = false;
+    float speed = -1.0f;
+    std::vector<Pending> stack{{node->pins[forward ? 1 : 0], from, 0, -1.0f}};
+    const auto lower = [](const float a, const float b) { return a < 0.0f ? b : b < 0.0f ? a : (std::min)(a, b); };
     while (!stack.empty()) {
         const auto pending = stack.back();
         stack.pop_back();
@@ -212,19 +238,27 @@ namespace {
         const auto* target = network.node(pending.pin.node);
         if (!target) continue;
         if (target->kind == formats::TrackNodeKind::vector) {
-            if (target->index == to && (speed < 0.0f || (pending.speed >= 0.0f && pending.speed < speed))) speed = pending.speed;
+            if (target->index == to) {
+                speed = reached ? lower(speed, pending.speed) : pending.speed;
+                reached = true;
+            }
             continue;
         }
         if (target->kind != formats::TrackNodeKind::junction || target->pins.size() < 2) continue;
-        const float own = switch_speed(target->shape, network.sections());
-        const float here = pending.speed < 0.0f ? own : (std::min)(pending.speed, own);
+        const auto& sections = network.sections();
         if (pending.pin.direction == 1) {
-            for (std::size_t b = 1; b < target->pins.size(); ++b) stack.push_back({target->pins[b], pending.depth + 1, here});
+            // In by its trunk: out by each branch, along that branch's path.
+            for (std::size_t b = 1; b < target->pins.size(); ++b)
+                stack.push_back({target->pins[b], target->index, pending.depth + 1, lower(pending.speed, path_speed(target->shape, b - 1, sections))});
         } else {
-            stack.push_back({target->pins[0], pending.depth + 1, here});
+            // In by a branch (trailing): the path of the branch come by.
+            float own = switch_turn_speed;
+            for (std::size_t b = 1; b < target->pins.size(); ++b)
+                if (target->pins[b].node == pending.came_from) own = path_speed(target->shape, b - 1, sections);
+            stack.push_back({target->pins[0], target->index, pending.depth + 1, lower(pending.speed, own)});
         }
     }
-    return speed > 0.0f ? speed : switch_turn_speed;
+    return reached ? speed : switch_turn_speed;
 }
 } // namespace
 
@@ -828,9 +862,9 @@ EkWay ElectronicMap::way(const TrackNetwork& network, const std::uint32_t node, 
                              .exit = v.forward ? node_length(network, v.node) : 0.0,
                              .distance = v.distance});
         if (i + 1 < steps.size()) {
-            const auto main = main_onward(network, v.node, v.forward);
-            if (!main || main->node != steps[i + 1].node || main->forward != steps[i + 1].forward)
-                out.turns.push_back({.distance = steps[i + 1].distance, .speed = junctions_speed(network, v.node, v.forward, steps[i + 1].node)});
+            // A limit where a switch between them is passed on a curved path.
+            const float speed = junctions_speed(network, v.node, v.forward, steps[i + 1].node);
+            if (speed > 0.0f) out.turns.push_back({.distance = steps[i + 1].distance, .speed = speed});
         }
     }
     return out;

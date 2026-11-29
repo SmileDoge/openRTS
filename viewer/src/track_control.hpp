@@ -91,6 +91,8 @@ public:
         // dispatcher throws them first, then sets the end on the line.
         std::function<void(std::uint64_t train, float length, bool rear_first)> route_length;
         std::function<std::optional<std::pair<float, bool>>(std::uint64_t train)> route_left;
+        // Whether the server has a train running rear first (consoles).
+        std::function<bool(std::uint64_t train)> rear_first;
         // The train's number and name as the server keeps them ("№101
         // name", empty: its own label) and its notes (0x461A).
         std::function<std::pair<std::string, std::string>(std::uint64_t train)> train_names;

@@ -94,6 +94,14 @@ void releases() {
     check(release->summary == "Облака отбрасывают тени \xF0\x9F\x9A\x82 \"везде\".", "the first paragraph of What's new, joined: " + release->summary);
 
     check(!parse_release(R"({"tag_name": "v0.5.2", "assets": []})", error), "no archive yet: no release to update to");
+    // The release page when the API refuses (its limit, HTTP 403).
+    {
+        const auto page = release_from_page(R"(<html><head><link rel="canonical" href="https://github.com/SmileDoge/openRTS/releases/tag/v0.51.7"></head><a href="/SmileDoge/openRTS/releases/tag/v0.40.0">old</a>)", error);
+        check(page && page->tag == "v0.51.7", "the page's canonical tag");
+        check(page && page->archive_url == "https://github.com/SmileDoge/openRTS/releases/download/v0.51.7/openRTS-windows-x64-v0.51.7.zip",
+              "the archive by CI's name");
+        check(!release_from_page("<html>nothing here</html>", error), "a page without a tag");
+    }
     check(!parse_release(R"({"tag_name": "v0.5.2", "assets": [{"name": "openRTS-windows-x64-v0.5.2.zip", "browser_download_url": "http://x/y.zip"}]})", error),
           "a plain http archive is refused");
     check(!parse_release("{\"tag_name\": \"v0.5.2\"", error), "broken JSON");

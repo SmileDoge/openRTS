@@ -111,7 +111,7 @@ bool TrackTraveller::leave(const bool forward, const JunctionMode mode, const st
                 if (!facing && state->selected != branch) {
                     // run-through: the switch is pushed over (on a network's
                     // track the train's owner sets it: want_switch).
-                    if (network.switches_stay()) network.want_switch(junction, branch, owner);
+                    if (network.switches_stay()) network.want_switch(junction, branch, owner, true);
                     else state->selected = branch;
                 }
                 break;

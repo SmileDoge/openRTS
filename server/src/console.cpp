@@ -494,7 +494,22 @@ std::u16string game_description(const std::string_view route_id, const std::uint
     return u"Маршрут: " + net::from_utf8(route_id) + u"\r\nСезон: " + (season < 4 ? seasons[season] : u"Лето");
 }
 
+static std::string run_command_unchecked(GameServer& server, ServerRoute& route, const std::string_view line, bool& quit);
+
+// A command that throws (a bad argument, a slip in the code) answers with an
+// error instead of ending the server for every player: commands come from
+// remote consoles too (review of 2026-11-29).
 std::string run_command(GameServer& server, ServerRoute& route, const std::string_view line, bool& quit) {
+    try {
+        return run_command_unchecked(server, route, line, quit);
+    } catch (const std::exception& e) {
+        return std::string("error: the command failed: ") + e.what();
+    } catch (...) {
+        return "error: the command failed";
+    }
+}
+
+static std::string run_command_unchecked(GameServer& server, ServerRoute& route, const std::string_view line, bool& quit) {
     const auto words = command_words(line);
     if (words.empty()) return {};
     const auto command = lower(words[0]);
@@ -543,7 +558,7 @@ std::string run_command(GameServer& server, ServerRoute& route, const std::strin
         for (const auto& t : trains) {
             out << t.id << " №" << t.number << ' ' << kind_name(t.kind) << ", " << t.cars << " cars";
             if (!t.owner.empty()) out << ", " << t.owner;
-            out << (t.stands ? ", stands" : "") << (t.placed ? "" : ", off the server's track");
+            out << (t.stands ? ", stands" : "") << (t.rear_first ? ", runs rear first" : "") << (t.placed ? "" : ", off the server's track");
             if (t.route_junctions) out << ", route holds " << t.route_junctions << " junctions";
             if (!t.where.empty()) {
                 char speed[32];
@@ -826,7 +841,9 @@ std::string run_command(GameServer& server, ServerRoute& route, const std::strin
     }
     if (command == "next") {
         if (words.size() < 2) return "usage: next <train> [back]";
-        const auto train = static_cast<std::uint32_t>(std::stoul(std::string(arg(1))));
+        const auto parsed = number_of(arg(1));
+        if (!parsed) return "usage: next <train> [back]";
+        const auto train = *parsed;
         const bool back = words.size() > 2 && lower(arg(2)) == "back";
         const auto from = server.next_from(train, back);
         if (!from) return "error: train " + std::to_string(train) + " is not on the server's track";

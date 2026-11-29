@@ -466,6 +466,12 @@ public:
     // again (the DLLs' once they run). Empty: no such train of ours.
     [[nodiscard]] std::string own_state(std::uint64_t id);
     void restore_own_state(std::uint64_t id, const std::string& text);
+    // The player drives from the cab facing the train's rear (its car
+    // turned, or its Cabin ( x 1 ) turned in it): the train runs that way
+    // for the cab's devices and the dispatcher (RTS train +4 bit 0x40).
+    [[nodiscard]] bool driven_from_rear() const;
+    // The body of the car the engineer rides in (in its cab or room).
+    [[nodiscard]] std::optional<glm::mat4> riding_body() const;
     // Placements (docs/placements.md): trains picked in the free flight - a
     // click picks a train, Ctrl+click adds or drops another, Shift+click
     // drops or takes back one car of a picked train - kept as a set in
@@ -1631,6 +1637,7 @@ private:
     std::map<std::size_t, dllhost::CarOutput> helper_outputs_; // the engineer's cabs, by car
     std::map<std::size_t, dllhost::CarOutput> helper_shown_;   // as drawn: switch frames and gauges eased towards them
     std::unique_ptr<LegacyCab> helper_cab_;                    // the helper's hands on them
+    bool helper_enter_pending_ = false;                        // into the engineer's cab once it loads
     std::vector<HelperHand> helper_hands_;
     // The engineer's: the cab triggers for his helpers since the last
     // stream, by car, while one watches it (helper_clock_).

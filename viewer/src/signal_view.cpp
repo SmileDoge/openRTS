@@ -224,7 +224,15 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
             ++passes_;
             if (pass.at_danger()) ++passes_at_danger_;
             last_pass_ = std::string(formats::to_string(pass.aspect)) + (pass.at_danger() ? " (passed at danger)" : "");
-            if (pass.at_danger()) std::cout << "train passed a signal at " << formats::to_string(pass.aspect) << '\n';
+            if (pass.at_danger()) {
+                std::cout << "train passed a signal at " << formats::to_string(pass.aspect) << '\n';
+                std::uint32_t item = 0xFFFFFFFFu;
+                if (pass.object < system_->objects().size()) {
+                    const auto& heads = system_->objects()[pass.object].heads;
+                    if (!heads.empty() && heads.front() < system_->heads().size()) item = system_->heads()[heads.front()].track_item;
+                }
+                danger_passes_.push_back({.train = pass.train, .item = item, .aspect = static_cast<std::uint8_t>(pass.aspect)});
+            }
         }
     }
 }

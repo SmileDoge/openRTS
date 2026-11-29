@@ -303,6 +303,15 @@ inline bool& saut_service_braking() {
     return on;
 }
 
+// The ЭК's limits at the switches its way passes on a curved path (25 / 40
+// / 80 / 120 km/h by the curve); a setting. Off a while on 2026-11-28 (40
+// km/h at switches passed straight: the turns were taken from the shapes'
+// MainRoute), on again with the curve read from the path's own sections.
+inline bool& ek_switch_limits() {
+    static bool on = true;
+    return on;
+}
+
 // The ЭК mode: a track entered and the map (when there is one) has it.
 [[nodiscard]] inline bool klub_ek(const KlubState& s) noexcept { return (s.track & 0x7F) != 0 && !s.ek_off; }
 

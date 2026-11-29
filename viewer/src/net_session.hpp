@@ -39,6 +39,13 @@ public:
     // to the server at once (its placements and autosave keep it) and kept
     // here as a dated copy, offered back when the train is his again.
     void save_now() noexcept { save_now_ = true; }
+    // Our train passed a signal at danger: told to the server, its
+    // dispatchers see it (2026-11-28: they did not).
+    void signal_passed(std::uint64_t view_train, std::uint32_t item, std::uint8_t aspect);
+    // A player with no train of his own and helping nobody (the free camera).
+    [[nodiscard]] bool without_train() const noexcept {
+        return !console_ && owned_.empty() && !(help_ && help_->state == net::HelperState::helping);
+    }
     // `early`: packages that came with the snapshot, after its end.
     // `console`: logged in as the dispatcher's console (--mp-console).
     NetSession(std::shared_ptr<net::RtsConnection> connection, net::Snapshot snapshot,
@@ -237,6 +244,7 @@ private:
         std::vector<std::pair<std::uint8_t, bool>> looks_sent; // by car: pantographs, running
         std::size_t derailed_sent = 0; // derailed cars the last 0x4636 named
         double next_state = 0.0;       // 0x45FB, its own state for the server, every 30 s
+        std::uint8_t rear_cab_sent = 0xFF; // its driver's cab end last told (0x45EE)
         // Its state kept on this computer too (train_states): written once
         // it has been ours a while (a state put back is in by then), the
         // last one put back when the server has none.
@@ -314,6 +322,18 @@ public:
     };
     [[nodiscard]] std::vector<KeptState> kept_states(const TrainView& trains) const;
     void ask_restore(const std::filesystem::path& file) { restore_asked_ = file; }
+
+private:
+    // kept_states read again at most every 2 s, or after a state was kept:
+    // the window and the players panel ask every frame, and each file is
+    // about 90 KB (review of 2026-11-29).
+    [[nodiscard]] std::vector<KeptState> read_kept_states(const std::filesystem::path& folder) const;
+    mutable std::vector<KeptState> kept_cache_;
+    mutable std::filesystem::path kept_cache_folder_;
+    mutable std::chrono::steady_clock::time_point kept_cache_time_{};
+    mutable bool kept_cache_valid_ = false;
+
+public:
     // The server's address: the kept states are by server.
     void set_server_key(const std::string& address) { server_key_ = address; }
     // Kept states to choose from when the train became ours (the window):

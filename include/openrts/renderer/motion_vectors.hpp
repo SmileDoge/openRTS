@@ -20,6 +20,11 @@ struct MotionFrame {
     // The player's train's place (route space; none: no train): the trains'
     // pixels move by its move.
     std::optional<glm::vec3> train;
+    // The car the camera rides in (its body's place and turn, route space;
+    // none: not riding): the trains' pixels move as it moves, sway and
+    // turn included (2026-11-28: by the train's shift alone, the cab,
+    // swaying with the camera, smeared under the TAA and DLSS).
+    std::optional<glm::mat4> riding;
     std::uint32_t width = 0, height = 0;
 };
 

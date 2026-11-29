@@ -658,6 +658,14 @@ public:
                                 const auto id = net->server_train(train);
                                 return id ? net->route_left(id) : std::nullopt;
                             },
+                            .rear_first = [net = net_.get()](const std::uint64_t train) {
+                                const auto id = net->server_train(train);
+                                const auto& state = net->console_state();
+                                if (!id || !state) return false;
+                                for (const auto& t : state->trains)
+                                    if (t.id == id) return t.rear_first;
+                                return false;
+                            },
                             .train_names = [net = net_.get()](const std::uint64_t train) -> std::pair<std::string, std::string> {
                                 const auto id = net->server_train(train);
                                 if (!id) return {};
@@ -2161,6 +2169,7 @@ public:
     [[nodiscard]] std::string inspector_report() const override { return inspector_.report(inspector_world()); }
     [[nodiscard]] std::string tape_report() const override { return tape_view_.report(); }
     [[nodiscard]] std::string timetable_report() const override { return train_ ? train_->timetable_report() : std::string(); }
+    [[nodiscard]] std::optional<glm::mat4> riding_body() const override { return train_ ? train_->riding_body() : std::nullopt; }
     [[nodiscard]] std::optional<glm::vec3> player_train_place() const override {
         if (!train_ || !train_->loaded()) return std::nullopt;
         return train_->head_position();
@@ -2372,7 +2381,24 @@ public:
                 remember("player_names", player_names_ ? "1" : "0");
             }
             draw_helper_windows(*net_);
+            if (signals_)
+                for (const auto& p : signals_->take_danger_passes()) net_->signal_passed(p.train, p.item, p.aspect);
             draw_state_offer(*net_, *train_);
+            // No train and nobody to help: what to do (2026-11-28: a player
+            // joined as the helper "flew" about, not knowing).
+            if (net_->without_train()) {
+                const ImGuiViewport* viewport = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + 40.0f),
+                                        ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+                ImGui::SetNextWindowBgAlpha(0.7f);
+                if (ImGui::Begin("##no_train", nullptr,
+                                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs)) {
+                    ImGui::TextUnformatted(tr("You have no train: the dispatcher gives you one (\"Give to the player\")."));
+                    ImGui::TextUnformatted(tr("To ride as an engineer's helper: Esc, \"Players\", \"Ask to be the helper\" by his name."));
+                }
+                ImGui::End();
+            }
         }
         {
             // The tape window: the file rolling now, and the RTS installation's tapes.

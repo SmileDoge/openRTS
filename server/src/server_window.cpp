@@ -8,6 +8,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <ctime>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -401,6 +402,30 @@ public:
     void log(std::string line) {
         log_.push_back(stamp() + ' ' + std::move(line));
         std::cout << log_.back() << std::endl; // the console behind the window too
+        // And a file of its own for each run (testers 2026-11-28: the
+        // window's journal could not be copied nor was it kept):
+        // <user data>/server_logs/server_<date>_<time>.log.
+        if (!journal_tried_) {
+            journal_tried_ = true;
+            std::error_code error;
+            const auto folder = core::find_user_data_directory() / "server_logs";
+            fs::create_directories(folder, error);
+            const std::time_t now = std::time(nullptr);
+            std::tm local{};
+#ifdef _WIN32
+            localtime_s(&local, &now);
+#else
+            localtime_r(&now, &local);
+#endif
+            char name[64];
+            std::strftime(name, sizeof name, "server_%Y-%m-%d_%H-%M-%S.log", &local);
+            journal_path_ = folder / name;
+            journal_.open(journal_path_, std::ios::binary | std::ios::app);
+        }
+        if (journal_) {
+            journal_ << log_.back() << "\n";
+            journal_.flush();
+        }
         while (log_.size() > 3000) log_.pop_front();
         log_scroll_ = true;
     }
@@ -630,7 +655,7 @@ private:
                 seen_train_ = true;
                 map_.centre_on(cars.front().front, 1.0);
             }
-            trackmap::MapTrain train{.id = t.id};
+            trackmap::MapTrain train{.id = t.id, .rear_first = t.rear_first};
             train.colour = t.kind == kind_player    ? IM_COL32(200, 30, 200, 255)
                          : t.kind == kind_traffic   ? IM_COL32(40, 60, 220, 255)
                          : t.kind == kind_static    ? IM_COL32(140, 120, 20, 255)
@@ -1599,11 +1624,12 @@ private:
             picked_.reset();
         }
         // Rear first while it runs so (driven from its rear cab), till the
-        // button turns it by hand (organisers 2026-11-28).
-        if (!flip_by_hand_) {
+        // button turns it by hand (organisers 2026-11-28). Only with nothing
+        // queued: from a queue's end "back" means reversing there.
+        if (!flip_by_hand_ && !last) {
             for (const auto& t : game.trains()) {
-                if (t.id == selected_train_ && std::abs(t.speed) >= 0.3f && (t.speed < 0.0f) != flip_) {
-                    flip_ = t.speed < 0.0f;
+                if (t.id == selected_train_ && t.rear_first != flip_) {
+                    flip_ = t.rear_first;
                     picked_.reset();
                 }
             }
@@ -2079,13 +2105,24 @@ private:
     }
 
     void log_tab() {
-        ImGui::BeginChild("log", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() * 1.2f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::BeginChild("log", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() * 2.3f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
         for (const auto& line : log_) ImGui::TextUnformatted(line.c_str());
         if (log_scroll_) {
             ImGui::SetScrollHereY(1.0f);
             log_scroll_ = false;
         }
         ImGui::EndChild();
+        // The journal to the clipboard, and where its file is.
+        if (ImGui::SmallButton(tr("Copy the journal"))) {
+            std::string all;
+            for (const auto& line : log_) all += line + "\n";
+            ImGui::SetClipboardText(all.c_str());
+        }
+        if (!journal_path_.empty()) {
+            ImGui::SameLine();
+            const auto shown = journal_path_.u8string();
+            ImGui::TextDisabled("%s %s", tr("kept in"), reinterpret_cast<const char*>(shown.c_str()));
+        }
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::InputTextWithHint("##command", tr("a console command (help)"), command_, sizeof command_, ImGuiInputTextFlags_EnterReturnsTrue)) {
             const std::string line(command_);
@@ -2099,6 +2136,9 @@ private:
     trackmap::TrackMap map_;
     std::map<std::uint32_t, std::string> names_; // signal object -> its name
     std::deque<std::string> log_;
+    std::ofstream journal_;          // this run's journal file
+    fs::path journal_path_;
+    bool journal_tried_ = false;
     bool log_scroll_ = false;
     char command_[512]{};
     char time_[16] = "12:00";

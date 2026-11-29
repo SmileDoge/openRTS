@@ -1278,9 +1278,17 @@ void SignalSystem::dispatch_step(const std::span<const Train* const> trains, con
         const auto lead = train->leading_end();
         if (!lead) continue;
         const double reach = speed * dt + 1.0;
-        auto node = lead->node();
-        double offset = lead->offset();
-        bool forward = lead->forward();
+        // The server knows a player's train from its positions, late and
+        // carried on at its last speed: closed as its head reached it, an
+        // open signal went red in front of the driver, his КЛУБ braking on
+        // КЖ (testers 2026-11-28). Closed once the head is past it by 5 m
+        // and a second's run.
+        const double margin = 5.0 + speed;
+        TrackTraveller back(*impl.network, lead->node(), lead->offset(), !lead->forward());
+        back.move(margin);
+        auto node = back.node();
+        double offset = back.offset();
+        bool forward = !back.forward();
         double walked = 0.0;
         std::set<std::pair<std::uint32_t, bool>> visited;
         while (walked <= reach) {

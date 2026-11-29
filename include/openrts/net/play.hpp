@@ -370,6 +370,12 @@ struct ConsoleTrain {
     std::uint32_t route_junctions{}; // held for its route
     float speed{};                   // m/s
     bool stands = false;
+    // The way it runs for its routes: its speed's sign while it moves, else
+    // its driver's cab end (an openRTS player's), else the way it last
+    // moved (2026-11-28). On the wire: the stands byte's bit 1 while it
+    // stands (older consoles read the byte as a bool), the speed's sign
+    // while it moves.
+    bool rear_first = false;
     std::uint32_t cars{};
     std::u16string first_car;        // its first car's file
 };
@@ -567,6 +573,10 @@ struct OpenrtsMotion {
     float offset{};
     std::uint8_t direction{};
     float speed{}, acceleration{};
+    // Since 2026-11-28, a trailing u8: 1 the player drives from the cab
+    // facing the train's rear (RTS train +4 bit 0x40), 0 the front's;
+    // 0xFF (absent) unknown. Sent on a cab change at a stand too.
+    std::uint8_t rear_cab = 0xFF;
 };
 [[nodiscard]] Bytes encode_openrts_motion(const OpenrtsMotion& motion);
 [[nodiscard]] std::optional<OpenrtsMotion> decode_openrts_motion(ByteView body);

@@ -516,8 +516,10 @@ draw it.
   signal items at one place of a vector node facing one way, in its
   table's order (the route database's `SignalUnit`s are in that order).
 - Each has a mode: **manual** (its heads hold what they were given and run
-  no script), **open** (they run until a train's leading end reaches the
-  signal, then it is manual again: mostly STOP), **automatic block** (they
+  no script), **open** (they run until a train's leading end has passed
+  the signal, then it is manual again: mostly STOP; openRTS waits until the
+  head is 5 m and one second of run past it, since the server knows players'
+  trains late, as of 0.52.0), **automatic block** (they
   always run). A running head sees `enabled` = the mode and the units ahead
   as the junctions stand (renewed when one is thrown), so a block signal
   shows the next one's aspect. Trains' chains and free-running heads, the
