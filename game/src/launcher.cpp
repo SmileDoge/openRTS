@@ -780,7 +780,7 @@ struct Launcher::State {
         vfs.reset();
         status.clear();
         if (!is_installation(root)) {
-            status = tr("There is no ROUTES folder here: give the RTS folder.");
+            status = tr("There is no ROUTES folder here: give the build folder.");
             return;
         }
         vfs = std::make_shared<core::Vfs>();
@@ -1385,12 +1385,13 @@ void Launcher::State::draw_footer(ImDrawList* draw, const float scale, const ImV
         const char* text;
         const char* url;
     };
-    constexpr Link links[] = {{"Discord ↗", "https://discord.gg/j8pkDAB4be"},
+    constexpr Link links[] = {{"Github ↗", "https://github.com/davydov-dt/DTRE"},
+                              {"Discord ↗", "https://discord.gg/j8pkDAB4be"},
                               {"Telegram ↗", "https://t.me/darkteamdev"},
                               {"ВКонтакте ↗", "https://vk.com/darkteamdev"},
                               {"dark-team.ru ↗", "https://dark-team.ru"}};
     float right = display.x - 72.0f * scale;
-    for (int i = 3; i >= 0; --i) {
+    for (int i = static_cast<int>(std::size(links)) - 1; i >= 0; --i) {
         const auto text = std::string(links[i].text);
         const auto measured = label_size(ui::small_font(), 12.0f * scale, text);
         const auto area = Rect{{right - measured.x, y - 2.0f * scale}, {right, y + measured.y + 2.0f * scale}};
@@ -2111,7 +2112,7 @@ void Launcher::State::draw_settings(const float height) {
     if (ImGui::BeginChild("##settings_game", {half, height}, panel_flags)) {
         ImGui::SeparatorText(tr("Game"));
         if (begin_form("##game_form", label_width)) {
-            form_row(tr("RTS folder"));
+            form_row(tr("Build folder"));
             const char* read = tr("Read");
             const char* browse = tr("Browse...");
             const char* registry = tr("From the registry");
@@ -2128,7 +2129,7 @@ void Launcher::State::draw_settings(const float height) {
                 fs::path from = from_utf8(std::string(root_text.data()));
                 std::error_code error;
                 if (!from.empty() && !fs::is_directory(from, error)) from = from.parent_path();
-                if (const auto folder = viewer::open_folder_dialog(from, from_utf8(tr("Choose the RTS folder (the one with ROUTES and TRAINS)")).wstring())) {
+                if (const auto folder = viewer::open_folder_dialog(from, from_utf8(tr("Choose the build folder (the one with ROUTES and TRAINS)")).wstring())) {
                     set_root(*folder);
                     chosen = true;
                 }
@@ -2192,7 +2193,7 @@ void Launcher::State::draw_settings(const float height) {
         if (vfs) {
             hint(trf("Found: %zu routes, %zu consists.", routes.size(), consists.size()).c_str());
         } else {
-            warning(tr("There is no ROUTES folder here: give the RTS folder."));
+            warning(tr("There is no ROUTES folder here: give the build folder."));
         }
         if (registry_missing) warning(tr("Windows's registry names no RTS folder with ROUTES (Microsoft Games\\Train Simulator\\1.0, Path)."));
         ImGui::Spacing();
