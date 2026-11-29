@@ -26,6 +26,11 @@
 @group(0) @binding(7) var cut_out_masks: texture_2d_array<f32>;
 @group(0) @binding(8) var<storage, read> cut_out_uvs: array<vec2<f32>>;
 @group(0) @binding(9) var<storage, read> cut_out_table: array<vec4<u32>>;
+// Each instance's owner (RayScene::owners): a lamp's own model lets its ray
+// by (lamp_skips_own_model, as its shadow map is drawn without it: a lamp
+// whose place is inside its body threw the body's shadow all round,
+// testers 2026-11-29: Novokuznetsk's station square from afar).
+@group(0) @binding(10) var<storage, read> instance_owners: array<u32>;
 
 // A candidate's texture alpha (0..1) at its hit.
 fn cut_out_alpha(c: RayIntersection, entry: vec4<u32>) -> f32 {
@@ -66,7 +71,7 @@ fn world_at(p: vec2<i32>, size: vec2<f32>) -> vec3<f32> {
 // texture read. (The opaque first in a ray of their own and the cut-outs in
 // another cost more, 2026-11-27: most rays meet nothing and went through the
 // scene twice.)
-fn light_through(origin: vec3<f32>, towards: vec3<f32>, reach: f32, far: bool) -> vec3<f32> {
+fn light_through(origin: vec3<f32>, towards: vec3<f32>, reach: f32, far: bool, own: u32) -> vec3<f32> {
     if (reach <= 0.0) { return vec3<f32>(1.0); }
     var rq: ray_query;
     rayQueryInitialize(&rq, ray_scene, RayDesc(4u, 0xFFu, 0.0, reach, origin, towards));
@@ -76,6 +81,7 @@ fn light_through(origin: vec3<f32>, towards: vec3<f32>, reach: f32, far: bool) -
     while (rayQueryProceed(&rq)) {
         let c = rayQueryGetCandidateIntersection(&rq);
         if (c.kind != 1u) { continue; }
+        if (own != 0u && instance_owners[c.instance_index] == own) { continue; }
         let entry = cut_out_table[c.instance_custom_data + c.geometry_index];
         if (entry.y == 0xFFFFFFFFu) {
             rayQueryConfirmIntersection(&rq);
@@ -138,11 +144,15 @@ fn ray_shadow(@builtin(global_invocation_id) id: vec3<u32>) {
     let to_eye = normalize(effects.eye.xyz - world);
     n = select(vec3<f32>(0.0, 1.0, 0.0), normalize(n), dot(n, n) > 1e-12);
     n = select(-n, n, dot(n, to_eye) >= 0.0);
-    // Off the surface by more far away (the depth's precision, and the
-    // normal from neighbours a pixel apart, metres there).
+    // Off the surface by a pixel's size there (the normal from neighbours a
+    // pixel apart; the depth's error along the view, a fraction of one).
+    // By the distance alone (0.002 and 0.003 of it, metres at 300 m) the
+    // shadows moved: a lamp's seemed nearer the eye and higher from afar
+    // (testers 2026-11-29, Novokuznetsk's station square).
     let far = distance(world, effects.eye.xyz);
-    let reach = 0.02 + 0.002 * far;
-    let base = world + n * reach + to_eye * (0.003 * far);
+    let pixel = far * 2.0 * abs(effects.inv_projection[1][1]) / size.y;
+    let reach = 0.02 + pixel;
+    let base = world + n * reach + to_eye * (0.25 * pixel);
 
     // Interleaved gradient noise, moved each frame (views.w - 1).
     let shift = f32(u32(effects.views.w) - 1u) * 5.588238;
@@ -161,7 +171,7 @@ fn ray_shadow(@builtin(global_invocation_id) id: vec3<u32>) {
         let r = sqrt(u) * spread;
         let a = 6.2831853 * v;
         let towards = normalize(sun + (across * cos(a) + along * sin(a)) * r);
-        sun_lit = light_through(base + sun * reach, towards, 3000.0, far > cut_out_reach);
+        sun_lit = light_through(base + sun * reach, towards, 3000.0, far > cut_out_reach, 0u);
     }
 
     // The three lamps lighting it most of those without a map (the clustered list).
@@ -212,14 +222,19 @@ fn ray_shadow(@builtin(global_invocation_id) id: vec3<u32>) {
             let to_lamp = transpose(r) * (-lp.xyz);
             let length_to = length(to_lamp);
             if (length_to > 1e-3) {
-                // Short of the lamp's own body (its source and some).
-                let short = max(light.size[3], 0.0) + 0.15;
+                // Short of the lamp's own body (its source and some): half
+                // the way, 0.15 .. 1 m, as its shadow map's near plane
+                // (scene_effects.cpp). A lamp placed inside another model's
+                // head (a light object of its own by a post) threw the
+                // head's shadow all round (testers 2026-11-29: Novokuznetsk's
+                // station square, dark under the lamps where they had no map).
+                let short = max(light.size[3], 0.0) + clamp(0.5 * length_to, 0.15, 1.0);
                 // Off the surface towards the lamp too (as the sun's ray): a
                 // surface lit at a grazing angle (a hopper's rounded ends)
                 // shaded itself (testers 2026-11-27).
                 let towards = to_lamp / length_to;
-                let start = base + towards * (2.0 * reach);
-                let through = light_through(start, towards, length_to - short - 2.0 * reach, far > cut_out_reach);
+                let start = base + towards * reach;
+                let through = light_through(start, towards, length_to - short - reach, far > cut_out_reach, bitcast<u32>(light.kind.w));
                 lit[k] = u32(round(clamp(dot(through, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0) * 255.0));
             }
         }

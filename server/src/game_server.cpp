@@ -16,6 +16,7 @@
 #include <openrts/net/world.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/simulation/signals.hpp>
+#include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
 #include <openrts/simulation/train_route.hpp>
@@ -178,6 +179,17 @@ struct GameServer::Train {
 struct GameServer::Impl {
     simulation::TrackNetwork& network;
     simulation::SignalSystem* signals;
+    // The line (set_electrification): what the dispatcher set, by substation
+    // (off, V; <= 0 the file's) and electrosection id (its source), and the
+    // trains' loads by substation << 32 | phase, by user: W, when told.
+    simulation::Electrification* electro = nullptr;
+    std::map<std::uint32_t, std::pair<bool, float>> substation_told;
+    std::map<std::uint32_t, std::int16_t> section_told;
+    struct LoadTold {
+        float power{};
+        double at{};
+    };
+    std::map<std::uint64_t, std::map<std::uint32_t, LoadTold>> loads;
     std::map<std::uint32_t, User> users;
     std::map<std::uint32_t, std::vector<net::Bytes>> state_parts; // a train's 0x45FB as it comes, by train
     std::map<ConnectionId, std::uint32_t> by_connection; // logged in
@@ -980,6 +992,13 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         s.time = static_cast<float>(time_);
         s.junctions = impl.junction_states();
         s.signals = impl.head_states();
+        // The line as the dispatcher set it (the rest as the route's files).
+        for (const auto& [sid, told] : impl.substation_told) {
+            const auto* sub = impl.electro ? impl.electro->substation(sid) : nullptr;
+            s.substations.push_back(
+                {.id = sid, .flags = told.first ? 1u : 0u, .voltage = told.second > 0.0f ? told.second : sub ? sub->voltage : 0.0f});
+        }
+        for (const auto& [section, source] : impl.section_told) s.sections.push_back({.section = section, .source = source});
         for (const auto& [tid, t] : impl.trains) {
             auto record = t.record;
             record.assign.reset();
@@ -1054,6 +1073,21 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         if (!r.ok()) return;
         std::string result;
         if (!set_names(train, std::move(name), std::move(notes), result)) impl.note(utf8(user->nick) + ": " + result);
+        return;
+    }
+    // A console's hand on the line (RTS's console's own packages).
+    if (user->console && id == P(Package::substation)) {
+        if (const auto s = net::decode_substation(body)) {
+            std::string result;
+            if (!set_substation(s->id, (s->flags & 1u) != 0, s->voltage, result)) impl.note(utf8(user->nick) + ": " + result);
+        }
+        return;
+    }
+    if (user->console && id == P(Package::section_source)) {
+        if (const auto s = net::decode_section_source(body)) {
+            std::string result;
+            if (!set_section_source(s->section, s->source, result)) impl.note(utf8(user->nick) + ": " + result);
+        }
         return;
     }
     // A console's RTS packages (Legacy): its hand route and its junctions.
@@ -1314,8 +1348,10 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         }
         return;
     }
+    case P(Package::openrts_helper_cars):
     case P(Package::helper_cab): {
-        // The engineer's cab to his helpers on that train.
+        // The engineer's cab, and his train's cars (0x45E5), to his helpers
+        // on that train.
         net::WireReader r(body);
         const auto train = r.u32();
         const auto* t = r.ok() ? impl.train(train) : nullptr;
@@ -1496,11 +1532,128 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         cut_train(u->train, u->car, u->side, u->part, user->id);
         return;
     }
+    // What a player's trains drew from a substation phase over about 2 s
+    // (0x4649, rts1.exe 0x5B6030): kept for the dispatcher's view, and to
+    // the consoles as RTS's server gives them its dispatchers.
+    case P(Package::substation_load): {
+        const auto load = net::decode_substation_load(body);
+        if (!load || load->window <= 0.0f) return;
+        impl.loads[(std::uint64_t{load->substation} << 32) | load->phase][user->id] = {.power = load->energy / load->window, .at = impl.now};
+        const auto bytes = framed(id, body);
+        for (auto& [uid, other] : impl.users)
+            if (other.console && other.connection) transport_.send(other.connection, bytes);
+        return;
+    }
     // A player's train changes the server keeps for its consoles alone
     // (rts_server.exe drops them from players).
     default:
         return;
     }
+}
+
+// ---- the line --------------------------------------------------------------------------
+
+void GameServer::set_electrification(simulation::Electrification* electrification) noexcept { impl_->electro = electrification; }
+
+const simulation::Electrification* GameServer::electrification() const noexcept { return impl_->electro; }
+
+std::vector<GameServer::PowerSubstation> GameServer::power_substations() const {
+    const auto& impl = *impl_;
+    std::vector<PowerSubstation> out;
+    if (!impl.electro) return out;
+    const auto& data = impl.electro->data();
+    for (const auto& sub : data.types.substations) {
+        PowerSubstation p{.id = sub.id, .name = sub.name, .voltage = sub.voltage, .file_voltage = sub.voltage, .rating = sub.power, .phases = sub.phases};
+        for (const auto& t : data.types.supply_types)
+            if (t.id == sub.electro_type) {
+                p.type = t.name;
+                p.ac = t.frequency > 0.0f;
+            }
+        if (const auto told = impl.substation_told.find(sub.id); told != impl.substation_told.end()) {
+            p.off = told->second.first;
+            if (told->second.second > 0.0f) p.voltage = told->second.second;
+        }
+        for (const auto& [key, by_user] : impl.loads) {
+            if (static_cast<std::uint32_t>(key >> 32) != sub.id) continue;
+            float w = 0.0f;
+            for (const auto& [_, told] : by_user)
+                if (impl.now - told.at <= 5.0) w += told.power;
+            p.load.emplace_back(static_cast<std::uint32_t>(key & 0xFFFFFFFFu), w);
+        }
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+std::vector<GameServer::PowerSection> GameServer::power_sections() const {
+    const auto& impl = *impl_;
+    std::vector<PowerSection> out;
+    if (!impl.electro) return out;
+    const auto& data = impl.electro->data();
+    const auto type_name = [&](const std::uint32_t substation) -> std::string {
+        const auto* sub = impl.electro->substation(substation);
+        if (!sub) return {};
+        for (const auto& t : data.types.supply_types)
+            if (t.id == sub->electro_type) return t.name;
+        return {};
+    };
+    for (std::size_t i = 0; i < data.database.sections.size(); ++i) {
+        const auto& section = data.database.sections[i];
+        PowerSection p{.id = section.id, .name = section.name, .current = impl.electro->current_source(i)};
+        if (const auto told = impl.section_told.find(section.id); told != impl.section_told.end()) p.told = told->second;
+        if (const auto* type = impl.electro->supply_type(i); type && p.told != -2) p.type = type->name;
+        for (const auto& source : section.sources) {
+            const auto* sub = impl.electro->substation(source.substation);
+            p.sources.push_back({.substation = source.substation, .phase = source.phase, .name = sub ? sub->name : "#" + std::to_string(source.substation),
+                                 .type = type_name(source.substation)});
+        }
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+bool GameServer::set_substation(const std::uint32_t id, const bool off, const float voltage, std::string& error) {
+    auto& impl = *impl_;
+    const auto* sub = impl.electro ? impl.electro->substation(id) : nullptr;
+    if (!sub) {
+        error = impl.electro ? "no substation " + std::to_string(id) : "the route has no electrosections";
+        return false;
+    }
+    const float v = voltage > 0.0f ? voltage : -1.0f;
+    impl.substation_told[id] = {off, v};
+    impl.electro->set_substation(id, off, v);
+    const auto bytes = framed(P(Package::substation), net::encode_substation({.id = id, .flags = off ? 1u : 0u, .voltage = v > 0.0f ? v : sub->voltage}));
+    for (auto& [_, user] : impl.users)
+        if ((user.playing || user.console) && user.connection) transport_.send(user.connection, bytes);
+    impl.note("substation " + std::to_string(id) + " " + sub->name + (off ? ": off" : ": on") + ", " + std::to_string(static_cast<int>(v > 0.0f ? v : sub->voltage)) + " V");
+    return true;
+}
+
+bool GameServer::set_section_source(const std::uint32_t section_id, const int source, std::string& error) {
+    auto& impl = *impl_;
+    if (!impl.electro) {
+        error = "the route has no electrosections";
+        return false;
+    }
+    const auto& sections = impl.electro->data().database.sections;
+    const auto it = std::find_if(sections.begin(), sections.end(), [&](const auto& s) { return s.id == section_id; });
+    if (it == sections.end()) {
+        error = "no electrosection " + std::to_string(section_id);
+        return false;
+    }
+    if (source < -2 || source >= static_cast<int>(it->sources.size())) {
+        error = "electrosection " + std::to_string(section_id) + " has " + std::to_string(it->sources.size()) + " sources (0.." +
+                std::to_string(static_cast<int>(it->sources.size()) - 1) + "), -1 its own, -2 off";
+        return false;
+    }
+    impl.section_told[section_id] = static_cast<std::int16_t>(source);
+    impl.electro->set_section_source(section_id, source);
+    const auto bytes = framed(P(Package::section_source), net::encode_section_source({.section = section_id, .source = static_cast<std::int16_t>(source)}));
+    for (auto& [_, user] : impl.users)
+        if ((user.playing || user.console) && user.connection) transport_.send(user.connection, bytes);
+    impl.note("electrosection " + std::to_string(section_id) + " " + it->name + ": " +
+              (source >= 0 ? "source " + std::to_string(source) : source == -1 ? std::string("its own source") : std::string("off")));
+    return true;
 }
 
 // ---- the world's step ------------------------------------------------------------------

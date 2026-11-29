@@ -741,6 +741,51 @@ void game() {
             auto longer = view_bytes;
             longer.push_back(9); // a later field
             check(net::decode_openrts_car_view(longer).has_value(), "openrts_car_view with a later field still reads");
+            // A cab's doors and, since 0.53.1, its windows (0x45FD); an older
+            // openRTS's package ends after the doors.
+            {
+                const net::OpenrtsCabDoors cab{.train = 4, .car = 2, .open = {1, 0, 1}, .windows = {0, 1}};
+                const auto bytes = net::encode_openrts_cab_doors(cab);
+                const auto back = net::decode_openrts_cab_doors(bytes);
+                check(back && back->open == cab.open && back->has_windows && back->windows == cab.windows,
+                      "openrts_cab_doors both ways with the windows");
+                auto older = bytes;
+                older.resize(older.size() - 4 - 2);
+                const auto old_back = net::decode_openrts_cab_doors(older);
+                check(old_back && old_back->open == cab.open && !old_back->has_windows && old_back->windows.empty(),
+                      "openrts_cab_doors from an older openRTS: the doors, no windows");
+            }
+            // A car's view with its brake pipe's ends (0.53.1); an older
+            // owner's without them.
+            {
+                net::OpenrtsCarView ends_view{.train = 7, .car = 1, .whole = true, .lights = {1, 0}, .pipe_ends = std::uint8_t{0x42}};
+                const auto with = net::decode_openrts_car_view(net::encode_openrts_car_view(ends_view));
+                check(with && with->pipe_ends && *with->pipe_ends == 0x42 && with->lights == ends_view.lights,
+                      "openrts_car_view with the pipe's ends");
+                ends_view.pipe_ends.reset();
+                const auto without = net::decode_openrts_car_view(net::encode_openrts_car_view(ends_view));
+                check(without && !without->pipe_ends, "openrts_car_view of an older owner: no pipe ends");
+            }
+            // The engineer's cars for his helpers' F5 (0x45E5).
+            {
+                net::OpenrtsHelperCars cars{.train = 3, .driven = 0, .equalising = 5.15f};
+                cars.cars.push_back({.pipe_ends = 0x41, .chocks = 1, .valves = 2, .handbrake = 40, .pipe = 4.87f, .auxiliary = 4.9f,
+                                     .control = 4.95f, .cylinder = 1.234f, .independent = 3.8f, .main_reservoir = 8.5f, .force = -125300.0f,
+                                     .brake_force = 64000.0f, .joint = -230400.0f});
+                cars.cars.push_back({.pipe = 4.8f});
+                const auto back = net::decode_openrts_helper_cars(net::encode_openrts_helper_cars(cars));
+                const auto near = [](const float a, const float b, const float e) { return std::abs(a - b) <= e; };
+                check(back && back->train == 3 && back->driven == 0 && near(back->equalising, 5.15f, 0.001f) && back->cars.size() == 2 &&
+                          back->cars[0].pipe_ends == 0x41 && back->cars[0].chocks == 1 && back->cars[0].valves == 2 &&
+                          back->cars[0].handbrake == 40 && near(back->cars[0].cylinder, 1.234f, 0.001f) &&
+                          near(back->cars[0].independent, 3.8f, 0.001f) && near(back->cars[0].force, -125300.0f, 50.0f) &&
+                          near(back->cars[0].brake_force, 64000.0f, 50.0f) && near(back->cars[0].joint, -230400.0f, 50.0f) &&
+                          near(back->cars[1].pipe, 4.8f, 0.001f),
+                      "openrts_helper_cars both ways");
+                net::OpenrtsHelperCars none{.train = 3};
+                const auto none_back = net::decode_openrts_helper_cars(net::encode_openrts_helper_cars(none));
+                check(none_back && none_back->driven == 0xFFFFFFFFu && none_back->equalising < 0.0f, "openrts_helper_cars without a driven car");
+            }
             check(!net::decode_openrts_car_view(net::ByteView(view_bytes.data(), 12)).has_value(), "a cut openrts_car_view does not read");
             // Rear first (0.52.0): bit 1 of the stands byte only while it
             // stands; moving, the speed's sign. A console before reads the
@@ -1621,6 +1666,49 @@ void content(const std::filesystem::path& root) {
     }
     for (int i = 0; i < 40; ++i) game.tick(now += 0.05);
     take(rec, 1);
+    // The line (2026-11-29, RTS's console "Электроснабжение"): the route's
+    // substations and electrosections; a section's source and a substation
+    // switched go to the players (and into the snapshot); the players'
+    // loads (0x4649) are kept and relayed to the consoles.
+    if (route->electrification()) {
+        game.set_electrification(route->electrification());
+        const auto subs = game.power_substations();
+        const auto sections = game.power_sections();
+        check(!subs.empty() && !sections.empty() && subs.size() == c.substations && sections.size() == c.sections,
+              "the line: every substation and electrosection of Kuban");
+        game.connected(7, "127.0.0.1:7");
+        game.received(7, P(Package::console_login), login(u"DSP"));
+        take(rec, 7);
+        const auto first = subs.front();
+        game.received(1, P(Package::substation_load),
+                      net::encode_substation_load({.substation = first.id, .phase = 1, .energy = 3.0e6f * 2.0f, .window = 2.0f}));
+        const auto loaded = game.power_substations().front();
+        check(loaded.load.size() == 1 && loaded.load[0].first == 1 && std::abs(loaded.load[0].second - 3.0e6f) < 1.0f,
+              "a player's 0x4649: 3 MW on phase 1 of " + first.name);
+        check(has(take(rec, 7), P(Package::substation_load)), "the load relayed to the console");
+        std::string power_error;
+        check(game.set_substation(first.id, true, 0.0f, power_error) && game.power_substations().front().off, "a substation switched off");
+        const auto to_player = take(rec, 1);
+        bool told = false;
+        for (const auto& g : to_player)
+            if (g.id == P(Package::substation))
+                if (const auto s = net::decode_substation(g.body)) told = s->id == first.id && (s->flags & 1u) && s->voltage == first.file_voltage;
+        check(told, "0x4646 to the player: off, the file's voltage");
+        check(game.set_section_source(sections.front().id, -2, power_error), "an electrosection off: " + power_error);
+        check(!game.set_section_source(sections.front().id, 99, power_error), "a source it has not refused");
+        check(has(take(rec, 1), P(Package::section_source)), "0x4647 to the player");
+        take(rec, 7);
+        game.received(7, P(Package::snapshot), {});
+        const auto again = net::read_snapshot(rec.out[7]);
+        rec.out[7].clear();
+        check(again.ok() && again.snapshot.substations.size() == 1 && again.snapshot.sections.size() == 1 &&
+                  again.snapshot.sections.front().source == -2,
+              "the snapshot has the line as set");
+        check(game.set_substation(first.id, false, 0.0f, power_error) && game.set_section_source(sections.front().id, -1, power_error),
+              "the line back as the route has it");
+        take(rec, 1);
+        take(rec, 7);
+    }
     // The signals as rts_server.exe runs them: its units, their modes from
     // the route database; none open before a route.
     auto* signals = route->signals();

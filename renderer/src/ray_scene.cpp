@@ -35,6 +35,11 @@ WGPUTlas RayScene::tlas(const WGPUDevice device) {
         };
         tlas_ = wgpuDeviceCreateTlas(device, &descriptor);
         instances_ = new WGPUTlasInstance[max_instances];
+        owners_.assign(max_instances, 0u);
+        const WGPUBufferDescriptor owners{.label = {.data = "ray instance owners", .length = WGPU_STRLEN},
+                                          .usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst,
+                                          .size = static_cast<std::uint64_t>(max_instances) * 4};
+        owner_buffer_ = wgpuDeviceCreateBuffer(device, &owners);
     }
     if (tlas_) ensure_cut_outs(device);
     return tlas_;
@@ -213,8 +218,9 @@ std::optional<std::uint32_t> RayScene::add_entries(const WGPUDevice device, cons
     return first;
 }
 
-void RayScene::add(const WGPUBlas blas, const glm::mat4& m, const std::uint32_t custom) {
+void RayScene::add(const WGPUBlas blas, const glm::mat4& m, const std::uint32_t custom, const std::uint32_t owner) {
     if (!instances_ || !blas || count_ >= max_instances) return;
+    if (count_ < owners_.size()) owners_[count_] = owner;
     auto& instance = instances_[count_++];
     instance.blas = blas;
     // Row-major 3x4: rows of the matrix's upper three.
@@ -229,6 +235,11 @@ void RayScene::build(const WGPUDevice device, const WGPUBlasBuildEntry* blas, co
     if (!tlas(device)) return;
     for (const auto& [_, adder] : adders_) adder(*this);
     const WGPUTlasBuildEntry entry{.tlas = tlas_, .instanceCount = count_, .instances = instances_};
+    if (owner_buffer_ && count_ > 0) {
+        const auto owners_queue = wgpuDeviceGetQueue(device);
+        wgpuQueueWriteBuffer(owners_queue, owner_buffer_, 0, owners_.data(), static_cast<std::size_t>(count_) * 4);
+        wgpuQueueRelease(owners_queue);
+    }
     const auto encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
     wgpuCommandEncoderBuildAccelerationStructures(encoder, blas_count, blas, 1, &entry);
     const auto commands = wgpuCommandEncoderFinish(encoder, nullptr);

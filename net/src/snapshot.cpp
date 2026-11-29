@@ -1060,6 +1060,7 @@ Bytes encode_openrts_car_view(const OpenrtsCarView& view) {
     const auto streams = static_cast<std::uint16_t>((std::min<std::size_t>)(view.streams.size(), 0xFFFF));
     w.u16(streams);
     for (std::size_t s = 0; s < streams; ++s) w.u16(view.streams[s]);
+    if (view.pipe_ends) w.u8(*view.pipe_ends);
     return w.take();
 }
 
@@ -1083,9 +1084,65 @@ std::optional<OpenrtsCarView> decode_openrts_car_view(const ByteView body) {
     if (!r.ok() || streams > 1024) return std::nullopt;
     v.streams.resize(streams);
     for (auto& s : v.streams) s = r.u16();
+    if (!r.ok()) return std::nullopt;
+    if (r.remaining() >= 1) v.pipe_ends = r.u8();
     // Later fields after these: read by a newer reader, left by this one.
     if (!r.ok()) return std::nullopt;
     return v;
+}
+
+namespace {
+[[nodiscard]] std::uint16_t milli_atm(const float atm) {
+    return static_cast<std::uint16_t>(std::clamp(std::lround(static_cast<double>(atm) * 1000.0), 0L, 65535L));
+}
+[[nodiscard]] std::int16_t hecto_newtons(const float n) {
+    return static_cast<std::int16_t>(std::clamp(std::lround(static_cast<double>(n) / 100.0), -32767L, 32767L));
+}
+} // namespace
+
+Bytes encode_openrts_helper_cars(const OpenrtsHelperCars& cars) {
+    WireWriter w;
+    w.u32(cars.train);
+    w.u32(cars.driven);
+    w.u16(cars.equalising < 0.0f ? std::uint16_t{0xFFFF} : (std::min)(milli_atm(cars.equalising), std::uint16_t{0xFFFE}));
+    const auto count = static_cast<std::uint16_t>((std::min<std::size_t>)(cars.cars.size(), 4096));
+    w.u16(count);
+    for (std::size_t k = 0; k < count; ++k) {
+        const auto& c = cars.cars[k];
+        w.u8(c.pipe_ends);
+        w.u8(c.chocks);
+        w.u8(c.valves);
+        w.u8(c.handbrake);
+        for (const float atm : {c.pipe, c.auxiliary, c.control, c.cylinder, c.independent, c.main_reservoir}) w.u16(milli_atm(atm));
+        w.u16(static_cast<std::uint16_t>(hecto_newtons(c.force)));
+        w.u16(static_cast<std::uint16_t>((std::max)(hecto_newtons(c.brake_force), std::int16_t{0})));
+        w.u16(static_cast<std::uint16_t>(hecto_newtons(c.joint)));
+    }
+    return w.take();
+}
+
+std::optional<OpenrtsHelperCars> decode_openrts_helper_cars(const ByteView body) {
+    WireReader r(body);
+    OpenrtsHelperCars out;
+    out.train = r.u32();
+    out.driven = r.u32();
+    const auto ur = r.u16();
+    out.equalising = ur == 0xFFFF ? -1.0f : static_cast<float>(ur) / 1000.0f;
+    const auto count = r.u16();
+    if (!r.ok() || count > 4096) return std::nullopt;
+    out.cars.resize(count);
+    for (auto& c : out.cars) {
+        c.pipe_ends = r.u8();
+        c.chocks = r.u8();
+        c.valves = r.u8();
+        c.handbrake = r.u8();
+        for (float* atm : {&c.pipe, &c.auxiliary, &c.control, &c.cylinder, &c.independent, &c.main_reservoir}) *atm = static_cast<float>(r.u16()) / 1000.0f;
+        c.force = static_cast<float>(static_cast<std::int16_t>(r.u16())) * 100.0f;
+        c.brake_force = static_cast<float>(r.u16()) * 100.0f;
+        c.joint = static_cast<float>(static_cast<std::int16_t>(r.u16())) * 100.0f;
+    }
+    if (!r.ok()) return std::nullopt;
+    return out;
 }
 
 Bytes encode_openrts_car_action(const OpenrtsCarAction& action) {
@@ -1160,6 +1217,8 @@ Bytes encode_openrts_cab_doors(const OpenrtsCabDoors& doors) {
     w.u32(doors.car);
     w.u32(static_cast<std::uint32_t>(doors.open.size()));
     for (const auto o : doors.open) w.u8(o);
+    w.u32(static_cast<std::uint32_t>(doors.windows.size()));
+    for (const auto o : doors.windows) w.u8(o);
     return w.take();
 }
 
@@ -1173,6 +1232,14 @@ std::optional<OpenrtsCabDoors> decode_openrts_cab_doors(const ByteView body) {
     d.open.resize(count);
     for (auto& o : d.open) o = r.u8();
     if (!r.ok()) return std::nullopt;
+    if (r.remaining() >= 4) {
+        const auto windows = r.u32();
+        if (!r.ok() || windows > 256) return std::nullopt;
+        d.windows.resize(windows);
+        for (auto& o : d.windows) o = r.u8();
+        if (!r.ok()) return std::nullopt;
+        d.has_windows = true;
+    }
     return d;
 }
 
@@ -1427,6 +1494,33 @@ Bytes encode_substation_load(const SubstationLoadReport& load) {
     w.u16(load.phase);
     w.f32(load.energy);
     w.f32(load.window);
+    return w.take();
+}
+
+std::optional<SubstationLoadReport> decode_substation_load(const ByteView body) {
+    WireReader r(body);
+    SubstationLoadReport x;
+    x.substation = r.u32();
+    x.phase = r.u16();
+    x.energy = r.f32();
+    x.window = r.f32();
+    if (!r.ok()) return std::nullopt;
+    return x;
+}
+
+Bytes encode_substation(const Substation& substation) {
+    WireWriter w;
+    w.u32(substation.id);
+    w.u32(substation.flags);
+    w.f32(substation.voltage);
+    w.u32(substation.tail);
+    return w.take();
+}
+
+Bytes encode_section_source(const SectionSource& source) {
+    WireWriter w;
+    w.u32(source.section);
+    w.i16(source.source);
     return w.take();
 }
 

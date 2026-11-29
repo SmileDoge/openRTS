@@ -64,7 +64,11 @@ public:
     // in the next build.
     // `custom`: its first entry in the cut-outs' table (0: every geometry
     // opaque, the table's first entry).
-    void add(WGPUBlas blas, const glm::mat4& transform, std::uint32_t custom = 0);
+    void add(WGPUBlas blas, const glm::mat4& transform, std::uint32_t custom = 0, std::uint32_t owner = 0);
+    // Each instance's owner (ModelRenderer::set_owner, 0 none) by its index,
+    // written at each build: a lamp's ray lets its own model by
+    // (lamp_skips_own_model, as its shadow map draws it without).
+    [[nodiscard]] WGPUBuffer owners() const noexcept { return owner_buffer_; }
 
     // The cut-outs (a texture's alpha read by the rays, effects/ray_shadow):
     // each cut-out texture's alpha as a layer of one array (mask_size a
@@ -121,7 +125,8 @@ private:
     std::mutex mutex_; // the cut-outs: models load on several threads
     WGPUTexture mask_texture_ = nullptr;
     WGPUTextureView mask_view_ = nullptr;
-    WGPUBuffer uv_buffer_ = nullptr, table_buffer_ = nullptr;
+    WGPUBuffer uv_buffer_ = nullptr, table_buffer_ = nullptr, owner_buffer_ = nullptr;
+    std::vector<std::uint32_t> owners_;
     std::unordered_map<std::string, std::uint32_t> mask_layers_;
     std::vector<std::vector<std::uint8_t>> mask_pixels_;
     int opacity_micromaps_ = -1; // -1 not asked yet

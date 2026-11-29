@@ -544,6 +544,18 @@ private:
     std::vector<std::vector<std::int16_t>> aux_index_;
     // The sound scripts the host has tables of (by path), for new cars.
     std::map<std::string, std::int32_t> sound_paths_;
+public:
+    // The codes a car's sound scripts start and stop their compressor's
+    // loop by (a stream looping MK*.wav, *kompr*, *compr*): the DLL's
+    // compressor sound, which openRTS's compressor follows as it does
+    // MSTS's 12 / 13 (the ЭП1М's 101 / 102: testers 2026-11-29, its sound
+    // on for ever, the DLL waiting for more air than the .eng's cut-out).
+    struct CompressorCodes {
+        std::vector<std::uint32_t> on, off;
+    };
+private:
+    std::map<std::string, CompressorCodes> compressor_paths_; // by script path
+    std::map<std::uint32_t, CompressorCodes> compressor_codes_; // by car key
     std::int32_t sound_count_ = 0;
     std::filesystem::path cache_root_;
     std::optional<core::VirtualPath> route_;

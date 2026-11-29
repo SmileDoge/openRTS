@@ -707,6 +707,16 @@ public:
                                 if (const auto id = net->server_train(train)) net->send_command("chocks " + std::to_string(id) + " " + words[chocks & 3u]);
                             },
                         });
+                        // The line: the dispatcher's console sets it on the server.
+                        if (content_.console()) track_control_->set_power_actions(
+                            [net = net_.get()](const std::uint32_t section, const int source) {
+                                net->send_command("section " + std::to_string(section) + " source " +
+                                                  (source >= 0 ? std::to_string(source) : source == -1 ? std::string("own") : std::string("off")));
+                            },
+                            [net = net_.get()](const std::uint32_t substation, const bool off) {
+                                net->send_command("substation " + std::to_string(substation) + (off ? " off" : " on"));
+                            },
+                            [net = net_.get()] { return net->power_loads(); });
                     }
                 } else {
                     apply_snapshot(*snapshot, track_->network(), *train_);
@@ -1273,7 +1283,8 @@ public:
             // Past a downpour's the fog closes in fast: a blizzard's (3) some 70 m.
             const float amount = weather_precipitation();
             const float beyond = (std::max)(amount - 2.0f, 0.0f);
-            const float end = (precipitation_->snow() ? 2200.0f : 3500.0f) / (1.0f + 1.5f * amount + 25.0f * beyond * beyond);
+            // The player's reach (testers 2026-11-29: farther in snow), x0.5 .. x4.
+            const float end = effects_.fog_reach * (precipitation_->snow() ? 2200.0f : 3500.0f) / (1.0f + 1.5f * amount + 25.0f * beyond * beyond);
             if (lighting.fog_end > end) {
                 lighting.fog_end = end;
                 lighting.fog_start = (std::min)(lighting.fog_start, 0.05f * end);
@@ -2324,6 +2335,11 @@ public:
             remember("world_own_precipitation", renderer::own_precipitation() ? "1" : "0");
         ImGui::SameLine();
         if (ImGui::Checkbox(tr("Fog in rain and snow"), &effects_.fog)) remember("world_precipitation_fog", effects_.fog ? "1" : "0");
+        ImGui::BeginDisabled(!effects_.fog);
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::SliderFloat(tr("How far one sees in rain and snow"), &effects_.fog_reach, 0.5f, 4.0f, "x%.1f"))
+            remember("world_precipitation_fog_reach", std::to_string(effects_.fog_reach));
+        ImGui::EndDisabled();
         ImGui::BeginDisabled(!renderer::own_precipitation());
         ImGui::SetNextItemWidth(160.0f);
         if (ImGui::SliderFloat(tr("Rain and snow reach"), &renderer::precipitation_reach(), 18.0f, 60.0f, tr("%.0f m")))
@@ -3429,6 +3445,7 @@ private:
         int strength = 0;
         float strength_custom = 1.0f;
         bool fog = true; // a light fog while it rains or snows
+        float fog_reach = 1.0f; // its distances times this (0.5 .. 4)
     };
     // The precipitation's amount (0..2) by the player's strength, from the weather's.
     [[nodiscard]] float precipitation_amount(const float weather) const {
@@ -3465,6 +3482,7 @@ private:
         effects.strength = std::clamp(std::atoi(remembered("world_precipitation_strength").value_or("0").c_str()), 0, 5);
         effects.strength_custom = std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_custom").value_or("1").c_str())), 0.1f, 3.0f);
         effects.fog = remembered("world_precipitation_fog").value_or("1") != "0";
+        effects.fog_reach = std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_fog_reach").value_or("1").c_str())), 0.5f, 4.0f);
         renderer::own_precipitation() = remembered("world_own_precipitation").value_or("1") != "0";
         renderer::precipitation_reach() =
             std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_reach").value_or("30").c_str())), 18.0f, 60.0f);

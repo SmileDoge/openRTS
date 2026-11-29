@@ -50,6 +50,7 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     options.fast_positions = settings.fast_positions;
     options.udp_positions = settings.udp_positions;
     s.game_ = std::make_unique<GameServer>(*s.tcp_, options, route.network(), route.signals());
+    s.game_->set_electrification(route.electrification());
     {
         // The journal names the signals as the route database does.
         std::map<std::uint32_t, std::string> names;

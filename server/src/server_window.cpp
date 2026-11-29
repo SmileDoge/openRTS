@@ -42,6 +42,7 @@
 #include <openrts/net/wire.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/fonts.hpp>
@@ -492,6 +493,17 @@ public:
                 clock_tab();
                 ImGui::EndTabItem();
             }
+            // OPENRTS_SERVER_TAB=power (automated captures): this tab, the line on the map.
+            static bool power_first = [] {
+                const char* tab = std::getenv("OPENRTS_SERVER_TAB");
+                return tab && std::string(tab) == "power";
+            }();
+            if (power_first) show_power_ = true;
+            if (ImGui::BeginTabItem(tr("Power supply"), nullptr, power_first ? ImGuiTabItemFlags_SetSelected : 0)) {
+                power_first = false;
+                power_tab();
+                ImGui::EndTabItem();
+            }
             if (ImGui::BeginTabItem(tr("Log"))) {
                 log_tab();
                 ImGui::EndTabItem();
@@ -631,6 +643,34 @@ private:
         map_.lines.clear();
         map_.marks.clear();
         map_.selected_train = selected_train_;
+        // The line (the Power supply tab's "on the map"): each stretch in
+        // its supply type's colour (the .electrotype's), dead wire grey;
+        // track without wire as it is. Read again every second (a section
+        // switched here or at the console).
+        if (const auto* electro = game.electrification(); show_power_ && electro) {
+            const auto& network = route.network();
+            if (ImGui::GetTime() - power_built_at_ >= 1.0 || power_stretches_.size() != network.node_count()) {
+                power_built_at_ = ImGui::GetTime();
+                power_stretches_.assign(network.node_count(), {});
+                for (std::uint32_t n = 1; n < network.node_count(); ++n) {
+                    const auto* node = network.node(n);
+                    if (node && node->kind == formats::TrackNodeKind::vector) power_stretches_[n] = electro->stretches(n);
+                }
+            }
+            for (std::uint32_t n = 1; n < power_stretches_.size(); ++n) {
+                for (const auto& piece : power_stretches_[n]) {
+                    if (piece.state == simulation::LineState::no_wire) continue;
+                    ImU32 colour = IM_COL32(150, 150, 150, 255);
+                    if (piece.state == simulation::LineState::live) {
+                        if (const auto* type = electro->supply_type(static_cast<std::size_t>(piece.section))) {
+                            const auto c = type->colour;
+                            colour = IM_COL32((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 255);
+                        }
+                    }
+                    map_.lines.push_back({.points = map_.along(n, piece.from, piece.to), .colour = colour, .width = 3.0f});
+                }
+            }
+        }
         // The segments' ways: waiting grey, set green, the train on it dark green.
         const auto& station_routes = route.station_routes();
         for (const auto& segment : game.segments()) {
@@ -2053,6 +2093,98 @@ private:
 
     // The game's clock and weather for everyone (openRTS's players and
     // consoles at once; RTS's: the time, the weather of their login).
+    // The line, as RTS's console "Электроснабжение": the substations (on or
+    // off, voltage, what the trains draw by phase) and the electrosections
+    // (their supply type now; a section with several sources fed from one
+    // of them, which at a station of two kinds of current is its kind; any
+    // one as the route has it or off). Every change goes to the players.
+    void power_tab() {
+        auto& game = s_.game();
+        const auto* electro = game.electrification();
+        if (!electro) {
+            ImGui::TextWrapped("%s", tr("The route has no electrosections (.electrotype and .electrodb): the players' engines take the line as their route gives it."));
+            return;
+        }
+        std::string error;
+        ImGui::Checkbox(tr("The line on the map (in its supply types' colours; grey: no voltage)"), &show_power_);
+        for (const auto& t : electro->data().types.supply_types) {
+            const auto c = t.colour;
+            ImGui::ColorButton(("##power_type" + std::to_string(t.id)).c_str(),
+                               ImVec4(((c >> 16) & 0xff) / 255.0f, ((c >> 8) & 0xff) / 255.0f, (c & 0xff) / 255.0f, 1.0f), ImGuiColorEditFlags_NoTooltip,
+                               ImVec2(14, 14));
+            ImGui::SameLine();
+            if (t.frequency > 0.0f) {
+                ImGui::Text(tr("%s: %.1f kV AC %.0f Hz"), t.name.c_str(), t.voltage / 1000.0f, t.frequency);
+            } else {
+                ImGui::Text(tr("%s: %.2f kV DC"), t.name.c_str(), t.voltage / 1000.0f);
+            }
+        }
+        ImGui::SeparatorText(tr("Substations"));
+        for (const auto& s : game.power_substations()) {
+            ImGui::PushID(static_cast<int>(s.id));
+            bool on = !s.off;
+            if (ImGui::Checkbox("##on", &on)) {
+                report(game.set_substation(s.id, !on, s.voltage == s.file_voltage ? 0.0f : s.voltage, error),
+                       trf(on ? "substation %s on" : "substation %s off", s.name.c_str()), error);
+            }
+            ImGui::SameLine();
+            ImGui::Text("%s (%s): %s", s.name.c_str(), s.type.c_str(), s.off ? tr("switched off") : tr("switched on"));
+            ImGui::Indent();
+            auto& edit = voltage_edit_.try_emplace(s.id, s.voltage).first->second;
+            ImGui::SetNextItemWidth(110.0f);
+            ImGui::InputFloat(tr("V##voltage"), &edit, 0.0f, 0.0f, "%.0f");
+            if (ImGui::IsItemDeactivatedAfterEdit() && edit > 0.0f && edit <= 50000.0f && edit != s.voltage) {
+                report(game.set_substation(s.id, s.off, edit, error), trf("substation %s: %.0f V", s.name.c_str(), edit), error);
+            } else if (!ImGui::IsItemActive()) {
+                edit = s.voltage;
+            }
+            if (s.voltage != s.file_voltage) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(trf("as the route (%.0f V)", s.file_voltage).c_str()))
+                    report(game.set_substation(s.id, s.off, 0.0f, error), trf("substation %s: %.0f V", s.name.c_str(), s.file_voltage), error);
+            }
+            // What the trains draw (0x4649 from the players, the last 5 s).
+            if (s.load.empty()) {
+                ImGui::TextDisabled("%s", tr("no train draws from it"));
+            }
+            for (const auto& [phase, w] : s.load) {
+                const float amps = s.voltage > 0.0f ? w / s.voltage : 0.0f;
+                if (s.rating > 0.0f) {
+                    ImGui::Text(tr("phase %u: %.2f MW, %.0f A (of %.0f MW)"), phase, w / 1e6f, amps, s.rating);
+                    ImGui::ProgressBar(std::clamp(w / (s.rating * 1e6f), 0.0f, 1.0f), ImVec2(-1.0f, 0.0f));
+                } else {
+                    ImGui::Text(tr("phase %u: %.2f MW, %.0f A"), phase, w / 1e6f, amps);
+                }
+            }
+            ImGui::Unindent();
+            ImGui::PopID();
+        }
+        ImGui::SeparatorText(tr("Electrosections"));
+        ImGui::TextWrapped("%s", tr("A section with several sources is fed from the one chosen (at a station of two kinds of current: its kind); any section may be switched off."));
+        for (const auto& s : game.power_sections()) {
+            ImGui::PushID(static_cast<int>(s.id));
+            const auto source_text = [&](const int k) -> std::string {
+                if (k == -1) return tr("as the route has it");
+                if (k == -2) return tr("off (no voltage)");
+                const auto& src = s.sources[static_cast<std::size_t>(k)];
+                return trf("%d: %s (%s, phase %u)", k, src.name.c_str(), src.type.c_str(), src.phase);
+            };
+            ImGui::Text("%u %s: %s", s.id, s.name.c_str(), s.told == -2 ? tr("switched off") : s.type.empty() ? tr("no voltage") : s.type.c_str());
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##source", source_text(s.told).c_str())) {
+                for (int k = -1; k < static_cast<int>(s.sources.size()); ++k) {
+                    if (k >= 0 && s.sources.size() < 2) continue; // one source: as the route, or off
+                    if (ImGui::Selectable(source_text(k).c_str(), k == s.told))
+                        report(game.set_section_source(s.id, k, error), trf("electrosection %s: %s", s.name.c_str(), source_text(k).c_str()), error);
+                }
+                if (ImGui::Selectable(source_text(-2).c_str(), s.told == -2))
+                    report(game.set_section_source(s.id, -2, error), trf("electrosection %s: %s", s.name.c_str(), source_text(-2).c_str()), error);
+                ImGui::EndCombo();
+            }
+            ImGui::PopID();
+        }
+    }
+
     void clock_tab() {
         auto& game = s_.game();
         const int seconds = static_cast<int>(game.time_of_day());
@@ -2179,6 +2311,12 @@ private:
     char time_[16] = "12:00";
     float time_hours_ = 12.0f; // the Time and weather tab's slider
     bool time_dragged_ = false;
+    // The Power supply tab: the line on the map, its stretches (read again
+    // every second), the voltages being typed by substation.
+    bool show_power_ = false;
+    std::vector<std::vector<simulation::Electrification::Stretch>> power_stretches_;
+    double power_built_at_ = -10.0;
+    std::map<std::uint32_t, float> voltage_edit_;
     std::string status_;
     bool status_error_ = false;
     double status_until_ = 0.0; // ImGui time it is shown until

@@ -16,6 +16,7 @@
 #include <openrts/formats/train_path.hpp>
 #include <openrts/net/snapshot.hpp>
 #include <openrts/server/station_routes.hpp>
+#include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/track_traveller.hpp>
@@ -67,6 +68,10 @@ public:
     [[nodiscard]] simulation::TrackNetwork& network() noexcept { return *network_; }
     // nullptr when the route's signals did not load (the server runs without).
     [[nodiscard]] simulation::SignalSystem* signals() noexcept { return signals_.get(); }
+    // The route's line (.electrotype, .electrodb) as the clients load it:
+    // its substations and electrosections for the dispatcher (GameServer's
+    // power_*); nullptr on a route not electrified by sections.
+    [[nodiscard]] simulation::Electrification* electrification() noexcept { return electrification_.get(); }
     [[nodiscard]] const std::vector<formats::TrainPath>& paths() const noexcept { return paths_; }
     // A path by file stem or TrPathName, case ignored.
     [[nodiscard]] const formats::TrainPath* path(std::string_view name) const;
@@ -122,6 +127,7 @@ private:
     std::shared_ptr<const formats::SignalConfig> signal_config_;
     std::shared_ptr<const formats::SignalScriptFile> signal_scripts_;
     std::unique_ptr<simulation::SignalSystem> signals_;
+    std::unique_ptr<simulation::Electrification> electrification_;
     std::vector<formats::TrainPath> paths_;
     std::map<std::string, std::unique_ptr<formats::WagonDefinition>> wagons_; // by folder\name.ext, lower case
     std::vector<std::pair<std::string, std::uint32_t>> signal_names_;           // name, TDB item; by name

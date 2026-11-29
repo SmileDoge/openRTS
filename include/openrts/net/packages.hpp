@@ -150,7 +150,10 @@ enum class Package : std::uint16_t {
     openrts_console_heads = 0x45E7,
     // server -> consoles: the routes by signals waiting for their junctions
     // (net::ConsoleWaitingRoute).
-    openrts_console_waiting = 0x45E6,    // server -> openRTS player: a token for the motion by UDP (net::OpenrtsUdpOffer, experimental)
+    openrts_console_waiting = 0x45E6,
+    // engineer -> server -> his helpers on that train: its cars as his
+    // simulation has them, for the helpers' F5 (net::OpenrtsHelperCars, 0.53.1).
+    openrts_helper_cars = 0x45E5,
     // Between openRTS's server and openRTS players (docs/net.md, "Players
     // and helpers"); a player sends them only after the server's hello.
     openrts_hello = 0x45F4,   // player -> server after the snapshot, the server's answer back: both are openRTS

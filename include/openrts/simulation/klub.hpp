@@ -296,15 +296,17 @@ struct KlubState {
 // openRTS's САУТ brakes as the real САУТ-ЦМ does (testers 2026-11-26: it
 // only cut traction, as Brakes.dll's): over the permitted speed a service
 // application of 0.5 atm, 0.3 more every 5 s it stays over (1.5 at most),
-// released 3 km/h under it. False: as Brakes.dll (traction alone). Read
-// each step.
+// released 3 km/h under it. False: as Brakes.dll (traction alone), for
+// tests: the game has no setting for it since 2026-11-29 (testers: the
+// САУТ always brakes). Read each step.
 inline bool& saut_service_braking() {
     static bool on = true;
     return on;
 }
 
-// The ЭК's limits at the switches its way passes on a curved path (25 / 40
-// / 80 / 120 km/h by the curve); a setting. Off a while on 2026-11-28 (40
+// The ЭК's limits at the switches its way passes on a curved path (43 / 83
+// / 123 km/h by the curve); a setting (testers 2026-11-29: to be always on
+// later, kept a setting for now). Off a while on 2026-11-28 (40
 // km/h at switches passed straight: the turns were taken from the shapes'
 // MainRoute), on again with the curve read from the path's own sections.
 inline bool& ek_switch_limits() {

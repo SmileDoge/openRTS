@@ -133,10 +133,14 @@ struct OpenrtsDoors {
 // 0x45FD openrts_cab_doors (openRTS's own, 2026-11-21): the doors of one
 // car's cab or salon (its .sd's doors: to the vestibule, the passageway,
 // the passengers' from inside) as whoever is in it opened or shut them, a
-// byte each (1 open), for the engineer and his helpers alike.
+// byte each (1 open), for the engineer and his helpers alike. Each as
+// wanted (where it is going). Since 0.53.1 its InteriorWindows after them
+// (u32 count, a byte each); an older openRTS's package ends before.
 struct OpenrtsCabDoors {
     std::uint32_t train{}, car{};
     std::vector<std::uint8_t> open;
+    std::vector<std::uint8_t> windows;
+    bool has_windows = false; // decoded: the package had them
 };
 [[nodiscard]] Bytes encode_openrts_cab_doors(const OpenrtsCabDoors& doors);
 [[nodiscard]] std::optional<OpenrtsCabDoors> decode_openrts_cab_doors(ByteView body);
@@ -287,6 +291,10 @@ struct SoundState {
 [[nodiscard]] std::optional<Substation> decode_substation(ByteView body);
 [[nodiscard]] std::optional<std::vector<SubstationPhases>> decode_phase_voltages(ByteView body);
 [[nodiscard]] std::optional<SectionSource> decode_section_source(ByteView body);
+// The server's side of them (openRTS's server, 2026-11-29): the bodies as
+// the snapshot has them.
+[[nodiscard]] Bytes encode_substation(const Substation& substation);
+[[nodiscard]] Bytes encode_section_source(const SectionSource& source);
 [[nodiscard]] std::optional<PieceSupply> decode_piece_supply(ByteView body);
 
 // 0x4649 substation_load (14 bytes), to the dispatchers: what a train drew
@@ -298,6 +306,7 @@ struct SubstationLoadReport {
     float window{}; // s
 };
 [[nodiscard]] Bytes encode_substation_load(const SubstationLoadReport& load);
+[[nodiscard]] std::optional<SubstationLoadReport> decode_substation_load(ByteView body);
 
 // Couplings in play (docs/reverse/multiplayer.md, "Coupling in play").
 // 0x460F couple: train A took train B in; the ends, 0 the rear (the last
@@ -640,9 +649,37 @@ struct OpenrtsCarView {
     bool whole = false;
     std::vector<std::uint8_t> lights;   // 0 / 1 per light
     std::vector<std::uint16_t> streams; // per stream: trigger + 1, 0 silent
+    // Since 0.53.1, after the streams: u8 its brake pipe's ends (Train's
+    // pipe_hose_* / pipe_cock_* / cables bits), as its owner has them: a
+    // train taken in by a coupling was made anew elsewhere with every
+    // inner joint joined (testers 2026-11-29: hoses joined there, no air
+    // here). An older owner's package ends before it.
+    std::optional<std::uint8_t> pipe_ends;
 };
 [[nodiscard]] Bytes encode_openrts_car_view(const OpenrtsCarView& view);
 [[nodiscard]] std::optional<OpenrtsCarView> decode_openrts_car_view(ByteView body);
+// 0x45E5 openrts_helper_cars (openRTS's own, 0.53.1): the engineer's train's
+// cars as his simulation has them, for his helpers' F5 (their copy of the
+// train is not simulated: its air stood at nothing, testers 2026-11-29):
+// twice a second while he has helpers on it. u32 train, u32 the car he
+// drives from (0xFFFFFFFF none), u16 its УР (1/1000 atm, 0xFFFF none), u16
+// cars, a car each: u8 pipe ends, chocks, valves, handbrake (%); u16 pipe,
+// auxiliary reservoir, control chamber, cylinder, independent brake's
+// cylinder, main reservoir (1/1000
+// atm); i16 force, u16 brake force, i16 the coupler behind it (100 N).
+struct OpenrtsHelperCar {
+    std::uint8_t pipe_ends{}, chocks{}, valves{}, handbrake{};
+    float pipe{}, auxiliary{}, control{}, cylinder{}, independent{}, main_reservoir{}; // atm
+    float force{}, brake_force{}, joint{};                               // N
+};
+struct OpenrtsHelperCars {
+    std::uint32_t train{};
+    std::uint32_t driven = 0xFFFFFFFFu;
+    float equalising = -1.0f; // atm, below 0: none
+    std::vector<OpenrtsHelperCar> cars;
+};
+[[nodiscard]] Bytes encode_openrts_helper_cars(const OpenrtsHelperCars& cars);
+[[nodiscard]] std::optional<OpenrtsHelperCars> decode_openrts_helper_cars(ByteView body);
 // The server's answer since 2026-11-21 then, when its game may be joined
 // from Discord: u8 1, the address for the others (text_u16; empty: the one
 // the player connected to), u16 the players in it, u16 its places (0: no

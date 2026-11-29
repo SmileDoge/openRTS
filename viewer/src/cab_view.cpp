@@ -919,6 +919,20 @@ void CabView::toggle_door(std::size_t door) {
     if (door < cab_.doors.size()) sound(cab_.doors[door].sms_triggers, door_state(door).target);
 }
 
+void CabView::want_door(std::size_t door, const bool open, const bool sound) {
+    if (door >= doors_.size()) return;
+    door = door_root(door);
+    if (door_state(door).target == open) return;
+    if (sound) toggle_door(door);
+    else door_state(door).target = open;
+}
+
+void CabView::want_window(const std::size_t window, const bool open, const bool sound) {
+    if (window >= windows_.size() || window_state(window).target == open) return;
+    if (sound) toggle_window(window);
+    else window_state(window).target = open;
+}
+
 void CabView::open_door(std::size_t door) {
     if (door >= doors_.size()) return;
     door = door_root(door);

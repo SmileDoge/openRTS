@@ -8,6 +8,8 @@
 
 #include <openrts/renderer/model_renderer.hpp>
 
+#include <openrts/renderer/depth.hpp>
+
 namespace openrts::renderer::detail {
 
 // std140 GLLightObj of the RTS shaders (192 bytes); WGSL lays it out identically.
@@ -20,7 +22,8 @@ struct GpuLight {
     float padding1;
     float size[4];
     float translation[16];
-    float type[4]; // x: light type (Light[0]: number of further lights), y: array count, z: spot exponent
+    float type[4]; // x: light type (Light[0]: number of further lights), y: array count, z: spot exponent,
+                   // w: its owner's bits (0 none; lamp_skips_own_model: the rays let its own model by)
     float attenuation[4];
     float array_step[4];
 };
@@ -46,6 +49,8 @@ inline void pack_light(GpuLight& to, const ModelExtraLight& from) {
     to.type[1] = from.array_count >= 2 ? static_cast<float>(from.array_count) : 0.0f;
     std::memcpy(to.array_step, &from.array_step[0], sizeof(to.array_step));
     to.type[2] = from.spot_exponent;
+    const std::uint32_t owner = lamp_skips_own_model() ? from.owner : 0u;
+    std::memcpy(&to.type[3], &owner, sizeof(owner));
     std::memcpy(to.attenuation, &from.attenuation[0], sizeof(to.attenuation));
 }
 

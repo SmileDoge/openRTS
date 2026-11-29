@@ -756,6 +756,14 @@ void Train::set_air(const std::size_t car, const Air& air) {
     asleep_ = false;
 }
 
+void Train::set_shown(const std::size_t car, const float force, const float brake_force, const float independent) {
+    if (car >= cars_.size()) return;
+    auto& c = cars_[car];
+    c.force = force;
+    c.brake_force = (std::max)(brake_force, 0.0f);
+    c.independent = (std::max)(independent, 0.0f);
+}
+
 void Train::set_bogies(const std::size_t car, const float ahead, const float behind) {
     if (car >= cars_.size()) return;
     cars_[car].bogie_ahead = (std::max)(ahead, 0.0f);

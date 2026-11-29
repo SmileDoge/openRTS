@@ -224,14 +224,15 @@ int main(int argc, char* argv[]) {
     std::cout << "map: " << map.tracks().size() << " of " << station_tracks << " station tracks placed, " << signals.size()
               << " train signals\n";
     check(map.tracks().size() + 2 >= station_tracks, "the station tracks placed on the track");
-    // A switch's speed by its shape (GLOBAL tsection.dat): a 3° B point 40,
-    // 4.7° (482 m) 40, 5° (655 m) 80, 3.0° (1239 m) 120, a slip 25.
+    // A switch's speed by its shape (GLOBAL tsection.dat), + 3 km/h as the
+    // routes' posts (2026-11-29): a 3° B point 43, 4.7° (482 m) 43, 5°
+    // (655 m) 83, 3.0° (1239 m) 123, a slip 43 (no 25 by its name).
     {
         const auto& lib = network->sections();
         const auto kmh = [&](const std::uint32_t shape) {
             return static_cast<int>(simulation::switch_speed(lib.shape(shape), lib) * 3.6f + 0.5f);
         };
-        check(kmh(38046) == 40 && kmh(21994) == 40 && kmh(70) == 80 && kmh(21500) == 120 && kmh(22022) == 25,
+        check(kmh(38046) == 43 && kmh(21994) == 43 && kmh(70) == 83 && kmh(21500) == 123 && kmh(22022) == 43,
               "switch speeds by shape: " + std::to_string(kmh(38046)) + " " + std::to_string(kmh(21994)) + " " + std::to_string(kmh(70)) + " "
                   + std::to_string(kmh(21500)) + " " + std::to_string(kmh(22022)));
     }
@@ -472,6 +473,25 @@ int main(int argc, char* argv[]) {
             if (!t.move(500.0).ok()) break;
         }
         check(steps >= 4 && moved_right == steps, "the coordinate moves 0.5 km in 500 m");
+    }
+    // Pavlovsk_RTS, Краснодарская 1 (node 2848) past its exit Н1: the way to
+    // Данилово's 1 straight on as the switches lie, not over the crossover
+    // onto the other main track a metre shorter (testers 2026-11-29: 40
+    // km/h at once past Н1). The way from 6А (2917) to 1 still turns.
+    if (const auto pavlovsk = core::VirtualPath::parse("ROUTES/Pavlovsk_RTS")) {
+        auto net = simulation::TrackNetwork::load(vfs, *pavlovsk, &error);
+        if (net && net->node(2848) && net->node(2917)) {
+            const auto db_p = formats::load_route_database(vfs, *pavlovsk);
+            const simulation::ElectronicMap map_p(*net, db_p, {});
+            const auto out = map_p.way(*net, 2848, 75.0, false, 1);
+            const double first = out.turns.empty() ? -1.0 : out.turns.front().distance;
+            std::cout << "Краснодарская 1 past Н1: way " << out.parts.size() << " parts, first turn at " << first << " m\n";
+            check(!out.parts.empty() && (first < 0.0 || first > 5000.0), "past Н1 the ЭК's way runs straight on (Pavlovsk_RTS)");
+            const auto side = map_p.way(*net, 2917, 280.0, false, 1);
+            check(!side.turns.empty() && side.turns.front().distance < 300.0, "from 6А onto 1 the way turns at its switch (Pavlovsk_RTS)");
+        } else {
+            std::cout << "electronic_map_test: no Pavlovsk_RTS, its check skipped\n";
+        }
     }
     if (failures == 0) std::cout << "electronic_map_test: ok\n";
     return failures == 0 ? 0 : 1;

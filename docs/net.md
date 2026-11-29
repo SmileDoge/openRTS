@@ -459,6 +459,24 @@ Between openRTS's server and openRTS players; `rts1.exe` and
   - `0x45F7 helper_input`, helper → server → engineer. "I am in car N"
     every second; a switch put at a state (CanSwitch / Switched, as the
     engineer's own hand); a drag of a lever (delta in states, let go).
+  - `0x45E5 openrts_helper_cars` (0.53.1), engineer → server → his helpers
+    on that train, twice a second while he has some: the train's cars as
+    his simulation has them, for the helpers' F5 (their copy of the train
+    is not simulated, its air stood at nothing). u32 train, u32 the car he
+    drives from (`0xFFFFFFFF` none), u16 its УР (1/1000 atm, `0xFFFF`
+    none), u16 cars and per car u8 pipe ends, chocks, valves, handbrake
+    (%); u16 pipe, auxiliary reservoir, control chamber, cylinder, the
+    independent brake's cylinder, main reservoir (1/1000 atm); i16 force,
+    u16 brake force, i16 the coupler behind it (100 N). The server takes it
+    from the train's owner only, as `helper_cab`.
+  - `0x45FD openrts_cab_doors`, whoever is in a cab → server → the others on
+    the train: u32 train, u32 car, u32 n and a byte per door of its .sd (1
+    open); since 0.53.1 u32 m and a byte per InteriorWindow after them (an
+    older package ends before: its windows are left). Each as wanted, where
+    it is going, not as its node stands: a door still opening was "shut" to
+    the one it was sent to, who sent that back, and the door opened and
+    shut by itself (testers 2026-11-29). Taken from another hand, a door or
+    window that moves sounds.
 - **The helper's side** (`TrainView::help`). The engineer's train, another
   client's, becomes the first train here; the helper's own driven train
   stands meanwhile, its DLLs waiting in the host, and is driven again when
@@ -602,7 +620,12 @@ for each player (testers 2026-11-28; "since RTS").
   layout is u32 train, u32 car and u8 flags, where bit 0 means the periodic
   whole. Then come u16 lights with a bit each (light k in byte k/8, bit k%8:
   on), then u16 streams with a u16 each: the exterior sound's streams, the
-  trigger whose loop plays + 1, 0 silent. Later fields may follow.
+  trigger whose loop plays + 1, 0 silent. Since 0.53.1 then u8 the car's
+  brake pipe ends (`pipe_hose_*`, `pipe_cock_*`, the cables' bits): a train
+  taken in by a coupling is made anew on the other computers with every
+  inner joint joined, so its hoses showed joined there while the owner's
+  hung and no air went (testers 2026-11-29). A wagon without lights or
+  sound sends its view for them too. Later fields may follow.
   - Sent on a change, at most 4 times a second, and whole every 5 s, every
     car, and at once when another player asks for the train's look
     (`state_request` 2).

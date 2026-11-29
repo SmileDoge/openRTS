@@ -311,9 +311,10 @@ void add_shortcuts(const core::Vfs& vfs, const core::VirtualPath& cabin, const f
 class LegacyController final : public simulation::CarModule {
 public:
     LegacyController(std::weak_ptr<const LegacyConsist::Outputs> outputs, std::size_t car, std::shared_ptr<const DllAirSetting> air,
-                     BrakeCabControls cab, BrakesParameters brakes = {}, int brakes_library = -1, std::uint32_t wagons = 0)
+                     BrakeCabControls cab, BrakesParameters brakes = {}, int brakes_library = -1, std::uint32_t wagons = 0,
+                     LegacyConsist::CompressorCodes compressor = {})
         : outputs_(std::move(outputs)), car_(car), air_(std::move(air)), cab_(std::move(cab)), brakes_(std::move(brakes)),
-          brakes_library_(brakes_library), wagons_(wagons) {}
+          brakes_library_(brakes_library), wagons_(wagons), compressor_codes_(std::move(compressor)) {}
     void step(double dt, const simulation::EngineInputs& inputs, simulation::EngineDemands& demands) override {
         const auto outputs = outputs_.lock();
         if (!outputs || !outputs->valid || car_ >= outputs->cars.size() || !outputs->cars[car_].has_engine) {
@@ -334,15 +335,20 @@ public:
         // take their own air from it), so openRTS runs the compressors, by
         // the .eng's governor; started cold, not before the train has power.
         // A DLL with a governor of its own says so by the sound codes 12 /
-        // 13 (MSTS's compressor on / off): from its 12 openRTS's compressor
+        // 13 (MSTS's compressor on / off), or the codes its scripts start
+        // and stop their compressor's loop by (the ЭП1М's 101 / 102,
+        // CompressorCodes): from its 12 openRTS's compressor
         // runs on to its 13, past the .eng's cut-out (the ВЛ10's DLL: 12 at
         // 7.5 atm, 13 above the .eng's 8.7, where its KT-6 sounded for good;
         // testers 2026-11-22). At most 1 atm over the .eng's cut-out and 10
         // atm (a 12 of another meaning: the ЧС2's hiss, the ТЭМ7's ПК-35).
         for (const auto* codes : {&out.sound_ext, &out.sound_cab})
             for (const auto code : *codes) {
-                if (code == 12) dll_compressor_ = true;
-                if (code == 13) dll_compressor_ = false;
+                const auto listed = [code](const std::vector<std::uint32_t>& list) {
+                    return std::find(list.begin(), list.end(), code) != list.end();
+                };
+                if (code == 12 || listed(compressor_codes_.on)) dll_compressor_ = true;
+                if (code == 13 || listed(compressor_codes_.off)) dll_compressor_ = false;
             }
         // An electric engine's compressor motor runs on the line: under a
         // line it does not work on (its WorksOnLineVoltages; testers
@@ -363,6 +369,18 @@ public:
             demands.main_reservoir_rate = simulation::compressor_delivery(inputs);
         } else {
             demands.main_reservoir_rate = simulation::compressor_rate(compressor_, inputs);
+        }
+        // OPENRTS_AIR_TRACE=1 (automated runs): the compressor once a second.
+        if (static const bool trace = std::getenv("OPENRTS_AIR_TRACE") != nullptr; trace) {
+            air_trace_time_ += static_cast<float>(dt);
+            std::string codes;
+            for (const auto* list : {&out.sound_ext, &out.sound_cab})
+                for (const auto code : *list) codes += " " + std::to_string(code);
+            if (!codes.empty() || air_trace_time_ >= 1.0f) {
+                air_trace_time_ = 0.0f;
+                std::cout << "air trace: MR " << inputs.main_reservoir << " compressor " << compressor_ << " dll's " << dll_compressor_
+                          << " dll MainResRate " << out.engine.main_reservoir_rate << " codes" << codes << std::endl;
+            }
         }
         // The realistic air works the pipe. The DLL's TrainPipeRate counts
         // only as a direct vent (its VI, the ЭПК, a stop valve): faster than
@@ -655,6 +673,8 @@ private:
     std::size_t last_cab_ = 0; // the working cab at the last step
     bool compressor_ = false;
     bool dll_compressor_ = false; // its DLL's compressor sound on (12, not yet 13)
+    float air_trace_time_ = 0.0f;  // OPENRTS_AIR_TRACE: since the last line
+    LegacyConsist::CompressorCodes compressor_codes_; // its scripts' compressor loop codes
     float last_dll_ur_{};      // the DLL's УР at the last step
     bool dll_ur_known_ = false;
     BrakesParameters brakes_;      // its Brakes.dll's (own_brakes)
@@ -692,20 +712,75 @@ void apply_engine_output(const EngineOutput& out, simulation::EngineDemands& dem
 
 namespace {
 
+// A compressor's sound file: MK.wav, mk1.wav, mk_..., *kompr*, *compr*,
+// *компр* (MaDaDev's and MSTS's names).
+bool compressor_file(std::string name) {
+    for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (const auto slash = name.find_last_of("/\\"); slash != std::string::npos) name.erase(0, slash + 1);
+    if (name.find("kompr") != std::string::npos || name.find("compr") != std::string::npos || name.find("компр") != std::string::npos)
+        return true;
+    return name.size() >= 3 && name.compare(0, 2, "mk") == 0 && (name[2] == '.' || name[2] == '_' || std::isdigit(static_cast<unsigned char>(name[2])));
+}
+
+// The discrete codes a script starts and stops a compressor's loop by.
+LegacyConsist::CompressorCodes compressor_codes(const formats::SoundScript& script) {
+    using Kind = formats::SoundActionKind;
+    LegacyConsist::CompressorCodes out;
+    for (const auto& group : script.groups)
+        for (const auto& stream : group.streams) {
+            bool compressor = false;
+            for (const auto& trigger : stream.triggers)
+                for (const auto& action : trigger.actions)
+                    if (action.kind == Kind::start_loop || action.kind == Kind::start_loop_release)
+                        for (const auto& file : action.files) compressor = compressor || compressor_file(file.name);
+            if (!compressor) continue;
+            for (const auto& trigger : stream.triggers) {
+                if (trigger.kind != formats::SoundTriggerKind::discrete) continue;
+                for (const auto& action : trigger.actions) {
+                    auto& codes = action.kind == Kind::start_loop || action.kind == Kind::start_loop_release ? out.on
+                                : action.kind == Kind::release_loop_release || action.kind == Kind::release_loop_release_with_jump
+                                    ? out.off
+                                    : out.on;
+                    if (action.kind == Kind::start_loop || action.kind == Kind::start_loop_release || action.kind == Kind::release_loop_release ||
+                        action.kind == Kind::release_loop_release_with_jump)
+                        if (std::find(codes.begin(), codes.end(), trigger.code) == codes.end()) codes.push_back(trigger.code);
+                }
+            }
+        }
+    return out;
+}
+
 // The sound scripts' tables for the host (SoundTableSpec): NamedTriggersTable
 // and the On codes of the trigger pairs of the group the player's train
 // plays (group 7, else the first). One per file.
 struct SoundTables {
     std::vector<SoundTableSpec>& out;
     std::map<std::string, std::int32_t>& by_path; // kept by the consist across couplings
+    std::map<std::string, LegacyConsist::CompressorCodes>& compressors; // the scripts' compressor codes, by path
     std::int32_t base = 0;                        // tables the host has already
 
-    std::int32_t add(const core::Vfs& vfs, const std::vector<std::optional<core::VirtualPath>>& candidates) {
+    // `codes`: the script's compressor codes added to it.
+    std::int32_t add(const core::Vfs& vfs, const std::vector<std::optional<core::VirtualPath>>& candidates,
+                     LegacyConsist::CompressorCodes* codes = nullptr) {
+        const auto merge = [codes](const LegacyConsist::CompressorCodes& found) {
+            if (!codes) return;
+            for (const auto c : found.on)
+                if (std::find(codes->on.begin(), codes->on.end(), c) == codes->on.end()) codes->on.push_back(c);
+            for (const auto c : found.off)
+                if (std::find(codes->off.begin(), codes->off.end(), c) == codes->off.end()) codes->off.push_back(c);
+        };
         for (const auto& path : candidates) {
             if (!path || !vfs.exists(*path)) continue;
             const std::string key(path->str());
-            if (const auto it = by_path.find(key); it != by_path.end()) return it->second;
+            if (const auto it = by_path.find(key); it != by_path.end()) {
+                if (const auto found = compressors.find(key); found != compressors.end()) merge(found->second);
+                return it->second;
+            }
             const auto script = formats::load_sound_script(vfs, *path);
+            if (script.ok()) {
+                compressors[key] = compressor_codes(script);
+                merge(compressors[key]);
+            }
             SoundTableSpec t;
             if (script.ok()) {
                 for (const auto& [name, code] : script.named_triggers) {
@@ -731,6 +806,7 @@ struct SoundTables {
 struct BuiltCar {
     CarSpec spec;
     formats::CabDescription cab;
+    LegacyConsist::CompressorCodes compressor; // its scripts' compressor codes
     bool dll = false;
     bool stubbed = false; // its Brakes.dll not loaded (AuxLibrarySpec::stub)
     std::vector<std::int16_t> aux_index; // each AuxLibrary of the .eng as the host numbers them, -1 missing
@@ -867,10 +943,12 @@ BuiltCar build_spec(const core::Vfs& vfs, const std::filesystem::path& cache_roo
     const auto sound_folder = folder.resolve("SOUND");
     if (!d.sound.empty())
         spec.sound_ext = tables.add(vfs, {sound_folder ? in(*sound_folder, d.sound) : std::nullopt,
-                                          global_sound ? in(*global_sound, d.sound) : std::nullopt});
+                                          global_sound ? in(*global_sound, d.sound) : std::nullopt},
+                                    &out.compressor);
     if (!d.cab_sound.empty())
         spec.sound_cab = tables.add(vfs, {sound_folder ? in(*sound_folder, d.cab_sound) : std::nullopt, in(folder, d.cab_sound),
-                                          global_sound ? in(*global_sound, d.cab_sound) : std::nullopt});
+                                          global_sound ? in(*global_sound, d.cab_sound) : std::nullopt},
+                                    &out.compressor);
     if (d.engine) {
         const auto& e = *d.engine;
         spec.kind = e.kind == formats::EngineKind::electric ? car_electric
@@ -1048,12 +1126,20 @@ std::unique_ptr<LegacyConsist> LegacyConsist::create(const core::Vfs& vfs, const
     setup.train_type = 1;
     bool any = false;
     std::string problems;
-    SoundTables tables{setup.sound_tables, consist->sound_paths_, 0};
+    SoundTables tables{setup.sound_tables, consist->sound_paths_, consist->compressor_paths_, 0};
     consist->cabs_.resize(cars.size());
     consist->dll_.assign(cars.size(), false);
     consist->aux_index_.resize(cars.size());
     for (std::size_t i = 0; i < cars.size(); ++i) {
         auto built = build_spec(vfs, cache_root, cars[i], route, tables, problems, without_brakes_dll_next);
+        if (cars[i].key) consist->compressor_codes_[cars[i].key] = built.compressor;
+        if (!built.compressor.on.empty()) {
+            std::cout << "legacy: car " << i + 1 << ": its compressor's sound codes, on";
+            for (const auto c : built.compressor.on) std::cout << ' ' << c;
+            std::cout << ", off";
+            for (const auto c : built.compressor.off) std::cout << ' ' << c;
+            std::cout << std::endl;
+        }
         consist->cabs_[i] = std::move(built.cab);
         consist->dll_[i] = built.dll;
         if (built.dll) any = true;
@@ -1302,6 +1388,17 @@ bool enter_new_train(LegacyConsist& consist, const std::size_t car, simulation::
                           .control = charged(from.control),
                           .main_reservoir = cold || air[i].main_reservoir > 0.0f ? air[i].main_reservoir : reservoirs[i]});
     }
+    // OPENRTS_TEST_MR=<atm> (automated runs): the engines' main reservoirs
+    // started at that, to see the compressors cut in.
+    if (const char* test_mr = std::getenv("OPENRTS_TEST_MR")) {
+        const float mr = static_cast<float>(std::atof(test_mr));
+        for (std::size_t i = 0; i < count; ++i)
+            if (train.cars()[i].definition && train.cars()[i].definition->engine) {
+                const auto& s = train.cars()[i];
+                train.set_air(i, {.pipe = s.pipe, .charging_pipe = s.charging_pipe, .cylinder = s.cylinder, .auxiliary = s.auxiliary,
+                                  .control = s.control, .main_reservoir = mr});
+            }
+    }
     return true;
 }
 
@@ -1427,7 +1524,7 @@ bool LegacyConsist::reconsist(const core::Vfs& vfs, std::vector<std::vector<Lega
         if (cars_[i].key) before.emplace(cars_[i].key, i);
     ReconsistRequest request;
     std::string problems;
-    SoundTables tables{request.sound_tables, sound_paths_, sound_count_};
+    SoundTables tables{request.sound_tables, sound_paths_, compressor_paths_, sound_count_};
     std::vector<LegacyCar> cars;
     std::vector<std::size_t> first{0};
     for (auto& train : trains) {
@@ -1467,6 +1564,7 @@ bool LegacyConsist::reconsist(const core::Vfs& vfs, std::vector<std::vector<Lega
             parked_.erase(p);
         } else {
             auto built = build_spec(vfs, cache_root_, cars[i], route_ ? &*route_ : nullptr, tables, problems, without_brakes_dll_);
+            if (cars[i].key) compressor_codes_[cars[i].key] = built.compressor;
             entry.spec = std::move(built.spec);
             cabs[i] = std::move(built.cab);
             dll[i] = built.dll;
@@ -1666,7 +1764,11 @@ std::unique_ptr<simulation::CarModule> LegacyConsist::controller(std::size_t tra
     if (train + 1 < train_first_.size())
         for (std::size_t k = train_first_[train]; k < train_first_[train + 1] && k < cars_.size(); ++k)
             if (cars_[k].definition && !cars_[k].definition->engine) ++wagons;
-    return std::make_unique<LegacyController>(outputs_, at, air_, std::move(cab), std::move(brakes), aux_library(at, "BRAKES"), wagons);
+    CompressorCodes compressor;
+    if (at < cars_.size() && cars_[at].key)
+        if (const auto it = compressor_codes_.find(cars_[at].key); it != compressor_codes_.end()) compressor = it->second;
+    return std::make_unique<LegacyController>(outputs_, at, air_, std::move(cab), std::move(brakes), aux_library(at, "BRAKES"), wagons,
+                                              std::move(compressor));
 }
 
 std::vector<std::int8_t> valve_states(const formats::CabSwitch& control) {

@@ -475,7 +475,9 @@ live server's order (`net::write_snapshot`):
 - the other players' places (`0x462D`, 32-byte names), the pause;
 - `0x4608`.
 
-No electrification goes out: the clients run their own route's.
+The line goes out as the dispatcher set it (`0x4646` for each substation
+set, `0x4647` for each electrosection; the rest is the route's own, which
+every client loads): see "The line" below.
 
 **In play**, by `rts_server.exe`'s rules:
 - `0x4603` of a PLAYER train from any sender (RTS checks no owner) is kept
@@ -492,7 +494,8 @@ No electrification goes out: the clients run their own route's.
 - `0x462D` is kept and relayed with the user's id in front and the name
   after, 84 bytes of it (the live capture);
 - dropped, as from RTS players: `0x4602`, `0x4605`..`0x4607`, `0x4613`,
-  `0x461A`, the electrification, `0x4649` (no dispatchers yet).
+  `0x461A`, the electrification from players. `0x4649` (a player's trains'
+  load) is kept for the dispatcher and relayed to the consoles.
 - Flooding (over 5 000 packages or 2 500 sound packages in 5 s): `0x4706`
   and the user is dropped.
 - When a player leaves, their moving trains are announced as standing.
@@ -627,6 +630,30 @@ make couplings and cuts exact:
 
 **Time** runs at 1×; `0x460D` goes out every 300 s (as `rts_server.exe`)
 and when the dispatcher sets it.
+
+## The line (2026-11-29)
+
+RTS's console "Электроснабжение" on openRTS's server: the route's
+substations and electrosections (`.electrotype`, `.electrodb`, loaded as
+the clients load them, `simulation::Electrification`).
+- **Seen:** each substation, its supply type, on or off, its voltage and
+  what the trains draw from it by phase, MW and A (the players' `0x4649`
+  of the last 5 s; `rts1.exe` and openRTS send them every 2 s); each
+  electrosection, the supply type it gives now and its sources. The
+  server window's tab "Электроснабжение", with the line on the map in its
+  supply types' colours (grey: no voltage); the console's `power [text]`.
+- **Set:** a substation on or off and its voltage (`substation <id>
+  on|off|voltage <V|file>`); an electrosection fed from one of its
+  sources, as the route has it, or off (`section <id> source <n|own|off>`).
+  At a station of two kinds of current (Pavlovsk_RTS's "ИЦВЖТ": ТПС ИЦВЖТ
+  3 kV DC or ТПС Чудово 25 kV AC) the source is the section's kind of
+  current. Each change goes to every player and console at once
+  (`0x4646`, `0x4647`, as `rts_server.exe` sends them; the clients' line
+  takes them), and into the snapshot of those who join later.
+- **The dispatcher's console in the game** (`--mp-console`): Track control's
+  Electrification panel switches a section's source and the substations
+  through the server (its commands), and shows the loads the server
+  relays.
 
 ## Helpers
 

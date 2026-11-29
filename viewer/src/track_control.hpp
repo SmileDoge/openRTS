@@ -108,10 +108,26 @@ public:
         // head, 2 the tail). Its chocks as the train here has them.
         std::function<void(std::uint64_t train, const simulation::TrackLocation& head)> move_train;
         std::function<void(std::uint64_t train, std::uint8_t chocks)> set_chocks;
+        // The console's Electrification panel (2026-11-29): an electrosection's
+        // source (by its id: >= 0 that one, -1 as the route has it, -2 off)
+        // and a substation switched, by the server for everyone; what the
+        // trains draw by substation << 32 | phase (W), as the server relays
+        // the players' 0x4649.
+        std::function<void(std::uint32_t section, int source)> set_section_source;
+        std::function<void(std::uint32_t substation, bool off)> set_substation;
+        std::function<std::vector<std::pair<std::uint64_t, float>>()> power_loads;
     };
     // The train picked on the map (as drawn here, 0 none).
     [[nodiscard]] std::uint64_t selected() const noexcept { return selected_; }
     void set_network_actions(NetworkActions actions) { network_actions_ = std::move(actions); }
+    // The console's hand on the line (NetworkActions' set_section_source,
+    // set_substation, power_loads), after set_network_actions.
+    void set_power_actions(std::function<void(std::uint32_t, int)> section, std::function<void(std::uint32_t, bool)> substation,
+                           std::function<std::vector<std::pair<std::uint64_t, float>>()> loads) {
+        network_actions_.set_section_source = std::move(section);
+        network_actions_.set_substation = std::move(substation);
+        network_actions_.power_loads = std::move(loads);
+    }
     void open() noexcept { open_ = true; }
     // Selects a train and centres the map on it.
     void show_train(TrainView& trains, std::uint64_t train);

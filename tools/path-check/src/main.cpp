@@ -106,9 +106,13 @@ int main(int argc, char** argv) {
             following = std::atof(argv[++i]);
         } else if (arg == "--junction" && i + 1 < argc) {
             ++i;
+        } else if (arg == "--between" && i + 2 < argc) {
+            i += 2;
         } else if (arg == "--replan" || arg == "--savpe") {
         } else if (arg == "--ek" && i + 2 < argc) {
             i += 2;
+        } else if (arg == "--way" && i + 4 < argc) {
+            i += 4;
         } else if (arg == "--items") {
             break; // the node numbers after it
         } else {
@@ -175,6 +179,55 @@ int main(int argc, char** argv) {
                     database.signal_units.size(), named, exact, matched);
     }
 
+    // --between <a> <b>: the junctions joining vector nodes a and b, with
+    // their shape, MainRoute and each path's curves (the ЭК's switch speeds).
+    for (int i = 4; i + 2 < argc; ++i) {
+        if (std::string(argv[i]) != "--between") continue;
+        const auto a = static_cast<std::uint32_t>(std::atoi(argv[i + 1]));
+        const auto b = static_cast<std::uint32_t>(std::atoi(argv[i + 2]));
+        const auto* from = network->node(a);
+        if (!from) return 1;
+        for (const auto& pin : from->pins) {
+            const auto* j = network->node(pin.node);
+            if (!j || j->kind != formats::TrackNodeKind::junction) continue;
+            bool joins = false;
+            for (const auto& other : j->pins) joins = joins || other.node == b;
+            if (!joins) continue;
+            const auto* shape = j->shape;
+            std::printf("junction %u: shape %s, MainRoute %u, pins", j->index, shape ? shape->file_name.c_str() : "?",
+                        shape ? shape->main_route.value_or(0) : 0u);
+            for (const auto& p : j->pins) std::printf(" %u", p.node);
+            std::printf("\n");
+            // Each pin's vector node at the junction: its sections there (the
+            // switch's own ones are the shape's paths), and its heading.
+            const auto& nodes = network->database().nodes;
+            for (std::size_t k = 0; k < j->pins.size(); ++k) {
+                const auto n = j->pins[k].node;
+                if (n >= nodes.size() || nodes[n].sections.empty()) continue;
+                const auto& secs = nodes[n].sections;
+                // The end at the junction: the start if the node's first pin is the junction.
+                const bool at_start = !nodes[n].pins.empty() && nodes[n].pins[0].node == j->index;
+                std::printf("  pin %zu node %u (%s end):", k, n, at_start ? "start" : "last");
+                for (std::size_t s = 0; s < (std::min)(secs.size(), std::size_t{3}); ++s) {
+                    const auto& v = at_start ? secs[s] : secs[secs.size() - 1 - s];
+                    const auto* section = network->sections().section(v.section);
+                    std::printf(" [%u shape %u r %.0f a %.2f hdg %.1f]", v.section, v.shape, section ? section->radius : -1.0f,
+                                section ? section->angle_degrees : 0.0f, v.heading * 57.2958f);
+                }
+                std::printf("\n");
+            }
+            if (!shape) continue;
+            for (std::size_t p = 0; p < shape->paths.size(); ++p) {
+                std::printf("  path %zu:", p);
+                for (const auto index : shape->paths[p].sections) {
+                    const auto* section = network->sections().section(index);
+                    std::printf(" [%u r %.0f a %.2f]", index, section ? section->radius : -1.0f, section ? section->angle_degrees : 0.0f);
+                }
+                std::printf("\n");
+            }
+        }
+        return 0;
+    }
     for (int i = 4; i + 1 < argc; ++i) {
         if (std::string(argv[i]) != "--junction") continue;
         const auto n = static_cast<std::uint32_t>(std::atoi(argv[i + 1]));
@@ -249,6 +302,29 @@ int main(int argc, char** argv) {
                 std::printf(" data_flags 0x%X\n", item.data_flags);
             }
         }
+        return 0;
+    }
+    // --way <node> <offset> <+|-> <track>: the ЭК's way (ElectronicMap::way)
+    // to station track <track> from that point: its parts, the station
+    // tracks it runs on and the switches it takes off the straight.
+    for (int a = 4; a + 4 < argc; ++a) {
+        if (std::string(argv[a]) != "--way") continue;
+        const auto node = static_cast<std::uint32_t>(std::atoi(argv[a + 1]));
+        const double offset = std::atof(argv[a + 2]);
+        const bool forward = std::string(argv[a + 3]) == "+";
+        const auto number = static_cast<std::uint32_t>(std::atoi(argv[a + 4]));
+        const auto database = formats::load_route_database(vfs, route);
+        const simulation::ElectronicMap map(*network, database, {});
+        const auto way = map.way(*network, node, offset, forward, number);
+        std::printf("way from %u at %.0f %s to track %u: %zu parts\n", node, offset, forward ? "+" : "-", number, way.parts.size());
+        for (const auto& part : way.parts) {
+            std::printf("  [%u %s %.0f..%.0f at %.0f m]", part.node, part.forward ? "+" : "-", part.entry, part.exit, part.distance);
+            for (const auto& t : map.tracks())
+                for (const auto& sp : t.spans)
+                    if (sp.node == part.node) std::printf(" '%s' '%s'", t.station.c_str(), t.name.c_str());
+            std::printf("\n");
+        }
+        for (const auto& t : way.turns) std::printf("  turn at %.0f m %.0f km/h\n", t.distance, t.speed * 3.6);
         return 0;
     }
     // --ek <track> <station>: at each platform of that station on the paths

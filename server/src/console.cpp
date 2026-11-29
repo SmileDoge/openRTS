@@ -65,6 +65,11 @@ constexpr const char* help_text =
     "  couple <train> <train>         the second joins the first where they stand end to end\n"
     "  cut <train> <car>              cut before car <car> (from 0): its own train, the same owner\n"
     "  say <nick|*> <text>            a message to a player or everyone\n"
+    "  power [text]                   the line: substations (on or off, voltage, what the trains draw: MW and A by phase),\n"
+    "                                 electrosections (each one's source and supply type; text: those whose name has it)\n"
+    "  substation <id> on|off|voltage <V|file>  switch a substation, or set its voltage\n"
+    "  section <id> source <n|own|off>  feed an electrosection from its source n (power lists them), as the route has it, or none:\n"
+    "                                 at a station of two kinds of current the section's kind\n"
     "  pause | resume                 stop or start the game\n"
     "  time [HH:MM[:SS]]              show or set the time of day\n"
     "  speed [1|60|600|3600]          show or set how fast the clock runs (openRTS players follow)\n"
@@ -806,6 +811,80 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         w.weather = *kind;
         server.set_weather(w);
         return std::string("weather: ") + names[*kind];
+    }
+    if (command == "power") {
+        if (!server.electrification()) return "the route has no electrosections (.electrotype and .electrodb)";
+        const auto filter = lower(std::string(arg(1)));
+        out << "substations:\n";
+        for (const auto& s : server.power_substations()) {
+            out << "  " << s.id << " " << s.name << " (" << s.type << "): " << (s.off ? "OFF" : "on") << ", " << static_cast<int>(s.voltage) << " V";
+            if (s.voltage != s.file_voltage) out << " (the route's " << static_cast<int>(s.file_voltage) << ")";
+            for (const auto& [phase, w] : s.load) {
+                out << "; phase " << phase << ": " << std::fixed << std::setprecision(2) << w / 1e6f << " MW";
+                if (s.voltage > 0.0f) out << " " << static_cast<int>(w / s.voltage) << " A";
+                out << std::defaultfloat;
+            }
+            if (s.rating > 0.0f) out << " (rating " << s.rating << " MW)";
+            out << '\n';
+        }
+        out << "electrosections:\n";
+        for (const auto& s : server.power_sections()) {
+            if (!filter.empty() && lower(s.name).find(filter) == std::string::npos) continue;
+            out << "  " << s.id << " " << s.name << ": "
+                << (s.told == -2 ? std::string("OFF") : s.type.empty() ? std::string("no voltage") : s.type)
+                << (s.told >= 0 ? ", source " + std::to_string(s.told) : s.told == -1 ? std::string(", as the route has it") : std::string());
+            if (s.sources.size() > 1) {
+                out << "; sources:";
+                for (std::size_t k = 0; k < s.sources.size(); ++k)
+                    out << (k ? "," : "") << " " << k << " " << s.sources[k].name << " (" << s.sources[k].type << ", phase " << s.sources[k].phase << ")"
+                        << (static_cast<int>(k) == s.current ? " *" : "");
+            }
+            out << '\n';
+        }
+        return out.str();
+    }
+    if (command == "substation") {
+        const auto id = number_of(arg(1));
+        const auto what = lower(std::string(arg(2)));
+        if (!id || (what != "on" && what != "off" && what != "voltage")) return "usage: substation <id> on|off|voltage <V|file>";
+        const auto subs = server.power_substations();
+        const auto it = std::find_if(subs.begin(), subs.end(), [&](const auto& s) { return s.id == *id; });
+        if (it == subs.end()) return "error: no substation " + std::to_string(*id);
+        float voltage = it->voltage == it->file_voltage ? 0.0f : it->voltage;
+        bool off = it->off;
+        if (what == "voltage") {
+            const std::string value(arg(3));
+            if (lower(value) == "file") {
+                voltage = 0.0f;
+            } else {
+                char* end = nullptr;
+                const double v = std::strtod(value.c_str(), &end);
+                if (value.empty() || !end || *end != 0 || v <= 0.0 || v > 50000.0) return "usage: substation <id> voltage <V|file>";
+                voltage = static_cast<float>(v);
+            }
+        } else {
+            off = what == "off";
+        }
+        return done(server.set_substation(*id, off, voltage, error),
+                    "substation " + std::to_string(*id) + " " + it->name + ": " + (off ? "off" : "on") + ", " +
+                        std::to_string(static_cast<int>(voltage > 0.0f ? voltage : it->file_voltage)) + " V");
+    }
+    if (command == "section") {
+        const auto id = number_of(arg(1));
+        const auto value = lower(std::string(arg(3)));
+        if (!id || lower(std::string(arg(2))) != "source" || value.empty()) return "usage: section <id> source <n|own|off>";
+        int source = 0;
+        if (value == "own") {
+            source = -1;
+        } else if (value == "off") {
+            source = -2;
+        } else if (const auto n = number_of(value)) {
+            source = static_cast<int>(*n);
+        } else {
+            return "usage: section <id> source <n|own|off>";
+        }
+        return done(server.set_section_source(*id, source, error),
+                    "electrosection " + std::to_string(*id) + ": " + (source >= 0 ? "source " + std::to_string(source) : source == -1 ? "its own source" : "off"));
     }
     if (command == "pause" || command == "resume") {
         server.set_paused(command == "pause");

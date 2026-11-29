@@ -627,6 +627,23 @@ public:
     // ever), not on a change: a trigger on its way would be cut.
     void set_remote_view(std::uint64_t id, std::size_t car, const std::vector<std::uint8_t>& lights,
                          const std::vector<std::uint16_t>& streams, bool whole);
+    // A remote car's brake pipe ends (hoses, cocks, cables) as its owner has
+    // them (0x45E8 since 0.53.1).
+    void set_remote_pipe_ends(std::uint64_t id, std::size_t car, std::uint8_t ends);
+    // A train's cars as its owner's simulation has them (0x45E5), for his
+    // helpers' F5: ours to send, the helped train's as he sent them.
+    struct ShownCar {
+        std::uint8_t pipe_ends{}, chocks{}, valves{}, handbrake{}; // handbrake: percent
+        float pipe{}, auxiliary{}, control{}, cylinder{}, independent{}, main_reservoir{}; // atm
+        float force{}, brake_force{}, joint{}; // N; joint: the coupler behind the car
+    };
+    struct ShownCars {
+        std::size_t driven = SIZE_MAX; // the car he drives from
+        float equalising = -1.0f;      // its УР, atm (below 0: none)
+        std::vector<ShownCar> cars;
+    };
+    [[nodiscard]] std::optional<ShownCars> shown_cars(std::uint64_t id) const;
+    void set_shown_cars(std::uint64_t id, ShownCars cars);
     void set_remote_look(std::uint64_t id, std::size_t car, std::uint8_t pantographs, bool running);
     // The passenger doors open, a byte per car (bit n: GlobalID n + 1): ours
     // as drawn (to send), another computer's train's as it says (0x45FC).
@@ -634,13 +651,20 @@ public:
     void set_remote_doors(std::uint64_t id, const std::vector<std::uint8_t>& groups);
     // The doors of the cabs open on the train he is on (his or the one he
     // helps on: units_.front()), by car: to send, and as another sent them.
+    // Each door and window as wanted (where it is going), not as its node
+    // stands: a door still opening was "shut" to the one it was sent to,
+    // who sent that back (testers 2026-11-29: a door opening and shutting
+    // by itself with a helper, its animation both ways).
     struct CabDoors {
         std::size_t car{};
         std::vector<std::uint8_t> open;
+        std::vector<std::uint8_t> windows; // InteriorWindows, a byte each (1 open)
         const void* cab = nullptr; // the cab's view: made anew, its doors are not a change
     };
     [[nodiscard]] std::vector<CabDoors> cab_doors() const;
-    void set_cab_doors(std::size_t car, const std::vector<std::uint8_t>& open);
+    // `windows` null: an older openRTS's package, without them. `sound`:
+    // each one it moves sounds (another's hand; not a view made anew).
+    void set_cab_doors(std::size_t car, const std::vector<std::uint8_t>& open, const std::vector<std::uint8_t>* windows, bool sound = true);
     // Car menu items done here, for the network (0x45FE), and one done on
     // another computer carried out here.
     struct CarAction {

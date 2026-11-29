@@ -3500,7 +3500,7 @@ void ModelRenderer::build_ray_scene() {
                         }
                     }
                 }
-                if (model.level_state[level] == 1) scene.add(model.level_blas[level], queued.transform, model.level_custom);
+                if (model.level_state[level] == 1) scene.add(model.level_blas[level], queued.transform, model.level_custom, queued.owner);
                 continue;
             }
             // Moving parts or hidden ones: each primitive its own instance.
@@ -3569,7 +3569,7 @@ void ModelRenderer::build_ray_scene() {
                     if (at < impl_->frame_locals.size()) local = impl_->frame_locals[at].matrix;
                 }
                 scene.add(model.blas[index], queued.transform * local,
-                          index < model.blas_custom.size() ? model.blas_custom[index] : 0u);
+                          index < model.blas_custom.size() ? model.blas_custom[index] : 0u, queued.owner);
             }
         }
     }

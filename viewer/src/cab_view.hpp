@@ -255,6 +255,14 @@ public:
     [[nodiscard]] std::optional<std::size_t> find_window(std::string_view name) const;
     [[nodiscard]] bool window_open(std::size_t window) const noexcept;
     void toggle_window(std::size_t window);
+    // Where a window is going: open or shut (its node may still be moving).
+    [[nodiscard]] bool window_wanted(std::size_t window) const noexcept {
+        return window < windows_.size() && window_state(window).target;
+    }
+    // Another player's hand (the network, 0x45FD): a door or window sent
+    // open or shut, with its sound when that changes it (`sound`).
+    void want_door(std::size_t door, bool open, bool sound);
+    void want_window(std::size_t window, bool open, bool sound);
     // The SMSTriggers codes of the doors and windows that began to open or
     // shut since the last call: RTS (0x438708 -> 0x46AF1C) posts each to
     // every sound of the car (its exterior and cab scripts, its libraries').

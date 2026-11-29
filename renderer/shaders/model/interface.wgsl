@@ -160,8 +160,11 @@ fn rain_wipe_at(uv: vec2<f32>) -> f32 {
                max(rain_wipe_held(times, weights, times.z), rain_wipe_held(times, weights, times.w)));
 }
 fn rain_on_glass(world: vec3<f32>, n_world: vec3<f32>, colour: vec4<f32>, is_blended: bool, extent: f32) -> vec4<f32> {
-    // A window's glass is large; a gauge's glass and its needle small.
-    if (!is_blended || extent < 0.25 || frame.rain.x <= 0.0 || frame.room_lower.w < 0.5) {
+    // A window's glass is large; a gauge's glass and its needle small. And
+    // see-through: a blended desk's plastic is opaque where it is drawn
+    // (the ЭП20's desk panels around its gauges got drops, testers
+    // 2026-11-29); glass lets the view through.
+    if (!is_blended || extent < 0.25 || colour.a > 0.9 || frame.rain.x <= 0.0 || frame.room_lower.w < 0.5) {
         return colour;
     }
     let p = (frame.room * vec4<f32>(world, 1.0)).xyz;

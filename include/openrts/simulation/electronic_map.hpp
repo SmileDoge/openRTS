@@ -136,8 +136,10 @@ struct EkTarget {
 // A switch taken off the straight: 40 km/h, the route's data give a switch
 // no speed of its own (testers 2026-11-26); by its shape's side branch
 // (tsection.dat): radius 600 m and more 80 (1/18), 1100 m and more 120
-// (1/22); a slip's (an English switch's part: "Slip" in its file) 25.
-inline constexpr float switch_turn_speed = 40.0f / 3.6f; // m/s
+// (1/22). Each + 3 km/h, as the routes' speed posts give their limits
+// (43, 63, 103: testers 2026-11-29). No lower one: the 25 of an English
+// switch by "Slip" in the shape's name came also where there was none.
+inline constexpr float switch_turn_speed = 43.0f / 3.6f; // m/s
 [[nodiscard]] float switch_speed(const formats::TrackShapeDefinition* shape, const formats::TrackSectionLibrary& sections) noexcept;
 
 // The map's way from the front to the entered track and on through it

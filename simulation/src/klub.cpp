@@ -114,10 +114,13 @@ void alsn(KlubState& s, const KlubInputs& in) {
     s.target_distance = in.next_limit_distance;
     if (in.next_limit_distance == -1.0f) s.target_distance = 100000.0f;
     if (in.next_limit < 0.0f) s.target_speed = s.limit;
+    // The target: the signal's speed or the limit ahead, whichever asks the
+    // lower speed now by the curve (0.08 km/h a metre). The signal being
+    // nearer is not enough: a yellow's 60 at the entry signal hid the 43 of
+    // the side track's switches just past it (testers 2026-11-29).
     if (s.signal.speed_limit >= 0.0f &&
-        (s.signal.distance < s.target_distance ||
-         static_cast<double>(s.signal.distance - s.target_distance) * 0.08 <
-             static_cast<double>(s.target_speed) - static_cast<double>(s.signal.speed_limit) * 3.6)) {
+        static_cast<double>(s.signal.speed_limit) * 3.6 + static_cast<double>(s.signal.distance) * 0.08 <
+            static_cast<double>(s.target_speed) + static_cast<double>(s.target_distance) * 0.08) {
         s.target_speed = static_cast<float>(kmh_of(s.signal.speed_limit));
         s.target_distance = s.signal.distance;
     }

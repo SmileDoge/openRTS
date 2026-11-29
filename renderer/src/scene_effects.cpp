@@ -911,7 +911,8 @@ struct SceneEffects::Impl {
                     WGPUBindGroupEntryAccelerationStructure rays{
                         .chain = {.sType = static_cast<WGPUSType>(WGPUSType_BindGroupEntryAccelerationStructure)}, .tlas = tlas};
                     auto& rays_scene = detail::RayScene::get();
-                    std::array<WGPUBindGroupEntry, 10> ray_entries{};
+                    std::array<WGPUBindGroupEntry, 11> ray_entries{};
+                    ray_entries[10] = {.binding = 10, .buffer = rays_scene.owners(), .size = WGPU_WHOLE_SIZE};
                     ray_entries[7] = {.binding = 7, .textureView = rays_scene.masks()};
                     ray_entries[8] = {.binding = 8, .buffer = rays_scene.uvs(), .size = WGPU_WHOLE_SIZE};
                     ray_entries[9] = {.binding = 9, .buffer = rays_scene.table(), .size = WGPU_WHOLE_SIZE};
@@ -1139,10 +1140,11 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
     if (ray_queries()) {
         WGPUBindGroupLayoutEntryAccelerationStructure rays{
             .chain = {.sType = static_cast<WGPUSType>(WGPUSType_BindGroupLayoutEntryAccelerationStructure)}};
-        std::array<WGPUBindGroupLayoutEntry, 10> entries{};
+        std::array<WGPUBindGroupLayoutEntry, 11> entries{};
         // The lamps (4), their clusters' counts (5) and lists (6): the lamp
-        // a pixel's ray goes to; the cut-outs' UVs (8) and table (9).
-        for (const std::uint32_t k : {4u, 5u, 6u, 8u, 9u}) {
+        // a pixel's ray goes to; the cut-outs' UVs (8) and table (9); the
+        // instances' owners (10).
+        for (const std::uint32_t k : {4u, 5u, 6u, 8u, 9u, 10u}) {
             entries[k].binding = k;
             entries[k].visibility = WGPUShaderStage_Compute;
             entries[k].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
@@ -2200,8 +2202,17 @@ WGPUBindGroup SceneEffects::bind_group() const noexcept {
 
 float SceneEffects::shadow_range() const noexcept {
     if (!impl_->active) return 0.0f;
-    const float sun = impl_->cascade_count > 0 ? impl_->settings.shadow_distance : 0.0f;
-    const float lamps = impl_->lamp_shadows_wanted ? 80.0f : 0.0f; // casters near the focus
+    float sun = impl_->cascade_count > 0 ? impl_->settings.shadow_distance : 0.0f;
+    float lamps = impl_->lamp_shadows_wanted ? 80.0f : 0.0f; // casters near the focus
+    // The shadows by rays: every caster a ray may meet, in view or not. At
+    // night (no cascades, no lamp maps) none out of view was in the ray
+    // scene: a lamp's light through a footbridge's railing above the frame
+    // lost its shadow as the camera came down under it (testers 2026-11-29,
+    // Novokuznetsk, RKU01Lamp.s UiD 2999).
+    if (ray_shadows_wanted()) {
+        sun = (std::max)(sun, impl_->settings.shadow_distance);
+        lamps = 80.0f;
+    }
     return (std::max)(sun, lamps);
 }
 

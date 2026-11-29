@@ -1565,14 +1565,34 @@ void TrackControl::draw_electrification_panel(TrainView& trains) {
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::BeginCombo(("##source" + std::to_string(i)).c_str(), describe(current).c_str())) {
             for (int k = -1; k < static_cast<int>(section.sources.size()); ++k) {
-                if (ImGui::Selectable(describe(k).c_str(), k == current)) electro.set_current_source(i, k);
+                if (!ImGui::Selectable(describe(k).c_str(), k == current)) continue;
+                // The console's: the server's, for everyone (it tells it back).
+                if (network_actions_.set_section_source) network_actions_.set_section_source(section.id, k);
+                else electro.set_current_source(i, k);
             }
             ImGui::EndCombo();
         }
     }
+    // The console: the substations switched by the server (RTS's console
+    // "Электроснабжение"); more in the server window and its console
+    // (power, substation, section).
+    if (network_actions_.set_substation) {
+        ImGui::SeparatorText(tr("Substations"));
+        for (const auto& sub : data.types.substations) {
+            bool on = !electro.substation_off(sub.id);
+            if (ImGui::Checkbox((sub.name + "##substation" + std::to_string(sub.id)).c_str(), &on)) network_actions_.set_substation(sub.id, !on);
+        }
+    }
     // The substations' load (RTS 0x5B6030: the power the trains drew
     // through each phase over the last 2 s), against the substation's Power.
-    const auto loads = electro.substation_loads();
+    auto loads = electro.substation_loads();
+    // The console has no trains of its own: what the players' draw, as the
+    // server relays it.
+    if (network_actions_.power_loads) {
+        loads.clear();
+        for (const auto& [key, w] : network_actions_.power_loads())
+            loads.push_back({.substation = static_cast<std::uint32_t>(key >> 32), .phase = static_cast<std::uint32_t>(key & 0xFFFFFFFFu), .power = w});
+    }
     if (!loads.empty()) {
         ImGui::SeparatorText(tr("Substation load"));
         for (const auto& load : loads) {

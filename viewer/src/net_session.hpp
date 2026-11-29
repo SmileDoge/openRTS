@@ -96,6 +96,10 @@ public:
     // none from a server before 0.53.
     // The routes by signals waiting for their junctions (openrts_console_waiting).
     [[nodiscard]] const std::vector<net::ConsoleWaitingRoute>& console_waiting() const noexcept { return console_waiting_; }
+    // A console: what the players' trains draw from each substation phase
+    // (key substation << 32 | phase, W), from the reports of the last 2.5 s
+    // the server relays (0x4649).
+    [[nodiscard]] std::vector<std::pair<std::uint64_t, float>> power_loads() const;
     [[nodiscard]] const net::ConsoleWaitingRoute* console_waiting(const std::uint32_t train) const {
         for (const auto& w : console_waiting_)
             if (w.train == train) return &w;
@@ -258,6 +262,7 @@ private:
         // openrts_car_view (2026-11-29): by car, the lights and the sound's
         // streams last sent; a change at most every 250 ms, the whole every 5 s.
         std::vector<std::pair<std::vector<std::uint8_t>, std::vector<std::uint16_t>>> views_sent;
+        std::vector<int> ends_sent; // each car's pipe ends last sent in its view (-1 none)
         double next_view = 0.0;
         double next_view_whole = 0.0;
         std::size_t derailed_sent = 0; // derailed cars the last 0x4636 named
@@ -320,6 +325,7 @@ private:
     // by car, as last sent or taken (0x45FD).
     std::uint32_t cab_doors_train_ = 0;
     std::map<std::size_t, std::vector<std::uint8_t>> cab_doors_seen_;
+    std::map<std::size_t, std::vector<std::uint8_t>> cab_windows_seen_; // its InteriorWindows alike
     std::map<std::size_t, const void*> cab_doors_view_; // the cab's view last seen per car
     void send_states(TrainView& trains, double t);
     void put_back_state(std::uint32_t id, TrainView& trains);
@@ -394,6 +400,8 @@ private:
     void helper_note(const net::HelperNote& note, TrainView& trains);
     void helper_streams(TrainView& trains, double now);
     double cab_due_ = 0.0;       // the engineer's next cab stream
+    double helper_cars_due_ = 0.0; // the engineer's train's cars next sent to his helpers (0x45E5)
+    bool helper_cars_heard_ = false; // the engineer's cars came once (said in the log)
     double watch_due_ = 0.0;     // the helper's next "I am in car N"
     struct SentCab {
         net::Bytes packed;
@@ -417,6 +425,12 @@ private:
     std::optional<net::ConsoleState> console_state_;
     std::map<std::uint32_t, net::ConsoleHead> console_heads_;
     std::vector<net::ConsoleWaitingRoute> console_waiting_;
+    struct PowerReport {
+        std::uint64_t key{};
+        float power{};
+        double at{};
+    };
+    std::vector<PowerReport> power_reports_; // the relayed 0x4649 of the last seconds
     std::optional<net::ConsoleNext> next_routes_;
     std::optional<net::ConsoleRouteAnswer> route_answer_;
     std::vector<std::string> console_log_;

@@ -17,6 +17,7 @@
 #include <openrts/simulation/car_registry.hpp>
 
 namespace openrts::simulation {
+class Electrification;
 class SignalSystem;
 class TrackNetwork;
 class Train;
@@ -232,6 +233,50 @@ public:
     bool message(std::string_view nick, std::u16string_view text, std::string& error);
     void set_paused(bool paused);
     [[nodiscard]] bool paused() const noexcept { return paused_; }
+
+    // The line (docs/server.md, "Electrification"; RTS's console
+    // "Электроснабжение"): the route's substations and electrosections as
+    // the dispatcher sets them, told to every player and console (0x4646,
+    // 0x4647; the snapshot has what was set) and kept in `electrification`
+    // (the route's, outliving the server; null: a route without sections).
+    // What the trains draw comes from the players (0x4649, the last 5 s),
+    // relayed to the consoles.
+    void set_electrification(simulation::Electrification* electrification) noexcept;
+    [[nodiscard]] const simulation::Electrification* electrification() const noexcept;
+    struct PowerSubstation {
+        std::uint32_t id{};
+        std::string name;
+        std::string type;        // its supply type's name
+        bool ac = false;         // the type's frequency > 0
+        bool off = false;
+        float voltage{};         // V as set (the file's when not set)
+        float file_voltage{};    // V
+        float rating{};          // MW (Power)
+        std::uint32_t phases{};
+        std::vector<std::pair<std::uint32_t, float>> load; // (phase, W) the trains draw
+    };
+    struct PowerSection {
+        std::uint32_t id{};
+        std::string name;
+        // >= 0 that source, -1 as the route file has it, -2 off.
+        int told = -1;
+        int current = -1;        // the source feeding it now (-1: by the Active flags / none)
+        std::string type;        // the supply type it gives now ("" none)
+        struct Source {
+            std::uint32_t substation{};
+            std::uint32_t phase{};
+            std::string name;    // the substation's
+            std::string type;
+        };
+        std::vector<Source> sources;
+    };
+    [[nodiscard]] std::vector<PowerSubstation> power_substations() const;
+    [[nodiscard]] std::vector<PowerSection> power_sections() const;
+    // `voltage` <= 0: the file's.
+    bool set_substation(std::uint32_t id, bool off, float voltage, std::string& error);
+    // `source`: >= 0 that one of the section's, -1 as the route file has it,
+    // -2 off ("отключено").
+    bool set_section_source(std::uint32_t section_id, int source, std::string& error);
     void set_time(double seconds);
     [[nodiscard]] double time_of_day() const noexcept { return time_; }
     // The clock's pace (1 real time .. 3600) and the season: openrts_clock
