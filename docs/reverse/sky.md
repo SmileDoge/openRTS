@@ -42,6 +42,15 @@ For each satellite, with `t` the time of day:
 - ambient and direct colours mix the rise/high/set colours by weights from the
   twilight margin; channels ≥ 256 saturate, smaller ones are truncated to a byte.
 
+openRTS differs in `E` (2026-11-29, testers: Uspensk had no winter day):
+`E = 90° − |latitude|` of the tile row by MSTS's projection (Goode's
+homolosine, `renderer::rts::route_latitude`: Novokuznetsk's start 53.73°,
+the town 53.75°), `±22.5°` by the season as RTS, and at least 10°. RTS's
+crude latitude is some 5.5° too far north everywhere, and a route placed
+high up the map (Uspensk, row 15540) got a winter sun under the horizon
+all day: RTS still lights its day by the colours above, openRTS's light
+and sky are the sun's.
+
 Satellite 0's azimuth, elevation, ambient and direct colours become `Light[0]`
 and its direction `(sin az·cos el, −sin el, −cos az·cos el)`.
 

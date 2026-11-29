@@ -19,6 +19,8 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     s.route_ = ServerRoute::load(settings.root, settings.route, error, settings.data);
     if (!s.route_) return nullptr;
     auto& route = *s.route_;
+    // The placement generator's consists, read on their own thread meanwhile.
+    route.start_consist_summaries();
     for (const auto& note : route.notes()) lines.push_back("note: " + note);
     const auto& counts = route.counts();
     char text[400];

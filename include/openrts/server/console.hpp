@@ -28,6 +28,28 @@ namespace openrts::server {
 [[nodiscard]] std::optional<NewTrain> train_at(ServerRoute& route, std::string_view consist, const simulation::TrackLocation& front,
                                                std::uint32_t number, std::string& error);
 
+// The placement generator (testers 2026-11-29): trains made from the
+// route's consists by the rules, put on its station tracks (the route
+// database's, as the ЭК's), one a track, at random; on the depots' tracks
+// ("депо", "ТЧ", "отстой" in the station's or the track's name) the engines
+// alone; a rake of cars alone (the MDD build's freight trains) on a station
+// track an engine at its head, one that works under the line there; an
+// electric engine only under a line it works on (DC or AC, its
+// WorksOnLineVoltages), a diesel anywhere. Numbers the lowest free; saved
+// and loaded as any placement. What to tell: a line a train, a summary.
+struct GenerateRules {
+    std::uint32_t trains = 10;
+    enum class Kind : std::uint8_t { any, passenger, freight, engines } kind = Kind::any;
+    float mass_min = 0.0f, mass_max = 0.0f;     // t, 0: no bound
+    float length_min = 0.0f, length_max = 0.0f; // m, 0: no bound
+    std::string at;                             // stations whose name has it (empty: every one)
+    bool depots = true;                         // the engines alone on the depots' tracks
+    bool by_line = true;                        // an electric engine under its line only
+    bool engine = true;                         // a rake (no engine) on a station track gets one at its head
+    std::uint32_t seed = 0;                     // 0: by the clock
+};
+[[nodiscard]] std::string generate_placement(GameServer& server, ServerRoute& route, const GenerateRules& rules);
+
 // A console's consist by its cars (console_place) put on the track: at a
 // path's start or at a place; what to tell the console.
 [[nodiscard]] std::string place_cars(GameServer& server, ServerRoute& route, const net::ConsolePlace& place,

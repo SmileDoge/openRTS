@@ -1517,9 +1517,53 @@ private:
         opened_picked_.assign(opened_trains_.size(), 1);
     }
 
+    // The placement generator (testers 2026-11-29): trains by rules on the
+    // station tracks, the engines alone on the depots', each electric engine
+    // under its line; then saved as any placement.
+    void generator_ui() {
+        // OPENRTS_SERVER_TAB=generator (automated captures): open, scrolled to.
+        static bool generator_first = [] {
+            const char* tab = std::getenv("OPENRTS_SERVER_TAB");
+            return tab && std::string(tab) == "generator";
+        }();
+        if (generator_first) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+        if (!ImGui::CollapsingHeader(tr("Placement generator"))) return;
+        if (generator_first) {
+            ImGui::SetScrollHereY(0.0f);
+            generator_first = false;
+        }
+        auto& rules = generate_rules_;
+        int count = static_cast<int>(rules.trains);
+        ImGui::SetNextItemWidth(120.0f);
+        if (ImGui::InputInt(tr("trains##generate"), &count)) rules.trains = static_cast<std::uint32_t>(std::clamp(count, 1, 500));
+        const char* kinds[] = {tr("any trains"), tr("passenger trains"), tr("freight trains"), tr("engines alone")};
+        int kind = static_cast<int>(rules.kind);
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::Combo(tr("kind##generate"), &kind, kinds, 4)) rules.kind = static_cast<server::GenerateRules::Kind>(kind);
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputFloat2(tr("mass, t (from, to; 0 any)"), &rules.mass_min, "%.0f");
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputFloat2(tr("length, m (from, to; 0 any)"), &rules.length_min, "%.0f");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##generate_at", tr("stations whose name has (empty: every one)"), generate_at_, sizeof generate_at_);
+        ImGui::Checkbox(tr("the engines alone on the depots' tracks (\"депо\", \"ТЧ\", \"отстой\")"), &rules.depots);
+        ImGui::Checkbox(tr("an electric engine only under its line (DC or AC)"), &rules.by_line);
+        ImGui::Checkbox(tr("a rake of cars on a station track gets an engine at its head"), &rules.engine);
+        if (ImGui::Button(tr("Generate"))) {
+            rules.at = generate_at_;
+            rules.seed = 0;
+            generate_report_ = server::generate_placement(s_.game(), s_.route(), rules);
+            log(generate_report_.substr(0, generate_report_.find('\n')));
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr("then save it under Placements"));
+        if (!generate_report_.empty()) ImGui::TextUnformatted(generate_report_.c_str());
+    }
+
     void placements_ui() {
         auto& game = s_.game();
         auto& route = s_.route();
+        generator_ui();
         ImGui::SeparatorText(tr("Placements"));
         ImGui::SetNextItemWidth(220.0f);
         ImGui::InputTextWithHint("##placement_name", tr("placement's name"), placement_name_, sizeof placement_name_);
@@ -2348,6 +2392,9 @@ private:
     // Placements (placements_ui); the one opened: its includes and trains
     // (with the included ones'), the picked put or saved as another.
     char placement_name_[80]{};
+    server::GenerateRules generate_rules_; // the placement generator's rules
+    char generate_at_[96]{};
+    std::string generate_report_;
     std::vector<std::string> placements_;
     bool placements_listed_ = false;
     std::string opened_;

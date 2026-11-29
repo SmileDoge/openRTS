@@ -389,6 +389,8 @@ void ConsolePanel::placements(NetSession& net, TrainView& trains) {
 
 void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, const core::Vfs& vfs) {
     ImGui::SetNextWindowSize(ImVec2(520.0f, 640.0f), ImGuiCond_FirstUseEver);
+    // Room for the dispatching tab's two columns at the first opening.
+    ImGui::SetNextWindowSize(ImVec2(900.0f, 620.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(tr("Dispatcher's console###console_panel"))) {
         ImGui::End();
         return;
@@ -432,180 +434,431 @@ void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, c
         ImGui::TextDisabled("%s", tr("waiting for the server's state..."));
     }
 
-    // The trains.
-    if (ImGui::CollapsingHeader(tr("Trains"), ImGuiTreeNodeFlags_DefaultOpen) && state) {
-        if (ImGui::BeginTable("##trains", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY, ImVec2(0.0f, 160.0f))) {
-            ImGui::TableSetupColumn(tr("No."));
-            ImGui::TableSetupColumn(tr("Kind"));
-            ImGui::TableSetupColumn(tr("Driver"));
-            ImGui::TableSetupColumn(tr("Speed"));
-            ImGui::TableSetupColumn(tr("Route"));
-            ImGui::TableHeadersRow();
+    // The train picked (the server's id), when the server still has it.
+    const net::ConsoleTrain* chosen = nullptr;
+    if (state)
+        for (const auto& t : state->trains)
+            if (t.id == selected_train_) chosen = &t;
+
+    // Three tabs (testers 2026-11-29: "the trains placed, dispatching to the
+    // fore"): dispatching alone (the trains by number and name, the route
+    // of the one picked), the trains and their placing, the server.
+    if (ImGui::BeginTabBar("##console_tabs")) {
+        if (ImGui::BeginTabItem(tr("Dispatching"))) {
+            dispatching(net, trains, map, chosen);
+            ImGui::EndTabItem();
+        }
+        // OPENRTS_CONSOLE_TAB=placement (automated captures): that tab, the generator open.
+        static bool placement_first = [] {
+            const char* tab = std::getenv("OPENRTS_CONSOLE_TAB");
+            return tab && std::string(tab) == "placement";
+        }();
+        if (ImGui::BeginTabItem(tr("Trains and placement"), nullptr, placement_first ? ImGuiTabItemFlags_SetSelected : 0)) {
+            if (state) {
+                if (ImGui::BeginTable("##trains", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY, ImVec2(0.0f, 160.0f))) {
+                    ImGui::TableSetupColumn(tr("No."));
+                    ImGui::TableSetupColumn(tr("Kind"));
+                    ImGui::TableSetupColumn(tr("Driver"));
+                    ImGui::TableSetupColumn(tr("Speed"));
+                    ImGui::TableSetupColumn(tr("Route"));
+                    ImGui::TableHeadersRow();
+                    for (const auto& t : state->trains) {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        char label[320];
+                        const auto* names = net.train_names(t.id);
+                        const auto name = names ? net::to_utf8(names->name) : std::string();
+                        std::snprintf(label, sizeof label, "%u%s%s (%u)##train%u", t.number, name.empty() ? "" : " ", name.c_str(), t.id, t.id);
+                        if (ImGui::Selectable(label, selected_train_ == t.id, ImGuiSelectableFlags_SpanAllColumns)) {
+                            selected_train_ = t.id;
+                            if (map) {
+                                if (const auto view = net.view_train(t.id)) map->show_train(trains, view);
+                            }
+                        }
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(kind_name(t.kind));
+                        ImGui::TableNextColumn();
+                        const auto owner = user_name(t.owner);
+                        ImGui::TextUnformatted(owner.empty() ? "-" : owner.c_str());
+                        ImGui::TableNextColumn();
+                        if (t.stands) {
+                            ImGui::TextDisabled("%s", tr("stands"));
+                        } else {
+                            ImGui::Text(tr("%.0f km/h"), std::abs(t.speed) * 3.6);
+                        }
+                        ImGui::TableNextColumn();
+                        if (t.route_junctions) {
+                            ImGui::Text(tr("%u route switches ahead"), t.route_junctions); // held by its route, not yet behind its tail
+                        } else {
+                            ImGui::TextDisabled("-");
+                        }
+                    }
+                    ImGui::EndTable();
+                }
+                if (chosen) {
+                    const auto id = std::to_string(chosen->id);
+                    ImGui::Text(tr("Train %u, %u cars"), chosen->number, chosen->cars);
+                    // Its number, name and notes (RTS's train form; everyone at the
+                    // server gets them, the map shows the name).
+                    {
+                        const auto* names = net.train_names(chosen->id);
+                        const std::string server_name = names ? net::to_utf8(names->name) : std::string();
+                        const std::string server_notes = names ? net::to_utf8(names->notes) : std::string();
+                        const auto put = [](char* to, const std::size_t size, const std::string& from) { std::snprintf(to, size, "%s", from.c_str()); };
+                        if (form_train_ != chosen->id) {
+                            form_train_ = chosen->id;
+                            std::snprintf(form_number_, sizeof form_number_, "%u", chosen->number);
+                            put(form_name_, sizeof form_name_, server_name);
+                            put(form_notes_, sizeof form_notes_, server_notes);
+                            form_name_seen_ = server_name;
+                            form_notes_seen_ = server_notes;
+                        } else {
+                            if (server_name != form_name_seen_) {
+                                if (form_name_seen_ == form_name_) put(form_name_, sizeof form_name_, server_name);
+                                form_name_seen_ = server_name;
+                            }
+                            if (server_notes != form_notes_seen_) {
+                                if (form_notes_seen_ == form_notes_) put(form_notes_, sizeof form_notes_, server_notes);
+                                form_notes_seen_ = server_notes;
+                            }
+                        }
+                        ImGui::SetNextItemWidth(90.0f);
+                        ImGui::InputTextWithHint("##train_number", tr("number"), form_number_, sizeof form_number_, ImGuiInputTextFlags_CharsDecimal);
+                        ImGui::SameLine();
+                        ImGui::BeginDisabled(!form_number_[0] || std::strtoul(form_number_, nullptr, 10) == chosen->number);
+                        if (ImGui::Button(tr("Set the number"))) net.send_command("number " + id + " " + std::string(form_number_));
+                        ImGui::EndDisabled();
+                        ImGui::SetNextItemWidth(-FLT_MIN);
+                        ImGui::InputTextWithHint("##train_name", tr("name (the map shows it)"), form_name_, sizeof form_name_);
+                        ImGui::TextUnformatted(tr("Notes"));
+                        ImGui::InputTextMultiline("##train_notes", form_notes_, sizeof form_notes_, ImVec2(-FLT_MIN, 90.0f));
+                        ImGui::BeginDisabled(server_name == form_name_ && server_notes == form_notes_);
+                        if (ImGui::Button(tr("Save the name and notes"))) {
+                            net.send_train_names(chosen->id, net::from_utf8(form_name_), net::from_utf8(form_notes_));
+                        }
+                        ImGui::EndDisabled();
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%s", tr("everyone at the server sees them"));
+                    }
+                    // Who drives it.
+                    ImGui::SetNextItemWidth(200.0f);
+                    const auto current = user_name(selected_user_);
+                    if (ImGui::BeginCombo("##assign_to", current.empty() ? tr("a player...") : current.c_str())) {
+                        for (const auto& u : state->users) {
+                            if (u.console || !u.connected) continue;
+                            const auto nick = net::to_utf8(u.nick);
+                            if (ImGui::Selectable(nick.c_str(), u.id == selected_user_)) selected_user_ = u.id;
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(current.empty());
+                    if (ImGui::Button(tr("Give to the player"))) net.send_command("assign " + id + " " + in_quotes(current));
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(chosen->owner == 0);
+                    if (ImGui::Button(tr("Take back"))) net.send_command("unassign " + id);
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    if (ImGui::Button(tr("Remove"))) net.send_command("remove " + id);
+                    // Its head and its way, two things (2026-11-29). The head is the
+                    // end it is driven from: as its driver's cab says, or as set
+                    // here (RTS's ТЧД "Голова сзади"); first / last name the ends of
+                    // its car list. The way: moving, what it does; standing, head
+                    // first unless set to back.
+                    if (const auto* h = net.console_head(chosen->id)) {
+                        std::string head = h->head == 0 ? tr("unknown") : h->head == 2 ? tr("at its last car") : tr("at its first car");
+                        if (h->head_by_dispatcher) head += std::string(", ") + tr("set here");
+                        else if (h->head != 0) head += std::string(", ") + tr("by the driver's cab");
+                        if (h->cab_car != 0xFFFF && !h->head_by_dispatcher) head += ", " + trf("the driver in car %u", static_cast<unsigned>(h->cab_car) + 1u);
+                        ImGui::Text("%s %s", tr("Head:"), head.c_str());
+                        const auto head_button = [&](const char* label, const char* word, const bool now) {
+                            ImGui::SameLine();
+                            ImGui::BeginDisabled(now);
+                            if (ImGui::SmallButton(label)) net.send_command("head " + id + " " + word);
+                            ImGui::EndDisabled();
+                        };
+                        head_button(tr("At the first car"), "first", h->head_by_dispatcher && h->head == 1);
+                        head_button(tr("At the last car (head at the rear)"), "last", h->head_by_dispatcher && h->head == 2);
+                        head_button(tr("By the driver's cab"), "cab", !h->head_by_dispatcher);
+                        const char* way = h->motion == 1   ? tr("runs head first")
+                                          : h->motion == 2 ? tr("backs (away from its head)")
+                                          : h->motion == 3 ? tr("moves (its head unknown)")
+                                          : h->way_set == 2 ? tr("stands; goes back next (set here)")
+                                          : h->way_set == 1 ? tr("stands; goes head first next (set here)")
+                                                            : tr("stands; goes head first next");
+                        ImGui::Text("%s %s", tr("Way:"), way);
+                        const auto way_button = [&](const char* label, const char* word, const bool now) {
+                            ImGui::SameLine();
+                            ImGui::BeginDisabled(now);
+                            if (ImGui::SmallButton(label)) net.send_command("way " + id + " " + word);
+                            ImGui::EndDisabled();
+                        };
+                        way_button(tr("Head first"), "ahead", h->way_set == 1);
+                        way_button(tr("Backing"), "back", h->way_set == 2);
+                        way_button(tr("As it goes"), "auto", h->way_set == 0);
+                    } else {
+                        ImGui::TextDisabled("%s", tr("The server tells no head and way (a server before 0.53)."));
+                    }
+                    // Its kind, the train left where it stands (as RTS's console).
+                    {
+                        static constexpr const char* words[] = {"static", "player", "loose"};
+                        static constexpr std::uint16_t kinds[] = {0, 1, 3};
+                        ImGui::TextUnformatted(tr("Kind:"));
+                        for (int k = 0; k < 3; ++k) {
+                            ImGui::SameLine();
+                            const bool now = chosen->kind == kinds[k];
+                            ImGui::BeginDisabled(now);
+                            if (ImGui::RadioButton(kind_name(kinds[k]), now)) net.send_command("kind " + id + " " + words[k]);
+                            ImGui::EndDisabled();
+                        }
+                    }
+                } else {
+                    ImGui::TextDisabled("%s", tr("Pick a train in the list: the map shows it."));
+                }
+            }
+            // A new train.
+            if (ImGui::CollapsingHeader(tr("New train"))) {
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::InputTextWithHint("##consist_filter", tr("filter the consists"), consist_filter_, sizeof consist_filter_);
+                std::string filter = consist_filter_;
+                for (auto& c : filter) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (ImGui::BeginListBox("##consists", ImVec2(-FLT_MIN, 130.0f))) {
+                    for (const auto& path : trains.consist_list()) {
+                        const auto name = consist_name(path);
+                        std::string lower = name;
+                        for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (!filter.empty() && lower.find(filter) == std::string::npos) continue;
+                        if (ImGui::Selectable((name + "##" + path).c_str(), path == consist_)) consist_ = path;
+                    }
+                    ImGui::EndListBox();
+                }
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##path", path_.empty() ? tr("the path whose start it stands at...") : path_.c_str())) {
+                    for (const auto& p : trains.route_paths()) {
+                        if (ImGui::Selectable(p.file.c_str(), p.file == path_)) path_ = p.file;
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::SetNextItemWidth(100.0f);
+                ImGui::InputTextWithHint("##number", tr("number"), number_, sizeof number_, ImGuiInputTextFlags_CharsDecimal);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::InputTextWithHint("##new_name", tr("name (the map shows it)"), new_name_, sizeof new_name_);
+                new_train_kind_and_state(new_kind_, new_state_);
+                ImGui::SameLine();
+                new_train_chocks(new_chocks_);
+                ImGui::BeginDisabled(consist_.empty() || path_.empty());
+                if (ImGui::Button(tr("Put it on the track"))) {
+                    // By its cars: the consist is ours, the server needs only the cars.
+                    std::string error;
+                    if (auto place = consist_place(vfs, consist_, error)) {
+                        place->path = net::from_utf8(path_);
+                        place->number = number_[0] ? static_cast<std::uint32_t>(std::strtoul(number_, nullptr, 10)) : 0u;
+                        place->name = net::from_utf8(new_name_);
+                        place->kind = static_cast<std::uint16_t>(new_train_kind(new_kind_));
+                        place->state = static_cast<std::uint8_t>(new_state_);
+                        put_chocks(*place, static_cast<std::uint8_t>(new_chocks_));
+                        net.send_place(*place);
+                    } else {
+                        net.note(consist_name(consist_) + ": " + error);
+                    }
+                }
+                ImGui::EndDisabled();
+                ImGui::TextDisabled("%s", tr("It stands with its rear at the path's start; then give it to a player."));
+            }
+            if (placement_first) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+            if (ImGui::CollapsingHeader(tr("Placement generator"))) {
+                if (placement_first) ImGui::SetScrollHereY(0.0f);
+                generator(net);
+            }
+            placement_first = false;
+            if (ImGui::CollapsingHeader(tr("Placements"))) placements(net, trains);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(tr("Server"))) {
+            // The players.
+            if (ImGui::CollapsingHeader(tr("Players"), ImGuiTreeNodeFlags_DefaultOpen) && state) {
+                if (ImGui::BeginTable("##users", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders)) {
+                    ImGui::TableSetupColumn(tr("Nick"));
+                    ImGui::TableSetupColumn(tr("Status"));
+                    ImGui::TableSetupColumn(tr("Trains"));
+                    ImGui::TableHeadersRow();
+                    for (const auto& u : state->users) {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        const auto nick = net::to_utf8(u.nick);
+                        if (ImGui::Selectable((nick + "##user" + std::to_string(u.id)).c_str(), selected_user_ == u.id, ImGuiSelectableFlags_SpanAllColumns)) {
+                            selected_user_ = u.id;
+                        }
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(u.console ? tr("dispatcher") : !u.connected ? tr("away") : u.playing ? tr("playing") : tr("in the menu"));
+                        ImGui::TableNextColumn();
+                        std::string list;
+                        for (const auto t : u.trains) {
+                            for (const auto& train : state->trains) {
+                                if (train.id == t) list += (list.empty() ? "" : ", ") + std::to_string(train.number);
+                            }
+                        }
+                        ImGui::TextUnformatted(list.empty() ? "-" : list.c_str());
+                    }
+                    ImGui::EndTable();
+                }
+                const auto who = user_name(selected_user_);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::InputTextWithHint("##message", who.empty() ? tr("a message to everyone") : trf("a message to %s", who.c_str()).c_str(), message_,
+                                         sizeof message_);
+                if (ImGui::Button(tr("Send")) && message_[0]) {
+                    net.send_command("say " + (who.empty() ? std::string("*") : in_quotes(who)) + " " + std::string(message_));
+                    message_[0] = 0;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(tr("To everyone"))) selected_user_ = 0;
+                ImGui::SameLine();
+                ImGui::BeginDisabled(who.empty());
+                if (ImGui::Button(tr("Drop the player"))) net.send_command("kick " + in_quotes(who));
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (state->admits) {
+                    if (ImGui::Button(tr("Take no new players"))) net.send_command("admit off");
+                } else if (ImGui::Button(tr("Take new players"))) {
+                    net.send_command("admit on");
+                }
+            }
+            if (ImGui::CollapsingHeader(tr("Signals"))) signals(net, trains);
+            // What the server answered, and any command.
+            if (ImGui::CollapsingHeader(tr("Log and commands"), ImGuiTreeNodeFlags_DefaultOpen)) {
+                const auto& log = net.console_log();
+                if (ImGui::BeginChild("##log", ImVec2(0.0f, 140.0f), ImGuiChildFlags_Borders)) {
+                    for (const auto& line : log) ImGui::TextUnformatted(line.c_str());
+                    if (log.size() != log_seen_) {
+                        ImGui::SetScrollHereY(1.0f);
+                        log_seen_ = log.size();
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::InputTextWithHint("##command", tr("a server command (help)"), command_, sizeof command_, ImGuiInputTextFlags_EnterReturnsTrue) &&
+                    command_[0]) {
+                    net.send_command(command_);
+                    command_[0] = 0;
+                    ImGui::SetKeyboardFocusHere(-1);
+                }
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+
+// The placement generator (testers 2026-11-29), as the server window's:
+// the server's `generate` command from the rules; what it put comes in the
+// log ("Сервер" tab), saved then as any placement.
+void ConsolePanel::generator(NetSession& net) {
+    ImGui::SetNextItemWidth(120.0f);
+    ImGui::InputInt(tr("trains##generate"), &generate_count_);
+    generate_count_ = std::clamp(generate_count_, 1, 500);
+    const char* kinds[] = {tr("any trains"), tr("passenger trains"), tr("freight trains"), tr("engines alone")};
+    ImGui::SetNextItemWidth(180.0f);
+    ImGui::Combo(tr("kind##generate"), &generate_kind_, kinds, 4);
+    ImGui::SetNextItemWidth(220.0f);
+    ImGui::InputFloat2(tr("mass, t (from, to; 0 any)"), generate_mass_, "%.0f");
+    ImGui::SetNextItemWidth(220.0f);
+    ImGui::InputFloat2(tr("length, m (from, to; 0 any)"), generate_length_, "%.0f");
+    ImGui::SetNextItemWidth(400.0f);
+    ImGui::InputTextWithHint("##generate_at", tr("stations whose name has (empty: every one)"), generate_at_, sizeof generate_at_);
+    ImGui::Checkbox(tr("the engines alone on the depots' tracks (\"депо\", \"ТЧ\", \"отстой\")"), &generate_depots_);
+    ImGui::Checkbox(tr("an electric engine only under its line (DC or AC)"), &generate_by_line_);
+    ImGui::Checkbox(tr("a rake of cars on a station track gets an engine at its head"), &generate_engine_);
+    if (ImGui::Button(tr("Generate"))) {
+        static constexpr const char* words[] = {"any", "passenger", "freight", "engines"};
+        const auto range = [](const float* r) {
+            char text[64];
+            std::snprintf(text, sizeof text, "%.0f-%.0f", static_cast<double>((std::max)(r[0], 0.0f)), static_cast<double>((std::max)(r[1], 0.0f)));
+            return std::string(text);
+        };
+        std::string command = "generate " + std::to_string(generate_count_) + " " + words[std::clamp(generate_kind_, 0, 3)];
+        if (generate_mass_[0] > 0.0f || generate_mass_[1] > 0.0f) command += " mass " + range(generate_mass_);
+        if (generate_length_[0] > 0.0f || generate_length_[1] > 0.0f) command += " length " + range(generate_length_);
+        if (generate_at_[0]) command += " at " + in_quotes(generate_at_);
+        if (!generate_depots_) command += " nodepots";
+        if (!generate_by_line_) command += " anyline";
+        if (!generate_engine_) command += " noengine";
+        net.send_command(command);
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", tr("what it put: the log on the \"Server\" tab; then save it under Placements"));
+}
+
+// The dispatching tab: on the left the trains by number and name, their
+// colour what they do; on the right the route of the one picked (its
+// station routes, a route to a signal), nothing else.
+void ConsolePanel::dispatching(NetSession& net, TrainView& trains, TrackControl* map, const net::ConsoleTrain* chosen) {
+    const auto& state = net.console_state();
+    if (!state) {
+        ImGui::TextDisabled("%s", tr("waiting for the server's state..."));
+        return;
+    }
+    if (state->trains.empty()) {
+        ImGui::TextWrapped("%s", tr("No trains yet: put them on the track on the \"Trains and placement\" tab."));
+        return;
+    }
+    // OPENRTS_CONSOLE_PICK=<number> (automated captures): that train picked.
+    if (static const char* pick = std::getenv("OPENRTS_CONSOLE_PICK"); pick && !selected_train_)
+        for (const auto& t : state->trains)
+            if (t.number == static_cast<std::uint32_t>(std::atoi(pick))) selected_train_ = t.id;
+    const auto user_name = [&](const std::uint32_t id) -> std::string {
+        if (id == 0) return {};
+        for (const auto& u : state->users)
+            if (u.id == id) return net::to_utf8(u.nick);
+        return {};
+    };
+    const ImVec4 moving{0.45f, 0.95f, 0.45f, 1.0f}, waiting_colour{1.0f, 0.55f, 0.0f, 1.0f}, routed{0.45f, 0.7f, 1.0f, 1.0f};
+    if (ImGui::BeginTable("##dispatching", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
+        ImGui::TableSetupColumn("##list", ImGuiTableColumnFlags_WidthFixed, 230.0f);
+        ImGui::TableSetupColumn("##route", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        // The list, and under it what its colours say (two lines).
+        const float legend = 2.0f * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
+        if (ImGui::BeginChild("##train_list", ImVec2(0.0f, (std::max)(ImGui::GetContentRegionAvail().y - legend, 200.0f)))) {
             for (const auto& t : state->trains) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                char label[320];
                 const auto* names = net.train_names(t.id);
                 const auto name = names ? net::to_utf8(names->name) : std::string();
-                std::snprintf(label, sizeof label, "%u%s%s (%u)##train%u", t.number, name.empty() ? "" : " ", name.c_str(), t.id, t.id);
-                if (ImGui::Selectable(label, selected_train_ == t.id, ImGuiSelectableFlags_SpanAllColumns)) {
+                const bool waits = net.console_waiting(t.id) != nullptr;
+                const ImVec4 colour = waits ? waiting_colour : t.route_junctions ? routed : !t.stands ? moving : ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
+                char label[320];
+                std::snprintf(label, sizeof label, "%u%s%s##dispatch%u", t.number, name.empty() ? "" : "  ", name.c_str(), t.id);
+                ImGui::PushStyleColor(ImGuiCol_Text, colour);
+                if (ImGui::Selectable(label, selected_train_ == t.id)) {
                     selected_train_ = t.id;
-                    if (map) {
+                    if (map)
                         if (const auto view = net.view_train(t.id)) map->show_train(trains, view);
-                    }
                 }
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(kind_name(t.kind));
-                ImGui::TableNextColumn();
-                const auto owner = user_name(t.owner);
-                ImGui::TextUnformatted(owner.empty() ? "-" : owner.c_str());
-                ImGui::TableNextColumn();
-                if (t.stands) {
-                    ImGui::TextDisabled("%s", tr("stands"));
-                } else {
-                    ImGui::Text(tr("%.0f km/h"), std::abs(t.speed) * 3.6);
-                }
-                ImGui::TableNextColumn();
-                if (t.route_junctions) {
-                    ImGui::Text(tr("%u route switches ahead"), t.route_junctions); // held by its route, not yet behind its tail
-                } else {
-                    ImGui::TextDisabled("-");
-                }
+                ImGui::PopStyleColor();
             }
-            ImGui::EndTable();
         }
-        const auto* chosen = [&]() -> const net::ConsoleTrain* {
-            for (const auto& t : state->trains) {
-                if (t.id == selected_train_) return &t;
-            }
-            return nullptr;
-        }();
-        if (chosen) {
+        ImGui::EndChild();
+        ImGui::TextColored(moving, "%s", tr("moves"));
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr("stands"));
+        ImGui::TextColored(routed, "%s", tr("route set"));
+        ImGui::SameLine();
+        ImGui::TextColored(waiting_colour, "%s", tr("route waits"));
+        ImGui::TableNextColumn();
+        if (!chosen) {
+            ImGui::TextDisabled("%s", tr("Pick a train in the list: the map shows it."));
+        } else {
             const auto id = std::to_string(chosen->id);
-            ImGui::Text(tr("Train %u, %u cars"), chosen->number, chosen->cars);
-            // Its number, name and notes (RTS's train form; everyone at the
-            // server gets them, the map shows the name).
-            {
-                const auto* names = net.train_names(chosen->id);
-                const std::string server_name = names ? net::to_utf8(names->name) : std::string();
-                const std::string server_notes = names ? net::to_utf8(names->notes) : std::string();
-                const auto put = [](char* to, const std::size_t size, const std::string& from) { std::snprintf(to, size, "%s", from.c_str()); };
-                if (form_train_ != chosen->id) {
-                    form_train_ = chosen->id;
-                    std::snprintf(form_number_, sizeof form_number_, "%u", chosen->number);
-                    put(form_name_, sizeof form_name_, server_name);
-                    put(form_notes_, sizeof form_notes_, server_notes);
-                    form_name_seen_ = server_name;
-                    form_notes_seen_ = server_notes;
-                } else {
-                    if (server_name != form_name_seen_) {
-                        if (form_name_seen_ == form_name_) put(form_name_, sizeof form_name_, server_name);
-                        form_name_seen_ = server_name;
-                    }
-                    if (server_notes != form_notes_seen_) {
-                        if (form_notes_seen_ == form_notes_) put(form_notes_, sizeof form_notes_, server_notes);
-                        form_notes_seen_ = server_notes;
-                    }
-                }
-                ImGui::SetNextItemWidth(90.0f);
-                ImGui::InputTextWithHint("##train_number", tr("number"), form_number_, sizeof form_number_, ImGuiInputTextFlags_CharsDecimal);
-                ImGui::SameLine();
-                ImGui::BeginDisabled(!form_number_[0] || std::strtoul(form_number_, nullptr, 10) == chosen->number);
-                if (ImGui::Button(tr("Set the number"))) net.send_command("number " + id + " " + std::string(form_number_));
-                ImGui::EndDisabled();
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                ImGui::InputTextWithHint("##train_name", tr("name (the map shows it)"), form_name_, sizeof form_name_);
-                ImGui::TextUnformatted(tr("Notes"));
-                ImGui::InputTextMultiline("##train_notes", form_notes_, sizeof form_notes_, ImVec2(-FLT_MIN, 90.0f));
-                ImGui::BeginDisabled(server_name == form_name_ && server_notes == form_notes_);
-                if (ImGui::Button(tr("Save the name and notes"))) {
-                    net.send_train_names(chosen->id, net::from_utf8(form_name_), net::from_utf8(form_notes_));
-                }
-                ImGui::EndDisabled();
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", tr("everyone at the server sees them"));
-            }
-            // Who drives it.
-            ImGui::SetNextItemWidth(200.0f);
-            const auto current = user_name(selected_user_);
-            if (ImGui::BeginCombo("##assign_to", current.empty() ? tr("a player...") : current.c_str())) {
-                for (const auto& u : state->users) {
-                    if (u.console || !u.connected) continue;
-                    const auto nick = net::to_utf8(u.nick);
-                    if (ImGui::Selectable(nick.c_str(), u.id == selected_user_)) selected_user_ = u.id;
-                }
-                ImGui::EndCombo();
-            }
+            const auto* names = net.train_names(chosen->id);
+            const auto name = names ? net::to_utf8(names->name) : std::string();
+            const auto driver = user_name(chosen->owner);
+            ImGui::Text("%u%s%s", chosen->number, name.empty() ? "" : "  ", name.c_str());
             ImGui::SameLine();
-            ImGui::BeginDisabled(current.empty());
-            if (ImGui::Button(tr("Give to the player"))) net.send_command("assign " + id + " " + in_quotes(current));
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            ImGui::BeginDisabled(chosen->owner == 0);
-            if (ImGui::Button(tr("Take back"))) net.send_command("unassign " + id);
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button(tr("Remove"))) net.send_command("remove " + id);
-            // Its head and its way, two things (2026-11-29). The head is the
-            // end it is driven from: as its driver's cab says, or as set
-            // here (RTS's ТЧД "Голова сзади"); first / last name the ends of
-            // its car list. The way: moving, what it does; standing, head
-            // first unless set to back.
-            if (const auto* h = net.console_head(chosen->id)) {
-                std::string head = h->head == 0 ? tr("unknown") : h->head == 2 ? tr("at its last car") : tr("at its first car");
-                if (h->head_by_dispatcher) head += std::string(", ") + tr("set here");
-                else if (h->head != 0) head += std::string(", ") + tr("by the driver's cab");
-                if (h->cab_car != 0xFFFF && !h->head_by_dispatcher) head += ", " + trf("the driver in car %u", static_cast<unsigned>(h->cab_car) + 1u);
-                ImGui::Text("%s %s", tr("Head:"), head.c_str());
-                const auto head_button = [&](const char* label, const char* word, const bool now) {
-                    ImGui::SameLine();
-                    ImGui::BeginDisabled(now);
-                    if (ImGui::SmallButton(label)) net.send_command("head " + id + " " + word);
-                    ImGui::EndDisabled();
-                };
-                head_button(tr("At the first car"), "first", h->head_by_dispatcher && h->head == 1);
-                head_button(tr("At the last car (head at the rear)"), "last", h->head_by_dispatcher && h->head == 2);
-                head_button(tr("By the driver's cab"), "cab", !h->head_by_dispatcher);
-                const char* way = h->motion == 1   ? tr("runs head first")
-                                  : h->motion == 2 ? tr("backs (away from its head)")
-                                  : h->motion == 3 ? tr("moves (its head unknown)")
-                                  : h->way_set == 2 ? tr("stands; goes back next (set here)")
-                                  : h->way_set == 1 ? tr("stands; goes head first next (set here)")
-                                                    : tr("stands; goes head first next");
-                ImGui::Text("%s %s", tr("Way:"), way);
-                const auto way_button = [&](const char* label, const char* word, const bool now) {
-                    ImGui::SameLine();
-                    ImGui::BeginDisabled(now);
-                    if (ImGui::SmallButton(label)) net.send_command("way " + id + " " + word);
-                    ImGui::EndDisabled();
-                };
-                way_button(tr("Head first"), "ahead", h->way_set == 1);
-                way_button(tr("Backing"), "back", h->way_set == 2);
-                way_button(tr("As it goes"), "auto", h->way_set == 0);
-            } else {
-                ImGui::TextDisabled("%s", tr("The server tells no head and way (a server before 0.53)."));
-            }
-            // The way the routes it can take are sought from it, from what
-            // the server says, or turned here (the station routes' too).
-            if (ImGui::Button(back_ ? tr("Routes sought: from its rear (change)") : tr("Routes sought: from its front (change)"))) {
-                back_ = !back_;
-                back_by_hand_ = true;
-                picked_.reset();
-                next_asked_ = -10.0;
-            }
-            // Its kind, the train left where it stands (as RTS's console).
-            {
-                static constexpr const char* words[] = {"static", "player", "loose"};
-                static constexpr std::uint16_t kinds[] = {0, 1, 3};
-                ImGui::TextUnformatted(tr("Kind:"));
-                for (int k = 0; k < 3; ++k) {
-                    ImGui::SameLine();
-                    const bool now = chosen->kind == kinds[k];
-                    ImGui::BeginDisabled(now);
-                    if (ImGui::RadioButton(kind_name(kinds[k]), now)) net.send_command("kind " + id + " " + words[k]);
-                    ImGui::EndDisabled();
-                }
-            }
+            ImGui::TextDisabled("%s, %s", driver.empty() ? tr("no driver") : driver.c_str(),
+                                chosen->stands ? tr("stands") : trf("%.0f km/h", std::abs(chosen->speed) * 3.6).c_str());
+            route_setting(net, *state);
             // Its route to a signal.
             ImGui::SetNextItemWidth(200.0f);
             ImGui::InputTextWithHint("##route_to", tr("signal (litera), e.g. NM1"), signal_, sizeof signal_);
@@ -625,139 +878,13 @@ void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, c
                 if (ImGui::SmallButton(tr("Do not wait"))) net.send_command("route " + id + " cancel");
             }
             ImGui::TextDisabled("%s", tr("Several signal names in turn give a route through them. The junctions stay set until the train's rear has passed them."));
-        } else {
-            ImGui::TextDisabled("%s", tr("Pick a train in the list: the map shows it."));
         }
+        ImGui::EndTable();
     }
-
-    // Station routes and signals, as the server's window has them.
-    if (ImGui::CollapsingHeader(tr("Placements"))) placements(net, trains);
-    if (ImGui::CollapsingHeader(tr("Station routes")) && state) station_routes(net, *state);
-    if (ImGui::CollapsingHeader(tr("Signals"))) signals(net, trains);
-
-    // A new train.
-    if (ImGui::CollapsingHeader(tr("New train"))) {
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##consist_filter", tr("filter the consists"), consist_filter_, sizeof consist_filter_);
-        std::string filter = consist_filter_;
-        for (auto& c : filter) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (ImGui::BeginListBox("##consists", ImVec2(-FLT_MIN, 130.0f))) {
-            for (const auto& path : trains.consist_list()) {
-                const auto name = consist_name(path);
-                std::string lower = name;
-                for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (!filter.empty() && lower.find(filter) == std::string::npos) continue;
-                if (ImGui::Selectable((name + "##" + path).c_str(), path == consist_)) consist_ = path;
-            }
-            ImGui::EndListBox();
-        }
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##path", path_.empty() ? tr("the path whose start it stands at...") : path_.c_str())) {
-            for (const auto& p : trains.route_paths()) {
-                if (ImGui::Selectable(p.file.c_str(), p.file == path_)) path_ = p.file;
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SetNextItemWidth(100.0f);
-        ImGui::InputTextWithHint("##number", tr("number"), number_, sizeof number_, ImGuiInputTextFlags_CharsDecimal);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##new_name", tr("name (the map shows it)"), new_name_, sizeof new_name_);
-        new_train_kind_and_state(new_kind_, new_state_);
-        ImGui::SameLine();
-        new_train_chocks(new_chocks_);
-        ImGui::BeginDisabled(consist_.empty() || path_.empty());
-        if (ImGui::Button(tr("Put it on the track"))) {
-            // By its cars: the consist is ours, the server needs only the cars.
-            std::string error;
-            if (auto place = consist_place(vfs, consist_, error)) {
-                place->path = net::from_utf8(path_);
-                place->number = number_[0] ? static_cast<std::uint32_t>(std::strtoul(number_, nullptr, 10)) : 0u;
-                place->name = net::from_utf8(new_name_);
-                place->kind = static_cast<std::uint16_t>(new_train_kind(new_kind_));
-                place->state = static_cast<std::uint8_t>(new_state_);
-                put_chocks(*place, static_cast<std::uint8_t>(new_chocks_));
-                net.send_place(*place);
-            } else {
-                net.note(consist_name(consist_) + ": " + error);
-            }
-        }
-        ImGui::EndDisabled();
-        ImGui::TextDisabled("%s", tr("It stands with its rear at the path's start; then give it to a player."));
-    }
-
-    // The players.
-    if (ImGui::CollapsingHeader(tr("Players"), ImGuiTreeNodeFlags_DefaultOpen) && state) {
-        if (ImGui::BeginTable("##users", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders)) {
-            ImGui::TableSetupColumn(tr("Nick"));
-            ImGui::TableSetupColumn(tr("Status"));
-            ImGui::TableSetupColumn(tr("Trains"));
-            ImGui::TableHeadersRow();
-            for (const auto& u : state->users) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                const auto nick = net::to_utf8(u.nick);
-                if (ImGui::Selectable((nick + "##user" + std::to_string(u.id)).c_str(), selected_user_ == u.id, ImGuiSelectableFlags_SpanAllColumns)) {
-                    selected_user_ = u.id;
-                }
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(u.console ? tr("dispatcher") : !u.connected ? tr("away") : u.playing ? tr("playing") : tr("in the menu"));
-                ImGui::TableNextColumn();
-                std::string list;
-                for (const auto t : u.trains) {
-                    for (const auto& train : state->trains) {
-                        if (train.id == t) list += (list.empty() ? "" : ", ") + std::to_string(train.number);
-                    }
-                }
-                ImGui::TextUnformatted(list.empty() ? "-" : list.c_str());
-            }
-            ImGui::EndTable();
-        }
-        const auto who = user_name(selected_user_);
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##message", who.empty() ? tr("a message to everyone") : trf("a message to %s", who.c_str()).c_str(), message_,
-                                 sizeof message_);
-        if (ImGui::Button(tr("Send")) && message_[0]) {
-            net.send_command("say " + (who.empty() ? std::string("*") : in_quotes(who)) + " " + std::string(message_));
-            message_[0] = 0;
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(tr("To everyone"))) selected_user_ = 0;
-        ImGui::SameLine();
-        ImGui::BeginDisabled(who.empty());
-        if (ImGui::Button(tr("Drop the player"))) net.send_command("kick " + in_quotes(who));
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (state->admits) {
-            if (ImGui::Button(tr("Take no new players"))) net.send_command("admit off");
-        } else if (ImGui::Button(tr("Take new players"))) {
-            net.send_command("admit on");
-        }
-    }
-
-    // What the server answered, and any command.
-    if (ImGui::CollapsingHeader(tr("Log and commands"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        const auto& log = net.console_log();
-        if (ImGui::BeginChild("##log", ImVec2(0.0f, 140.0f), ImGuiChildFlags_Borders)) {
-            for (const auto& line : log) ImGui::TextUnformatted(line.c_str());
-            if (log.size() != log_seen_) {
-                ImGui::SetScrollHereY(1.0f);
-                log_seen_ = log.size();
-            }
-        }
-        ImGui::EndChild();
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::InputTextWithHint("##command", tr("a server command (help)"), command_, sizeof command_, ImGuiInputTextFlags_EnterReturnsTrue) &&
-            command_[0]) {
-            net.send_command(command_);
-            command_[0] = 0;
-            ImGui::SetKeyboardFocusHere(-1);
-        }
-    }
-    ImGui::End();
+    if (ImGui::CollapsingHeader(tr("Every train's queue"))) all_queues(net, *state);
 }
 
-void ConsolePanel::station_routes(NetSession& net, const net::ConsoleState& state) {
+void ConsolePanel::route_setting(NetSession& net, const net::ConsoleState& state) {
     static constexpr const char* states[] = {"waiting", "set", "set part of the way", "the train on it", "left"};
     const auto state_text = [](const net::ConsoleSegment& g) {
         return std::string(tr(g.state < 5 ? states[g.state] : "?")) + ", " + std::to_string(g.thrown) + "/" + std::to_string(g.junctions);
@@ -774,7 +901,6 @@ void ConsolePanel::station_routes(NetSession& net, const net::ConsoleState& stat
     if (!selected_train_) {
         ImGui::TextDisabled("%s", tr("Pick a train in the list: the map shows it."));
     } else {
-        ImGui::Text(tr("Train %u"), number_of(selected_train_));
         // Its queue (rts_server.exe's upper list).
         ImGui::SeparatorText(tr("Its queue"));
         std::uint32_t last = 0;
@@ -837,7 +963,7 @@ void ConsolePanel::station_routes(NetSession& net, const net::ConsoleState& stat
             ImGui::TextDisabled("%s", tr("asking the server..."));
         } else if (!next->found) {
             ImGui::TextDisabled("%s", tr("the train is not on the server's track"));
-        } else if (ImGui::BeginListBox("##available", ImVec2(-FLT_MIN, 170.0f))) {
+        } else if (ImGui::BeginListBox("##available", ImVec2(-FLT_MIN, (std::max)(ImGui::GetContentRegionAvail().y - 150.0f, 170.0f)))) {
             if (next->routes.empty()) ImGui::TextDisabled("%s", tr("none from here this way"));
             for (const auto& c : next->routes) {
                 std::string label = net::to_utf8(c.station) + ": " + net::to_utf8(c.name);
@@ -871,8 +997,23 @@ void ConsolePanel::station_routes(NetSession& net, const net::ConsoleState& stat
         ImGui::EndDisabled();
         if (!picked_) ImGui::TextDisabled("%s", tr("pick a route in the list (a double click sets it)"));
     }
-    // Every train's queue (rts_server.exe's lower list).
-    ImGui::SeparatorText(tr("Every train's queue"));
+}
+
+// Every train's queue (rts_server.exe's lower list).
+void ConsolePanel::all_queues(NetSession& net, const net::ConsoleState& state) {
+    static constexpr const char* states[] = {"waiting", "set", "set part of the way", "the train on it", "left"};
+    const auto state_text = [](const net::ConsoleSegment& g) {
+        return std::string(tr(g.state < 5 ? states[g.state] : "?")) + ", " + std::to_string(g.thrown) + "/" + std::to_string(g.junctions);
+    };
+    const auto segment_text = [](const net::ConsoleSegment& g) {
+        return net::to_utf8(g.station) + ": " + net::to_utf8(g.name) + (g.reverse ? tr(" (from its end)") : "");
+    };
+    const auto number_of = [&](const std::uint32_t id) {
+        for (const auto& t : state.trains) {
+            if (t.id == id) return t.number;
+        }
+        return id;
+    };
     if (state.segments.empty()) {
         ImGui::TextDisabled("%s", tr("nothing queued"));
     } else if (ImGui::BeginTable("##segments", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {

@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <mutex>
 #include <thread>
@@ -2486,6 +2487,39 @@ void session(const std::filesystem::path& root) {
         keep_previous_autosave(s->route());
         check(placement_text(s->route(), server::autosave_previous_name).has_value() && !placement_text(s->route(), server::autosave_name).has_value(),
               "the last run's autosave kept as autosave-previous");
+
+        // The placement generator (testers 2026-11-29): trains by the rules,
+        // one a track, each within the bounds, an electric engine only under
+        // its line; saved and loaded then as any placement.
+        (void)s->command("placement clear", quit);
+        // The consists are read on a thread from the session's start.
+        std::string generated = s->command("generate 8 mass 50-700 length 10-250 seed 11", quit);
+        check(generated.starts_with("generated: ") || generated.starts_with("the consists are still being read"), "generate at once: " + generated);
+        for (int wait = 0; wait < 1800 && generated.starts_with("the consists are still being read"); ++wait) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            generated = s->command("generate 8 mass 50-700 length 10-250 seed 11", quit);
+        }
+        const auto generated_count = s->game().standing_trains().size();
+        std::size_t generated_listed = 0;
+        bool bounded = true;
+        std::istringstream report(generated);
+        for (std::string line; std::getline(report, line);) {
+            if (!line.starts_with("  train ")) continue;
+            ++generated_listed;
+            const auto stats = line.rfind('(', line.find(" t, "));
+            double mass = 0.0, length = 0.0;
+            bounded = bounded && stats != std::string::npos && std::sscanf(line.c_str() + stats, "(%lf t, %lf m", &mass, &length) == 2 &&
+                      mass >= 49.5 && mass <= 700.5 && length >= 9.5 && length <= 250.5;
+        }
+        check(generated.rfind("generated: ", 0) == 0 && generated_count > 0 && generated_listed == generated_count, "generate: " + generated.substr(0, generated.find('\n')));
+        check(bounded, "generate: each train within the mass and length asked");
+        check(generated.find("electric, no line") == std::string::npos, "generate: no electric engine where no line hangs");
+        check(s->command("generate 2 nonsense", quit).starts_with("usage"), "generate: a word it does not know");
+        (void)s->command("placement save сгенерировано", quit);
+        (void)s->command("placement clear", quit);
+        const auto loaded = s->command("placement load сгенерировано", quit);
+        check(s->game().standing_trains().size() == generated_count, "the generated placement saved and loaded: " + loaded);
+        (void)s->command("placement clear", quit);
     }
     (void)s->command("quit", quit);
     check(quit, "quit stops a session's console");

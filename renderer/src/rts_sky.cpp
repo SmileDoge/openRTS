@@ -54,6 +54,22 @@ glm::vec4 colour_from_argb(const std::uint32_t argb) {
     return {channel(argb, 16) * scale, channel(argb, 8) * scale, channel(argb, 0) * scale, channel(argb, 24) * scale};
 }
 
+double route_latitude(const std::int32_t tile_z, const double z) {
+    // MSTS's world is Goode's homolosine projection of a sphere of
+    // 6370997 m, its upper edge 8673000 m north, tile row 16385 there, 2048 m
+    // tiles (a tile's local 0 its centre): sinusoidal up to 40°44'11.8",
+    // Mollweide above it (moved 0.0528035274542 R towards the equator).
+    // Routes placed where they are agree: Novokuznetsk's start 53.73°
+    // (53.75°), Pavlovsk's 51.2° (the town 50.45°), Kuban's 44.3° (45°).
+    constexpr double radius = 6370997.0;
+    const double y = 8673000.0 - (16385.0 - tile_z) * 2048.0 + 1024.0 + z;
+    if (std::abs(y) <= 0.710987989993 * radius) return y / radius * 180.0 / pi;
+    const double moved = y + (y >= 0.0 ? 0.0528035274542 : -0.0528035274542) * radius;
+    const double theta = std::asin(std::clamp(moved / (1.4142135623731 * radius), -1.0, 1.0));
+    const double sine = std::clamp((2.0 * theta + std::sin(2.0 * theta)) / pi, -1.0, 1.0);
+    return std::asin(sine) * 180.0 / pi;
+}
+
 SatelliteState evaluate_satellite(const formats::SkySatellite& satellite,
                                   const double time_of_day,
                                   const std::int32_t camera_tile_z,
@@ -85,14 +101,21 @@ SatelliteState evaluate_satellite(const formats::SkySatellite& satellite,
                                                                       : -height * rise_position);
     }
 
-    // Maximum elevation follows the tile row (a crude latitude) and season.
-    double culmination_elevation = (0x4000 - camera_tile_z) * 0.000125 * 180.0;
-    if (culmination_elevation > 90.0) culmination_elevation = 180.0 - culmination_elevation;
+    // The noon height: the tile row's own latitude, the season's 22.5° up
+    // or down as RTS's. RTS takes the row as a crude latitude
+    // ((0x4000 - row) * 0.0225°): some 5.5° too far north everywhere, and a
+    // route placed high up the map (Uspensk, row 15540: 71° by it, 64.4°
+    // by the projection) got a winter sun under the horizon all day, a dusk
+    // at noon (testers 2026-11-29). RTS lights its day by the environment's
+    // colours whatever the sun's height; here the light is the sun's, so
+    // while the file's day lasts it climbs 10° at least.
+    double culmination_elevation = 90.0 - std::abs(route_latitude(camera_tile_z));
     if (season == Season::summer) {
         culmination_elevation += 22.5;
     } else if (season == Season::winter) {
         culmination_elevation -= 22.5;
     }
+    culmination_elevation = std::clamp(culmination_elevation, 10.0, 90.0);
     state.elevation_degrees = static_cast<float>(std::sin(height * pi / 2.0) * culmination_elevation);
     state.scale = static_cast<float>((satellite.low_scale * low + satellite.high_scale * height) * 0.01);
 

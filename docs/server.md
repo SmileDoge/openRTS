@@ -279,7 +279,19 @@ openRTS itself is the console (the user's choice, 2026-11-09):
   `rts_server.exe` `0x40C52C`) and tells everyone else. The server sets
   those of its own trains (no player's) itself. A hand switch on foot is
   asked (`0x4642`) and refused when locked, reserved or occupied.
-- The window "Пульт ДСП":
+- The window "Пульт ДСП" (three tabs from 2026-11-29, testers: "the trains
+  placed, dispatching to the fore"): the time and the pause above them;
+  - **"Диспетчеризация"**: on the left the trains by number and name alone,
+    their colour what they do (moves, stands, route set, route waits); on
+    the right the picked one's route only: its queue, the routes it can
+    take (the list as tall as the window), "Задать", the route to a signal
+    and its cancel, a waiting route; every train's queue folded below;
+  - **"Поезда и расстановка"**: the trains' table, the picked one's number,
+    name, notes, driver, head and way, kind, removal; a new train; the
+    placement generator (the `generate` command); the placements;
+  - **"Сервер"**: the players and messages, the signals, the log and the
+    commands.
+  What each holds:
   - the time, the pause, setting the time;
   - the trains (number, kind, driver, speed, route): picking one centres
     the map on it; give it to a player, take it back, remove it, set or
@@ -436,6 +448,41 @@ last run's is kept as `autosave-previous`: after a crash or a restart
 trains stand as they stood. Written whole, then put in place of the old
 file: a crash while saving leaves the last one.
 
+**The placement generator** (2026-11-29, testers): `generate [n]
+[any|passenger|freight|engines] [mass A-B] [length A-B] [at <text>]
+[nodepots] [anyline] [noengine] [seed N]`, the window's "Поезда" tab
+"Генератор расстановки" and the dispatcher's console ("Поезда и
+расстановка") put n trains (10) made from the installation's consists by
+the rules, one a track, at random, numbered from the lowest free; then
+`placement save <name>` keeps it as any placement.
+- The consists: `TRAINS/CONSISTS_RTS`, `CONSISTS` and the folders under
+  them (the MDD build keeps its freight trains in "Грузовые поезда
+  РЖД/..."), those whose cars are installed; within the mass (t) and the
+  length (m) asked (0: no bound). Their summary is read on a thread of its
+  own from the server's start (the MDD build's 2800 consists take some 12
+  s): until then `generate` answers that they are still being read. Kinds:
+  passenger (a passenger car, or a multiple unit), freight (a freight car,
+  no passenger one), engines (an engine alone: up to 4 sections, 70 m).
+  A multiple unit: its cars all engines (RTS's ЭР9 and ЭД9М trailers are
+  engines too) and not an engine alone.
+- The places: the route database's station tracks (as the ЭК's, the
+  longest stretch on one node) and the TDB's named sidings whose two ends
+  lie on one node ("Павловск-I ТЧэ п.52"; not САУТ's "%…"); `at` keeps
+  those whose station or siding name has the text. By the name (unless
+  `nodepots`): a depot's track ("депо", "ТЧ…", "ПТОЛ") the engines alone;
+  a stabling one ("отстой") engines, multiple units or passenger cars,
+  "отстой лок" engines, "МВПС" / "ДМВ" multiple units.
+- The line (unless `anyline`): an electric engine only where the line
+  over the place's middle is live and of a kind it works on (its
+  WorksOnLineVoltages: DC under DC, AC under AC); a siding named "[Н/Э]"
+  has no wire whatever the line's data say; a diesel anywhere.
+- A rake (no engine: the MDD build's freight and mail trains) on a station
+  track gets an engine at its head (unless `noengine`): an engine alone of
+  50 t and more (not a draisine) that works under the line there and
+  leaves the train room; on a stabling track the rake stands alone.
+- What it tells: a line a train (what, where, t, m, the line over it,
+  depot / stabling), how many consists and places fit.
+
 Checked: `openrts.content.server_kuban` saves Kuban's train named and
 numbered, clears the track, puts it back (number, name, notes, kind,
 state, cars, its place within 0.5 m) and reads the file as a console
@@ -446,7 +493,11 @@ not itself) puts it, `placement get` marks it `from`; an upload of 41
 trains in several parts written as sent; the autosave and the last run's
 kept. `openrts.server` reads the single player's older file, writes and
 reads the new fields, resolves includes (a loop, a missing one) and the
-upload's lines back to the text.
+upload's lines back to the text. The generator: on Kuban 8 trains within
+50-700 t and 10-250 m, none electric where no line hangs, the placement
+saved, cleared and loaded back; on Pavlovsk the "ТЧэ" sidings got engines
+alone (diesels on the "[Н/Э]" ones), "отстой лок" engines, "МВПС" / "ДМВ"
+multiple units, every electric one under the AC line.
 
 ## What it does
 

@@ -44,7 +44,11 @@ private:
     // "Станционные маршруты" (the server window's, rts_server.exe's
     // "Собрать маршрут"): the picked train's queue, what it can take next
     // (asked from the server), every train's queue.
-    void station_routes(NetSession& net, const net::ConsoleState& state);
+    // The dispatching tab; the picked train's route setting (its queue, the
+    // routes it can take); every train's queue.
+    void dispatching(NetSession& net, TrainView& trains, TrackControl* map, const net::ConsoleTrain* chosen);
+    void route_setting(NetSession& net, const net::ConsoleState& state);
+    void all_queues(NetSession& net, const net::ConsoleState& state);
     void set_picked(NetSession& net, const net::ConsoleNext& next);
     // "Сигналы": every signal of a type, the defaults, the save.
     void signals(NetSession& net, const TrainView& trains);
@@ -78,6 +82,13 @@ private:
     // kept here) with the ones picked to put; what the next file from the
     // server is for.
     void placements(NetSession& net, TrainView& trains);
+    // The placement generator's form: the server's `generate` command.
+    void generator(NetSession& net);
+    int generate_count_ = 10;
+    int generate_kind_ = 0; // any, passenger, freight, engines alone
+    float generate_mass_[2]{}, generate_length_[2]{};
+    char generate_at_[96]{};
+    bool generate_depots_ = true, generate_by_line_ = true, generate_engine_ = true;
     char placement_name_[80]{};
     std::vector<net::PlacementTrain> shown_;
     std::vector<char> placement_picked_;

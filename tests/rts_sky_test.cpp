@@ -144,12 +144,25 @@ int main() {
     const auto& sun = environment.satellites[0];
     const auto noon = (sun.rise_time + sun.set_time) / 2;
     const auto culminating = rts::evaluate_satellite(sun, noon, 14554, rts::Season::summer);
-    const auto expected_elevation = static_cast<float>((0x4000 - 14554) * 0.000125 * 180.0 + 22.5);
+    const auto expected_elevation = static_cast<float>(90.0 - rts::route_latitude(14554) + 22.5);
     check(culminating.visible, "sun visible at noon");
     check(near(culminating.elevation_degrees, expected_elevation, 0.05f), "culmination elevation");
     check(near(culminating.azimuth_degrees, 180.0f, 0.5f), "culmination azimuth");
     check(culminating.direct_colour == 0xFF999999u && culminating.ambient_colour == 0xFF404040u, "noon colours");
     check(!rts::evaluate_satellite(sun, 2 * 3600, 14554, rts::Season::summer).visible, "sun hidden at night");
+    // The tile row's latitude (Goode's homolosine): Kuban 44.32°,
+    // Novokuznetsk 53.73° (the town 53.75°), Uspensk 64.42°, the south.
+    check(near(static_cast<float>(rts::route_latitude(14554)), 44.32f, 0.01f) &&
+              near(static_cast<float>(rts::route_latitude(15038)), 53.73f, 0.01f) &&
+              near(static_cast<float>(rts::route_latitude(15540)), 64.42f, 0.01f) &&
+              near(static_cast<float>(rts::route_latitude(10000)), -39.59f, 0.01f),
+          "the tile row's latitude");
+    // Uspensk in winter (testers 2026-11-29): RTS's crude latitude put its
+    // noon sun 4° under the horizon; the file's day keeps it 10° up.
+    const auto uspensk = rts::evaluate_satellite(sun, noon, 15540, rts::Season::winter);
+    check(uspensk.visible && near(uspensk.elevation_degrees, 10.0f, 0.05f), "a winter noon far north: the sun 10° up");
+    const auto kuban_winter = rts::evaluate_satellite(sun, noon, 14554, rts::Season::winter);
+    check(near(kuban_winter.elevation_degrees, static_cast<float>(90.0 - 44.3212 - 22.5), 0.05f), "a winter noon in the south: its own height");
 
     // Simulation: noon light comes from the sun, night falls back to the ambient floor.
     rts::SkySimulation simulation(environment);

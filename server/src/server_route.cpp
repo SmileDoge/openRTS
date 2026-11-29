@@ -1,3 +1,4 @@
+#include <map>
 #include <openrts/server/server_route.hpp>
 
 #include <algorithm>
@@ -43,7 +44,62 @@ std::vector<formats::WorldObjectPlacement> world_signals(const core::Vfs& vfs, c
 
 } // namespace
 
-ServerRoute::~ServerRoute() = default;
+ServerRoute::~ServerRoute() {
+    summaries_stop_ = true;
+    if (summaries_thread_.joinable()) summaries_thread_.join();
+}
+
+void ServerRoute::start_consist_summaries() {
+    if (summaries_thread_.joinable() || summaries_ready_) return;
+    summaries_thread_ = std::thread([this] {
+        // Its own cars (the shared ones are the commands' thread's), read
+        // without the stock scripts (a Luau state is one thread's), let go
+        // when done.
+        std::map<std::string, std::unique_ptr<formats::WagonDefinition>> wagons;
+        const auto files = consist_files();
+        summaries_total_ = files.size();
+        std::vector<ConsistSummary> out;
+        for (const auto& file : files) {
+            if (summaries_stop_) return;
+            ++summaries_read_;
+            const auto consist = formats::load_consist(vfs_, file.path);
+            if (!consist.ok()) continue;
+            ConsistSummary s{.name = file.name, .path = file.path};
+            bool engines_only = true, installed = !consist.entries.empty();
+            std::size_t cars = 0;
+            for (const auto& entry : consist.entries) {
+                const auto key = lower(entry.folder + "\\" + entry.name + (entry.engine ? ".eng" : ".wag"));
+                auto& d = wagons[key];
+                if (!d) d = std::make_unique<formats::WagonDefinition>(formats::load_wagon(vfs_, entry.folder, entry.name, entry.engine));
+                if (!d->ok()) {
+                    installed = false; // its cars not installed
+                    break;
+                }
+                s.mass += d->mass / 1000.0f;
+                s.length += d->length;
+                ++cars;
+                if (d->engine) {
+                    s.rake = false;
+                    if (d->engine->kind == formats::EngineKind::electric) s.electric.push_back(d->engine->line_voltages);
+                } else {
+                    engines_only = false;
+                }
+                s.passenger = s.passenger || d->kind == formats::WagonKind::passenger;
+                s.freight = s.freight || d->kind == formats::WagonKind::freight;
+            }
+            if (!installed || s.length <= 0.0) continue;
+            s.locomotive = engines_only && cars <= 4 && s.length <= 70.0;
+            s.multiple_unit = engines_only && !s.locomotive;
+            out.push_back(std::move(s));
+        }
+        summaries_ = std::move(out);
+        summaries_ready_ = true;
+    });
+}
+
+const std::vector<ServerRoute::ConsistSummary>* ServerRoute::consist_summaries() const noexcept {
+    return summaries_ready_ ? &summaries_ : nullptr;
+}
 
 std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root, const std::string& route, std::string& error,
                                                const std::filesystem::path& data) {
@@ -306,19 +362,42 @@ const formats::TrainPath* ServerRoute::path(const std::string_view name) const {
     return nullptr;
 }
 
-std::vector<std::string> ServerRoute::consist_names() const {
-    std::set<std::string> names;
+std::vector<ServerRoute::ConsistFile> ServerRoute::consist_files() const {
+    // As find_consist looks for a name: each folder's own files first, then
+    // the folders under it.
+    std::map<std::string, ConsistFile> by_name; // folded name
     for (const char* folder : {"TRAINS/CONSISTS_RTS", "TRAINS/CONSISTS"}) {
-        const auto path = core::VirtualPath::parse(folder);
-        if (!path) continue;
-        for (const auto& entry : vfs_.list(*path)) {
-            if (entry.directory || lower(entry.path.extension()) != ".con") continue;
-            auto name = std::string(entry.path.filename());
-            name.resize(name.size() - 4);
-            names.insert(name);
+        const auto root = core::VirtualPath::parse(folder);
+        if (!root) continue;
+        std::vector<core::VirtualPath> level{*root};
+        while (!level.empty()) {
+            std::vector<core::VirtualPath> next;
+            for (const auto& here : level) {
+                for (const auto& entry : vfs_.list(here)) {
+                    if (entry.directory) {
+                        next.push_back(entry.path);
+                        continue;
+                    }
+                    if (lower(entry.path.extension()) != ".con") continue;
+                    auto name = std::string(entry.path.filename());
+                    name.resize(name.size() - 4);
+                    by_name.try_emplace(core::fold_case(name), ConsistFile{name, entry.path.str()});
+                }
+            }
+            level = std::move(next);
         }
     }
-    return {names.begin(), names.end()};
+    std::vector<ConsistFile> files;
+    files.reserve(by_name.size());
+    for (auto& [key, file] : by_name) files.push_back(std::move(file));
+    std::sort(files.begin(), files.end(), [](const ConsistFile& a, const ConsistFile& b) { return a.name < b.name; });
+    return files;
+}
+
+std::vector<std::string> ServerRoute::consist_names() const {
+    std::vector<std::string> names;
+    for (auto& file : consist_files()) names.push_back(std::move(file.name));
+    return names;
 }
 
 ConsistTrain ServerRoute::consist(const std::string_view name, const std::uint32_t number) {
@@ -331,6 +410,22 @@ ConsistTrain ServerRoute::consist(const std::string_view name, const std::uint32
     auto out = cars(consist.entries, consist.max_velocity, number);
     if (out.cars.empty() && out.error.empty()) out.error = "consist " + std::string(name) + " has no cars";
     return out;
+}
+
+ConsistTrain ServerRoute::consist_of(const std::vector<std::string>& names, const std::uint32_t number) {
+    std::vector<formats::ConsistEntry> entries;
+    float top = 0.0f;
+    for (const auto& name : names) {
+        const auto consist = formats::load_consist(vfs_, name);
+        if (!consist.ok()) {
+            ConsistTrain out;
+            out.error = "consist " + name + ": " + consist.error;
+            return out;
+        }
+        entries.insert(entries.end(), consist.entries.begin(), consist.entries.end());
+        if (consist.max_velocity > 0.0f) top = top > 0.0f ? (std::min)(top, consist.max_velocity) : consist.max_velocity;
+    }
+    return cars(entries, top, number);
 }
 
 ConsistTrain ServerRoute::cars(const std::vector<formats::ConsistEntry>& entries, const float max_velocity, const std::uint32_t number) {
