@@ -141,7 +141,16 @@ enum class Package : std::uint16_t {
     openrts_udp_offer = 0x45EB,
     // owner -> server -> consoles: its train passed a signal at danger: u32
     // train, u32 the head's TDB item, u8 the aspect (2026-11-28).
-    openrts_signal_passed = 0x45E9,    // server -> openRTS player: a token for the motion by UDP (net::OpenrtsUdpOffer, experimental)
+    openrts_signal_passed = 0x45E9,
+    // owner -> server -> openRTS players with the feature, within 3 km: a
+    // car's lights and looping sounds as a whole (net::OpenrtsCarView,
+    // 2026-11-29).
+    openrts_car_view = 0x45E8,
+    // server -> consoles: each train's head and way (net::ConsoleHead).
+    openrts_console_heads = 0x45E7,
+    // server -> consoles: the routes by signals waiting for their junctions
+    // (net::ConsoleWaitingRoute).
+    openrts_console_waiting = 0x45E6,    // server -> openRTS player: a token for the motion by UDP (net::OpenrtsUdpOffer, experimental)
     // Between openRTS's server and openRTS players (docs/net.md, "Players
     // and helpers"); a player sends them only after the server's hello.
     openrts_hello = 0x45F4,   // player -> server after the snapshot, the server's answer back: both are openRTS

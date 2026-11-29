@@ -92,6 +92,19 @@ public:
     void note(std::string line) { console_log_.push_back(std::move(line)); }
     // The game as the server last told the console (every second).
     [[nodiscard]] const std::optional<net::ConsoleState>& console_state() const noexcept { return console_state_; }
+    // Each train's head and way, apart (openrts_console_heads, 2026-11-29);
+    // none from a server before 0.53.
+    // The routes by signals waiting for their junctions (openrts_console_waiting).
+    [[nodiscard]] const std::vector<net::ConsoleWaitingRoute>& console_waiting() const noexcept { return console_waiting_; }
+    [[nodiscard]] const net::ConsoleWaitingRoute* console_waiting(const std::uint32_t train) const {
+        for (const auto& w : console_waiting_)
+            if (w.train == train) return &w;
+        return nullptr;
+    }
+    [[nodiscard]] const net::ConsoleHead* console_head(const std::uint32_t train) const {
+        const auto it = console_heads_.find(train);
+        return it != console_heads_.end() ? &it->second : nullptr;
+    }
     // The commands sent and what the server answered, the dispatchers'
     // messages, oldest first.
     [[nodiscard]] const std::vector<std::string>& console_log() const noexcept { return console_log_; }
@@ -242,6 +255,11 @@ private:
         std::vector<std::array<float, 9>> sound_sent;          // by car: Var1..8, travelled
         std::vector<std::vector<std::uint8_t>> lights_sent;    // by car, by light
         std::vector<std::pair<std::uint8_t, bool>> looks_sent; // by car: pantographs, running
+        // openrts_car_view (2026-11-29): by car, the lights and the sound's
+        // streams last sent; a change at most every 250 ms, the whole every 5 s.
+        std::vector<std::pair<std::vector<std::uint8_t>, std::vector<std::uint16_t>>> views_sent;
+        double next_view = 0.0;
+        double next_view_whole = 0.0;
         std::size_t derailed_sent = 0; // derailed cars the last 0x4636 named
         double next_state = 0.0;       // 0x45FB, its own state for the server, every 30 s
         std::uint8_t rear_cab_sent = 0xFF; // its driver's cab end last told (0x45EE)
@@ -269,6 +287,9 @@ private:
     [[nodiscard]] std::uint32_t driven_id(const TrainView& trains) const;
     void send_own(TrainView& trains, double now);
     void send_look(std::uint32_t id, Owned& own, TrainView& trains, bool all);
+    // Its cars' lights and looping sounds as a whole (openrts_car_view), to
+    // a server that relays them; `whole`: every car now (asked, or due).
+    void send_view(std::uint32_t id, Owned& own, TrainView& trains, double now, bool whole);
     void send_sound(std::uint32_t id, Owned& own, TrainView& trains, double now);
     [[nodiscard]] double now() const;
 
@@ -359,6 +380,9 @@ private:
     // The server's hello says its players send their trains' motion 10
     // times a second (net::openrts_feature_fast_positions).
     bool fast_positions_ = false;
+    // The server's hello says it relays openrts_car_view (2026-11-29).
+    bool car_views_ = false;
+    std::set<std::uint32_t> views_heard_; // remote trains whose views came (logged once)
     bool udp_live_ = false; // the positions by UDP get through (RtsConnection::datagrams_live)
     std::optional<DiscordJoin> discord_join_;
     std::map<std::uint32_t, Player> players_;
@@ -391,6 +415,8 @@ private:
     std::uint32_t weather_serial_ = 0;
     std::optional<std::string> placement_text_;
     std::optional<net::ConsoleState> console_state_;
+    std::map<std::uint32_t, net::ConsoleHead> console_heads_;
+    std::vector<net::ConsoleWaitingRoute> console_waiting_;
     std::optional<net::ConsoleNext> next_routes_;
     std::optional<net::ConsoleRouteAnswer> route_answer_;
     std::vector<std::string> console_log_;

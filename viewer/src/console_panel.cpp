@@ -546,8 +546,48 @@ void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, c
             ImGui::EndDisabled();
             ImGui::SameLine();
             if (ImGui::Button(tr("Remove"))) net.send_command("remove " + id);
-            // The way its routes go from it (the station routes' too).
-            if (ImGui::Button(back_ ? tr("Direction: back (change)") : tr("Direction: ahead (change)"))) {
+            // Its head and its way, two things (2026-11-29). The head is the
+            // end it is driven from: as its driver's cab says, or as set
+            // here (RTS's ТЧД "Голова сзади"); first / last name the ends of
+            // its car list. The way: moving, what it does; standing, head
+            // first unless set to back.
+            if (const auto* h = net.console_head(chosen->id)) {
+                std::string head = h->head == 0 ? tr("unknown") : h->head == 2 ? tr("at its last car") : tr("at its first car");
+                if (h->head_by_dispatcher) head += std::string(", ") + tr("set here");
+                else if (h->head != 0) head += std::string(", ") + tr("by the driver's cab");
+                if (h->cab_car != 0xFFFF && !h->head_by_dispatcher) head += ", " + trf("the driver in car %u", static_cast<unsigned>(h->cab_car) + 1u);
+                ImGui::Text("%s %s", tr("Head:"), head.c_str());
+                const auto head_button = [&](const char* label, const char* word, const bool now) {
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(now);
+                    if (ImGui::SmallButton(label)) net.send_command("head " + id + " " + word);
+                    ImGui::EndDisabled();
+                };
+                head_button(tr("At the first car"), "first", h->head_by_dispatcher && h->head == 1);
+                head_button(tr("At the last car (head at the rear)"), "last", h->head_by_dispatcher && h->head == 2);
+                head_button(tr("By the driver's cab"), "cab", !h->head_by_dispatcher);
+                const char* way = h->motion == 1   ? tr("runs head first")
+                                  : h->motion == 2 ? tr("backs (away from its head)")
+                                  : h->motion == 3 ? tr("moves (its head unknown)")
+                                  : h->way_set == 2 ? tr("stands; goes back next (set here)")
+                                  : h->way_set == 1 ? tr("stands; goes head first next (set here)")
+                                                    : tr("stands; goes head first next");
+                ImGui::Text("%s %s", tr("Way:"), way);
+                const auto way_button = [&](const char* label, const char* word, const bool now) {
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(now);
+                    if (ImGui::SmallButton(label)) net.send_command("way " + id + " " + word);
+                    ImGui::EndDisabled();
+                };
+                way_button(tr("Head first"), "ahead", h->way_set == 1);
+                way_button(tr("Backing"), "back", h->way_set == 2);
+                way_button(tr("As it goes"), "auto", h->way_set == 0);
+            } else {
+                ImGui::TextDisabled("%s", tr("The server tells no head and way (a server before 0.53)."));
+            }
+            // The way the routes it can take are sought from it, from what
+            // the server says, or turned here (the station routes' too).
+            if (ImGui::Button(back_ ? tr("Routes sought: from its rear (change)") : tr("Routes sought: from its front (change)"))) {
                 back_ = !back_;
                 back_by_hand_ = true;
                 picked_.reset();
@@ -572,9 +612,18 @@ void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, c
             ImGui::SameLine();
             if (ImGui::Button(tr("Set the route")) && signal_[0]) net.send_command("route " + id + " " + std::string(signal_));
             ImGui::SameLine();
-            ImGui::BeginDisabled(chosen->route_junctions == 0);
+            const auto* waiting = net.console_waiting(chosen->id);
+            ImGui::BeginDisabled(chosen->route_junctions == 0 && !waiting);
             if (ImGui::Button(tr("Cancel the route"))) net.send_command("route " + id + " cancel");
             ImGui::EndDisabled();
+            // A route by signals waiting for its junctions (the server sets
+            // it once they are free; on the map in orange).
+            if (waiting) {
+                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.0f, 1.0f), "%s",
+                                   trf("Its route waits (%u s): %s", waiting->waited, net::to_utf8(waiting->why).c_str()).c_str());
+                ImGui::SameLine();
+                if (ImGui::SmallButton(tr("Do not wait"))) net.send_command("route " + id + " cancel");
+            }
             ImGui::TextDisabled("%s", tr("Several signal names in turn give a route through them. The junctions stay set until the train's rear has passed them."));
         } else {
             ImGui::TextDisabled("%s", tr("Pick a train in the list: the map shows it."));

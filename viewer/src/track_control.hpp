@@ -93,6 +93,9 @@ public:
         std::function<std::optional<std::pair<float, bool>>(std::uint64_t train)> route_left;
         // Whether the server has a train running rear first (consoles).
         std::function<bool(std::uint64_t train)> rear_first;
+        // The routes by signals waiting for their junctions: their ways
+        // (consoles, 2026-11-29), drawn in orange over the junctions.
+        std::function<std::vector<std::vector<net::ConsoleRouteSpan>>()> waiting_routes;
         // The train's number and name as the server keeps them ("№101
         // name", empty: its own label) and its notes (0x461A).
         std::function<std::pair<std::string, std::string>(std::uint64_t train)> train_names;

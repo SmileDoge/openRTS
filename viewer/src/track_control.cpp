@@ -503,10 +503,10 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
         for (std::size_t l = progress->leg; l < route->legs.size(); ++l) {
             const auto& leg = route->legs[l];
             if (l == progress->leg) {
-                map_.lines.push_back({.points = map_.along(leg, progress->head, progress->authority), .colour = IM_COL32(0, 170, 0, 230), .width = 6.0f});
-                map_.lines.push_back({.points = map_.along(leg, progress->authority, leg.length()), .colour = IM_COL32(40, 90, 230, 200), .width = 4.0f});
+                map_.lines.push_back({.points = map_.along(leg, progress->head, progress->authority), .colour = IM_COL32(0, 170, 0, 230), .width = 6.0f, .over = true});
+                map_.lines.push_back({.points = map_.along(leg, progress->authority, leg.length()), .colour = IM_COL32(40, 90, 230, 200), .width = 4.0f, .over = true});
             } else {
-                map_.lines.push_back({.points = map_.along(leg, 0.0, leg.length()), .colour = IM_COL32(120, 150, 240, 160), .width = 3.0f});
+                map_.lines.push_back({.points = map_.along(leg, 0.0, leg.length()), .colour = IM_COL32(120, 150, 240, 160), .width = 3.0f, .over = true});
             }
             for (const auto& mark : leg.marks) {
                 const auto location = leg.at(mark.distance);
@@ -539,7 +539,7 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
             const auto end = route->second ? train->rear_end() : train->front_end();
             if (!end) continue;
             simulation::TrackTraveller walk(*network_, end->node(), end->offset(), route->second ? !end->forward() : end->forward());
-            trackmap::MapLine line{.colour = IM_COL32(0, 190, 0, 210), .width = 5.0f};
+            trackmap::MapLine line{.colour = IM_COL32(0, 190, 0, 210), .width = 5.0f, .over = true};
             line.points.push_back(walk.pose());
             const double step = (std::max)(2.0, 6.0 / map_.scale());
             for (double done = 0.0; done < route->first;) {
@@ -551,6 +551,12 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
             map_.lines.push_back(std::move(line));
         }
     }
+    // The routes by signals waiting for their junctions (orange).
+    if (network_actions_.waiting_routes) {
+        for (const auto& spans : network_actions_.waiting_routes())
+            for (const auto& s : spans)
+                map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = IM_COL32(255, 140, 0, 210), .width = 5.0f, .over = true});
+    }
     // RTS's hand route: the picked train's way from its head along the
     // junctions as they stand (and from its rear, fainter); the dispatcher
     // throws them, then sets the end on this line.
@@ -560,7 +566,7 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
                 const auto end = rear ? train->rear_end() : train->front_end();
                 if (!end) continue;
                 simulation::TrackTraveller walk(*network_, end->node(), end->offset(), rear ? !end->forward() : end->forward());
-                trackmap::MapLine line{.colour = rear ? IM_COL32(0, 170, 220, 110) : IM_COL32(0, 200, 255, 220), .width = rear ? 3.0f : 4.0f};
+                trackmap::MapLine line{.colour = rear ? IM_COL32(0, 170, 220, 110) : IM_COL32(0, 200, 255, 220), .width = rear ? 3.0f : 4.0f, .over = true};
                 line.points.push_back(walk.pose());
                 const double step = (std::max)(2.0, 6.0 / map_.scale());
                 for (double done = 0.0; done < route_preview_metres; done += step) {
@@ -597,7 +603,7 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
     if (routing_.active && routing_.preview && routing_.preview->ok) {
         const ImU32 colour = routing_.ask.shunting ? IM_COL32(230, 230, 230, 230) : IM_COL32(0, 120, 255, 220);
         for (const auto& s : routing_.preview->spans)
-            map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = colour, .width = 6.0f});
+            map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = colour, .width = 6.0f, .over = true});
     }
     if (routing_.active) {
         for (std::size_t i = 0; i < routing_.ask.via.size(); ++i) {

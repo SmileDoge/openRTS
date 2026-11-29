@@ -178,6 +178,33 @@ public:
     // console does): 0 STATIC (taken back from its driver), 1 PLAYER (its
     // driver kept), 3 LOOSE (taken back, rolling).
     bool set_kind(std::uint32_t train, std::uint16_t kind, std::string& error);
+    // A train's head and its way, apart (2026-11-29). `head_at_rear`: its
+    // head at its last car's end (true), its first car's (false), or none
+    // (as its driver's cab says: RTS's ТЧД "Голова сзади" set or not).
+    // `backing`, standing: it goes away from its head (true), head first
+    // (false), or none (head first). Both go with a coupling or a cut; the
+    // way once it moves.
+    bool set_head(std::uint32_t train, std::optional<bool> head_at_rear, std::string& error);
+    bool set_way(std::uint32_t train, std::optional<bool> backing, std::string& error);
+    struct HeadSummary {
+        std::uint32_t train{};
+        std::optional<bool> head_at_rear; // where its head is now (unknown: none)
+        bool head_by_dispatcher = false;
+        std::uint16_t cab_car = 0xFFFF;
+        std::optional<bool> backing_set;
+        std::uint8_t motion{}; // 0 stands, 1 head first, 2 backing, 3 moving, head unknown
+        bool rear_first = false;
+    };
+    [[nodiscard]] std::optional<HeadSummary> head_of(std::uint32_t train) const;
+    // The routes by signals that wait for their junctions: why, and their
+    // way as last planned (for the maps; 2026-11-29: they were seen nowhere).
+    struct WaitingSummary {
+        std::uint32_t train{};
+        std::string why;
+        simulation::RouteLeg leg;
+        double waited{}; // s
+    };
+    [[nodiscard]] std::vector<WaitingSummary> waiting_routes() const;
     bool remove_train(std::uint32_t train, std::string& error);
     // The console's train form (testers, 2026-11-21): its number (0x4605 to
     // everyone, as rts_server.exe sends it when the console changes it: RTS

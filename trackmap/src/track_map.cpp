@@ -495,8 +495,10 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
     const auto visible = [&](const ImVec2& p) {
         return p.x > corner.x - 20 && p.x < far_corner.x + 20 && p.y > corner.y - 20 && p.y < far_corner.y + 20;
     };
-    // The owner's lines: wire, paths, routes.
-    for (const auto& line : lines) polyline(line.points, line.colour, line.width);
+    // The owner's lines under the junctions and signals (the wire); the
+    // routes' come after them.
+    for (const auto& line : lines)
+        if (!line.over) polyline(line.points, line.colour, line.width);
     // Junctions: red occupied, orange reserved; the set branch in green
     // when zoomed in.
     for (std::uint32_t n = 1; n < network_->node_count(); ++n) {
@@ -582,6 +584,10 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
             }
         }
     }
+    // The routes' lines: over the junctions and signals, under the
+    // platforms and sidings.
+    for (const auto& line : lines)
+        if (line.over) polyline(line.points, line.colour, line.width);
     // Platforms (blue) and sidings (yellow): the track's line in their colour
     // between their two ends, and the name above its middle.
     if ((layers.platforms || layers.sidings) && scale_ > 0.05) {

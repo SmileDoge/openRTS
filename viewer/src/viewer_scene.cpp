@@ -666,6 +666,11 @@ public:
                                     if (t.id == id) return t.rear_first;
                                 return false;
                             },
+                            .waiting_routes = [net = net_.get()] {
+                                std::vector<std::vector<net::ConsoleRouteSpan>> out;
+                                for (const auto& w : net->console_waiting()) out.push_back(w.spans);
+                                return out;
+                            },
                             .train_names = [net = net_.get()](const std::uint64_t train) -> std::pair<std::string, std::string> {
                                 const auto id = net->server_train(train);
                                 if (!id) return {};

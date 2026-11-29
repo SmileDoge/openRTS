@@ -132,6 +132,10 @@ void SoundInstance::restore(const std::vector<std::uint32_t>& current) {
     restore_ = current;
 }
 
+void SoundInstance::sync(const std::vector<std::uint32_t>& current) {
+    sync_ = current;
+}
+
 std::size_t SoundInstance::voices() const noexcept {
     std::size_t count = 0;
     for (const auto& stream : streams_) count += stream.one_shots.size() + (stream.loop.id ? 1 : 0);
@@ -721,6 +725,26 @@ void SoundInstance::update_streams(const float dt, const SoundInputs& raw_inputs
             fire(stream, current - 1u, 1.0f, inputs, sink);
         }
         restore_.clear();
+    }
+    if (!sync_.empty()) {
+        for (std::size_t s = 0; s < streams_.size() && s < sync_.size(); ++s) {
+            auto& stream = streams_[s];
+            const auto want = sync_[s];
+            if (want == leave) continue;
+            if (want == 0) {
+                if (!stream.current) continue;
+                if (!trace_.empty()) note(s, "silent as the owner's: stopped");
+                if (stream.loop.id) sink.stop(stream.loop.id);
+                stream.loop = {};
+                stream.current.reset();
+                continue;
+            }
+            if (want > stream.definition->triggers.size()) continue;
+            if (stream.current && *stream.current == want - 1u && stream.loop.id && sink.playing(stream.loop.id)) continue;
+            if (!trace_.empty()) note(s, "as the owner's: trigger " + std::to_string(want));
+            fire(stream, want - 1u, 1.0f, inputs, sink);
+        }
+        sync_.clear();
     }
 
     // Discrete codes through the trigger pairs (RTS 0x4A87C8): an On code

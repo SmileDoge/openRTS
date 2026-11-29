@@ -224,6 +224,7 @@ public:
     [[nodiscard]] bool control_in_hand() const noexcept;
     // Brakes.dll's springs of the brake handles with openRTS's devices.
     void spring_brake_handles();
+    std::map<std::int32_t, double> spring_asked_; // a spring's switch -> when it was set back (step time)
     bool mouse_down_ = false; // the left button down, as the pointer last saw it
     // Standing in a cab, outside or on a car (not in a chair).
     [[nodiscard]] bool engineer_on_foot() const noexcept { return engineer_.on_foot(); }
@@ -470,6 +471,9 @@ public:
     // turned, or its Cabin ( x 1 ) turned in it): the train runs that way
     // for the cab's devices and the dispatcher (RTS train +4 bit 0x40).
     [[nodiscard]] bool driven_from_rear() const;
+    // The car he drives from, 0-based in the driven train (the train's head
+    // for the dispatcher, 2026-11-29); SIZE_MAX none.
+    [[nodiscard]] std::size_t head_car() const { return driven_car(); }
     // The body of the car the engineer rides in (in its cab or room).
     [[nodiscard]] std::optional<glm::mat4> riding_body() const;
     // Placements (docs/placements.md): trains picked in the free flight - a
@@ -616,6 +620,13 @@ public:
     // RTS draws another player's train only by these, its own lights'
     // conditions and pantograph rules are not worked out (0x4F07D4).
     void set_remote_light(std::uint64_t id, std::size_t car, std::size_t light, bool on);
+    // A car as its owner shows it, as a whole (openrts_car_view,
+    // 2026-11-29): every light set, the ones out too; on a whole (`whole`),
+    // its sound's streams set right where the owner's stood the same since
+    // the whole before and differ here (a release missed: the horn on for
+    // ever), not on a change: a trigger on its way would be cut.
+    void set_remote_view(std::uint64_t id, std::size_t car, const std::vector<std::uint8_t>& lights,
+                         const std::vector<std::uint16_t>& streams, bool whole);
     void set_remote_look(std::uint64_t id, std::size_t car, std::uint8_t pantographs, bool running);
     // The passenger doors open, a byte per car (bit n: GlobalID n + 1): ours
     // as drawn (to send), another computer's train's as it says (0x45FC).
@@ -1642,6 +1653,9 @@ private:
     // The engineer's: the cab triggers for his helpers since the last
     // stream, by car, while one watches it (helper_clock_).
     std::map<std::size_t, std::vector<std::uint16_t>> helper_triggers_;
+    // And the AuxLibraries' (Usavp.sms: the САВПЭ's voice, Brakes.sms), by
+    // car, by library (2026-11-29: a helper heard no САВПЭ).
+    std::map<std::size_t, std::vector<std::vector<std::uint16_t>>> helper_aux_triggers_;
     std::map<std::size_t, double> helper_watched_until_;
     double helper_clock_ = 0.0;
     // A coupling being fixed (the car menu's "Fix coupling", RTS 0x463F84

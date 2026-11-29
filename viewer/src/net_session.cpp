@@ -478,7 +478,7 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
     // (rts_server.exe leaves an id it does not know to its main thread).
     if (connection_ && !hello_sent_ && !console_) {
         hello_sent_ = true;
-        connection_->send(net::id(net::Package::openrts_hello), net::encode_openrts_hello());
+        connection_->send(net::id(net::Package::openrts_hello), net::encode_openrts_hello(net::openrts_features | net::openrts_feature_car_view));
     }
     if (connection_) {
         if (const bool live = connection_->datagrams_live(); live != udp_live_) {
@@ -790,6 +790,16 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
             }
         }
         return;
+    case P(net::Package::openrts_car_view):
+        if (const auto view = net::decode_openrts_car_view(body)) {
+            const auto it = remotes_.find(view->train);
+            if (it != remotes_.end() && it->second.train != 0) {
+                if (views_heard_.insert(view->train).second)
+                    std::cout << "net: train " << view->train << ": its lights and sounds as a whole (openrts_car_view)" << std::endl;
+                trains.set_remote_view(it->second.train, view->car, view->lights, view->streams, view->whole);
+            }
+        }
+        return;
     case P(net::Package::sound_trigger):
         if (const auto t = net::decode_sound_trigger(body); t && t->slot == 3) {
             const auto it = remotes_.find(t->train);
@@ -896,6 +906,7 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         const auto train = r.u32();
         if (const auto mine = owned_.find(train); r.ok() && mode == 2 && mine != owned_.end() && mine->second.train != 0) {
             send_look(train, mine->second, trains, true);
+            send_view(train, mine->second, trains, this->now(), true);
             // Every car's exterior sound as a whole (rts1.exe 0x4CE290).
             const auto sound = trains.sound_state_of(mine->second.train);
             for (std::size_t car = 0; car < sound.size() && connection_; ++car) {
@@ -1000,6 +1011,15 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
     case P(net::Package::console_state):
         if (auto state = net::decode_console_state(body)) console_state_ = std::move(*state);
         return;
+    case P(net::Package::openrts_console_waiting):
+        if (auto waiting = net::decode_console_waiting(body)) console_waiting_ = std::move(*waiting);
+        return;
+    case P(net::Package::openrts_console_heads):
+        if (auto heads = net::decode_console_heads(body)) {
+            console_heads_.clear();
+            for (const auto& h : *heads) console_heads_[h.train] = h;
+        }
+        return;
     case P(net::Package::console_route_reply):
         if (auto answer = net::decode_console_route_answer(body)) route_answer_ = std::move(*answer);
         break;
@@ -1062,6 +1082,9 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
                 }
             }
             fast_positions_ = fast;
+            const bool views = (*features & net::openrts_feature_car_view) != 0;
+            if (views != car_views_) std::cout << (views ? "net: cars' lights and sounds as a whole (openrts_car_view)" : "net: cars' lights light by light (an older server)") << std::endl;
+            car_views_ = views;
         }
         if (net::openrts_hello_storm(body) && !server_storm_) std::cout << "net: the server's weather is a thunderstorm" << std::endl;
         server_storm_ = net::openrts_hello_storm(body);
@@ -2091,6 +2114,10 @@ void NetSession::send_own(TrainView& trains, const double now) {
                 m.speed = moving ? pos->speed : 0.0f;
                 m.acceleration = moving ? pos->acceleration : 0.0f;
                 m.rear_cab = rear_cab;
+                if (rear_cab != 0xFF) {
+                    const auto head = trains.head_car();
+                    if (head < 0xFFFF) m.cab_car = static_cast<std::uint16_t>(head);
+                }
                 if (cab_changed) std::cout << "net: train " << id << " driven from its " << (rear_cab ? "rear" : "front") << " cab" << std::endl;
                 own.rear_cab_sent = rear_cab;
                 {
@@ -2147,7 +2174,38 @@ void NetSession::send_own(TrainView& trains, const double now) {
         own.moving = moving;
         own.announced = true;
         send_look(id, own, trains, false);
+        send_view(id, own, trains, now, false);
         send_sound(id, own, trains, now);
+    }
+}
+
+void NetSession::send_view(const std::uint32_t id, Owned& own, TrainView& trains, const double now, bool whole) {
+    if (!connection_ || own.train == 0 || !car_views_) return;
+    if (now >= own.next_view_whole) whole = true;
+    if (!whole && now < own.next_view) return;
+    own.next_view = now + 0.25;
+    if (whole) own.next_view_whole = now + 5.0;
+    const auto look = trains.look_of(own.train);
+    const auto sound = trains.sound_state_of(own.train);
+    own.views_sent.resize(look.size());
+    for (std::size_t car = 0; car < look.size(); ++car) {
+        net::OpenrtsCarView view;
+        view.train = id;
+        view.car = static_cast<std::uint32_t>(car);
+        view.whole = whole;
+        view.lights.reserve(look[car].lights.size());
+        for (const auto& l : look[car].lights) view.lights.push_back(l.on ? 1 : 0);
+        // Its streams only with its sound playing here (sound off: none,
+        // not "all silent").
+        if (car < sound.size())
+            for (const auto& s : sound[car].streams) view.streams.push_back(static_cast<std::uint16_t>((std::min<std::uint32_t>)(s.current, 0xFFFF)));
+        if (view.lights.empty() && view.streams.empty()) continue;
+        auto& sent = own.views_sent[car];
+        if (!whole && sent.first == view.lights && sent.second == view.streams) continue;
+        sent = {view.lights, view.streams};
+        // A newer view of the car takes a queued one's place.
+        connection_->send(net::id(net::Package::openrts_car_view), net::encode_openrts_car_view(view),
+                          ((std::uint64_t{car} << 32) | id) + 1);
     }
 }
 

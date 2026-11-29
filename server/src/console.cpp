@@ -50,6 +50,8 @@ constexpr const char* help_text =
     "  assign <train> <nick>          give a player a train (they drive it)\n"
     "  unassign <train>               take it back (it stands, STATIC)\n"
     "  kind <train> static|player|loose  its kind changed where it stands\n"
+    "  head <train> first|last|cab   its head at its first or last car's end, or as its driver's cab says\n"
+    "  way <train> ahead|back|auto   standing: it goes head first or backs away from its head, or head first\n"
     "  remove <train>                 delete a train\n"
     "  weather [clear|snow|rain|storm|dynamic [seed]]  the weather while the game runs (openRTS players)\n"
     "  placement save <name>          every train on the track saved (its cars, place, number, name, kind, state, chocks)\n"
@@ -559,6 +561,13 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
             out << t.id << " №" << t.number << ' ' << kind_name(t.kind) << ", " << t.cars << " cars";
             if (!t.owner.empty()) out << ", " << t.owner;
             out << (t.stands ? ", stands" : "") << (t.rear_first ? ", runs rear first" : "") << (t.placed ? "" : ", off the server's track");
+            if (const auto h = server.head_of(t.id)) {
+                out << ", head " << (h->head_at_rear ? (*h->head_at_rear ? "at its last car" : "at its first car") : "unknown")
+                    << (h->head_by_dispatcher ? " (set)" : "");
+                if (h->backing_set) out << (*h->backing_set ? ", set to back" : ", set head first");
+                if (h->motion == 1) out << ", runs head first";
+                if (h->motion == 2) out << ", backs";
+            }
             if (t.route_junctions) out << ", route holds " << t.route_junctions << " junctions";
             if (!t.where.empty()) {
                 char speed[32];
@@ -639,6 +648,21 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
                                                                     : std::nullopt;
         if (!train || !kind) return "usage: kind <train> static|player|loose";
         return done(server.set_kind(*train, *kind, error), "train " + std::to_string(*train) + " is " + std::string(arg(2)) + " now");
+    }
+    // A train's head and its way, apart (2026-11-29; RTS's ТЧД "Голова сзади").
+    if (command == "head") {
+        const auto train = number_of(arg(1));
+        const auto which = lower(arg(2));
+        if (!train || (which != "first" && which != "last" && which != "cab")) return "usage: head <train> first|last|cab";
+        const std::optional<bool> rear = which == "cab" ? std::nullopt : std::optional<bool>{which == "last"};
+        return done(server.set_head(*train, rear, error), "train " + std::to_string(*train) + "'s head: " + std::string(arg(2)));
+    }
+    if (command == "way") {
+        const auto train = number_of(arg(1));
+        const auto which = lower(arg(2));
+        if (!train || (which != "ahead" && which != "back" && which != "auto")) return "usage: way <train> ahead|back|auto";
+        const std::optional<bool> backing = which == "auto" ? std::nullopt : std::optional<bool>{which == "back"};
+        return done(server.set_way(*train, backing, error), "train " + std::to_string(*train) + "'s way: " + std::string(arg(2)));
     }
     // Placements: every train on the track saved, and put back.
     if (command == "placement") {

@@ -2075,11 +2075,18 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             return ra != rb ? ra < rb : a.distance < b.distance;
         });
     }
+    // The target signal's name from the driver's cab end too (the rear chain
+    // driven from the rear cab: before, the front's, 2026-11-29).
     std::u16string signal_name;
-    if (!request.alsn_ahead.empty() && world.route_database) {
-        const auto unit = request.alsn_ahead.front().unit;
-        if (unit >= 0 && static_cast<std::size_t>(unit) < world.route_database->signal_units.size())
-            signal_name = u16(world.route_database->signal_units[static_cast<std::size_t>(unit)].name);
+    const auto& named = request.train_direction ? request.alsn_ahead : request.alsn_behind;
+    if (world.route_database) {
+        for (const auto& g : named) {
+            if (!request.train_direction && !(g.flags & 1u)) continue; // the rear's first train signal
+            const auto unit = g.unit;
+            if (unit >= 0 && static_cast<std::size_t>(unit) < world.route_database->signal_units.size())
+                signal_name = u16(world.route_database->signal_units[static_cast<std::size_t>(unit)].name);
+            break;
+        }
     }
     for (std::size_t i = first; i < end && i < cars_.size() && i < outputs_->cars.size() && i < request.cars.size(); ++i) {
         const auto found = klub_.find(cars_[i].key);

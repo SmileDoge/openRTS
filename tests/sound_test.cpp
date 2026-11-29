@@ -367,6 +367,44 @@ Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) Distance ( 500 ) ) Str
     check(sink.voices.size() == 3 && sink.seeks.size() == 1, "one-shots start at 0");
 }
 
+// Another client's state set right (openrts_car_view, 2026-11-29): a horn
+// whose release was missed stops when the owner's stream is silent; a
+// stream left as it is stays; a silent one starts on the owner's trigger.
+void test_sync() {
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(
+Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) Distance ( 500 ) ) Streams ( 2
+    Stream ( Triggers ( 2 Discrete_Trigger ( 8 StartLoopRelease ( 1 File ( "horn.wav" -1 ) ) )
+                          Discrete_Trigger ( 9 ReleaseLoopRelease ( ) ) ) )
+    Stream ( Triggers ( 1 Initial_Trigger ( StartLoop ( 1 File ( "idle.wav" -1 ) ) ) ) ) ) ) ))"));
+    const auto clip = test_clip();
+    audio::SoundInstance sound(script, script->groups.at(0), formats::SoundOwner::player_train, [&](const std::string&) { return clip; }, 3);
+    RecordingSink sink;
+    audio::SoundInputs inputs;
+    inputs.camera = audio::SoundCamera::external;
+    inputs[SoundVariable::distance] = 10;
+    sound.update(0.1f, inputs, sink);
+    const std::uint32_t horn = 8;
+    inputs.discrete = std::span(&horn, 1);
+    sound.update(0.1f, inputs, sink);
+    inputs.discrete = {};
+    check(sound.stream_states().at(0).current == 1 && sound.stream_states().at(1).current == 1, "the horn and the idle loop play");
+    const auto voices = sink.voices.size();
+    // The owner's horn released long ago, its idle as here: the horn stops,
+    // the idle is not touched.
+    sound.sync({0, audio::SoundInstance::leave});
+    sound.update(0.1f, inputs, sink);
+    check(sound.stream_states().at(0).current == 0, "sync stops a horn the owner has silent");
+    check(sound.stream_states().at(1).current == 1 && sink.voices.size() == voices, "a stream left as it is keeps its loop, nothing new");
+    // In sync already: nothing restarts.
+    sound.sync({0, 1});
+    sound.update(0.1f, inputs, sink);
+    check(sink.voices.size() == voices, "a stream already as the owner's is not restarted");
+    // The owner blows the horn and the trigger was missed here.
+    sound.sync({1, audio::SoundInstance::leave});
+    sound.update(0.1f, inputs, sink);
+    check(sound.stream_states().at(0).current == 1 && sink.voices.size() == voices + 1, "sync starts the owner's horn");
+}
+
 // Fade on a start: a loop comes in over it, a one-shot starts at its
 // volume (rts1.exe 0x4A8C00 sets the fade timer for StartLoop and
 // StartLoopRelease only). The ЭД9М's doors (PlayOneShot ... Fade ( 2.0 ))
@@ -1405,6 +1443,7 @@ int main(int argc, char** argv) {
     test_default_distances();
     test_crossed_distances();
     test_loop_phase();
+    test_sync();
     test_one_shot_fade();
     test_day_night();
     test_cab_round_trip();

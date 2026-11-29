@@ -727,6 +727,21 @@ void game() {
             old.resize(old.size() - 4); // no segment count: a server before
             const auto read = net::decode_console_state(old);
             check(read && read->trains.size() == 1 && read->segments.empty(), "console_state without segments (an older server)");
+            // A car's whole view (openrts_car_view, 2026-11-29): an ЭД9М's 275
+            // lights (its destination board's sprites) in 35 bytes, the ones
+            // out as well as the ones on, and its sound's streams.
+            net::OpenrtsCarView view{.train = 7, .car = 3, .whole = true};
+            for (std::size_t k = 0; k < 275; ++k) view.lights.push_back(k % 3 == 0 ? 1 : 0);
+            view.streams = {0, 2, 0, 1, 65535};
+            const auto view_bytes = net::encode_openrts_car_view(view);
+            const auto view_back = net::decode_openrts_car_view(view_bytes);
+            check(view_back && view_back->train == 7 && view_back->car == 3 && view_back->whole && view_back->lights == view.lights &&
+                      view_back->streams == view.streams && view_bytes.size() == 4 + 4 + 1 + 2 + 35 + 2 + 2 * 5,
+                  "openrts_car_view both ways: every light, on and off, and the streams");
+            auto longer = view_bytes;
+            longer.push_back(9); // a later field
+            check(net::decode_openrts_car_view(longer).has_value(), "openrts_car_view with a later field still reads");
+            check(!net::decode_openrts_car_view(net::ByteView(view_bytes.data(), 12)).has_value(), "a cut openrts_car_view does not read");
             // Rear first (0.52.0): bit 1 of the stands byte only while it
             // stands; moving, the speed's sign. A console before reads the
             // byte as a bool, so a moving train must still send 0.
@@ -867,18 +882,22 @@ void fast_positions() {
     const auto body = net::encode_openrts_motion(m);
     const auto back = net::decode_openrts_motion(body);
     check(back && back->train == 1 && back->sent_ms == 1234 && back->node == 1 && back->offset == 50.0f && back->speed == 12.5f &&
-              back->acceleration == 0.3f && back->rear_cab == 0xFF && body.size() == 26,
-          "fast positions: the motion's 26 bytes read back (the cab end since 2026-11-28)");
+              back->acceleration == 0.3f && back->rear_cab == 0xFF && back->cab_car == 0xFFFF && body.size() == 28,
+          "fast positions: the motion's 28 bytes read back (the cab end since 2026-11-28, its car since 2026-11-29)");
     {
-        // An older openRTS's 25 bytes: no cab end.
-        auto old = body;
-        old.pop_back();
-        const auto read = net::decode_openrts_motion(old);
+        // Older openRTS's: 26 bytes (no cab car), 25 (no cab end either).
+        auto older = body;
+        older.resize(26);
+        const auto with_end = net::decode_openrts_motion(older);
+        check(with_end && with_end->cab_car == 0xFFFF && with_end->rear_cab == 0xFF, "a motion without the cab car reads");
+        older.pop_back();
+        const auto read = net::decode_openrts_motion(older);
         check(read && read->rear_cab == 0xFF && read->speed == 12.5f, "an older motion without the cab end reads");
         auto rear = m;
         rear.rear_cab = 1;
+        rear.cab_car = 9;
         const auto again = net::decode_openrts_motion(net::encode_openrts_motion(rear));
-        check(again && again->rear_cab == 1, "the rear cab told");
+        check(again && again->rear_cab == 1 && again->cab_car == 9, "the rear cab and its car told");
     }
     check(!net::decode_openrts_motion(net::Bytes(body.begin(), body.begin() + 20)), "fast positions: a short motion is refused");
     game.received(1, P(Package::openrts_train_motion), body);
@@ -887,6 +906,73 @@ void fast_positions() {
     m.train = 99;
     game.received(1, P(Package::openrts_train_motion), net::encode_openrts_motion(m));
     check(take(rec, 2).empty(), "fast positions: a train the server does not have goes nowhere");
+    {
+        // Its head and its way, apart (2026-11-29). Standing: no cab told,
+        // the way it last moved; its driver in the rear cab (car 2): head
+        // at its last car, routes from there; set to back: from its first
+        // car; the head set here wins over the cab; both back to as told.
+        auto h = game.head_of(1);
+        check(h && !h->head_at_rear && h->motion == 0 && !h->rear_first, "no head told: unknown, the way it last moved");
+        auto from_rear = m;
+        from_rear.train = 1;
+        from_rear.speed = 0.0f;
+        from_rear.acceleration = 0.0f;
+        from_rear.rear_cab = 1;
+        from_rear.cab_car = 1;
+        game.received(1, P(Package::openrts_train_motion), net::encode_openrts_motion(from_rear));
+        take(rec, 2);
+        h = game.head_of(1);
+        check(h && h->head_at_rear == true && !h->head_by_dispatcher && h->cab_car == 1 && h->rear_first,
+              "driven from the rear cab: the head at its last car, its routes from there");
+        check(game.set_way(1, true, error) && game.head_of(1)->rear_first == false, "set to back: its routes from its first car");
+        check(game.set_head(1, false, error) && game.head_of(1)->head_by_dispatcher && game.head_of(1)->head_at_rear == false &&
+                  game.head_of(1)->rear_first == true,
+              "the head set at its first car (over the cab), backing: routes from its last car");
+        check(game.set_head(1, std::nullopt, error) && game.set_way(1, std::nullopt, error) && game.head_of(1)->head_at_rear == true &&
+                  !game.head_of(1)->backing_set && game.head_of(1)->rear_first,
+              "both as told again: the cab's head, head first");
+        std::string unknown;
+        check(!game.set_head(99, true, unknown) && !unknown.empty(), "no such train: refused");
+        const std::vector<net::ConsoleHead> heads{{.train = 1, .head = 2, .head_by_dispatcher = true, .cab_car = 9, .way_set = 2, .motion = 1},
+                                                  {.train = 4, .head = 0}};
+        const auto heads_back = net::decode_console_heads(net::encode_console_heads(heads));
+        check(heads_back && heads_back->size() == 2 && (*heads_back)[0].head == 2 && (*heads_back)[0].head_by_dispatcher &&
+                  (*heads_back)[0].cab_car == 9 && (*heads_back)[0].way_set == 2 && (*heads_back)[0].motion == 1 && (*heads_back)[1].train == 4 &&
+                  (*heads_back)[1].cab_car == 0xFFFF,
+              "openrts_console_heads both ways");
+        const std::vector<net::ConsoleWaitingRoute> waiting{
+            {.train = 3, .why = u"junction 380 is on train 7's route", .waited = 42, .spans = {{.node = 12, .forward = false, .from = 30.5, .to = 2.0}}}};
+        const auto waiting_back = net::decode_console_waiting(net::encode_console_waiting(waiting));
+        check(waiting_back && waiting_back->size() == 1 && (*waiting_back)[0].train == 3 && (*waiting_back)[0].why == waiting[0].why &&
+                  (*waiting_back)[0].waited == 42 && (*waiting_back)[0].spans.size() == 1 && !(*waiting_back)[0].spans[0].forward &&
+                  (*waiting_back)[0].spans[0].from == 30.5,
+              "openrts_console_waiting both ways");
+        check(net::decode_console_waiting(net::encode_console_waiting({})).value().empty(), "no route waits: an empty list (clears them)");
+    }
+    {
+        // A car's whole view (2026-11-29): to the players who take it; they
+        // get a light by car_light no more when its owner sends views, an
+        // older openRTS still does.
+        const auto views = net::encode_openrts_hello(net::openrts_features | net::openrts_feature_car_view);
+        game.received(1, P(Package::openrts_hello), views);
+        const auto answer = features_of(1);
+        check(answer && (*answer & net::openrts_feature_car_view) != 0, "the server's hello says it relays car views");
+        game.received(2, P(Package::openrts_hello), views);
+        take(rec, 2);
+        net::OpenrtsCarView view{.train = 1, .car = 0, .whole = true, .lights = {1, 0, 1}, .streams = {0, 1}};
+        const net::CarLightState light{.train = 1, .car = 0, .light = 2, .lit = true};
+        game.received(1, P(Package::openrts_car_view), net::encode_openrts_car_view(view));
+        check(ids(take(rec, 2)) == std::vector<std::uint16_t>{P(Package::openrts_car_view)} && take(rec, 1).empty(),
+              "car views: Alice's reaches Bob, not her");
+        game.received(1, P(Package::car_light), net::encode_car_light(light));
+        check(take(rec, 2).empty(), "car views: Bob takes them, so no car_light");
+        game.received(2, P(Package::openrts_hello), hello);
+        take(rec, 2);
+        game.received(1, P(Package::openrts_car_view), net::encode_openrts_car_view(view));
+        check(take(rec, 2).empty(), "car views: an older openRTS gets none");
+        game.received(1, P(Package::car_light), net::encode_car_light(light));
+        check(ids(take(rec, 2)) == std::vector<std::uint16_t>{P(Package::car_light)}, "car views: an older openRTS gets the light by car_light");
+    }
     // Off: both told at once; a motion goes nowhere.
     game.set_fast_positions(false);
     const auto alice_off = features_of(1);
@@ -1727,6 +1813,110 @@ void content(const std::filesystem::path& root) {
         bool closed = true;
         for (const auto u : opened) closed = closed && signals->unit_mode(u) == simulation::UnitMode::manual;
         check(closed, "cancelled: its signals closed (manual again)");
+        {
+            // Trains one after another (МЦД, 2026-11-29): a second train on
+            // another track of the station, its route along the junctions as
+            // they stand (the first's route set them) running into the
+            // first's way. The first's route ended, the signals it opened
+            // that the second's route runs through, the second short of them,
+            // stay open for it; the rest close (rts_server.exe closes only
+            // what is left of a route ahead of its train).
+            std::string again;
+            check(game.set_route(*id, {route->signal_items(reached)}, again), "the route set again: " + again);
+            {
+                // From another track, its way needing junctions the first's
+                // route holds thrown another way: its route waits, seen with
+                // its way (2026-11-29); cancelled, it waits no more.
+                auto third = server::train_on_path(*route, "ED9M-0032 8 vag", "Краснодар-1 п.10 (груз) - Староминская п.6 (груз)", 103, error);
+                const auto aside = third ? game.add_train(std::move(*third), error) : std::nullopt;
+                std::string asked;
+                if (aside && game.set_route(*aside, {route->signal_items(reached)}, asked) && asked.find("waits") != std::string::npos) {
+                    const auto waiting = game.waiting_routes();
+                    check(waiting.size() == 1 && waiting[0].train == *aside && !waiting[0].leg.spans.empty() && !waiting[0].why.empty(),
+                          "a route through the first's junctions waits, seen with its way: " + asked);
+                    check(game.cancel_route(*aside, error) && game.waiting_routes().empty(), "cancelled: it waits no more");
+                } else {
+                    std::cout << "server content: the route from the other track did not wait: " << asked << std::endl;
+                }
+                if (aside) game.remove_train(*aside, error);
+            }
+            if (const auto way = game.route_leg(*id); way && !opened.empty()) {
+                // An opposing route (RS-9, 2026-11-29): a train at the far end
+                // of the first's way, facing back, its route to the first's
+                // first signal through the same junctions, set as the first
+                // passes them but the other way: it waits.
+                auto fourth = server::train_on_path(*route, "ED9M-0032 8 vag", "Краснодар-1 п.10 (груз) - Староминская п.6 (груз)", 104, error);
+                const auto spare = fourth ? game.add_train(std::move(*fourth), error) : std::nullopt;
+                std::uint32_t facing_back = 0;
+                if (const auto at = way->at(way->length() - 100.0); spare && at) {
+                    const auto moved = server::replace_train(game, *route, *spare, simulation::TrackLocation{at->node, at->offset, !at->forward},
+                                                             std::nullopt, &facing_back);
+                    std::cout << "server content: a train at the far end facing back: " << moved << std::endl;
+                }
+                std::vector<std::uint32_t> first_items;
+                if (const auto items = signals->unit_items(opened.front()); !items.empty()) first_items = {items.front()};
+                std::string asked;
+                if (facing_back && !first_items.empty() && game.set_route(facing_back, {first_items}, asked)) {
+                    check(asked.find("waits") != std::string::npos && asked.find("the other way") != std::string::npos,
+                          "an opposing route through the first's junctions waits: " + asked);
+                    game.cancel_route(facing_back, error);
+                } else {
+                    std::cout << "server content: no opposing route to try: " << asked << std::endl;
+                }
+                if (facing_back) game.remove_train(facing_back, error);
+                else if (spare) game.remove_train(*spare, error);
+            }
+            auto second = server::train_on_path(*route, "ED9M-0032 8 vag", "Краснодар-1 п.10 (груз) - Староминская п.6 (груз)", 102, error);
+            const auto behind = second ? game.add_train(std::move(*second), error) : std::nullopt;
+            check(behind.has_value(), "a second train at the station: " + error);
+            // Put on the first's way, its head 280 m past the first's (its cars behind it).
+            std::uint32_t second_id = behind.value_or(0);
+            if (const auto way = game.route_leg(*id); behind && way) {
+                if (const auto at = way->at(280.0)) {
+                    const auto moved = server::replace_train(game, *route, *behind, *at, std::nullopt, &second_id);
+                    std::cout << "server content: the second train moved onto the first's way: " << moved << std::endl;
+                }
+            }
+            if (behind && second_id != 0) {
+                const auto behind_id = second_id;
+                const auto* const behind = &behind_id;
+                // Following the first on its way: its route through the first's
+                // junctions, in place and passed the same way, is set at once
+                // (they share them; RS-9, 2026-11-29); the route laid next
+                // replaces it.
+                std::string asked;
+                check(game.set_route(*behind, {route->signal_items(reached)}, asked) && asked.find("waits") == std::string::npos &&
+                          game.waiting_routes().empty(),
+                      "a following train's route through the first's junctions is set at once: " + asked);
+                std::string laid;
+                check(game.lay_route(*behind, 6000.0, false, laid), "the second train's route: " + laid);
+                check(game.waiting_routes().empty(), "its waiting route dropped by the route laid");
+                const auto leg = game.route_leg(*behind);
+                check(game.cancel_route(*id, error), "the first's route cancelled: " + error);
+                std::size_t on_second = 0;
+                bool right = leg.has_value();
+                for (const auto u : opened) {
+                    bool on = false;
+                    for (const auto h : signals->unit_heads(u)) {
+                        const auto& head = signals->heads()[h];
+                        std::size_t span = 0;
+                        const auto at = head.placed && leg ? leg->locate(head.node, head.offset, 0, &span) : std::nullopt;
+                        on = on || (at && span < leg->spans.size() && leg->spans[span].forward == head.forward);
+                    }
+                    on_second += on ? 1 : 0;
+                    right = right && (signals->unit_mode(u) == simulation::UnitMode::open) == on;
+                }
+                std::cout << "server content: the first's route cancelled, " << on_second << " of its " << opened.size()
+                          << " signals on the second's route" << std::endl;
+                check(right, "open after the first's route: exactly those on the second's route");
+                check(game.cancel_route(*behind, error), "the second's route cancelled: " + error);
+                bool shut = true;
+                for (const auto u : opened) shut = shut && signals->unit_mode(u) == simulation::UnitMode::manual;
+                check(shut, "and then all closed");
+                check(game.remove_train(*behind, error), "the second train removed: " + error);
+            }
+            game.cancel_route(*id, error);
+        }
         take(rec, 1);
         check(old_leg.has_value() && !old_leg->spans.empty(), "the signal route's leg for the map's request");
         if (old_leg && !old_leg->spans.empty()) {

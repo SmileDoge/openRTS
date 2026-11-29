@@ -642,11 +642,14 @@ private:
             const ImU32 colour = segment.state == 0 ? IM_COL32(120, 120, 120, 200)
                                : segment.state == 3 ? IM_COL32(0, 120, 0, 220)
                                                     : IM_COL32(0, 200, 60, 200);
-            map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = colour, .width = 6.0f});
+            map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = colour, .width = 6.0f, .over = true});
         }
+        // The routes by signals waiting for their junctions (orange).
+        for (const auto& w : game.waiting_routes())
+            map_.lines.push_back({.points = map_.along(w.leg, 0.0, w.leg.length()), .colour = IM_COL32(255, 140, 0, 210), .width = 5.0f, .over = true});
         for (const auto& t : game.trains()) {
             if (const auto leg = game.route_leg(t.id)) {
-                map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = IM_COL32(0, 190, 0, 160), .width = 4.0f});
+                map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = IM_COL32(0, 190, 0, 160), .width = 4.0f, .over = true});
             }
             const auto cars = game.train_cars(t.id);
             if (cars.empty()) continue;
@@ -671,7 +674,7 @@ private:
             if (routing_.preview.ok)
                 map_.lines.push_back({.points = map_.along(routing_.preview.leg, 0.0, routing_.preview.leg.length()),
                                       .colour = routing_.request.shunting ? IM_COL32(230, 230, 230, 230) : IM_COL32(0, 120, 255, 220),
-                                      .width = 7.0f});
+                                      .width = 7.0f, .over = true});
         }
         map_.overlay = [this](ImDrawList* draw) {
             draw_route_marks(draw);
@@ -1198,6 +1201,38 @@ private:
                 }
             } else if (ImGui::MenuItem(trf("Take it back from %s", it->owner.c_str()).c_str())) {
                 report(game.unassign(id, error), trf("train %u taken back", id), error);
+            }
+            // Its head and its way, two things (2026-11-29; RTS's ТЧД "Голова
+            // сзади"): the head as its driver's cab says or as set here.
+            if (const auto h = game.head_of(id)) {
+                const std::string head = h->head_at_rear ? (*h->head_at_rear ? tr("at its last car") : tr("at its first car")) : tr("unknown");
+                if (ImGui::BeginMenu(trf("Head: %s%s", head.c_str(), h->head_by_dispatcher ? tr(" (set here)") : "").c_str())) {
+                    if (ImGui::MenuItem(tr("At the first car"), nullptr, h->head_by_dispatcher && h->head_at_rear == false))
+                        report(game.set_head(id, false, error), trf("train %u: head at its first car", id), error);
+                    if (ImGui::MenuItem(tr("At the last car (head at the rear)"), nullptr, h->head_by_dispatcher && h->head_at_rear == true))
+                        report(game.set_head(id, true, error), trf("train %u: head at its last car", id), error);
+                    if (ImGui::MenuItem(tr("By the driver's cab"), nullptr, !h->head_by_dispatcher))
+                        report(game.set_head(id, std::nullopt, error), trf("train %u: head by its driver's cab", id), error);
+                    ImGui::EndMenu();
+                }
+                const char* way = h->motion == 1 ? tr("runs head first") : h->motion == 2 ? tr("backs (away from its head)")
+                                : h->motion == 3 ? tr("moves (its head unknown)") : h->backing_set == true ? tr("stands; goes back next (set here)")
+                                : h->backing_set == false ? tr("stands; goes head first next (set here)") : tr("stands; goes head first next");
+                if (ImGui::BeginMenu(trf("Way: %s", way).c_str())) {
+                    if (ImGui::MenuItem(tr("Head first"), nullptr, h->backing_set == false))
+                        report(game.set_way(id, false, error), trf("train %u: head first", id), error);
+                    if (ImGui::MenuItem(tr("Backing"), nullptr, h->backing_set == true))
+                        report(game.set_way(id, true, error), trf("train %u: backing", id), error);
+                    if (ImGui::MenuItem(tr("As it goes"), nullptr, !h->backing_set))
+                        report(game.set_way(id, std::nullopt, error), trf("train %u: its way as it goes", id), error);
+                    ImGui::EndMenu();
+                }
+            }
+            // A route by signals waiting for its junctions (orange on the map).
+            for (const auto& w : game.waiting_routes()) {
+                if (w.train != id) continue;
+                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.0f, 1.0f), "%s", trf("Its route waits: %s", w.why.c_str()).c_str());
+                if (ImGui::MenuItem(tr("Stop waiting"))) report(game.cancel_route(id, error), trf("train %u's waiting route dropped", id), error);
             }
             if (ImGui::MenuItem(tr("Set a route"))) start_routing(id, false);
             if (game.route_request(id) && ImGui::MenuItem(tr("Edit the route"))) start_routing(id, true);
@@ -1854,10 +1889,10 @@ private:
             if (!choice) return;
             const auto* leg = station_routes.leg_of(station_routes.routes()[choice->route], choice->reverse);
             if (!leg) return;
-            map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = colour, .width = 8.0f});
+            map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = colour, .width = 8.0f, .over = true});
             // And the way to it from where the routes are looked for from, thin.
             if (const auto* way = way_to(*choice)) {
-                map_.lines.push_back({.points = map_.along(*way, 0.0, way->length()), .colour = (colour & 0x00FFFFFFu) | 0x90000000u, .width = 4.0f});
+                map_.lines.push_back({.points = map_.along(*way, 0.0, way->length()), .colour = (colour & 0x00FFFFFFu) | 0x90000000u, .width = 4.0f, .over = true});
             }
         };
         add(picked_, IM_COL32(230, 0, 200, 230));

@@ -589,6 +589,77 @@ median 0.24). No loss on one computer: the main gain is where packages
 are lost. `openrts.net_world` puts shuffled and repeated motions in order. The test `openrts.server` runs the offer, the hello,
 a package each way and the way back to TCP on the loopback.
 
+## Car views (openRTS's own, 2026-11-29)
+
+RTS sends a train's lights by `car_light`, one light at a time, and only
+its changes; a player loading the train gets the lit ones. Its sounds go by
+their triggers. A change missed — the player beyond the 3 km audience then,
+reconnected, or the train re-laid — stays: a light out on the owner's train
+lit for ever, a horn whose release was missed sounding for ever, different
+for each player (testers 2026-11-28; "since RTS").
+
+- **`openrts_car_view` (`0x45E8`)**: a car as its owner shows it, whole. The
+  layout is u32 train, u32 car and u8 flags, where bit 0 means the periodic
+  whole. Then come u16 lights with a bit each (light k in byte k/8, bit k%8:
+  on), then u16 streams with a u16 each: the exterior sound's streams, the
+  trigger whose loop plays + 1, 0 silent. Later fields may follow.
+  - Sent on a change, at most 4 times a second, and whole every 5 s, every
+    car, and at once when another player asks for the train's look
+    (`state_request` 2).
+  - A destination board of sprites, hundreds of lights, is one package a car.
+- **The hello's feature 4** (`net::openrts_feature_car_view`). A player
+  sends it: it takes the package. The server's answer has it: it relays the
+  package.
+  - The server relays a view, like `car_light`, to the players within 3 km,
+    but only to those with the feature.
+  - When both the sender and the player have it, the server sends that
+    player no `car_light`: he has every light from the views. An older
+    openRTS still gets `car_light`.
+- **The receiver** sets every light of the car, the ones out too. On a whole,
+  it sets a sound stream as the owner's only where the owner's stream stood
+  the same as in the whole before (5 s) and differs here. A change on its way
+  — the horn just blown, its trigger still to come — is not cut;
+  `SoundInstance::sync` stops a stream the owner has silent (`restore`
+  leaves those). The streams are compared only when both sides have as many,
+  the same group.
+- **A train given to another player** draws its lights and plays its sound
+  only from what the new owner sends, not from its stopped DLLs.
+
+## Head and way (openRTS's own, 2026-11-29)
+
+A train's **head** and its **way** are two things.
+
+- **The head** is the end it is driven from. Only the client knows it; the
+  server sees cars.
+  - `0x45EE` carries the driver's cab end (the trailing u8, since
+    2026-11-28) and, since 2026-11-29, a trailing u16: the car he drives
+    from, 0-based, 0xFFFF unknown.
+  - The dispatcher may set the head himself, at the first or the last car's
+    end (RTS's ТЧД "Голова сзади", a console-only flag there). The setting
+    wins over the cab until set back to "by the cab".
+  - "First" and "last" name the ends of the car list, which says nothing of
+    the track: a coupling or a cut drops what the dispatcher set, and the
+    cab car until it is told again.
+- **The way.** Moving, it goes head first or backs, away from its head.
+  Standing, it goes head first next unless the dispatcher set it to back;
+  that setting goes once it moves.
+- **The routes.** Moving, they are laid the way it runs. Standing, from its
+  head, or from the other end when set to back. With no head known, the way
+  it last moved.
+- **`openrts_console_heads` (`0x45E7`)**, server → consoles with each
+  `console_state`: u32 count, then per train u32 train, u8 head (0 unknown,
+  1 its first car's end, 2 its last car's), u8 flags (1 set by the
+  dispatcher), u16 cab car, u8 the way set (0 none, 1 head first, 2
+  backing) and u8 motion (0 stands, 1 head first, 2 backing, 3 moving with
+  its head unknown). Consoles before it leave it. The commands are the
+  console's `head` and `way` (docs/server.md).
+- **`openrts_console_waiting` (`0x45E6`)**, server → consoles with each
+  `console_state`: the routes by signals waiting for their junctions. It is
+  u32 count, then per route u32 train, text_u32 why (the server's words),
+  u32 seconds waited, u32 spans and per span u32 node, u8 forward, f64
+  from, f64 to. The spans are its way as last planned, drawn orange on the
+  map. An empty list clears them.
+
 ## Tests
 
 - `openrts.net`: fields and strings both ways, nested packages, broken

@@ -203,6 +203,8 @@ struct TrainView::Car {
     std::optional<std::array<float, 8>> remote_sound_vars;
     // Its owner's whole sound state (0x463A) until its sound object is made.
     std::vector<std::uint32_t> remote_sound_restore;
+    // The streams of the owner's last whole view (openrts_car_view).
+    std::vector<std::uint16_t> view_streams;
     // The driven train's sound for the network (take_driven_sound).
     std::vector<std::uint32_t> net_triggers;
     std::array<float, 8> net_vars{};
@@ -2171,6 +2173,13 @@ void TrainView::set_helper_output(const std::size_t car, dllhost::CarOutput outp
     auto& pending = units_.front().cars[car].pending_cab_triggers;
     for (const auto code : output.sound_cab) pending.push_back(code);
     output.sound_cab.clear();
+    // The libraries' (update_aux_sounds plays them for the helper).
+    auto& aux = units_.front().cars[car].pending_aux_triggers;
+    if (aux.size() < output.aux_sound.size()) aux.resize(output.aux_sound.size());
+    for (std::size_t k = 0; k < output.aux_sound.size(); ++k) {
+        for (const auto code : output.aux_sound[k].triggers) aux[k].push_back(code);
+        output.aux_sound[k].triggers.clear();
+    }
     // A switch the hands moved stays shown there until the engineer's answer.
     helper_outputs_[car] = std::move(output);
 }
@@ -2197,11 +2206,14 @@ std::optional<dllhost::CarOutput> TrainView::helper_output(const std::size_t car
     const auto* out = cab_state(car);
     if (!out) return std::nullopt;
     // The cab only: the exterior's sounds, lights and doors reach the
-    // helper as every other client's (the trains' own packages).
+    // helper as every other client's (the trains' own packages). The
+    // libraries' sounds with the triggers since the last (the САВПЭ's
+    // voice, heard in the cab).
     dllhost::CarOutput copy = *out;
     copy.sound_ext.clear();
     copy.messages.clear();
-    copy.aux_sound.clear();
+    auto& aux = helper_aux_triggers_[car];
+    for (std::size_t k = 0; k < copy.aux_sound.size(); ++k) copy.aux_sound[k].triggers = k < aux.size() ? std::exchange(aux[k], {}) : std::vector<std::uint16_t>{};
     copy.exhausts.clear();
     copy.doors.clear();
     copy.light_flags.clear();
@@ -2330,6 +2342,13 @@ void TrainView::spring_brake_handles() {
         if (spring.id < 0 || static_cast<std::size_t>(spring.id) >= out->switches.size()) continue;
         if (out->switches[static_cast<std::size_t>(spring.id)].state != spring.from) continue;
         if (mouse_down_ || legacy_->key_held(static_cast<std::uint32_t>(spring.id), spring.direction)) continue;
+        // Once, and again only if it is still there half a second later: the
+        // handle goes back over some steps, and each set played the switch's
+        // sound (testers 2026-11-29: the КПТ back from I to II sounded many
+        // times).
+        const double now = step_time();
+        if (const auto asked = spring_asked_.find(spring.id); asked != spring_asked_.end() && now - asked->second < 0.5) continue;
+        spring_asked_[spring.id] = now;
         legacy_->set_switch(static_cast<std::uint32_t>(spring.id), spring.to);
     }
 }
@@ -4345,6 +4364,34 @@ void TrainView::set_remote_light(const std::uint64_t id, const std::size_t car, 
     for (auto& unit : units_) {
         if (unit.train->id() != id || !unit.remote || car >= unit.cars.size()) continue;
         lights_of(unit.cars[car]).set_sent(light, on);
+    }
+}
+
+void TrainView::set_remote_view(const std::uint64_t id, const std::size_t car, const std::vector<std::uint8_t>& lights,
+                                const std::vector<std::uint16_t>& streams, const bool whole) {
+    for (auto& unit : units_) {
+        if (unit.train->id() != id || !unit.remote || car >= unit.cars.size()) continue;
+        auto& c = unit.cars[car];
+        auto& lit = lights_of(c);
+        for (std::size_t k = 0; k < lights.size(); ++k) lit.set_sent(k, lights[k] != 0);
+        if (!whole) continue;
+        if (c.sound && !streams.empty() && c.view_streams.size() == streams.size()) {
+            const auto here = c.sound->stream_states();
+            if (here.size() == streams.size()) {
+                std::vector<std::uint32_t> want(streams.size(), audio::SoundInstance::leave);
+                bool any = false;
+                for (std::size_t s = 0; s < streams.size(); ++s) {
+                    if (c.view_streams[s] != streams[s] || here[s].current == streams[s]) continue;
+                    want[s] = streams[s];
+                    any = true;
+                }
+                if (any) {
+                    std::cout << "net: train " << id << " car " << car + 1 << ": its sound set as its owner's" << std::endl;
+                    c.sound->sync(want);
+                }
+            }
+        }
+        c.view_streams = streams;
     }
 }
 
@@ -7078,6 +7125,17 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
                 for (std::size_t i = 0; i < p.exterior.size() && i < unit.cars.size(); ++i) {
                     auto& pending = unit.cars[i].pending_triggers;
                     pending.insert(pending.end(), p.exterior[i].begin(), p.exterior[i].end());
+                }
+                // The libraries' triggers of a cab a helper watches, for him.
+                for (std::size_t i = 0; t == 0 && i < p.aux.size() && i < unit.cars.size(); ++i) {
+                    const auto watched = helper_watched_until_.find(i);
+                    if (watched == helper_watched_until_.end() || watched->second < helper_clock_) continue;
+                    auto& sent = helper_aux_triggers_[i];
+                    if (sent.size() < p.aux[i].size()) sent.resize(p.aux[i].size());
+                    for (std::size_t k = 0; k < p.aux[i].size(); ++k) {
+                        for (const auto code : p.aux[i][k]) sent[k].push_back(static_cast<std::uint16_t>(code));
+                        if (sent[k].size() > 256) sent[k].erase(sent[k].begin(), sent[k].end() - 256);
+                    }
                 }
                 for (std::size_t i = 0; i < p.cab.size() && i < unit.cars.size(); ++i) {
                     auto& pending = unit.cars[i].pending_cab_triggers;
@@ -10579,6 +10637,24 @@ void TrainView::feed_world(const Unit& unit) {
         for (const auto& s : world.alsn_passing) std::cout << " [" << s.distance << " f" << s.flags << " a" << s.aspect[0] << "]";
         std::cout << std::endl;
     }
+    // The DLLs' Cabin::Signal from the driver's cab end, not from the end the
+    // train last moved towards: standing after a cab change, the rear cab got
+    // the signal ahead of the front (2026-11-29; RTS: the leading cab by the
+    // train's +4 bit 0x40, set by the cab).
+    if (from_rear) {
+        for (const auto& p : signals_->positions(train, false)) {
+            if (p.distance <= passing || !(p.flags & 1u)) continue;
+            dllhost::SignalInput s;
+            s.distance = static_cast<float>(p.distance);
+            for (auto& a : s.aspect) a = p.aspect[0];
+            s.speed_limit = p.speed;
+            s.unit = unit_of(p.object);
+            world.signals_ahead.push_back(s);
+            world.signal = {.limit = -1.0f, .next_limit = p.speed, .distance = static_cast<float>(p.distance)};
+            break;
+        }
+        return;
+    }
     const auto next = signals_->ahead(train);
     if (!next.valid) return;
     dllhost::SignalInput s;
@@ -11040,9 +11116,11 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
         if (lights.empty()) continue;
         // Far trains' lights are not worked out (RTS: only cars in sight).
         if (u != 0 && i < each.current.size() && glm::distance(local(each.current[i].front), eye) > 3000.0f) continue;
-        const auto* out = dll_car(u, i) ? dll_output(u, i) : nullptr;
+        // A remote train's lights are only what its owner sent, also one
+        // that was ours: its DLLs stop where they were given away, and their
+        // last lights stayed lit over the new owner's (2026-11-29).
+        const auto* out = !each.remote && dll_car(u, i) ? dll_output(u, i) : nullptr;
         const bool engine = car.definition->engine.has_value();
-        // A remote train's lights are only what its owner sent.
         std::vector<bool> wanted;
         auto& car_lights = lights_of(car);
         if (each.remote) {
@@ -11703,7 +11781,9 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
         // stops above it, its volume 0 beyond 870 m: with 0 on the straight
         // it went on at full volume after the curve, standing too.
         inputs[formats::SoundVariable::radius] = state.radius == 0.0f ? 1.0e7f : std::abs(state.radius);
-        const auto* dll_vars = dll_sound_variables(u, i);
+        // Not a remote train's (one given away keeps its DLLs, stopped: their
+        // last variables held its sound over the owner's, 2026-11-29).
+        const auto* dll_vars = unit.remote ? nullptr : dll_sound_variables(u, i);
         if (dll_vars) {
             // The DLL sets the engine variables itself (SMSObject Var1..Var8).
             for (int k = 0; k < 8; ++k)
@@ -12029,7 +12109,11 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
     // ExternalCam a car out of it, SingleWagon the player's own engine.
     const bool player_train = u == 0 && unit.role == Role::driven;
     const bool host = legacy_ && unit.host_train != SIZE_MAX && car.definition->engine;
-    if (!host) {
+    // A helper: the engineer's cab he is in, its libraries' triggers and
+    // variables from the engineer's stream (helper_output).
+    const auto streamed = helping_ && u == 0 && car.definition->engine ? helper_outputs_.find(i) : helper_outputs_.end();
+    const bool helped = streamed != helper_outputs_.end();
+    if (!host && !helped) {
         for (auto& aux : car.aux_sounds) {
             if (aux.instance) aux.instance->stop(sound);
             if (aux.alerts) aux.alerts->stop(sound);
@@ -12065,7 +12149,7 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
             }
         }
     }
-    const bool in_car = player_train && viewing_inside() && i == cab_car_;
+    const bool in_car = (player_train && viewing_inside() && i == cab_car_) || (helped && viewing_inside() && i == engineer_car_);
     static const std::vector<std::uint32_t> none;
     const auto owner = formats::SoundOwner::player_train;
     for (auto& aux : car.aux_sounds) {
@@ -12124,7 +12208,7 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
                                         + " " + car.definition->name + " library " + library.name);
         }
         audio::SoundInputs inputs = exterior;
-        inputs.camera = player_train ? sound_camera() : audio::SoundCamera::external;
+        inputs.camera = player_train || helped ? sound_camera() : audio::SoundCamera::external;
         const auto here = pose(unit, i);
         const glm::vec3 centre = (here.front + here.rear) * 0.5f;
         glm::vec3 forward = here.front - here.rear;
@@ -12151,7 +12235,13 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
             if (room != audio::InteriorAcoustics::outside) inputs.gain = listener_cab_->sound_transmission(room, listener_room_);
         }
         const auto t = unit.host_train;
-        const auto* vars = library.sound_own_stack ? legacy_->aux_sound_variables(t, i, aux.library) : legacy_->sound_variables(t, i);
+        const std::array<float, 8>* vars = nullptr;
+        if (helped) {
+            const auto& o = streamed->second;
+            vars = library.sound_own_stack ? (aux.library < o.aux_sound.size() ? &o.aux_sound[aux.library].vars : nullptr) : &o.sms_ext;
+        } else {
+            vars = library.sound_own_stack ? legacy_->aux_sound_variables(t, i, aux.library) : legacy_->sound_variables(t, i);
+        }
         if (vars) {
             for (int k = 0; k < 8; ++k)
                 inputs.variables[static_cast<std::size_t>(formats::SoundVariable::variable1) + static_cast<std::size_t>(k)] =
