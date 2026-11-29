@@ -80,6 +80,7 @@ KlubParameters klub_parameters(const formats::EngineDefinition& engine) {
     p.lamp = 0;
     p.backlight = 0;
     auto& k = p.settings;
+    k.epk_fitted = !engine.no_epk; // the folder's NOEPK.json
     int power_count = 0, cab_count = 1, saut_power_count = 0;
     std::vector<std::pair<int, std::int32_t>> power, saut_power;
     // A cab's id by its name: the first given, as RTS finds a parameter by
@@ -219,6 +220,7 @@ RecorderParameters recorder_parameters(const formats::EngineDefinition& engine) 
         return static_cast<std::int32_t>(value(base + std::to_string(cab), -1.0f));
     };
     auto& k = p.settings;
+    k.epk_fitted = !engine.no_epk; // the folder's NOEPK.json
     k.setup = static_cast<std::uint32_t>(value("sl_setup", 0.0f));
     k.klub_setup = static_cast<std::uint32_t>(value("pb_setup", 0.0f));
     p.trans_sound = value("trans_sound", 0.0f) == 1.0f;

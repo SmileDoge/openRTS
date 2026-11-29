@@ -357,6 +357,14 @@ struct EngineDefinition {
     // DieselSmokeEffect* (defaults for the exhausts' Magnitude and Rate).
     float smoke_initial_magnitude{}, smoke_max_magnitude{}, smoke_initial_rate{}, smoke_max_rate{};
     std::vector<DieselExhaust> exhausts;
+    // openRTS content markers in the locomotive's TRAINSET folder
+    // (load_wagon, docs/ru/train.md "Маркеры локомотива"):
+    // NOEPK.json: no ЭПК. Its vigilance still whistles, but the КЛУБ and
+    // the speed recorder do not vent the brake pipe through an ЭПК.
+    bool no_epk = false;
+    // DEFBRAKE.json: the locomotive keeps Brakes.dll's/RTS's brakes; the
+    // player's choice of openRTS's brakes does not replace them.
+    bool default_brakes = false;
 };
 
 struct WagonDefinition {

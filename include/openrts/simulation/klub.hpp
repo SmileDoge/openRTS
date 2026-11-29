@@ -117,6 +117,10 @@ struct KlubSettings {
     bool block_mode = false;     // BLOCK_MODE (the БЛОК's whistle codes)
     std::uint32_t screen_type = 0;  // KLUB_BILTYPE (2: the ЭП2К's screen)
     bool block_scale_150 = false;   // BLOCK_MODE 1: the БЛОК's bars to 150 km/h (else 300)
+    // openRTS: the locomotive has an ЭПК (NOEPK.json clears it). Without
+    // one the vigilance still whistles, but nothing vents the pipe through
+    // it and no ЭПК bit is written; the КОН and ТСКБМ stay.
+    bool epk_fitted = true;
 };
 
 // What the КЛУБ gets this step.

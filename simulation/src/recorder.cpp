@@ -696,9 +696,16 @@ void step_mu(RecorderState& s, const RecorderSettings& k, const RecorderInputs& 
                 }
             }
             if (s.flags & recorder_flag::overdue) {
-                s.vented = 1.0f;
-                s.epk_bit = true;
-                out.vent = true;
+                if (k.epk_fitted) {
+                    s.vented = 1.0f;
+                    s.epk_bit = true;
+                    out.vent = true;
+                } else {
+                    // No ЭПК (NOEPK.json): the vigilance is overdue, but
+                    // there is no valve to vent the pipe.
+                    s.vented = 0.0f;
+                    s.epk_bit = false;
+                }
             }
         } else {
             // The ЭПК key on, the ALSN not powered.
@@ -1027,7 +1034,7 @@ void step_recorder(RecorderState& s, const RecorderSettings& k, const RecorderIn
         if (s.kon_timer < 12.0f) {
             if ((in.speed > 0.1 || in.speed < -0.1) && ((in.cylinder < 0.7 && in.independent < 0.7) || in.bypass))
                 s.kon_timer = in.dt + s.kon_timer;
-        } else {
+        } else if (k.epk_fitted) {
             s.vented = 1.0f;
             s.epk_bit = true;
             out.vent = true;
@@ -1035,7 +1042,7 @@ void step_recorder(RecorderState& s, const RecorderSettings& k, const RecorderIn
     } else {
         s.kon_timer = 0.0f;
     }
-    if (s.flags & f::overdue) {
+    if ((s.flags & f::overdue) && k.epk_fitted) {
         s.vented = 1.0f;
         out.vent = true;
         s.epk_bit = true;

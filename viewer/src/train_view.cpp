@@ -3273,7 +3273,9 @@ BrakeSettingsStatus TrainView::brake_settings_status() {
         out.train = std::string(tr("RTS's air and Brakes.dll.")) + launcher;
         return out;
     }
-    std::string text = own_brakes_ == 1 && parameters.understood() ? tr("openRTS's brakes") : tr("Brakes.dll's brakes");
+    // DEFBRAKE.json: the content keeps Brakes.dll's brakes whatever the player chose.
+    std::string text = own_brakes_ == 1 && parameters.understood() && !engine.default_brakes ? tr("openRTS's brakes")
+                                                                                             : tr("Brakes.dll's brakes");
     text += ", ";
     const auto reason = trainplugin::brakes_dll_kept_reason(engine);
     // Its КЛУБ: openRTS's when working or Brakes.dll gone; Brakes.dll's on
@@ -3291,17 +3293,22 @@ BrakeSettingsStatus TrainView::brake_settings_status() {
         if (reason.empty()) {
             text += stubbed ? tr("Brakes.dll is not loaded.") : tr("Brakes.dll goes with the next train.");
         } else {
-            const char* why = reason == "no КЛУБ"          ? tr("the locomotive has no КЛУБ")
-                              : reason == "speed recorder" ? tr("its speed recorder is still Brakes.dll's")
-                              : reason == "КПД-3"          ? tr("its КПД-3 is still Brakes.dll's")
-                              : reason == "МУ"             ? tr("its МУ blocks are still Brakes.dll's")
-                                                           : nullptr;
+            const char* why = reason == "no КЛУБ"                ? tr("the locomotive has no КЛУБ")
+                              : reason == "speed recorder"       ? tr("its speed recorder is still Brakes.dll's")
+                              : reason == "КПД-3"                ? tr("its КПД-3 is still Brakes.dll's")
+                              : reason == "МУ"                   ? tr("its МУ blocks are still Brakes.dll's")
+                              : reason == "content: default brakes" ? tr("the content asks for Brakes.dll's brakes")
+                                                                   : nullptr;
             text += why ? trf("Brakes.dll stays: %s.", why) : trf("Brakes.dll stays: a brake device openRTS does not have yet (%s).", reason.c_str());
         }
     } else {
         text += ".";
     }
     if (!stubbed) text += launcher;
+    if (engine.no_epk) {
+        text += engine.default_brakes && parameters.present ? tr(" No ЭПК in openRTS; Brakes.dll's ЭПК stays.")
+                                                            : tr(" No ЭПК (content marker).");
+    }
     out.train = text;
     return out;
 }

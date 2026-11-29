@@ -540,6 +540,42 @@ void read_exhausts(std::string_view text, TextRange block, EngineDefinition& eng
     return std::string(path.substr(0, dot + 1)) + "rts" + std::string(path.substr(dot + 1));
 }
 
+// The content markers in a locomotive's TRAINSET folder (docs/ru/train.md,
+// "Маркеры локомотива"). Their presence is the signal; their content is not
+// read: a marker is a capability of the content, not a setting.
+struct StockMarkers {
+    bool no_epk = false;
+    bool default_brakes = false;
+};
+
+[[nodiscard]] StockMarkers stock_markers(const core::Vfs& vfs, const std::string_view folder, const bool engine,
+                                         const formats::EngineDefinition* definition) {
+    StockMarkers markers;
+    if (!engine) return markers; // only a locomotive's .eng, not a car's .wag
+    // The engine's own folder first, then its LibraryModule's (the shared
+    // alias folder, the TU2's mdd_tu2-alias): the content may keep one
+    // marker for every locomotive of a series.
+    std::vector<std::string> folders{std::string("TRAINS/TRAINSET/") + std::string(folder)};
+    if (definition && !definition->library_module.empty()) {
+        if (const auto base = core::VirtualPath::parse(folders.front())) {
+            if (const auto module = base->resolve(definition->library_module)) {
+                const auto parent = module->parent();
+                if (!parent.str().empty()) folders.push_back(parent.str());
+            }
+        }
+    }
+    const auto marker = [&](const char* name) {
+        for (const auto& dir : folders) {
+            const auto path = core::VirtualPath::parse(dir + "/" + name);
+            if (path && vfs.exists(*path)) return true;
+        }
+        return false;
+    };
+    markers.no_epk = marker("NOEPK.json");
+    markers.default_brakes = marker("DEFBRAKE.json");
+    return markers;
+}
+
 } // namespace
 
 double rts_quantity_value(std::string_view token) {
@@ -734,6 +770,12 @@ WagonDefinition load_wagon(const core::Vfs& vfs, const std::string_view folder, 
     wagon.name = std::string(name);
     wagon.file = path.str();
     wagon.display_name = written_name(*bytes);
+    // openRTS's content markers: the folder's NOEPK.json / DEFBRAKE.json.
+    if (wagon.engine) {
+        const auto markers = stock_markers(vfs, folder, engine, &*wagon.engine);
+        wagon.engine->no_epk = markers.no_epk;
+        wagon.engine->default_brakes = markers.default_brakes;
+    }
     // openRTS's stock rules (Luau): the file < the rules < the companion.
     auto& brakes_now = wagon.brakes;
     brakes_now.distributor_in_companion = own_distributor;

@@ -317,7 +317,9 @@ public:
         }
         const auto& out = outputs->cars[car_];
         apply_engine_output(out.engine, demands);
-        const auto mode = air_mode();
+        // DEFBRAKE.json: the content keeps Brakes.dll's/RTS's brakes.
+        const bool default_brakes = inputs.definition && inputs.definition->engine && inputs.definition->engine->default_brakes;
+        const auto mode = air_mode(default_brakes);
         if (mode == DllAir::rts) {
             valve_started_ = false;
             brakes_started_ = false;
@@ -388,7 +390,8 @@ public:
         // other cars, BR_MODE 1, take the ЭПТ in their independent brake
         // from the head car's Brakes.dll) gets the driven cab's ЭПТ through
         // the line and no brake of its own.
-        const bool own_brakes = air_->own_brakes && brakes_.understood();
+        // The marker is ignored without Brakes.dll: there is nothing to keep.
+        const bool own_brakes = !(default_brakes && brakes_.present) && air_->own_brakes && brakes_.understood();
         if (!own_brakes) brakes_started_ = false;
         if (own_brakes && (out.loco_flags & 1u) == 0) {
             demands.independent_brake = 0.0f;
@@ -494,12 +497,14 @@ public:
         }
     }
     [[nodiscard]] std::string_view name() const override { return "dll"; }
-    // The air this car's brakes run on: RTS's where its Brakes.dll has a
-    // device openRTS does not know: that device stays Brakes.dll's and works
-    // RTS's air only. On the realistic air Brakes.dll's 334 let the ЭР9П's
-    // pipe leak away (testers 2026-11-24); openRTS's 334 since.
-    [[nodiscard]] DllAir air_mode() const noexcept {
+    // The air this car's brakes run on: RTS's where the content asks for
+    // Brakes.dll (DEFBRAKE.json), or where its Brakes.dll has a device
+    // openRTS does not know: that device stays Brakes.dll's and works RTS's
+    // air only. On the realistic air Brakes.dll's 334 let the ЭР9П's pipe
+    // leak away (testers 2026-11-24); openRTS's 334 since.
+    [[nodiscard]] DllAir air_mode(const bool default_brakes) const noexcept {
         if (!air_) return DllAir::rts;
+        if (default_brakes && brakes_.present) return DllAir::rts;
         if (brakes_.present && !brakes_.unknown.empty()) return DllAir::rts;
         return air_->mode;
     }
@@ -1861,7 +1866,9 @@ void LegacyConsist::klub_before(StepRequest& request) {
         auto* car = klub_car(i);
         if (!car) continue;
         const int library = aux_library(i, "BRAKES");
-        const bool on = want && library >= 0 && i >= first && i < end;
+        // DEFBRAKE.json: this locomotive keeps Brakes.dll's КЛУБ.
+        const bool default_brakes = cars_[i].definition && cars_[i].definition->engine && cars_[i].definition->engine->default_brakes;
+        const bool on = want && !default_brakes && library >= 0 && i >= first && i < end;
         const auto index = static_cast<std::uint32_t>(i);
         const auto lib = static_cast<std::uint16_t>(library);
         const auto setup = static_cast<std::uint16_t>(car->parameters.setup_index);
@@ -2390,7 +2397,9 @@ void LegacyConsist::recorder_before(StepRequest& request) {
         auto* car = recorder_car(i);
         if (!car) continue;
         const int library = aux_library(i, "BRAKES");
-        const bool on = want && library >= 0 && i >= first && i < end;
+        // DEFBRAKE.json: this locomotive keeps Brakes.dll's recorder.
+        const bool default_brakes = cars_[i].definition && cars_[i].definition->engine && cars_[i].definition->engine->default_brakes;
+        const bool on = want && !default_brakes && library >= 0 && i >= first && i < end;
         const auto index = static_cast<std::uint32_t>(i);
         const auto lib = static_cast<std::uint16_t>(library);
         // Its recorder's gate in Brakes.dll: SL_SPEED1 (the needle) or
@@ -2670,6 +2679,7 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
 std::string brakes_dll_kept_reason(const formats::EngineDefinition& e) {
     const auto b = brakes_parameters(e);
     if (!b.present) return "no Brakes.dll";
+    if (e.default_brakes) return "content: default brakes";
     if (!b.understood()) return b.unknown;
     const auto k = klub_parameters(e);
     // A car with no vigilance of Brakes.dll's at all (no PB_SETUP, no РБ or
@@ -2700,7 +2710,8 @@ void LegacyConsist::refresh_stubbed() {
     if (!without_brakes_dll_) return;
     for (std::size_t i = 0; i < cars_.size(); ++i) {
         const auto* d = cars_[i].definition;
-        if (!d || !d->engine || aux_library(i, "BRAKES") < 0 || !brakes_dll_all_ours(*d->engine)) continue;
+        if (!d || !d->engine || d->engine->default_brakes || aux_library(i, "BRAKES") < 0 || !brakes_dll_all_ours(*d->engine))
+            continue;
         stubbed_[i] = 1;
         ++stubbed_count_;
     }
