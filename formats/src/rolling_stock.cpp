@@ -1008,7 +1008,7 @@ std::string set_override_sensor418(const std::string_view text, const std::optio
     return set_override_line(text, "ortsbrakesensor418", *fitted ? "\tORTSBrakeSensor418 ( 1 )" : "\tORTSBrakeSensor418 ( 0 )");
 }
 
-ConsistDefinition parse_consist(const std::string_view bytes) {
+ConsistDefinition parse_consist(const std::string_view bytes, const bool /*preserve_case*/) {
     ConsistDefinition consist;
     std::string error;
     auto text = detail::rts_text(bytes, error);
@@ -1022,6 +1022,15 @@ ConsistDefinition parse_consist(const std::string_view bytes) {
     consist.max_velocity = static_cast<float>(values(t, "maxvelocity").atof());
     if (auto durability = values(t, "durability"); durability.found()) {
         consist.durability = static_cast<float>(durability.atof());
+    }
+    if (auto serial = values(t, "serial", *config); serial.found()) {
+        consist.serial = static_cast<std::uint32_t>((std::max)(0, rts_atoi(serial.here())));
+    }
+    if (auto uid = values(t, "nextwagonuid", *config); uid.found()) {
+        consist.next_uid = static_cast<std::uint32_t>((std::max)(0, rts_atoi(uid.here())));
+    }
+    if (auto id = values(t, "nextwagonid", *config); id.found()) {
+        consist.next_wagon_id = static_cast<std::uint32_t>((std::max)(0, rts_atoi(id.here())));
     }
 
     // Engine / Wagon blocks in order inside TrainCfg.
@@ -1050,6 +1059,7 @@ ConsistDefinition parse_consist(const std::string_view bytes) {
         }
         for (const auto anim : blocks(t, "freightanim", block)) {
             ConsistFreight f;
+            f.raw = std::string(t.substr(anim.begin, anim.end - anim.begin));
             auto shape = values(t, "freightanimshape", anim);
             f.shape = shape.token();
             f.shape_location = static_cast<std::uint32_t>((std::max)(0, rts_atoi(shape.here())));

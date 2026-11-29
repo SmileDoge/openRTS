@@ -612,6 +612,10 @@ public:
         float pipe{}, charging_pipe{}, cylinder{}, auxiliary{}, control{}, main_reservoir{};
     };
     void set_air(std::size_t car, const Air& air);
+    // A car of a train another computer runs as its owner's simulation has
+    // it (0x45E5, his helpers' F5; such a train is not stepped here): its
+    // forces (N) and the independent brake's cylinder (atm).
+    void set_shown(std::size_t car, float force, float brake_force, float independent);
     // A car has derailed (it tips over or slides off; placing the train
     // again puts everything back on the rails).
     [[nodiscard]] bool derailed() const noexcept;

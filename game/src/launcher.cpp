@@ -37,6 +37,8 @@
 #include <openrts/formats/train_path.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 
+#include "consist_editor.hpp"
+#include "scenario_editor.hpp"
 #include "controls_help.hpp"
 #include "file_dialog.hpp"
 #include "frame_limiter.hpp"
@@ -469,6 +471,41 @@ void soon_badge(ImDrawList* draw, const ImVec2 at, const float scale, const floa
     return pressed;
 }
 
+// Two pages of one editor as a single segmented control in the page header.
+[[nodiscard]] int header_tabs(ImDrawList* draw, const char* id, const Rect area, const char* first, const char* second,
+                              const int active, float* hover) {
+    draw->AddRectFilled(area.min, area.max, rgb(255, 255, 255, 9), 10.0f);
+    draw->AddRect(area.min, area.max, rgb(255, 255, 255, 32), 10.0f);
+    const float half = area.width() * 0.5f;
+    int clicked = -1;
+    for (int i = 0; i < 2; ++i) {
+        const Rect box{{area.min.x + half * static_cast<float>(i), area.min.y},
+                       {area.min.x + half * static_cast<float>(i + 1), area.max.y}};
+        hover[i] += ((ImGui::IsMouseHoveringRect(box.min, box.max) ? 1.0f : 0.0f) - hover[i]) *
+                    (std::min)(1.0f, ImGui::GetIO().DeltaTime * 14.0f);
+        ImGui::SetCursorScreenPos(box.min);
+        ImGui::PushID(id);
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##tab", {box.width(), box.height()})) clicked = i;
+        ImGui::PopID();
+        ImGui::PopID();
+        const bool chosen = i == active;
+        const ImVec2 inside_min{box.min.x + 2.0f, box.min.y + 2.0f};
+        const ImVec2 inside_max{box.max.x - 2.0f, box.max.y - 2.0f};
+        if (chosen) {
+            draw->AddRectFilled(inside_min, inside_max, rgb(82, 132, 255, 235), 8.0f);
+        } else if (hover[i] > 0.01f) {
+            draw->AddRectFilled(inside_min, inside_max, rgb(255, 255, 255, static_cast<int>(8.0f + 12.0f * hover[i])), 8.0f);
+        }
+        const auto text = i == 0 ? first : second;
+        const auto measured = label_size(ui::button_font(), 13.0f, text);
+        label(draw, ui::button_font(), 13.0f,
+              {box.centre().x - measured.x * 0.5f, box.centre().y - measured.y * 0.5f},
+              chosen || hover[i] > 0.5f ? white : grey, text);
+    }
+    return clicked;
+}
+
 // The header of an inner page: back, its name and line, the same clock and
 // account as the home page.
 void page_heading(ImDrawList* draw, const Rect content, const char* name, const char* line, const float scale, const std::string& clock,
@@ -513,7 +550,7 @@ void page_heading(ImDrawList* draw, const Rect content, const char* name, const 
 struct Launcher::State {
     // The new shell's pages: the mockup's home, the solo setup (the old Single
     // player tab), settings, the account place, and a "soon" card's page.
-    enum class Page { home, solo, settings, account, soon };
+    enum class Page { home, solo, settings, account, soon, editor };
     Page page = Page::home;
     bool embedded_settings = false;
     bool embedded_back = false;
@@ -542,6 +579,12 @@ struct Launcher::State {
     float start_hover = 0.0f;
     std::unique_ptr<menu::ImageCache> images;
     std::string image_dir;
+    enum class EditorPage { consist, scenario };
+    EditorPage editor_page = EditorPage::consist;
+    ConsistEditor editor;
+    ScenarioEditor scenario;
+    float editor_switch_hover = 0.0f;
+    float editor_switch_hover2 = 0.0f;
 
     fs::path exe_dir;
     fs::path root;
@@ -941,6 +984,14 @@ struct Launcher::State {
         return request;
     }
 
+    void open_editor() {
+        editor.set_content(vfs, root);
+        scenario.set_content(vfs, root);
+        editor.open();
+        editor_page = EditorPage::consist;
+        page = Page::editor;
+    }
+
     void begin_session() {
         if (running() || !ready()) return;
         pending_session = make_session();
@@ -1010,13 +1061,13 @@ struct Launcher::State {
             if (save >= 0 && save < static_cast<int>(saves.size())) {
                 // A saved game: its scenario, trains, clock and weather are in
                 // the file (the game reads them from it).
-                args.insert(args.end(), {"--load", utf8(saves_folder() / (saves[static_cast<std::size_t>(save)] + ".save"))});
+                args.insert(args.end(), {"--load", utf8(saves_folder() / from_utf8(saves[static_cast<std::size_t>(save)] + ".save"))});
             } else if (const auto* chosen = chosen_activity()) {
                 // The scenario sets the trains, the start, the time, season
                 // and weather (the game reads them from it).
                 args.insert(args.end(), {"--activity", chosen->file});
             } else if (situation >= 0) {
-                args.insert(args.end(), {"--situation", utf8(situation_folder() / (situations[static_cast<std::size_t>(situation)] + ".situation"))});
+                args.insert(args.end(), {"--situation", utf8(situation_folder() / from_utf8(situations[static_cast<std::size_t>(situation)] + ".situation"))});
             } else if (consist_used()) {
                 args.insert(args.end(), {"--consist", consists[static_cast<std::size_t>(consist)]});
                 if (path >= 0) {
@@ -1042,6 +1093,9 @@ struct Launcher::State {
         if (!vsync) args.push_back("--no-vsync");
         if (graphics.experimental) args.push_back("--experimental");
         if (graphics.hdr) args.push_back("--hdr");
+        if (graphics.hdr && graphics.hdr_output)
+            args.insert(args.end(), {"--hdr-output", "--hdr-paper-white", std::to_string(graphics.hdr_paper_white), "--hdr-peak",
+                                     std::to_string(graphics.hdr_peak)});
 #ifdef OPENRTS_HAS_XR
         if (vr) args.insert(args.end(), {"--vr", "--vr-scale", std::to_string(vr_scale / 100.0f)});
 #endif
@@ -1320,6 +1374,8 @@ struct Launcher::State {
             // A failed join keeps its status: it says why.
             net_step = NetStep::none;
             status = code == static_cast<DWORD>(viewer::exit_code::server_gone) ? std::string(tr("The server stopped: the network game is over."))
+                   : code == static_cast<DWORD>(viewer::exit_code::device_lost)
+                       ? std::string(tr("The video card reset the game's graphics (the device was lost). Try DirectX 12 in Graphics."))
                    : code == 0 ? std::string(tr("The game is over."))
                                : viewer::trf("The game ended with code %lu: see openrts.log in %s.", static_cast<unsigned long>(code),
                                              utf8(viewer::user_data_directory()).c_str());
@@ -1471,10 +1527,9 @@ void Launcher::State::draw_home() {
         page = Page::solo;
     }
     if (draw_card(draw, "card2", {{content.min.x + first + gap, content.min.y}, {content.max.x, content.min.y + row1}}, "02", "Редактор",
-                  "Создавайте составы и собственные сценарии", load("field.png"), pixels_of("field.png"), false, false, false,
+                  "Создавайте составы и собственные сценарии", load("field.png"), pixels_of("field.png"), false, false, true,
                   card_hover[1], scale)) {
-        soon_kind = 2;
-        page = Page::soon;
+        open_editor();
     }
     const auto row2_top = content.min.y + row1 + gap;
     (void)draw_card(draw, "card3", {{content.min.x, row2_top}, {content.min.x + third, content.max.y}}, "03", "Мультиплеер",
@@ -2510,6 +2565,16 @@ void Launcher::State::draw_graphics(const float height) {
                 }
                 group_row(tr("Saturation"), Load::none, Load::none);
                 viewer::slider_with_input("##saturation", &g.saturation, 0.5f, 1.8f, "%.2f", "%.2f");
+                group_row(tr("HDR output"), Load::none, Load::negligible);
+                ImGui::Checkbox("##hdr_output", &g.hdr_output);
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", tr("to an HDR monitor: DirectX 12, HDR on in Windows"));
+                if (g.hdr_output) {
+                    group_row(tr("Paper white"), Load::none, Load::none);
+                    viewer::slider_with_input("##hdr_paper_white", &g.hdr_paper_white, 80.0f, 600.0f, tr("%.0f nits"), "%.0f");
+                    group_row(tr("Monitor peak"), Load::none, Load::none);
+                    viewer::slider_with_input("##hdr_peak", &g.hdr_peak, 200.0f, 4000.0f, tr("%.0f nits"), "%.0f", ImGuiSliderFlags_Logarithmic);
+                }
             }
             ImGui::EndTable();
         }
@@ -2548,6 +2613,9 @@ void Launcher::State::draw_graphics(const float height) {
             group_row(tr("Sharp shadows in the cab"), Load::medium, Load::medium);
             ImGui::Checkbox("##shadow_cab", &e.cab_shadows);
             row_note(tr("A shadow map of its own around the cab: sharp edges on the desk, one more pass."));
+            group_row(tr("Shadows by rays"), Load::negligible, Load::medium);
+            ImGui::Checkbox("##shadow_rays", &e.ray_shadows);
+            row_note(tr("The models' shadows from the sun traced by rays: exact and sharp, wires and posts too. Only graphics cards with ray tracing (GeForce RTX, Radeon RX 6000 and later, Arc); without it the shadow maps."));
             ImGui::EndDisabled();
             ImGui::EndTable();
         }
@@ -2824,11 +2892,14 @@ std::string Launcher::attach(const viewer::SceneGpu& gpu, viewer::ViewerCamera&)
 #ifdef OPENRTS_HAS_IMGUI
     if (!state_->images) state_->images = std::make_unique<menu::ImageCache>();
     state_->images->set_device(gpu.device);
+    state_->editor.attach(gpu);
+    state_->scenario.set_content(state_->vfs, state_->root);
 #endif
     return {};
 }
 
 void Launcher::detach() {
+    state_->editor.detach();
     if (state_->images) state_->images->clear();
 }
 
@@ -2895,6 +2966,13 @@ void Launcher::show_tab(const std::string_view key) {
     } else if (key == "sound") {
         state_->page = State::Page::settings;
         state_->settings_section = 3;
+    } else if (key == "editor") {
+        state_->open_editor();
+    } else if (key == "scenarios") {
+        state_->scenario.set_content(state_->vfs, state_->root);
+        state_->editor_page = State::EditorPage::scenario;
+        state_->scenario.open();
+        state_->page = State::Page::editor;
     }
 }
 
@@ -2928,14 +3006,25 @@ std::optional<viewer::ScenePresence> Launcher::presence() const {
     return viewer::ScenePresence{.details = tr("In the menu")};
 }
 
-void Launcher::update(renderer::ModelRenderer&, viewer::ViewerCamera&, const viewer::SceneClock&, const viewer::SceneInput&) {
+void Launcher::update(renderer::ModelRenderer& renderer, viewer::ViewerCamera& camera, const viewer::SceneClock&,
+                      const viewer::SceneInput& input) {
     state_->poll();
+    if (state_->page == State::Page::editor && state_->editor_page == State::EditorPage::consist)
+        state_->editor.update(renderer, camera, input);
 }
 
 viewer::SceneEnvironment Launcher::environment() const {
     viewer::SceneEnvironment environment;
-    environment.clear_colour = {0.10f, 0.11f, 0.13f, 1.0f};
+    if (state_->page == State::Page::editor && state_->editor_page == State::EditorPage::consist)
+        environment.clear_colour = {0.16f, 0.18f, 0.22f, 1.0f};
+    else
+        environment.clear_colour = {0.10f, 0.11f, 0.13f, 1.0f};
     return environment;
+}
+
+void Launcher::submit(renderer::ModelRenderer& renderer, const viewer::FrameView& frame) {
+    if (state_->page == State::Page::editor && state_->editor_page == State::EditorPage::consist)
+        state_->editor.submit(renderer, frame);
 }
 
 void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
@@ -2966,6 +3055,42 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
     case State::Page::settings: s.draw_settings_page(); break;
     case State::Page::account: s.draw_account(); break;
     case State::Page::soon: s.draw_soon(); break;
+    case State::Page::editor: {
+        if (s.editor_page == State::EditorPage::consist) {
+            s.editor.draw();
+            if (s.editor.take_back_request()) {
+                s.page = State::Page::home;
+                break;
+            }
+        } else {
+            s.scenario.draw();
+            if (s.scenario.take_back_request()) {
+                s.page = State::Page::home;
+                break;
+            }
+        }
+        // The editor's other half: the consist editor and the scenario
+        // editor are two pages of the same "Редактор" card.  The switch sits
+        // in the header next to the title, as one segmented control.
+        const bool consist_page = s.editor_page == State::EditorPage::consist;
+        const std::string title = consist_page ? "Редактор составов" : "Редактор сценариев";
+        const float tabs_x = 74.0f + label_size(ui::heading_font(), 29.0f, title).x + 28.0f;
+        const Rect tabs{{tabs_x, 22.0f}, {tabs_x + 196.0f, 56.0f}};
+        float hovers[2] = {s.editor_switch_hover, s.editor_switch_hover2};
+        const int tab = header_tabs(ImGui::GetWindowDrawList(), "##editor_tabs", tabs, "Составы", "Сценарии",
+                                    consist_page ? 0 : 1, hovers);
+        s.editor_switch_hover = hovers[0];
+        s.editor_switch_hover2 = hovers[1];
+        if (tab == 0 && !consist_page) {
+            s.editor_page = State::EditorPage::consist;
+            s.editor.open();
+        } else if (tab == 1 && consist_page) {
+            s.editor_page = State::EditorPage::scenario;
+            s.scenario.set_content(s.vfs, s.root);
+            s.scenario.open();
+        }
+        break;
+    }
     }
     ImGui::End();
     ImGui::PopStyleColor();

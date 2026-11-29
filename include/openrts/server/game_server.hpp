@@ -17,6 +17,7 @@
 #include <openrts/simulation/car_registry.hpp>
 
 namespace openrts::simulation {
+class Electrification;
 class SignalSystem;
 class TrackNetwork;
 class Train;
@@ -80,6 +81,10 @@ struct ServerOptions {
     // (openrts_train_motion), relayed to the others, who draw them a fifth
     // of a second behind instead of 1.75 s. Off: positions as RTS's alone.
     bool fast_positions = true;
+    // Experimental (2026-11-28): the fast positions by UDP between this
+    // server and its openRTS players (net/datagram.hpp), TCP while UDP does
+    // not get through. Off: by TCP as all else.
+    bool udp_positions = false;
 };
 
 // A train the dispatcher puts on the track.
@@ -126,6 +131,7 @@ struct TrainSummary {
     bool placed = false; // on the server's track
     bool stands = false;
     float speed{};
+    bool rear_first = false; // the way it runs for its routes (Train::rear_first)
     std::string where;   // "node 12 at 340.1 m"
 };
 
@@ -167,6 +173,39 @@ public:
     [[nodiscard]] std::optional<std::uint32_t> add_train(NewTrain train, std::string& error);
     bool assign(std::uint32_t train, std::string_view nick, std::string& error);
     bool unassign(std::uint32_t train, std::string& error);
+    // A TDB signal item's name for the journal (the route database's).
+    void set_signal_namer(std::function<std::string(std::uint32_t)> namer);
+    // Its kind changed where it stands (the organisers, 2026-11-28, as RTS's
+    // console does): 0 STATIC (taken back from its driver), 1 PLAYER (its
+    // driver kept), 3 LOOSE (taken back, rolling).
+    bool set_kind(std::uint32_t train, std::uint16_t kind, std::string& error);
+    // A train's head and its way, apart (2026-11-29). `head_at_rear`: its
+    // head at its last car's end (true), its first car's (false), or none
+    // (as its driver's cab says: RTS's ТЧД "Голова сзади" set or not).
+    // `backing`, standing: it goes away from its head (true), head first
+    // (false), or none (head first). Both go with a coupling or a cut; the
+    // way once it moves.
+    bool set_head(std::uint32_t train, std::optional<bool> head_at_rear, std::string& error);
+    bool set_way(std::uint32_t train, std::optional<bool> backing, std::string& error);
+    struct HeadSummary {
+        std::uint32_t train{};
+        std::optional<bool> head_at_rear; // where its head is now (unknown: none)
+        bool head_by_dispatcher = false;
+        std::uint16_t cab_car = 0xFFFF;
+        std::optional<bool> backing_set;
+        std::uint8_t motion{}; // 0 stands, 1 head first, 2 backing, 3 moving, head unknown
+        bool rear_first = false;
+    };
+    [[nodiscard]] std::optional<HeadSummary> head_of(std::uint32_t train) const;
+    // The routes by signals that wait for their junctions: why, and their
+    // way as last planned (for the maps; 2026-11-29: they were seen nowhere).
+    struct WaitingSummary {
+        std::uint32_t train{};
+        std::string why;
+        simulation::RouteLeg leg;
+        double waited{}; // s
+    };
+    [[nodiscard]] std::vector<WaitingSummary> waiting_routes() const;
     bool remove_train(std::uint32_t train, std::string& error);
     // The console's train form (testers, 2026-11-21): its number (0x4605 to
     // everyone, as rts_server.exe sends it when the console changes it: RTS
@@ -194,6 +233,50 @@ public:
     bool message(std::string_view nick, std::u16string_view text, std::string& error);
     void set_paused(bool paused);
     [[nodiscard]] bool paused() const noexcept { return paused_; }
+
+    // The line (docs/server.md, "Electrification"; RTS's console
+    // "Электроснабжение"): the route's substations and electrosections as
+    // the dispatcher sets them, told to every player and console (0x4646,
+    // 0x4647; the snapshot has what was set) and kept in `electrification`
+    // (the route's, outliving the server; null: a route without sections).
+    // What the trains draw comes from the players (0x4649, the last 5 s),
+    // relayed to the consoles.
+    void set_electrification(simulation::Electrification* electrification) noexcept;
+    [[nodiscard]] const simulation::Electrification* electrification() const noexcept;
+    struct PowerSubstation {
+        std::uint32_t id{};
+        std::string name;
+        std::string type;        // its supply type's name
+        bool ac = false;         // the type's frequency > 0
+        bool off = false;
+        float voltage{};         // V as set (the file's when not set)
+        float file_voltage{};    // V
+        float rating{};          // MW (Power)
+        std::uint32_t phases{};
+        std::vector<std::pair<std::uint32_t, float>> load; // (phase, W) the trains draw
+    };
+    struct PowerSection {
+        std::uint32_t id{};
+        std::string name;
+        // >= 0 that source, -1 as the route file has it, -2 off.
+        int told = -1;
+        int current = -1;        // the source feeding it now (-1: by the Active flags / none)
+        std::string type;        // the supply type it gives now ("" none)
+        struct Source {
+            std::uint32_t substation{};
+            std::uint32_t phase{};
+            std::string name;    // the substation's
+            std::string type;
+        };
+        std::vector<Source> sources;
+    };
+    [[nodiscard]] std::vector<PowerSubstation> power_substations() const;
+    [[nodiscard]] std::vector<PowerSection> power_sections() const;
+    // `voltage` <= 0: the file's.
+    bool set_substation(std::uint32_t id, bool off, float voltage, std::string& error);
+    // `source`: >= 0 that one of the section's, -1 as the route file has it,
+    // -2 off ("отключено").
+    bool set_section_source(std::uint32_t section_id, int source, std::string& error);
     void set_time(double seconds);
     [[nodiscard]] double time_of_day() const noexcept { return time_; }
     // The clock's pace (1 real time .. 3600) and the season: openrts_clock
@@ -268,6 +351,35 @@ public:
     // rear when `rear_first`) to `to` (the console's map); false when `to` is
     // not ahead of it.
     bool lay_route_to(std::uint32_t train, const simulation::TrackLocation& to, bool rear_first, std::string& result);
+    // The console's map's "route here": the shortest way not onto other
+    // trains' track, its junctions thrown as it needs.
+    bool lay_free_route_to(std::uint32_t train, const simulation::TrackLocation& to, bool rear_first, std::string& result);
+    // A route the console's map asks for (its "Задать маршрут" mode): from
+    // the train's head (its rear, `rear_first`: the other way) through the
+    // `via` points in order to `end`, by the chosen branches of junctions
+    // (else the shortest way), never onto another train's track. As a train
+    // order (its signals opened) or a shunting order (theirs RESTRICTING,
+    // the white, each closed as the head passes it).
+    struct RouteRequest {
+        bool rear_first = false;
+        std::vector<simulation::TrackLocation> via;
+        std::optional<simulation::TrackLocation> end;
+        std::map<std::uint32_t, std::uint32_t> branches; // junction node -> branch
+        bool shunting = false;
+    };
+    struct RoutePreview {
+        bool ok = false;
+        simulation::RouteLeg leg;
+        std::string error;
+    };
+    // The way such a request would take, nothing set.
+    [[nodiscard]] RoutePreview preview_route(std::uint32_t train, const RouteRequest& request) const;
+    // Sets it (the old route of the train freed first); kept for editing.
+    bool set_requested_route(std::uint32_t train, const RouteRequest& request, std::string& result);
+    // The request the train's route was set by, if the map set it.
+    [[nodiscard]] std::optional<RouteRequest> route_request(std::uint32_t train) const;
+    // The train's simulation id (its signals' settings are kept by it).
+    [[nodiscard]] std::optional<std::uint64_t> train_sim_id(std::uint32_t train) const;
     // The junctions a train's route holds (TDB nodes), in its order.
     [[nodiscard]] std::vector<std::uint32_t> route_junctions(std::uint32_t train) const;
     // For a map: each car's ends where the server has the train (empty when
@@ -335,6 +447,9 @@ public:
     // players are told at once.
     void set_fast_positions(bool on);
     [[nodiscard]] bool fast_positions() const noexcept { return options_.fast_positions; }
+    // The fast positions by UDP on or off (ServerOptions::udp_positions).
+    void set_udp_positions(bool on);
+    [[nodiscard]] bool udp_positions() const noexcept { return options_.udp_positions; }
     [[nodiscard]] bool admits() const noexcept { return options_.admit; }
     // What a console's command line (console_command) runs: the server's
     // console commands; its answer goes back as console_reply.
@@ -356,6 +471,9 @@ public:
     [[nodiscard]] std::vector<std::string> take_log();
 
 private:
+    // A route's leg held for `train`: its junctions free and thrown as it
+    // needs, held until its rear has passed them, the signals along opened.
+    bool hold_leg(std::uint32_t train, const simulation::RouteLeg& leg, bool from_rear, std::string& result, bool shunting = false);
     struct User;
     struct Train;
     struct Impl;
@@ -386,6 +504,8 @@ private:
     // A helper's train gone or given to another: his help ends.
     void check_helpers();
     std::unique_ptr<Impl> impl_;
+    // The positions by UDP offered to an openRTS player (ServerOptions::udp_positions).
+    void offer_udp(User& user);
     Transport& transport_;
     ServerOptions options_;
     net::OpenrtsWeather weather_;

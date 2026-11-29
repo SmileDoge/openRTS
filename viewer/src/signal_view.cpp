@@ -224,7 +224,15 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
             ++passes_;
             if (pass.at_danger()) ++passes_at_danger_;
             last_pass_ = std::string(formats::to_string(pass.aspect)) + (pass.at_danger() ? " (passed at danger)" : "");
-            if (pass.at_danger()) std::cout << "train passed a signal at " << formats::to_string(pass.aspect) << '\n';
+            if (pass.at_danger()) {
+                std::cout << "train passed a signal at " << formats::to_string(pass.aspect) << '\n';
+                std::uint32_t item = 0xFFFFFFFFu;
+                if (pass.object < system_->objects().size()) {
+                    const auto& heads = system_->objects()[pass.object].heads;
+                    if (!heads.empty() && heads.front() < system_->heads().size()) item = system_->heads()[heads.front()].track_item;
+                }
+                danger_passes_.push_back({.train = pass.train, .item = item, .aspect = static_cast<std::uint8_t>(pass.aspect)});
+            }
         }
     }
 }
@@ -376,8 +384,16 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
                 if (glm::dot(eye - world, facing) <= 0.0f) continue;
                 const auto packed = static_cast<std::uint32_t>(colour->argb[1]) | (static_cast<std::uint32_t>(colour->argb[2]) << 8)
                     | (static_cast<std::uint32_t>(colour->argb[3]) << 16) | (static_cast<std::uint32_t>(colour->argb[0]) << 24);
+                // openRTS: the light texture's bright core is about a fifth of
+                // the quad, right for a lens (Radius 0.49: a core of some
+                // 20 cm), not for a route indicator's dots (Kuban's
+                // T_Head_YR_Gx_N, 0.048: a core of 2 cm, a pixel or two
+                // near, its letter seen only far, where the quad grows with
+                // the distance; testers 2026-11-27). A light under 10 cm is
+                // drawn 2.5 times bigger: its core the LED's size.
+                const float radius = light->radius < 0.1f ? light->radius * 2.5f : light->radius;
                 sprites_.push_back({.position = world,
-                                    .radius = light->radius,
+                                    .radius = radius,
                                     .uv = uv,
                                     .colour = packed,
                                     .texture = texture,

@@ -13,21 +13,25 @@
     src/sound.cpp
     src/shape_description.cpp
     src/rolling_stock.cpp
+    src/consist_writer.cpp
     src/cab_description.cpp
     src/electrification.cpp
     src/signal_config.cpp
     src/signal_script.cpp
     src/train_path.cpp
     src/activity.cpp
+    src/activity_writer.cpp
     src/route_database.cpp
     src/route_world.cpp
     src/environment.cpp
+    src/route_grass.cpp
     src/terrain.cpp
     src/track_database.cpp
     src/track_sections.cpp
     src/car_spawn.cpp
     src/cargo_file.cpp
-    src/cargo.cpp)
+    src/cargo.cpp
+    src/cassette.cpp)
 openrts_configure_target(openrts_formats)
 target_link_libraries(openrts_formats PUBLIC openrts_core)
 target_link_libraries(openrts_formats PRIVATE ZLIB::ZLIB)

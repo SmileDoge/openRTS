@@ -24,6 +24,9 @@ namespace openrts::update {
 
 // Where the releases come from.
 inline constexpr std::string_view latest_release_url = "https://api.github.com/repos/SmileDoge/openRTS/releases/latest";
+// The release page (no API: GitHub's API allows an address 60 asks an
+// hour, players behind one address ran out, HTTP 403; 2026-11-28).
+inline constexpr std::string_view latest_release_page = "https://github.com/SmileDoge/openRTS/releases/latest";
 // The archive CI makes: openRTS-windows-x64-<tag>.zip.
 inline constexpr std::string_view archive_prefix = "openRTS-windows-x64";
 
@@ -48,6 +51,9 @@ struct Release {
 // GitHub's release JSON (REST: releases/latest). Without a Windows archive
 // (the release made, its asset not uploaded yet) it is an error.
 [[nodiscard]] std::optional<Release> parse_release(std::string_view json, std::string& error);
+// The latest release from its page's HTML (the tag in its canonical
+// address): the archive by CI's name, its size and summary unknown.
+[[nodiscard]] std::optional<Release> release_from_page(std::string_view html, std::string& error);
 // The first paragraph after "### Что нового / What's new" in a release's text
 // (.github/scripts/release-notes.sh puts the CHANGELOG section there).
 [[nodiscard]] std::string release_summary(std::string_view body);

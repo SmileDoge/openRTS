@@ -48,7 +48,18 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     options.public_address = settings.public_address;
     options.max_players = settings.max_players;
     options.fast_positions = settings.fast_positions;
+    options.udp_positions = settings.udp_positions;
     s.game_ = std::make_unique<GameServer>(*s.tcp_, options, route.network(), route.signals());
+    s.game_->set_electrification(route.electrification());
+    {
+        // The journal names the signals as the route database does.
+        std::map<std::uint32_t, std::string> names;
+        for (const auto& [name, item] : route.signal_names()) names.emplace(item, name);
+        s.game_->set_signal_namer([names = std::move(names)](const std::uint32_t item) {
+            const auto it = names.find(item);
+            return it == names.end() ? std::string{} : it->second;
+        });
+    }
     auto& game = *s.game_;
     // A console's commands are the server's own, but "quit".
     game.set_console_commands([&game, &route](const std::string_view line) {

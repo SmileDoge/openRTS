@@ -1,6 +1,7 @@
 #include <openrts/simulation/electronic_map.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <optional>
 #include <queue>
@@ -11,18 +12,22 @@ namespace openrts::simulation {
 namespace {
 
 // A vector node reached in a search: its travel direction, where the way
-// came onto it, how far that is from the start, the visit it came from.
+// came onto it, how far that is from the start, the visit it came from,
+// and the cost added on the way for the switches taken against how they
+// lie (way(): nearest's against_cost).
 struct Visit {
     std::uint32_t node{};
     bool forward = true;
     double entry{};
     double distance{};
     std::int32_t parent = -1;
+    double penalty{};
 };
 
 struct Arrival {
     std::uint32_t node{};
     bool forward = true;
+    int against = 0; // facing junctions passed on a branch they are not set for
 };
 
 // The vector nodes reached leaving `from` at its end in `forward`, through
@@ -38,8 +43,9 @@ void arrivals(const TrackNetwork& network, const std::uint32_t from, const bool 
     struct Pending {
         formats::TrackPin pin;
         int depth{};
+        int against{};
     };
-    std::vector<Pending> stack{{node->pins[forward ? 1 : 0], 0}};
+    std::vector<Pending> stack{{node->pins[forward ? 1 : 0], 0, 0}};
     while (!stack.empty()) {
         const auto pending = stack.back();
         stack.pop_back();
@@ -47,7 +53,7 @@ void arrivals(const TrackNetwork& network, const std::uint32_t from, const bool 
         const auto* target = network.node(pending.pin.node);
         if (!target) continue;
         if (target->kind == formats::TrackNodeKind::vector) {
-            out.push_back({target->index, pending.pin.direction == 1});
+            out.push_back({target->index, pending.pin.direction == 1, pending.against});
             continue;
         }
         if (target->kind != formats::TrackNodeKind::junction || target->pins.size() < 2) continue;
@@ -57,10 +63,11 @@ void arrivals(const TrackNetwork& network, const std::uint32_t from, const bool 
             const std::uint32_t main = state ? (as_set ? state->selected : state->main_route) : 0;
             for (std::size_t b = 1; b < target->pins.size(); ++b) {
                 if (main_only && b - 1 != main) continue;
-                stack.push_back({target->pins[b], pending.depth + 1});
+                const bool against = state && b - 1 != state->selected;
+                stack.push_back({target->pins[b], pending.depth + 1, pending.against + (against ? 1 : 0)});
             }
         } else {
-            stack.push_back({target->pins[0], pending.depth + 1});
+            stack.push_back({target->pins[0], pending.depth + 1, pending.against});
         }
     }
 }
@@ -72,10 +79,12 @@ void arrivals(const TrackNetwork& network, const std::uint32_t from, const bool 
 
 // Dijkstra over the vector nodes from `start` within `horizon`: `goal`
 // says whether the visit's node holds the goal and how far along the way
-// it is. The nearest goal's visit, its distance in `best`.
+// it is. The nearest goal's visit, its distance in `best` (with the
+// visit's penalty: `against_cost` metres for each facing junction passed
+// on a branch it is not set for).
 template <class Goal>
 [[nodiscard]] std::optional<std::size_t> nearest(const TrackNetwork& network, std::vector<Visit>& visits, const std::vector<Visit>& starts,
-                                                 const double horizon, Goal goal, double& best) {
+                                                 const double horizon, Goal goal, double& best, const double against_cost = 0.0) {
     visits.clear();
     best = horizon;
     std::optional<std::size_t> found;
@@ -83,7 +92,7 @@ template <class Goal>
     std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
     for (const auto& s : starts) {
         visits.push_back(s);
-        queue.push({s.distance, visits.size() - 1});
+        queue.push({s.distance + s.penalty, visits.size() - 1});
     }
     std::set<std::pair<std::uint32_t, bool>> done;
     std::vector<Arrival> next;
@@ -93,22 +102,24 @@ template <class Goal>
         if (distance > best) break;
         const Visit visit = visits[index];
         if (!done.insert({visit.node, visit.forward}).second) continue;
-        if (double at = 0.0; goal(visit, at) && at <= best) {
-            best = at;
+        if (double at = 0.0; goal(visit, at) && at + visit.penalty <= best) {
+            best = at + visit.penalty;
             found = index;
         }
         const double length = node_length(network, visit.node);
         const double leave = visit.distance + (visit.forward ? length - visit.entry : visit.entry);
-        if (leave > best) continue;
+        if (leave + visit.penalty > best) continue;
         arrivals(network, visit.node, visit.forward, false, next);
         for (const auto& a : next) {
             if (done.contains({a.node, a.forward})) continue;
+            const double penalty = visit.penalty + a.against * against_cost;
             visits.push_back({.node = a.node,
                               .forward = a.forward,
                               .entry = a.forward ? 0.0 : node_length(network, a.node),
                               .distance = leave,
-                              .parent = static_cast<std::int32_t>(index)});
-            queue.push({leave, visits.size() - 1});
+                              .parent = static_cast<std::int32_t>(index),
+                              .penalty = penalty});
+            queue.push({leave + penalty, visits.size() - 1});
         }
     }
     return found;
@@ -171,6 +182,97 @@ constexpr double line_cell = 64.0;
 }
 
 } // namespace
+
+float switch_speed(const formats::TrackShapeDefinition* shape, const formats::TrackSectionLibrary& sections) noexcept {
+    if (!shape) return switch_turn_speed;
+    const auto main = shape->main_route.value_or(0);
+    float radius = 0.0f;
+    for (std::size_t p = 0; p < shape->paths.size(); ++p) {
+        if (p == main) continue;
+        for (const auto index : shape->paths[p].sections) {
+            const auto* section = sections.section(index);
+            if (section && section->radius > 0.0f && (radius == 0.0f || section->radius < radius)) radius = section->radius;
+        }
+    }
+    if (radius >= 1100.0f) return 123.0f / 3.6f;
+    if (radius >= 600.0f) return 83.0f / 3.6f;
+    return switch_turn_speed;
+}
+
+namespace {
+// The speed through a switch along one of its shape's paths: none (-1) on a
+// straight path, else as switch_speed by the path's own sharpest curve. 2026-11-28: the way's turns were the
+// branches off the shape's MainRoute, and shapes whose MainRoute is the
+// curved branch gave 40 km/h at switches passed straight (testers).
+[[nodiscard]] float path_speed(const formats::TrackShapeDefinition* shape, const std::size_t path, const formats::TrackSectionLibrary& sections) {
+    if (!shape || path >= shape->paths.size()) return switch_turn_speed; // not known: as a turn
+    float radius = 0.0f;
+    for (const auto index : shape->paths[path].sections) {
+        const auto* section = sections.section(index);
+        if (section && section->radius > 0.0f && (radius == 0.0f || section->radius < radius)) radius = section->radius;
+    }
+    if (radius == 0.0f) return -1.0f; // straight
+    if (radius >= 1100.0f) return 123.0f / 3.6f;
+    if (radius >= 600.0f) return 83.0f / 3.6f;
+    return switch_turn_speed;
+}
+
+// The lowest speed of the switches between `from`'s end in `forward` and
+// vector node `to`, along the branch each is passed by (path_speed; branch
+// k of a junction its shape's path k - 1); -1 when every one is passed on a
+// straight path.
+[[nodiscard]] float junctions_speed(const TrackNetwork& network, const std::uint32_t from, const bool forward, const std::uint32_t to) {
+    const auto* node = network.node(from);
+    if (!node || node->pins.size() < 2) return switch_turn_speed;
+    struct Pending {
+        formats::TrackPin pin;
+        std::uint32_t came_from{};
+        int depth{};
+        float speed{};
+    };
+    bool reached = false;
+    float speed = -1.0f;
+    std::vector<Pending> stack{{node->pins[forward ? 1 : 0], from, 0, -1.0f}};
+    const auto lower = [](const float a, const float b) { return a < 0.0f ? b : b < 0.0f ? a : (std::min)(a, b); };
+    while (!stack.empty()) {
+        const auto pending = stack.back();
+        stack.pop_back();
+        if (pending.depth > 32) continue;
+        const auto* target = network.node(pending.pin.node);
+        if (!target) continue;
+        if (target->kind == formats::TrackNodeKind::vector) {
+            if (target->index == to) {
+                speed = reached ? lower(speed, pending.speed) : pending.speed;
+                reached = true;
+            }
+            continue;
+        }
+        if (target->kind != formats::TrackNodeKind::junction || target->pins.size() < 2) continue;
+        const auto& sections = network.sections();
+        if (pending.pin.direction == 1) {
+            // In by its trunk: out by each branch, along that branch's path.
+            for (std::size_t b = 1; b < target->pins.size(); ++b)
+                stack.push_back({target->pins[b], target->index, pending.depth + 1, lower(pending.speed, path_speed(target->shape, b - 1, sections))});
+        } else {
+            // In by a branch (trailing): the path of the branch come by.
+            float own = switch_turn_speed;
+            for (std::size_t b = 1; b < target->pins.size(); ++b)
+                if (target->pins[b].node == pending.came_from) own = path_speed(target->shape, b - 1, sections);
+            stack.push_back({target->pins[0], target->index, pending.depth + 1, lower(pending.speed, own)});
+        }
+    }
+    return reached ? speed : switch_turn_speed;
+}
+} // namespace
+
+bool shunting_signal_name(const std::string_view name) {
+    // "М" (U+041C, UTF-8 D0 9C) or a Latin M, then a digit.
+    std::size_t at = 0;
+    if (name.size() >= 2 && static_cast<unsigned char>(name[0]) == 0xD0 && static_cast<unsigned char>(name[1]) == 0x9C) at = 2;
+    else if (!name.empty() && name[0] == 'M') at = 1;
+    else return false;
+    return at < name.size() && name[at] >= '0' && name[at] <= '9';
+}
 
 std::uint32_t ElectronicMap::track_number(const std::string_view name) {
     std::uint32_t number = 0;
@@ -712,6 +814,70 @@ ElectronicMap::Found ElectronicMap::search(const TrackNetwork& network, const st
     found.object = on.object;
     found.distance = on.distance;
     return found;
+}
+
+EkWay ElectronicMap::way(const TrackNetwork& network, const std::uint32_t node, const double offset, const bool forward,
+                         const std::uint32_t number, const double beyond) const {
+    EkWay out;
+    if (number == 0 || number > 98 || empty()) return out;
+    std::vector<Visit> visits;
+    double best = 0.0;
+    // The switches as they lie, where the way can (testers 2026-11-29: past
+    // Н1 at Краснодарская, Pavlovsk_RTS, the crossover onto the other main
+    // track was a metre shorter to Данилово's 1 than straight on, and its
+    // turnout gave a limit at once): a junction taken against its position
+    // counts a kilometre more. A way only that way still finds the track.
+    constexpr double against_cost = 1000.0;
+    const auto last = nearest(network, visits, {{.node = node, .forward = forward, .entry = offset}}, horizon,
+                              [&](const Visit& v, double& at) {
+                                  const auto spans = spans_.find(v.node);
+                                  if (spans == spans_.end()) return false;
+                                  bool any = false;
+                                  for (const auto& span : spans->second) {
+                                      if (tracks_[span.track].number != number) continue;
+                                      if (v.forward ? span.to < v.entry : span.from > v.entry) continue;
+                                      const double onto = v.forward ? (std::max)(span.from, v.entry) : (std::min)(span.to, v.entry);
+                                      const double d = v.distance + std::abs(onto - v.entry);
+                                      if (!any || d < at) {
+                                          at = d;
+                                          any = true;
+                                      }
+                                  }
+                                  return any;
+                              },
+                              best, against_cost);
+    if (!last) return out;
+    best -= visits[*last].penalty; // the metres to the track
+    auto steps = way_to(visits, *last);
+    // On through the track along MainRoute (a trailing junction's trunk
+    // whichever branch it is entered by: the way off a side track).
+    double reach = best + beyond;
+    std::vector<Arrival> next;
+    for (int guard = 0; guard < 256; ++guard) {
+        const auto& v = steps.back();
+        const double leave = v.distance + (v.forward ? node_length(network, v.node) - v.entry : v.entry);
+        if (leave > reach) break;
+        arrivals(network, v.node, v.forward, true, next);
+        if (next.empty()) break;
+        steps.push_back({.node = next.front().node,
+                         .forward = next.front().forward,
+                         .entry = next.front().forward ? 0.0 : node_length(network, next.front().node),
+                         .distance = leave});
+    }
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const auto& v = steps[i];
+        out.parts.push_back({.node = v.node,
+                             .forward = v.forward,
+                             .entry = i == 0 ? offset : v.entry,
+                             .exit = v.forward ? node_length(network, v.node) : 0.0,
+                             .distance = v.distance});
+        if (i + 1 < steps.size()) {
+            // A limit where a switch between them is passed on a curved path.
+            const float speed = junctions_speed(network, v.node, v.forward, steps[i + 1].node);
+            if (speed > 0.0f) out.turns.push_back({.distance = steps[i + 1].distance, .speed = speed});
+        }
+    }
+    return out;
 }
 
 EkTarget ElectronicMap::update(EkState& state, const TrackNetwork& network, const std::uint32_t node, const double offset, const bool forward,

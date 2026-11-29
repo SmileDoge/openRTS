@@ -450,9 +450,7 @@ void GameShell::update(renderer::ModelRenderer& renderer, viewer::ViewerCamera& 
 
 viewer::SceneEnvironment GameShell::environment() const {
     if (state_->session) return state_->session->environment();
-    viewer::SceneEnvironment environment;
-    environment.clear_colour = {0.02f, 0.025f, 0.032f, 1.0f};
-    return environment;
+    return state_->menu.environment();
 }
 
 void GameShell::draw_background(WGPURenderPassEncoder pass, const viewer::FrameView& frame) {
@@ -461,6 +459,7 @@ void GameShell::draw_background(WGPURenderPassEncoder pass, const viewer::FrameV
 
 void GameShell::submit(renderer::ModelRenderer& renderer, const viewer::FrameView& frame) {
     if (state_->session) state_->session->submit(renderer, frame);
+    else state_->menu.submit(renderer, frame);
 }
 
 void GameShell::draw_foreground(WGPURenderPassEncoder pass, const viewer::FrameView& frame) {

@@ -32,6 +32,7 @@ constexpr BrakeSettings rts_brakes{.realistic = false, .dll_air = 0, .gauges = f
 [[nodiscard]] bool same_preset(BrakeSettings a, const BrakeSettings& b) {
     a.klub_objects = b.klub_objects;
     a.klub_map = b.klub_map;
+    a.ek_switches = b.ek_switches;
     return a == b;
 }
 
@@ -135,6 +136,7 @@ BrakeSettings brake_preset(const BrakePreset preset, const BrakeSettings& now) {
     }
     out.klub_objects = now.klub_objects;
     out.klub_map = now.klub_map;
+    out.ek_switches = now.ek_switches;
     return out;
 }
 
@@ -145,6 +147,17 @@ BrakePreset brake_preset_of(const BrakeSettings& s) {
 }
 
 BrakeSettings load_brake_settings() {
+    // v0.50.0: once, back to the openRTS preset (the RTS one remembered from
+    // before kept Brakes.dll and its 40 km/h without the launcher); the
+    // КЛУБ's sub-settings stay.
+    if (remembered_int("brake_defaults", 0) < 1) {
+        BrakeSettings fresh = openrts_brakes;
+        fresh.klub_objects = remembered_int("klub_objects", 0) != 0;
+        fresh.klub_map = remembered_int("klub_map", 1) != 0;
+        fresh.ek_switches = remembered_int("ek_switches", 1) != 0;
+        remember_brake_settings(fresh);
+        remember("brake_defaults", "1");
+    }
     BrakeSettings s;
     s.realistic = remembered_int("realistic_air", 1) != 0;
     s.dll_air = std::clamp(remembered_int("dll_air", 2), 0, 2);
@@ -160,6 +173,7 @@ BrakeSettings load_brake_settings() {
     s.no_brakes_dll = remembered_int("no_brakes_dll", 1) != 0;
     s.klub_objects = remembered_int("klub_objects", 0) != 0;
     s.klub_map = remembered_int("klub_map", 1) != 0;
+    s.ek_switches = remembered_int("ek_switches", 1) != 0;
     return s;
 }
 
@@ -179,6 +193,7 @@ void remember_brake_settings(const BrakeSettings& s) {
     remember("no_brakes_dll", flag(s.no_brakes_dll));
     remember("klub_objects", flag(s.klub_objects));
     remember("klub_map", flag(s.klub_map));
+    remember("ek_switches", flag(s.ek_switches));
     if (brake_preset_of(s) == BrakePreset::own) remember("brakes_custom", custom_code(s));
 }
 
@@ -239,7 +254,11 @@ bool draw_brake_settings(BrakeSettings& s, const BrakeSettingsStatus* status, co
                         ImGui::Checkbox(tr("platforms, crossings and limits"), &s.klub_objects);
                         row(tr("Electronic map (ЭК)"));
                         ImGui::Checkbox(tr("from the route database"), &s.klub_map);
-                        if (s.klub_map) note(now.map);
+                        if (s.klub_map) {
+                            note(now.map);
+                            row(tr("ЭК: switches"));
+                            ImGui::Checkbox(tr("limits at the switches its way turns at (43 / 83 / 123 km/h)"), &s.ek_switches);
+                        }
                     }
                 }
                 row(tr("Cab gauges"));

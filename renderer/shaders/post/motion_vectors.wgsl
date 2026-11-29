@@ -5,7 +5,8 @@ struct Params {
     inverse_view_projection: mat4x4<f32>,  // this frame's clip (jittered) -> route space
     previous_view_projection: mat4x4<f32>, // the last frame's (steady) route space -> clip
     steady_view_projection: mat4x4<f32>,   // this frame's without the jitter
-    train_shift: vec4<f32>,                // xyz: the player's train's move since; w: 1 a last frame
+    train_motion: mat4x4<f32>,             // the trains' pixels: this frame's route space -> the last's
+    flags: vec4<f32>,                      // x: 1 a last frame
     size: vec4<f32>,                       // width, height, 1 / width, 1 / height
 };
 
@@ -26,7 +27,7 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let moving_depth = textureLoad(moving, p, 0);
     let is_train = moving_depth > 0.0 && moving_depth >= d * 0.9999;
     let train = select(0.0, 1.0, is_train);
-    if (params.train_shift.w < 0.5) {
+    if (params.flags.x < 0.5) {
         return vec4<f32>(0.0, 0.0, train, 0.0);
     }
     // From this frame's depth back to route space (homogeneous: the sky at
@@ -37,7 +38,7 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let place = params.inverse_view_projection * clip;
     var then_place = place;
     if (is_train) {
-        then_place = vec4<f32>(place.xyz - params.train_shift.xyz * place.w, place.w);
+        then_place = params.train_motion * place;
     }
     let before = params.previous_view_projection * then_place;
     let now = params.steady_view_projection * place;

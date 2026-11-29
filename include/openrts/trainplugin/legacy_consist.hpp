@@ -312,6 +312,7 @@ public:
         // openRTS's КЛУБ's ЭПК or КОН venting the pipe at a car (by the
         // index of `cars`; set_own_klub).
         std::vector<std::uint8_t> klub_vent;
+        std::vector<float> klub_saut_service; // openRTS's САУТ's УР reduction asked, atm (KlubOutput::saut_service)
         // openRTS's cab brake devices' air sounds since the last step, by
         // car, and whether a car's devices worked (own_brakes): its
         // controller writes them (through the read-only outputs it holds),
@@ -453,6 +454,10 @@ public:
     [[nodiscard]] bool own_klub() const noexcept { return own_klub_; }
     // The cars it works on in the last step.
     [[nodiscard]] std::size_t klub_cars() const noexcept { return klub_working_; }
+    // Car `car`'s definition (nullptr past the train).
+    [[nodiscard]] const formats::WagonDefinition* car_definition(std::size_t car) const noexcept {
+        return car < cars_.size() ? cars_[car].definition : nullptr;
+    }
     // Its state on a car (nullptr: not there).
     [[nodiscard]] const simulation::KlubState* klub_state(std::size_t car) const;
 
@@ -539,6 +544,18 @@ private:
     std::vector<std::vector<std::int16_t>> aux_index_;
     // The sound scripts the host has tables of (by path), for new cars.
     std::map<std::string, std::int32_t> sound_paths_;
+public:
+    // The codes a car's sound scripts start and stop their compressor's
+    // loop by (a stream looping MK*.wav, *kompr*, *compr*): the DLL's
+    // compressor sound, which openRTS's compressor follows as it does
+    // MSTS's 12 / 13 (the ЭП1М's 101 / 102: testers 2026-11-29, its sound
+    // on for ever, the DLL waiting for more air than the .eng's cut-out).
+    struct CompressorCodes {
+        std::vector<std::uint32_t> on, off;
+    };
+private:
+    std::map<std::string, CompressorCodes> compressor_paths_; // by script path
+    std::map<std::uint32_t, CompressorCodes> compressor_codes_; // by car key
     std::int32_t sound_count_ = 0;
     std::filesystem::path cache_root_;
     std::optional<core::VirtualPath> route_;

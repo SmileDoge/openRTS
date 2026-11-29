@@ -29,6 +29,9 @@ struct MapTrain {
     std::string label; // by its head
     ImU32 colour{};
     bool derailed = false;
+    // It runs rear first (driven from its rear cab, 2026-11-28): the arrow at
+    // its last car, pointing past it.
+    bool rear_first = false;
     std::vector<std::pair<simulation::TrackPoint, simulation::TrackPoint>> cars; // front, rear
 };
 
@@ -41,6 +44,11 @@ struct MapLine {
     std::vector<simulation::TrackPoint> points;
     ImU32 colour{};
     float width = 3.0f;
+    // A route's (laid, a station route, waiting, being set): over the
+    // junctions and signals too, under the platforms and sidings only (the
+    // dispatcher's map was a mash of junctions and signals over the routes,
+    // 2026-11-29). Else (the wire) under the junctions and signals.
+    bool over = false;
 };
 
 // A mark: a disc with a letter, or a ring.

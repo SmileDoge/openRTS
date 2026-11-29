@@ -888,6 +888,14 @@ void Train::set_air(const std::size_t car, const Air& air) {
     asleep_ = false;
 }
 
+void Train::set_shown(const std::size_t car, const float force, const float brake_force, const float independent) {
+    if (car >= cars_.size()) return;
+    auto& c = cars_[car];
+    c.force = force;
+    c.brake_force = (std::max)(brake_force, 0.0f);
+    c.independent = (std::max)(independent, 0.0f);
+}
+
 void Train::set_bogies(const std::size_t car, const float ahead, const float behind) {
     if (car >= cars_.size()) return;
     cars_[car].bogie_ahead = (std::max)(ahead, 0.0f);
@@ -1708,7 +1716,13 @@ void Train::step() {
         // whose second pipe is coupled.
         for (std::size_t i = 0; i < n;) {
             std::size_t j = i;
-            while (j + 1 < n && (cars_[j].definition->brakes.system & 4) && (cars_[j + 1].definition->brakes.system & 4)
+            // Engines coupled to engines too (2026-11-28: an ЭД4М's .eng
+            // says single pipe, its cab car's reservoir fed from nowhere
+            // ran down to 3 atm and the pipe after it).
+            const auto fed = [&](const std::size_t k) {
+                return (cars_[k].definition->brakes.system & 4) || cars_[k].definition->engine.has_value();
+            };
+            while (j + 1 < n && fed(j) && fed(j + 1)
                    && !(cars_[j].pipe_ends & charging_hose_rear) && !(cars_[j + 1].pipe_ends & charging_hose_front)) {
                 ++j;
             }

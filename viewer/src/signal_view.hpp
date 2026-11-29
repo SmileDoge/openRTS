@@ -65,6 +65,13 @@ public:
     void collect_labels(std::vector<WorldLabel>& labels, const glm::vec3& eye, float range) const;
     [[nodiscard]] bool ready() const noexcept { return system_ != nullptr; }
     [[nodiscard]] const simulation::SignalSystem* system() const noexcept { return system_.get(); }
+    // The signals passed at danger since asked: train, the head's TDB item, the aspect.
+    struct DangerPass {
+        std::uint64_t train{};
+        std::uint32_t item{};
+        std::uint8_t aspect{};
+    };
+    [[nodiscard]] std::vector<DangerPass> take_danger_passes() { return std::exchange(danger_passes_, {}); }
     [[nodiscard]] simulation::SignalSystem* system() noexcept { return system_.get(); }
     // Movement authority of the trains (their reserved way); passed on to
     // the signal system once it is loaded.
@@ -119,6 +126,7 @@ private:
     };
     std::vector<Name> names_;
     std::map<std::uint32_t, std::string> object_names_; // signal object -> name
+    std::vector<DangerPass> danger_passes_;
 };
 
 } // namespace openrts::viewer

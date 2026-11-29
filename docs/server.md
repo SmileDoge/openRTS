@@ -37,6 +37,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--autosave <minutes>` | every train on the track saved as the placement `autosave` so often and at the stop (2 by default, 0 never); at the start the last run's kept as `autosave-previous` (Placements) |
 | `--discord-join`, `--public-address <host:port>` | openRTS players' Discord profiles get "Join" with that address (none given: the one each player connected to); net.md, "Joining from Discord" |
 | `--no-fast-positions` | the players send their trains' positions as RTS, every 1.5 s, not 10 times a second (net.md, "Fast positions"; the window's "Fast train positions", the console's `fastpos on\|off` at any time) |
+| `--udp-positions` | experimental: those positions by UDP on the same port number where it gets through, else TCP (net.md, "Positions by UDP"; the window's "Positions by UDP (experimental)", the console's `udppos on\|off`) |
 | `--dispatcher-password <text>` | the dispatcher's console from another computer logs in with it (none: only from this one; "The dispatcher's console (in the game)" below) |
 | `--data <folder>` | where the server keeps its files (the route database it saves); openRTS's user data folder by default (`%LOCALAPPDATA%\openRTS`, or next to the program with a `portable.txt`), never the RTS installation |
 | `--command "<line>"` | a console line run at the start (repeatable) |
@@ -157,6 +158,8 @@ before step 7, TRAFFIC).
 | `place "<consist>" <node> <offset> <forward\|back> [number]` | a train (STATIC) with the front of its first car at a place of the track, facing along the node or against it |
 | `assign <train> <nick>` | the player drives it (`0x4601`; the others get `0x4605` PLAYER) |
 | `unassign <train>` | taken back: it stands as STATIC |
+| `head <train> first\|last\|cab` | its head at its first or last car's end, or as its driver's cab says (RTS's ТЧД "Голова сзади"; the window's train menu "Head") |
+| `way <train> ahead\|back\|auto` | standing: it goes head first next, or backs away from its head, or head first; moving, its way is what it does (the train menu "Way") |
 | `remove <train>` | deleted (`0x4602` 1); its owner is told first |
 | `weather [clear\|snow\|rain\|storm\|dynamic [seed]]` | the weather while the game runs, to openRTS players and consoles (`0x45FA`, docs/weather.md); also the window's top bar ("Динамическая погода", "Другая": another seed) |
 | `number <train> <number>` | its train number (`0x4605` to everyone, as `rts_server.exe` sends it when the console changes it: RTS numbers its cars by it); not one another train has |
@@ -221,6 +224,34 @@ openRTS itself is the console (the user's choice, 2026-11-09):
   given to a player. A train's menu has "Jump to train", "Cancel the route"
   and "Remove train" (on the server); who drives it is the console
   window's. Picking a train on the map picks it in the window.
+- **Setting a route on the server's map (2026-11-26):** a train's menu,
+  "Set a route" (or "Edit the route" for one the map set) turns the map
+  into a route mode, the panel greyed under what is asked: a right click on
+  the track sets the end, then points to pass in order (or moves the end);
+  on a junction, the branch to take (or any); anywhere, "Turn the
+  direction" (from the rear), "Confirm and set: train order" or "...:
+  shunting order", or cancel (Esc too). The way it would take is drawn as
+  it is asked (blue; white for shunting): the shortest way through the
+  points by the chosen branches, never onto another train's track
+  (`GameServer::preview_route`), nothing set until confirmed. Confirmed
+  (`set_requested_route`), its junctions are thrown and held till the rear
+  passes them; a train order opens its manual signals facing the train; a
+  shunting order holds them at RESTRICTING (the white where the type has
+  it), each back to STOP as the head passes it, and sets the train's signal
+  mode SHUNT (an activity's SetSignalMode) till the route ends. The map's
+  "Route for train N to here" goes round other trains too.
+- **The same on the console's map (2026-11-27):** a train's menu, "Set a
+  route" (or "Edit the route" for a route it holds), the same route mode
+  on the console's map: the request goes to the server, which answers with
+  the way it would take (`console_route` `0x45ED` and
+  `console_route_reply` `0x45EC`, openRTS's own: `net::ConsoleRouteAsk`,
+  kind preview, set or fetch, the end, points to pass, junctions' branches,
+  rear first, the order; the answer the way's spans of vector nodes, its
+  junctions, the error or the result, a fetch's request to edit). The
+  server previews (`GameServer::preview_route`), sets
+  (`set_requested_route`) and gives back the request its map kept
+  (`route_request`), as its own window does; asked again each second and
+  when the request changes. Only for a console.
 - **A train's route from the map, as RTS's console sets it (Legacy):**
   pick the train, right-click the track, "Route for the selected train to
   here". The console finds the way from the train's head (or its rear,
@@ -445,7 +476,9 @@ live server's order (`net::write_snapshot`):
 - the other players' places (`0x462D`, 32-byte names), the pause;
 - `0x4608`.
 
-No electrification goes out: the clients run their own route's.
+The line goes out as the dispatcher set it (`0x4646` for each substation
+set, `0x4647` for each electrosection; the rest is the route's own, which
+every client loads): see "The line" below.
 
 **In play**, by `rts_server.exe`'s rules:
 - `0x4603` of a PLAYER train from any sender (RTS checks no owner) is kept
@@ -462,7 +495,8 @@ No electrification goes out: the clients run their own route's.
 - `0x462D` is kept and relayed with the user's id in front and the name
   after, 84 bytes of it (the live capture);
 - dropped, as from RTS players: `0x4602`, `0x4605`..`0x4607`, `0x4613`,
-  `0x461A`, the electrification, `0x4649` (no dispatchers yet).
+  `0x461A`, the electrification from players. `0x4649` (a player's trains'
+  load) is kept for the dispatcher and relayed to the consoles.
 - Flooding (over 5 000 packages or 2 500 sound packages in 5 s): `0x4706`
   and the user is dropped.
 - When a player leaves, their moving trains are announced as standing.
@@ -488,8 +522,10 @@ draw it.
   signal items at one place of a vector node facing one way, in its
   table's order (the route database's `SignalUnit`s are in that order).
 - Each has a mode: **manual** (its heads hold what they were given and run
-  no script), **open** (they run until a train's leading end reaches the
-  signal, then it is manual again: mostly STOP), **automatic block** (they
+  no script), **open** (they run until a train's leading end has passed
+  the signal, then it is manual again: mostly STOP; openRTS waits until the
+  head is 5 m and one second of run past it, since the server knows players'
+  trains late, as of 0.52.0), **automatic block** (they
   always run). A running head sees `enabled` = the mode and the units ahead
   as the junctions stand (renewed when one is thrown), so a block signal
   shows the next one's aspect. Trains' chains and free-running heads, the
@@ -595,6 +631,30 @@ make couplings and cuts exact:
 
 **Time** runs at 1×; `0x460D` goes out every 300 s (as `rts_server.exe`)
 and when the dispatcher sets it.
+
+## The line (2026-11-29)
+
+RTS's console "Электроснабжение" on openRTS's server: the route's
+substations and electrosections (`.electrotype`, `.electrodb`, loaded as
+the clients load them, `simulation::Electrification`).
+- **Seen:** each substation, its supply type, on or off, its voltage and
+  what the trains draw from it by phase, MW and A (the players' `0x4649`
+  of the last 5 s; `rts1.exe` and openRTS send them every 2 s); each
+  electrosection, the supply type it gives now and its sources. The
+  server window's tab "Электроснабжение", with the line on the map in its
+  supply types' colours (grey: no voltage); the console's `power [text]`.
+- **Set:** a substation on or off and its voltage (`substation <id>
+  on|off|voltage <V|file>`); an electrosection fed from one of its
+  sources, as the route has it, or off (`section <id> source <n|own|off>`).
+  At a station of two kinds of current (Pavlovsk_RTS's "ИЦВЖТ": ТПС ИЦВЖТ
+  3 kV DC or ТПС Чудово 25 kV AC) the source is the section's kind of
+  current. Each change goes to every player and console at once
+  (`0x4646`, `0x4647`, as `rts_server.exe` sends them; the clients' line
+  takes them), and into the snapshot of those who join later.
+- **The dispatcher's console in the game** (`--mp-console`): Track control's
+  Electrification panel switches a section's source and the substations
+  through the server (its commands), and shows the loads the server
+  relays.
 
 ## Helpers
 

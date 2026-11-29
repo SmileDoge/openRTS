@@ -21,6 +21,10 @@
 
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/formats/sound.hpp>
+#include <openrts/simulation/savpe.hpp>
+#include <openrts/simulation/timetable.hpp>
+#include <openrts/simulation/electronic_map.hpp>
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
@@ -102,7 +106,15 @@ int main(int argc, char** argv) {
             following = std::atof(argv[++i]);
         } else if (arg == "--junction" && i + 1 < argc) {
             ++i;
-        } else if (arg == "--replan") {
+        } else if (arg == "--between" && i + 2 < argc) {
+            i += 2;
+        } else if (arg == "--replan" || arg == "--savpe") {
+        } else if (arg == "--ek" && i + 2 < argc) {
+            i += 2;
+        } else if (arg == "--way" && i + 4 < argc) {
+            i += 4;
+        } else if (arg == "--items") {
+            break; // the node numbers after it
         } else {
             wanted.push_back(arg);
         }
@@ -167,6 +179,55 @@ int main(int argc, char** argv) {
                     database.signal_units.size(), named, exact, matched);
     }
 
+    // --between <a> <b>: the junctions joining vector nodes a and b, with
+    // their shape, MainRoute and each path's curves (the ЭК's switch speeds).
+    for (int i = 4; i + 2 < argc; ++i) {
+        if (std::string(argv[i]) != "--between") continue;
+        const auto a = static_cast<std::uint32_t>(std::atoi(argv[i + 1]));
+        const auto b = static_cast<std::uint32_t>(std::atoi(argv[i + 2]));
+        const auto* from = network->node(a);
+        if (!from) return 1;
+        for (const auto& pin : from->pins) {
+            const auto* j = network->node(pin.node);
+            if (!j || j->kind != formats::TrackNodeKind::junction) continue;
+            bool joins = false;
+            for (const auto& other : j->pins) joins = joins || other.node == b;
+            if (!joins) continue;
+            const auto* shape = j->shape;
+            std::printf("junction %u: shape %s, MainRoute %u, pins", j->index, shape ? shape->file_name.c_str() : "?",
+                        shape ? shape->main_route.value_or(0) : 0u);
+            for (const auto& p : j->pins) std::printf(" %u", p.node);
+            std::printf("\n");
+            // Each pin's vector node at the junction: its sections there (the
+            // switch's own ones are the shape's paths), and its heading.
+            const auto& nodes = network->database().nodes;
+            for (std::size_t k = 0; k < j->pins.size(); ++k) {
+                const auto n = j->pins[k].node;
+                if (n >= nodes.size() || nodes[n].sections.empty()) continue;
+                const auto& secs = nodes[n].sections;
+                // The end at the junction: the start if the node's first pin is the junction.
+                const bool at_start = !nodes[n].pins.empty() && nodes[n].pins[0].node == j->index;
+                std::printf("  pin %zu node %u (%s end):", k, n, at_start ? "start" : "last");
+                for (std::size_t s = 0; s < (std::min)(secs.size(), std::size_t{3}); ++s) {
+                    const auto& v = at_start ? secs[s] : secs[secs.size() - 1 - s];
+                    const auto* section = network->sections().section(v.section);
+                    std::printf(" [%u shape %u r %.0f a %.2f hdg %.1f]", v.section, v.shape, section ? section->radius : -1.0f,
+                                section ? section->angle_degrees : 0.0f, v.heading * 57.2958f);
+                }
+                std::printf("\n");
+            }
+            if (!shape) continue;
+            for (std::size_t p = 0; p < shape->paths.size(); ++p) {
+                std::printf("  path %zu:", p);
+                for (const auto index : shape->paths[p].sections) {
+                    const auto* section = network->sections().section(index);
+                    std::printf(" [%u r %.0f a %.2f]", index, section ? section->radius : -1.0f, section ? section->angle_degrees : 0.0f);
+                }
+                std::printf("\n");
+            }
+        }
+        return 0;
+    }
     for (int i = 4; i + 1 < argc; ++i) {
         if (std::string(argv[i]) != "--junction") continue;
         const auto n = static_cast<std::uint32_t>(std::atoi(argv[i + 1]));
@@ -207,6 +268,147 @@ int main(int argc, char** argv) {
     if (paths.empty()) {
         std::printf("no paths\n");
         return 1;
+    }
+    // --items <node...>: the track items on those vector nodes, at their
+    // offsets: speed posts (limit, resume, warning, passenger / freight, the
+    // speed), signals, platforms.
+    for (int a = 4; a < argc; ++a) {
+        if (std::string(argv[a]) != "--items") continue;
+        const auto& items = network->database().items;
+        for (int n = a + 1; n < argc; ++n) {
+            const auto id = static_cast<std::uint32_t>(std::atoi(argv[n]));
+            const auto* node = network->node(id);
+            if (!node) continue;
+            std::printf("node %u (%s, %zu pins:", id, node->kind == formats::TrackNodeKind::junction ? "junction" : "vector", node->pins.size());
+            for (const auto& pin : node->pins) std::printf(" %u/%u", pin.node, static_cast<unsigned>(pin.direction));
+            if (node->kind == formats::TrackNodeKind::junction) {
+                if (const auto* state = network->junction(id)) std::printf("; selected %u", state->selected);
+                if (node->shape) std::printf("; shape %s main %d", node->shape->file_name.c_str(), node->shape->main_route.value_or(-1));
+            }
+            std::printf("):\n");
+            for (const auto& entry : node->items) {
+                if (entry.item >= items.size()) continue;
+                const auto& item = items[entry.item];
+                std::printf("  at %7.1f item %u %s", entry.offset, entry.item, item.keyword.c_str());
+                if (const auto post = formats::speed_post(item)) {
+                    std::printf(" flags 0x%X limit %d resume %d warning %d pass %d freight %d speed %.0f km/h number %.0f", post->flags,
+                                post->limit, post->resume, post->warning, post->passenger, post->freight, post->speed * 3.6, post->number);
+                    // Which way it is for (SpeedLimits: along / against the node).
+                    const simulation::SpeedLimits limits(*network, -1.0f);
+                    if (const auto* on = limits.post(entry.item)) std::printf(" angle %.3f along %d against %d", post->angle, on->along, on->against);
+                }
+                if (!item.name.empty()) std::printf(" '%s'", item.name.c_str());
+                if (!item.station.empty()) std::printf(" station '%s'", item.station.c_str());
+                std::printf(" data_flags 0x%X\n", item.data_flags);
+            }
+        }
+        return 0;
+    }
+    // --way <node> <offset> <+|-> <track>: the ЭК's way (ElectronicMap::way)
+    // to station track <track> from that point: its parts, the station
+    // tracks it runs on and the switches it takes off the straight.
+    for (int a = 4; a + 4 < argc; ++a) {
+        if (std::string(argv[a]) != "--way") continue;
+        const auto node = static_cast<std::uint32_t>(std::atoi(argv[a + 1]));
+        const double offset = std::atof(argv[a + 2]);
+        const bool forward = std::string(argv[a + 3]) == "+";
+        const auto number = static_cast<std::uint32_t>(std::atoi(argv[a + 4]));
+        const auto database = formats::load_route_database(vfs, route);
+        const simulation::ElectronicMap map(*network, database, {});
+        const auto way = map.way(*network, node, offset, forward, number);
+        std::printf("way from %u at %.0f %s to track %u: %zu parts\n", node, offset, forward ? "+" : "-", number, way.parts.size());
+        for (const auto& part : way.parts) {
+            std::printf("  [%u %s %.0f..%.0f at %.0f m]", part.node, part.forward ? "+" : "-", part.entry, part.exit, part.distance);
+            for (const auto& t : map.tracks())
+                for (const auto& sp : t.spans)
+                    if (sp.node == part.node) std::printf(" '%s' '%s'", t.station.c_str(), t.name.c_str());
+            std::printf("\n");
+        }
+        for (const auto& t : way.turns) std::printf("  turn at %.0f m %.0f km/h\n", t.distance, t.speed * 3.6);
+        return 0;
+    }
+    // --ek <track> <station>: at each platform of that station on the paths
+    // (its name containing the text), the КЛУБ's way to station track
+    // <track> (ElectronicMap::way): its parts and the switches it takes off
+    // the straight with their speeds (the limits it gives).
+    for (int a = 4; a + 2 < argc; ++a) {
+        if (std::string(argv[a]) != "--ek") continue;
+        const auto number = static_cast<std::uint32_t>(std::atoi(argv[a + 1]));
+        const std::string station = argv[a + 2];
+        const auto database = formats::load_route_database(vfs, route);
+        const simulation::ElectronicMap map(*network, database, {});
+        std::printf("map: %zu station tracks; track %u at '%s'\n", map.tracks().size(), number, station.c_str());
+        // Every station track with its name, number and nodes (to find a station's).
+        for (const auto& t : map.tracks()) {
+            std::printf("track '%s' '%s' number %u park '%s' nodes", t.station.c_str(), t.name.c_str(), t.number, t.park.c_str());
+            for (const auto& sp : t.spans) std::printf(" %u[%.0f..%.0f]", sp.node, sp.from, sp.to);
+            std::printf("\n");
+        }
+        for (const auto& path : paths) {
+            auto plan = simulation::plan_from_path(*network, path, &error);
+            if (!plan) continue;
+            const auto built = simulation::build_route(*network, *plan);
+            if (!built.ok()) continue;
+            const auto& items = network->database().items;
+            for (const auto& pass : simulation::platform_passes(*network, built)) {
+                if (pass.far_item >= items.size() || (station != "*" && items[pass.far_item].station.find(station) == std::string::npos)) continue;
+                for (const double back : {pass.length + 1500.0, pass.length + 1000.0, pass.length + 600.0, pass.length + 300.0, pass.length, 0.0}) {
+                    const auto at = built.legs[pass.leg].at(pass.far - back);
+                    if (!at) continue;
+                    for (const bool turned : {false, true}) {
+                    const auto way = map.way(*network, at->node, at->offset, turned ? !at->forward : at->forward, number);
+                    if (turned) std::printf("  facing back: ");
+                    std::printf("%s %s: %s, %s end (node %u at %.0f): way %zu parts", path.id.c_str(), path.file.c_str(),
+                                items[pass.far_item].station.c_str(), back > pass.length + 1.0 ? "before" : back > 0.0 ? "near" : "far", at->node, at->offset,
+                                way.parts.size());
+                    if (!way.parts.empty()) std::printf(" (to %.0f m, last node %u)", way.parts.back().distance, way.parts.back().node);
+                    for (const auto& part : way.parts)
+                        std::printf(" [%u %s %.0f..%.0f at %.0f m]", part.node, part.forward ? "+" : "-", part.entry, part.exit, part.distance);
+                    for (const auto& t : way.turns) std::printf(", turn at %.0f m %.0f km/h", t.distance, t.speed * 3.6);
+                    std::printf("\n");
+                    }
+                }
+            }
+        }
+        return 0;
+    }
+    // --savpe: each path's stops as openRTS's САВПЭ sees them (simulation/
+    // savpe.hpp): the platforms in order, their kind, km and the voice of
+    // their name found in the installed САВПЭ's script.
+    if (std::find(argv + 4, argv + argc, std::string("--savpe")) != argv + argc) {
+        const auto script_path = core::VirtualPath::parse("TRAINS/TRAINSET/mdd_Libraries/Usavp/Usavp.sms");
+        const auto script = script_path && vfs.exists(*script_path) ? formats::load_sound_script(vfs, *script_path) : formats::SoundScript{};
+        const auto lines = simulation::savpe_voice_lines(script);
+        std::printf("САВПЭ voices: %zu lines\n", lines.size());
+        for (const auto& line : lines)
+            std::printf("  line %u: %zu trains, %zu points, next '%s' doors '%s' welcome '%s' all '%s' terminus '%s'\n", line.route,
+                        line.trains.size(), line.points.size(), line.next.c_str(), line.doors.c_str(), line.welcome.c_str(),
+                        line.all_stops.c_str(), line.terminus.c_str());
+        for (const auto& path : paths) {
+            auto plan = simulation::plan_from_path(*network, path, &error);
+            if (!plan) continue;
+            const auto built = simulation::build_route(*network, *plan);
+            if (!built.ok()) continue;
+            auto stops = simulation::savpe_stops(*network, built);
+            const int line = simulation::match_savpe_voices(stops, lines);
+            std::size_t voiced = 0;
+            for (const auto& s : stops) voiced += s.arrival.empty() ? 0 : 1;
+            std::printf("%s %s: %zu stops, %zu voiced (line %d)\n", path.id.c_str(), path.file.c_str(), stops.size(), voiced,
+                        line >= 0 ? static_cast<int>(lines[static_cast<std::size_t>(line)].route) : -1);
+            for (const auto& s : stops)
+            {
+                const auto base = [](const std::string& f) { return f.substr(f.find_last_of('/') + 1); };
+                const auto join = [&](const std::vector<std::string>& files) {
+                    std::string out;
+                    for (const auto& f : files) out += (out.empty() ? "" : " + ") + base(f);
+                    return out;
+                };
+                std::printf("  %-28s %-7s at %8.0f m, platform %4.0f m, km %7.2f  name [%s] approach [%s] arrival [%s]\n",
+                            s.name.c_str(), s.station ? "station" : "halt", s.far, s.length, s.km, base(s.voice).c_str(),
+                            join(s.approach).c_str(), join(s.arrival).c_str());
+            }
+        }
+        return 0;
     }
     // --replan: each path planned again from its start and end only (as
     // Track control plans a new path) and compared with the .pat, junction

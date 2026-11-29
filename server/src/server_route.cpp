@@ -83,6 +83,8 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     if (electrification.has_types) r.counts_.substations = static_cast<std::uint32_t>(electrification.types.substations.size());
     if (electrification.has_database) r.counts_.sections = static_cast<std::uint32_t>(electrification.database.sections.size());
     if (!electrification.error.empty()) r.notes_.push_back("electrification: " + electrification.error);
+    if (electrification.has_types && electrification.has_database)
+        r.electrification_ = std::make_unique<simulation::Electrification>(electrification, *r.network_);
 
     // The signals with their scripts; without them the server still runs
     // (the heads keep what the clients show by themselves).

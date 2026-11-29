@@ -6,6 +6,8 @@ if(TARGET openrts_viewer_core)
         src/launcher.cpp
         src/account.cpp
         src/shell.cpp
+        src/consist_editor.cpp
+        src/scenario_editor.cpp
         src/menu/ui_image.cpp
         src/menu/ui_sound.cpp)
     openrts_configure_target(openrts_game)

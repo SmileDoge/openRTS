@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <openrts/formats/route_world.hpp>
+#include <openrts/net/play.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train_route.hpp>
@@ -80,11 +81,21 @@ public:
         // проезда"), not through another train; what was wrong, or empty.
         std::function<std::string(std::uint64_t train, const std::vector<simulation::TrackLocation>& via, const simulation::TrackLocation& to)> route_to;
         std::function<void(std::uint64_t train)> cancel_route;
+        // Setting a route on the map as the server's own map does
+        // (console_route): the ask (its train the server's, from `train`
+        // drawn here), and the server's answers as they come.
+        std::function<bool(std::uint64_t train, net::ConsoleRouteAsk ask)> console_route;
+        std::function<std::optional<net::ConsoleRouteAnswer>()> console_route_answer;
         // RTS's own way: the route's length from the train's head (its rear,
         // `rear_first`) along the junctions as they stand (0x4619); the
         // dispatcher throws them first, then sets the end on the line.
         std::function<void(std::uint64_t train, float length, bool rear_first)> route_length;
         std::function<std::optional<std::pair<float, bool>>(std::uint64_t train)> route_left;
+        // Whether the server has a train running rear first (consoles).
+        std::function<bool(std::uint64_t train)> rear_first;
+        // The routes by signals waiting for their junctions: their ways
+        // (consoles, 2026-11-29), drawn in orange over the junctions.
+        std::function<std::vector<std::vector<net::ConsoleRouteSpan>>()> waiting_routes;
         // The train's number and name as the server keeps them ("№101
         // name", empty: its own label) and its notes (0x461A).
         std::function<std::pair<std::string, std::string>(std::uint64_t train)> train_names;
@@ -97,10 +108,26 @@ public:
         // head, 2 the tail). Its chocks as the train here has them.
         std::function<void(std::uint64_t train, const simulation::TrackLocation& head)> move_train;
         std::function<void(std::uint64_t train, std::uint8_t chocks)> set_chocks;
+        // The console's Electrification panel (2026-11-29): an electrosection's
+        // source (by its id: >= 0 that one, -1 as the route has it, -2 off)
+        // and a substation switched, by the server for everyone; what the
+        // trains draw by substation << 32 | phase (W), as the server relays
+        // the players' 0x4649.
+        std::function<void(std::uint32_t section, int source)> set_section_source;
+        std::function<void(std::uint32_t substation, bool off)> set_substation;
+        std::function<std::vector<std::pair<std::uint64_t, float>>()> power_loads;
     };
     // The train picked on the map (as drawn here, 0 none).
     [[nodiscard]] std::uint64_t selected() const noexcept { return selected_; }
     void set_network_actions(NetworkActions actions) { network_actions_ = std::move(actions); }
+    // The console's hand on the line (NetworkActions' set_section_source,
+    // set_substation, power_loads), after set_network_actions.
+    void set_power_actions(std::function<void(std::uint32_t, int)> section, std::function<void(std::uint32_t, bool)> substation,
+                           std::function<std::vector<std::pair<std::uint64_t, float>>()> loads) {
+        network_actions_.set_section_source = std::move(section);
+        network_actions_.set_substation = std::move(substation);
+        network_actions_.power_loads = std::move(loads);
+    }
     void open() noexcept { open_ = true; }
     // Selects a train and centres the map on it.
     void show_train(TrainView& trains, std::uint64_t train);
@@ -199,6 +226,22 @@ private:
     // The consist put down: its chocks (0 none, 1 head, 2 tail, 3 both).
     int spawn_chocks_ = 0;
     // The network's hand route: the points to pass, for train route_via_train_.
+    // A route set on the map as the server's (console_route): the request,
+    // the server's way for it, asked again when the request changes.
+    struct Routing {
+        bool active = false;
+        std::uint64_t train = 0;
+        net::ConsoleRouteAsk ask;
+        std::optional<net::ConsoleRouteAnswer> preview;
+        bool dirty = true;
+        double asked_at = -10.0;
+    } routing_;
+    void start_routing(std::uint64_t train, bool edit);
+    void send_routing(net::ConsoleRouteAsk::Kind kind);
+    void poll_routing();
+    void routing_banner();
+    void routing_menu();
+    void draw_routing(ImDrawList* draw);
     std::vector<simulation::TrackLocation> route_via_;
     std::uint64_t route_via_train_ = 0;
     // The way a train would go from its head (or rear) along the junctions

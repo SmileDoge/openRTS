@@ -162,6 +162,13 @@ public:
     // it at the next active update (RTS 0x4A8C00 restarts the stream on it;
     // an inactive object keeps it for when it wakes).
     void restore(const std::vector<std::uint32_t>& current);
+    // Another client's state set right (openRTS's openrts_car_view,
+    // 2026-11-29): per stream its trigger + 1, 0 silent, `leave` as it is.
+    // Unlike restore, a stream the owner has silent is stopped: a release
+    // missed (the train beyond 3 km then, its DLL frozen) left a horn
+    // sounding for ever.
+    static constexpr std::uint32_t leave = 0xFFFFFFFFu;
+    void sync(const std::vector<std::uint32_t>& current);
     // The trigger pairs' states; none before the object's first pair code
     // (RTS allocates PairedFlags then).
     [[nodiscard]] std::optional<TriggerPairState> trigger_pairs() const;
@@ -212,7 +219,10 @@ private:
     // only the states they leave (catch_up).
     std::vector<std::uint32_t> queued_;
     bool catching_up_ = false; // fire(): states only, no sound
+    bool activating_ = false;  // fire() from activate(): the loops found going on
+    float activated_at_ = -1.0e9f; // clock_ when the group last came on
     std::vector<std::uint32_t> restore_; // restore(): per stream, trigger + 1
+    std::vector<std::uint32_t> sync_;    // sync(): per stream, trigger + 1, 0 silent, leave
     bool random_loop_phase_ = false;
     std::string trace_; // set_trace: empty, none
     float clock_ = 0.0f; // s of updates, for the trace

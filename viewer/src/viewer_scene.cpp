@@ -36,6 +36,7 @@
 #include <openrts/renderer/bc7.hpp>
 #include <openrts/renderer/depth.hpp>
 #include <openrts/renderer/forest_clearance.hpp>
+#include <openrts/renderer/grass_blockers.hpp>
 #include <openrts/renderer/occlusion_probe.hpp>
 #include <openrts/renderer/frustum.hpp>
 #include <openrts/renderer/model_assets.hpp>
@@ -430,7 +431,11 @@ public:
             renderer::set_forest_clearance_axes(std::move(axes));
             forest_distance_ = renderer::forest_clearance_distance();
         }
-        streamer_ = std::make_unique<renderer::RouteStreamer>(content_.vfs(), route_, origin_, tile_radius);
+        // Over some 1.9 km the next ring of world tiles too (the setting's,
+        // as the route loads).
+        // The remembered setting itself: the window may not have read it yet.
+        if (const auto kept = remembered("world_draw_distance")) world_draw_distance() = std::strtof(kept->c_str(), nullptr);
+        streamer_ = std::make_unique<renderer::RouteStreamer>(content_.vfs(), route_, origin_, draw_distance_now() > 1900.0f ? tile_radius + 1 : tile_radius);
         streamer_->update(origin_);
         library_ = std::make_unique<renderer::ModelLibrary>(gpu.models, content_.vfs(), streamer_->texture_directories());
         model_cache_.clear();
@@ -618,11 +623,80 @@ public:
                             .cancel_route = [net = net_.get()](const std::uint64_t train) {
                                 if (const auto id = net->server_train(train)) net->send_route(id, -1.0f, false);
                             },
+                            .console_route = [net = net_.get()](const std::uint64_t train, net::ConsoleRouteAsk ask) {
+                                const auto id = net->server_train(train);
+                                if (!id) return false;
+                                ask.train = id;
+                                net->send_console_route(ask);
+                                return true;
+                            },
+                            .console_route_answer = [net = net_.get()] { return net->take_route_answer(); },
+                            .route_length = [net = net_.get()](const std::uint64_t train, const float length, const bool rear_first) {
+                                if (const auto id = net->server_train(train)) net->send_route(id, length, rear_first);
+                            },
                             .route_left = [net = net_.get()](const std::uint64_t train) -> std::optional<std::pair<float, bool>> {
                                 const auto id = net->server_train(train);
                                 return id ? net->route_left(id) : std::nullopt;
                             },
+                            .rear_first = [net = net_.get()](const std::uint64_t train) {
+                                const auto id = net->server_train(train);
+                                const auto& state = net->console_state();
+                                if (!id || !state) return false;
+                                for (const auto& t : state->trains)
+                                    if (t.id == id) return t.rear_first;
+                                return false;
+                            },
+                            .waiting_routes = [net = net_.get()] {
+                                std::vector<std::vector<net::ConsoleRouteSpan>> out;
+                                for (const auto& w : net->console_waiting()) out.push_back(w.spans);
+                                return out;
+                            },
+                            .train_names = [net = net_.get()](const std::uint64_t train) -> std::pair<std::string, std::string> {
+                                const auto id = net->server_train(train);
+                                if (!id) return {};
+                                const auto* names = net->train_names(id);
+                                const auto number = net->train_number(id);
+                                std::string title = number ? "№" + std::to_string(number) : std::string();
+                                if (names && !names->name.empty()) title += (title.empty() ? "" : " ") + net::to_utf8(names->name);
+                                return {title, names ? net::to_utf8(names->notes) : std::string()};
+                            },
+                            .train_form = [net = net_.get()](const std::uint64_t train) -> std::pair<std::uint32_t, std::string> {
+                                const auto id = net->server_train(train);
+                                if (!id) return {};
+                                const auto* names = net->train_names(id);
+                                return {net->train_number(id), names ? net::to_utf8(names->name) : std::string()};
+                            },
+                            .set_train_form = [net = net_.get()](const std::uint64_t train, const std::uint32_t number, const std::string& name) {
+                                const auto id = net->server_train(train);
+                                if (!id) return;
+                                if (number && number != net->train_number(id)) net->send_command("number " + std::to_string(id) + " " + std::to_string(number));
+                                const auto* names = net->train_names(id);
+                                const auto old_name = names ? names->name : std::u16string();
+                                if (net::from_utf8(name) != old_name)
+                                    net->send_train_names(id, net::from_utf8(name), names ? names->notes : std::u16string());
+                            },
+                            .move_train = [net = net_.get()](const std::uint64_t train, const simulation::TrackLocation& head) {
+                                const auto id = net->server_train(train);
+                                if (!id) return;
+                                char line[96];
+                                std::snprintf(line, sizeof line, "move %u %u %.3f %d", id, head.node, head.offset, head.forward ? 1 : 0);
+                                net->send_command(line);
+                            },
+                            .set_chocks = [net = net_.get()](const std::uint64_t train, const std::uint8_t chocks) {
+                                static constexpr const char* words[] = {"none", "head", "tail", "both"};
+                                if (const auto id = net->server_train(train)) net->send_command("chocks " + std::to_string(id) + " " + words[chocks & 3u]);
+                            },
                         });
+                        // The line: the dispatcher's console sets it on the server.
+                        if (content_.console()) track_control_->set_power_actions(
+                            [net = net_.get()](const std::uint32_t section, const int source) {
+                                net->send_command("section " + std::to_string(section) + " source " +
+                                                  (source >= 0 ? std::to_string(source) : source == -1 ? std::string("own") : std::string("off")));
+                            },
+                            [net = net_.get()](const std::uint32_t substation, const bool off) {
+                                net->send_command("substation " + std::to_string(substation) + (off ? " off" : " on"));
+                            },
+                            [net = net_.get()] { return net->power_loads(); });
                     }
                 } else {
                     apply_snapshot(*snapshot, track_->network(), *train_);
@@ -775,7 +849,9 @@ public:
             click = false;
         }
         if (click && direction && inspector_.picking()) {
-            if (!inspector_.begin_drag(last_eye_, *direction, inspector_world())) inspector_.pick(last_eye_, *direction, inspector_world());
+            // The lamp's ImGuizmo gizmo has the click while the mouse is on it.
+            if (!inspector_.gizmo_wants_mouse() && !inspector_.begin_drag(last_eye_, *direction, inspector_world()))
+                inspector_.pick(last_eye_, *direction, inspector_world());
             click = false;
         }
         // Ctrl+F (openRTS): from the engineer to the free camera where his
@@ -834,6 +910,7 @@ public:
             if (input.car_info) train_->car_info_key(input.car_info_shift);
             if (input.tape) train_->tape_key();
             if (input.tape_which) train_->tape_which();
+            if (input.cassette) train_->cassette_key();
             if (input.limits_panel) train_->toggle_limits_panel();
             if (input.stations_panel) train_->toggle_stations_panel();
             if (input.drive_panel) train_->toggle_drive_panel();
@@ -1187,7 +1264,8 @@ public:
             // Past a downpour's the fog closes in fast: a blizzard's (3) some 70 m.
             const float amount = weather_precipitation();
             const float beyond = (std::max)(amount - 2.0f, 0.0f);
-            const float end = (precipitation_->snow() ? 2200.0f : 3500.0f) / (1.0f + 1.5f * amount + 25.0f * beyond * beyond);
+            // The player's reach (testers 2026-11-29: farther in snow), x0.5 .. x4.
+            const float end = effects_.fog_reach * (precipitation_->snow() ? 2200.0f : 3500.0f) / (1.0f + 1.5f * amount + 25.0f * beyond * beyond);
             if (lighting.fog_end > end) {
                 lighting.fog_end = end;
                 lighting.fog_start = (std::min)(lighting.fog_start, 0.05f * end);
@@ -1243,10 +1321,16 @@ public:
         experimental_ = renderer.shading_path() == renderer::ShadingPath::experimental;
         last_view_projection_ = frame.steady_projection.value_or(frame.projection) * frame.view;
         last_eye_ = frame.eye;
+        {
+            // The angle and aspect the scene is drawn with, from its projection.
+            const auto& p = frame.steady_projection.value_or(frame.projection);
+            inspector_.set_camera(frame.view, 2.0f * std::atan(1.0f / p[1][1]), p[1][1] / p[0][0]);
+        }
         last_viewport_height_ = frame.viewport_height;
         last_vertical_fov_ = frame.vertical_fov;
         const auto frustum = renderer::Frustum::from_view_projection(frame.projection * frame.view);
 
+        update_grass_blockers(frame.eye);
         drawn_instances_ = 0;
         // Which instances are drawn, or only cast a shadow into view: decided
         // on the workers (the library is only read meanwhile), applied below
@@ -1333,14 +1417,14 @@ public:
         if (train_) {
             renderer.set_train(true);
             train_->submit(renderer, *library_,
-                           {.frustum = culling_ ? &frustum : nullptr, .eye = frame.eye, .draw_distance = culling_ ? draw_distance : 0.0f,
+                           {.frustum = culling_ ? &frustum : nullptr, .eye = frame.eye, .draw_distance = culling_ ? draw_distance_now() : 0.0f,
                             .shadow_range = frame.shadow_range});
             renderer.set_train(false);
         }
         if (cargo_) cargo_->submit(renderer, *library_);
-        if (roads_ && effects_.traffic) roads_->submit(renderer, *library_, culling_ ? &frustum : nullptr, frame.eye, culling_ ? draw_distance : 0.0f);
+        if (roads_ && effects_.traffic) roads_->submit(renderer, *library_, culling_ ? &frustum : nullptr, frame.eye, culling_ ? draw_distance_now() : 0.0f);
         renderer.set_moving(false);
-        if (signals_) signals_->collect_lights(streamer_->visible_instances(), *library_, frame.eye, draw_distance, frame.view_zoom);
+        if (signals_) signals_->collect_lights(streamer_->visible_instances(), *library_, frame.eye, draw_distance_now(), frame.view_zoom);
     }
 
     [[nodiscard]] std::optional<formats::RoutePosition> origin() const override { return origin_; }
@@ -1854,7 +1938,13 @@ public:
         return names;
     }
     [[nodiscard]] std::string save_game(const std::string& name) override {
-        if (net_) return tr("saving is not available in a network game yet");
+        // A network game: the player's own train, to the server and kept
+        // here (NetSession::save_now); the rest is the server's.
+        if (net_) {
+            if (!train_) return tr("there is no game to save");
+            net_->save_now();
+            return {};
+        }
         if (!train_ || !track_) return tr("there is no game to save");
         if (train_->loading_game()) return tr("the saved game is still being put back");
         std::string clean;
@@ -2060,6 +2150,7 @@ public:
     [[nodiscard]] std::string inspector_report() const override { return inspector_.report(inspector_world()); }
     [[nodiscard]] std::string tape_report() const override { return tape_view_.report(); }
     [[nodiscard]] std::string timetable_report() const override { return train_ ? train_->timetable_report() : std::string(); }
+    [[nodiscard]] std::optional<glm::mat4> riding_body() const override { return train_ ? train_->riding_body() : std::nullopt; }
     [[nodiscard]] std::optional<glm::vec3> player_train_place() const override {
         if (!train_ || !train_->loaded()) return std::nullopt;
         return train_->head_position();
@@ -2150,7 +2241,7 @@ public:
         const auto models = library_->stats();
         ImGui::Text(tr("Tiles: %zu/%zu  |  Instances: %zu"), stream.loaded_tiles, stream.requested_tiles,
                     stream.visible_instances);
-        ImGui::Text(tr("Drawn: %zu within %.0f m"), drawn_instances_, draw_distance);
+        ImGui::Text(tr("Drawn: %zu within %.0f m"), drawn_instances_, draw_distance_now());
         if (world_sounds_) {
             const auto sounds = world_sounds_->stats();
             ImGui::Text(tr("World sounds: %zu sources (%zu active, %zu voices), %zu scripts, %zu clips"), sounds.sources,
@@ -2183,6 +2274,16 @@ public:
             remember("world_own_precipitation", renderer::own_precipitation() ? "1" : "0");
         ImGui::SameLine();
         if (ImGui::Checkbox(tr("Fog in rain and snow"), &effects_.fog)) remember("world_precipitation_fog", effects_.fog ? "1" : "0");
+        ImGui::BeginDisabled(!effects_.fog);
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::SliderFloat(tr("How far one sees in rain and snow"), &effects_.fog_reach, 0.5f, 4.0f, "x%.1f"))
+            remember("world_precipitation_fog_reach", std::to_string(effects_.fog_reach));
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!renderer::own_precipitation());
+        ImGui::SetNextItemWidth(160.0f);
+        if (ImGui::SliderFloat(tr("Rain and snow reach"), &renderer::precipitation_reach(), 18.0f, 60.0f, tr("%.0f m")))
+            remember("world_precipitation_reach", std::to_string(renderer::precipitation_reach()));
+        ImGui::EndDisabled();
         {
             const char* strengths[] = {tr("as the weather"), tr("drizzle"), tr("rain##strength"), tr("downpour"), tr("my own##strength"), tr("blizzard")};
             ImGui::SetNextItemWidth(160.0f);
@@ -2240,6 +2341,24 @@ public:
                 remember("player_names", player_names_ ? "1" : "0");
             }
             draw_helper_windows(*net_);
+            if (signals_)
+                for (const auto& p : signals_->take_danger_passes()) net_->signal_passed(p.train, p.item, p.aspect);
+            draw_state_offer(*net_, *train_);
+            // No train and nobody to help: what to do (2026-11-28: a player
+            // joined as the helper "flew" about, not knowing).
+            if (net_->without_train()) {
+                const ImGuiViewport* viewport = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + 40.0f),
+                                        ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+                ImGui::SetNextWindowBgAlpha(0.7f);
+                if (ImGui::Begin("##no_train", nullptr,
+                                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                                     ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs)) {
+                    ImGui::TextUnformatted(tr("You have no train: the dispatcher gives you one (\"Give to the player\")."));
+                    ImGui::TextUnformatted(tr("To ride as an engineer's helper: Esc, \"Players\", \"Ask to be the helper\" by his name."));
+                }
+                ImGui::End();
+            }
         }
         {
             // The tape window: the file rolling now, and the RTS installation's tapes.
@@ -2353,13 +2472,13 @@ private:
         });
         return it == environments_.end() ? nullptr : &*it;
     }
-    static constexpr float draw_distance = 1800.0f;
+    static float draw_distance_now() { return std::clamp(world_draw_distance(), 500.0f, 4000.0f); }
 
     // Horizontal-only distance test, matching a ground-level view range.
     [[nodiscard]] static bool beyond_draw_distance(const glm::vec3& center, const float radius, const glm::vec3& eye) {
         const auto dx = center.x - eye.x;
         const auto dz = center.z - eye.z;
-        const auto limit = draw_distance + radius;
+        const auto limit = draw_distance_now() + radius;
         return dx * dx + dz * dz > limit * limit;
     }
 
@@ -2522,6 +2641,8 @@ private:
         renderer::ModelExtraLight light;
         const bool cone = lamp.flags.find("light_cone") != std::string::npos;
         light.kind = cone ? 4.0f : lamp.flags.find("light_sphere") != std::string::npos ? 2.0f : 3.0f;
+        if (lamp.shadow_priority <= 0) light.kind += 64.0f; // no shadow (SceneEffects::choose_lamp_shadows)
+        light.shadow_priority = static_cast<std::uint8_t>(std::clamp(lamp.shadow_priority, 0, 5));
         const float rx = (std::max)(lamp.radius[0], 0.01f);
         const float rz = (std::max)(lamp.radius[1] > 0.0f ? lamp.radius[1] : lamp.radius[0], 0.01f);
         light.size = cone ? glm::vec4{rx / reach, rz / reach, reach, lamp.source_radius} : glm::vec4{rx, rz, reach, lamp.source_radius};
@@ -3240,6 +3361,7 @@ private:
         int strength = 0;
         float strength_custom = 1.0f;
         bool fog = true; // a light fog while it rains or snows
+        float fog_reach = 1.0f; // its distances times this (0.5 .. 4)
     };
     // The precipitation's amount (0..2) by the player's strength, from the weather's.
     [[nodiscard]] float precipitation_amount(const float weather) const {
@@ -3276,10 +3398,57 @@ private:
         effects.strength = std::clamp(std::atoi(remembered("world_precipitation_strength").value_or("0").c_str()), 0, 5);
         effects.strength_custom = std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_custom").value_or("1").c_str())), 0.1f, 3.0f);
         effects.fog = remembered("world_precipitation_fog").value_or("1") != "0";
+        effects.fog_reach = std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_fog_reach").value_or("1").c_str())), 0.5f, 4.0f);
         renderer::own_precipitation() = remembered("world_own_precipitation").value_or("1") != "0";
+        renderer::precipitation_reach() =
+            std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_reach").value_or("30").c_str())), 18.0f, 60.0f);
         return effects;
     }();
     std::size_t drawn_instances_ = 0;
+    // The grass's blockers (renderer/grass_blockers.hpp): built from the
+    // objects around the camera when they or their models change.
+    void update_grass_blockers(const glm::vec3& eye) {
+        if (!streamer_ || !library_) return;
+        const auto& visible = streamer_->visible_instances();
+        if (model_cache_.size() != visible.size()) return;
+        const auto models = static_cast<std::size_t>(std::count_if(model_cache_.begin(), model_cache_.end(), [](const auto* m) { return m != nullptr; }));
+        if (streamer_->visible_generation() == grass_blockers_generation_ && models == grass_blockers_models_) return;
+        grass_blockers_generation_ = streamer_->visible_generation();
+        grass_blockers_models_ = models;
+        auto blockers = std::make_shared<renderer::GrassBlockers>();
+        for (std::size_t k = 0; k < visible.size(); ++k) {
+            const auto* model = model_cache_[k];
+            const auto& instance = visible[k];
+            if (!model) continue;
+            using Kind = formats::WorldObjectKind;
+            if (instance.kind != Kind::static_object && instance.kind != Kind::collide_object && instance.kind != Kind::level_crossing
+                && instance.kind != Kind::pickup)
+                continue;
+            // Not plants (trees, bushes, the routes' own grass and flowers).
+            std::string name(instance.source_path.filename());
+            for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            static constexpr const char* plants[] = {"tree", "bush", "grass", "flower", "derev", "kust", "trava", "cvet", "les", "forest", "plant", "hedge"};
+            if (std::any_of(std::begin(plants), std::end(plants), [&](const char* p) { return name.find(p) != std::string::npos; })) continue;
+            const auto bounds = model->bounds();
+            const glm::vec3 size = bounds.max - bounds.min;
+            // Standing on the ground (its bottom near the shape's origin), not a wire or a bridge's span.
+            if (bounds.min.y > 1.0f || size.x <= 0.0f || size.z <= 0.0f || size.x > 300.0f || size.z > 300.0f) continue;
+            const glm::vec3 middle{(bounds.min.x + bounds.max.x) * 0.5f, 0.0f, (bounds.min.z + bounds.max.z) * 0.5f};
+            const glm::vec3 at = glm::vec3{instance.transform * glm::vec4{middle, 1.0f}};
+            if (glm::length(glm::vec2{at.x - eye.x, at.z - eye.z}) > 250.0f + 0.5f * std::max(size.x, size.z)) continue;
+            const glm::vec3 axis = glm::vec3{instance.transform * glm::vec4{1.0f, 0.0f, 0.0f, 0.0f}};
+            const float flat = std::hypot(axis.x, axis.z);
+            if (flat < 1e-3f) continue;
+            // In route metres: the instance's place plus the middle turned.
+            const glm::vec3 turned = glm::vec3{instance.transform * glm::vec4{middle, 0.0f}};
+            const double cx = instance.position.tile_x * 2048.0 + instance.position.x + turned.x;
+            const double cz = instance.position.tile_z * 2048.0 + instance.position.z + turned.z;
+            blockers->add(cx, cz, axis.x / flat, axis.z / flat, size.x * 0.5, size.z * 0.5);
+        }
+        renderer::set_grass_blockers(std::move(blockers));
+    }
+    std::uint64_t grass_blockers_generation_ = ~0ull;
+    std::size_t grass_blockers_models_ = 0;
 };
 
 } // namespace

@@ -1,4 +1,4 @@
-#include <openrts/simulation/track_traveller.hpp>
+﻿#include <openrts/simulation/track_traveller.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -113,8 +113,8 @@ bool TrackTraveller::leave(const bool forward, const JunctionMode mode, const st
                 if (!facing && state->selected != branch) {
                     // run-through: the switch is pushed over (on a network's
                     // track the train's owner sets it: want_switch).
-                    if (network.switches_stay()) network.want_switch(junction, branch, owner);
-                    else network.force_junction(junction, branch);
+                    if (network.switches_stay()) network.want_switch(junction, branch, owner, true);
+                    else state->selected = branch;
                 }
                 break;
             case JunctionMode::release:

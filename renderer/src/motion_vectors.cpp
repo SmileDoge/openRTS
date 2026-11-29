@@ -6,6 +6,7 @@
 #include <cmath>
 #include <optional>
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/geometric.hpp>
 #include <glm/matrix.hpp>
 #include "shader_code.hpp"
@@ -21,7 +22,8 @@ struct ParamsUniform {
     glm::mat4 inverse_view_projection;
     glm::mat4 previous_view_projection;
     glm::mat4 steady_view_projection;
-    float train_shift[4];
+    glm::mat4 train_motion; // this frame's route space -> the last's, for the trains' pixels
+    float flags[4];         // x: 1 a last frame
     float size[4];
 };
 
@@ -52,6 +54,7 @@ struct MotionVectors::Impl {
     glm::mat4 previous_view_projection{1.0f};
     glm::vec3 previous_eye{0.0f};
     std::optional<glm::vec3> previous_train;
+    std::optional<glm::mat4> previous_riding;
     std::uint32_t frame = 0;
     std::uint32_t phases = 8;
 
@@ -191,11 +194,17 @@ WGPUTextureView MotionVectors::compute(const WGPUCommandEncoder encoder, const W
         shift = *frame.train - *impl.previous_train;
         if (glm::length(shift) > 50.0f) shift = glm::vec3{0.0f};
     }
+    glm::mat4 train_motion = glm::translate(glm::mat4{1.0f}, -shift);
+    // Riding a car: its whole move (the sway too), where it is to be had.
+    if (moving_depth && frame.riding && impl.previous_riding
+        && glm::length(glm::vec3((*frame.riding)[3]) - glm::vec3((*impl.previous_riding)[3])) < 50.0f)
+        train_motion = *impl.previous_riding * glm::inverse(*frame.riding);
     const ParamsUniform params{
         .inverse_view_projection = glm::inverse(frame.view_projection),
         .previous_view_projection = impl.previous_view_projection,
         .steady_view_projection = frame.steady_view_projection,
-        .train_shift = {shift.x, shift.y, shift.z, impl.valid ? 1.0f : 0.0f},
+        .train_motion = train_motion,
+        .flags = {impl.valid ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f},
         .size = {static_cast<float>(frame.width), static_cast<float>(frame.height), 1.0f / static_cast<float>(frame.width),
                  1.0f / static_cast<float>(frame.height)},
     };
@@ -230,6 +239,7 @@ WGPUTextureView MotionVectors::compute(const WGPUCommandEncoder encoder, const W
     impl.previous_view_projection = frame.steady_view_projection;
     impl.previous_eye = frame.eye;
     impl.previous_train = frame.train;
+    impl.previous_riding = frame.riding;
     return target ? target : impl.view;
 }
 

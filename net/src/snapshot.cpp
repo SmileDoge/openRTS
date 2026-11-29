@@ -944,6 +944,8 @@ Bytes encode_openrts_motion(const OpenrtsMotion& m) {
     w.u8(m.direction);
     w.f32(m.speed);
     w.f32(m.acceleration);
+    w.u8(m.rear_cab);
+    w.u16(m.cab_car);
     return w.take();
 }
 
@@ -957,8 +959,190 @@ std::optional<OpenrtsMotion> decode_openrts_motion(const ByteView body) {
     m.direction = r.u8();
     m.speed = r.f32();
     m.acceleration = r.f32();
+    if (r.ok() && !r.at_end()) m.rear_cab = r.u8();
+    if (r.ok() && !r.at_end()) m.cab_car = r.u16();
     if (!r.ok() || !std::isfinite(m.offset) || !std::isfinite(m.speed) || !std::isfinite(m.acceleration)) return std::nullopt;
     return m;
+}
+
+Bytes encode_console_heads(const std::vector<ConsoleHead>& heads) {
+    WireWriter w;
+    w.u32(static_cast<std::uint32_t>(heads.size()));
+    for (const auto& h : heads) {
+        w.u32(h.train);
+        w.u8(h.head);
+        w.u8(h.head_by_dispatcher ? 1 : 0);
+        w.u16(h.cab_car);
+        w.u8(h.way_set);
+        w.u8(h.motion);
+    }
+    return w.take();
+}
+
+std::optional<std::vector<ConsoleHead>> decode_console_heads(const ByteView body) {
+    WireReader r(body);
+    const auto count = r.u32();
+    if (!r.ok() || count > 65536) return std::nullopt;
+    std::vector<ConsoleHead> out;
+    for (std::uint32_t i = 0; i < count && r.ok(); ++i) {
+        ConsoleHead h;
+        h.train = r.u32();
+        h.head = r.u8();
+        h.head_by_dispatcher = (r.u8() & 1u) != 0;
+        h.cab_car = r.u16();
+        h.way_set = r.u8();
+        h.motion = r.u8();
+        out.push_back(h);
+    }
+    if (!r.ok()) return std::nullopt;
+    return out;
+}
+
+Bytes encode_console_waiting(const std::vector<ConsoleWaitingRoute>& routes) {
+    WireWriter w;
+    w.u32(static_cast<std::uint32_t>(routes.size()));
+    for (const auto& route : routes) {
+        w.u32(route.train);
+        w.text_u32(route.why);
+        w.u32(route.waited);
+        w.u32(static_cast<std::uint32_t>(route.spans.size()));
+        for (const auto& span : route.spans) {
+            w.u32(span.node);
+            w.u8(span.forward ? 1 : 0);
+            w.f64(span.from);
+            w.f64(span.to);
+        }
+    }
+    return w.take();
+}
+
+std::optional<std::vector<ConsoleWaitingRoute>> decode_console_waiting(const ByteView body) {
+    WireReader r(body);
+    const auto count = r.u32();
+    if (!r.ok() || count > 4096) return std::nullopt;
+    std::vector<ConsoleWaitingRoute> out;
+    for (std::uint32_t i = 0; i < count && r.ok(); ++i) {
+        ConsoleWaitingRoute route;
+        route.train = r.u32();
+        route.why = r.text_u32();
+        route.waited = r.u32();
+        const auto spans = r.u32();
+        if (!r.ok() || spans > 65536) return std::nullopt;
+        for (std::uint32_t k = 0; k < spans && r.ok(); ++k) {
+            ConsoleRouteSpan span;
+            span.node = r.u32();
+            span.forward = r.u8() != 0;
+            span.from = r.f64();
+            span.to = r.f64();
+            route.spans.push_back(span);
+        }
+        out.push_back(std::move(route));
+    }
+    if (!r.ok()) return std::nullopt;
+    return out;
+}
+
+Bytes encode_openrts_car_view(const OpenrtsCarView& view) {
+    WireWriter w;
+    w.u32(view.train);
+    w.u32(view.car);
+    w.u8(view.whole ? 1 : 0);
+    const auto lights = static_cast<std::uint16_t>((std::min<std::size_t>)(view.lights.size(), 0xFFFF));
+    w.u16(lights);
+    for (std::size_t byte = 0; byte < (lights + 7u) / 8u; ++byte) {
+        std::uint8_t bits = 0;
+        for (std::size_t k = 0; k < 8; ++k) {
+            const auto light = byte * 8 + k;
+            if (light < lights && view.lights[light] != 0) bits = static_cast<std::uint8_t>(bits | (1u << k));
+        }
+        w.u8(bits);
+    }
+    const auto streams = static_cast<std::uint16_t>((std::min<std::size_t>)(view.streams.size(), 0xFFFF));
+    w.u16(streams);
+    for (std::size_t s = 0; s < streams; ++s) w.u16(view.streams[s]);
+    if (view.pipe_ends) w.u8(*view.pipe_ends);
+    return w.take();
+}
+
+std::optional<OpenrtsCarView> decode_openrts_car_view(const ByteView body) {
+    WireReader r(body);
+    OpenrtsCarView v;
+    v.train = r.u32();
+    v.car = r.u32();
+    v.whole = (r.u8() & 1u) != 0;
+    const auto lights = r.u16();
+    if (!r.ok() || lights > 8192) return std::nullopt;
+    v.lights.resize(lights);
+    for (std::size_t byte = 0; byte < (lights + 7u) / 8u && r.ok(); ++byte) {
+        const auto bits = r.u8();
+        for (std::size_t k = 0; k < 8; ++k) {
+            const auto light = byte * 8 + k;
+            if (light < lights) v.lights[light] = (bits >> k) & 1u;
+        }
+    }
+    const auto streams = r.u16();
+    if (!r.ok() || streams > 1024) return std::nullopt;
+    v.streams.resize(streams);
+    for (auto& s : v.streams) s = r.u16();
+    if (!r.ok()) return std::nullopt;
+    if (r.remaining() >= 1) v.pipe_ends = r.u8();
+    // Later fields after these: read by a newer reader, left by this one.
+    if (!r.ok()) return std::nullopt;
+    return v;
+}
+
+namespace {
+[[nodiscard]] std::uint16_t milli_atm(const float atm) {
+    return static_cast<std::uint16_t>(std::clamp(std::lround(static_cast<double>(atm) * 1000.0), 0L, 65535L));
+}
+[[nodiscard]] std::int16_t hecto_newtons(const float n) {
+    return static_cast<std::int16_t>(std::clamp(std::lround(static_cast<double>(n) / 100.0), -32767L, 32767L));
+}
+} // namespace
+
+Bytes encode_openrts_helper_cars(const OpenrtsHelperCars& cars) {
+    WireWriter w;
+    w.u32(cars.train);
+    w.u32(cars.driven);
+    w.u16(cars.equalising < 0.0f ? std::uint16_t{0xFFFF} : (std::min)(milli_atm(cars.equalising), std::uint16_t{0xFFFE}));
+    const auto count = static_cast<std::uint16_t>((std::min<std::size_t>)(cars.cars.size(), 4096));
+    w.u16(count);
+    for (std::size_t k = 0; k < count; ++k) {
+        const auto& c = cars.cars[k];
+        w.u8(c.pipe_ends);
+        w.u8(c.chocks);
+        w.u8(c.valves);
+        w.u8(c.handbrake);
+        for (const float atm : {c.pipe, c.auxiliary, c.control, c.cylinder, c.independent, c.main_reservoir}) w.u16(milli_atm(atm));
+        w.u16(static_cast<std::uint16_t>(hecto_newtons(c.force)));
+        w.u16(static_cast<std::uint16_t>((std::max)(hecto_newtons(c.brake_force), std::int16_t{0})));
+        w.u16(static_cast<std::uint16_t>(hecto_newtons(c.joint)));
+    }
+    return w.take();
+}
+
+std::optional<OpenrtsHelperCars> decode_openrts_helper_cars(const ByteView body) {
+    WireReader r(body);
+    OpenrtsHelperCars out;
+    out.train = r.u32();
+    out.driven = r.u32();
+    const auto ur = r.u16();
+    out.equalising = ur == 0xFFFF ? -1.0f : static_cast<float>(ur) / 1000.0f;
+    const auto count = r.u16();
+    if (!r.ok() || count > 4096) return std::nullopt;
+    out.cars.resize(count);
+    for (auto& c : out.cars) {
+        c.pipe_ends = r.u8();
+        c.chocks = r.u8();
+        c.valves = r.u8();
+        c.handbrake = r.u8();
+        for (float* atm : {&c.pipe, &c.auxiliary, &c.control, &c.cylinder, &c.independent, &c.main_reservoir}) *atm = static_cast<float>(r.u16()) / 1000.0f;
+        c.force = static_cast<float>(static_cast<std::int16_t>(r.u16())) * 100.0f;
+        c.brake_force = static_cast<float>(r.u16()) * 100.0f;
+        c.joint = static_cast<float>(static_cast<std::int16_t>(r.u16())) * 100.0f;
+    }
+    if (!r.ok()) return std::nullopt;
+    return out;
 }
 
 Bytes encode_openrts_car_action(const OpenrtsCarAction& action) {
@@ -1033,6 +1217,8 @@ Bytes encode_openrts_cab_doors(const OpenrtsCabDoors& doors) {
     w.u32(doors.car);
     w.u32(static_cast<std::uint32_t>(doors.open.size()));
     for (const auto o : doors.open) w.u8(o);
+    w.u32(static_cast<std::uint32_t>(doors.windows.size()));
+    for (const auto o : doors.windows) w.u8(o);
     return w.take();
 }
 
@@ -1046,6 +1232,14 @@ std::optional<OpenrtsCabDoors> decode_openrts_cab_doors(const ByteView body) {
     d.open.resize(count);
     for (auto& o : d.open) o = r.u8();
     if (!r.ok()) return std::nullopt;
+    if (r.remaining() >= 4) {
+        const auto windows = r.u32();
+        if (!r.ok() || windows > 256) return std::nullopt;
+        d.windows.resize(windows);
+        for (auto& o : d.windows) o = r.u8();
+        if (!r.ok()) return std::nullopt;
+        d.has_windows = true;
+    }
     return d;
 }
 
@@ -1303,6 +1497,33 @@ Bytes encode_substation_load(const SubstationLoadReport& load) {
     return w.take();
 }
 
+std::optional<SubstationLoadReport> decode_substation_load(const ByteView body) {
+    WireReader r(body);
+    SubstationLoadReport x;
+    x.substation = r.u32();
+    x.phase = r.u16();
+    x.energy = r.f32();
+    x.window = r.f32();
+    if (!r.ok()) return std::nullopt;
+    return x;
+}
+
+Bytes encode_substation(const Substation& substation) {
+    WireWriter w;
+    w.u32(substation.id);
+    w.u32(substation.flags);
+    w.f32(substation.voltage);
+    w.u32(substation.tail);
+    return w.take();
+}
+
+Bytes encode_section_source(const SectionSource& source) {
+    WireWriter w;
+    w.u32(source.section);
+    w.i16(source.source);
+    return w.take();
+}
+
 std::optional<SoundState> decode_sound_state(const ByteView body) {
     SoundState x;
     WireReader r(body);
@@ -1477,7 +1698,10 @@ Bytes encode_console_state(const ConsoleState& s) {
         w.u32(t.owner);
         w.u32(t.route_junctions);
         w.f32(t.speed);
-        w.u8(t.stands ? 1 : 0);
+        // Bit 1 (rear first) only with bit 0 (stands): a console before
+        // 0.52.0 reads the byte as a bool, so a moving train sends 0 and its
+        // way is its speed's sign.
+        w.u8(static_cast<std::uint8_t>(t.stands ? 1 | (t.rear_first ? 2 : 0) : 0));
         w.u32(t.cars);
         w.text_u32(t.first_car);
     }
@@ -1530,7 +1754,9 @@ std::optional<ConsoleState> decode_console_state(const ByteView body) {
             t.owner = r.u32();
             t.route_junctions = r.u32();
             t.speed = r.f32();
-            t.stands = r.u8() != 0;
+            const auto stands = r.u8();
+            t.stands = (stands & 1) != 0;
+            t.rear_first = t.stands ? (stands & 2) != 0 : t.speed < -0.01f;
             t.cars = r.u32();
             t.first_car = r.text_u32();
             s.trains.push_back(std::move(t));
@@ -1557,6 +1783,114 @@ std::optional<ConsoleState> decode_console_state(const ByteView body) {
     });
     if (!ok) return std::nullopt;
     return s;
+}
+
+namespace {
+
+void write_route_ask(WireWriter& w, const ConsoleRouteAsk& ask) {
+    w.u8(static_cast<std::uint8_t>(ask.kind));
+    w.u32(ask.train);
+    w.u8(static_cast<std::uint8_t>((ask.rear_first ? 1 : 0) | (ask.shunting ? 2 : 0) | (ask.end ? 4 : 0)));
+    if (ask.end) {
+        w.u32(ask.end->node);
+        w.f64(ask.end->offset);
+    }
+    w.u32(static_cast<std::uint32_t>(ask.via.size()));
+    for (const auto& v : ask.via) {
+        w.u32(v.node);
+        w.f64(v.offset);
+    }
+    w.u32(static_cast<std::uint32_t>(ask.branches.size()));
+    for (const auto& [node, branch] : ask.branches) {
+        w.u32(node);
+        w.u32(branch);
+    }
+}
+
+ConsoleRouteAsk read_route_ask(WireReader& r) {
+    ConsoleRouteAsk ask;
+    ask.kind = static_cast<ConsoleRouteAsk::Kind>(r.u8() % 3);
+    ask.train = r.u32();
+    const auto flags = r.u8();
+    ask.rear_first = (flags & 1) != 0;
+    ask.shunting = (flags & 2) != 0;
+    if (flags & 4) {
+        ConsoleRouteSpot end;
+        end.node = r.u32();
+        end.offset = r.f64();
+        ask.end = end;
+    }
+    const auto via = r.u32();
+    for (std::uint32_t i = 0; i < via && r.ok() && i < 256; ++i) {
+        ConsoleRouteSpot v;
+        v.node = r.u32();
+        v.offset = r.f64();
+        ask.via.push_back(v);
+    }
+    const auto branches = r.u32();
+    for (std::uint32_t i = 0; i < branches && r.ok() && i < 4096; ++i) {
+        const auto node = r.u32();
+        const auto branch = r.u32();
+        ask.branches.emplace_back(node, branch);
+    }
+    return ask;
+}
+
+} // namespace
+
+Bytes encode_console_route_ask(const ConsoleRouteAsk& ask) {
+    WireWriter w;
+    write_route_ask(w, ask);
+    return w.take();
+}
+
+std::optional<ConsoleRouteAsk> decode_console_route_ask(const ByteView body) {
+    ConsoleRouteAsk ask;
+    const bool ok = parse_body(body, [&](WireReader& r) { ask = read_route_ask(r); });
+    if (!ok) return std::nullopt;
+    return ask;
+}
+
+Bytes encode_console_route_answer(const ConsoleRouteAnswer& a) {
+    WireWriter w;
+    w.u8(static_cast<std::uint8_t>(a.kind));
+    w.u32(a.train);
+    w.u8(static_cast<std::uint8_t>((a.ok ? 1 : 0) | (a.request ? 2 : 0)));
+    w.text_u32(a.message);
+    w.u32(a.junctions);
+    w.u32(static_cast<std::uint32_t>(a.spans.size()));
+    for (const auto& s : a.spans) {
+        w.u32(s.node);
+        w.u8(s.forward ? 1 : 0);
+        w.f64(s.from);
+        w.f64(s.to);
+    }
+    if (a.request) write_route_ask(w, *a.request);
+    return w.take();
+}
+
+std::optional<ConsoleRouteAnswer> decode_console_route_answer(const ByteView body) {
+    ConsoleRouteAnswer a;
+    const bool ok = parse_body(body, [&](WireReader& r) {
+        a.kind = static_cast<ConsoleRouteAsk::Kind>(r.u8() % 3);
+        a.train = r.u32();
+        const auto flags = r.u8();
+        a.ok = (flags & 1) != 0;
+        a.message = r.text_u32();
+        a.junctions = r.u32();
+        const auto count = r.u32();
+        for (std::uint32_t i = 0; i < count && r.ok() && i < 65536; ++i) {
+            ConsoleRouteSpan s;
+            s.node = r.u32();
+            s.forward = r.u8() != 0;
+            s.from = r.f64();
+            s.to = r.f64();
+            a.spans.push_back(s);
+        }
+        if (flags & 2) a.request = read_route_ask(r);
+    });
+    if (!ok) return std::nullopt;
+    return a;
 }
 
 Bytes encode_console_next_ask(const ConsoleNextAsk& ask) {

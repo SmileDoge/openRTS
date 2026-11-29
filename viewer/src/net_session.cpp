@@ -1,5 +1,7 @@
 #include "net_session.hpp"
 
+#include <openrts/net/datagram.hpp>
+
 #include <openrts/net/placement.hpp>
 #include <openrts/core/profile.hpp>
 
@@ -184,6 +186,11 @@ void NetSession::ask_next_routes(const std::uint32_t train, const bool back) {
     connection_->send(net::id(net::Package::console_next), net::encode_console_next_ask({.train = train, .back = back}));
 }
 
+void NetSession::send_console_route(const net::ConsoleRouteAsk& ask) {
+    if (!connection_) return;
+    connection_->send(net::id(net::Package::console_route), net::encode_console_route_ask(ask));
+}
+
 void NetSession::send_route(const std::uint32_t server_train, const float length, const bool rear_first) {
     if (!connection_ || server_train == 0) return;
     net::WireWriter w;
@@ -198,6 +205,19 @@ void NetSession::send_route(const std::uint32_t server_train, const float length
         std::snprintf(text, sizeof text, "> train %u: route %.0f m%s", server_train, length, rear_first ? " (rear first)" : "");
     }
     console_log_.push_back(text);
+}
+
+void NetSession::signal_passed(const std::uint64_t view_train, const std::uint32_t item, const std::uint8_t aspect) {
+    if (!connection_ || console_ || !openrts_server_) return;
+    for (const auto& [id, own] : owned_) {
+        if (own.train != view_train) continue;
+        net::WireWriter w;
+        w.u32(id);
+        w.u32(item);
+        w.u8(aspect);
+        connection_->send(net::id(net::Package::openrts_signal_passed), w.data());
+        std::cout << "net: told the server: train " << id << " passed signal item " << item << " at danger" << std::endl;
+    }
 }
 
 std::optional<std::pair<float, bool>> NetSession::route_left(const std::uint32_t server_train) const {
@@ -239,6 +259,14 @@ std::uint64_t NetSession::view_train(const std::uint32_t server_train) const {
     return 0;
 }
 
+std::vector<std::pair<std::uint64_t, float>> NetSession::power_loads() const {
+    std::map<std::uint64_t, float> sums;
+    const double t = now();
+    for (const auto& r : power_reports_)
+        if (t - r.at <= 2.5) sums[r.key] += r.power;
+    return {sums.begin(), sums.end()};
+}
+
 double NetSession::now() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
 }
@@ -267,7 +295,7 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
             p.y = static_cast<float>(camera->y);
             p.z = static_cast<float>(camera->z);
             p.train = driven_id(trains); // the train the player is in, the second field (as rts1.exe)
-            connection_->send(net::id(net::Package::player_pos), net::encode_player_pos(p));
+            connection_->send(net::id(net::Package::player_pos), net::encode_player_pos(p), 1); // the newest place only
             sent_camera_ = camera;
             position_at_ = t + 0.25;
         }
@@ -409,15 +437,48 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
                 for (const auto j : net::junctions_under(network, *train)) under_others.insert(j);
         }
     }
+    junction_clock_ = t;
     for (const auto& w : wanted) {
-        const bool ours = std::any_of(owned_.begin(), owned_.end(), [&](const auto& o) { return o.second.train != 0 && o.second.train == w.owner; });
+        // Only a run-through is asked for. A switch the train has passed
+        // stays where it was set, as rts1.exe (it reports only the junctions
+        // its trains run through, docs/reverse/track.md) and as the
+        // interlocking. Asking for it back to MainRoute behind the tail was
+        // the single player's reservations' way; the server refused it near
+        // other trains and the switches went different ways (2026-11-29).
+        if (!w.run_through) continue;
+        std::optional<std::uint32_t> server_train;
+        for (const auto& [sid, o] : owned_)
+            if (o.train != 0 && o.train == w.owner) server_train = sid;
+        const bool ours = server_train.has_value();
         if (!ours || console_) continue;
+        // The server refused it a moment ago: its branch stands.
+        if (const auto refused = refused_junctions_.find(w.node); refused != refused_junctions_.end()) {
+            if (t < refused->second) continue;
+            refused_junctions_.erase(refused);
+        }
         // Not under another player's train, nor just in front of it.
         if (under_others.contains(w.node)) continue;
         auto* state = network.junction(w.node);
         if (!state || state->selected == w.branch) continue;
-        state->selected = w.branch;
+        // With the dispatcher's route held for it the switches are the
+        // route's: asked, and thrown here only when the server says so
+        // (2026-11-28: thrown here at once, a refused one turned the
+        // signals' chain for a moment, the КЛУБ reading КЖ).
+        const bool routed = routes_.contains(*server_train);
+        if (!routed) state->selected = w.branch;
+        if (const auto asked = asked_junctions_.find(w.node); asked != asked_junctions_.end() && asked->second.first == w.branch) {
+            if (t - asked->second.second < 1.0) continue; // asked a moment ago, its answer on the way
+            // No answer in a second: a server before 0.52.0 answers a
+            // refusal at once but tells only the others when it agrees, so
+            // the silence is a yes (a late refusal still counts: the ask is
+            // kept till the junction's next package).
+            if (routed) {
+                state->selected = w.branch;
+                continue;
+            }
+        }
         request_junction(w.node, w.branch);
+        asked_junctions_[w.node] = {w.branch, t};
     }
     // Switches thrown by hand on foot: the server decides.
     for (const auto& [node, branch] : trains.take_junction_throws()) ask_junction(node, branch);
@@ -425,9 +486,13 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
     // (rts_server.exe leaves an id it does not know to its main thread).
     if (connection_ && !hello_sent_ && !console_) {
         hello_sent_ = true;
-        connection_->send(net::id(net::Package::openrts_hello), net::encode_openrts_hello());
+        connection_->send(net::id(net::Package::openrts_hello), net::encode_openrts_hello(net::openrts_features | net::openrts_feature_car_view));
     }
     if (connection_) {
+        if (const bool live = connection_->datagrams_live(); live != udp_live_) {
+            udp_live_ = live;
+            std::cout << (live ? "net: positions by UDP" : "net: positions by TCP (no UDP answer)") << std::endl;
+        }
         for (const auto& package : connection_->receive()) {
             ++received_[package.id];
             apply(package, network, signals, trains, t);
@@ -463,6 +528,8 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
             std::cout << "net: sent sound: " << triggers_sent_ << " triggers, " << values_sent_ << " values" << std::endl;
             triggers_sent_ = values_sent_ = 0;
         }
+        // Not yet written to the server: grows when the link chokes.
+        if (const auto queued = connection_->queued_bytes(); queued > 0) std::cout << "net: " << queued << " bytes queued to send" << std::endl;
         received_.clear();
         not_handled_.clear();
     }
@@ -488,7 +555,7 @@ void NetSession::position(Remote& remote, const net::TrainPos& pos, simulation::
         std::cout << "net: train " << remote.record.id << ": " << why << std::endl;
         return;
     }
-    remote.record.pos = pos;
+    if (!timed || !timed->late) remote.record.pos = pos;
     if (remote.train == 0) {
         std::string error;
         remote.train = trains.add_remote(placed_train(remote.record, *front, trains, record_keys_but(remote.record)), &error);
@@ -508,9 +575,11 @@ void NetSession::position(Remote& remote, const net::TrainPos& pos, simulation::
     }
     if (timed) {
         remote.motion.add_timed(network, timed->time, *front, pos.speed, timed->acceleration);
-        // A package interval (0.1 s, up to a third more at the sender's
-        // frame rate), how late they come lately, a frame or two.
-        remote.motion.set_timed_delay(std::clamp(0.15 + remote.fast.late + 0.03, 0.15, 1.0));
+        // A package interval and a half (0.1 s by TCP, 0.05 by UDP; up to
+        // a third more at the sender's frame rate), how late they come
+        // lately, a frame or two.
+        const double interval = 1.5 * std::clamp(remote.fast.interval, 0.05, 0.1);
+        remote.motion.set_timed_delay(std::clamp(interval + remote.fast.late + 0.03, interval, 1.0));
         return;
     }
     if (now - remote.fast_heard < 2.0) return; // the timed ones move it
@@ -525,8 +594,16 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         if (const auto time = net::decode_time(body)) time_of_day_ = *time;
         return;
     case P(net::Package::junction):
-        if (const auto j = net::decode_junction(body); j && !net::set_junction(network, *j)) {
-            std::cout << "net: junction " << j->node() << " branch " << j->branch << " does not fit" << std::endl;
+        if (const auto j = net::decode_junction(body)) {
+            // The answer to ours: another branch is a refusal.
+            if (const auto asked = asked_junctions_.find(j->node()); asked != asked_junctions_.end()) {
+                if (asked->second.first != j->branch && junction_clock_ - asked->second.second < 5.0) {
+                    refused_junctions_[j->node()] = junction_clock_ + 5.0;
+                    std::cout << "net: junction " << j->node() << " to " << asked->second.first << " refused: it stays at " << j->branch << std::endl;
+                }
+                asked_junctions_.erase(asked);
+            }
+            if (!net::set_junction(network, *j)) std::cout << "net: junction " << j->node() << " branch " << j->branch << " does not fit" << std::endl;
         }
         return;
     case P(net::Package::signal_head):
@@ -586,6 +663,14 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
             if (it != remotes_.end()) position(it->second, update->pos, network, trains, now);
         }
         return;
+    case P(net::Package::openrts_udp_offer):
+        // The server's positions by UDP (experimental): hello with its token.
+        if (const auto offer = net::decode_openrts_udp_offer(body); offer && connection_) {
+            const bool open = connection_->open_datagrams(offer->token, offer->port);
+            std::cout << "net: the server offers positions by UDP on port " << offer->port << (open ? ": trying" : ": no UDP socket")
+                      << std::endl;
+        }
+        return;
     case P(net::Package::openrts_train_motion):
         if (const auto m = net::decode_openrts_motion(body); m && !owned_.contains(m->train)) {
             const auto it = remotes_.find(m->train);
@@ -595,6 +680,21 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
             // earliest arrival (the network's least delay), how late this one is.
             auto& c = remote.fast;
             const auto step = static_cast<std::int32_t>(m->sent_ms - c.last_ms);
+            // By UDP one may come after a later one, or twice: the same one
+            // dropped, a late one put in its place among the samples
+            // (RemoteMotion::add_timed), the clock left as it is.
+            if (c.set && step <= 0 && step > -2000 && now - remote.fast_heard <= 10.0) {
+                if (step == 0 || !remote.record.pos) return;
+                net::TrainPos pos = *remote.record.pos;
+                pos.node = m->node;
+                pos.offset = m->offset;
+                pos.direction = m->direction;
+                pos.speed = m->speed;
+                pos.acceleration = m->acceleration;
+                const Timed timed{.time = c.sent + step / 1000.0 + c.base, .acceleration = m->acceleration, .late = true};
+                position(remote, pos, network, trains, now, &timed);
+                return;
+            }
             if (!c.set || step < -2000 || step > 60000 || now - remote.fast_heard > 10.0) {
                 c = {};
                 c.set = true;
@@ -602,6 +702,8 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
                 c.least = c.base = now - c.sent;
             } else {
                 const double gap = (std::max)(step / 1000.0, 0.0);
+                // The sender's interval: 0.1 s by TCP, 0.05 by UDP.
+                if (gap > 0.02 && gap < 0.5) c.interval += (gap - c.interval) * 0.1;
                 c.sent += step / 1000.0;
                 c.least = (std::min)(c.least + 0.0001 * gap, now - c.sent);
                 c.base += std::clamp(c.least - c.base, -0.002 * gap, 0.002 * gap);
@@ -696,6 +798,17 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
             }
         }
         return;
+    case P(net::Package::openrts_car_view):
+        if (const auto view = net::decode_openrts_car_view(body)) {
+            const auto it = remotes_.find(view->train);
+            if (it != remotes_.end() && it->second.train != 0) {
+                if (views_heard_.insert(view->train).second)
+                    std::cout << "net: train " << view->train << ": its lights and sounds as a whole (openrts_car_view)" << std::endl;
+                trains.set_remote_view(it->second.train, view->car, view->lights, view->streams, view->whole);
+                if (view->pipe_ends) trains.set_remote_pipe_ends(it->second.train, view->car, *view->pipe_ends);
+            }
+        }
+        return;
     case P(net::Package::sound_trigger):
         if (const auto t = net::decode_sound_trigger(body); t && t->slot == 3) {
             const auto it = remotes_.find(t->train);
@@ -734,8 +847,11 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         if (const auto d = net::decode_openrts_cab_doors(body)) {
             const std::uint32_t on = help_ ? help_->train : driven_id(trains);
             if (on != 0 && d->train == on) {
-                trains.set_cab_doors(d->car, d->open);
-                cab_doors_seen_[d->car] = d->open; // not told back
+                trains.set_cab_doors(d->car, d->open, d->has_windows ? &d->windows : nullptr);
+                // Not told back: as it now stands here.
+                auto& seen = cab_doors_seen_[d->car];
+                seen = d->open;
+                if (d->has_windows) cab_windows_seen_[d->car] = d->windows;
             }
         }
         return;
@@ -802,6 +918,7 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         const auto train = r.u32();
         if (const auto mine = owned_.find(train); r.ok() && mode == 2 && mine != owned_.end() && mine->second.train != 0) {
             send_look(train, mine->second, trains, true);
+            send_view(train, mine->second, trains, this->now(), true);
             // Every car's exterior sound as a whole (rts1.exe 0x4CE290).
             const auto sound = trains.sound_state_of(mine->second.train);
             for (std::size_t car = 0; car < sound.size() && connection_; ++car) {
@@ -906,6 +1023,18 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
     case P(net::Package::console_state):
         if (auto state = net::decode_console_state(body)) console_state_ = std::move(*state);
         return;
+    case P(net::Package::openrts_console_waiting):
+        if (auto waiting = net::decode_console_waiting(body)) console_waiting_ = std::move(*waiting);
+        return;
+    case P(net::Package::openrts_console_heads):
+        if (auto heads = net::decode_console_heads(body)) {
+            console_heads_.clear();
+            for (const auto& h : *heads) console_heads_[h.train] = h;
+        }
+        return;
+    case P(net::Package::console_route_reply):
+        if (auto answer = net::decode_console_route_answer(body)) route_answer_ = std::move(*answer);
+        break;
     case P(net::Package::console_next_reply):
         if (auto next = net::decode_console_next(body)) next_routes_ = std::move(*next);
         return;
@@ -917,6 +1046,14 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         return;
     case P(net::Package::train_id):
         if (const auto r = net::decode_train_id_change(body)) renamed(r->first, r->second);
+        return;
+    case P(net::Package::substation_load):
+        // The server relays the players' to its consoles (as RTS's to its dispatchers).
+        if (const auto load = net::decode_substation_load(body); load && load->window > 0.0f) {
+            const double t = this->now();
+            std::erase_if(power_reports_, [&](const PowerReport& r) { return t - r.at > 2.5; });
+            power_reports_.push_back({.key = (std::uint64_t{load->substation} << 32) | load->phase, .power = load->energy / load->window, .at = t});
+        }
         return;
     case P(net::Package::substation):
         if (const auto s = net::decode_substation(body)) {
@@ -965,6 +1102,9 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
                 }
             }
             fast_positions_ = fast;
+            const bool views = (*features & net::openrts_feature_car_view) != 0;
+            if (views != car_views_) std::cout << (views ? "net: cars' lights and sounds as a whole (openrts_car_view)" : "net: cars' lights light by light (an older server)") << std::endl;
+            car_views_ = views;
         }
         if (net::openrts_hello_storm(body) && !server_storm_) std::cout << "net: the server's weather is a thunderstorm" << std::endl;
         server_storm_ = net::openrts_hello_storm(body);
@@ -990,6 +1130,36 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         return;
     case P(net::Package::helper):
         if (const auto note = net::decode_helper_note(body)) helper_note(*note, trains);
+        return;
+    case P(net::Package::openrts_helper_cars):
+        // The engineer's train's cars, for us his helper (F5).
+        if (const auto cars = net::decode_openrts_helper_cars(body);
+            cars && help_ && help_->state == net::HelperState::helping && cars->train == help_->train) {
+            const auto it = remotes_.find(cars->train);
+            if (it == remotes_.end() || it->second.train == 0) return;
+            TrainView::ShownCars shown{.driven = cars->driven == 0xFFFFFFFFu ? SIZE_MAX : static_cast<std::size_t>(cars->driven),
+                                       .equalising = cars->equalising};
+            shown.cars.reserve(cars->cars.size());
+            for (const auto& c : cars->cars)
+                shown.cars.push_back({.pipe_ends = c.pipe_ends,
+                                      .chocks = c.chocks,
+                                      .valves = c.valves,
+                                      .handbrake = c.handbrake,
+                                      .pipe = c.pipe,
+                                      .auxiliary = c.auxiliary,
+                                      .control = c.control,
+                                      .cylinder = c.cylinder,
+                                      .independent = c.independent,
+                                      .main_reservoir = c.main_reservoir,
+                                      .force = c.force,
+                                      .brake_force = c.brake_force,
+                                      .joint = c.joint});
+            if (!helper_cars_heard_) {
+                helper_cars_heard_ = true;
+                std::cout << "net: the engineer's cars came (" << shown.cars.size() << " cars, F5)" << std::endl;
+            }
+            trains.set_shown_cars(it->second.train, std::move(shown));
+        }
         return;
     case P(net::Package::helper_cab): {
         // The engineer's cab, for us his helper.
@@ -1223,6 +1393,33 @@ void NetSession::helper_streams(TrainView& trains, const double t) {
     bool helped = false;
     for (const auto& h : helpers_) helped = helped || h.train == driven;
     if (!helped) return;
+    // The train's cars as our simulation has them, for the helpers' F5
+    // (0x45E5): their copy of it is not simulated.
+    if (t >= helper_cars_due_) {
+        helper_cars_due_ = t + 0.5;
+        const auto own = owned_.find(driven);
+        if (const auto shown = own != owned_.end() && own->second.train != 0 ? trains.shown_cars(own->second.train) : std::nullopt) {
+            net::OpenrtsHelperCars out{.train = driven,
+                                       .driven = shown->driven == SIZE_MAX ? 0xFFFFFFFFu : static_cast<std::uint32_t>(shown->driven),
+                                       .equalising = shown->equalising};
+            out.cars.reserve(shown->cars.size());
+            for (const auto& c : shown->cars)
+                out.cars.push_back({.pipe_ends = c.pipe_ends,
+                                    .chocks = c.chocks,
+                                    .valves = c.valves,
+                                    .handbrake = c.handbrake,
+                                    .pipe = c.pipe,
+                                    .auxiliary = c.auxiliary,
+                                    .control = c.control,
+                                    .cylinder = c.cylinder,
+                                    .independent = c.independent,
+                                    .main_reservoir = c.main_reservoir,
+                                    .force = c.force,
+                                    .brake_force = c.brake_force,
+                                    .joint = c.joint});
+            connection_->send(net::id(net::Package::openrts_helper_cars), net::encode_openrts_helper_cars(out), std::uint64_t{driven} + 1);
+        }
+    }
     std::erase_if(cab_watched_, [&](const auto& entry) {
         if (entry.second >= t) return false;
         std::cout << "net: no helper in car " << entry.first + 1 << " now" << std::endl;
@@ -1255,7 +1452,10 @@ void NetSession::helper_streams(TrainView& trains, const double t) {
             continue;
         }
         sent = {packed, t};
-        connection_->send(net::id(net::Package::helper_cab), net::encode_helper_cab({.train = driven, .car = car, .packed = std::move(packed)}));
+        // The whole cab each time: a newer one takes a queued one's place
+        // (on a choked link they piled up, up to 20 a second).
+        connection_->send(net::id(net::Package::helper_cab), net::encode_helper_cab({.train = driven, .car = car, .packed = std::move(packed)}),
+                          std::uint64_t{car} + 1);
     }
 }
 
@@ -1566,27 +1766,34 @@ void NetSession::send_states(TrainView& trains, const double t) {
         if (on != cab_doors_train_) {
             cab_doors_train_ = on;
             cab_doors_seen_.clear();
+            cab_windows_seen_.clear();
             cab_doors_view_.clear();
         }
         if (on != 0) {
             for (auto& d : trains.cab_doors()) {
                 auto& seen = cab_doors_seen_[d.car];
+                auto& seen_windows = cab_windows_seen_[d.car];
                 // A view made anew (he came in, the view changed): its doors
                 // are as last told, not a change to tell.
                 if (auto& view = cab_doors_view_[d.car]; view != d.cab) {
                     view = d.cab;
-                    if (!seen.empty() && seen != d.open) trains.set_cab_doors(d.car, seen);
-                    else seen = d.open;
+                    const bool told = (!seen.empty() && seen != d.open) || (!seen_windows.empty() && seen_windows != d.windows);
+                    if (told) trains.set_cab_doors(d.car, seen.empty() ? d.open : seen, seen_windows.empty() ? nullptr : &seen_windows, false);
+                    if (seen.empty()) seen = d.open;
+                    if (seen_windows.empty()) seen_windows = d.windows;
                     continue;
                 }
-                if (seen.empty()) {
+                if (seen.empty() && seen_windows.empty()) {
                     seen = d.open; // as it stood when we came in: nothing to tell
+                    seen_windows = d.windows;
                     continue;
                 }
-                if (seen == d.open) continue;
+                if (seen == d.open && seen_windows == d.windows) continue;
                 seen = d.open;
+                seen_windows = d.windows;
                 connection_->send(net::id(net::Package::openrts_cab_doors),
-                                  net::encode_openrts_cab_doors({.train = on, .car = static_cast<std::uint32_t>(d.car), .open = d.open}));
+                                  net::encode_openrts_cab_doors(
+                                      {.train = on, .car = static_cast<std::uint32_t>(d.car), .open = d.open, .windows = d.windows}));
             }
         }
     }
@@ -1624,15 +1831,19 @@ void NetSession::send_states(TrainView& trains, const double t) {
             }
             restore_asked_.reset();
         }
-        if (t < own.next_state) continue;
+        const bool asked = save_now_ && id == driven;
+        if (asked) save_now_ = false;
+        if (t < own.next_state && !asked) continue;
         own.next_state = t + 30.0;
         const auto text = trains.own_state(own.train);
         if (text.empty()) continue;
-        // Not while the kept ones are offered: the state now may be the one to be replaced.
-        if (id == driven && !states_offer_ && t - own.ours_since >= 40.0) {
-            const bool dated = t >= own.next_keep;
+        // Not while the kept ones are offered: the state now may be the one
+        // to be replaced (a save asked for is kept all the same).
+        if (id == driven && ((!states_offer_ && t - own.ours_since >= 40.0) || asked)) {
+            const bool dated = asked || t >= own.next_keep;
             if (dated) own.next_keep = t + 300.0;
             keep_state(own, trains, text, t, dated);
+            if (asked) std::cout << "net: train " << id << ": saved by the player (the server and here)" << std::endl;
         }
         net::Bytes packed(4 + compressBound(static_cast<uLong>(text.size())));
         const auto size = static_cast<std::uint32_t>(text.size());
@@ -1731,6 +1942,7 @@ void NetSession::keep_state(const Owned& own, const TrainView& trains, const std
         std::filesystem::rename(temporary, file, e);
     };
     write(folder / "last.state");
+    kept_cache_valid_ = false;
     if (!dated) return;
     const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm local{};
@@ -1751,10 +1963,21 @@ void NetSession::keep_state(const Owned& own, const TrainView& trains, const std
 }
 
 std::vector<NetSession::KeptState> NetSession::kept_states(const TrainView& trains) const {
-    std::vector<KeptState> out;
     const auto it = owned_.find(driven_id(trains));
-    if (it == owned_.end()) return out;
+    if (it == owned_.end()) return {};
     const auto folder = kept_states_folder(it->second, trains);
+    const auto now = std::chrono::steady_clock::now();
+    if (!kept_cache_valid_ || folder != kept_cache_folder_ || now - kept_cache_time_ > std::chrono::seconds(2)) {
+        kept_cache_ = read_kept_states(folder);
+        kept_cache_folder_ = folder;
+        kept_cache_time_ = now;
+        kept_cache_valid_ = true;
+    }
+    return kept_cache_;
+}
+
+std::vector<NetSession::KeptState> NetSession::read_kept_states(const std::filesystem::path& folder) const {
+    std::vector<KeptState> out;
     std::error_code error;
     // Newest first, less than a day old (an older one is of another game).
     std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
@@ -1784,6 +2007,38 @@ std::vector<NetSession::KeptState> NetSession::kept_states(const TrainView& trai
         std::strftime(text, sizeof text, "%d.%m %H:%M:%S", &local);
         std::string label = text;
         if (file.filename() == "last.state") label = std::string(tr("the last one")) + ", " + label;
+        // What it holds (2026-11-28: a train kept braked and dead was put
+        // back, its kept states all the same): the pipe at the first car,
+        // the highest main reservoir and cylinder, the handbrakes on.
+        {
+            std::ifstream in(file, std::ios::binary);
+            float pipe = -1.0f, reservoir = 0.0f, cylinder = 0.0f;
+            int cars = 0, handbrakes = 0;
+            for (std::string line; std::getline(in, line);) {
+                if (line.rfind("state=c", 0) != 0) continue;
+                const auto dot = line.find('.');
+                if (dot == std::string::npos) continue;
+                const auto key = std::string_view(line).substr(dot + 1);
+                std::istringstream values{std::string(key.substr(key.find(' ') == std::string_view::npos ? key.size() : key.find(' ')))};
+                if (key.rfind("air ", 0) == 0) {
+                    float v[10]{};
+                    for (auto& x : v) values >> x;
+                    if (pipe < 0.0f) pipe = v[0];
+                    cylinder = (std::max)(cylinder, v[2]);
+                    reservoir = (std::max)(reservoir, v[9]);
+                    ++cars;
+                } else if (key.rfind("hand ", 0) == 0) {
+                    float hand = 0.0f;
+                    values >> hand;
+                    if (hand > 0.01f) ++handbrakes;
+                }
+            }
+            if (cars > 0) {
+                label += "  " + trf("ТМ %.1f, ГР %.1f, ТЦ up to %.1f", pipe, reservoir, cylinder);
+                if (handbrakes > 0) label += ", " + trf("handbrakes on %d of %d cars", handbrakes, cars);
+                if (cylinder > 1.0f && pipe < 3.5f) label += std::string("  ") + tr("(braked)");
+            }
+        }
         out.push_back({file, label});
     }
     return out;
@@ -1923,7 +2178,11 @@ void NetSession::send_own(TrainView& trains, const double now) {
         }
         // Its motion 10 times a second while it moves, and once when it
         // stops (the server's fast positions; docs/net.md).
-        if (fast_positions_ && ((moving && now >= own.next_motion) || stopped)) {
+        // Its driver's cab end: told again when it changes (a cab change at
+        // a stand), the console's routes going that way.
+        const std::uint8_t rear_cab = trains.train() && trains.train()->id() == own.train ? (trains.driven_from_rear() ? 1 : 0) : 0xFF;
+        const bool cab_changed = rear_cab != 0xFF && rear_cab != own.rear_cab_sent;
+        if (fast_positions_ && ((moving && now >= own.next_motion) || stopped || cab_changed)) {
             if (const auto pos = net::position_of(*train)) {
                 net::OpenrtsMotion m;
                 m.train = id;
@@ -1938,11 +2197,31 @@ void NetSession::send_own(TrainView& trains, const double now) {
                 m.direction = pos->direction;
                 m.speed = moving ? pos->speed : 0.0f;
                 m.acceleration = moving ? pos->acceleration : 0.0f;
-                connection_->send(net::id(net::Package::openrts_train_motion), net::encode_openrts_motion(m));
+                m.rear_cab = rear_cab;
+                if (rear_cab != 0xFF) {
+                    const auto head = trains.head_car();
+                    if (head < 0xFFFF) m.cab_car = static_cast<std::uint16_t>(head);
+                }
+                if (cab_changed) std::cout << "net: train " << id << " driven from its " << (rear_cab ? "rear" : "front") << " cab" << std::endl;
+                own.rear_cab_sent = rear_cab;
+                {
+                    // By UDP while the server answers there (experimental), else TCP.
+                    // A cab change by TCP: a datagram may be lost, and the
+                    // server keeps the cab end (the console's routes).
+                    const auto body = net::encode_openrts_motion(m);
+                    // A newer motion takes a queued one's place (not a cab
+                    // change's: kept as it is).
+                    if (cab_changed || !connection_->send_datagram(net::id(net::Package::openrts_train_motion), body))
+                        connection_->send(net::id(net::Package::openrts_train_motion), body, cab_changed ? 0 : std::uint64_t{id} + 1);
+                }
                 if (static const bool trace = std::getenv("OPENRTS_NET_TRACE") != nullptr; trace)
                     std::cout << "net trace sent: " << at << " train " << id << " node " << m.node << " offset " << m.offset << " speed "
                               << m.speed << " acceleration " << m.acceleration << std::endl;
-                own.next_motion = std::max(own.next_motion + 0.1, now + 0.05);
+                {
+                    // 20 a second by UDP (a step's 0.05 s), 10 by TCP.
+                    const double every = connection_->datagrams_live() ? 0.05 : 0.1;
+                    own.next_motion = std::max(own.next_motion + every, now + every * 0.5);
+                }
             }
         }
         // Derailed cars (0x4636, as rts1.exe): when a car comes off, and with
@@ -1979,7 +2258,45 @@ void NetSession::send_own(TrainView& trains, const double now) {
         own.moving = moving;
         own.announced = true;
         send_look(id, own, trains, false);
+        send_view(id, own, trains, now, false);
         send_sound(id, own, trains, now);
+    }
+}
+
+void NetSession::send_view(const std::uint32_t id, Owned& own, TrainView& trains, const double now, bool whole) {
+    if (!connection_ || own.train == 0 || !car_views_) return;
+    if (now >= own.next_view_whole) whole = true;
+    if (!whole && now < own.next_view) return;
+    own.next_view = now + 0.25;
+    if (whole) own.next_view_whole = now + 5.0;
+    const auto look = trains.look_of(own.train);
+    const auto sound = trains.sound_state_of(own.train);
+    const auto* train = trains.find_train(own.train);
+    own.views_sent.resize(look.size());
+    own.ends_sent.resize(look.size(), -1);
+    for (std::size_t car = 0; car < look.size(); ++car) {
+        net::OpenrtsCarView view;
+        view.train = id;
+        view.car = static_cast<std::uint32_t>(car);
+        view.whole = whole;
+        view.lights.reserve(look[car].lights.size());
+        for (const auto& l : look[car].lights) view.lights.push_back(l.on ? 1 : 0);
+        // Its streams only with its sound playing here (sound off: none,
+        // not "all silent").
+        if (car < sound.size())
+            for (const auto& s : sound[car].streams) view.streams.push_back(static_cast<std::uint16_t>((std::min<std::uint32_t>)(s.current, 0xFFFF)));
+        // Its brake pipe's ends (0.53.1): a coupled train made anew elsewhere
+        // has every inner joint joined.
+        if (train && car < train->cars().size()) view.pipe_ends = train->cars()[car].pipe_ends;
+        if (view.lights.empty() && view.streams.empty() && !view.pipe_ends) continue;
+        auto& sent = own.views_sent[car];
+        const int ends = view.pipe_ends ? *view.pipe_ends : -1;
+        if (!whole && sent.first == view.lights && sent.second == view.streams && own.ends_sent[car] == ends) continue;
+        sent = {view.lights, view.streams};
+        own.ends_sent[car] = ends;
+        // A newer view of the car takes a queued one's place.
+        connection_->send(net::id(net::Package::openrts_car_view), net::encode_openrts_car_view(view),
+                          ((std::uint64_t{car} << 32) | id) + 1);
     }
 }
 

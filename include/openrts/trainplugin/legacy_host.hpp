@@ -66,4 +66,11 @@ private:
 [[nodiscard]] std::u16string utf8_to_utf16(std::string_view utf8);
 [[nodiscard]] std::string utf16_to_utf8(std::u16string_view utf16);
 
+// The folder RTS's program and the runtime DLLs some legacy train DLLs import
+// (bass.dll, CC3260MT.DLL) live in: the running program's folder, the
+// installation root or its RTS subfolder, the first with rts1.exe, else the
+// first with those DLLs, else the installation root. SetDllDirectoryW gets
+// this: a host started from %LOCALAPPDATA% cannot find them by itself.
+[[nodiscard]] std::filesystem::path legacy_program_folder(const std::filesystem::path& installation_root);
+
 } // namespace openrts::trainplugin

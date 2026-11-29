@@ -49,6 +49,9 @@ constexpr const char* help_text =
     "  place \"<consist>\" <node> <offset> <forward|back> [number]  a train (STATIC) with its front at a place of the track\n"
     "  assign <train> <nick>          give a player a train (they drive it)\n"
     "  unassign <train>               take it back (it stands, STATIC)\n"
+    "  kind <train> static|player|loose  its kind changed where it stands\n"
+    "  head <train> first|last|cab   its head at its first or last car's end, or as its driver's cab says\n"
+    "  way <train> ahead|back|auto   standing: it goes head first or backs away from its head, or head first\n"
     "  remove <train>                 delete a train\n"
     "  weather [clear|snow|rain|storm|dynamic [seed]]  the weather while the game runs (openRTS players)\n"
     "  placement save <name>          every train on the track saved (its cars, place, number, name, kind, state, chocks)\n"
@@ -62,6 +65,11 @@ constexpr const char* help_text =
     "  couple <train> <train>         the second joins the first where they stand end to end\n"
     "  cut <train> <car>              cut before car <car> (from 0): its own train, the same owner\n"
     "  say <nick|*> <text>            a message to a player or everyone\n"
+    "  power [text]                   the line: substations (on or off, voltage, what the trains draw: MW and A by phase),\n"
+    "                                 electrosections (each one's source and supply type; text: those whose name has it)\n"
+    "  substation <id> on|off|voltage <V|file>  switch a substation, or set its voltage\n"
+    "  section <id> source <n|own|off>  feed an electrosection from its source n (power lists them), as the route has it, or none:\n"
+    "                                 at a station of two kinds of current the section's kind\n"
     "  pause | resume                 stop or start the game\n"
     "  time [HH:MM[:SS]]              show or set the time of day\n"
     "  speed [1|60|600|3600]          show or set how fast the clock runs (openRTS players follow)\n"
@@ -95,6 +103,7 @@ constexpr const char* help_text =
     "  kick <nick>                    drop a player\n"
     "  admit on|off                   take new players or not\n"
     "  fastpos on|off                 openRTS players send their trains' motion 10 times a second, or as RTS every 1.5 s\n"
+    "  udppos on|off                  experimental: that motion by UDP where it gets through, else TCP\n"
     "  quit                          stop the server\n";
 
 std::string time_text(const double seconds) {
@@ -492,7 +501,22 @@ std::u16string game_description(const std::string_view route_id, const std::uint
     return u"Маршрут: " + net::from_utf8(route_id) + u"\r\nСезон: " + (season < 4 ? seasons[season] : u"Лето");
 }
 
+static std::string run_command_unchecked(GameServer& server, ServerRoute& route, const std::string_view line, bool& quit);
+
+// A command that throws (a bad argument, a slip in the code) answers with an
+// error instead of ending the server for every player: commands come from
+// remote consoles too (review of 2026-11-29).
 std::string run_command(GameServer& server, ServerRoute& route, const std::string_view line, bool& quit) {
+    try {
+        return run_command_unchecked(server, route, line, quit);
+    } catch (const std::exception& e) {
+        return std::string("error: the command failed: ") + e.what();
+    } catch (...) {
+        return "error: the command failed";
+    }
+}
+
+static std::string run_command_unchecked(GameServer& server, ServerRoute& route, const std::string_view line, bool& quit) {
     const auto words = command_words(line);
     if (words.empty()) return {};
     const auto command = lower(words[0]);
@@ -541,7 +565,14 @@ std::string run_command(GameServer& server, ServerRoute& route, const std::strin
         for (const auto& t : trains) {
             out << t.id << " №" << t.number << ' ' << kind_name(t.kind) << ", " << t.cars << " cars";
             if (!t.owner.empty()) out << ", " << t.owner;
-            out << (t.stands ? ", stands" : "") << (t.placed ? "" : ", off the server's track");
+            out << (t.stands ? ", stands" : "") << (t.rear_first ? ", runs rear first" : "") << (t.placed ? "" : ", off the server's track");
+            if (const auto h = server.head_of(t.id)) {
+                out << ", head " << (h->head_at_rear ? (*h->head_at_rear ? "at its last car" : "at its first car") : "unknown")
+                    << (h->head_by_dispatcher ? " (set)" : "");
+                if (h->backing_set) out << (*h->backing_set ? ", set to back" : ", set head first");
+                if (h->motion == 1) out << ", runs head first";
+                if (h->motion == 2) out << ", backs";
+            }
             if (t.route_junctions) out << ", route holds " << t.route_junctions << " junctions";
             if (!t.where.empty()) {
                 char speed[32];
@@ -612,6 +643,31 @@ std::string run_command(GameServer& server, ServerRoute& route, const std::strin
         }
         if (command == "unassign") return done(server.unassign(*train, error), "train " + std::to_string(*train) + " is nobody's");
         return done(server.remove_train(*train, error), "train " + std::to_string(*train) + " removed");
+    }
+    if (command == "kind") {
+        const auto train = number_of(arg(1));
+        const auto which = lower(arg(2));
+        const std::optional<std::uint16_t> kind = which == "static" ? std::optional<std::uint16_t>{0}
+                                                : which == "player" ? std::optional<std::uint16_t>{1}
+                                                : which == "loose"  ? std::optional<std::uint16_t>{3}
+                                                                    : std::nullopt;
+        if (!train || !kind) return "usage: kind <train> static|player|loose";
+        return done(server.set_kind(*train, *kind, error), "train " + std::to_string(*train) + " is " + std::string(arg(2)) + " now");
+    }
+    // A train's head and its way, apart (2026-11-29; RTS's ТЧД "Голова сзади").
+    if (command == "head") {
+        const auto train = number_of(arg(1));
+        const auto which = lower(arg(2));
+        if (!train || (which != "first" && which != "last" && which != "cab")) return "usage: head <train> first|last|cab";
+        const std::optional<bool> rear = which == "cab" ? std::nullopt : std::optional<bool>{which == "last"};
+        return done(server.set_head(*train, rear, error), "train " + std::to_string(*train) + "'s head: " + std::string(arg(2)));
+    }
+    if (command == "way") {
+        const auto train = number_of(arg(1));
+        const auto which = lower(arg(2));
+        if (!train || (which != "ahead" && which != "back" && which != "auto")) return "usage: way <train> ahead|back|auto";
+        const std::optional<bool> backing = which == "auto" ? std::nullopt : std::optional<bool>{which == "back"};
+        return done(server.set_way(*train, backing, error), "train " + std::to_string(*train) + "'s way: " + std::string(arg(2)));
     }
     // Placements: every train on the track saved, and put back.
     if (command == "placement") {
@@ -756,6 +812,80 @@ std::string run_command(GameServer& server, ServerRoute& route, const std::strin
         server.set_weather(w);
         return std::string("weather: ") + names[*kind];
     }
+    if (command == "power") {
+        if (!server.electrification()) return "the route has no electrosections (.electrotype and .electrodb)";
+        const auto filter = lower(std::string(arg(1)));
+        out << "substations:\n";
+        for (const auto& s : server.power_substations()) {
+            out << "  " << s.id << " " << s.name << " (" << s.type << "): " << (s.off ? "OFF" : "on") << ", " << static_cast<int>(s.voltage) << " V";
+            if (s.voltage != s.file_voltage) out << " (the route's " << static_cast<int>(s.file_voltage) << ")";
+            for (const auto& [phase, w] : s.load) {
+                out << "; phase " << phase << ": " << std::fixed << std::setprecision(2) << w / 1e6f << " MW";
+                if (s.voltage > 0.0f) out << " " << static_cast<int>(w / s.voltage) << " A";
+                out << std::defaultfloat;
+            }
+            if (s.rating > 0.0f) out << " (rating " << s.rating << " MW)";
+            out << '\n';
+        }
+        out << "electrosections:\n";
+        for (const auto& s : server.power_sections()) {
+            if (!filter.empty() && lower(s.name).find(filter) == std::string::npos) continue;
+            out << "  " << s.id << " " << s.name << ": "
+                << (s.told == -2 ? std::string("OFF") : s.type.empty() ? std::string("no voltage") : s.type)
+                << (s.told >= 0 ? ", source " + std::to_string(s.told) : s.told == -1 ? std::string(", as the route has it") : std::string());
+            if (s.sources.size() > 1) {
+                out << "; sources:";
+                for (std::size_t k = 0; k < s.sources.size(); ++k)
+                    out << (k ? "," : "") << " " << k << " " << s.sources[k].name << " (" << s.sources[k].type << ", phase " << s.sources[k].phase << ")"
+                        << (static_cast<int>(k) == s.current ? " *" : "");
+            }
+            out << '\n';
+        }
+        return out.str();
+    }
+    if (command == "substation") {
+        const auto id = number_of(arg(1));
+        const auto what = lower(std::string(arg(2)));
+        if (!id || (what != "on" && what != "off" && what != "voltage")) return "usage: substation <id> on|off|voltage <V|file>";
+        const auto subs = server.power_substations();
+        const auto it = std::find_if(subs.begin(), subs.end(), [&](const auto& s) { return s.id == *id; });
+        if (it == subs.end()) return "error: no substation " + std::to_string(*id);
+        float voltage = it->voltage == it->file_voltage ? 0.0f : it->voltage;
+        bool off = it->off;
+        if (what == "voltage") {
+            const std::string value(arg(3));
+            if (lower(value) == "file") {
+                voltage = 0.0f;
+            } else {
+                char* end = nullptr;
+                const double v = std::strtod(value.c_str(), &end);
+                if (value.empty() || !end || *end != 0 || v <= 0.0 || v > 50000.0) return "usage: substation <id> voltage <V|file>";
+                voltage = static_cast<float>(v);
+            }
+        } else {
+            off = what == "off";
+        }
+        return done(server.set_substation(*id, off, voltage, error),
+                    "substation " + std::to_string(*id) + " " + it->name + ": " + (off ? "off" : "on") + ", " +
+                        std::to_string(static_cast<int>(voltage > 0.0f ? voltage : it->file_voltage)) + " V");
+    }
+    if (command == "section") {
+        const auto id = number_of(arg(1));
+        const auto value = lower(std::string(arg(3)));
+        if (!id || lower(std::string(arg(2))) != "source" || value.empty()) return "usage: section <id> source <n|own|off>";
+        int source = 0;
+        if (value == "own") {
+            source = -1;
+        } else if (value == "off") {
+            source = -2;
+        } else if (const auto n = number_of(value)) {
+            source = static_cast<int>(*n);
+        } else {
+            return "usage: section <id> source <n|own|off>";
+        }
+        return done(server.set_section_source(*id, source, error),
+                    "electrosection " + std::to_string(*id) + ": " + (source >= 0 ? "source " + std::to_string(source) : source == -1 ? "its own source" : "off"));
+    }
     if (command == "pause" || command == "resume") {
         server.set_paused(command == "pause");
         return command == "pause" ? "paused" : "running";
@@ -814,7 +944,9 @@ std::string run_command(GameServer& server, ServerRoute& route, const std::strin
     }
     if (command == "next") {
         if (words.size() < 2) return "usage: next <train> [back]";
-        const auto train = static_cast<std::uint32_t>(std::stoul(std::string(arg(1))));
+        const auto parsed = number_of(arg(1));
+        if (!parsed) return "usage: next <train> [back]";
+        const auto train = *parsed;
         const bool back = words.size() > 2 && lower(arg(2)) == "back";
         const auto from = server.next_from(train, back);
         if (!from) return "error: train " + std::to_string(train) + " is not on the server's track";
@@ -1039,6 +1171,12 @@ std::string run_command(GameServer& server, ServerRoute& route, const std::strin
         if (w != "on" && w != "off") return std::string("usage: fastpos on|off (now ") + (server.fast_positions() ? "on" : "off") + ")";
         server.set_fast_positions(w == "on");
         return w == "on" ? "fast positions on" : "fast positions off";
+    }
+    if (command == "udppos") {
+        const auto w = lower(arg(1));
+        if (w != "on" && w != "off") return std::string("usage: udppos on|off (now ") + (server.udp_positions() ? "on" : "off") + ")";
+        server.set_udp_positions(w == "on");
+        return w == "on" ? "UDP positions on (experimental)" : "UDP positions off";
     }
     return "unknown command " + words[0] + " (help)";
 }

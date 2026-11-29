@@ -113,6 +113,11 @@ public:
     // a substation switched off (0x4646 flags bit 0) gives no voltage; its
     // voltage as the server gives it, by phase when it gives phases (0x4648).
     void set_substation(std::uint32_t id, bool off, float voltage);
+    // As the server set it (set_substation): switched off.
+    [[nodiscard]] bool substation_off(const std::uint32_t id) const {
+        const auto* state = state_of(id);
+        return state && state->off;
+    }
     void set_phase_voltages(std::uint32_t id, std::vector<float> voltages);
     // A section's source by its id (0x4647): >= 0 that one, -1 its own (as
     // the route file has it), -2 / -3 none ("отключено").

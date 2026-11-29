@@ -1,6 +1,7 @@
 #include <openrts/audio/sound_instance.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <string>
 #include <limits>
@@ -53,6 +54,12 @@ struct SoundInstance::Stream {
         std::uint64_t start_frame = 0; // where a loop began in its clip
         std::string file;              // for the trace
         bool region = false;           // looping its clip's loop region (StartLoopRelease with cue points)
+        // A PlayOneShot of several files selected in order (RTS 0x4A8C00,
+        // 0x4A7C64): its files one after another, the stream busy till the
+        // last has played; the action and the next file, the voice's space.
+        const formats::SoundAction* chain = nullptr;
+        std::size_t next_file = 0;
+        VoiceSpace space = VoiceSpace::flat;
 
         // Fade factor at the current age; 0 once a fade-out has ended.
         [[nodiscard]] float fade() const {
@@ -125,6 +132,10 @@ void SoundInstance::restore(const std::vector<std::uint32_t>& current) {
     restore_ = current;
 }
 
+void SoundInstance::sync(const std::vector<std::uint32_t>& current) {
+    sync_ = current;
+}
+
 std::size_t SoundInstance::voices() const noexcept {
     std::size_t count = 0;
     for (const auto& stream : streams_) count += stream.one_shots.size() + (stream.loop.id ? 1 : 0);
@@ -189,15 +200,30 @@ void SoundInstance::stop(VoiceSink& sink) {
 
 void SoundInstance::activate(const SoundInputs& inputs, VoiceSink& sink) {
     active_ = true;
+    activating_ = true;
+    activated_at_ = clock_;
+    struct Done {
+        bool& flag;
+        ~Done() { flag = false; }
+    } done{activating_};
     if (!trace_.empty()) note(SIZE_MAX, activated_once_ ? "group on again" : "group on");
+    // openRTS (RTS 0x4A9BA8 waits a random trigger's minimum delay again,
+    // its first activation a whole delay): a random trigger comes in part
+    // of its way through a delay, as if the group had played all along. A
+    // wagon's run is random one-shots every 1 to 5 s
+    // (evfr_tanker.sms): the cars near a camera put at the train's end
+    // (F3) were silent a second or more (2026-11-28).
+    const auto mid_delay = [&](const formats::SoundTrigger& trigger) {
+        std::uniform_real_distribution<float> pick(0.0f, (std::max)(trigger.minimum, trigger.maximum));
+        return pick(random_);
+    };
     if (activated_once_) {
-        // Again (RTS 0x4A9BA8): random triggers wait their minimum delay, the
-        // loops that played when the group went off start where they were;
-        // trigger and stream states stay as they were.
+        // Again: the loops that played when the group went off start where
+        // they were; trigger and stream states stay as they were.
         for (auto& stream : streams_) {
             const auto& triggers = stream.definition->triggers;
             for (std::size_t i = 0; i < triggers.size(); ++i) {
-                if (triggers[i].kind == SoundTriggerKind::random) stream.countdown[i] = triggers[i].minimum;
+                if (triggers[i].kind == SoundTriggerKind::random) stream.countdown[i] = mid_delay(triggers[i]);
             }
         }
         catch_up(inputs, sink);
@@ -222,8 +248,12 @@ void SoundInstance::activate(const SoundInputs& inputs, VoiceSink& sink) {
         stream.volume = stream.definition->volume;
         const auto& triggers = stream.definition->triggers;
         for (std::size_t i = 0; i < triggers.size(); ++i) {
-            std::uniform_real_distribution<float> pick(triggers[i].minimum, (std::max)(triggers[i].minimum, triggers[i].maximum));
-            stream.countdown[i] = pick(random_);
+            if (triggers[i].kind == SoundTriggerKind::random) {
+                stream.countdown[i] = mid_delay(triggers[i]);
+            } else {
+                std::uniform_real_distribution<float> pick(triggers[i].minimum, (std::max)(triggers[i].minimum, triggers[i].maximum));
+                stream.countdown[i] = pick(random_);
+            }
         }
     }
     for (auto& stream : streams_) {
@@ -329,10 +359,12 @@ void SoundInstance::run_codes(const std::vector<std::uint32_t>& codes, const Sou
 
 void SoundInstance::note(const std::size_t stream, const std::string& what) const {
     if (trace_.empty()) return;
+    // With the wall clock (steady), to line up with other traces.
+    const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (stream == SIZE_MAX) {
-        std::fprintf(stderr, "[sound %8.2f] %s: %s\n", clock_, trace_.c_str(), what.c_str());
+        std::fprintf(stderr, "[sound %8.2f wall %.3f] %s: %s\n", clock_, wall, trace_.c_str(), what.c_str());
     } else {
-        std::fprintf(stderr, "[sound %8.2f] %s stream %zu: %s\n", clock_, trace_.c_str(), stream + 1, what.c_str());
+        std::fprintf(stderr, "[sound %8.2f wall %.3f] %s stream %zu: %s\n", clock_, wall, trace_.c_str(), stream + 1, what.c_str());
     }
 }
 
@@ -360,7 +392,11 @@ void SoundInstance::fire(Stream& stream, const std::size_t index, const float vo
     const auto start = [&](const formats::SoundAction& action, const VoicePlayback playback) -> Stream::Voice {
         if (action.files.empty()) return {};
         std::size_t choice = 0;
-        if (action.selection == formats::SoundSelection::sequential) {
+        if (action.selection == formats::SoundSelection::sequential && playback == VoicePlayback::once) {
+            // RTS (0x4A8C00 case 2): a one-shot in order starts at its first
+            // file; the others follow it (update_streams).
+            choice = 0;
+        } else if (action.selection == formats::SoundSelection::sequential) {
             choice = stream.sequence[index]++ % action.files.size();
         } else {
             choice = std::uniform_int_distribution<std::size_t>(0, action.files.size() - 1)(random_);
@@ -376,6 +412,27 @@ void SoundInstance::fire(Stream& stream, const std::size_t index, const float vo
         } else if (playback == VoicePlayback::loop && random_loop_phase_ && clip->frames > 1) {
             start_frame = std::uniform_int_distribution<std::uint64_t>(0, clip->frames - 1)(random_);
             sink.seek(id, start_frame);
+        } else if (playback == VoicePlayback::loop_region && random_loop_phase_ && clip->has_loop()
+                   && (activating_ || clock_ - activated_at_ < 1.0f)) {
+            // A loop with a region found going on when the group comes on,
+            // or in its first second (a DLL's variables start it a frame or
+            // two later): the train placed with its engines running, the
+            // camera come near. Somewhere in its region, past its start. The 2ТЭ116's
+            // two sections' x-diesel.wav, started in one frame at frame 0,
+            // played in step and, their revolutions a little apart, swept
+            // like a flanger (testers 2026-11-28).
+            start_frame = std::uniform_int_distribution<std::uint64_t>(clip->loop_start, clip->loop_end - 1)(random_);
+            sink.seek(id, start_frame);
+        } else if (playback == VoicePlayback::loop_region && random_loop_phase_ && clip->has_loop() && clip->sample_rate > 0) {
+            // Started by its trigger (an engine started): its attack, from a
+            // point up to a quarter of a second in (not past the region's
+            // start), so two sections started in one frame do not play in
+            // step (the flanger above).
+            const auto most = (std::min)(clip->loop_start, static_cast<std::uint64_t>(clip->sample_rate / 4));
+            if (most > 0) {
+                start_frame = std::uniform_int_distribution<std::uint64_t>(0, most)(random_);
+                sink.seek(id, start_frame);
+            }
         }
         sink.set(id, 0.0f, 1.0f, inputs.position); // real values follow in this update
         const bool region = playback == VoicePlayback::loop_region && clip->has_loop();
@@ -431,6 +488,14 @@ void SoundInstance::fire(Stream& stream, const std::size_t index, const float vo
             stop_all();
             if (auto voice = start(action, VoicePlayback::once); voice.id) {
                 if (!trace_.empty()) note(here, "one-shot " + voice.file);
+                // Several files in order: one after another (the САВПЭ's
+                // "next stop", the station, "the doors are closing"; until
+                // 2026-11-28 one a trigger: the names were lost, testers).
+                if (action.selection == formats::SoundSelection::sequential && action.files.size() > 1) {
+                    voice.chain = &action;
+                    voice.next_file = 1;
+                    voice.space = space;
+                }
                 stream.one_shots.push_back(std::move(voice));
             }
             break;
@@ -446,7 +511,7 @@ void SoundInstance::fire(Stream& stream, const std::size_t index, const float vo
             stream.loop = start(action, action.kind == SoundActionKind::start_loop ? VoicePlayback::loop
                                                                                     : VoicePlayback::loop_region);
             stream.current = index;
-            if (!trace_.empty()) note(here, "loop " + stream.loop.file + (stream.loop.region ? " (region)" : ""));
+            if (!trace_.empty()) note(here, "loop " + stream.loop.file + (stream.loop.region ? " (region)" : "") + (stream.loop.start_frame ? " from frame " + std::to_string(stream.loop.start_frame) : std::string{}));
             break;
         case SoundActionKind::release_loop_release:
         case SoundActionKind::release_loop_release_with_jump: {
@@ -661,6 +726,26 @@ void SoundInstance::update_streams(const float dt, const SoundInputs& raw_inputs
         }
         restore_.clear();
     }
+    if (!sync_.empty()) {
+        for (std::size_t s = 0; s < streams_.size() && s < sync_.size(); ++s) {
+            auto& stream = streams_[s];
+            const auto want = sync_[s];
+            if (want == leave) continue;
+            if (want == 0) {
+                if (!stream.current) continue;
+                if (!trace_.empty()) note(s, "silent as the owner's: stopped");
+                if (stream.loop.id) sink.stop(stream.loop.id);
+                stream.loop = {};
+                stream.current.reset();
+                continue;
+            }
+            if (want > stream.definition->triggers.size()) continue;
+            if (stream.current && *stream.current == want - 1u && stream.loop.id && sink.playing(stream.loop.id)) continue;
+            if (!trace_.empty()) note(s, "as the owner's: trigger " + std::to_string(want));
+            fire(stream, want - 1u, 1.0f, inputs, sink);
+        }
+        sync_.clear();
+    }
 
     // Discrete codes through the trigger pairs (RTS 0x4A87C8): an On code
     // is dropped while its pair is known to be on, an Off code while it is
@@ -809,6 +894,26 @@ void SoundInstance::update_streams(const float dt, const SoundInputs& raw_inputs
             } else {
                 if (!trace_.empty()) note(static_cast<std::size_t>(&stream - streams_.data()), "loop " + stream.loop.file + " ended");
                 stream.loop = {};
+            }
+        }
+        // A one-shot's next file in order once it has played (RTS
+        // 0x4A7C64): the stream stays busy; a file that is missing ends it.
+        for (auto& voice : stream.one_shots) {
+            if (!voice.chain || voice.released >= 0.0f || sink.playing(voice.id)) continue;
+            while (voice.next_file < voice.chain->files.size()) {
+                const auto& file = voice.chain->files[voice.next_file++];
+                auto clip = clips_(file.name);
+                if (!clip) continue;
+                const auto id = sink.play(clip, VoicePlayback::once, voice.space);
+                if (!id) break;
+                sink.set(id, 0.0f, 1.0f, inputs.position);
+                voice.id = id;
+                voice.clip = std::move(clip);
+                voice.file = file.name;
+                voice.age = 0.0f;
+                voice.fade_in = 0.0f;
+                if (!trace_.empty()) note(static_cast<std::size_t>(&stream - streams_.data()), "one-shot then " + voice.file);
+                break;
             }
         }
         std::erase_if(stream.one_shots, [&](const Stream::Voice& voice) {

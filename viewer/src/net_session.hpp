@@ -35,6 +35,17 @@ class TrainView;
 // train's owner for its look (state_request 2); nothing else yet.
 class NetSession {
 public:
+    // The player's save (F2 in a network game): the driven train's state sent
+    // to the server at once (its placements and autosave keep it) and kept
+    // here as a dated copy, offered back when the train is his again.
+    void save_now() noexcept { save_now_ = true; }
+    // Our train passed a signal at danger: told to the server, its
+    // dispatchers see it (2026-11-28: they did not).
+    void signal_passed(std::uint64_t view_train, std::uint32_t item, std::uint8_t aspect);
+    // A player with no train of his own and helping nobody (the free camera).
+    [[nodiscard]] bool without_train() const noexcept {
+        return !console_ && owned_.empty() && !(help_ && help_->state == net::HelperState::helping);
+    }
     // `early`: packages that came with the snapshot, after its end.
     // `console`: logged in as the dispatcher's console (--mp-console).
     NetSession(std::shared_ptr<net::RtsConnection> connection, net::Snapshot snapshot,
@@ -60,6 +71,10 @@ public:
     // The station routes server train `train` can take next (console_next),
     // `back` the other way; the server's answer comes in next_routes().
     void ask_next_routes(std::uint32_t train, bool back);
+    // A route set on the console's map as the server's map sets it
+    // (console_route): its answer comes in take_route_answer().
+    void send_console_route(const net::ConsoleRouteAsk& ask);
+    [[nodiscard]] std::optional<net::ConsoleRouteAnswer> take_route_answer() { return std::exchange(route_answer_, std::nullopt); }
     [[nodiscard]] const std::optional<net::ConsoleNext>& next_routes() const noexcept { return next_routes_; }
     // The game's weather as the server last told it (openrts_weather), and
     // how many times it has: nothing from an older server.
@@ -77,6 +92,23 @@ public:
     void note(std::string line) { console_log_.push_back(std::move(line)); }
     // The game as the server last told the console (every second).
     [[nodiscard]] const std::optional<net::ConsoleState>& console_state() const noexcept { return console_state_; }
+    // Each train's head and way, apart (openrts_console_heads, 2026-11-29);
+    // none from a server before 0.53.
+    // The routes by signals waiting for their junctions (openrts_console_waiting).
+    [[nodiscard]] const std::vector<net::ConsoleWaitingRoute>& console_waiting() const noexcept { return console_waiting_; }
+    // A console: what the players' trains draw from each substation phase
+    // (key substation << 32 | phase, W), from the reports of the last 2.5 s
+    // the server relays (0x4649).
+    [[nodiscard]] std::vector<std::pair<std::uint64_t, float>> power_loads() const;
+    [[nodiscard]] const net::ConsoleWaitingRoute* console_waiting(const std::uint32_t train) const {
+        for (const auto& w : console_waiting_)
+            if (w.train == train) return &w;
+        return nullptr;
+    }
+    [[nodiscard]] const net::ConsoleHead* console_head(const std::uint32_t train) const {
+        const auto it = console_heads_.find(train);
+        return it != console_heads_.end() ? &it->second : nullptr;
+    }
     // The commands sent and what the server answered, the dispatchers'
     // messages, oldest first.
     [[nodiscard]] const std::vector<std::string>& console_log() const noexcept { return console_log_; }
@@ -84,6 +116,13 @@ public:
     // sends its route's junctions); rts_server.exe sets it as sent, its lock
     // byte too (0x40C52C), and sends everyone the result.
     void request_junction(std::uint32_t node, std::uint32_t branch);
+    // Switches our train set and asked the server for (node: branch, when),
+    // and those it refused, left to its word till then (2026-11-28: asked
+    // again each step, a refused switch went back and forth here, the
+    // КЛУБ reading another signal's red).
+    std::map<std::uint32_t, std::pair<std::uint32_t, double>> asked_junctions_;
+    std::map<std::uint32_t, double> refused_junctions_;
+    double junction_clock_ = 0.0;
     // A hand switch thrown on foot (0x4642, rts1.exe 0x4D1EB8: the junction
     // and the branch): the server throws it unless it is locked or reserved
     // (rts_server.exe 0x40C5A4) and sends everyone the result.
@@ -186,6 +225,7 @@ private:
             double least = 0.0;
             double base = 0.0;
             double late = 0.0;
+            double interval = 0.1; // between the sender's packages, smoothed (0.05 by UDP)
         } fast;
         double fast_heard = -1e9; // when the last one came
     };
@@ -198,6 +238,7 @@ private:
     struct Timed {
         double time{};
         float acceleration{};
+        bool late = false; // older than the last (by UDP): the record keeps the newer place
     };
     void position(Remote& remote, const net::TrainPos& pos, simulation::TrackNetwork& network, TrainView& trains,
                   double now, const Timed* timed = nullptr);
@@ -218,8 +259,15 @@ private:
         std::vector<std::array<float, 9>> sound_sent;          // by car: Var1..8, travelled
         std::vector<std::vector<std::uint8_t>> lights_sent;    // by car, by light
         std::vector<std::pair<std::uint8_t, bool>> looks_sent; // by car: pantographs, running
+        // openrts_car_view (2026-11-29): by car, the lights and the sound's
+        // streams last sent; a change at most every 250 ms, the whole every 5 s.
+        std::vector<std::pair<std::vector<std::uint8_t>, std::vector<std::uint16_t>>> views_sent;
+        std::vector<int> ends_sent; // each car's pipe ends last sent in its view (-1 none)
+        double next_view = 0.0;
+        double next_view_whole = 0.0;
         std::size_t derailed_sent = 0; // derailed cars the last 0x4636 named
         double next_state = 0.0;       // 0x45FB, its own state for the server, every 30 s
+        std::uint8_t rear_cab_sent = 0xFF; // its driver's cab end last told (0x45EE)
         // Its state kept on this computer too (train_states): written once
         // it has been ours a while (a state put back is in by then), the
         // last one put back when the server has none.
@@ -244,6 +292,9 @@ private:
     [[nodiscard]] std::uint32_t driven_id(const TrainView& trains) const;
     void send_own(TrainView& trains, double now);
     void send_look(std::uint32_t id, Owned& own, TrainView& trains, bool all);
+    // Its cars' lights and looping sounds as a whole (openrts_car_view), to
+    // a server that relays them; `whole`: every car now (asked, or due).
+    void send_view(std::uint32_t id, Owned& own, TrainView& trains, double now, bool whole);
     void send_sound(std::uint32_t id, Owned& own, TrainView& trains, double now);
     [[nodiscard]] double now() const;
 
@@ -274,6 +325,7 @@ private:
     // by car, as last sent or taken (0x45FD).
     std::uint32_t cab_doors_train_ = 0;
     std::map<std::size_t, std::vector<std::uint8_t>> cab_doors_seen_;
+    std::map<std::size_t, std::vector<std::uint8_t>> cab_windows_seen_; // its InteriorWindows alike
     std::map<std::size_t, const void*> cab_doors_view_; // the cab's view last seen per car
     void send_states(TrainView& trains, double t);
     void put_back_state(std::uint32_t id, TrainView& trains);
@@ -285,6 +337,7 @@ private:
     // The folder of an own train's states kept here: by its name and cars.
     [[nodiscard]] std::filesystem::path kept_states_folder(const Owned& own, const TrainView& trains) const;
     void keep_state(const Owned& own, const TrainView& trains, const std::string& text, double t, bool dated);
+    bool save_now_ = false; // F2: the driven train's state to the server and kept here, at once
     std::optional<std::filesystem::path> restore_asked_;
 
 public:
@@ -296,6 +349,18 @@ public:
     };
     [[nodiscard]] std::vector<KeptState> kept_states(const TrainView& trains) const;
     void ask_restore(const std::filesystem::path& file) { restore_asked_ = file; }
+
+private:
+    // kept_states read again at most every 2 s, or after a state was kept:
+    // the window and the players panel ask every frame, and each file is
+    // about 90 KB (review of 2026-11-29).
+    [[nodiscard]] std::vector<KeptState> read_kept_states(const std::filesystem::path& folder) const;
+    mutable std::vector<KeptState> kept_cache_;
+    mutable std::filesystem::path kept_cache_folder_;
+    mutable std::chrono::steady_clock::time_point kept_cache_time_{};
+    mutable bool kept_cache_valid_ = false;
+
+public:
     // The server's address: the kept states are by server.
     void set_server_key(const std::string& address) { server_key_ = address; }
     // Kept states to choose from when the train became ours (the window):
@@ -321,6 +386,10 @@ private:
     // The server's hello says its players send their trains' motion 10
     // times a second (net::openrts_feature_fast_positions).
     bool fast_positions_ = false;
+    // The server's hello says it relays openrts_car_view (2026-11-29).
+    bool car_views_ = false;
+    std::set<std::uint32_t> views_heard_; // remote trains whose views came (logged once)
+    bool udp_live_ = false; // the positions by UDP get through (RtsConnection::datagrams_live)
     std::optional<DiscordJoin> discord_join_;
     std::map<std::uint32_t, Player> players_;
     // Each player's places of the last seconds (heard time, place): one in
@@ -331,6 +400,8 @@ private:
     void helper_note(const net::HelperNote& note, TrainView& trains);
     void helper_streams(TrainView& trains, double now);
     double cab_due_ = 0.0;       // the engineer's next cab stream
+    double helper_cars_due_ = 0.0; // the engineer's train's cars next sent to his helpers (0x45E5)
+    bool helper_cars_heard_ = false; // the engineer's cars came once (said in the log)
     double watch_due_ = 0.0;     // the helper's next "I am in car N"
     struct SentCab {
         net::Bytes packed;
@@ -352,7 +423,16 @@ private:
     std::uint32_t weather_serial_ = 0;
     std::optional<std::string> placement_text_;
     std::optional<net::ConsoleState> console_state_;
+    std::map<std::uint32_t, net::ConsoleHead> console_heads_;
+    std::vector<net::ConsoleWaitingRoute> console_waiting_;
+    struct PowerReport {
+        std::uint64_t key{};
+        float power{};
+        double at{};
+    };
+    std::vector<PowerReport> power_reports_; // the relayed 0x4649 of the last seconds
     std::optional<net::ConsoleNext> next_routes_;
+    std::optional<net::ConsoleRouteAnswer> route_answer_;
     std::vector<std::string> console_log_;
 };
 

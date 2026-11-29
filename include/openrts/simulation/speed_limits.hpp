@@ -59,7 +59,9 @@ public:
 
     // The limit for a train moving the way it last moved; `category` picks
     // the posts it obeys (applies).
-    [[nodiscard]] SpeedLimit evaluate(const Train& train, TrainCategory category, double look_ahead = 3000.0) const;
+    // `rear_cab`: driven from the cab facing the train's rear (RTS train +4
+    // bit 0x40): that end leads while the train stands or runs rear first.
+    [[nodiscard]] SpeedLimit evaluate(const Train& train, TrainCategory category, double look_ahead = 3000.0, bool rear_cab = false) const;
     // The limit in force for a train travelling `forward` on `node` at
     // `offset`: the nearest applicable post behind, else the route's limit.
     [[nodiscard]] float limit_at(std::uint32_t node, double offset, bool forward, TrainCategory category) const;
@@ -83,6 +85,12 @@ public:
     // post shows, metres from `lead`: ahead +, behind -), by distance.
     [[nodiscard]] std::vector<std::pair<double, double>> mileposts_along(const TrackTraveller& lead, double ahead, double behind) const;
     [[nodiscard]] const std::vector<SpeedPostOnTrack>& posts() const noexcept { return posts_; }
+    // The limits of the posts on `node` from `entry` (not at it) to `exit`
+    // for travel `forward`, `at` m from the front at `entry`: appended as
+    // (m/s, m from the front) in order (a way other than the train's: the
+    // КЛУБ's map's).
+    void limits_on(std::uint32_t node, double entry, double exit, bool forward, double at, TrainCategory category,
+                   std::vector<std::pair<float, double>>& out) const;
     // The post for item `item`, if it is a limit post on the network.
     [[nodiscard]] const SpeedPostOnTrack* post(std::uint32_t item) const;
     // Whether `post` applies to travel `forward` on its node by a train of

@@ -121,6 +121,7 @@ struct SceneInput {
     bool clock = false;          // Num4 / Shift+-: the world's time on the screen or not (edge; the viewer's)
     bool tape = false;           // Ctrl+Num5 / Ctrl+`: the tape on or off (edge)
     bool tape_which = false;     // Num5: which locomotive the tape records (edge)
+    bool cassette = false;       // Ctrl+R: insert or extract the cassette (edge)
     bool board = false;          // Ctrl+Num7 / Ctrl+=: start the boarding at a scenario's stop (edge)
     bool inspector = false;      // F12: the inspector open or shut (edge)
     // Train driving (edges).
@@ -398,6 +399,8 @@ public:
     // The player's train's place this frame (route space; the temporal AA's
     // trains move by it), none without one.
     [[nodiscard]] virtual std::optional<glm::vec3> player_train_place() const { return std::nullopt; }
+    // The body (place and turn, route space) of the car the camera rides in.
+    [[nodiscard]] virtual std::optional<glm::mat4> riding_body() const { return std::nullopt; }
     // The room the engineer is in (the cab's or salon's box), for the light
     // shafts' dust (renderer/light_shafts.hpp).
     [[nodiscard]] virtual std::optional<renderer::LightShaftRoom> light_shaft_room() const { return std::nullopt; }

@@ -54,6 +54,7 @@
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/speed_limits.hpp>
 #include <openrts/simulation/tape.hpp>
+#include <openrts/simulation/cassette_recorder.hpp>
 #include <openrts/simulation/timetable.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
@@ -89,6 +90,21 @@ public:
     // Who drives a train: the keyboard, the test driver along its path, or
     // nobody (it stands with its brakes as they are).
     enum class Role : std::uint8_t { driven, ai, standing };
+    // A Track control traffic train's own settings (testers 2026-11-27),
+    // kept in placements and situations ("traffic=" line): its top speed
+    // (m/s) and rates (m/s^2), 0: the defaults (default_traffic_settings).
+    struct TrafficTuning {
+        float max_speed{}, acceleration{}, deceleration{};
+        // Stopping at every platform its path passes, for this long (s).
+        bool stop_at_platforms = false;
+        float platform_wait = 30.0f;
+        // Coupling to a train standing ahead on its way: it creeps up to it,
+        // couples and goes on with it (the cars its own).
+        bool couple = false;
+        [[nodiscard]] bool empty() const noexcept {
+            return max_speed <= 0.0f && acceleration <= 0.0f && deceleration <= 0.0f && !stop_at_platforms && !couple;
+        }
+    };
     struct Summary {
         std::uint64_t id{};
         std::string name;
@@ -214,6 +230,7 @@ public:
     [[nodiscard]] bool control_in_hand() const noexcept;
     // Brakes.dll's springs of the brake handles with openRTS's devices.
     void spring_brake_handles();
+    std::map<std::int32_t, double> spring_asked_; // a spring's switch -> when it was set back (step time)
     bool mouse_down_ = false; // the left button down, as the pointer last saw it
     // Standing in a cab, outside or on a car (not in a chair).
     [[nodiscard]] bool engineer_on_foot() const noexcept { return engineer_.on_foot(); }
@@ -457,6 +474,15 @@ public:
     // again (the DLLs' once they run). Empty: no such train of ours.
     [[nodiscard]] std::string own_state(std::uint64_t id);
     void restore_own_state(std::uint64_t id, const std::string& text);
+    // The player drives from the cab facing the train's rear (its car
+    // turned, or its Cabin ( x 1 ) turned in it): the train runs that way
+    // for the cab's devices and the dispatcher (RTS train +4 bit 0x40).
+    [[nodiscard]] bool driven_from_rear() const;
+    // The car he drives from, 0-based in the driven train (the train's head
+    // for the dispatcher, 2026-11-29); SIZE_MAX none.
+    [[nodiscard]] std::size_t head_car() const { return driven_car(); }
+    // The body of the car the engineer rides in (in its cab or room).
+    [[nodiscard]] std::optional<glm::mat4> riding_body() const;
     // Placements (docs/placements.md): trains picked in the free flight - a
     // click picks a train, Ctrl+click adds or drops another, Shift+click
     // drops or takes back one car of a picked train - kept as a set in
@@ -481,6 +507,7 @@ public:
     struct PlacedTrain {
         std::string name;
         Role role = Role::standing;
+        TrafficTuning tuning;
         std::optional<simulation::TrackLocation> front;
         // Without a front: the last car's rear here, the train ahead of it
         // the way `rear` faces (a scenario's placement, a path's start).
@@ -600,6 +627,30 @@ public:
     // RTS draws another player's train only by these, its own lights'
     // conditions and pantograph rules are not worked out (0x4F07D4).
     void set_remote_light(std::uint64_t id, std::size_t car, std::size_t light, bool on);
+    // A car as its owner shows it, as a whole (openrts_car_view,
+    // 2026-11-29): every light set, the ones out too; on a whole (`whole`),
+    // its sound's streams set right where the owner's stood the same since
+    // the whole before and differ here (a release missed: the horn on for
+    // ever), not on a change: a trigger on its way would be cut.
+    void set_remote_view(std::uint64_t id, std::size_t car, const std::vector<std::uint8_t>& lights,
+                         const std::vector<std::uint16_t>& streams, bool whole);
+    // A remote car's brake pipe ends (hoses, cocks, cables) as its owner has
+    // them (0x45E8 since 0.53.1).
+    void set_remote_pipe_ends(std::uint64_t id, std::size_t car, std::uint8_t ends);
+    // A train's cars as its owner's simulation has them (0x45E5), for his
+    // helpers' F5: ours to send, the helped train's as he sent them.
+    struct ShownCar {
+        std::uint8_t pipe_ends{}, chocks{}, valves{}, handbrake{}; // handbrake: percent
+        float pipe{}, auxiliary{}, control{}, cylinder{}, independent{}, main_reservoir{}; // atm
+        float force{}, brake_force{}, joint{}; // N; joint: the coupler behind the car
+    };
+    struct ShownCars {
+        std::size_t driven = SIZE_MAX; // the car he drives from
+        float equalising = -1.0f;      // its УР, atm (below 0: none)
+        std::vector<ShownCar> cars;
+    };
+    [[nodiscard]] std::optional<ShownCars> shown_cars(std::uint64_t id) const;
+    void set_shown_cars(std::uint64_t id, ShownCars cars);
     void set_remote_look(std::uint64_t id, std::size_t car, std::uint8_t pantographs, bool running);
     // The passenger doors open, a byte per car (bit n: GlobalID n + 1): ours
     // as drawn (to send), another computer's train's as it says (0x45FC).
@@ -607,13 +658,20 @@ public:
     void set_remote_doors(std::uint64_t id, const std::vector<std::uint8_t>& groups);
     // The doors of the cabs open on the train he is on (his or the one he
     // helps on: units_.front()), by car: to send, and as another sent them.
+    // Each door and window as wanted (where it is going), not as its node
+    // stands: a door still opening was "shut" to the one it was sent to,
+    // who sent that back (testers 2026-11-29: a door opening and shutting
+    // by itself with a helper, its animation both ways).
     struct CabDoors {
         std::size_t car{};
         std::vector<std::uint8_t> open;
+        std::vector<std::uint8_t> windows; // InteriorWindows, a byte each (1 open)
         const void* cab = nullptr; // the cab's view: made anew, its doors are not a change
     };
     [[nodiscard]] std::vector<CabDoors> cab_doors() const;
-    void set_cab_doors(std::size_t car, const std::vector<std::uint8_t>& open);
+    // `windows` null: an older openRTS's package, without them. `sound`:
+    // each one it moves sounds (another's hand; not a view made anew).
+    void set_cab_doors(std::size_t car, const std::vector<std::uint8_t>& open, const std::vector<std::uint8_t>* windows, bool sound = true);
     // Car menu items done here, for the network (0x45FE), and one done on
     // another computer carried out here.
     struct CarAction {
@@ -670,6 +728,12 @@ public:
     void tape_which();
     [[nodiscard]] bool tape_rolling() const noexcept { return tape_.recording(); }
     [[nodiscard]] const std::filesystem::path& tape_path() const noexcept { return tape_.path(); }
+    // The registration cassette: Ctrl+R inserts it into the driven locomotive
+    // and extracts it; KLUB_KASS starts and stops the recording. A locomotive
+    // without a cassette switch in its cab has no socket.
+    void cassette_key();
+    [[nodiscard]] bool cassette_recording() const noexcept;
+    [[nodiscard]] const std::filesystem::path& cassette_path() const noexcept { return cassette_path_; }
     // A train's exterior sound for the network (0x4639, 0x463D): per car the
     // discrete triggers it played since the last call (the group's
     // NonDistributableTriggers left out) and its Var1..Var8 and distance
@@ -905,6 +969,10 @@ public:
     [[nodiscard]] std::string assign_route_path(std::uint64_t id, const formats::TrainPath& path);
     void clear_path(std::uint64_t id);
     [[nodiscard]] std::string set_role(std::uint64_t id, Role role);
+    // A traffic train's settings: as set (zeros: the defaults), and the
+    // values it runs by now (the defaults filled in); set: in force at once.
+    [[nodiscard]] TrafficTuning traffic_tuning(std::uint64_t id, bool in_force) const;
+    void set_traffic_tuning(std::uint64_t id, const TrafficTuning& tuning);
     // RTS's Cast to PLAYER (true: its DLLs run beside the driven train's)
     // or STATIC (false: asleep, its DLLs parked with their state).
     [[nodiscard]] std::string set_live(std::uint64_t id, bool live);
@@ -1600,6 +1668,23 @@ private:
     simulation::TapeRecorder tape_;
     std::uint32_t tape_car_key_{};
     float tape_signal_distance_{};
+    // The registration cassette recorder. Its file goes to DTRE_TAPES in the
+    // game root; a key comes from OPENRTS_CASSETTE_KEY or cassette.key.
+    simulation::CassetteRecorder cassette_recorder_;
+    bool cassette_inserted_{};
+    std::uint32_t cassette_car_key_{};
+    std::filesystem::path cassette_path_;
+    std::string cassette_last_error_;
+    double cassette_clock_s_{};
+    double cassette_signal_due_s_{};
+    double cassette_max_speed_kmh_{};
+    double cassette_distance_m_{};
+    double cassette_start_travelled_{};
+    [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> cassette_car() const;
+    bool start_cassette(std::size_t u, std::size_t i);
+    void stop_cassette();
+    void update_cassette();
+    void fill_cassette_snapshot(simulation::CassetteSnapshot& snapshot, std::size_t u, std::size_t i);
     // The unit and car the tape rolls on, if they are still in the game.
     [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> tape_car() const;
     // The car he drives in the driven unit (SIZE_MAX: none).
@@ -1654,10 +1739,14 @@ private:
     std::map<std::size_t, dllhost::CarOutput> helper_outputs_; // the engineer's cabs, by car
     std::map<std::size_t, dllhost::CarOutput> helper_shown_;   // as drawn: switch frames and gauges eased towards them
     std::unique_ptr<LegacyCab> helper_cab_;                    // the helper's hands on them
+    bool helper_enter_pending_ = false;                        // into the engineer's cab once it loads
     std::vector<HelperHand> helper_hands_;
     // The engineer's: the cab triggers for his helpers since the last
     // stream, by car, while one watches it (helper_clock_).
     std::map<std::size_t, std::vector<std::uint16_t>> helper_triggers_;
+    // And the AuxLibraries' (Usavp.sms: the САВПЭ's voice, Brakes.sms), by
+    // car, by library (2026-11-29: a helper heard no САВПЭ).
+    std::map<std::size_t, std::vector<std::vector<std::uint16_t>>> helper_aux_triggers_;
     std::map<std::size_t, double> helper_watched_until_;
     double helper_clock_ = 0.0;
     // A coupling being fixed (the car menu's "Fix coupling", RTS 0x463F84
@@ -1929,7 +2018,9 @@ private:
     // The car menu's "Couple" (0x469ED8): unit `unit_index` coupled at its
     // end car `car` (front or rear) to the train standing within 5 m there,
     // both standing; ours takes another client's in. False with message_.
-    bool couple_standing(std::size_t unit_index, std::size_t car, bool front);
+    // `keep_this`: this train goes on as the coupled one (a traffic train
+    // coupling to cars), else the earlier unit does.
+    bool couple_standing(std::size_t unit_index, std::size_t car, bool front, bool keep_this_train = false);
     // Joins `absorbed`'s unit into `survivor`'s after Train::couple (as
     // resolve_contacts reports it); returns the survivor's index.
     // `announce` false: the server's own coupling, not told to it again.

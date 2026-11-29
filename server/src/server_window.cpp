@@ -8,6 +8,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <ctime>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -41,6 +42,7 @@
 #include <openrts/net/wire.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/fonts.hpp>
@@ -281,6 +283,7 @@ struct StartForm {
     bool discord = false; // the players' Discord "Join"
     char address[128]{};  // the address it hands over (empty: the one each connected to)
     bool fast_positions = true; // ServerOptions::fast_positions
+    bool udp_positions = false; // ServerOptions::udp_positions (experimental)
     std::string error;
     int loading = 0; // frames since "Start": the load runs after "Loading" is shown
 
@@ -322,6 +325,7 @@ struct StartForm {
                 else if (key == "weather_dynamic") weather_dynamic = value == "1";
                 else if (key == "public_address") std::snprintf(address, sizeof address, "%s", value.c_str());
                 else if (key == "fast_positions") fast_positions = value == "1";
+                else if (key == "udp_positions") udp_positions = value == "1";
             } catch (const std::exception&) {
                 // a number spoilt by hand: the default kept
             }
@@ -334,7 +338,8 @@ struct StartForm {
         out << "root=" << root << "\nroute=" << (route >= 0 ? routes[static_cast<std::size_t>(route)] : std::string()) << "\nseason=" << season
             << "\nweather=" << weather << "\ntime=" << time << "\nport=" << port << "\nadmit=" << (admit ? 1 : 0)
             << "\ndispatcher_password=" << password << "\nplaces=" << places << "\ndiscord_join=" << (discord ? 1 : 0) << "\npublic_address=" << address
-            << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) << '\n';
+            << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0)
+            << "\nudp_positions=" << (udp_positions ? 1 : 0) << '\n';
     }
 };
 
@@ -398,6 +403,30 @@ public:
     void log(std::string line) {
         log_.push_back(stamp() + ' ' + std::move(line));
         std::cout << log_.back() << std::endl; // the console behind the window too
+        // And a file of its own for each run (testers 2026-11-28: the
+        // window's journal could not be copied nor was it kept):
+        // <user data>/server_logs/server_<date>_<time>.log.
+        if (!journal_tried_) {
+            journal_tried_ = true;
+            std::error_code error;
+            const auto folder = core::find_user_data_directory() / "server_logs";
+            fs::create_directories(folder, error);
+            const std::time_t now = std::time(nullptr);
+            std::tm local{};
+#ifdef _WIN32
+            localtime_s(&local, &now);
+#else
+            localtime_r(&now, &local);
+#endif
+            char name[64];
+            std::strftime(name, sizeof name, "server_%Y-%m-%d_%H-%M-%S.log", &local);
+            journal_path_ = folder / name;
+            journal_.open(journal_path_, std::ios::binary | std::ios::app);
+        }
+        if (journal_) {
+            journal_ << log_.back() << "\n";
+            journal_.flush();
+        }
         while (log_.size() > 3000) log_.pop_front();
         log_scroll_ = true;
     }
@@ -437,6 +466,12 @@ public:
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
         top_bar(running);
         ImGui::BeginChild("panel", ImVec2(460.0f, 0.0f), ImGuiChildFlags_Borders);
+        // Setting a route: the panel greyed under what is being asked.
+        const bool routing = routing_.active;
+        if (routing) {
+            routing_banner();
+            ImGui::BeginDisabled();
+        }
         if (ImGui::BeginTabBar("tabs")) {
             if (ImGui::BeginTabItem(tr("Trains"))) {
                 trains_tab();
@@ -458,12 +493,24 @@ public:
                 clock_tab();
                 ImGui::EndTabItem();
             }
+            // OPENRTS_SERVER_TAB=power (automated captures): this tab, the line on the map.
+            static bool power_first = [] {
+                const char* tab = std::getenv("OPENRTS_SERVER_TAB");
+                return tab && std::string(tab) == "power";
+            }();
+            if (power_first) show_power_ = true;
+            if (ImGui::BeginTabItem(tr("Power supply"), nullptr, power_first ? ImGuiTabItemFlags_SetSelected : 0)) {
+                power_first = false;
+                power_tab();
+                ImGui::EndTabItem();
+            }
             if (ImGui::BeginTabItem(tr("Log"))) {
                 log_tab();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
         }
+        if (routing) ImGui::EndDisabled();
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild("map", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -567,8 +614,18 @@ private:
         ImGui::SameLine();
         ImGui::TextUnformatted(s_.settings().dispatcher_password.empty() ? tr("dispatcher: this computer only")
                                                                          : tr("dispatcher: from anywhere, by password"));
-        ImGui::SameLine(ImGui::GetWindowWidth() - 170.0f);
-        if (ImGui::Button(tr("Stop the server"))) running = false;
+        // At the right edge, after the line's text; on a line of its own when
+        // the window is too narrow for both (it overlapped the text).
+        {
+            const char* stop = tr("Stop the server");
+            const float width = ImGui::CalcTextSize(stop).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            ImGui::SameLine();
+            const float after = ImGui::GetCursorPosX();
+            const float right = ImGui::GetWindowContentRegionMax().x - width;
+            if (right >= after) ImGui::SetCursorPosX(right);
+            else ImGui::NewLine();
+            if (ImGui::Button(stop)) running = false;
+        }
         // The line stays, empty when nothing is shown: the panels below keep their place.
         if (ImGui::GetTime() < status_until_) {
             ImGui::TextColored(status_error_ ? ImVec4(1.0f, 0.4f, 0.4f, 1.0f) : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", status_.c_str());
@@ -586,6 +643,34 @@ private:
         map_.lines.clear();
         map_.marks.clear();
         map_.selected_train = selected_train_;
+        // The line (the Power supply tab's "on the map"): each stretch in
+        // its supply type's colour (the .electrotype's), dead wire grey;
+        // track without wire as it is. Read again every second (a section
+        // switched here or at the console).
+        if (const auto* electro = game.electrification(); show_power_ && electro) {
+            const auto& network = route.network();
+            if (ImGui::GetTime() - power_built_at_ >= 1.0 || power_stretches_.size() != network.node_count()) {
+                power_built_at_ = ImGui::GetTime();
+                power_stretches_.assign(network.node_count(), {});
+                for (std::uint32_t n = 1; n < network.node_count(); ++n) {
+                    const auto* node = network.node(n);
+                    if (node && node->kind == formats::TrackNodeKind::vector) power_stretches_[n] = electro->stretches(n);
+                }
+            }
+            for (std::uint32_t n = 1; n < power_stretches_.size(); ++n) {
+                for (const auto& piece : power_stretches_[n]) {
+                    if (piece.state == simulation::LineState::no_wire) continue;
+                    ImU32 colour = IM_COL32(150, 150, 150, 255);
+                    if (piece.state == simulation::LineState::live) {
+                        if (const auto* type = electro->supply_type(static_cast<std::size_t>(piece.section))) {
+                            const auto c = type->colour;
+                            colour = IM_COL32((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 255);
+                        }
+                    }
+                    map_.lines.push_back({.points = map_.along(n, piece.from, piece.to), .colour = colour, .width = 3.0f});
+                }
+            }
+        }
         // The segments' ways: waiting grey, set green, the train on it dark green.
         const auto& station_routes = route.station_routes();
         for (const auto& segment : game.segments()) {
@@ -597,11 +682,14 @@ private:
             const ImU32 colour = segment.state == 0 ? IM_COL32(120, 120, 120, 200)
                                : segment.state == 3 ? IM_COL32(0, 120, 0, 220)
                                                     : IM_COL32(0, 200, 60, 200);
-            map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = colour, .width = 6.0f});
+            map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = colour, .width = 6.0f, .over = true});
         }
+        // The routes by signals waiting for their junctions (orange).
+        for (const auto& w : game.waiting_routes())
+            map_.lines.push_back({.points = map_.along(w.leg, 0.0, w.leg.length()), .colour = IM_COL32(255, 140, 0, 210), .width = 5.0f, .over = true});
         for (const auto& t : game.trains()) {
             if (const auto leg = game.route_leg(t.id)) {
-                map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = IM_COL32(0, 190, 0, 160), .width = 4.0f});
+                map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = IM_COL32(0, 190, 0, 160), .width = 4.0f, .over = true});
             }
             const auto cars = game.train_cars(t.id);
             if (cars.empty()) continue;
@@ -610,7 +698,7 @@ private:
                 seen_train_ = true;
                 map_.centre_on(cars.front().front, 1.0);
             }
-            trackmap::MapTrain train{.id = t.id};
+            trackmap::MapTrain train{.id = t.id, .rear_first = t.rear_first};
             train.colour = t.kind == kind_player    ? IM_COL32(200, 30, 200, 255)
                          : t.kind == kind_traffic   ? IM_COL32(40, 60, 220, 255)
                          : t.kind == kind_static    ? IM_COL32(140, 120, 20, 255)
@@ -621,9 +709,17 @@ private:
         }
         route_lines();
         if (placing_.active) placement_bar();
+        if (routing_.active) {
+            refresh_routing();
+            if (routing_.preview.ok)
+                map_.lines.push_back({.points = map_.along(routing_.preview.leg, 0.0, routing_.preview.leg.length()),
+                                      .colour = routing_.request.shunting ? IM_COL32(230, 230, 230, 230) : IM_COL32(0, 120, 255, 220),
+                                      .width = 7.0f, .over = true});
+        }
         map_.overlay = [this](ImDrawList* draw) {
             draw_route_marks(draw);
             if (placing_.active) draw_placement(draw);
+            if (routing_.active) draw_routing(draw);
         };
         const bool menu_open = ImGui::IsPopupOpen("map_menu");
         const auto frame = map_.draw(route.signals(), menu_open);
@@ -658,6 +754,9 @@ private:
                 else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) slide_placement(step);
                 else if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) slide_placement(-step);
             }
+        } else if (routing_.active) {
+            const auto& io = ImGui::GetIO();
+            if (!io.WantTextInput && !menu_open && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) routing_.active = false;
         } else if (frame.left_click && frame.left_click->kind == trackmap::PickKind::train) {
             selected_train_ = static_cast<std::uint32_t>(frame.left_click->train);
         }
@@ -956,8 +1055,146 @@ private:
         ImGui::EndChild();
     }
 
+    // ---- setting a route on the map ----
+    void start_routing(const std::uint32_t train, const bool edit) {
+        routing_ = {};
+        routing_.active = true;
+        routing_.train = train;
+        selected_train_ = train;
+        if (edit) {
+            if (const auto request = s_.game().route_request(train)) routing_.request = *request;
+        }
+    }
+    void refresh_routing() {
+        const double now = ImGui::GetTime();
+        if (!routing_.dirty && now - routing_.at < 1.0) return;
+        routing_.preview = s_.game().preview_route(routing_.train, routing_.request);
+        routing_.dirty = false;
+        routing_.at = now;
+    }
+    void confirm_routing(const bool shunting) {
+        routing_.request.shunting = shunting;
+        std::string result;
+        const bool ok = s_.game().set_requested_route(routing_.train, routing_.request, result);
+        report(ok, result, result);
+        if (ok) routing_.active = false;
+    }
+    // Over the greyed panel: what is asked, the way's state, the actions.
+    void routing_banner() {
+        auto& r = routing_;
+        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.1f, 1.0f), "%s", trf("Setting a route for train %u", r.train).c_str());
+        ImGui::TextWrapped("%s", tr("Right-click the track: the end, then points to pass; a junction: the branch to take; anywhere: confirm."));
+        ImGui::TextUnformatted(trf("End: %s, points to pass: %zu, junctions chosen: %zu, from: %s", r.request.end ? tr("set") : tr("none"),
+                                   r.request.via.size(), r.request.branches.size(), r.request.rear_first ? tr("the rear") : tr("the head"))
+                                   .c_str());
+        refresh_routing();
+        if (r.preview.ok) ImGui::TextUnformatted(trf("The way: %.0f m, %zu junctions", r.preview.leg.length(), r.preview.leg.junctions.size()).c_str());
+        else if (r.request.end) ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s", r.preview.error.c_str());
+        if (ImGui::Button(tr("Turn the direction"))) {
+            r.request.rear_first = !r.request.rear_first;
+            r.dirty = true;
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!r.preview.ok);
+        if (ImGui::Button(tr("Train order"))) confirm_routing(false);
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Shunting order"))) confirm_routing(true);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Cancel"))) r.active = false;
+        ImGui::Separator();
+    }
+    // The map's menu while a route is set: the end, points to pass, a
+    // junction's branch, confirming.
+    void routing_menu() {
+        auto& r = routing_;
+        auto& network = s_.route().network();
+        ImGui::TextDisabled("%s", trf("Route for train %u", r.train).c_str());
+        if (menu_.kind == trackmap::PickKind::track) {
+            const auto at = menu_.location;
+            if (!r.request.end) {
+                if (ImGui::MenuItem(tr("The route's end here"))) {
+                    r.request.end = at;
+                    r.dirty = true;
+                }
+            } else {
+                if (ImGui::MenuItem(tr("A point to pass here"))) {
+                    r.request.via.push_back(at);
+                    r.dirty = true;
+                }
+                if (ImGui::MenuItem(tr("Move the end here"))) {
+                    r.request.end = at;
+                    r.dirty = true;
+                }
+            }
+        } else if (menu_.kind == trackmap::PickKind::junction) {
+            const auto node = menu_.junction;
+            const auto* info = network.node(node);
+            const auto chosen = r.request.branches.find(node);
+            for (std::uint32_t b = 0; info && b < info->branch_count(); ++b) {
+                if (ImGui::MenuItem(trf("Take branch %u", b).c_str(), nullptr, chosen != r.request.branches.end() && chosen->second == b)) {
+                    r.request.branches[node] = b;
+                    r.dirty = true;
+                }
+            }
+            if (chosen != r.request.branches.end() && ImGui::MenuItem(tr("Any branch (the shortest way)"))) {
+                r.request.branches.erase(node);
+                r.dirty = true;
+            }
+        }
+        ImGui::Separator();
+        if (!r.request.via.empty() && ImGui::MenuItem(tr("Remove the last point to pass"))) {
+            r.request.via.pop_back();
+            r.dirty = true;
+        }
+        if (ImGui::MenuItem(tr("Turn the direction"))) {
+            r.request.rear_first = !r.request.rear_first;
+            r.dirty = true;
+        }
+        refresh_routing();
+        if (ImGui::MenuItem(tr("Confirm and set: train order"), nullptr, false, r.preview.ok)) confirm_routing(false);
+        if (ImGui::MenuItem(tr("Confirm and set: shunting order"), nullptr, false, r.preview.ok)) confirm_routing(true);
+        if (ImGui::MenuItem(tr("Cancel setting the route"))) r.active = false;
+    }
+    // The end, the points to pass, the chosen junctions and where it starts.
+    void draw_routing(ImDrawList* draw) const {
+        const auto& r = routing_;
+        auto& network = s_.route().network();
+        const auto dot = [&](const simulation::TrackLocation& at, const ImU32 colour, const char* text) {
+            const auto pose = network.point(at.node, at.offset);
+            if (!pose) return;
+            const auto p = map_.screen(*pose);
+            draw->AddCircleFilled(p, 9.0f, colour);
+            draw->AddCircle(p, 9.0f, IM_COL32(255, 255, 255, 255), 0, 2.0f);
+            const auto size = ImGui::CalcTextSize(text);
+            draw->AddText(ImVec2(p.x - size.x * 0.5f, p.y - size.y * 0.5f), IM_COL32(255, 255, 255, 255), text);
+        };
+        for (std::size_t i = 0; i < r.request.via.size(); ++i) dot(r.request.via[i], IM_COL32(0, 110, 255, 255), std::to_string(i + 1).c_str());
+        if (r.request.end) dot(*r.request.end, IM_COL32(220, 30, 30, 255), "K");
+        for (const auto& [node, branch] : r.request.branches) {
+            if (const auto pose = network.point(node, 0.0)) {
+                const auto p = map_.screen(*pose);
+                draw->AddRectFilled(ImVec2(p.x - 9.0f, p.y - 9.0f), ImVec2(p.x + 9.0f, p.y + 9.0f), IM_COL32(255, 150, 0, 255), 3.0f);
+                const auto text = std::to_string(branch);
+                draw->AddText(ImVec2(p.x - 4.0f, p.y - 7.0f), IM_COL32(0, 0, 0, 255), text.c_str());
+            }
+        }
+        // Where the way starts and which way.
+        if (r.preview.ok && r.preview.leg.length() > 1.0) {
+            const auto points = map_.along(r.preview.leg, 0.0, (std::min)(12.0, r.preview.leg.length()));
+            if (points.size() >= 2)
+                trackmap::draw_direction_arrow(draw, map_.screen(points.back()), map_.screen(points.front()), IM_COL32(0, 110, 255, 255),
+                                               IM_COL32(255, 255, 255, 255), 20.0f);
+        }
+    }
+
     void map_menu() {
         if (!ImGui::BeginPopup("map_menu")) return;
+        if (routing_.active) {
+            routing_menu();
+            ImGui::EndPopup();
+            return;
+        }
         auto& game = s_.game();
         auto& route = s_.route();
         std::string error;
@@ -1005,6 +1242,40 @@ private:
             } else if (ImGui::MenuItem(trf("Take it back from %s", it->owner.c_str()).c_str())) {
                 report(game.unassign(id, error), trf("train %u taken back", id), error);
             }
+            // Its head and its way, two things (2026-11-29; RTS's ТЧД "Голова
+            // сзади"): the head as its driver's cab says or as set here.
+            if (const auto h = game.head_of(id)) {
+                const std::string head = h->head_at_rear ? (*h->head_at_rear ? tr("at its last car") : tr("at its first car")) : tr("unknown");
+                if (ImGui::BeginMenu(trf("Head: %s%s", head.c_str(), h->head_by_dispatcher ? tr(" (set here)") : "").c_str())) {
+                    if (ImGui::MenuItem(tr("At the first car"), nullptr, h->head_by_dispatcher && h->head_at_rear == false))
+                        report(game.set_head(id, false, error), trf("train %u: head at its first car", id), error);
+                    if (ImGui::MenuItem(tr("At the last car (head at the rear)"), nullptr, h->head_by_dispatcher && h->head_at_rear == true))
+                        report(game.set_head(id, true, error), trf("train %u: head at its last car", id), error);
+                    if (ImGui::MenuItem(tr("By the driver's cab"), nullptr, !h->head_by_dispatcher))
+                        report(game.set_head(id, std::nullopt, error), trf("train %u: head by its driver's cab", id), error);
+                    ImGui::EndMenu();
+                }
+                const char* way = h->motion == 1 ? tr("runs head first") : h->motion == 2 ? tr("backs (away from its head)")
+                                : h->motion == 3 ? tr("moves (its head unknown)") : h->backing_set == true ? tr("stands; goes back next (set here)")
+                                : h->backing_set == false ? tr("stands; goes head first next (set here)") : tr("stands; goes head first next");
+                if (ImGui::BeginMenu(trf("Way: %s", way).c_str())) {
+                    if (ImGui::MenuItem(tr("Head first"), nullptr, h->backing_set == false))
+                        report(game.set_way(id, false, error), trf("train %u: head first", id), error);
+                    if (ImGui::MenuItem(tr("Backing"), nullptr, h->backing_set == true))
+                        report(game.set_way(id, true, error), trf("train %u: backing", id), error);
+                    if (ImGui::MenuItem(tr("As it goes"), nullptr, !h->backing_set))
+                        report(game.set_way(id, std::nullopt, error), trf("train %u: its way as it goes", id), error);
+                    ImGui::EndMenu();
+                }
+            }
+            // A route by signals waiting for its junctions (orange on the map).
+            for (const auto& w : game.waiting_routes()) {
+                if (w.train != id) continue;
+                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.0f, 1.0f), "%s", trf("Its route waits: %s", w.why.c_str()).c_str());
+                if (ImGui::MenuItem(tr("Stop waiting"))) report(game.cancel_route(id, error), trf("train %u's waiting route dropped", id), error);
+            }
+            if (ImGui::MenuItem(tr("Set a route"))) start_routing(id, false);
+            if (game.route_request(id) && ImGui::MenuItem(tr("Edit the route"))) start_routing(id, true);
             if (ImGui::MenuItem(tr("Cancel the route"), nullptr, false, !game.route_junctions(id).empty() || game.route_leg(id).has_value())) {
                 report(game.cancel_route(id, error), trf("train %u's route freed", id), error);
             }
@@ -1094,7 +1365,7 @@ private:
         for (const bool facing : {to.forward, !to.forward}) {
             const simulation::TrackLocation target{to.node, to.offset, facing};
             for (const bool rear_first : {false, true}) {
-                if (game.lay_route_to(train, target, rear_first, result)) {
+                if (game.lay_free_route_to(train, target, rear_first, result)) {
                     report(true, result, {});
                     return;
                 }
@@ -1424,7 +1695,19 @@ private:
         if (key != flip_key_) {
             flip_key_ = key;
             flip_ = false;
+            flip_by_hand_ = false;
             picked_.reset();
+        }
+        // Rear first while it runs so (driven from its rear cab), till the
+        // button turns it by hand (organisers 2026-11-28). Only with nothing
+        // queued: from a queue's end "back" means reversing there.
+        if (!flip_by_hand_ && !last) {
+            for (const auto& t : game.trains()) {
+                if (t.id == selected_train_ && t.rear_first != flip_) {
+                    flip_ = t.rear_first;
+                    picked_.reset();
+                }
+            }
         }
         if (const auto from = game.next_from(selected_train_, flip_)) {
             current_at_ = from->at;
@@ -1544,6 +1827,7 @@ private:
             ImGui::TextUnformatted(current_text_.c_str());
             if (ImGui::Button(flip_ ? tr("Direction: back (change)") : tr("Direction: ahead (change)"))) {
                 flip_ = !flip_;
+                flip_by_hand_ = true;
                 picked_.reset();
             }
             ImGui::TextDisabled("%s", tr("green: main track; lilac: onto a wrong track; [П] a platform, then the track's length"));
@@ -1645,10 +1929,10 @@ private:
             if (!choice) return;
             const auto* leg = station_routes.leg_of(station_routes.routes()[choice->route], choice->reverse);
             if (!leg) return;
-            map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = colour, .width = 8.0f});
+            map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = colour, .width = 8.0f, .over = true});
             // And the way to it from where the routes are looked for from, thin.
             if (const auto* way = way_to(*choice)) {
-                map_.lines.push_back({.points = map_.along(*way, 0.0, way->length()), .colour = (colour & 0x00FFFFFFu) | 0x90000000u, .width = 4.0f});
+                map_.lines.push_back({.points = map_.along(*way, 0.0, way->length()), .colour = (colour & 0x00FFFFFFu) | 0x90000000u, .width = 4.0f, .over = true});
             }
         };
         add(picked_, IM_COL32(230, 0, 200, 230));
@@ -1809,6 +2093,98 @@ private:
 
     // The game's clock and weather for everyone (openRTS's players and
     // consoles at once; RTS's: the time, the weather of their login).
+    // The line, as RTS's console "Электроснабжение": the substations (on or
+    // off, voltage, what the trains draw by phase) and the electrosections
+    // (their supply type now; a section with several sources fed from one
+    // of them, which at a station of two kinds of current is its kind; any
+    // one as the route has it or off). Every change goes to the players.
+    void power_tab() {
+        auto& game = s_.game();
+        const auto* electro = game.electrification();
+        if (!electro) {
+            ImGui::TextWrapped("%s", tr("The route has no electrosections (.electrotype and .electrodb): the players' engines take the line as their route gives it."));
+            return;
+        }
+        std::string error;
+        ImGui::Checkbox(tr("The line on the map (in its supply types' colours; grey: no voltage)"), &show_power_);
+        for (const auto& t : electro->data().types.supply_types) {
+            const auto c = t.colour;
+            ImGui::ColorButton(("##power_type" + std::to_string(t.id)).c_str(),
+                               ImVec4(((c >> 16) & 0xff) / 255.0f, ((c >> 8) & 0xff) / 255.0f, (c & 0xff) / 255.0f, 1.0f), ImGuiColorEditFlags_NoTooltip,
+                               ImVec2(14, 14));
+            ImGui::SameLine();
+            if (t.frequency > 0.0f) {
+                ImGui::Text(tr("%s: %.1f kV AC %.0f Hz"), t.name.c_str(), t.voltage / 1000.0f, t.frequency);
+            } else {
+                ImGui::Text(tr("%s: %.2f kV DC"), t.name.c_str(), t.voltage / 1000.0f);
+            }
+        }
+        ImGui::SeparatorText(tr("Substations"));
+        for (const auto& s : game.power_substations()) {
+            ImGui::PushID(static_cast<int>(s.id));
+            bool on = !s.off;
+            if (ImGui::Checkbox("##on", &on)) {
+                report(game.set_substation(s.id, !on, s.voltage == s.file_voltage ? 0.0f : s.voltage, error),
+                       trf(on ? "substation %s on" : "substation %s off", s.name.c_str()), error);
+            }
+            ImGui::SameLine();
+            ImGui::Text("%s (%s): %s", s.name.c_str(), s.type.c_str(), s.off ? tr("switched off") : tr("switched on"));
+            ImGui::Indent();
+            auto& edit = voltage_edit_.try_emplace(s.id, s.voltage).first->second;
+            ImGui::SetNextItemWidth(110.0f);
+            ImGui::InputFloat(tr("V##voltage"), &edit, 0.0f, 0.0f, "%.0f");
+            if (ImGui::IsItemDeactivatedAfterEdit() && edit > 0.0f && edit <= 50000.0f && edit != s.voltage) {
+                report(game.set_substation(s.id, s.off, edit, error), trf("substation %s: %.0f V", s.name.c_str(), edit), error);
+            } else if (!ImGui::IsItemActive()) {
+                edit = s.voltage;
+            }
+            if (s.voltage != s.file_voltage) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(trf("as the route (%.0f V)", s.file_voltage).c_str()))
+                    report(game.set_substation(s.id, s.off, 0.0f, error), trf("substation %s: %.0f V", s.name.c_str(), s.file_voltage), error);
+            }
+            // What the trains draw (0x4649 from the players, the last 5 s).
+            if (s.load.empty()) {
+                ImGui::TextDisabled("%s", tr("no train draws from it"));
+            }
+            for (const auto& [phase, w] : s.load) {
+                const float amps = s.voltage > 0.0f ? w / s.voltage : 0.0f;
+                if (s.rating > 0.0f) {
+                    ImGui::Text(tr("phase %u: %.2f MW, %.0f A (of %.0f MW)"), phase, w / 1e6f, amps, s.rating);
+                    ImGui::ProgressBar(std::clamp(w / (s.rating * 1e6f), 0.0f, 1.0f), ImVec2(-1.0f, 0.0f));
+                } else {
+                    ImGui::Text(tr("phase %u: %.2f MW, %.0f A"), phase, w / 1e6f, amps);
+                }
+            }
+            ImGui::Unindent();
+            ImGui::PopID();
+        }
+        ImGui::SeparatorText(tr("Electrosections"));
+        ImGui::TextWrapped("%s", tr("A section with several sources is fed from the one chosen (at a station of two kinds of current: its kind); any section may be switched off."));
+        for (const auto& s : game.power_sections()) {
+            ImGui::PushID(static_cast<int>(s.id));
+            const auto source_text = [&](const int k) -> std::string {
+                if (k == -1) return tr("as the route has it");
+                if (k == -2) return tr("off (no voltage)");
+                const auto& src = s.sources[static_cast<std::size_t>(k)];
+                return trf("%d: %s (%s, phase %u)", k, src.name.c_str(), src.type.c_str(), src.phase);
+            };
+            ImGui::Text("%u %s: %s", s.id, s.name.c_str(), s.told == -2 ? tr("switched off") : s.type.empty() ? tr("no voltage") : s.type.c_str());
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::BeginCombo("##source", source_text(s.told).c_str())) {
+                for (int k = -1; k < static_cast<int>(s.sources.size()); ++k) {
+                    if (k >= 0 && s.sources.size() < 2) continue; // one source: as the route, or off
+                    if (ImGui::Selectable(source_text(k).c_str(), k == s.told))
+                        report(game.set_section_source(s.id, k, error), trf("electrosection %s: %s", s.name.c_str(), source_text(k).c_str()), error);
+                }
+                if (ImGui::Selectable(source_text(-2).c_str(), s.told == -2))
+                    report(game.set_section_source(s.id, -2, error), trf("electrosection %s: %s", s.name.c_str(), source_text(-2).c_str()), error);
+                ImGui::EndCombo();
+            }
+            ImGui::PopID();
+        }
+    }
+
     void clock_tab() {
         auto& game = s_.game();
         const int seconds = static_cast<int>(game.time_of_day());
@@ -1896,13 +2272,24 @@ private:
     }
 
     void log_tab() {
-        ImGui::BeginChild("log", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() * 1.2f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::BeginChild("log", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() * 2.3f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
         for (const auto& line : log_) ImGui::TextUnformatted(line.c_str());
         if (log_scroll_) {
             ImGui::SetScrollHereY(1.0f);
             log_scroll_ = false;
         }
         ImGui::EndChild();
+        // The journal to the clipboard, and where its file is.
+        if (ImGui::SmallButton(tr("Copy the journal"))) {
+            std::string all;
+            for (const auto& line : log_) all += line + "\n";
+            ImGui::SetClipboardText(all.c_str());
+        }
+        if (!journal_path_.empty()) {
+            ImGui::SameLine();
+            const auto shown = journal_path_.u8string();
+            ImGui::TextDisabled("%s %s", tr("kept in"), reinterpret_cast<const char*>(shown.c_str()));
+        }
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::InputTextWithHint("##command", tr("a console command (help)"), command_, sizeof command_, ImGuiInputTextFlags_EnterReturnsTrue)) {
             const std::string line(command_);
@@ -1916,16 +2303,36 @@ private:
     trackmap::TrackMap map_;
     std::map<std::uint32_t, std::string> names_; // signal object -> its name
     std::deque<std::string> log_;
+    std::ofstream journal_;          // this run's journal file
+    fs::path journal_path_;
+    bool journal_tried_ = false;
     bool log_scroll_ = false;
     char command_[512]{};
     char time_[16] = "12:00";
     float time_hours_ = 12.0f; // the Time and weather tab's slider
     bool time_dragged_ = false;
+    // The Power supply tab: the line on the map, its stretches (read again
+    // every second), the voltages being typed by substation.
+    bool show_power_ = false;
+    std::vector<std::vector<simulation::Electrification::Stretch>> power_stretches_;
+    double power_built_at_ = -10.0;
+    std::map<std::uint32_t, float> voltage_edit_;
     std::string status_;
     bool status_error_ = false;
     double status_until_ = 0.0; // ImGui time it is shown until
     std::uint32_t selected_train_ = 0;
     trackmap::Pick menu_;
+    // The map's "Задать маршрут" mode: the train, what is asked so far, the
+    // way it would take (renewed when asked or every second).
+    struct RouteEdit {
+        bool active = false;
+        std::uint32_t train{};
+        GameServer::RouteRequest request;
+        GameServer::RoutePreview preview;
+        bool dirty = true;
+        double at = -10.0;
+    };
+    RouteEdit routing_;
     std::vector<std::string> consists_;
     char consist_filter_[64]{};
     int consist_ = -1;
@@ -1962,6 +2369,7 @@ private:
     std::optional<RouteChoice> picked_, hovered_;
     bool routes_tab_open_ = false;
     bool flip_ = false;
+    bool flip_by_hand_ = false;
     std::string flip_key_, avail_key_, ways_key_;
     std::map<std::pair<std::size_t, bool>, std::optional<simulation::RouteLeg>> ways_;
     std::vector<StationRoutes::Choice> avail_;
@@ -2041,6 +2449,10 @@ bool draw_form(StartForm& form) {
     ImGui::Checkbox(tr("Fast train positions (10 times a second)"), &form.fast_positions);
     ImGui::TextDisabled("%s", form.fast_positions ? tr("The others' trains are seen 0.2 s behind (off: 1.75 s).")
                                                   : tr("As in RTS: the others' trains are seen 1.75 s behind."));
+    ImGui::BeginDisabled(!form.fast_positions);
+    ImGui::Checkbox(tr("Positions by UDP (experimental)"), &form.udp_positions);
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("%s", tr("The fast positions by UDP on the same port number where it gets through (open the UDP port too), else by TCP."));
     ImGui::TextUnformatted(tr("The server's folder (the route database it saves)"));
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputText("##data", form.data, sizeof form.data);
@@ -2125,6 +2537,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         std::snprintf(form.password, sizeof form.password, "%s", settings.dispatcher_password.c_str());
         form.discord = settings.discord_join;
         form.fast_positions = settings.fast_positions;
+        form.udp_positions = settings.udp_positions;
         if (settings.max_players > 0) form.places = static_cast<int>(settings.max_players);
         std::snprintf(form.address, sizeof form.address, "%s", settings.public_address.c_str());
         form.list_routes();
@@ -2193,6 +2606,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.dispatcher_password = form.password;
                 chosen.discord_join = form.discord;
                 chosen.fast_positions = form.fast_positions;
+                chosen.udp_positions = form.udp_positions;
                 chosen.max_players = static_cast<std::uint32_t>(form.places);
                 chosen.public_address = form.address;
                 std::string error;

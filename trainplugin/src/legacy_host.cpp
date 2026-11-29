@@ -1,5 +1,6 @@
 #include <openrts/trainplugin/legacy_host.hpp>
 
+#include <openrts/core/installation.hpp>
 #include <openrts/core/profile.hpp>
 #include <openrts/dllhost/protocol.hpp>
 
@@ -155,6 +156,42 @@ std::filesystem::path LegacyHost::default_executable() {
     return beside;
 }
 
+// The old RTS DLLs import bass.dll and the Borland runtime from the folder
+// rts1.exe runs in; the game may run from a build tree and the host from
+// %LOCALAPPDATA%, so the host cannot rely on its own directory. Look beside
+// the running program first (a portable install), then the content root and
+// its RTS subfolder.
+std::filesystem::path legacy_program_folder(const std::filesystem::path& installation_root) {
+    std::vector<std::filesystem::path> candidates;
+    auto add = [&candidates](std::filesystem::path candidate) {
+        if (candidate.empty()) return;
+        for (const auto& c : candidates) {
+            if (c == candidate) return;
+        }
+        candidates.push_back(std::move(candidate));
+    };
+    const auto program = core::program_directory();
+    add(program);
+    add(installation_root);
+    if (!program.empty()) add(program.parent_path() / L"RTS");
+    if (!installation_root.empty()) add(installation_root / L"RTS");
+
+    std::error_code ec;
+    for (const auto& candidate : candidates) {
+        if (std::filesystem::is_regular_file(candidate / L"rts1.exe", ec)) return candidate;
+    }
+    // A content root whose RTS is installed elsewhere may still carry the
+    // runtime DLLs on its own.
+    for (const auto& candidate : candidates) {
+        if (std::filesystem::is_regular_file(candidate / L"bass.dll", ec) ||
+            std::filesystem::is_regular_file(candidate / L"CC3260MT.DLL", ec)) {
+            return candidate;
+        }
+    }
+    if (!installation_root.empty()) return installation_root;
+    return program;
+}
+
 std::unique_ptr<LegacyHost> LegacyHost::start(std::string* error, const std::filesystem::path& executable) {
     auto fail = [&](const std::string& why) -> std::unique_ptr<LegacyHost> {
         host_log("fail: " + why);
@@ -290,6 +327,7 @@ bool LegacyHost::call(Command command, Write&& write, Read&& read, std::uint32_t
 #else
 
 std::filesystem::path LegacyHost::default_executable() { return {}; }
+std::filesystem::path legacy_program_folder(const std::filesystem::path& installation_root) { return installation_root; }
 std::unique_ptr<LegacyHost> LegacyHost::start(std::string* error, const std::filesystem::path&) {
     if (error) *error = "legacy RTS DLLs need Windows";
     return nullptr;

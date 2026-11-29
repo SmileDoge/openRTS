@@ -136,15 +136,21 @@ public:
     // instead (take_wanted_switches): as RTS, the train's owner sets them
     // and tells the server (0x460A), the server tells everyone else
     // (testers 2026-11-21: each side set them its own way and they drifted
-    // apart). A cancelled reservation leaves the switch as it is.
+    // apart). A player's client asks only for run-throughs (2026-11-29);
+    // the server's own trains still set theirs back. A cancelled
+    // reservation leaves the switch as it is.
     void set_switches_stay(bool on) noexcept { switches_stay_ = on; }
     [[nodiscard]] bool switches_stay() const noexcept { return switches_stay_; }
     struct WantedSwitch {
         std::uint32_t node{};
         std::uint32_t branch{};
         std::uint64_t owner{}; // the train (simulation::Train::id) that would set it
+        // A train trailing through it set against: it must take the train's
+        // branch. Else a release behind a tail (back to MainRoute), which a
+        // player's client no longer asks for (2026-11-29).
+        bool run_through = false;
     };
-    void want_switch(std::uint32_t node, std::uint32_t branch, std::uint64_t owner);
+    void want_switch(std::uint32_t node, std::uint32_t branch, std::uint64_t owner, bool run_through = false);
     [[nodiscard]] std::vector<WantedSwitch> take_wanted_switches() { return std::exchange(wanted_, {}); }
     // The junction whose switch shape is world object `uid` on tile (x, z).
     [[nodiscard]] std::optional<std::uint32_t> junction_for_object(std::int32_t tile_x, std::int32_t tile_z,

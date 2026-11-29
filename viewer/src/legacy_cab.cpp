@@ -23,6 +23,7 @@
 #include <imgui.h>
 #endif
 
+#include "key_layout.hpp"
 #include "ui_text.hpp"
 
 namespace openrts::viewer {
@@ -35,8 +36,9 @@ std::string lower(std::string_view s) {
     return r;
 }
 
-// The folder holding rts1.exe (bass.dll and CC3260MT.DLL, which some DLLs
-// import, live there): the content root or its RTS subfolder.
+// The folder the old DLLs take bass.dll and the Borland runtime from: the
+// content root, its RTS subfolder or the running program's folder, whichever
+// holds rts1.exe (trainplugin::legacy_program_folder).
 std::filesystem::path rts_program_folder(const core::Vfs& vfs, const std::vector<LegacyCarRef>& cars) {
     for (const auto& car : cars) {
         if (!car.definition) continue;
@@ -45,11 +47,7 @@ std::filesystem::path rts_program_folder(const core::Vfs& vfs, const std::vector
         if (!real) continue;
         // <root>/TRAINS/TRAINSET/<folder>/<file>
         const auto root = real->parent_path().parent_path().parent_path().parent_path();
-        std::error_code ec;
-        for (const auto& candidate : {root, root / "RTS"}) {
-            if (std::filesystem::exists(candidate / "rts1.exe", ec)) return candidate;
-        }
-        return root;
+        return trainplugin::legacy_program_folder(root);
     }
     return {};
 }
@@ -89,8 +87,11 @@ CabKey parse_cab_key(std::string_view text) {
         else if (c == '-') out.key = GLFW_KEY_MINUS;
         else if (c == '=') out.key = GLFW_KEY_EQUAL;
         else if (c == '`') out.key = GLFW_KEY_GRAVE_ACCENT;
-        else if (c == '<') { out.key = GLFW_KEY_COMMA; out.shift = true; }
-        else if (c == '>') { out.key = GLFW_KEY_PERIOD; out.shift = true; }
+        // "<" and ">" (the handbrakes' wheels) are the keys they are on, as
+        // RTS reads them: "," and "." without Shift (testers 2026-11-27:
+        // Shift+, asked here, the wheel never turned by its keys).
+        else if (c == '<') out.key = GLFW_KEY_COMMA;
+        else if (c == '>') out.key = GLFW_KEY_PERIOD;
     }
 #else
     (void)text;
@@ -177,6 +178,28 @@ void LegacyCab::bind_keys(const std::size_t car) {
             if (!key.key) continue;
             const int direction = s.keys.size() >= 2 ? (k == 0 ? 1 : -1) : 0;
             bindings_.push_back({s.id, key.key, key.shift, key.ctrl, direction});
+        }
+    }
+    // The КЛУБ's buttons on the numeric keypad (key_layout.hpp,
+    // klub_numpad): its cab's KLUB_B*ID switches there.
+    const auto* definition = consist_ ? consist_->car_definition(car) : nullptr;
+    if (definition && definition->engine) {
+        const auto klub = trainplugin::klub_parameters(*definition->engine);
+        if (klub.present) {
+            for (const auto& cab : klub.cabs) {
+                for (const auto& [id, press] : cab.keys) {
+                    if (id < 0 || !sd->find_switch(static_cast<std::uint32_t>(id))) continue;
+                    int key = 0;
+                    switch (press.key) {
+                    case simulation::KlubKey::digit: key = GLFW_KEY_KP_0 + static_cast<int>(press.digit); break;
+                    case simulation::KlubKey::track: key = GLFW_KEY_KP_MULTIPLY; break;
+                    case simulation::KlubKey::command: key = GLFW_KEY_KP_DIVIDE; break;
+                    case simulation::KlubKey::enter: key = GLFW_KEY_KP_ENTER; break;
+                    default: break;
+                    }
+                    if (key != 0) bindings_.push_back({static_cast<std::uint32_t>(id), key, false, false, 0, true});
+                }
+            }
         }
     }
 }
@@ -573,6 +596,7 @@ void LegacyCab::release_keys() {
 }
 
 void LegacyCab::return_released(const float dt) {
+    clock_ += dt;
     if (!precise_held_.empty() && working()) {
         for (auto it = precise_held_.begin(); it != precise_held_.end();) {
             if (!key_held(it->first, it->second)) {
@@ -596,6 +620,11 @@ void LegacyCab::return_released(const float dt) {
         const auto id = *it;
         if (id >= out->switches.size() || key_held(id, 0)) {
             it = returning_.erase(it);
+            continue;
+        }
+        // Held its least yet (a quick tap): back once it has been.
+        if (const auto at = pressed_at_.find(id); at != pressed_at_.end() && clock_ - at->second < min_hold) {
+            ++it;
             continue;
         }
         const auto& sw = out->switches[id];
@@ -623,9 +652,19 @@ bool LegacyCab::key_held(const std::uint32_t id, const int direction) const {
 void LegacyCab::key(const KeyEvent& event, const std::optional<glm::vec3>& eye) {
     if (event.down) keys_down_.insert(event.key);
     else keys_down_.erase(event.key);
+    // The release's switches (pressed_by_key_), taken now: read in the loop below.
+    std::set<std::uint32_t> released;
+    if (!event.down) {
+        if (const auto held = pressed_by_key_.find(event.key); held != pressed_by_key_.end()) {
+            released = std::move(held->second);
+            pressed_by_key_.erase(held);
+        }
+    }
     if (!working() || !keyboard()) return;
     const auto* out = out_of(player());
     for (const auto& b : bindings_) {
+        // The keypad's КЛУБ keys only while it is the КЛУБ's (NumLock on).
+        if (b.numpad && event.down && !klub_numpad_active()) continue;
         if (b.key != event.key || b.shift != event.shift || b.ctrl != event.ctrl) {
             // A release counts whatever the modifiers are now.
             if (event.down || b.key != event.key) continue;
@@ -651,12 +690,19 @@ void LegacyCab::key(const KeyEvent& event, const std::optional<glm::vec3>& eye) 
         }
         if (!event.down) {
             // RTS 0x414340: a NONFIXED switch returns to its FixedState when
-            // its key is let go (RTS steps there one position per key delay).
-            if (non_fixed && sw.set_state != sw.fixed_state) {
-                operate(b.id, sw.fixed_state);
-                returning_.insert(b.id);
+            // its key is let go (RTS steps there one position per key delay);
+            // only one this key's press moved.
+            const bool moved_by_it = released.contains(b.id);
+            if (non_fixed && moved_by_it && sw.set_state != sw.fixed_state) {
+                const auto at = pressed_at_.find(b.id);
+                if (at == pressed_at_.end() || clock_ - at->second >= min_hold) operate(b.id, sw.fixed_state);
+                returning_.insert(b.id); // a quick tap: return_released lets it go once held min_hold
             }
             continue;
+        }
+        if (non_fixed) {
+            pressed_by_key_[event.key].insert(b.id);
+            pressed_at_[b.id] = clock_;
         }
         if (non_fixed && b.direction == 0) {
             // Held: one step up from a pressed position, else RTS's click step.

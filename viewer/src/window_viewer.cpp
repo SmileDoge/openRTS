@@ -1,5 +1,6 @@
-#include "window_viewer.hpp"
+﻿#include "window_viewer.hpp"
 #include "vr_session.hpp"
+#include "inspector.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -10,6 +11,7 @@
 #include <openrts/renderer/depth.hpp>
 #include <openrts/renderer/bc7.hpp>
 #include <openrts/renderer/forest_clearance.hpp>
+#include <openrts/renderer/hdr_output.hpp>
 #include <openrts/renderer/glow_sprites.hpp>
 #include <openrts/renderer/native_sky.hpp>
 #include <openrts/renderer/lightning.hpp>
@@ -46,6 +48,7 @@
 
 #include <openrts/renderer/route_space.hpp>
 #include <openrts/renderer/scene_effects.hpp>
+#include <openrts/renderer/ray_scene.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 
 #include "controls_help.hpp"
@@ -78,6 +81,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <ImGuizmo.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_wgpu.h>
 #endif
@@ -395,7 +399,18 @@ public:
             // first offered, e.g. Vulkan on NVIDIA) would encode them again
             // and brighten everything.
             WGPUTextureFormat format = capabilities.formats[0];
+            // HDR output: the float swap chain (scRGB under DirectX 12).
+            if (renderer::hdr_output()) {
+                bool offered = false;
+                for (std::size_t i = 0; i < capabilities.formatCount; ++i) offered = offered || capabilities.formats[i] == WGPUTextureFormat_RGBA16Float;
+                if (!offered) {
+                    std::cout << "HDR output: the surface offers no RGBA16Float, SDR output" << std::endl;
+                    renderer::hdr_output() = false;
+                }
+            }
+            if (renderer::hdr_output()) format = WGPUTextureFormat_RGBA16Float;
             for (const auto wanted : {WGPUTextureFormat_BGRA8Unorm, WGPUTextureFormat_RGBA8Unorm}) {
+                if (renderer::hdr_output()) break;
                 bool offered = false;
                 for (std::size_t i = 0; i < capabilities.formatCount; ++i) offered = offered || capabilities.formats[i] == wanted;
                 if (offered) {
@@ -426,7 +441,7 @@ public:
 
     ~PresentationSurface() {
         release_depth();
-        if (configured_) wgpuSurfaceUnconfigure(surface_);
+        if (configured_ && !renderer::device_lost()) wgpuSurfaceUnconfigure(surface_);
         if (surface_) wgpuSurfaceRelease(surface_);
     }
 
@@ -456,13 +471,14 @@ public:
 
     void set_vsync(const bool enabled) {
         const auto mode = enabled ? WGPUPresentMode_Fifo : uncapped_mode_;
-        if (!configured_ || config_.presentMode == mode) return;
+        if (!configured_ || config_.presentMode == mode || renderer::device_lost()) return;
         config_.presentMode = mode;
         wgpuSurfaceConfigure(surface_, &config_);
     }
 
     void resize(const std::uint32_t width, const std::uint32_t height) {
         if (config_.width == width && config_.height == height) return;
+        if (renderer::device_lost()) return;
         config_.width = width;
         config_.height = height;
         wgpuSurfaceConfigure(surface_, &config_);
@@ -484,6 +500,8 @@ public:
             wgpuTextureAddRef(offscreen_);
             return offscreen_;
         }
+        // Lost, the surface's calls abort in wgpu-native: nothing drawn.
+        if (renderer::device_lost()) return nullptr;
         WGPUSurfaceTexture frame{};
         wgpuSurfaceGetCurrentTexture(surface_, &frame);
         const bool usable = frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
@@ -492,7 +510,7 @@ public:
     }
 
     void present() const {
-        if (!offscreen_) wgpuSurfacePresent(surface_);
+        if (!offscreen_ && !renderer::device_lost()) wgpuSurfacePresent(surface_);
     }
 
 private:
@@ -552,6 +570,8 @@ public:
         return renderer::scene_hdr() ? renderer::hdr_format : config_.format;
     }
     // The HDR frame the scene resolves into (null without HDR).
+    [[nodiscard]] std::uint32_t width() const noexcept { return config_.width; }
+    [[nodiscard]] std::uint32_t height() const noexcept { return config_.height; }
     [[nodiscard]] WGPUTextureView hdr_view() const noexcept { return hdr_view_; }
     [[nodiscard]] WGPUTexture hdr_texture() const noexcept { return hdr_; }
 
@@ -796,6 +816,11 @@ struct PanelState {
     // over the whole area): the crown this far from the way's edge, m.
     bool forest_clearance = true;
     float forest_clearance_distance = 3.0f;
+    bool grass = true;
+    float grass_density = 1.0f;
+    float grass_reach = 45.0f;
+    float world_draw_distance = 1800.0f;
+    int hdr_calibration = 0; // the HDR calibration's step shown (0: closed)
     bool native_water = true; // the openRTS water instead of the environment's layers
     bool native_sky = true;   // openRTS's own sky (atmosphere, volumetric clouds) instead of RTS's dome
     bool signal_lights_real_size = true; // signal lights at the lens's size however far (not RTS's far angle)
@@ -859,6 +884,10 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
     panel.native_water = g.native_water;
     panel.forest_clearance = g.forest_clearance;
     panel.forest_clearance_distance = g.forest_clearance_distance;
+    panel.grass = g.grass;
+    panel.grass_density = g.grass_density;
+    panel.grass_reach = g.grass_reach;
+    panel.world_draw_distance = g.world_draw_distance;
     panel.signal_lights_real_size = g.signal_lights_real_size;
     panel.night_textures = g.night_textures;
     panel.screen_supersampling = g.screen_supersampling;
@@ -893,6 +922,10 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
     g.native_water = panel.native_water;
     g.forest_clearance = panel.forest_clearance;
     g.forest_clearance_distance = panel.forest_clearance_distance;
+    g.grass = panel.grass;
+    g.grass_density = panel.grass_density;
+    g.grass_reach = panel.grass_reach;
+    g.world_draw_distance = panel.world_draw_distance;
     g.signal_lights_real_size = panel.signal_lights_real_size;
     g.night_textures = panel.night_textures;
     g.screen_supersampling = panel.screen_supersampling;
@@ -978,6 +1011,7 @@ public:
         ImGui_ImplWGPU_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
+        ImGuizmo::BeginFrame();
         draw_loading_screen({.done = false, .progress = 0.0f, .stage = stage, .title = title});
         ImGui::Render();
     }
@@ -994,6 +1028,7 @@ public:
         // nowhere for them (on_cursor_moved does not pass its moves on).
         if (panel.mouse_locked) ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         ImGui::NewFrame();
+        ImGuizmo::BeginFrame();
         // The console (F2): the game's messages, on every screen (the
         // loading's too).
         draw_log_console(panel.console);
@@ -1154,7 +1189,7 @@ public:
             bool developer = developer_mode();
             if (ImGui::Checkbox(tr("Settings for developers (F12)"), &developer)) set_developer_mode(developer);
             // The console: the game's messages (also F2).
-            if (ImGui::Button(panel.console.open ? tr("Console (F2): close") : tr("Console (F2): the game's messages, warnings, errors")))
+            if (ImGui::Button(panel.console.open ? tr("Console (Ctrl+F2): close") : tr("Console (Ctrl+F2): the game's messages, warnings, errors")))
                 panel.console.open = !panel.console.open;
             {
                 const auto counts = log_counts();
@@ -1186,6 +1221,12 @@ public:
                 set_key_hints(hints);
                 remember("key_hints", hints ? "1" : "0");
             }
+            bool klub_keypad = klub_numpad();
+            if (ImGui::Checkbox(tr("The КЛУБ on the numeric keypad while NumLock is on"), &klub_keypad)) {
+                set_klub_numpad(klub_keypad);
+                remember("klub_numpad", klub_keypad ? "1" : "0");
+            }
+            ImGui::TextDisabled("%s", tr("Digits, П on *, К on /, ВВОД on Enter; the keypad's own keys wait while NumLock is on."));
             bool wasd = wasd_walking();
             if (ImGui::Checkbox(tr("Walk on W A S D while standing (seated: the cab's keys)"), &wasd)) {
                 set_wasd_walking(wasd);
@@ -1244,7 +1285,13 @@ public:
                 }
                 ImGui::TextDisabled("%s", tr("(1: a smooth push of the bogie, harder with the speed and on the diverging route; 0: none)"));
             }
-            if (scene.networked()) ImGui::TextDisabled("%s", tr("No pause in a network game: the others play on."));
+            if (scene.networked()) {
+                ImGui::TextDisabled("%s", tr("No pause in a network game: the others play on."));
+                // The network game's save: the player's train (its place and
+                // the rest are the server's placements).
+                if (ImGui::Button(tr("Save my train (F2)"))) panel.save_request = tr("quick save");
+                ImGui::TextDisabled("%s", tr("Its cab, brakes and devices go to the server and are kept here; when the train is yours again they are offered back."));
+            }
             else ImGui::Checkbox(tr("Pause (Pause or F1)"), &panel.paused);
             if (const auto folder = scene.saves_folder(); !folder.empty()) {
                 // Saved games: as RTS, F2 saves at once (the quick save).
@@ -1410,6 +1457,22 @@ public:
             if (slider_with_input(tr("Trees from the track's or road's edge"), &panel.forest_clearance_distance, 0.5f, 20.0f, tr("%.1f m"), "%.1f"))
                 remember("forest_clearance_distance", std::to_string(panel.forest_clearance_distance));
             ImGui::EndDisabled();
+            ImGui::SetNextItemWidth(220.0f);
+            if (slider_with_input(tr("World draw distance"), &panel.world_draw_distance, 500.0f, 4000.0f, tr("%.0f m"), "%.0f"))
+                remember("world_draw_distance", std::to_string(panel.world_draw_distance));
+            ImGui::TextDisabled("%s", tr("(objects as far as this; 1800 m as RTS; over 1900 m the next ring of tiles loads too, from the route's next load, heavier)"));
+            ImGui::BeginDisabled(!panel.experimental_supported);
+            if (ImGui::Checkbox(tr("openRTS grass near the eye (experimental path, not as in RTS)"), &panel.grass))
+                remember("grass", panel.grass ? "1" : "0");
+            ImGui::BeginDisabled(!panel.grass);
+            ImGui::SetNextItemWidth(220.0f);
+            if (slider_with_input(tr("Grass density"), &panel.grass_density, 0.25f, 2.0f, "%.2f", "%.2f"))
+                remember("grass_density", std::to_string(panel.grass_density));
+            ImGui::SetNextItemWidth(220.0f);
+            if (slider_with_input(tr("Grass reach"), &panel.grass_reach, 20.0f, 120.0f, tr("%.0f m"), "%.0f"))
+                remember("grass_reach", std::to_string(panel.grass_reach));
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
             if (ImGui::Checkbox(tr("openRTS water: waves, sky reflection, soft shores (not as in RTS)"), &panel.native_water))
                 remember("native_water", panel.native_water ? "1" : "0");
             if (ImGui::Checkbox(tr("Signal lights at the lens's size, far off a dot (not as in RTS)"), &panel.signal_lights_real_size))
@@ -1544,6 +1607,16 @@ public:
                     }
                     ImGui::Unindent();
                 }
+                if (renderer::hdr_output()) {
+                    ImGui::SetNextItemWidth(220.0f);
+                    if (slider_with_input(tr("Paper white"), &renderer::hdr_paper_white(), 80.0f, 600.0f, tr("%.0f nits"), "%.0f"))
+                        remember("hdr_paper_white", std::to_string(renderer::hdr_paper_white()));
+                    ImGui::SetNextItemWidth(220.0f);
+                    if (slider_with_input(tr("Monitor peak"), &renderer::hdr_peak(), 200.0f, 4000.0f, tr("%.0f nits"), "%.0f", ImGuiSliderFlags_Logarithmic))
+                        remember("hdr_peak", std::to_string(renderer::hdr_peak()));
+                    ImGui::TextDisabled("%s", tr("(HDR output: the paper white is the panels' and an ordinary white's brightness, the peak the brightest highlights)"));
+                    if (ImGui::Button(tr("HDR calibration"))) panel.hdr_calibration = 1;
+                }
                 if (panel.tone_curve == 4 || panel.tone_curve == 5) {
                     ImGui::SetNextItemWidth(220.0f);
                     if (slider_with_input(tr("Night exposure"), &panel.night_exposure, 0.5f, 6.0f, "%.2f", "%.2f", ImGuiSliderFlags_Logarithmic))
@@ -1656,6 +1729,14 @@ public:
                     ImGui::SetTooltip("%s", tr("The terrain, trees and buildings are drawn into the sun's shadows once and kept, only the strips the view moves into again; trains, cars and moving parts every frame. Video memory: a map a cascade more (64 MB at 4096)."));
                 if (ImGui::Checkbox(tr("Sharp shadows in the cab"), &panel.effects.cab_shadows))
                     remember("shadow_cab", panel.effects.cab_shadows ? "1" : "0");
+                {
+                    // Ray-traced shadows (ray_scene.hpp): only where the GPU has ray queries.
+                    ImGui::BeginDisabled(!renderer::ray_queries());
+                    if (ImGui::Checkbox(renderer::ray_queries() ? tr("Shadows by rays") : tr("Shadows by rays (this graphics card has no ray tracing)"),
+                                        &panel.effects.ray_shadows))
+                        remember("shadow_rays", panel.effects.ray_shadows ? "1" : "0");
+                    ImGui::EndDisabled();
+                }
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", tr("A shadow map of its own around the cab: sharp edges on the desk, one more pass."));
                 ImGui::Unindent();
@@ -1895,6 +1976,37 @@ public:
         }
 
         ImGui::End();
+
+        // The HDR calibration (its patterns drawn under the panels).
+        if (panel.hdr_calibration > 0 && renderer::hdr_output()) {
+            const auto* viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowPos({viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + viewport->WorkSize.y - 20.0f},
+                                    ImGuiCond_Always, {0.5f, 1.0f});
+            ImGui::SetNextWindowSize({620.0f, 0.0f}, ImGuiCond_Always);
+            // Opaque: the pattern's thousands of nits through a translucent
+            // window bleached it white.
+            ImGui::SetNextWindowBgAlpha(1.0f);
+            bool open = true;
+            if (ImGui::Begin(tr("HDR calibration"), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
+                if (panel.hdr_calibration == 1) {
+                    ImGui::TextWrapped("%s", tr("Step 1 of 2: the monitor's peak. Move the slider until the square in the middle just disappears into the bright field around it."));
+                    ImGui::SetNextItemWidth(380.0f);
+                    if (slider_with_input(tr("Monitor peak"), &renderer::hdr_peak(), 200.0f, 4000.0f, tr("%.0f nits"), "%.0f", ImGuiSliderFlags_Logarithmic))
+                        remember("hdr_peak", std::to_string(renderer::hdr_peak()));
+                    if (ImGui::Button(tr("Next"))) panel.hdr_calibration = 2;
+                } else {
+                    ImGui::TextWrapped("%s", tr("Step 2 of 2: the white. The top bar is an ordinary white (the panels, a white wall), the bottom the brightest highlights. Choose a white comfortable to look at, so that the greys between are all told apart; 150 .. 250 nits in a lit room."));
+                    ImGui::SetNextItemWidth(380.0f);
+                    if (slider_with_input(tr("Paper white"), &renderer::hdr_paper_white(), 80.0f, 600.0f, tr("%.0f nits"), "%.0f"))
+                        remember("hdr_paper_white", std::to_string(renderer::hdr_paper_white()));
+                    if (ImGui::Button(tr("Back"))) panel.hdr_calibration = 1;
+                    ImGui::SameLine();
+                    if (ImGui::Button(tr("Done"))) panel.hdr_calibration = 0;
+                }
+            }
+            ImGui::End();
+            if (!open) panel.hdr_calibration = 0;
+        }
 
         ImGui::Render();
     }
@@ -2154,9 +2266,12 @@ private:
 };
 #endif
 
-[[nodiscard]] bool overlay_wants_mouse() {
+// `left`: for the left button (the lamp gizmo's square takes only that one;
+// the right and middle buttons and the wheel stay the camera's there).
+[[nodiscard]] bool overlay_wants_mouse(const bool left = true) {
 #ifdef OPENRTS_HAS_IMGUI
-    return ImGui::GetIO().WantCaptureMouse;
+    if (!left && lamp_gizmo_square_hovered() && !lamp_gizmo_wants_mouse()) return false;
+    return ImGui::GetIO().WantCaptureMouse || lamp_gizmo_wants_mouse();
 #else
     return false;
 #endif
@@ -2198,6 +2313,7 @@ struct CameraInput {
     bool inspector_key_down = false;
     bool tape_window_key_down = false; // F9
     bool free_camera_key_down = false; // Ctrl+F
+    bool r_down = false;               // Ctrl+R
     int clicks = 0;            // left clicks in fly mode since the last scene_input()
     int releases = 0;          // left button let go (anywhere, over a panel too)
     double scroll = 0.0;       // wheel since the last scene_input()
@@ -2286,7 +2402,9 @@ void on_mouse_button(GLFWwindow* window, const int button, const int action, [[m
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE) {
         if (auto* held = camera_input(window)) ++held->releases;
     }
-    if (overlay_wants_mouse()) return;
+    // A release always reaches the camera: a turn begun outside a panel and
+    // let go over one (the lamp gizmo's square) went on turning.
+    if (action == GLFW_PRESS && overlay_wants_mouse(button == GLFW_MOUSE_BUTTON_LEFT)) return;
     auto* input = camera_input(window);
     if (!input) return;
 
@@ -2338,7 +2456,9 @@ void on_cursor_moved(GLFWwindow* window, const double x, const double y) {
 #ifdef OPENRTS_HAS_IMGUI
     if (!locked) ImGui_ImplGlfw_CursorPosCallback(window, x, y);
 #endif
-    if (!input || (!locked && overlay_wants_mouse())) return;
+    // A turn under way goes on over a panel too.
+    const bool turning = input && (input->orbit_dragging || input->fly_looking);
+    if (!input || (!locked && !turning && overlay_wants_mouse())) return;
 
     const double dx = x - input->last_x;
     const double dy = y - input->last_y;
@@ -2370,7 +2490,7 @@ void on_scroll(GLFWwindow* window, [[maybe_unused]] const double x, const double
 #ifdef OPENRTS_HAS_IMGUI
     ImGui_ImplGlfw_ScrollCallback(window, x, y);
 #endif
-    if (overlay_wants_mouse()) return;
+    if (overlay_wants_mouse(false)) return;
     if (auto* input = camera_input(window)) {
         // Ctrl and the wheel zoom the view (the field of view), in the cab
         // too (its controls then keep still); else outside the cab the wheel
@@ -2543,18 +2663,47 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
     const bool f5 = pressed(GLFW_KEY_F5, input.info_key_down);
     const bool f4 = pressed(GLFW_KEY_F4, input.drive_key_down);
     const bool f7 = pressed(GLFW_KEY_F7, input.track_control_key_down);
+    // OPENRTS_TEST_CAR_VIEW=<s>[,<s>...] (automated runs): F3 pressed at
+    // those seconds from the start, each once.
+    const bool f3 = pressed(GLFW_KEY_F3, input.car_view_key_down) || [] {
+        static std::vector<double> at = [] {
+            std::vector<double> times;
+            if (const char* text = std::getenv("OPENRTS_TEST_CAR_VIEW")) {
+                std::string rest = text;
+                while (!rest.empty()) {
+                    times.push_back(std::atof(rest.c_str()));
+                    const auto comma = rest.find(',');
+                    rest = comma == std::string::npos ? std::string{} : rest.substr(comma + 1);
+                }
+            }
+            return times;
+        }();
+        static const auto start = std::chrono::steady_clock::now();
+        if (at.empty()) return false;
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (now < at.front()) return false;
+        at.erase(at.begin());
+        std::fprintf(stderr, "[test] F3 at %.3f s (wall %.3f)\n", now,
+                     std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        return true;
+    }();
     const bool f12 = pressed(GLFW_KEY_F12, input.inspector_key_down);
     // Ctrl+F9 the tape window (F9 alone is RTS's objectives, 0x402C88).
     const bool f9 = pressed(GLFW_KEY_F9, input.tape_window_key_down);
     // Ctrl+F: no cab of the installed content assigns it (their letters,
     // F among them, may all be the cab's; testers 2026-11-18).
     const bool free_camera = pressed(GLFW_KEY_F, input.free_camera_key_down) && ctrl && !alt;
-    const bool enter_now = down(GLFW_KEY_ENTER) || down(GLFW_KEY_KP_ENTER);
+    // Ctrl+R: insert or extract the registration cassette.
+    const bool cassette = ctrl && pressed(GLFW_KEY_R, input.r_down);
+    // The keypad the КЛУБ's (key_layout.hpp, klub_numpad: NumLock on, in a
+    // cab): its own keys wait, the openRTS layout's do their work.
+    const bool keypad_klub = klub_numpad_active() && input.keyboard_captured;
+    const bool enter_now = down(GLFW_KEY_ENTER) || (!keypad_klub && down(GLFW_KEY_KP_ENTER));
     const bool enter = enter_now && !input.enter_key_down;
     input.enter_key_down = enter_now;
     // The engineer's window and head out (key_layout.hpp): RTS's keypad
     // keys, or - and = on the top row.
-    const bool rts_keys = key_layout() == KeyLayout::rts;
+    const bool rts_keys = key_layout() == KeyLayout::rts && !keypad_klub;
     // - alone the window, Shift+- the clock (RTS: Num0 and Num4).
     const bool minus = pressed(rts_keys ? GLFW_KEY_KP_0 : GLFW_KEY_MINUS, input.kp0_down);
     const bool kp0 = minus && (rts_keys || !shift);
@@ -2611,6 +2760,7 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
         in.clock = kp4;
         in.tape = tape;
         in.tape_which = kp5 && !ctrl;
+        in.cassette = cassette;
         in.board = board;
         in.walk_collision = walk_collision;
         // F12: "for developers" on or off (viewer_state.hpp), the inspector with it.
@@ -2896,7 +3046,12 @@ struct FrameCapture {
 };
 
 [[nodiscard]] FrameCapture begin_capture(const WGPUDevice device, const WGPUCommandEncoder encoder, const WGPUTexture texture,
-                                         const std::uint32_t width, const std::uint32_t height, const std::uint32_t texel_bytes = 4) {
+                                         std::uint32_t width, std::uint32_t height, const std::uint32_t texel_bytes = 4) {
+    // No more than the texture has (an upscaler's frame is smaller than the window's).
+    if (texture) {
+        width = (std::min)(width, wgpuTextureGetWidth(texture));
+        height = (std::min)(height, wgpuTextureGetHeight(texture));
+    }
     FrameCapture shot{.width = width, .height = height, .row_bytes = (width * texel_bytes + 255) / 256 * 256};
     const WGPUBufferDescriptor descriptor{.usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst,
                                           .size = static_cast<std::uint64_t>(shot.row_bytes) * height};
@@ -3226,7 +3381,31 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::cout << "antialiasing: " << (samples > 1 ? std::to_string(samples) + "x MSAA, alpha-to-coverage" : "off");
     if (samples != options.msaa) std::cout << " (" << options.msaa << "x asked: not offered by this device)";
     std::cout << ", anisotropy " << renderer::max_anisotropy << "x" << std::endl;
+    // HDR output (renderer/hdr_output.hpp): with the HDR frame, on DirectX 12
+    // (scRGB), not in VR, the menu or a capture.
+    renderer::hdr_output() = options.hdr_output && options.hdr && !options.menu && !capture && !options.vr;
+    if (renderer::hdr_output()) {
+        // DirectX 12 alone presents a float swap chain as scRGB.
+        WGPUAdapterInfo info{};
+        wgpuAdapterGetInfo(context.context.adapter(), &info);
+        const bool d3d12 = info.backendType == WGPUBackendType_D3D12;
+        wgpuAdapterInfoFreeMembers(info);
+        if (!d3d12) {
+            std::cout << "HDR output: DirectX 12 only (the graphics API in the launcher), SDR output" << std::endl;
+            renderer::hdr_output() = false;
+        }
+    }
+    if (options.hdr_paper_white) renderer::hdr_paper_white() = std::clamp(*options.hdr_paper_white, 80.0f, 600.0f);
+    if (options.hdr_peak) renderer::hdr_peak() = std::clamp(*options.hdr_peak, 200.0f, 10000.0f);
     PresentationSurface surface(context.context, window.get(), capture);
+    if (renderer::hdr_output())
+        std::cout << "HDR output: scRGB, paper white " << renderer::hdr_paper_white() << " nits, peak " << renderer::hdr_peak() << " nits" << std::endl;
+    std::unique_ptr<renderer::UiCompositor> ui_compositor;
+    std::unique_ptr<renderer::HdrCalibration> hdr_calibration;
+    if (renderer::hdr_output()) {
+        ui_compositor = std::make_unique<renderer::UiCompositor>(device, surface.format());
+        hdr_calibration = std::make_unique<renderer::HdrCalibration>(device, surface.format());
+    }
     if (!surface.ok()) return exit_code::surface_failed;
 #ifdef OPENRTS_HAS_XR
     std::unique_ptr<VrSession> vr;
@@ -3243,7 +3422,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // The interface language chosen last time (Russian by default).
     set_ui_language(remembered("language").value_or("ru") == "en" ? UiLanguage::english : UiLanguage::russian);
 #ifdef OPENRTS_HAS_IMGUI
-    const DebugOverlay overlay(window.get(), device, surface.format(), options.menu);
+    const DebugOverlay overlay(window.get(), device, renderer::hdr_output() ? renderer::hdr_ui_format : surface.format(), options.menu);
     if (!overlay.ok()) {
         std::cerr << "ImGui initialization failed.\n";
         return exit_code::renderer_failed;
@@ -3267,7 +3446,29 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         const auto encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
         constexpr glm::vec4 dark{22.0f / 255.0f, 24.0f / 255.0f, 29.0f / 255.0f, 1.0f};
         WGPURenderPassEncoder pass = nullptr;
-        if (renderer::scene_hdr()) {
+        if (ui_compositor) {
+            // HDR output: black, the panels into their own target, laid over.
+            const WGPURenderPassColorAttachment clear_colour{
+                .view = view,
+                .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                .loadOp = WGPULoadOp_Clear,
+                .storeOp = WGPUStoreOp_Store,
+                .clearValue = {.r = 0.0, .g = 0.0, .b = 0.0, .a = 1.0},
+            };
+            const WGPURenderPassDescriptor clear_descriptor{.colorAttachmentCount = 1, .colorAttachments = &clear_colour};
+            const auto clear = wgpuCommandEncoderBeginRenderPass(encoder, &clear_descriptor);
+            wgpuRenderPassEncoderEnd(clear);
+            wgpuRenderPassEncoderRelease(clear);
+            const WGPURenderPassColorAttachment colour{
+                .view = ui_compositor->target(surface.width(), surface.height()),
+                .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                .loadOp = WGPULoadOp_Clear,
+                .storeOp = WGPUStoreOp_Store,
+                .clearValue = {.r = dark.r, .g = dark.g, .b = dark.b, .a = 1.0},
+            };
+            const WGPURenderPassDescriptor descriptor{.colorAttachmentCount = 1, .colorAttachments = &colour};
+            pass = wgpuCommandEncoderBeginRenderPass(encoder, &descriptor);
+        } else if (renderer::scene_hdr()) {
             // ImGui draws in a pass of its own then: no depth, one sample.
             const WGPURenderPassColorAttachment colour{
                 .view = view,
@@ -3285,6 +3486,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         overlay.render(pass);
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
+        if (ui_compositor) ui_compositor->compose(encoder, view, renderer::hdr_paper_white());
         const auto commands = wgpuCommandEncoderFinish(encoder, nullptr);
         const auto queue = wgpuDeviceGetQueue(device);
         wgpuQueueSubmit(queue, 1, &commands);
@@ -3372,6 +3574,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     if (const auto volume = remembered("thunder_volume")) thunder_volume() = std::clamp(std::strtof(volume->c_str(), nullptr), 0.0f, 2.0f);
     set_key_hints(remembered("key_hints").value_or("1") != "0");
     set_wasd_walking(remembered("wasd_walk").value_or("1") != "0");
+    set_klub_numpad(remembered("klub_numpad").value_or("0") == "1");
     set_mouse_sensitivity(parse_mouse_sensitivity(remembered("mouse_sensitivity").value_or("1").c_str()));
     set_mouse_smoothing(parse_mouse_smoothing(remembered("mouse_smoothing_ms").value_or("").c_str()));
     set_mouse_lock(remembered("mouse_lock").value_or("0") == "1");
@@ -3488,6 +3691,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     renderer::texture_cache_directory() = user_data_directory() / "texture_cache" / "bc7";
     if (const auto kept = remembered("cab_near_plane")) panel.cab_near_plane = std::clamp(std::strtof(kept->c_str(), nullptr), 0.0f, 0.3f);
     set_panel_graphics(panel, panel.kept_graphics);
+    world_draw_distance() = panel.world_draw_distance; // before the route loads (its tiles by it)
     if (options.reshade_depth) panel.reshade_depth = *options.reshade_depth;
     if (options.pbr) panel.pbr = *options.pbr;
     if (options.sky_light) renderer::sky_light_from_probe() = *options.sky_light;
@@ -3548,6 +3752,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         panel.effects.show_occlusion = has("show-ao");
         panel.effects.light_shafts = has("shafts");
         panel.effects.temporal_aa = has("taa");
+        panel.effects.ray_shadows = has("rays");
         if (const auto at = list.find("taau"); at != std::string::npos && at + 4 < list.size() && list[at + 4] >= '0' && list[at + 4] <= '4')
             panel.taa_scale = list[at + 4] - '0';
         if (const auto at = list.find("taa-view"); at != std::string::npos && at + 8 < list.size())
@@ -3596,7 +3801,18 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     DiscordStatus discord(options.discord && !capture);
     double scripted_save_loaded_at = -1.0; // --save-game-after
     bool scripted_save_done = false;
+    bool lost = false;
     while (!glfwWindowShouldClose(window.get())) {
+        // The device lost (renderer::device_lost: the driver reset it, as a
+        // full screen switch did on Vulkan with DLSS, testers 2026-11-28):
+        // the game ends here with its own code, the menu says why, instead
+        // of wgpu-native aborting at the surface's next call.
+        if (renderer::device_lost()) {
+            std::cerr << "openRTS: the graphics device was lost (" << renderer::device_lost_reason()
+                      << "); the game ends. DirectX 12 may hold where Vulkan lost it." << std::endl;
+            lost = true;
+            break;
+        }
         // The start's loading (as the last update left it): its screen, no
         // input for the scene, and for a start in the cab no time passing.
         const auto loading = scene.loading();
@@ -3635,7 +3851,26 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (!panel.window_mode_fixed) {
             // Alt+Enter: the window, or the full screen kind chosen last.
             const auto down = [&window](const int key) { return glfwGetKey(window.get(), key) == GLFW_PRESS; };
-            const bool switch_keys = (down(GLFW_KEY_LEFT_ALT) || down(GLFW_KEY_RIGHT_ALT)) && (down(GLFW_KEY_ENTER) || down(GLFW_KEY_KP_ENTER));
+            // OPENRTS_TEST_ALT_ENTER=<s>[,<s>...] (automated runs): Alt+Enter held for a frame at those seconds.
+            static std::vector<double> test_at = [] {
+                std::vector<double> times;
+                if (const char* text = std::getenv("OPENRTS_TEST_ALT_ENTER")) {
+                    for (std::string rest = text; !rest.empty();) {
+                        times.push_back(std::atof(rest.c_str()));
+                        const auto comma = rest.find(',');
+                        rest = comma == std::string::npos ? std::string{} : rest.substr(comma + 1);
+                    }
+                }
+                return times;
+            }();
+            bool test_press = false;
+            if (!test_at.empty() && now >= test_at.front()) {
+                test_at.erase(test_at.begin());
+                test_press = !input.window_mode_key_down;
+                std::fprintf(stderr, "[test] Alt+Enter at %.2f s\n", now);
+            }
+            const bool switch_keys =
+                test_press || ((down(GLFW_KEY_LEFT_ALT) || down(GLFW_KEY_RIGHT_ALT)) && (down(GLFW_KEY_ENTER) || down(GLFW_KEY_KP_ENTER)));
             if (switch_keys && !input.window_mode_key_down) {
                 panel.window_mode = panel.window_mode == WindowMode::windowed ? panel.full_mode : WindowMode::windowed;
                 remember("window_mode", window_mode_key(panel.window_mode));
@@ -3669,9 +3904,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         apply_look(input, elapsed);
         update_camera_from_keyboard(window.get(), input, elapsed);
 #ifdef OPENRTS_HAS_IMGUI
-        const bool fov_keyboard_free = !ImGui::GetIO().WantCaptureKeyboard;
+        // Not while the keypad is the КЛУБ's (Num* its П).
+        const bool fov_keyboard_free = !ImGui::GetIO().WantCaptureKeyboard && !(klub_numpad_active() && input.keyboard_captured);
 #else
-        const bool fov_keyboard_free = true;
+        const bool fov_keyboard_free = !(klub_numpad_active() && input.keyboard_captured);
 #endif
         if (update_fov_keys(window.get(), fov_keys, panel.fov, elapsed, fov_keyboard_free)) remember("fov", std::to_string(panel.fov));
         camera.ease_zoom(elapsed);
@@ -3754,6 +3990,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         }
         renderer::lamp_skips_own_model() = panel.lamp_own_model;
         renderer::set_forest_clearance_distance(panel.forest_clearance ? panel.forest_clearance_distance : 0.0f);
+        renderer::grass_density() = panel.grass ? panel.grass_density : 0.0f;
+        renderer::grass_reach() = panel.grass_reach;
+        world_draw_distance() = panel.world_draw_distance;
         auto frame_input = scene_input(window.get(), input);
         if (frame_input.clock) panel.show_clock = !panel.show_clock;
         if (!loading.done) {
@@ -3937,8 +4176,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         }
         {
             // Saved games: the panel's requests and F2 (RTS: F2 saves the game).
-            const bool f2 = !imgui_has_keyboard() && glfwGetKey(window.get(), GLFW_KEY_F2) == GLFW_PRESS;
-            if (f2 && !panel.quick_save_key_down && !scene.saves_folder().empty()) panel.save_request = tr("quick save");
+            // Ctrl+F2 is the console's.
+            const bool ctrl_down = glfwGetKey(window.get(), GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window.get(), GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+            const bool f2 = !imgui_has_keyboard() && !ctrl_down && glfwGetKey(window.get(), GLFW_KEY_F2) == GLFW_PRESS;
+            if (f2 && !panel.quick_save_key_down && (!scene.saves_folder().empty() || scene.networked())) panel.save_request = tr("quick save");
             panel.quick_save_key_down = f2;
             // --save-game-after: once, that long after the loading ended.
             if (scene.loading().done && scripted_save_loaded_at < 0.0) scripted_save_loaded_at = now;
@@ -3950,7 +4191,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (!panel.save_request.empty()) {
                 const auto name = std::exchange(panel.save_request, {});
                 const auto error = scene.save_game(name);
-                panel.game_status = error.empty() ? trf("saved: %s", name.c_str()) : error;
+                panel.game_status = !error.empty() ? error
+                                    : scene.networked() ? std::string(tr("your train saved: on the server and here (offered back when you join again)"))
+                                                        : trf("saved: %s", name.c_str());
                 panel.game_status_until = ImGui::GetTime() + 8.0;
                 if (error.empty()) panel.save_choice = 0;
             }
@@ -4319,6 +4562,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 .night_exposure = panel.night_exposure * panel.exposure,
                 .saturation = panel.saturation,
                 .linear_scene = renderer::frame_linear(),
+                .paper_white = renderer::hdr_output() ? renderer::hdr_paper_white() : 0.0f,
+                .peak = renderer::hdr_peak(),
             };
             // The bloom (the experimental path): the scene's lights drawn once
             // more into its source against the camera's depth pre-pass, then
@@ -4388,6 +4633,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                              .steady_view_projection = steady_projection * frame.view,
                                                              .eye = frame.eye,
                                                              .train = scene.player_train_place(),
+                                                             .riding = scene.riding_body(),
                                                              .width = static_cast<std::uint32_t>(width),
                                                              .height = static_cast<std::uint32_t>(height)});
                 toned = temporal_aa->resolve(encoder, hdr_view, effects.camera_depth(), motion,
@@ -4410,6 +4656,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                              .steady_view_projection = steady_projection * frame.view,
                                                              .eye = frame.eye,
                                                              .train = scene.player_train_place(),
+                                                             .riding = scene.riding_body(),
                                                              .width = static_cast<std::uint32_t>(width),
                                                              .height = static_cast<std::uint32_t>(height)},
                                                             dlss->motion_view());
@@ -4440,16 +4687,21 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 }
             }
             tone->render(encoder, toned, frame_view, settings, bloom_view, shafts_view, exposure_state);
+            if (hdr_calibration && panel.hdr_calibration > 0)
+                hdr_calibration->draw(encoder, frame_view, panel.hdr_calibration, renderer::hdr_peak(), renderer::hdr_paper_white(),
+                                      static_cast<std::uint32_t>(output_width), static_cast<std::uint32_t>(output_height));
             // The window's size again for the panels and the captures.
             width = output_width;
             height = output_height;
 #ifdef OPENRTS_HAS_IMGUI
             if (!vr_frame) {
+            // HDR output: the panels into their own target (cleared), laid over below.
             const WGPURenderPassColorAttachment ui_colour{
-                .view = frame_view,
+                .view = ui_compositor ? ui_compositor->target(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)) : frame_view,
                 .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-                .loadOp = WGPULoadOp_Load,
+                .loadOp = ui_compositor ? WGPULoadOp_Clear : WGPULoadOp_Load,
                 .storeOp = WGPUStoreOp_Store,
+                .clearValue = {.r = 0.0, .g = 0.0, .b = 0.0, .a = 0.0},
             };
             const auto ui_timestamps = renderer::render_pass_timestamps(renderer::GpuPass::overlay);
             const WGPURenderPassDescriptor ui_descriptor{
@@ -4458,6 +4710,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (!capture || options.capture_ui) overlay.render(ui);
             wgpuRenderPassEncoderEnd(ui);
             wgpuRenderPassEncoderRelease(ui);
+            if (ui_compositor) ui_compositor->compose(encoder, frame_view, renderer::hdr_paper_white());
             }
 #endif
         }
@@ -4668,6 +4921,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
         }
     }
+    if (lost) return exit_code::device_lost;
     return scene.close_code();
 }
 

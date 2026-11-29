@@ -133,10 +133,14 @@ struct OpenrtsDoors {
 // 0x45FD openrts_cab_doors (openRTS's own, 2026-11-21): the doors of one
 // car's cab or salon (its .sd's doors: to the vestibule, the passageway,
 // the passengers' from inside) as whoever is in it opened or shut them, a
-// byte each (1 open), for the engineer and his helpers alike.
+// byte each (1 open), for the engineer and his helpers alike. Each as
+// wanted (where it is going). Since 0.53.1 its InteriorWindows after them
+// (u32 count, a byte each); an older openRTS's package ends before.
 struct OpenrtsCabDoors {
     std::uint32_t train{}, car{};
     std::vector<std::uint8_t> open;
+    std::vector<std::uint8_t> windows;
+    bool has_windows = false; // decoded: the package had them
 };
 [[nodiscard]] Bytes encode_openrts_cab_doors(const OpenrtsCabDoors& doors);
 [[nodiscard]] std::optional<OpenrtsCabDoors> decode_openrts_cab_doors(ByteView body);
@@ -287,6 +291,10 @@ struct SoundState {
 [[nodiscard]] std::optional<Substation> decode_substation(ByteView body);
 [[nodiscard]] std::optional<std::vector<SubstationPhases>> decode_phase_voltages(ByteView body);
 [[nodiscard]] std::optional<SectionSource> decode_section_source(ByteView body);
+// The server's side of them (openRTS's server, 2026-11-29): the bodies as
+// the snapshot has them.
+[[nodiscard]] Bytes encode_substation(const Substation& substation);
+[[nodiscard]] Bytes encode_section_source(const SectionSource& source);
 [[nodiscard]] std::optional<PieceSupply> decode_piece_supply(ByteView body);
 
 // 0x4649 substation_load (14 bytes), to the dispatchers: what a train drew
@@ -298,6 +306,7 @@ struct SubstationLoadReport {
     float window{}; // s
 };
 [[nodiscard]] Bytes encode_substation_load(const SubstationLoadReport& load);
+[[nodiscard]] std::optional<SubstationLoadReport> decode_substation_load(ByteView body);
 
 // Couplings in play (docs/reverse/multiplayer.md, "Coupling in play").
 // 0x460F couple: train A took train B in; the ends, 0 the rear (the last
@@ -370,6 +379,12 @@ struct ConsoleTrain {
     std::uint32_t route_junctions{}; // held for its route
     float speed{};                   // m/s
     bool stands = false;
+    // The way it runs for its routes: its speed's sign while it moves, else
+    // its driver's cab end (an openRTS player's), else the way it last
+    // moved (2026-11-28). On the wire: the stands byte's bit 1 while it
+    // stands (older consoles read the byte as a bool), the speed's sign
+    // while it moves.
+    bool rear_first = false;
     std::uint32_t cars{};
     std::u16string first_car;        // its first car's file
 };
@@ -397,6 +412,28 @@ struct ConsoleState {
 };
 [[nodiscard]] Bytes encode_console_state(const ConsoleState& state);
 [[nodiscard]] std::optional<ConsoleState> decode_console_state(ByteView body);
+
+// openrts_console_heads (0x45E7, openRTS's own, 2026-11-29): server ->
+// consoles with each console_state, per train its head and its way kept
+// apart (console_state's rear_first is only the way its routes go). The
+// head is the end it is driven from: as the dispatcher set it (RTS's ТЧД
+// "Голова сзади"), else as its openRTS driver's cab faces, else unknown;
+// "first" / "last" name the end of its car list, which says nothing of
+// the track. The way, moving: head first, or backing (away from its head);
+// standing: as the dispatcher set it, else head first. Consoles before it
+// leave the package. u32 count, then per train u32 train, u8 head, u8
+// flags (1 head set by the dispatcher), u16 cab car, u8 way set, u8 motion.
+struct ConsoleHead {
+    std::uint32_t train{};
+    std::uint8_t head = 0;          // 0 unknown, 1 at its first car's end, 2 at its last car's
+    bool head_by_dispatcher = false;
+    std::uint16_t cab_car = 0xFFFF; // its driver's car, 0-based (0xFFFF none)
+    std::uint8_t way_set = 0;       // the dispatcher's, standing: 0 none, 1 head first, 2 backing
+    std::uint8_t motion = 0;        // 0 stands, 1 head first, 2 backing, 3 moving with its head unknown
+};
+[[nodiscard]] Bytes encode_console_heads(const std::vector<ConsoleHead>& heads);
+[[nodiscard]] std::optional<std::vector<ConsoleHead>> decode_console_heads(ByteView body);
+
 
 // console_place: a consist the console puts on the track, by its cars, not
 // its name: the dispatcher's own consists need not be on the server, only
@@ -491,6 +528,60 @@ struct ConsoleNext {
 [[nodiscard]] Bytes encode_console_next(const ConsoleNext& next);
 [[nodiscard]] std::optional<ConsoleNext> decode_console_next(ByteView body);
 
+// console_route: a route set on the console's map as the server's own map
+// sets it (docs/server.md, "Setting a route on the map"): its end, the
+// points to pass, the junctions' branches, from the rear, the order.
+// `kind`: preview (the way only), set, or fetch (the request the train's
+// route was set by, to edit it). The answer: console_route_reply.
+struct ConsoleRouteSpot {
+    std::uint32_t node{};
+    double offset{};
+};
+struct ConsoleRouteAsk {
+    enum class Kind : std::uint8_t { preview = 0, set = 1, fetch = 2 };
+    Kind kind = Kind::preview;
+    std::uint32_t train{};
+    bool rear_first = false;
+    bool shunting = false;
+    std::optional<ConsoleRouteSpot> end;
+    std::vector<ConsoleRouteSpot> via;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> branches; // junction node, branch
+};
+[[nodiscard]] Bytes encode_console_route_ask(const ConsoleRouteAsk& ask);
+[[nodiscard]] std::optional<ConsoleRouteAsk> decode_console_route_ask(ByteView body);
+// The way as spans of vector nodes in its travel order (a preview's, or
+// the route set), and for a fetch the request echoed in `request`.
+struct ConsoleRouteSpan {
+    std::uint32_t node{};
+    bool forward = true;
+    double from{}, to{};
+};
+struct ConsoleRouteAnswer {
+    ConsoleRouteAsk::Kind kind = ConsoleRouteAsk::Kind::preview;
+    std::uint32_t train{};
+    bool ok = false;
+    std::u16string message; // the error, or the result of setting it
+    std::vector<ConsoleRouteSpan> spans;
+    std::uint32_t junctions{};
+    std::optional<ConsoleRouteAsk> request; // a fetch's: none when the map did not set its route
+};
+[[nodiscard]] Bytes encode_console_route_answer(const ConsoleRouteAnswer& answer);
+[[nodiscard]] std::optional<ConsoleRouteAnswer> decode_console_route_answer(ByteView body);
+
+// openrts_console_waiting (0x45E6, openRTS's own, 2026-11-29): server ->
+// consoles with each console_state, every route by signals waiting for its
+// junctions: u32 count, then per route u32 train, text_u32 why (the
+// server's words), u32 seconds waited, u32 spans and per span u32 node, u8
+// forward, f64 from, f64 to (its way as last planned, for the map).
+struct ConsoleWaitingRoute {
+    std::uint32_t train{};
+    std::u16string why;
+    std::uint32_t waited{};
+    std::vector<ConsoleRouteSpan> spans;
+};
+[[nodiscard]] Bytes encode_console_waiting(const std::vector<ConsoleWaitingRoute>& routes);
+[[nodiscard]] std::optional<std::vector<ConsoleWaitingRoute>> decode_console_waiting(ByteView body);
+
 // 0x462D player_pos as the server relays it in play: the sender's id in
 // front, the 40 bytes after its first field, its name after (rts_server.exe
 // and openRTS's server alike). Who is where, for the players' list and
@@ -527,9 +618,68 @@ struct OpenrtsMotion {
     float offset{};
     std::uint8_t direction{};
     float speed{}, acceleration{};
+    // Since 2026-11-28, a trailing u8: 1 the player drives from the cab
+    // facing the train's rear (RTS train +4 bit 0x40), 0 the front's;
+    // 0xFF (absent) unknown. Sent on a cab change at a stand too.
+    std::uint8_t rear_cab = 0xFF;
+    // Since 2026-11-29, a trailing u16: the car he drives from (the
+    // train's head), 0-based in the train's cars; 0xFFFF (absent) unknown.
+    std::uint16_t cab_car = 0xFFFF;
 };
 [[nodiscard]] Bytes encode_openrts_motion(const OpenrtsMotion& motion);
 [[nodiscard]] std::optional<OpenrtsMotion> decode_openrts_motion(ByteView body);
+
+// The feature of a hello (2026-11-29): the sender takes openrts_car_view
+// (a player), relays it (the server). A server with it sends a player who
+// has it a car's lights only by openrts_car_view (no car_light).
+constexpr std::uint16_t openrts_feature_car_view = 4;
+// openrts_car_view (0x45E8, openRTS's own, 2026-11-29): a car of a train as
+// its owner shows it, as a whole: u32 train, u32 car, u8 flags (1: the
+// periodic whole, every 5 s), u16 lights then a bit each (the car's Lights
+// by LightID, bit k of byte k / 8: on), u16 streams then u16 each (its
+// exterior sound's streams: the trigger whose loop plays + 1, 0 silent).
+// Sent on a change (at most 4 times a second) and whole every 5 s, so a
+// change missed (beyond 3 km, a light's car_light lost) mends itself: RTS
+// sent the lights on, never the ones off, and sounds by their triggers, and
+// a horn whose release was missed sounded for ever (testers 2026-11-28).
+// A destination board of sprites is hundreds of lights: one package a car.
+struct OpenrtsCarView {
+    std::uint32_t train{};
+    std::uint32_t car{};
+    bool whole = false;
+    std::vector<std::uint8_t> lights;   // 0 / 1 per light
+    std::vector<std::uint16_t> streams; // per stream: trigger + 1, 0 silent
+    // Since 0.53.1, after the streams: u8 its brake pipe's ends (Train's
+    // pipe_hose_* / pipe_cock_* / cables bits), as its owner has them: a
+    // train taken in by a coupling was made anew elsewhere with every
+    // inner joint joined (testers 2026-11-29: hoses joined there, no air
+    // here). An older owner's package ends before it.
+    std::optional<std::uint8_t> pipe_ends;
+};
+[[nodiscard]] Bytes encode_openrts_car_view(const OpenrtsCarView& view);
+[[nodiscard]] std::optional<OpenrtsCarView> decode_openrts_car_view(ByteView body);
+// 0x45E5 openrts_helper_cars (openRTS's own, 0.53.1): the engineer's train's
+// cars as his simulation has them, for his helpers' F5 (their copy of the
+// train is not simulated: its air stood at nothing, testers 2026-11-29):
+// twice a second while he has helpers on it. u32 train, u32 the car he
+// drives from (0xFFFFFFFF none), u16 its УР (1/1000 atm, 0xFFFF none), u16
+// cars, a car each: u8 pipe ends, chocks, valves, handbrake (%); u16 pipe,
+// auxiliary reservoir, control chamber, cylinder, independent brake's
+// cylinder, main reservoir (1/1000
+// atm); i16 force, u16 brake force, i16 the coupler behind it (100 N).
+struct OpenrtsHelperCar {
+    std::uint8_t pipe_ends{}, chocks{}, valves{}, handbrake{};
+    float pipe{}, auxiliary{}, control{}, cylinder{}, independent{}, main_reservoir{}; // atm
+    float force{}, brake_force{}, joint{};                               // N
+};
+struct OpenrtsHelperCars {
+    std::uint32_t train{};
+    std::uint32_t driven = 0xFFFFFFFFu;
+    float equalising = -1.0f; // atm, below 0: none
+    std::vector<OpenrtsHelperCar> cars;
+};
+[[nodiscard]] Bytes encode_openrts_helper_cars(const OpenrtsHelperCars& cars);
+[[nodiscard]] std::optional<OpenrtsHelperCars> decode_openrts_helper_cars(ByteView body);
 // The server's answer since 2026-11-21 then, when its game may be joined
 // from Discord: u8 1, the address for the others (text_u16; empty: the one
 // the player connected to), u16 the players in it, u16 its places (0: no

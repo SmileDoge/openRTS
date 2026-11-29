@@ -62,6 +62,9 @@ struct ConsistFreight {
     float volume{};                    // FreightAnimVolume, m³
     std::string cargo_type;            // FreightAnimCargoType
     std::int32_t cargo_id{};           // FreightAnimCargoID
+    // The block's text between the parentheses, kept as written so that the
+    // editor can save fields it does not know without losing them.
+    std::string raw;
 };
 
 struct ConsistEntry {
@@ -86,16 +89,28 @@ struct ConsistDefinition {
     std::string name;
     float max_velocity{};  // MaxVelocity, first value (m/s)
     float durability = 1.0f;
+    // Present only when the file has them; the editor keeps them so a saved
+    // consist does not lose the sequence numbers RTS writes.
+    std::optional<std::uint32_t> serial;
+    std::optional<std::uint32_t> next_uid;
+    std::optional<std::uint32_t> next_wagon_id;
     std::vector<ConsistEntry> entries; // front to back
     std::string error;
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
 };
 
-[[nodiscard]] ConsistDefinition parse_consist(std::string_view bytes);
+// `preserve_case`: keep the file's spelling of names (the editor does); the
+// game has always folded them for lookup.
+[[nodiscard]] ConsistDefinition parse_consist(std::string_view bytes, bool preserve_case = false);
 // `name` as RTS takes it (TRAINS\CONSISTS_RTS\<name>.con, then
 // TRAINS\CONSISTS\<name>.con), or a virtual path to a .con file.
 [[nodiscard]] ConsistDefinition load_consist(const core::Vfs& vfs, std::string_view name);
 [[nodiscard]] std::optional<core::VirtualPath> find_consist(const core::Vfs& vfs, std::string_view name);
+
+// The consist as a .con file (UTF-16 LE with a BOM, CRLF line ends).
+[[nodiscard]] std::string write_consist(const ConsistDefinition& consist);
+// Writes it over path, keeping the previous file as path.bak.
+[[nodiscard]] bool save_consist(const std::filesystem::path& path, const ConsistDefinition& consist, std::string& error);
 
 // ---- wagons and engines -----------------------------------------------------
 

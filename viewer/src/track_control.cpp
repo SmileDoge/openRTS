@@ -438,8 +438,13 @@ void TrackControl::draw(TrainView& trains, simulation::SignalSystem* signals) {
         return;
     }
     focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    poll_routing();
     ImGui::BeginChild("panel", ImVec2(320.0f, 0.0f), true);
+    // Setting a route: the panel greyed under what is asked (as the server's).
+    if (routing_.active) routing_banner();
+    ImGui::BeginDisabled(routing_.active);
     draw_panel(trains, signals);
+    ImGui::EndDisabled();
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("map", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -498,10 +503,10 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
         for (std::size_t l = progress->leg; l < route->legs.size(); ++l) {
             const auto& leg = route->legs[l];
             if (l == progress->leg) {
-                map_.lines.push_back({.points = map_.along(leg, progress->head, progress->authority), .colour = IM_COL32(0, 170, 0, 230), .width = 6.0f});
-                map_.lines.push_back({.points = map_.along(leg, progress->authority, leg.length()), .colour = IM_COL32(40, 90, 230, 200), .width = 4.0f});
+                map_.lines.push_back({.points = map_.along(leg, progress->head, progress->authority), .colour = IM_COL32(0, 170, 0, 230), .width = 6.0f, .over = true});
+                map_.lines.push_back({.points = map_.along(leg, progress->authority, leg.length()), .colour = IM_COL32(40, 90, 230, 200), .width = 4.0f, .over = true});
             } else {
-                map_.lines.push_back({.points = map_.along(leg, 0.0, leg.length()), .colour = IM_COL32(120, 150, 240, 160), .width = 3.0f});
+                map_.lines.push_back({.points = map_.along(leg, 0.0, leg.length()), .colour = IM_COL32(120, 150, 240, 160), .width = 3.0f, .over = true});
             }
             for (const auto& mark : leg.marks) {
                 const auto location = leg.at(mark.distance);
@@ -534,7 +539,7 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
             const auto end = route->second ? train->rear_end() : train->front_end();
             if (!end) continue;
             simulation::TrackTraveller walk(*network_, end->node(), end->offset(), route->second ? !end->forward() : end->forward());
-            trackmap::MapLine line{.colour = IM_COL32(0, 190, 0, 210), .width = 5.0f};
+            trackmap::MapLine line{.colour = IM_COL32(0, 190, 0, 210), .width = 5.0f, .over = true};
             line.points.push_back(walk.pose());
             const double step = (std::max)(2.0, 6.0 / map_.scale());
             for (double done = 0.0; done < route->first;) {
@@ -546,6 +551,12 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
             map_.lines.push_back(std::move(line));
         }
     }
+    // The routes by signals waiting for their junctions (orange).
+    if (network_actions_.waiting_routes) {
+        for (const auto& spans : network_actions_.waiting_routes())
+            for (const auto& s : spans)
+                map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = IM_COL32(255, 140, 0, 210), .width = 5.0f, .over = true});
+    }
     // RTS's hand route: the picked train's way from its head along the
     // junctions as they stand (and from its rear, fainter); the dispatcher
     // throws them, then sets the end on this line.
@@ -555,7 +566,7 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
                 const auto end = rear ? train->rear_end() : train->front_end();
                 if (!end) continue;
                 simulation::TrackTraveller walk(*network_, end->node(), end->offset(), rear ? !end->forward() : end->forward());
-                trackmap::MapLine line{.colour = rear ? IM_COL32(0, 170, 220, 110) : IM_COL32(0, 200, 255, 220), .width = rear ? 3.0f : 4.0f};
+                trackmap::MapLine line{.colour = rear ? IM_COL32(0, 170, 220, 110) : IM_COL32(0, 200, 255, 220), .width = rear ? 3.0f : 4.0f, .over = true};
                 line.points.push_back(walk.pose());
                 const double step = (std::max)(2.0, 6.0 / map_.scale());
                 for (double done = 0.0; done < route_preview_metres; done += step) {
@@ -571,6 +582,9 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
         const auto* train = trains.train_by_id(summary.id);
         if (!train || !train->placed()) continue;
         trackmap::MapTrain t{.id = summary.id, .derailed = summary.derailed};
+        t.rear_first = summary.role == TrainView::Role::driven ? trains.driven_from_rear()
+                     : network_actions_.rear_first           ? network_actions_.rear_first(summary.id)
+                                                             : false;
         t.colour = summary.role == TrainView::Role::driven ? IM_COL32(200, 30, 200, 255)
                  : summary.role == TrainView::Role::ai     ? IM_COL32(40, 60, 220, 255)
                                                            : IM_COL32(140, 120, 20, 255);
@@ -585,8 +599,32 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
         map_.trains.push_back(std::move(t));
     }
     // Over it all: the edited path's start, the consist being placed, the player.
+    // A route being set: the server's way for it, its end and points.
+    if (routing_.active && routing_.preview && routing_.preview->ok) {
+        const ImU32 colour = routing_.ask.shunting ? IM_COL32(230, 230, 230, 230) : IM_COL32(0, 120, 255, 220);
+        for (const auto& s : routing_.preview->spans)
+            map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = colour, .width = 6.0f, .over = true});
+    }
+    if (routing_.active) {
+        for (std::size_t i = 0; i < routing_.ask.via.size(); ++i) {
+            if (const auto p = network_->point(routing_.ask.via[i].node, routing_.ask.via[i].offset))
+                map_.marks.push_back({.at = *p, .colour = IM_COL32(0, 110, 255, 255), .letter = std::to_string(i + 1),
+                                      .letter_colour = IM_COL32(255, 255, 255, 255), .radius = 9.0f});
+        }
+        if (routing_.ask.end) {
+            if (const auto p = network_->point(routing_.ask.end->node, routing_.ask.end->offset))
+                map_.marks.push_back({.at = *p, .colour = IM_COL32(220, 30, 30, 255), .letter = "K", .letter_colour = IM_COL32(255, 255, 255, 255),
+                                      .radius = 9.0f});
+        }
+        for (const auto& [node, branch] : routing_.ask.branches) {
+            if (const auto p = network_->point(node, 0.0))
+                map_.marks.push_back({.at = *p, .colour = IM_COL32(255, 150, 0, 255), .letter = std::to_string(branch),
+                                      .letter_colour = IM_COL32(0, 0, 0, 255), .radius = 9.0f});
+        }
+    }
     map_.overlay = [&](ImDrawList* draw) {
         const auto at = [&](const simulation::TrackPoint& p) { return map_.screen(p); };
+        if (routing_.active) draw_routing(draw);
         if (editing_) {
             if (const auto start = network_->point(plan_.start.node, plan_.start.offset)) {
                 const auto p = at(*start);
@@ -719,6 +757,11 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
 void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signals) {
 #ifdef OPENRTS_HAS_IMGUI
     if (!ImGui::BeginPopup("track_control_menu")) return;
+    if (routing_.active) {
+        routing_menu();
+        ImGui::EndPopup();
+        return;
+    }
     const auto add_point = [&](const simulation::PlanPointKind kind) {
         simulation::PlanPoint point;
         point.kind = kind;
@@ -753,7 +796,14 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
                 network_actions_.cancel_route(id);
                 message_ = tr("route cancelled");
             }
-            if (network_actions_.route_to && !routed) ImGui::TextDisabled("%s", tr("a route: pick the train, then right-click the track"));
+            // As the server's map: the end, points to pass, junctions, the
+            // order (console_route).
+            if (network_actions_.console_route) {
+                if (ImGui::MenuItem(tr("Set a route"))) start_routing(id, false);
+                if (routed && ImGui::MenuItem(tr("Edit the route"))) start_routing(id, true);
+            } else if (network_actions_.route_to && !routed) {
+                ImGui::TextDisabled("%s", tr("a route: pick the train, then right-click the track"));
+            }
             if (network_actions_.train_form && network_actions_.set_train_form && ImGui::BeginMenu(tr("Number and name"))) {
                 if (form_train_ != id || ImGui::IsWindowAppearing()) {
                     form_train_ = id;
@@ -1043,7 +1093,7 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
                 }
             }
         }
-        if (network_actions_.route_to && selected_ != 0) {
+        if (network_actions_.route_to && !network_actions_.console_route && selected_ != 0) {
             // Points to pass first (as many as needed, in order), then the end.
             if (route_via_train_ != selected_) {
                 route_via_.clear();
@@ -1368,6 +1418,30 @@ void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signa
                 if (cast == 2) message_ = trains.set_role(selected->id, TrainView::Role::ai);
             }
         }
+        // A traffic train's speed and rates (its own; the scenario's keep theirs).
+        if (selected->role == TrainView::Role::ai) {
+            auto now = trains.traffic_tuning(selected->id, true);
+            float kmh = now.max_speed * 3.6f;
+            bool changed = false;
+            ImGui::SetNextItemWidth(160.0f);
+            changed |= ImGui::DragFloat(tr("Top speed, km/h##traffic"), &kmh, 0.5f, 5.0f, 300.0f, "%.0f");
+            ImGui::SetNextItemWidth(160.0f);
+            changed |= ImGui::DragFloat(tr("Speeding up, m/s2##traffic"), &now.acceleration, 0.01f, 0.05f, 3.0f, "%.2f");
+            ImGui::SetNextItemWidth(160.0f);
+            changed |= ImGui::DragFloat(tr("Slowing down, m/s2##traffic"), &now.deceleration, 0.01f, 0.05f, 3.0f, "%.2f");
+            changed |= ImGui::Checkbox(tr("Couples to cars standing on its way##traffic"), &now.couple);
+            changed |= ImGui::Checkbox(tr("Stops at every platform##traffic"), &now.stop_at_platforms);
+            if (now.stop_at_platforms) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(110.0f);
+                changed |= ImGui::DragFloat(tr("stands, s##traffic"), &now.platform_wait, 1.0f, 5.0f, 1800.0f, "%.0f");
+            }
+            if (changed) {
+                now.max_speed = kmh / 3.6f;
+                trains.set_traffic_tuning(selected->id, now);
+            }
+            if (ImGui::Button(tr("Defaults##traffic"))) trains.set_traffic_tuning(selected->id, {});
+        }
         if (editing_) {
             ImGui::TextWrapped(tr("Editing: right-click the track for start, waiting, reverse and end points; a junction to switch it "
                                "on the path; a point to remove it."));
@@ -1491,14 +1565,34 @@ void TrackControl::draw_electrification_panel(TrainView& trains) {
         ImGui::SetNextItemWidth(-1.0f);
         if (ImGui::BeginCombo(("##source" + std::to_string(i)).c_str(), describe(current).c_str())) {
             for (int k = -1; k < static_cast<int>(section.sources.size()); ++k) {
-                if (ImGui::Selectable(describe(k).c_str(), k == current)) electro.set_current_source(i, k);
+                if (!ImGui::Selectable(describe(k).c_str(), k == current)) continue;
+                // The console's: the server's, for everyone (it tells it back).
+                if (network_actions_.set_section_source) network_actions_.set_section_source(section.id, k);
+                else electro.set_current_source(i, k);
             }
             ImGui::EndCombo();
         }
     }
+    // The console: the substations switched by the server (RTS's console
+    // "Электроснабжение"); more in the server window and its console
+    // (power, substation, section).
+    if (network_actions_.set_substation) {
+        ImGui::SeparatorText(tr("Substations"));
+        for (const auto& sub : data.types.substations) {
+            bool on = !electro.substation_off(sub.id);
+            if (ImGui::Checkbox((sub.name + "##substation" + std::to_string(sub.id)).c_str(), &on)) network_actions_.set_substation(sub.id, !on);
+        }
+    }
     // The substations' load (RTS 0x5B6030: the power the trains drew
     // through each phase over the last 2 s), against the substation's Power.
-    const auto loads = electro.substation_loads();
+    auto loads = electro.substation_loads();
+    // The console has no trains of its own: what the players' draw, as the
+    // server relays it.
+    if (network_actions_.power_loads) {
+        loads.clear();
+        for (const auto& [key, w] : network_actions_.power_loads())
+            loads.push_back({.substation = static_cast<std::uint32_t>(key >> 32), .phase = static_cast<std::uint32_t>(key & 0xFFFFFFFFu), .power = w});
+    }
     if (!loads.empty()) {
         ImGui::SeparatorText(tr("Substation load"));
         for (const auto& load : loads) {
@@ -1516,6 +1610,170 @@ void TrackControl::draw_electrification_panel(TrainView& trains) {
     ImGui::PopTextWrapPos();
 #else
     (void)trains;
+#endif
+}
+
+// ---- a route set on the map, as the server's (console_route) ----
+
+void TrackControl::start_routing(const std::uint64_t train, const bool edit) {
+    routing_ = {};
+    routing_.active = true;
+    routing_.train = train;
+    selected_ = train;
+    if (edit) send_routing(net::ConsoleRouteAsk::Kind::fetch);
+}
+
+void TrackControl::send_routing(const net::ConsoleRouteAsk::Kind kind) {
+    if (!network_actions_.console_route) return;
+    auto ask = routing_.ask;
+    ask.kind = kind;
+    network_actions_.console_route(routing_.train, ask);
+    routing_.dirty = false;
+#ifdef OPENRTS_HAS_IMGUI
+    routing_.asked_at = ImGui::GetTime();
+#endif
+}
+
+void TrackControl::poll_routing() {
+#ifdef OPENRTS_HAS_IMGUI
+    if (network_actions_.console_route_answer) {
+        while (auto answer = network_actions_.console_route_answer()) {
+            if (!routing_.active) {
+                if (answer->kind == net::ConsoleRouteAsk::Kind::set) message_ = net::to_utf8(answer->message);
+                continue;
+            }
+            if (answer->kind == net::ConsoleRouteAsk::Kind::set) {
+                message_ = net::to_utf8(answer->message);
+                if (answer->ok) routing_.active = false;
+                continue;
+            }
+            if (answer->kind == net::ConsoleRouteAsk::Kind::fetch && answer->request) {
+                routing_.ask = *answer->request;
+                routing_.ask.kind = net::ConsoleRouteAsk::Kind::preview;
+            }
+            routing_.preview = std::move(*answer);
+        }
+    }
+    if (!routing_.active) return;
+    // The way asked again when the request changed, and once a second (the
+    // trains move, junctions are taken).
+    if (routing_.ask.end && (routing_.dirty || ImGui::GetTime() - routing_.asked_at > 1.0)) send_routing(net::ConsoleRouteAsk::Kind::preview);
+    if (focused_ && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) routing_.active = false;
+#endif
+}
+
+void TrackControl::routing_banner() {
+#ifdef OPENRTS_HAS_IMGUI
+    auto& r = routing_;
+    const auto names = network_actions_.train_names ? network_actions_.train_names(r.train) : std::pair<std::string, std::string>{};
+    ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.1f, 1.0f), "%s", trf("Setting a route for train %s", names.first.c_str()).c_str());
+    ImGui::TextWrapped("%s", tr("Right-click the track: the end, then points to pass; a junction: the branch to take; anywhere: confirm."));
+    ImGui::TextWrapped("%s", trf("End: %s, points to pass: %zu, junctions chosen: %zu, from: %s", r.ask.end ? tr("set") : tr("none"), r.ask.via.size(),
+                                 r.ask.branches.size(), r.ask.rear_first ? tr("the rear") : tr("the head"))
+                                 .c_str());
+    const bool ok = r.preview && r.preview->ok && r.ask.end;
+    if (ok) {
+        double length = 0.0;
+        for (const auto& s : r.preview->spans) length += s.forward ? s.to - s.from : s.from - s.to;
+        ImGui::TextUnformatted(trf("The way: %.0f m, %u junctions", length, r.preview->junctions).c_str());
+    } else if (r.ask.end && r.preview) {
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s", net::to_utf8(r.preview->message).c_str());
+    }
+    if (ImGui::Button(tr("Turn the direction"))) {
+        r.ask.rear_first = !r.ask.rear_first;
+        r.dirty = true;
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!ok);
+    if (ImGui::Button(tr("Train order"))) {
+        r.ask.shunting = false;
+        send_routing(net::ConsoleRouteAsk::Kind::set);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Shunting order"))) {
+        r.ask.shunting = true;
+        send_routing(net::ConsoleRouteAsk::Kind::set);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Cancel"))) r.active = false;
+    if (!message_.empty()) ImGui::TextWrapped("%s", message_.c_str());
+    ImGui::Separator();
+#endif
+}
+
+void TrackControl::routing_menu() {
+#ifdef OPENRTS_HAS_IMGUI
+    auto& r = routing_;
+    const auto spot = [](const simulation::TrackLocation& at) { return net::ConsoleRouteSpot{at.node, at.offset}; };
+    if (menu_.kind == PickKind::track) {
+        if (!r.ask.end) {
+            if (ImGui::MenuItem(tr("The route's end here"))) {
+                r.ask.end = spot(menu_.location);
+                r.dirty = true;
+            }
+        } else {
+            if (ImGui::MenuItem(tr("A point to pass here"))) {
+                r.ask.via.push_back(spot(menu_.location));
+                r.dirty = true;
+            }
+            if (ImGui::MenuItem(tr("Move the end here"))) {
+                r.ask.end = spot(menu_.location);
+                r.dirty = true;
+            }
+        }
+    } else if (menu_.kind == PickKind::junction) {
+        const auto node = menu_.junction;
+        const auto* info = network_->node(node);
+        const auto chosen = std::find_if(r.ask.branches.begin(), r.ask.branches.end(), [&](const auto& b) { return b.first == node; });
+        for (std::uint32_t b = 0; info && b < info->branch_count(); ++b) {
+            if (ImGui::MenuItem(trf("Take branch %u", b).c_str(), nullptr, chosen != r.ask.branches.end() && chosen->second == b)) {
+                if (chosen != r.ask.branches.end()) chosen->second = b;
+                else r.ask.branches.emplace_back(node, b);
+                r.dirty = true;
+            }
+        }
+        if (chosen != r.ask.branches.end() && ImGui::MenuItem(tr("Any branch (the shortest way)"))) {
+            r.ask.branches.erase(chosen);
+            r.dirty = true;
+        }
+    }
+    ImGui::Separator();
+    if (!r.ask.via.empty() && ImGui::MenuItem(tr("Remove the last point to pass"))) {
+        r.ask.via.pop_back();
+        r.dirty = true;
+    }
+    if (ImGui::MenuItem(tr("Turn the direction"))) {
+        r.ask.rear_first = !r.ask.rear_first;
+        r.dirty = true;
+    }
+    const bool ok = r.preview && r.preview->ok && r.ask.end;
+    if (ImGui::MenuItem(tr("Confirm and set: train order"), nullptr, false, ok)) {
+        r.ask.shunting = false;
+        send_routing(net::ConsoleRouteAsk::Kind::set);
+    }
+    if (ImGui::MenuItem(tr("Confirm and set: shunting order"), nullptr, false, ok)) {
+        r.ask.shunting = true;
+        send_routing(net::ConsoleRouteAsk::Kind::set);
+    }
+    if (ImGui::MenuItem(tr("Cancel setting the route"))) r.active = false;
+#endif
+}
+
+void TrackControl::draw_routing(ImDrawList* draw) {
+#ifdef OPENRTS_HAS_IMGUI
+    // Where the way starts and which way it goes.
+    const auto& r = routing_;
+    if (!r.preview || !r.preview->ok || r.preview->spans.empty()) return;
+    const auto& first = r.preview->spans.front();
+    const double run = first.forward ? first.to - first.from : first.from - first.to;
+    const double ahead = (std::min)(12.0, std::abs(run));
+    const auto from = network_->point(first.node, first.from);
+    const auto to = network_->point(first.node, first.forward ? first.from + ahead : first.from - ahead);
+    if (from && to && ahead > 1.0)
+        trackmap::draw_direction_arrow(draw, map_.screen(*to), map_.screen(*from), IM_COL32(0, 110, 255, 255), IM_COL32(255, 255, 255, 255), 20.0f);
+#else
+    (void)draw;
 #endif
 }
 
