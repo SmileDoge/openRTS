@@ -1560,6 +1560,8 @@ struct ScenarioEditor::Impl {
         ImGui::PopTextWrapPos();
         if (!path_editor) {
             if (menu_button("Новый путь", {120.0f, 26.0f})) start_path_edit();
+            ImGui::SameLine(0.0f, 6.0f);
+            if (menu_button("Загрузить путь", {140.0f, 26.0f})) load_path_edit();
         } else {
             ImGui::SetNextItemWidth(180.0f);
             text_input("##path_name", path_editor_name, 64);
@@ -2961,6 +2963,53 @@ struct ScenarioEditor::Impl {
             return false;
         }
         return true;
+    }
+
+    void load_path_edit() {
+        auto* service = selected_service_ptr();
+        if (!service || !network) {
+            status = "Сначала выберите службу и маршрут.";
+            status_error = true;
+            return;
+        }
+        const formats::TrainPath* path = nullptr;
+        for (const auto& candidate : paths) {
+            if (core::fold_case(candidate.file) == core::fold_case(service->path)) {
+                path = &candidate;
+                break;
+            }
+        }
+        if (!path) {
+            status = "У службы не выбран путь (.pat).";
+            status_error = true;
+            return;
+        }
+        std::string error;
+        const auto plan = simulation::plan_from_path(*network, *path, &error);
+        if (!plan) {
+            status = "Путь не разобран: " + (error.empty() ? std::string("неизвестная ошибка") : error);
+            status_error = true;
+            return;
+        }
+        for (const auto& point : plan->points) {
+            if (point.kind != simulation::PlanPointKind::via && point.kind != simulation::PlanPointKind::end) {
+                status = "Путь содержит точки ожидания/разворота — пока не редактируется.";
+                status_error = true;
+                return;
+            }
+        }
+        path_editor = true;
+        path_editor_points.clear();
+        path_editor_points.push_back(plan->start);
+        for (const auto& point : plan->points) {
+            simulation::TrackLocation location;
+            location.node = point.node;
+            location.offset = point.offset;
+            path_editor_points.push_back(location);
+        }
+        path_editor_name = path->name.empty() ? path->file : path->name;
+        status = "Путь " + path->file + " загружен. Сохраните его как новый путь; ветви стрелок пересоберутся.";
+        status_error = false;
     }
 
     void start_path_edit() {
