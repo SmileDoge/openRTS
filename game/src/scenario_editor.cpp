@@ -2958,6 +2958,19 @@ struct ScenarioEditor::Impl {
             return;
         }
         ImGui::TextColored(text_grey, "Карта маршрута");
+        if (map) {
+            ImGui::SameLine(0.0f, 8.0f);
+            if (menu_button("Слои", ImVec2{64.0f, 26.0f})) ImGui::OpenPopup("##map_layers");
+            if (ImGui::BeginPopup("##map_layers")) {
+                ImGui::Checkbox("Сигналы", &map->layers.signals);
+                ImGui::Checkbox("Платформы", &map->layers.platforms);
+                ImGui::Checkbox("Съезды", &map->layers.sidings);
+                ImGui::Checkbox("Станции", &map->layers.station_names);
+                ImGui::Checkbox("Имена сигналов", &map->layers.signal_names);
+                ImGui::Checkbox("Номера стрелок", &map->layers.junction_ids);
+                ImGui::EndPopup();
+            }
+        }
         ImGui::SameLine();
         if (status.empty()) {
             ImGui::TextColored(text_dim, "— клик по пути ставит выбранный поезд; колесо — масштаб, правая кнопка — сдвиг");
