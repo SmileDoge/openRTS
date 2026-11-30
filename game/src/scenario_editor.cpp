@@ -364,6 +364,8 @@ struct ScenarioEditor::Impl {
         std::string text;
         int service = -1;
         int train = -1;
+        int stop = -1;
+        std::string station;
     };
     std::vector<ScheduleConflict> conflicts;
 
@@ -1161,6 +1163,65 @@ struct ScenarioEditor::Impl {
                 conflicts.push_back(std::move(conflict));
             }
         }
+
+        struct StopWindow {
+            int service = -1;
+            int train = -1;
+            int stop = -1;
+            std::string station;
+            int arrival = 0;
+            int departure = 0;
+            std::string name;
+        };
+        std::vector<StopWindow> stops;
+        for (std::size_t s = 0; s < document.services.size(); ++s) {
+            const auto& service = document.services[s];
+            for (std::size_t t = 0; t < service.trains.size(); ++t) {
+                const auto& train = service.trains[t];
+                for (std::size_t k = 0; k < train.schedule.size(); ++k) {
+                    const auto& stop = train.schedule[k];
+                    if (trim(stop.station).empty()) continue;
+                    if (stop.arrival <= 0 && stop.departure <= 0) continue;
+                    stops.push_back({static_cast<int>(s), static_cast<int>(t), static_cast<int>(k), stop.station,
+                                     stop.arrival, stop.departure,
+                                     "служба " + std::to_string(service.id) + ", поезд " + std::to_string(train.id)});
+                }
+            }
+        }
+        for (std::size_t i = 0; i < stops.size(); ++i) {
+            for (std::size_t j = i + 1; j < stops.size(); ++j) {
+                const auto& a = stops[i];
+                const auto& b = stops[j];
+                if (a.service == b.service && a.train == b.train) continue;
+                if (core::fold_case(a.station) != core::fold_case(b.station)) continue;
+                if (a.departure <= b.arrival || b.departure <= a.arrival) continue;
+                const bool delay_a = a.arrival >= b.arrival;
+                ScheduleConflict conflict;
+                conflict.service = delay_a ? a.service : b.service;
+                conflict.train = delay_a ? a.train : b.train;
+                conflict.stop = delay_a ? a.stop : b.stop;
+                conflict.station = a.station;
+                conflict.text = "Возможная занятость платформы «" + a.station + "»: " + a.name + " и " + b.name + ".";
+                conflicts.push_back(std::move(conflict));
+            }
+        }
+    }
+
+    void delay_conflict(const ScheduleConflict& conflict) {
+        if (conflict.service < 0 || conflict.service >= static_cast<int>(document.services.size())) return;
+        auto& service = document.services[static_cast<std::size_t>(conflict.service)];
+        if (conflict.train < 0 || conflict.train >= static_cast<int>(service.trains.size())) return;
+        auto& train = service.trains[static_cast<std::size_t>(conflict.train)];
+        if (conflict.stop < 0 || conflict.stop >= static_cast<int>(train.schedule.size())) return;
+        constexpr int delay = 300;
+        for (std::size_t i = static_cast<std::size_t>(conflict.stop); i < train.schedule.size(); ++i) {
+            train.schedule[i].arrival += delay;
+            train.schedule[i].departure += delay;
+        }
+        touch();
+        status = "Поезд сдвинут на 5 минут: стоянка «" +
+                 train.schedule[static_cast<std::size_t>(conflict.stop)].station + "».";
+        status_error = false;
     }
 
     // --- drawing -----------------------------------------------------------
@@ -2596,8 +2657,12 @@ struct ScenarioEditor::Impl {
                 if (ImGui::SmallButton("Перейти")) {
                     selected_service = conflict.service;
                     selected_train = conflict.train;
-                    selected_stop = -1;
+                    selected_stop = conflict.stop;
                     selected_service_event = -1;
+                }
+                if (conflict.stop >= 0) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Развести")) delay_conflict(conflict);
                 }
                 ImGui::PopID();
             }
