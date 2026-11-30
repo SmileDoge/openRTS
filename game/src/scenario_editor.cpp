@@ -351,6 +351,7 @@ struct ScenarioEditor::Impl {
     // "Взять сигнал с карты" for a SignalOverride block: the scope of the
     // event and the path to the block inside its tree.
     bool picking_signal = false;
+    bool picking_player = false;
     bool pick_global = true;
     int pick_service = -1;
     int pick_event = -1;
@@ -764,6 +765,12 @@ struct ScenarioEditor::Impl {
                         has_previous = true;
                     }
                 }
+            }
+            if (document.player_position) {
+                const ImVec2 at = map->screen(to_track(*document.player_position));
+                draw->AddCircleFilled(at, 6.0f, IM_COL32(82, 132, 255, 235), 12);
+                draw->AddCircle(at, 10.0f, IM_COL32(255, 255, 255, 220), 12, 1.5f);
+                draw->AddText(ImVec2{at.x + 8.0f, at.y - 8.0f}, IM_COL32(245, 247, 250, 255), "P");
             }
             const auto* train = selected_train_ptr();
             if (!train || !train->start || !train->heading) return;
@@ -2418,6 +2425,34 @@ struct ScenarioEditor::Impl {
     }
 
     void draw_player_and_rules() {
+        section("Старт игрока на карте");
+        bool has_position = document.player_position.has_value();
+        if (ImGui::Checkbox("PlayerStartsInTile", &has_position)) {
+            if (has_position) {
+                if (const auto* train = selected_train_ptr(); train && train->start)
+                    document.player_position = *train->start;
+                else
+                    document.player_position = formats::ActivityPoint{};
+            } else {
+                document.player_position.reset();
+            }
+            touch();
+        }
+        if (document.player_position) {
+            const auto& point = *document.player_position;
+            ImGui::TextColored(text_dim, "Точка: %d %d  %.1f %.1f %.1f", point.tile_x, point.tile_z, point.x,
+                               point.y, point.z);
+            if (menu_button("Взять с карты", {140.0f, 26.0f})) {
+                picking_player = true;
+                status = "Кликните точку старта игрока на карте.";
+                status_error = false;
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (menu_button("Сбросить", {90.0f, 26.0f})) {
+                document.player_position.reset();
+                touch();
+            }
+        }
         section("Игрок в поезде");
         bool has_player = document.player_train.has_value();
         if (ImGui::Checkbox("PlayerStartsInTrain", &has_player)) {
@@ -2858,6 +2893,16 @@ struct ScenarioEditor::Impl {
                         status = "Рядом с кликом нет сигнала — кликните ближе к оранжевой отметке.";
                         status_error = true;
                     }
+                } else if (picking_player) {
+                    if (const auto track = map->nearest_track(frame.mouse, 14.0)) {
+                        if (const auto point = network->point(track->node, track->offset)) {
+                            document.player_position = to_activity(*point);
+                            picking_player = false;
+                            touch();
+                            status = "Точка старта игрока задана.";
+                            status_error = false;
+                        }
+                    }
                 } else if (path_editor) {
                     if (const auto track = map->nearest_track(frame.mouse, 14.0)) add_path_point(*track);
                 } else if (const auto track = map->nearest_track(frame.mouse, 14.0)) {
@@ -2991,7 +3036,11 @@ struct ScenarioEditor::Impl {
         if (!io.WantTextInput && !ImGui::IsAnyItemActive() &&
             !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                if (path_editor) {
+                if (picking_player) {
+                    picking_player = false;
+                    status = "Выбор старта игрока отменён.";
+                    status_error = false;
+                } else if (path_editor) {
                     cancel_path_edit();
                 } else if (picking_signal) {
                     picking_signal = false;
