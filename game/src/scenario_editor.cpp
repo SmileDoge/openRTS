@@ -1402,7 +1402,7 @@ struct ScenarioEditor::Impl {
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(!document.traffic_limits || selected_limit < 0);
-        if (menu_button("Удалить", {86.0f, 28.0f})) {
+        if (menu_button("Удалить##traffic_limits", {86.0f, 28.0f})) {
             auto& limits = *document.traffic_limits;
             limits.erase(limits.begin() + selected_limit);
             selected_limit = limits.empty() ? -1 : std::min(selected_limit, static_cast<int>(limits.size()) - 1);
@@ -1451,7 +1451,7 @@ struct ScenarioEditor::Impl {
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(selected_object < 0);
-        if (menu_button("Удалить", {86.0f, 28.0f})) {
+        if (menu_button("Удалить##object", {86.0f, 28.0f})) {
             document.objects.erase(document.objects.begin() + selected_object);
             selected_object = document.objects.empty()
                                   ? -1
@@ -1512,7 +1512,7 @@ struct ScenarioEditor::Impl {
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(selected_global_block_point < 0);
-        if (menu_button("Удалить", {86.0f, 28.0f})) {
+        if (menu_button("Удалить##global_block", {86.0f, 28.0f})) {
             document.global_block_points.erase(document.global_block_points.begin() + selected_global_block_point);
             selected_global_block_point =
                 document.global_block_points.empty()
@@ -1627,7 +1627,7 @@ struct ScenarioEditor::Impl {
         if (menu_button("+ Трафик", ImVec2{104.0f, 30.0f})) add_service(formats::ActivityServiceType::traffic);
         ImGui::SameLine(0.0f, 6.0f);
         ImGui::BeginDisabled(selected_service < 0);
-        if (menu_button("Удалить", ImVec2{92.0f, 30.0f})) {
+        if (menu_button("Удалить##service", ImVec2{92.0f, 30.0f})) {
             document.services.erase(document.services.begin() + selected_service);
             clamp_selection();
             touch();
@@ -1832,7 +1832,7 @@ struct ScenarioEditor::Impl {
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(selected_block_point < 0);
-        if (menu_button("Удалить", {86.0f, 28.0f})) {
+        if (menu_button("Удалить##service_block", {86.0f, 28.0f})) {
             service->block_points.erase(service->block_points.begin() + selected_block_point);
             selected_block_point =
                 service->block_points.empty()
@@ -2212,7 +2212,7 @@ struct ScenarioEditor::Impl {
         if (menu_button("+ Остановка", ImVec2{118.0f, 28.0f})) add_stop();
         ImGui::SameLine(0.0f, 6.0f);
         ImGui::BeginDisabled(selected_stop < 0);
-        if (menu_button("Удалить", ImVec2{86.0f, 28.0f})) {
+        if (menu_button("Удалить##stop", ImVec2{86.0f, 28.0f})) {
             train->schedule.erase(train->schedule.begin() + selected_stop);
             clamp_selection();
             touch();
@@ -2289,7 +2289,7 @@ struct ScenarioEditor::Impl {
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(selected_wagon_group < 0);
-        if (menu_button("Удалить", {86.0f, 28.0f})) {
+        if (menu_button("Удалить##wagon_group", {86.0f, 28.0f})) {
             train->wagon_groups.erase(train->wagon_groups.begin() + selected_wagon_group);
             selected_wagon_group =
                 train->wagon_groups.empty()
@@ -3698,7 +3698,7 @@ struct ScenarioEditor::Impl {
             dialogs::dialogue_actions(dialogue_size, cancel_width + gap + delete_width);
             if (menu_button("Отмена", {cancel_width, 44.0f})) ImGui::CloseCurrentPopup();
             ImGui::SameLine(0.0f, gap);
-            if (menu_button("Удалить", {delete_width, 44.0f}, true)) {
+            if (menu_button("Удалить##scenario", {delete_width, 44.0f}, true)) {
                 delete_document();
                 ImGui::CloseCurrentPopup();
             }
