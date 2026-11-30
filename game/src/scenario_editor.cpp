@@ -2325,6 +2325,34 @@ struct ScenarioEditor::Impl {
                 message.children.push_back(std::move(title));
                 event.outcomes.push_back(std::move(message));
 
+                const formats::TrackItem* signal = nullptr;
+                double best = 500.0 * 500.0;
+                for (const auto& item : network->database().items) {
+                    if (item.kind != formats::TrackItemKind::signal || !item.has_position) continue;
+                    const double dx =
+                        (static_cast<double>(item.tile_x) - platform->tile_x) * 2048.0 + (item.x - platform->x);
+                    const double dz =
+                        (static_cast<double>(item.tile_z) - platform->tile_z) * 2048.0 + (item.z - platform->z);
+                    const double d2 = dx * dx + dz * dz;
+                    if (d2 < best) {
+                        best = d2;
+                        signal = &item;
+                    }
+                }
+                if (signal) {
+                    formats::ActivityNode position;
+                    position.name = "Position";
+                    position.values = {std::to_string(signal->tile_x), std::to_string(signal->tile_z),
+                                       point_number(signal->x), point_number(signal->y), point_number(signal->z)};
+                    formats::ActivityNode override;
+                    override.name = "SignalOverride";
+                    override.children.push_back(std::move(position));
+                    override.children.push_back(formats::ActivityNode{"SignalMode", {"NORMAL"}, {}});
+                    override.children.push_back(formats::ActivityNode{"SetAspect", {"-1", "CLEAR_1"}, {}});
+                    override.children.push_back(formats::ActivityNode{"SetDrawState", {"-1", "-2"}, {}});
+                    event.outcomes.push_back(std::move(override));
+                }
+
                 service.events.push_back(std::move(event));
                 ++added;
             }
