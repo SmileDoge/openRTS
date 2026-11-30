@@ -416,6 +416,9 @@ struct SceneContent {
     std::string path;            // route scenes: the path for the consist (file name, id or name); the first by default
     bool track_control = false;  // route scenes: open the Track control window at start
     int start_state = -1;        // route scenes: the DLLs' start (--start cold|on|running)
+    // Route scenes: the player's train on chocks under its first and last
+    // wheels when its consist puts none (--chocks: the menu's choice).
+    bool start_chocks = false;
     // Route scenes: a saved situation to put the trains back from
     // (--situation: a file, or a name in the route's situation folder).
     std::filesystem::path situation;

@@ -350,6 +350,11 @@ public:
     [[nodiscard]] ModelAnimationInfo animation() const noexcept;
     // Matrices (with names), hierarchy and animations of the shape.
     [[nodiscard]] const formats::ShapeModel* rig() const noexcept;
+    // A WHEELS* node's own geometry (the nearest level) from its lowest to
+    // its highest point in the shape's space, as drawn; none for other
+    // nodes or one that draws nothing. Rolling stock puts the drawn wheel
+    // on the rails with it where the file's WheelRadius is too large.
+    [[nodiscard]] std::optional<std::pair<float, float>> wheel_extent(std::size_t node) const noexcept;
     // ESD_Alternative_Texture bits and the subfolders this generation's
     // images came from (alternative_texture_folders).
     [[nodiscard]] std::uint32_t alternative_texture() const noexcept;

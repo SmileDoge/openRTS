@@ -86,6 +86,14 @@ public:
         return value;
     }
 
+    // The next token, left to be read again.
+    [[nodiscard]] std::optional<std::string> peek() {
+        const auto saved = at_;
+        auto token = next();
+        at_ = saved;
+        return token;
+    }
+
     // Consumes an opening bracket; returns false when something else follows.
     [[nodiscard]] bool open_block() {
         const auto token = next();

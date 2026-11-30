@@ -1540,9 +1540,19 @@ void Train::step() {
             car.brake_force = share * brakes.max_brake_force;
             car.brake_force += car.handbrake * brakes.max_handbrake_force;
         }
-        // Brake shoes under its bogies (RTS: 10 kN each).
-        if (car.chocks & chock_front) car.brake_force += chock_force;
-        if (car.chocks & chock_rear) car.brake_force += chock_force;
+        // Brake shoes under its bogies. RTS: 10 kN each. Under the realistic
+        // air a shoe holds as it does: the wheel up on its sole stops its
+        // axle, which slides on the rails, some 0.2 of the axle's load (an
+        // ЭР9 head car's near 27 kN), so a train left on them stays put
+        // where 10 kN let a heavy one creep down a grade.
+        float chock = chock_force;
+        if (realistic_air) {
+            const auto wheels = car.definition->wheels;
+            const float axles = static_cast<float>(wheels >= 2 && wheels <= 12 ? wheels : 4);
+            chock = (std::max)(chock_force, 0.2f * mass_of(car) * gravity / axles);
+        }
+        if (car.chocks & chock_front) car.brake_force += chock;
+        if (car.chocks & chock_rear) car.brake_force += chock;
     }
     for (std::size_t i = 0; i < n; ++i) cars_[i].brake_force += impl.demands[i].brake_force;
     // The RTS air: a car whose brake holds more than its adhesion has its

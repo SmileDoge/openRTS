@@ -460,6 +460,25 @@ void sounds() {
     rig.air.pipe = 0.05f;
     run(0.2f);
     check(heard(all, 130) == 1 && heard(all, 131) == 1, "the pipe vented: 130, then 131 once empty");
+    // openRTS's САУТ braking in II: the V sound while it vents, off after.
+    {
+        Rig saut(5.0f);
+        saut.controls.charging = 5.1f;
+        std::vector<std::uint16_t> heard_saut;
+        const auto step = [&](const float seconds) {
+            for (float t = 0.0f; t < seconds - 1e-4f; t += dt) {
+                saut.out = step_cab_brakes(saut.state, saut.controls, saut.air, saut.numbers, dt);
+                heard_saut.insert(heard_saut.end(), saut.out.sounds.begin(), saut.out.sounds.end());
+            }
+        };
+        step(0.5f);
+        saut.controls.saut_venting = true;
+        step(0.5f);
+        check(heard(heard_saut, 128) == 1 && heard(heard_saut, 129) == 0, "САУТ venting in II: 128");
+        saut.controls.saut_venting = false;
+        step(0.5f);
+        check(heard(heard_saut, 129) == 1, "САУТ venting over: 129");
+    }
     // BR_130MODE: the 31xx codes.
     Rig mode(5.0f);
     mode.controls.charging = 5.1f;
@@ -497,6 +516,11 @@ void valve334() {
         rig.run(1.0f);
         check(near(rig.out.equalising, 5.5f, 0.02f), "334 train: an overcharge down 0.5 atm/s: " + std::to_string(rig.out.equalising));
         check(rig.out.feed && !rig.out.emergency && !rig.out.braking, "334 train: the pipe fed");
+        // The pipe overcharged at 5.0: fast to 0.1 over it (5.1 in 0.8 s),
+        // then the stabiliser's 0.01 atm/s.
+        rig.air.pipe = 5.0f;
+        rig.run(2.0f);
+        check(near(rig.out.equalising, 5.088f, 0.01f), "334 train: an overcharge at the pipe comes off slowly: " + std::to_string(rig.out.equalising));
     }
     {
         Rig rig(5.0f);

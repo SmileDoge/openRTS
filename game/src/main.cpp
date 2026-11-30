@@ -117,6 +117,7 @@ int main(int argc, char* argv[]) {
         } else if (args[i] == "--capture") {
             options.capture_path = std::string(args[++i]);
             options.capture_at = 1.0f;
+            options.capture_ui = true; // the menu is all interface
             menu.set_update_check(false);
         } else if (args[i] == "--updated") {
             menu.set_updated_from(std::string(args[++i]));

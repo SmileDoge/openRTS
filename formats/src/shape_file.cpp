@@ -122,6 +122,9 @@ ShapeInflateResult inflate_narrow_compressed_shape(const std::string_view bytes)
     if (output_size != output.size()) {
         return {.error = "Inflated shape body size does not match the SIMIS envelope."};
     }
+    // A packed text shape (openRTS's ZDS converter writes them): its text
+    // read as a text shape's, given back as the binary body it makes.
+    if (output.starts_with("JINX0s1t")) return transcode_text_shape("SIMISA@@@@@@@@@@" + output);
     return {.body = std::move(output)};
 }
 

@@ -203,6 +203,31 @@ A folder or ZIP in `MODS_OPENRTS/` with the paths it replaces or adds, e.g.
 2 = VL80k_Sounds.zip
 ```
 
+### Shared content a route mounts (path mounts, 2026-11-30)
+
+A route can use the shapes and textures of another folder of `ROUTES`
+without copying them: its `.trk` names it, openRTS's own token (RTS skips
+it):
+
+```
+ORTSAddMountRoutePath ( "ZDS_General" )
+```
+
+When the route loads, openRTS path-mounts `ROUTES/ZDS_General` onto
+`ROUTES/<the route>` (`Vfs::mount_path`, `formats::mount_route_paths`): the
+files under it show under the route's folder too (`SHAPES/x.s`,
+`TEXTURES/NIGHT/y.ace`, sounds), read from where they are. The route's own
+file of the same path stays its own. Routes that do not name it never see
+it, so MSTS's and RTS's routes do not take the ZDS models. The ZDS
+converter writes the game's library once into `ZDS_General` and every route
+it converts for openRTS mounts it.
+
+In code a path mount is a mount like a folder's:
+`mount_path(source, target, over = false)` returns its id, `unmount(id)`
+takes it (or a folder or an archive) away, `build_index()` applies both.
+It shows what the other sources give under `source` (not another path
+mount's files); `over` makes its files win over the target's own.
+
 ### Removing and updating
 
 - **Remove:** delete the folder or the archive. Nothing else references it.

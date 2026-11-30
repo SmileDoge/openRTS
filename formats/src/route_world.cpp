@@ -220,6 +220,7 @@ constexpr ObjectKeyword object_keywords[] = {
     {"LevelCr", WorldObjectKind::level_crossing},
     {"Pickup", WorldObjectKind::pickup},
     {"CarSpawner", WorldObjectKind::car_spawner},
+    {"Dyntrack", WorldObjectKind::dynamic_track},
 };
 
 [[nodiscard]] std::optional<WorldObjectKind> object_kind(const std::string& keyword) {
@@ -253,6 +254,51 @@ constexpr ObjectKeyword object_keywords[] = {
         }
         if (depth != 1 || !tokens.open_block()) continue;
 
+        if (kind == WorldObjectKind::dynamic_track && equals_ignore_case(*field, "TrackSections")) {
+            // TrackSections ( TrackSection ( SectionCurve ( c ) uid a b ) ... )
+            int inner = 1;
+            std::string previous;
+            DynamicTrackSection section;
+            bool in_section = false;
+            std::vector<std::string> values;
+            while (inner > 0) {
+                const auto token = tokens.next();
+                if (!token) break;
+                if (*token == "(") {
+                    ++inner;
+                    if (equals_ignore_case(previous, "TrackSection")) {
+                        in_section = true;
+                        section = {};
+                        values.clear();
+                    }
+                    previous.clear();
+                    continue;
+                }
+                if (*token == ")") {
+                    --inner;
+                    if (in_section && inner == 1) {
+                        // values: the SectionCurve's flag, then uid a b
+                        if (values.size() >= 4) {
+                            section.curved = values[0] != "0";
+                            section.section = parse_integer<std::uint32_t>(values[1]).value_or(0xFFFFFFFFu);
+                            section.a = static_cast<float>(std::atof(values[2].c_str()));
+                            section.b = static_cast<float>(std::atof(values[3].c_str()));
+                            if (section.used() && section.length() > 0.0f) object.dynamic_track.push_back(section);
+                        }
+                        in_section = false;
+                    }
+                    continue;
+                }
+                if (in_section && !equals_ignore_case(*token, "SectionCurve")) values.push_back(*token);
+                previous = *token;
+            }
+            continue;
+        }
+        if (kind == WorldObjectKind::dynamic_track && equals_ignore_case(*field, "Elevation")) {
+            if (const auto v = tokens.next()) object.elevation = static_cast<float>(std::atof(v->c_str()));
+            tokens.skip_block();
+            continue;
+        }
         if (kind == WorldObjectKind::signal && equals_ignore_case(*field, "SignalUnits")) {
             // SignalUnits ( n  SignalUnit ( sub  TrItemId ( db item ) ) ... )
             std::vector<std::string> path; // names of the blocks open inside SignalUnits
@@ -319,6 +365,7 @@ constexpr ObjectKeyword object_keywords[] = {
         return object;
     }
     if (kind == WorldObjectKind::car_spawner) return object;
+    if (kind == WorldObjectKind::dynamic_track) return object.dynamic_track.empty() ? std::nullopt : std::optional(object);
     if (!has_shape) return std::nullopt;
     return object;
 }
@@ -362,6 +409,19 @@ RouteDefinition parse_route_definition(const std::string_view trk_bytes) {
         if (equals_ignore_case(*key, "RouteID") && tokens.open_block()) {
             if (const auto id = tokens.next()) result.route_id = *id;
             tokens.skip_block();
+        } else if (equals_ignore_case(*key, "Name") && tokens.open_block()) {
+            // A quoted string, or words; MSTS's `"a" + "b"` joined.
+            std::string name;
+            while (const auto word = tokens.next()) {
+                if (*word == ")") break;
+                if (*word == "(") {
+                    tokens.skip_block();
+                    continue;
+                }
+                if (*word == "+") continue;
+                name += name.empty() || name.back() == ' ' ? *word : " " + *word;
+            }
+            result.name = name;
         } else if (equals_ignore_case(*key, "RouteStart") && tokens.open_block()) {
             if (const auto start = read_route_start(tokens)) result.start = start;
             tokens.skip_block();
@@ -384,6 +444,11 @@ RouteDefinition parse_route_definition(const std::string_view trk_bytes) {
         } else if (equals_ignore_case(*key, "Electrified") && tokens.open_block()) {
             if (const auto value = tokens.next()) result.electrified = std::strtoul(value->c_str(), nullptr, 16) != 0;
             tokens.skip_block();
+        } else if (equals_ignore_case(*key, "ORTSAddMountRoutePath") && tokens.open_block()) {
+            if (const auto name = tokens.next(); name && *name != ")") {
+                if (*name != "(" && !name->empty()) result.mounted_routes.push_back(*name);
+                tokens.skip_block();
+            }
         }
     }
 
@@ -450,6 +515,26 @@ RouteDefinition load_route_definition(const core::Vfs& vfs, const core::VirtualP
     auto result = parse_route_definition(*bytes);
     result.root = route.to_filesystem();
     return result;
+}
+
+std::vector<RouteMount> mount_route_paths(core::Vfs& vfs, const core::VirtualPath& route) {
+    std::vector<RouteMount> out;
+    const auto definition = load_route_definition(vfs, route);
+    if (!definition.ok()) return out;
+    for (const auto& name : definition.mounted_routes) {
+        RouteMount mount{.name = name};
+        const auto source = core::VirtualPath::parse("ROUTES/" + name);
+        if (!source || source->key() == route.key()) {
+            mount.error = "not a folder of ROUTES";
+        } else if (!vfs.is_directory(*source)) {
+            mount.error = "ROUTES/" + name + " is not there";
+        } else {
+            mount.id = vfs.mount_path(*source, route);
+        }
+        out.push_back(std::move(mount));
+    }
+    if (std::any_of(out.begin(), out.end(), [](const RouteMount& m) { return m.id != 0; })) vfs.build_index();
+    return out;
 }
 
 WorldTile load_world_tile(const core::Vfs& vfs, const core::VirtualPath& file) {

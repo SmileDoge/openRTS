@@ -336,6 +336,10 @@ public:
     // The DLLs' start state for the next loaded consist: -1 running (the
     // default), 0 cold, 1 on (an activity's TrainState, docs/train-dll.md).
     void set_start_state(int state) noexcept { start_state_ = state; }
+    // The next loaded consist on chocks under its first and last wheels
+    // when it puts none of its own (PlaceDrag): it does not roll off down a
+    // grade before the brakes are charged (the menu's choice, --chocks).
+    void set_start_chocks(bool on) noexcept { start_chocks_ = on; }
     // The state train `id` starts its DLLs in (0 cold, 1 on, -1 running):
     // the network's, as the server keeps it, whichever way the player gets
     // into it (testers 2026-11-21: a cold ВЛ80Т given to a player already
@@ -1324,6 +1328,7 @@ private:
     std::unique_ptr<simulation::SpeedLimits> limits_;
     std::unique_ptr<simulation::Electrification> electrification_;
     int start_state_ = -1;
+    bool start_chocks_ = false;
     simulation::LineSupply line_;   // the driven train's, last step
     bool line_engines_ = false;     // the driven train has electric engines
     const simulation::SignalSystem* signals_ = nullptr;

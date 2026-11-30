@@ -50,6 +50,7 @@ openRTS — независимая реализация RTrainSim (RTS). Сво�
 | `openrts_viewer.exe` | сама игра; меню запускает её |
 | `wgpu_native.dll` | графика (WebGPU) |
 | `openrts-dllhost32.exe` | 32-битный процесс для DLL локомотивов RTS; должен лежать рядом с `openrts_viewer.exe` |
+| `openrts-zds-convert.exe` | конвертер маршрутов ZDSimulator из своей копии игры в Steam: окно с выбором маршрута, неба и места на карте; маршрут появляется в меню |
 | `tools\` | консольные проверки контента (см. README) |
 | `README.md`, `INSTALL.md` | описание и этот гайд |
 

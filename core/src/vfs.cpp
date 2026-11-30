@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -319,6 +320,9 @@ public:
     std::unordered_map<std::string, Hit> files;
     std::unordered_map<std::string, std::vector<const Source*>> providers; // only overridden paths
     std::unordered_map<std::string, Directory> directories;
+    // The files path mounts show under their targets: copies of the files
+    // they show with the path as seen there (a deque: hits point into it).
+    std::deque<SourceFile> bound;
 
     [[nodiscard]] const Hit* find(const VirtualPath& path) const {
         const auto it = files.find(path.key());
@@ -328,8 +332,28 @@ public:
 
 namespace {
 
+// A path mount as the index applies it (Vfs::mount_path).
+struct PathBind {
+    std::string from_key, to_key; // case-folded, no trailing '/'
+    std::string to_spelled;       // the target as spelled
+    bool over = false;
+};
+
+// The last `count` '/'-separated parts of a spelled path.
+[[nodiscard]] std::string last_parts(const std::string& spelled, std::size_t count) {
+    std::size_t at = spelled.size();
+    while (count > 0 && at > 0) {
+        const auto slash = spelled.rfind('/', at - 1);
+        --count;
+        if (slash == std::string::npos) return spelled;
+        if (count == 0) return spelled.substr(slash + 1);
+        at = slash;
+    }
+    return spelled;
+}
+
 [[nodiscard]] std::shared_ptr<const VfsIndex> build(std::vector<std::shared_ptr<const Source>> sources,
-                                                    const std::uint64_t generation) {
+                                                    const std::uint64_t generation, const std::vector<PathBind>& binds = {}) {
     auto index = std::make_shared<VfsIndex>();
     index->generation = generation;
     std::stable_sort(sources.begin(), sources.end(),
@@ -348,6 +372,40 @@ namespace {
             if (providers.empty()) providers.push_back(it->second.source);
             providers.push_back(source.get());
             it->second = {source.get(), &file};
+        }
+    }
+
+    // Path mounts, in mount order, each over what the sources give (not over
+    // another path mount's files): a copy of each file under the source
+    // folder, its path as seen under the target, read from its own source.
+    std::unordered_set<std::string> bound_keys;
+    for (const auto& bind : binds) {
+        const std::string prefix = bind.from_key.empty() ? std::string() : bind.from_key + "/";
+        std::vector<std::pair<std::string, VfsIndex::Hit>> shown;
+        for (const auto& [key, hit] : index->files) {
+            if (bound_keys.contains(key)) continue; // another path mount's
+            if (key.size() > prefix.size() && key.compare(0, prefix.size(), prefix) == 0) shown.emplace_back(key, hit);
+        }
+        for (const auto& [key, hit] : shown) {
+            const std::string relative = key.substr(prefix.size());
+            const std::string shown_key = bind.to_key.empty() ? relative : bind.to_key + "/" + relative;
+            const auto it = index->files.find(shown_key);
+            if (it != index->files.end() && !bind.over) continue; // the target's own file stays
+            const auto parts = static_cast<std::size_t>(std::count(relative.begin(), relative.end(), '/')) + 1;
+            SourceFile copy = *hit.file;
+            const auto below = last_parts(hit.file->path, parts);
+            copy.path = bind.to_spelled.empty() ? below : bind.to_spelled + "/" + below;
+            index->bound.push_back(std::move(copy));
+            const VfsIndex::Hit bound_hit{hit.source, &index->bound.back()};
+            bound_keys.insert(shown_key);
+            if (it == index->files.end()) {
+                index->files.emplace(shown_key, bound_hit);
+            } else {
+                auto& providers = index->providers[shown_key];
+                if (providers.empty()) providers.push_back(it->second.source);
+                providers.push_back(hit.source);
+                it->second = bound_hit;
+            }
         }
     }
 
@@ -452,6 +510,12 @@ struct Vfs::Impl {
     mutable std::mutex work;
     std::vector<Mount> mounts;
     std::vector<PackDirectory> pack_directories;
+    struct PathMount {
+        std::size_t id{};
+        VirtualPath source, target;
+        bool over = false;
+    };
+    std::vector<PathMount> path_mounts; // in mount order
     std::size_t next_mount_id = 1;
     std::uint64_t next_order = 0;
     std::uint64_t next_generation = 1;
@@ -529,9 +593,22 @@ struct Vfs::Impl {
         std::vector<std::shared_ptr<const Source>> sources;
         sources.reserve(mounts.size());
         for (const auto& mount : mounts) sources.push_back(mount.source);
+        std::vector<PathBind> binds;
+        for (const auto& mount : path_mounts)
+            binds.push_back({.from_key = mount.source.key(), .to_key = mount.target.key(), .to_spelled = mount.target.str(), .over = mount.over});
+        // A changed file under a path mount's source changes what its target
+        // shows too.
+        auto touched_too = touched;
+        for (const auto& bind : binds) {
+            const std::string prefix = bind.from_key.empty() ? std::string() : bind.from_key + "/";
+            for (const auto& key : touched)
+                if (key.size() > prefix.size() && key.compare(0, prefix.size(), prefix) == 0)
+                    touched_too.insert(bind.to_key.empty() ? key.substr(prefix.size()) : bind.to_key + "/" + key.substr(prefix.size()));
+        }
         const auto before = snapshot();
-        auto after = build(std::move(sources), next_generation++);
-        auto changed = diff(before.get(), *after, touched);
+        auto after = build(std::move(sources), next_generation++, binds);
+        auto changed = diff(before.get(), *after, touched_too);
+
         index.store(std::move(after));
         if (!changed.empty()) {
             const std::scoped_lock lock(changes_mutex);
@@ -794,6 +871,21 @@ void Vfs::mount_pack_directory(const fs::path& directory, const VfsLayer layer) 
     const std::scoped_lock lock(impl_->work);
     impl_->pack_directories.push_back({.directory = directory, .layer = layer});
     impl_->sync_pack_directory(impl_->pack_directories.size() - 1);
+}
+
+std::size_t Vfs::mount_path(const VirtualPath& source, const VirtualPath& target, const bool over) {
+    const std::scoped_lock lock(impl_->work);
+    const auto id = impl_->next_mount_id++;
+    impl_->path_mounts.push_back({.id = id, .source = source, .target = target, .over = over});
+    return id;
+}
+
+bool Vfs::unmount(const std::size_t id) {
+    const std::scoped_lock lock(impl_->work);
+    const auto path_mounts = std::erase_if(impl_->path_mounts, [&](const Impl::PathMount& mount) { return mount.id == id; });
+    const auto mounts = std::erase_if(impl_->mounts, [&](const Impl::Mount& mount) { return mount.id == id; });
+    if (mounts > 0 && impl_->watching) impl_->create_watches(); // its watch goes with it
+    return path_mounts + mounts > 0;
 }
 
 void Vfs::build_index() {

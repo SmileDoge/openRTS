@@ -384,6 +384,19 @@ scenarios run with Brakes.dll and with openRTS side by side
      train): I takes the УР to the main reservoir (now as the 395's I,
      the pipe through the relay valve), IIA and II to the charge, III and
      IV lap the pipe (IV with the ЭПТ braking), V vents it.
+   - 2026-11-30: the 334's II and IIA after I: the УР down at 0.5 atm/s
+     only to 0.1 over the pipe, then an overcharge off at 0.01 atm/s
+     (`valve334_overcharge`; Brakes.dll's: 8 to the pipe's 5.3 fast, then
+     5.3 to 5.05 in 24 s; the books' numbers: the 395's stabiliser).
+     Taken down at 0.5 atm/s all the way to the charge, the pipe fell from
+     5.7 to 4.5 in 3 s and the cars braked (testers, the 2026-11-28
+     event: the overcharge came off too fast). The 395 was measured as it
+     should be: its stabiliser, 0.002 atm/s.
+   - 2026-11-30: openRTS's САУТ braking (it takes the УР down past the
+     valve, `LegacyConsist`, `klub_saut_service`) plays the valve's V
+     sound (128 / 129, `CabBrakeControls::saut_venting`) while it lowers
+     the УР and the pipe follows; it braked silently (testers, the
+     2026-11-28 event).
    - 2026-11-24: a car with no vigilance of Brakes.dll's at all (no
      `PB_SETUP`, no РБ or ЭПК key: the ЭР9's and ЭР2's cars between the head
      cars, their brakes only) no longer counts as "no КЛУБ": it needs

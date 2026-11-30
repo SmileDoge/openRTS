@@ -585,6 +585,14 @@ private:
         controls.emergency = controls.emergency || vent;
         controls.wagons = wagons_;
         const auto o = outputs_.lock();
+        // openRTS's САУТ braking (below): the air goes out through the
+        // valve's exhaust as in V while it takes the УР down and the pipe
+        // follows (testers, the 2026-11-28 event: the САУТ braked silently).
+        {
+            const float asked = o && car_ < o->klub_saut_service.size() ? o->klub_saut_service[car_] : 0.0f;
+            controls.saut_venting = asked > 0.0f && saut_ur_ > 0.0f &&
+                                    (saut_ur_ > controls.charging - asked + 0.01f || inputs.train_pipe > saut_ur_ + 0.05f);
+        }
         std::vector<std::uint16_t>* sounds = nullptr;
         if (o) {
             if (o->own_air.size() <= car_) {

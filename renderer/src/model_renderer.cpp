@@ -1076,6 +1076,8 @@ struct RenderModel::Impl {
     // Matrices, hierarchy and animations, kept when the shape is animated so
     // instances can be drawn at their own frame.
     std::shared_ptr<const formats::ShapeModel> rig;
+    // RenderModel::wheel_extent: per node, the lowest and highest y (lo > hi: none).
+    std::vector<std::pair<float, float>> wheel_extents;
     std::shared_ptr<const GpuGeometry> geometry;
     std::vector<std::shared_ptr<const GpuTexture>> textures; // by shape image index
     std::vector<TextureAvailability> availability;
@@ -1174,6 +1176,13 @@ std::vector<std::string> RenderModel::dependency_keys() const {
 
 const formats::ShapeModel* RenderModel::rig() const noexcept {
     return impl_ ? impl_->rig.get() : nullptr;
+}
+
+std::optional<std::pair<float, float>> RenderModel::wheel_extent(const std::size_t node) const noexcept {
+    if (!impl_ || node >= impl_->wheel_extents.size()) return std::nullopt;
+    const auto extent = impl_->wheel_extents[node];
+    if (extent.first > extent.second) return std::nullopt;
+    return extent;
 }
 
 std::uint32_t RenderModel::alternative_texture() const noexcept { return impl_ ? impl_->alternative_texture : 0u; }
@@ -2421,6 +2430,31 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         rig->hierarchy = model.hierarchy;
         rig->animations = model.animations;
         gpu->rig = std::move(rig);
+        // The WHEELS* nodes' drawn height (wheel_extent), from the nearest
+        // level's vertices through the node chain (MSTS row vectors).
+        for (const auto& draw : model.draws) {
+            if (draw.level != 0 || draw.matrix_index < 0 || static_cast<std::size_t>(draw.matrix_index) >= model.matrices.size()) continue;
+            const auto& name = model.matrices[static_cast<std::size_t>(draw.matrix_index)].name;
+            if (name.size() < 6 || (name[0] | 0x20) != 'w' || (name[1] | 0x20) != 'h' || (name[2] | 0x20) != 'e' || (name[3] | 0x20) != 'e'
+                || (name[4] | 0x20) != 'l' || (name[5] | 0x20) != 's')
+                continue;
+            if (gpu->wheel_extents.empty()) gpu->wheel_extents.assign(model.matrices.size(), {1e9f, -1e9f});
+            auto& extent = gpu->wheel_extents[static_cast<std::size_t>(draw.matrix_index)];
+            for (std::uint32_t k = 0; k < draw.index_count; ++k) {
+                if (draw.first_index + k >= model.indices.size()) break;
+                const auto index = model.indices[draw.first_index + k];
+                if (index >= model.vertices.size()) continue;
+                glm::vec3 p{model.vertices[index].position[0], model.vertices[index].position[1], model.vertices[index].position[2]};
+                std::int32_t node = draw.matrix_index;
+                for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.matrices.size() && guard <= model.matrices.size(); ++guard) {
+                    const auto& v = model.matrices[static_cast<std::size_t>(node)].values;
+                    p = {p.x * v[0] + p.y * v[3] + p.z * v[6] + v[9], p.x * v[1] + p.y * v[4] + p.z * v[7] + v[10], p.x * v[2] + p.y * v[5] + p.z * v[8] + v[11]};
+                    node = static_cast<std::size_t>(node) < model.hierarchy.size() ? model.hierarchy[static_cast<std::size_t>(node)] : -1;
+                }
+                extent.first = (std::min)(extent.first, p.y);
+                extent.second = (std::max)(extent.second, p.y);
+            }
+        }
     }
 
     std::vector<GpuVertex> vertices;

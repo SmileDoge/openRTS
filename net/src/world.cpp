@@ -46,7 +46,8 @@ WorldApplied apply_signals(simulation::SignalSystem& signals, const Snapshot& sn
         }
         simulation::SignalOverride value;
         const auto aspect = static_cast<int>(h.state);
-        if (aspect >= 0 && aspect <= static_cast<int>(formats::SignalAspect::clear_2)) {
+        // Every aspect the server's head has, 8 and 9 too (SignalHeads::apply).
+        if (aspect >= 0 && aspect <= static_cast<int>(formats::SignalAspect::failed)) {
             value.aspect = static_cast<formats::SignalAspect>(aspect);
         }
         value.draw_state = static_cast<int>(h.draw_state);
@@ -152,7 +153,11 @@ bool SignalHeads::apply(simulation::SignalSystem& signals, const SignalHeadState
     if (it == by_item_.end() || it->first != head.item) return false;
     simulation::SignalOverride value;
     const auto aspect = static_cast<int>(head.state);
-    if (aspect >= 0 && aspect <= static_cast<int>(formats::SignalAspect::clear_2)) {
+    // Every aspect the server's head has, 8 (BLOCK_OBSTRUCTED) and 9 (FAILED)
+    // too: left out, the head ran its own script here, whose chain may end
+    // at a head with enabled 0, and gave 1, a КЖ under a green (testers,
+    // the 2026-11-28 event; docs/signals-rts-vs-openrts.md 5.2).
+    if (aspect >= 0 && aspect <= static_cast<int>(formats::SignalAspect::failed)) {
         value.aspect = static_cast<formats::SignalAspect>(aspect);
     }
     value.draw_state = static_cast<int>(head.draw_state);

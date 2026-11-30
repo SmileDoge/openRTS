@@ -77,6 +77,11 @@ struct ShapeDescription {
     std::vector<ShapeLight> lights;      // ESD_LightSources
     std::vector<WalkBox> boxes;          // ESD_Complex, else ESD_Bounding_Box
     std::optional<PickupDescription> pickup; // ESD_Pickup_Object: the shape is a pickup
+    // ESD_Dyntrack ( ShapeLength ( m ) CurveSubdivision ( m ) ): the shape is
+    // the piece of track RTS bends along dynamic track (GLOBAL/SHAPES/
+    // dyntrack.s: 20 m, cut every 5 m on a curve).
+    float dyntrack_length{};
+    float dyntrack_subdivision{};
 };
 
 struct ShapeDescriptionResult {

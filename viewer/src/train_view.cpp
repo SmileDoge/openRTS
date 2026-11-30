@@ -1045,6 +1045,15 @@ std::string TrainView::load(const std::string_view consist_name) {
     Unit unit;
     std::vector<std::unique_ptr<formats::WagonDefinition>> stock;
     if (auto error = make_unit(consist_name, unit, stock); !error.empty()) return error;
+    if (start_chocks_ && unit.train && !unit.train->cars().empty()) {
+        bool own = false;
+        for (const auto& car : unit.train->cars()) own = own || (car.chocks & (simulation::chock_front | simulation::chock_rear)) != 0;
+        if (!own) {
+            unit.train->set_car_flags(0, simulation::Train::CarFlags::chocks, simulation::chock_front, true);
+            unit.train->set_car_flags(unit.train->cars().size() - 1, simulation::Train::CarFlags::chocks, simulation::chock_rear, true);
+            std::cout << "train: on chocks at its front and rear (--chocks; its consist puts none)" << std::endl;
+        }
+    }
     std::vector<std::uint32_t> gone;
     for (const auto& old : units_) {
         dispatcher_->clear(old.train->id());
@@ -1323,6 +1332,7 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
         // rails, testers 2026-11-29). The nearest level's come first.
         std::vector<std::string> wheel_names;
         std::optional<float> lowest_axle, lowest_any;
+        std::size_t axle_node = rig.matrices.size();
         for (std::size_t m = 0; m < rig.matrices.size(); ++m) {
             const auto name = lower(rig.matrices[m].name);
             if (name.starts_with("wheels")) {
@@ -1331,7 +1341,10 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                 lowest_any = lowest_any ? (std::min)(*lowest_any, y) : y;
                 if (std::find(wheel_names.begin(), wheel_names.end(), name) == wheel_names.end()) {
                     wheel_names.push_back(name);
-                    lowest_axle = lowest_axle ? (std::min)(*lowest_axle, y) : y;
+                    if (!lowest_axle || y < *lowest_axle) {
+                        lowest_axle = y;
+                        axle_node = m;
+                    }
                 }
             }
             if (name.starts_with("pantograph")) {
@@ -1575,15 +1588,46 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             }
         }
         if (!lowest_axle) lowest_axle = lowest_any;
-        if (lowest_axle && car.definition->wheel_radius > 0.05f) {
-            // The tread (axle height - WheelRadius) on the rail head.
-            car.lift = std::clamp(rail_top - (*lowest_axle - car.definition->wheel_radius), 0.1f, 0.5f);
+        // The drawn wheel's radius: half the height of that WHEELS node's
+        // own geometry (the nearest level), in the shape's space.
+        std::optional<float> drawn_radius;
+        if (const auto extent = axle_node < rig.matrices.size() ? model->wheel_extent(axle_node) : std::nullopt) {
+            const float height = extent->second - extent->first;
+            if (height > 0.3f && height < 2.0f) drawn_radius = 0.5f * height;
+        }
+        // WheelRadius, unless the drawn wheel is smaller by over 5 cm: then
+        // the drawn one. A WHEELS node often draws more than the wheel (the
+        // ВЛ80С's 0.688 m against its true 0.625), never less, so a larger
+        // WheelRadius is the file's mistake (the Д1-770's 0.615 m against
+        // its drawn 0.475 m lifted it 0.14 m above the rails, testers
+        // 2026-11-30; the ТЭП70БС's 0.725, the 750 mm gauge cars' 0.5).
+        float radius = car.definition->wheel_radius;
+        if (drawn_radius && (radius <= 0.05f || radius - *drawn_radius > 0.05f)) {
+            std::cout << "train: car " << i + 1 << " " << car.definition->name << ": WheelRadius " << radius << " m, the drawn wheel's "
+                      << *drawn_radius << " m: the drawn one puts it on the rails" << std::endl;
+            radius = *drawn_radius;
+        }
+        if (lowest_axle && radius > 0.05f) {
+            // The tread (axle height - the wheel's radius) on the rail head.
+            const float wanted = rail_top - (*lowest_axle - radius);
+            car.lift = std::clamp(wanted, 0.1f, 0.5f);
+            // Out of the range a car rides in (a WheelRadius given as the
+            // diameter, axles far off the shape's origin): said in the log,
+            // as a car riding above the rails or in them shows (testers
+            // 2026-11-30, a Д1 "flying").
+            if (wanted != car.lift) {
+                std::cout << "train: car " << i + 1 << " " << car.definition->name << ": lift " << car.lift << " m, held from " << wanted
+                          << " m (axles at " << *lowest_axle << " m, wheel radius " << radius << " m)" << std::endl;
+            }
             if (lowest_any && *lowest_any + 0.01f < *lowest_axle) {
-                const float all = std::clamp(rail_top - (*lowest_any - car.definition->wheel_radius), 0.1f, 0.5f);
+                const float all = std::clamp(rail_top - (*lowest_any - radius), 0.1f, 0.5f);
                 std::cout << "train: car " << i + 1 << " " << car.definition->name << ": lift " << car.lift
                           << " m by the first WHEELS node of each name (" << *lowest_axle << " m; every one's lowest, "
                           << *lowest_any << " m, would lift it " << all << " m)" << std::endl;
             }
+        } else {
+            std::cout << "train: car " << i + 1 << " " << car.definition->name << ": lift " << car.lift << " m by default ("
+                      << (lowest_axle ? "no WheelRadius" : "no WHEELS nodes in its shape") << ")" << std::endl;
         }
         if (bogies >= 2 && front_z > rear_z) {
             // Distances along the train: a flipped car has its shape front towards the rear.
@@ -7020,7 +7064,10 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
                 message_ = tr("the route has no paths: put the train with Track control (Ctrl+Alt+F7)");
             } else {
                 const auto index = static_cast<std::size_t>(std::clamp(path_choice_, 0, static_cast<int>(paths_.size()) - 1));
-                if (const auto error = place_on_path(paths_[index]); !error.empty()) message_ = error;
+                if (const auto error = place_on_path(paths_[index]); !error.empty()) {
+                    message_ = error;
+                    std::cout << "train: " << error << std::endl;
+                }
             }
         }
     }
@@ -9126,8 +9173,10 @@ std::vector<TrainView::CarMenuItem> TrainView::car_menu_items(const CarMenu& men
         }
         if (car.valves & simulation::valve_emergency) items.push_back({7, "Shut emergency valve"});
         // openRTS: this bogie's brake shoes (their friction under the
-        // realistic air), the label saying which they are.
-        if (car.definition->brakes.max_brake_force > 0.0f) {
+        // realistic air), the label saying which they are; a car braking
+        // by ORTSBrakeForce alone too (its shoes, flats and their repair
+        // were missing from its menu).
+        if (car.definition->brakes.max_brake_force > 0.0f || car.definition->brakes.realistic_brake_force > 0.0f) {
             // The menu's bogie is the one towards the train's front or rear;
             // the shoes are kept by the car's own ends.
             const std::size_t own = menu.front != car.flipped ? 0 : 1;

@@ -243,6 +243,49 @@ void test_watching(const fs::path& root) {
     check(vfs.stats().generation > 1, "generations advance");
 }
 
+// Path mounts: a converted ZDS route mounts the shared ZDS_General
+// (ORTSAddMountRoutePath): its SHAPES and TEXTURES show under the route's,
+// the route's own files stay its own, an archive's files read from it.
+void test_path_mounts(const fs::path& work) {
+    write_file(work / "ROUTES" / "ZDS_General" / "SHAPES" / "Fonar.s", "lamp from general");
+    write_file(work / "ROUTES" / "ZDS_General" / "SHAPES" / "track.s", "track from general");
+    write_file(work / "ROUTES" / "ZDS_General" / "TEXTURES" / "NIGHT" / "fonar.ace", "lit lamp");
+    write_file(work / "ROUTES" / "Kyiv" / "SHAPES" / "track.s", "track of the route");
+    write_file(work / "ROUTES" / "Other" / "SHAPES" / "house.s", "house");
+    write_zip(work / "pack.zip", {{"ROUTES/ZDS_General/SHAPES/wagon.s", "wagon from the pack"}});
+
+    openrts::core::Vfs vfs;
+    vfs.mount_directory(work);
+    vfs.mount_zip(work / "pack.zip", {.layer = openrts::core::VfsLayer::mod});
+    const auto id = vfs.mount_path(vp("ROUTES/ZDS_General"), vp("ROUTES/Kyiv"));
+    vfs.build_index();
+    check(read_text(vfs, "routes/kyiv/shapes/fonar.s") == "lamp from general", "a general file under the route");
+    check(read_text(vfs, "ROUTES/Kyiv/TEXTURES/NIGHT/fonar.ace") == "lit lamp", "deeper ones too");
+    check(read_text(vfs, "ROUTES/Kyiv/SHAPES/track.s") == "track of the route", "the route's own file stays its own");
+    check(read_text(vfs, "ROUTES/Kyiv/SHAPES/wagon.s") == "wagon from the pack", "an archive's file read from the archive");
+    check(read_text(vfs, "ROUTES/ZDS_General/SHAPES/Fonar.s") == "lamp from general", "the source still where it is");
+    check(!vfs.exists(vp("ROUTES/Other/SHAPES/Fonar.s")), "a route that mounts nothing sees nothing");
+    bool listed = false;
+    for (const auto& entry : vfs.list(vp("ROUTES/Kyiv/SHAPES")))
+        if (entry.path.str() == "ROUTES/Kyiv/SHAPES/Fonar.s") listed = true;
+    check(listed, "listed under the route, spelled as the route and the file are");
+    check(vfs.is_directory(vp("ROUTES/Kyiv/TEXTURES/NIGHT")), "its folders too");
+    if (const auto real = vfs.real_path(vp("ROUTES/Kyiv/SHAPES/Fonar.s"), work / "cache"))
+        check(fs::equivalent(*real, work / "ROUTES" / "ZDS_General" / "SHAPES" / "Fonar.s"), "a real file: the source's");
+    else
+        check(false, "a real file for a mounted path");
+
+    const auto over = vfs.mount_path(vp("ROUTES/ZDS_General"), vp("ROUTES/Kyiv"), true);
+    vfs.build_index();
+    check(read_text(vfs, "ROUTES/Kyiv/SHAPES/track.s") == "track from general", "a mount `over` wins over the route's own");
+
+    check(vfs.unmount(over) && vfs.unmount(id), "both unmounted");
+    check(!vfs.unmount(id), "an id unmounted once is gone");
+    vfs.build_index();
+    check(!vfs.exists(vp("ROUTES/Kyiv/SHAPES/Fonar.s")), "unmounted: the route's folder as it was");
+    check(read_text(vfs, "ROUTES/Kyiv/SHAPES/track.s") == "track of the route", "and its own file");
+}
+
 } // namespace
 
 int main() {
@@ -255,6 +298,7 @@ int main() {
     build_installation(work / "install");
     test_layers_and_references(work / "install");
     test_watching(work / "install");
+    test_path_mounts(work / "paths");
 
     // The installation Windows knows of (RTS's registry key): none, or a
     // folder that holds ROUTES (this machine's own, printed).

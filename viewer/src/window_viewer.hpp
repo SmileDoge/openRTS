@@ -107,6 +107,9 @@ struct WindowOptions {
     std::optional<DebugView> view;
     // A menu (openrts_game): the scene draws the whole interface, no viewer panel.
     bool menu = false;
+    // The key the window's size and place are remembered under (empty: the
+    // menu's or the game's).
+    std::string placement_key;
     // The Discord profile (discord_status.hpp); off with --no-discord, and
     // never for a capture.
     bool discord = true;

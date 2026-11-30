@@ -254,6 +254,7 @@ public:
     [[nodiscard]] const std::shared_ptr<core::Vfs>& vfs() const noexcept { return content_.vfs; }
     [[nodiscard]] const std::string& consist() const noexcept { return content_.consist; }
     [[nodiscard]] int start_state() const noexcept { return content_.start_state; }
+    [[nodiscard]] bool start_chocks() const noexcept { return content_.start_chocks; }
     [[nodiscard]] const std::filesystem::path& situation() const noexcept { return content_.situation; }
     [[nodiscard]] int start_view() const noexcept { return content_.start_view; }
     [[nodiscard]] bool realistic_air() const noexcept { return content_.realistic_air; }
@@ -523,6 +524,7 @@ public:
                 signals_->set_player([trains = train_.get()](const simulation::Train& train) { return trains->is_player(train.id()); });
             }
             train_->set_start_state(content_.start_state());
+            train_->set_start_chocks(content_.start_chocks());
             train_->set_start_view(static_cast<TrainView::StartView>(std::clamp(content_.start_view(), 0, 3)));
             if (!content_.situation().empty()) {
                 // A bare name: the route's situation folder.

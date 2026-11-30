@@ -1,13 +1,17 @@
 #include <openrts/renderer/model_assets.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <map>
+#include <memory>
+#include <string>
 #include <mutex>
 
 #include <openrts/formats/cab_description.hpp>
 #include <openrts/formats/shape_file.hpp>
 
 #include "cargo_shape.hpp"
+#include "dynamic_track_shape.hpp"
 #include "forest_shape.hpp"
 #include "transfer_shape.hpp"
 
@@ -225,12 +229,80 @@ std::vector<core::VirtualPath> shape_texture_candidates(const core::VirtualPath&
     return result;
 }
 
+namespace {
+
+// A dynamic track (dynamic_track_shape.hpp): RTS's piece of track
+// (GLOBAL/SHAPES/dyntrack.s, its textures and .sd as any shape's) bent along
+// the object's sections.
+// The dynamic track's piece with its textures, read once a set of files, a
+// route's texture folders and a texture variant: every Dyntrack of a route
+// bends the same piece, and reading its textures again for each (50 ms for
+// dyntrack.s's three) kept a route of thousands of them (Kyiv-Poltava
+// converted from ZDS: 10513) waiting for its track, a piece showing a minute
+// late. A changed file (hot reload: a new VFS generation) reads it again.
+[[nodiscard]] std::shared_ptr<const StreamedModelAsset> dynamic_track_piece(const core::Vfs& vfs, const core::VirtualPath& piece,
+                                                                            const std::vector<core::VirtualPath>& texture_directories,
+                                                                            TextureDecodeCache* cache, const TextureVariant& variant) {
+    static std::mutex mutex;
+    static std::map<std::string, std::shared_ptr<const StreamedModelAsset>> pieces;
+    std::string key = std::to_string(vfs.generation()) + "|" + piece.key() + "|" + (variant.night ? "n" : "d") + "|" +
+                      std::to_string(static_cast<int>(variant.season)) + "|" + std::to_string(static_cast<int>(variant.weather));
+    if (const auto origin = vfs.origin(piece)) key += "|" + origin->location.string() + "|" + origin->member;
+    for (const auto& folder : texture_directories) key += "|" + folder.key();
+    const std::lock_guard lock(mutex);
+    if (const auto it = pieces.find(key); it != pieces.end()) return it->second;
+    // Other generations', variants' and routes' pieces: a few at most.
+    if (pieces.size() >= 8) pieces.clear();
+    auto loaded = std::make_shared<const StreamedModelAsset>(load_model_asset(vfs, piece, texture_directories, cache, variant));
+    // A piece that failed is read again next time (it may come with a mod).
+    if (loaded->ok()) pieces.emplace(std::move(key), loaded);
+    return loaded;
+}
+
+[[nodiscard]] StreamedModelAsset load_dynamic_track_asset(const core::Vfs& vfs, const core::VirtualPath& path,
+                                                          const std::vector<core::VirtualPath>& texture_directories, TextureDecodeCache* cache,
+                                                          const TextureVariant& variant) {
+    const auto object = find_dynamic_track(vfs, path);
+    if (!object.error.empty()) {
+        StreamedModelAsset failed{.source_path = path};
+        failed.error = object.error;
+        std::fprintf(stderr, "dynamic track %s: %s\n", path.str().c_str(), object.error.c_str());
+        return failed;
+    }
+    const auto piece = dynamic_track_template();
+    auto result = *dynamic_track_piece(vfs, piece, texture_directories, cache, variant);
+    result.source_path = path;
+    result.sources = {piece, piece.with_extension(".sd"), object.world_file};
+    if (!result.error.empty()) {
+        result.error = "the dynamic track's piece " + piece.str() + ": " + result.error;
+        std::fprintf(stderr, "dynamic track %s: %s\n", path.str().c_str(), result.error.c_str());
+        return result;
+    }
+    float length = 20.0f, subdivision = 5.0f;
+    if (const auto description = formats::load_shape_description(vfs, piece.with_extension(".sd")); description.ok()) {
+        if (description.value->dyntrack_length > 0.0f) length = description.value->dyntrack_length;
+        if (description.value->dyntrack_subdivision > 0.0f) subdivision = description.value->dyntrack_subdivision;
+    }
+    result.model = bend_dynamic_track(result.model, object.sections, length, subdivision);
+    if (!result.model.error.empty()) result.error = result.model.error;
+    // Said in the log: a track that is not drawn is not something to guess at.
+    if (!result.error.empty()) std::fprintf(stderr, "dynamic track %s: %s\n", path.str().c_str(), result.error.c_str());
+    // Per vertex of the piece: not the bent model's.
+    result.tangents.clear();
+    result.lights.clear();
+    result.pickup.reset();
+    return result;
+}
+
+} // namespace
+
 StreamedModelAsset load_model_asset(const core::Vfs& vfs,
                                     const core::VirtualPath& shape,
                                     const std::vector<core::VirtualPath>& texture_directories,
                                     TextureDecodeCache* cache,
                                     const TextureVariant& variant) {
     if (shape.extension() == ".transfer") return load_transfer_asset(vfs, shape, cache, variant);
+    if (shape.extension() == ".dyntrack") return load_dynamic_track_asset(vfs, shape, texture_directories, cache, variant);
     if (shape.extension() == ".forest") return load_forest_asset(vfs, shape, cache, variant);
     if (shape.extension() == ".cargopile" || shape.extension() == ".cargostream") return load_cargo_asset(vfs, shape, cache, variant);
     StreamedModelAsset result{.source_path = shape};

@@ -67,7 +67,16 @@ Extend `docs/reverse/runtime-overview.md`, or a new `docs/reverse/train.md`:
   - bogie positions and pitch from bogie heights;
   - wheel and bogie node animation (`0x4F0BC8`: `wheels*`, `bogie*`),
     wheel radius;
-  - flipped cars.
+  - flipped cars;
+  - the height on the rails (openRTS's own rule, `TrainView::fit_shapes`):
+    the tread (the first WHEELS* node of each name's axle height less the
+    wheel's radius) on the rail head, 0.1..0.5 m; the radius is
+    WheelRadius unless the drawn wheel (`RenderModel::wheel_extent`, half
+    its node's height) is smaller by over 5 cm (2026-11-30: the Д1-770's
+    0.615 against 0.475 lifted it 0.14 m; a WHEELS node often draws more
+    than the wheel, the ВЛ80С's 0.688 against 0.625, so a larger drawn
+    one keeps WheelRadius). The log names a car held at the range's end,
+    one without WHEELS nodes, and one put on its drawn wheel.
 - **Leftovers:**
   - the coupler damping step `0x504648`;
   - the rebasing of offsets;
@@ -263,8 +272,15 @@ RTS's menu at a coupling or a bogie (`docs/reverse/car-menu.md`), in
   freed, and "Couple" with a train standing within the couplers' r0 —
   `simulation::end_contact`, then `Train::couple` and `merge_units` as a
   meeting does.
-- **Bogie:** brake shoe (`CarState::chocks`, 10 kN each), handbrake,
-  release valve, emergency valve (`CarState::valves`).
+- **Bogie:** brake shoe (`CarState::chocks`: 10 kN each as RTS's; under
+  the realistic air as a real one holds, the wheel up on its sole and the
+  axle sliding: 0.2 of the axle's load, at least 10 kN), handbrake,
+  release valve, emergency valve (`CarState::valves`). The menu's
+  "Chocks: at the front and rear" (`--chocks`) puts the player's train on
+  them at its first and last wheels when its consist puts none
+  (PlaceDrag). Two shoes hold a heavy train only so far: the cars between
+  them press through the couplers and the coupler solver (RTS's) lets them
+  creep, some 0.1-0.2 km/h for a ten-car ЭР9 on 4 per mille.
   - The release valve bleeds the cylinder at 0.5 atm/s; the emergency
     valve vents the pipe at 18 atm/s. Both act in both brake models. Under
     the realistic air a distributor would fill the cylinder again, so the

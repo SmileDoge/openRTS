@@ -317,6 +317,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     std::string train_path;
     bool track_control = false;
     int start_state = -1;
+    bool start_chocks = false; // --chocks: the player's train on chocks when its consist has none
     std::filesystem::path situation; // --situation
     int start_view = 0;              // --spawn
     bool realistic_air = false;      // --realistic-air
@@ -357,6 +358,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             // The DLLs' start state, as an activity's TrainState.
             const auto& value = flags[++i];
             start_state = value == "cold" ? 0 : value == "on" ? 1 : -1;
+        } else if (flags[i] == "--chocks") {
+            start_chocks = true;
         } else if (flags[i] == "--activity" && has_value) {
             activity_name = std::string(flags[++i]);
         } else if (flags[i] == "--load" && has_value) {
@@ -763,6 +766,13 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             }
         }
     }
+    // The shared content the route's .trk mounts (ORTSAddMountRoutePath: a
+    // converted ZDS route's ZDS_General) shows under its own folders.
+    if (mode == "--route") {
+        for (const auto& mount : openrts::formats::mount_route_paths(*vfs, target->path))
+            std::cout << "content: ROUTES/" << mount.name << " mounted onto " << target->path.str()
+                      << (mount.error.empty() ? std::string() : " failed: " + mount.error) << '\n';
+    }
     const auto stats = vfs->stats();
     std::cout << "content: " << target->root.string() << " -> " << target->path.str() << " (" << stats.sources
               << " sources, " << stats.files << " files)\n";
@@ -856,7 +866,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
 
     const openrts::viewer::SceneContent content{
         .vfs = vfs, .watching = watching, .consist = consist, .path = train_path, .track_control = track_control,
-        .start_state = start_state, .situation = situation, .start_view = start_view, .realistic_air = realistic_air,
+        .start_state = start_state, .start_chocks = start_chocks, .situation = situation, .start_view = start_view, .realistic_air = realistic_air,
         .save_situation = save_situation, .root = target->root, .snapshot = snapshot, .connection = connection,
         .server_address = mp_connect,
         .early = std::move(early), .console = mp_console, .activity = activity, .activity_folder = activity_folder,

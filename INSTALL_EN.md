@@ -50,6 +50,7 @@ What the archive holds:
 | `openrts_viewer.exe` | the game itself; the menu starts it |
 | `wgpu_native.dll` | graphics (WebGPU) |
 | `openrts-dllhost32.exe` | the 32-bit process for RTS locomotive DLLs; it must sit next to `openrts_viewer.exe` |
+| `openrts-zds-convert.exe` | the ZDSimulator route converter for your own Steam copy of the game: a window to choose the route, the sky and the place on the map; the route then shows in the menu |
 | `tools\` | console checks of the content (see the README) |
 | `README_EN.md`, `INSTALL_EN.md` | the description and this guide |
 

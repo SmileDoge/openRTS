@@ -676,8 +676,12 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
             draw_direction_arrow(draw, head, behind, fill, edge, std::clamp(width * 1.8f, 12.0f, 24.0f));
         }
         if (!train.cars.empty() && !train.label.empty()) {
+            // Above the cars' line, its height and the text's own: at a fixed
+            // 16 px the text's lower part lay on a thick line (testers
+            // 2026-11-30).
             const auto head = at(train.cars.front().first);
-            draw->AddText(ImVec2(head.x + 6.0f, head.y - 16.0f), IM_COL32(0, 0, 0, 255), train.label.c_str());
+            const float text_height = ImGui::CalcTextSize(train.label.c_str()).y;
+            draw->AddText(ImVec2(head.x + 6.0f, head.y - width * 0.5f - 4.0f - text_height), IM_COL32(0, 0, 0, 255), train.label.c_str());
         }
     }
     if (overlay) overlay(draw);

@@ -3299,7 +3299,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
     }
     // The size and place it was left at (not for a capture: its frame is 1280 x 720).
-    const std::string placement_key = options.menu ? "window_menu" : "window_game";
+    const std::string placement_key = !options.placement_key.empty() ? options.placement_key : options.menu ? "window_menu" : "window_game";
     WindowPlacement placement;
     if (!capture) {
         if (const auto saved = remembered_placement(placement_key)) {

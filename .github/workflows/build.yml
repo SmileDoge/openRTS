@@ -134,8 +134,11 @@ jobs:
           Copy-Item build/game/Release/openrts_game.exe, build/game/Release/openrts-updater.exe, build/viewer/Release/openrts_viewer.exe, build/viewer/Release/wgpu_native.dll, build/viewer/Release/dxcompiler.dll, build/viewer/Release/dxil.dll, build/viewer/Release/openrts-dllhost32.exe, build/server/Release/openrts-server.exe $out
           # VR (the OpenXR loader) and DLSS (Streamline's DLLs), beside the game.
           Copy-Item build/viewer/Release/openxr_loader.dll, build/viewer/Release/sl.interposer.dll, build/viewer/Release/sl.common.dll, build/viewer/Release/sl.dlss.dll, build/viewer/Release/nvngx_dlss.dll $out
-          Get-ChildItem build/tools -Recurse -Filter *.exe | Where-Object { $_.DirectoryName -like '*\Release' } |
+          Get-ChildItem build/tools -Recurse -Filter *.exe | Where-Object { $_.DirectoryName -like '*\Release' -and $_.Name -ne 'openrts-zds-convert.exe' } |
               ForEach-Object { Copy-Item $_.FullName "$out/tools" }
+          # The ZDSimulator route converter has a window (WebGPU): beside the
+          # game, where wgpu_native.dll is.
+          Copy-Item build/tools/zds-convert/Release/openrts-zds-convert.exe $out
           # Luau samples (the ВР 292) and how to script, for the brake stand.
           New-Item -ItemType Directory -Force "$out/sdk/luau" | Out-Null
           Copy-Item sdk/luau/*.luau, docs/ru/scripting.md "$out/sdk/luau"
@@ -178,6 +181,9 @@ jobs:
             '',
             '4. Обновить openRTS без игры (например, на сервере): openrts-updater.exe.',
             '   To update openRTS without the game (a server, say): openrts-updater.exe.',
+            '',
+            '5. Маршруты ZDSimulator из своей копии игры в Steam: openrts-zds-convert.exe.',
+            '   ZDSimulator routes from your own Steam copy: openrts-zds-convert.exe.',
             '',
             'Подробности / details: INSTALL.md (русский), INSTALL_EN.md (English).'
           ) | Out-File -Encoding utf8BOM "$out/README_FIRST.txt"

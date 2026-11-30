@@ -580,3 +580,25 @@ add_executable(openrts_opacity_micromap_test opacity_micromap_test.cpp)
 openrts_configure_target(openrts_opacity_micromap_test)
 target_link_libraries(openrts_opacity_micromap_test PRIVATE openrts_renderer)
 add_test(NAME openrts.opacity_micromap COMMAND openrts_opacity_micromap_test)
+
+# ZDSimulator routes: the files read, the side tracks laid out (a made-up route).
+add_executable(openrts_zds_route_test zds_route_test.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/layout.cpp)
+openrts_configure_target(openrts_zds_route_test)
+target_link_libraries(openrts_zds_route_test PRIVATE openrts_formats openrts_core glm::glm)
+add_test(NAME openrts.zds_route COMMAND openrts_zds_route_test)
+
+# Dynamic track: a world file's Dyntrack read, RTS's piece of track bent along it.
+add_executable(openrts_dynamic_track_test dynamic_track_test.cpp)
+openrts_configure_target(openrts_dynamic_track_test)
+target_link_libraries(openrts_dynamic_track_test PRIVATE openrts_renderer openrts_formats openrts_core glm::glm)
+add_test(NAME openrts.dynamic_track COMMAND openrts_dynamic_track_test)
+
+# The ZDS converter's RTS route: main tracks fitted, written, read back and walked.
+add_executable(openrts_zds_rts_route_test zds_rts_route_test.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/layout.cpp
+               ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/route_writer.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/location.cpp
+               ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/convert.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/msts_text.cpp
+               ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/textures.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/shape_writer.cpp
+               ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/scenery.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/lamps.cpp)
+openrts_configure_target(openrts_zds_rts_route_test)
+target_link_libraries(openrts_zds_rts_route_test PRIVATE openrts_simulation openrts_formats openrts_core glm::glm ZLIB::ZLIB)
+add_test(NAME openrts.zds_rts_route COMMAND openrts_zds_rts_route_test)

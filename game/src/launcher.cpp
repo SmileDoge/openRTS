@@ -33,6 +33,7 @@
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/activity.hpp>
+#include <openrts/formats/route_world.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 
@@ -45,6 +46,7 @@
 #include "sound_extras_ui.hpp"
 #include "graphics_settings.hpp"
 #include "key_layout.hpp"
+#include "menu_style.hpp"
 #include "rts_config.hpp"
 #include "ui_fonts.hpp"
 #include "ui_slider.hpp"
@@ -202,96 +204,12 @@ constexpr std::size_t nick_limit = 15;  // RTS takes a nick of 1 to 15 character
 constexpr std::size_t servers_kept = 8; // the servers joined before
 
 #ifdef OPENRTS_HAS_IMGUI
-// The menu's look, pushed around its window only: rounded frames, more air,
-// a calm dark background, blue for what is chosen and green for Start.
-class MenuStyle {
-public:
-    MenuStyle() {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {22.0f, 16.0f});
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {9.0f, 5.0f});
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {9.0f, 7.0f});
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 4.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 4.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {6.0f, 4.0f});
-        ImGui::PushStyleVar(ImGuiStyleVar_TabRounding, 5.0f);
-        colour(ImGuiCol_WindowBg, {0.085f, 0.095f, 0.115f, 1.0f});
-        colour(ImGuiCol_ChildBg, {0.115f, 0.125f, 0.150f, 1.0f});
-        colour(ImGuiCol_PopupBg, {0.115f, 0.125f, 0.150f, 0.98f});
-        colour(ImGuiCol_Border, {0.22f, 0.24f, 0.29f, 1.0f});
-        colour(ImGuiCol_FrameBg, {0.17f, 0.19f, 0.23f, 1.0f});
-        colour(ImGuiCol_FrameBgHovered, {0.21f, 0.24f, 0.29f, 1.0f});
-        colour(ImGuiCol_FrameBgActive, {0.24f, 0.28f, 0.34f, 1.0f});
-        colour(ImGuiCol_Header, {0.20f, 0.40f, 0.68f, 0.85f});
-        colour(ImGuiCol_HeaderHovered, {0.24f, 0.46f, 0.76f, 0.70f});
-        colour(ImGuiCol_HeaderActive, {0.26f, 0.50f, 0.82f, 1.0f});
-        colour(ImGuiCol_Button, {0.19f, 0.22f, 0.27f, 1.0f});
-        colour(ImGuiCol_ButtonHovered, {0.24f, 0.29f, 0.36f, 1.0f});
-        colour(ImGuiCol_ButtonActive, {0.28f, 0.34f, 0.42f, 1.0f});
-        colour(ImGuiCol_CheckMark, {0.42f, 0.66f, 0.98f, 1.0f});
-        colour(ImGuiCol_SliderGrab, {0.36f, 0.58f, 0.90f, 1.0f});
-        colour(ImGuiCol_SliderGrabActive, {0.46f, 0.68f, 1.0f, 1.0f});
-        colour(ImGuiCol_TableHeaderBg, {0.15f, 0.17f, 0.21f, 1.0f});
-        colour(ImGuiCol_Separator, {0.24f, 0.27f, 0.32f, 1.0f});
-        colour(ImGuiCol_Text, {0.90f, 0.92f, 0.95f, 1.0f});
-        colour(ImGuiCol_TextDisabled, {0.55f, 0.58f, 0.64f, 1.0f});
-        colour(ImGuiCol_Tab, {0.13f, 0.145f, 0.175f, 1.0f});
-        colour(ImGuiCol_TabHovered, {0.24f, 0.46f, 0.76f, 0.80f});
-        colour(ImGuiCol_TabSelected, {0.20f, 0.40f, 0.68f, 1.0f});
-        colour(ImGuiCol_TabSelectedOverline, {0.46f, 0.68f, 1.0f, 1.0f});
-        colour(ImGuiCol_TabDimmed, {0.13f, 0.145f, 0.175f, 1.0f});
-        colour(ImGuiCol_TabDimmedSelected, {0.20f, 0.40f, 0.68f, 1.0f});
-        colour(ImGuiCol_TabDimmedSelectedOverline, {0.46f, 0.68f, 1.0f, 1.0f});
-    }
-    ~MenuStyle() {
-        ImGui::PopStyleColor(colours_);
-        ImGui::PopStyleVar(9);
-    }
-    MenuStyle(const MenuStyle&) = delete;
-    MenuStyle& operator=(const MenuStyle&) = delete;
-
-private:
-    void colour(const ImGuiCol which, const ImVec4& value) {
-        ImGui::PushStyleColor(which, value);
-        ++colours_;
-    }
-    int colours_ = 0;
-};
-
-// A row of a form: the label on the left, the control filling the rest.
-void form_row(const char* label) {
-    ImGui::TableNextRow();
-    ImGui::TableNextColumn();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    ImGui::TableNextColumn();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-}
-
-[[nodiscard]] bool begin_form(const char* id, const float label_width) {
-    if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingFixedFit)) return false;
-    ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed, label_width);
-    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-    return true;
-}
-
-// What a choice means, on the screen under it (dim, wrapped), not only in a
-// tooltip.
-void hint(const char* text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("%s", text);
-    ImGui::PopStyleColor();
-}
-
-// Something to fix before going on (amber, wrapped).
-void warning(const char* text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95f, 0.80f, 0.45f, 1.0f});
-    ImGui::TextWrapped("%s", text);
-    ImGui::PopStyleColor();
-}
-
-constexpr auto panel_flags = ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding;
+using viewer::menu::begin_form;
+using viewer::menu::form_row;
+using viewer::menu::hint;
+using viewer::menu::MenuStyle;
+using viewer::menu::panel_flags;
+using viewer::menu::warning;
 #endif
 
 } // namespace
@@ -301,7 +219,8 @@ struct Launcher::State {
     fs::path root;
     std::array<char, 1024> root_text{};
     std::shared_ptr<core::Vfs> vfs;
-    std::vector<std::string> routes;
+    std::vector<std::string> routes;      // the folders (remembered, given to the game)
+    std::vector<std::string> route_names; // shown: the .trk's Name, else the folder
     std::vector<std::string> consists;
     std::vector<std::string> consist_search; // viewer::search_form(consists[i])
     std::vector<formats::TrainPath> paths;
@@ -321,6 +240,8 @@ struct Launcher::State {
     std::vector<formats::ActivityFile> activities;
     int activity = -1;
     bool sound = true;
+    // The train on chocks at both ends when its consist has none (--chocks).
+    bool chocks = false;
     bool vr = false; // the game in a headset (--vr, docs/vr.md)
     int vr_scale = 150; // its resolution, % of the headset's recommended (--vr-scale)
     float volume = 0.5f;
@@ -477,6 +398,7 @@ struct Launcher::State {
         weather = std::clamp(remembered_int("launcher_weather", 0), 0, 3);
         start = std::clamp(remembered_int("launcher_start", 0), 0, 2);
         sound = remembered_int("launcher_sound", 1) != 0;
+        chocks = remembered_int("launcher_chocks", 0) != 0;
         vr = remembered_int("launcher_vr", 0) != 0;
         vr_scale = std::clamp(remembered_int("launcher_vr_scale", 150), 50, 250);
         volume = std::clamp(remembered_float("volume", 0.5f), 0.0f, 1.0f);
@@ -549,6 +471,7 @@ struct Launcher::State {
         remember("launcher_weather", std::to_string(weather));
         remember("launcher_start", std::to_string(start));
         remember("launcher_sound", sound ? "1" : "0");
+        remember("launcher_chocks", chocks ? "1" : "0");
         remember("launcher_vr", vr ? "1" : "0");
         remember("launcher_vr_scale", std::to_string(vr_scale));
         remember("volume", std::to_string(volume));
@@ -566,6 +489,7 @@ struct Launcher::State {
 
     void scan() {
         routes.clear();
+        route_names.clear();
         consists.clear();
         paths.clear();
         route = consist = path = -1;
@@ -584,7 +508,16 @@ struct Launcher::State {
                 bool track = false;
                 for (const auto& file : vfs->list(entry.path))
                     if (!file.directory && lower(std::string(file.path.filename())).ends_with(".trk")) track = true;
-                if (track) routes.emplace_back(entry.path.filename());
+                if (!track) continue;
+                routes.emplace_back(entry.path.filename());
+                // The route's Name as RTS's menu shows it (a converted ZDS
+                // route's "Kyiv-Poltava (ZDS)"), else its folder.
+                std::string shown;
+                try {
+                    shown = formats::load_route_definition(*vfs, entry.path).name;
+                } catch (const std::exception&) {
+                }
+                route_names.push_back(shown.empty() ? routes.back() : shown);
             }
         }
         std::set<std::string> seen;
@@ -804,6 +737,7 @@ struct Launcher::State {
                 args.insert(args.end(), {"--time", time, "--season", season_keys[season], "--weather", weather_keys[weather]});
                 if (start == 1) args.insert(args.end(), {"--start", "on"});
                 if (start == 2) args.insert(args.end(), {"--start", "cold"});
+                if (chocks) args.push_back("--chocks");
             }
         }
         if (sound) {
@@ -1184,7 +1118,8 @@ void Launcher::State::draw_single(const float height) {
             ImGui::TableNextColumn();
             if (ImGui::BeginListBox("##routes", {-FLT_MIN, -FLT_MIN})) {
                 for (std::size_t i = 0; i < routes.size(); ++i) {
-                    if (ImGui::Selectable(routes[i].c_str(), route == static_cast<int>(i)) && route != static_cast<int>(i)) {
+                    const auto label = route_names[i] + "##route" + std::to_string(i);
+                    if (ImGui::Selectable(label.c_str(), route == static_cast<int>(i)) && route != static_cast<int>(i)) {
                         route = static_cast<int>(i);
                         load_paths();
                     }
@@ -1306,6 +1241,14 @@ void Launcher::State::draw_single(const float height) {
             for (int i = 0; i < 3; ++i) starts[i] = tr(start_names[i]);
             form_row(tr("Train start"));
             ImGui::Combo("##start", &start, starts, 3);
+            form_row(tr("Chocks"));
+            ImGui::Checkbox(tr("at the front and rear##chocks"), &chocks);
+            if (chocks) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TableNextColumn();
+                hint(tr("Put under the train at the start when its consist has none of its own; taken off with the car menu's \"Remove drag\"."));
+            }
             const char* spawns[4];
             for (int i = 0; i < 4; ++i) spawns[i] = tr(spawn_names[i]);
             form_row(tr("Start at"));
@@ -2153,10 +2096,10 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
     } else if (!consist_used()) {
         const auto what = situation >= 0 ? viewer::trf("situation %s", situations[static_cast<std::size_t>(situation)].c_str())
                                          : std::string(tr("no train"));
-        ImGui::Text("%s  ·  %s", routes[static_cast<std::size_t>(route)].c_str(), what.c_str());
+        ImGui::Text("%s  ·  %s", route_names[static_cast<std::size_t>(route)].c_str(), what.c_str());
         ImGui::TextDisabled("%02d:%02d  ·  %s  ·  %s", minutes / 60, minutes % 60, tr(season_names[season]), tr(weather_names[weather]));
     } else {
-        ImGui::Text("%s  ·  %s", routes[static_cast<std::size_t>(route)].c_str(), consists[static_cast<std::size_t>(consist)].c_str());
+        ImGui::Text("%s  ·  %s", route_names[static_cast<std::size_t>(route)].c_str(), consists[static_cast<std::size_t>(consist)].c_str());
         const auto& shown = path < 0 || path >= static_cast<int>(paths.size())
                                 ? std::string(tr("(the route's first path)"))
                                 : (paths[static_cast<std::size_t>(path)].name.empty() ? paths[static_cast<std::size_t>(path)].file

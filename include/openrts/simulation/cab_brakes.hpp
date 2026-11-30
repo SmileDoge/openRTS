@@ -37,9 +37,13 @@ struct CabBrakeNumbers {
     float slow_service{};     // VЭ (Va): the УР down while the handle rests there
     float service{};          // V: the same
     float emergency_ur{};     // VI: the УР out
-    // The 334 (the ЭР2's and ЭР9's valve, BR_334ID): in train and charge
-    // the УР goes to the charging pressure at this, up or down.
+    // The 334 (the ЭР9П's valve, BR_334ID): in II and IIA the УР goes to
+    // the charging pressure at this, up, or down while it is over the
+    // pipe; an overcharge under it (the pipe as high) comes off at
+    // `valve334_overcharge` (Brakes.dll's: 8 to the pipe's 5.3 at 0.5,
+    // then 5.3 to 5.05 in 24 s).
     float valve334_rate{};
+    float valve334_overcharge{};
     // The independent brake: its III .. VI, atm (at most the main reservoir).
     std::array<float, 4> independent_steps{};
     float independent_release{}; // II: its target down, atm/s
@@ -137,6 +141,10 @@ struct CabBrakeControls {
     bool sounds_130 = false, sounds_224 = false;
     // BR_254ID1 given: the independent brake's sounds by its cylinder and value.
     bool independent_sounds = false;
+    // openRTS's САУТ takes the УР down past the valve (its service
+    // braking) and the pipe is still above it: the valve's V sound (128)
+    // plays as in V, the air going out through its exhaust.
+    bool saut_venting = false;
 };
 
 // The air as the model has it at the engine.
