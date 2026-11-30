@@ -1732,7 +1732,34 @@ struct ScenarioEditor::Impl {
                     ++selected_path_point;
                 }
                 ImGui::EndDisabled();
+                ImGui::SameLine(0.0f, 6.0f);
+                if (menu_button("Вставить", {90.0f, 26.0f})) {
+                    if (selected_path_point >= 0 &&
+                        selected_path_point < static_cast<int>(path_editor_points.size())) {
+                        const simulation::TrackLocation copy =
+                            path_editor_points[static_cast<std::size_t>(selected_path_point)];
+                        path_editor_points.insert(path_editor_points.begin() + selected_path_point + 1, copy);
+                        ++selected_path_point;
+                        status = "Точек пути: " + std::to_string(path_editor_points.size()) + ".";
+                        status_error = false;
+                    }
+                }
                 ImGui::EndDisabled();
+                if (selected_path_point >= 0 &&
+                    selected_path_point < static_cast<int>(path_editor_points.size())) {
+                    auto& location = path_editor_points[static_cast<std::size_t>(selected_path_point)];
+                    int node = static_cast<int>(location.node);
+                    ImGui::SetNextItemWidth(110.0f);
+                    if (ImGui::DragInt("##pp_node", &node, 0.1f, 0, 1000000)) {
+                        location.node = static_cast<std::uint32_t>(std::max(0, node));
+                    }
+                    ImGui::SameLine(0.0f, 6.0f);
+                    float offset = static_cast<float>(location.offset);
+                    ImGui::SetNextItemWidth(120.0f);
+                    if (ImGui::DragFloat("##pp_offset", &offset, 0.5f)) {
+                        location.offset = offset;
+                    }
+                }
             }
             ImGui::BeginDisabled(path_editor_points.empty());
             if (menu_button("Убрать точку", {120.0f, 26.0f})) {
@@ -2553,6 +2580,37 @@ struct ScenarioEditor::Impl {
                                    "Открыть — разрешающий CLEAR_1; Маневровый — SHUNTING + RESTRICTING; "
                                    "Красно-жёлтый — запрещающий STOP_AND_PROCEED.");
                 ImGui::PopTextWrapPos();
+                const formats::ActivityNode* mode_node = nullptr;
+                const formats::ActivityNode* aspect_node = nullptr;
+                for (const auto& child : node.children) {
+                    if (core::fold_case(child.name) == "signalmode") mode_node = &child;
+                    if (core::fold_case(child.name) == "setaspect") aspect_node = &child;
+                }
+                int mode = 0;
+                if (mode_node && !mode_node->values.empty()) {
+                    const std::string value = core::fold_case(mode_node->values[0]);
+                    if (value == "shunting" || value == "shunt") mode = 1;
+                    else if (value == "failed") mode = 2;
+                    else if (value == "excluded") mode = 3;
+                }
+                ImGui::SetNextItemWidth(180.0f);
+                if (ImGui::Combo("##signal_mode", &mode, "NORMAL\0SHUNTING\0FAILED\0EXCLUDED\0")) {
+                    set_node_values(node, "SignalMode",
+                                    {mode == 1 ? "SHUNTING" : mode == 2 ? "FAILED" : mode == 3 ? "EXCLUDED" : "NORMAL"});
+                    touch();
+                }
+                const char* aspects[] = {"STOP", "STOP_AND_PROCEED", "RESTRICTING", "APPROACH_1", "APPROACH_2",
+                                         "APPROACH_3", "CLEAR_1", "CLEAR_2", "BLOCK_OBSTRUCTED", "FAILED"};
+                int aspect = 1;
+                if (aspect_node && aspect_node->values.size() > 1) {
+                    for (int i = 0; i < 10; ++i)
+                        if (aspect_node->values[1] == aspects[i]) aspect = i;
+                }
+                ImGui::SetNextItemWidth(200.0f);
+                if (ImGui::Combo("##signal_aspect", &aspect, aspects, 10)) {
+                    set_node_values(node, "SetAspect", {"-1", aspects[aspect]});
+                    touch();
+                }
             }
             if (node.name == "OnMenuSelect") {
                 int menu_id = node.values.empty() ? 0 : std::atoi(node.values[0].c_str());
