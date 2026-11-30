@@ -120,6 +120,41 @@ struct TrainStatePart {
     Bytes bytes;
 };
 [[nodiscard]] std::vector<Bytes> encode_train_state(std::uint32_t train, ByteView state);
+// Coupling two players' trains (openRTS's own, 2026-11-30): the player whose
+// train is taken in becomes the other's helper, seated in the cab he drove
+// from, and hands his cars over as his simulation had them (their air, their
+// modules, their DLLs' saved state: TrainView::own_state); a part with that
+// cab cut off later goes back to him the same way. A player and a server
+// with it say so in their hello; without it on either side the one taken in
+// loses his train, as in RTS.
+constexpr std::uint16_t openrts_feature_handover = 16;
+
+// 0x45E4 openrts_handover_ask: server -> a train's owner: hand its cars
+// over. u32 train (his, whose cars go), u32 into (the train they go into, or
+// the part given away, as its new owner knows it), u8 why (1: taken into
+// another player's train, 2: a part with another player's cab given to him).
+struct HandoverAsk {
+    std::uint32_t train{};
+    std::uint32_t into{};
+    std::uint8_t why{};
+};
+[[nodiscard]] Bytes encode_handover_ask(const HandoverAsk& ask);
+[[nodiscard]] std::optional<HandoverAsk> decode_handover_ask(ByteView body);
+
+// 0x45E3 openrts_handover: the owner -> server -> the cars' new owner:
+// their state, in parts as 0x45FB (a package holds 0x3C00 bytes at most).
+// u32 into, u32 seat (the uid of the car he drove from, when he goes on as
+// the helper; 0 none), u16 part (0-based), u16 parts, the bytes. The whole:
+// u32 its size, then zlib of "cars=<uid> ..." (the cars in order, as the
+// state numbers them) and TrainView::own_state's lines.
+struct HandoverPart {
+    std::uint32_t into{};
+    std::uint32_t seat{};
+    std::uint16_t part{}, parts{};
+    Bytes bytes;
+};
+[[nodiscard]] std::vector<Bytes> encode_handover(std::uint32_t into, std::uint32_t seat, ByteView state);
+[[nodiscard]] std::optional<HandoverPart> decode_handover(ByteView body);
 // 0x45FC openrts_doors (openRTS's own, 2026-11-21): a train's passenger
 // doors as its owner shows them, a byte per car (bit n: the doors of
 // GlobalID n + 1 open; 1 the right ones, 2 the left). RTS shares none

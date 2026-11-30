@@ -64,6 +64,12 @@ grows with its load, so the train feels it.
   openRTS: ash, clay, gypsum, shale, glass shards, wood chips, salt,
   ore-bearing rock, coke, slag, cast iron, sinter (the testers'
   densities).
+  A pickup and a CargoTable name such a kind by its ID, any case, as
+  RTS's own (`CargoType ( ASH )`, `Item ( PILE ASH ASH -1 50000 )`); its
+  number (from 1000) is openRTS's alone, no file uses it. A car takes it
+  when its WagonType's LoadingType has the kind's (ASH is PILE): every
+  RTSCargo.dat / RTSCargoCustom.dat WagonType with PILE and a
+  LoadingArea; no list of kinds per car.
 - A bulk cargo's texture: `GLOBAL/TEXTURES/<texture>1.ace`, else without
   the number, else `.png` / `.dds`; RTS's are `RTSCargo_coal1.ace` and
   the like. Without one a bulk cargo is drawn with RTS's gravel.

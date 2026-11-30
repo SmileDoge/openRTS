@@ -99,6 +99,20 @@ void bulk_loading() {
     for (int i = 0; i < 5; ++i) small.step(1.0f, cars);
     check(near(car.load_mass(), 4500.0f, 1.0f) && small.state() == simulation::PickupState::empty, "the stock runs out");
 
+    // openRTS's own kind by its ID as openRTSCargo.dat writes it (ASH): the
+    // pickup's CargoType and CargoTable name it so, the stock read.
+    {
+        formats::CargoKinds own;
+        check(own.add_own("CargoTypes ( Cargo ( ID ( ASH ) Name ( \"Ash\" ) Density ( 1000 ) Pile ( 0.3 ) LoadingType ( PILE ) ) )") == 1,
+              "an own kind read");
+        formats::PickupDescription ash_loader = coal_loader;
+        ash_loader.cargo = "ash";
+        ash_loader.table = {{.loading = formats::cargo_pile, .cargo = "ash", .count = -1, .mass = 7000.0f}};
+        simulation::Pickup ash(ash_loader, own);
+        check(ash.cargo() && ash.cargo()->id == "ASH", "CargoType ( ASH ) finds the own kind, any case");
+        check(near(ash.stock(), 7000.0f), "its CargoTable's mass is the stock");
+    }
+
     formats::WagonCargoDescription tank;
     tank.loading = formats::cargo_liquid;
     tank.capacity = 0.5f;

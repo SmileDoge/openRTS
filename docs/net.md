@@ -322,6 +322,30 @@ trains' streams the same way.
   DLL host, which keeps it parked by its key with its DLL's state; when it
   comes back (that train cut and the part given to us, or the whole train)
   its DLL goes on as it left it, without a new `Init`.
+- **Two players' trains (the handover, 2026-11-30, openRTS's own).** When
+  both players and the server have it (hello feature 16), the one whose
+  train is taken in keeps playing it:
+  - before the server tells B the train is no longer his, it asks him for
+    its cars (`0x45E4 openrts_handover_ask`, why 1). B's openRTS sends their
+    state as its simulation has it (`TrainView::own_state`: the cars' air,
+    brakes, modules, every DLL's saved state as RTS keeps it in a saved
+    game) with the cars' uids, zlib-packed in parts (`0x45E3
+    openrts_handover`), and the car he drove from;
+  - the server passes it to A; A's openRTS lays it over its own state of
+    those cars, found by uid (`merge_handover`: their motion stays A's), so
+    B's engine goes on as it was, not from a fresh `Init`;
+  - the server then makes B A's helper, seated in the cab he drove from
+    (`TrainView::help` with that car): his hands work that engine's DLL on
+    A's computer, which simulates the whole train (B's engine's own
+    traction, its 367 set as he sets it);
+  - a later cut whose part holds B's cab gives that part back to him: A
+    hands its cars over the same way (why 2), A's part is taken away, B
+    helps no more and the part is his to drive;
+  - without it on either side, B loses the train as in RTS. Checked
+    2026-11-30 on one computer (server and two players on TestRoute_RTS):
+    a ЧС2 backed into another, then two `mdd VL80s-001`: B's two sections
+    with their 2 DLL states went into A's train (1 KB), B sat in his front
+    section's cab, the server's cut gave them back with A's state.
 
 **The rest of the server's world:**
 - **Pause** (`0x4616`): time and trains stand; nothing is sent, as RTS.

@@ -779,8 +779,9 @@ public:
         float delta{};
         bool release = false;
     };
-    // Empty: done; else why not.
-    [[nodiscard]] std::string help(std::uint64_t id);
+    // Empty: done; else why not. `seat`: the car whose cab he takes (a
+    // player taken in: the engine he drove), else the engineer's first.
+    [[nodiscard]] std::string help(std::uint64_t id, std::size_t seat = SIZE_MAX);
     void stop_helping();
     [[nodiscard]] std::uint64_t helping() const noexcept { return helping_; }
     // Car `car`'s cab as the engineer's DLLs showed it; its cab triggers play here.

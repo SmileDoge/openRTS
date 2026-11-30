@@ -128,6 +128,16 @@ struct GameServer::Train {
     std::int8_t last_sign = 0;              // the way it last moved (-1 rear first, +1 ahead, 0 never)
     std::uint8_t rear_cab = 0xFF;           // its openRTS driver's cab end (0x45EE), 0xFF unknown
     std::uint16_t cab_car = 0xFFFF;         // the car he drives from (0x45EE), 0xFFFF unknown
+    // Players whose trains it took in, going on as its helpers (the
+    // handover, 2026-11-30): the car each drives from (its uid), and his
+    // train's number and kind for the part with it, should it be cut off.
+    struct Coupled {
+        std::uint32_t user{};
+        std::uint32_t seat{};
+        std::uint32_t number{};
+        std::uint16_t subtype{};
+    };
+    std::vector<Coupled> coupled;
     // Its head and its way, two things (2026-11-29, testers). The head is
     // the end it is driven from: the dispatcher's (true: its last car's end;
     // RTS's ТЧД "Голова сзади"), else its driver's cab end; the server only
@@ -192,6 +202,18 @@ struct GameServer::Impl {
     std::map<std::uint64_t, std::map<std::uint32_t, LoadTold>> loads;
     std::map<std::uint32_t, User> users;
     std::map<std::uint32_t, std::vector<net::Bytes>> state_parts; // a train's 0x45FB as it comes, by train
+    // Cars being handed over (openrts_handover_ask), by the train they go
+    // into: who from and to, why, the taken-in train's number and kind, the
+    // packages as they came.
+    struct Handover {
+        std::uint32_t from{}, to{};
+        std::uint8_t why{};
+        std::uint32_t number{};
+        std::uint16_t subtype{};
+        double asked{};
+        std::vector<net::Bytes> parts;
+    };
+    std::map<std::uint32_t, Handover> handovers;
     std::map<ConnectionId, std::uint32_t> by_connection; // logged in
     std::map<ConnectionId, std::string> fresh;           // connected, no login yet: address
     std::map<std::uint32_t, Train> trains;
@@ -1362,6 +1384,39 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         }
         return;
     }
+    case P(Package::openrts_handover): {
+        // Cars handed over (openrts_handover_ask), in parts: on to their new
+        // owner once all came. Taken in, the sender goes on as his helper,
+        // in the cab he drove from.
+        const auto part = net::decode_handover(body);
+        if (!part || part->parts > 64) return;
+        const auto h = impl.handovers.find(part->into);
+        if (h == impl.handovers.end() || h->second.from != user->id) return;
+        auto& parts = h->second.parts;
+        if (part->part == 0) parts.assign(part->parts, {});
+        if (parts.size() != part->parts) return;
+        parts[part->part] = framed(id, body);
+        if (std::any_of(parts.begin(), parts.end(), [](const net::Bytes& p) { return p.empty(); })) return;
+        auto handover = std::move(h->second);
+        impl.handovers.erase(h);
+        std::size_t bytes = 0;
+        for (const auto& p : handover.parts) bytes += p.size();
+        const auto to = impl.users.find(handover.to);
+        if (to != impl.users.end() && to->second.connection)
+            for (const auto& p : handover.parts) transport_.send(to->second.connection, p);
+        impl.note("user " + utf8(user->nick) + " handed train " + std::to_string(part->into) + "'s cars over (" + std::to_string(bytes) +
+                  " bytes)");
+        if (handover.why == 1 && part->seat != 0) {
+            auto* t = impl.train(part->into);
+            if (t && t->owner == handover.to && to != impl.users.end() && to->second.openrts) {
+                end_helping(*user, net::HelperState::ended);
+                std::erase_if(t->coupled, [&](const Train::Coupled& c) { return c.user == user->id; });
+                t->coupled.push_back({.user = user->id, .seat = part->seat, .number = handover.number, .subtype = handover.subtype});
+                start_helping(*user, part->into);
+            }
+        }
+        return;
+    }
     case P(Package::helper_input): {
         // A helper's hand to his engineer.
         const auto input = net::decode_helper_input(body);
@@ -2259,6 +2314,22 @@ bool GameServer::couple_trains(const std::uint32_t a_id, const std::uint32_t b_i
         }
     };
     const auto b_owner = b->owner;
+    // Two openRTS players with the handover: B hands his cars over first,
+    // while they are still his (his DLLs run till he hears he lost them), and
+    // goes on as A's helper once they came (openrts_handover).
+    const auto a_user = a->owner ? impl.users.find(a->owner) : impl.users.end();
+    const auto b_user = b_owner ? impl.users.find(b_owner) : impl.users.end();
+    const auto hands_over = [&](const auto& u) {
+        return u != impl.users.end() && u->second.openrts && u->second.playing && u->second.connection &&
+               (u->second.features & net::openrts_feature_handover) != 0;
+    };
+    if (b->record.kind == kind_player && b_owner && a->owner && b_owner != a->owner && hands_over(a_user) && hands_over(b_user)) {
+        impl.handovers[a_id] = {.from = b_owner, .to = a->owner, .why = 1, .number = b->number, .subtype = b->record.subtype, .asked = impl.now};
+        transport_.send(b_user->second.connection,
+                        framed(P(Package::openrts_handover_ask), net::encode_handover_ask({.train = b_id, .into = a_id, .why = 1})));
+        // Helpers seated in B (B had taken others in) go on in A.
+        for (const auto& c : b->coupled) a->coupled.push_back(c);
+    }
     // The taken-in player is told first that the train is no longer theirs.
     if (b->record.kind == kind_player && b_owner && b_owner != a->owner) {
         if (const auto it = impl.users.find(b_owner); it != impl.users.end() && it->second.connection) {
@@ -2292,6 +2363,10 @@ bool GameServer::couple_trains(const std::uint32_t a_id, const std::uint32_t b_i
     a->count_warned = false;
     impl.trains.erase(b_id);
     b = nullptr;
+    // Helpers seated in B's cars (moved to A above) help on A now.
+    for (const auto& c : a->coupled)
+        if (const auto u = impl.users.find(c.user); u != impl.users.end() && u->second.helping && u->second.helping != a_id)
+            start_helping(u->second, a_id);
     net::WireWriter merged;
     merged.u32(a_id);
     merged.u32(b_id);
@@ -2370,6 +2445,42 @@ std::optional<std::uint32_t> GameServer::cut_train(const std::uint32_t train, co
     }
     to_playing(framed(P(Package::uncouple), net::encode_uncouple({.train = train, .car = car, .part = new_id, .side = side})), sender);
     if (const auto* p = impl.train(new_id); p && p->record.pos) to_playing(pos_package(p->record), sender);
+    // A player taken in whose cab is in the part gets it back: its owner
+    // hands its cars over first, then it is his and he drives it again.
+    if (auto* p = impl.train(new_id); p && !t->coupled.empty()) {
+        const auto has = [&](const std::uint32_t uid) {
+            return std::any_of(p->record.cars.begin(), p->record.cars.end(), [&](const net::TrainCar& c) { return c.uid == uid; });
+        };
+        const auto goes = std::find_if(t->coupled.begin(), t->coupled.end(), [&](const Train::Coupled& c) { return has(c.seat); });
+        if (goes != t->coupled.end()) {
+            const auto back = *goes;
+            t->coupled.erase(goes);
+            // Others seated in the part are helpers no more (their train left).
+            std::vector<std::uint32_t> left;
+            for (const auto& c : t->coupled)
+                if (has(c.seat)) left.push_back(c.user);
+            std::erase_if(t->coupled, [&](const Train::Coupled& c) { return has(c.seat); });
+            const auto owner = impl.users.find(p->owner);
+            const auto taker = impl.users.find(back.user);
+            if (taker != impl.users.end() && taker->second.playing && taker->second.connection) {
+                if (owner != impl.users.end() && owner->second.connection) {
+                    impl.handovers[new_id] = {.from = p->owner, .to = back.user, .why = 2, .asked = impl.now};
+                    transport_.send(owner->second.connection, framed(P(Package::openrts_handover_ask),
+                                                                     net::encode_handover_ask({.train = new_id, .into = new_id, .why = 2})));
+                    transport_.send(owner->second.connection, assign_package(new_id, false, p->number, p->record.subtype, p->record.kind));
+                }
+                end_helping(taker->second, net::HelperState::ended);
+                p->owner = back.user;
+                p->record.kind = kind_player;
+                p->number = back.number;
+                p->record.subtype = back.subtype;
+                transport_.send(taker->second.connection, assign_package(new_id, true, p->number, p->record.subtype, p->record.kind));
+                impl.note("train " + std::to_string(new_id) + " cut off with " + utf8(taker->second.nick) + "'s cab: his again");
+            }
+            for (const auto user_id : left)
+                if (const auto u = impl.users.find(user_id); u != impl.users.end()) end_helping(u->second, net::HelperState::ended);
+        }
+    }
     impl.note("train " + std::to_string(train) + " cut at car " + std::to_string(car) + ": part " + std::to_string(new_id) + " (" +
               (who != impl.users.end() ? utf8(who->second.nick) : std::string("the server")) + ")");
     return new_id;
@@ -3274,6 +3385,8 @@ void GameServer::end_helping(User& helper, const net::HelperState why) {
         return t ? t->owner : 0u;
     }();
     helper.helping = helper.asking = helper.helping_owner = 0;
+    // A player taken in who helps no more has no seat in that train.
+    if (auto* t = impl.train(train)) std::erase_if(t->coupled, [&](const Train::Coupled& c) { return c.user == helper.id; });
     const auto engineer = impl.users.find(owner);
     send_helper(helper, {.kind = net::HelperKind::helping, .train = train, .user = owner, .value = static_cast<std::uint8_t>(why),
                          .nick = engineer != impl.users.end() ? engineer->second.nick : std::u16string{}});
@@ -3301,6 +3414,9 @@ void GameServer::start_helping(User& helper, const std::uint32_t train) {
 
 void GameServer::check_helpers() {
     auto& impl = *impl_;
+    // A handover that did not come in a minute (the player left, an old
+    // openRTS): the cars stay as they are.
+    std::erase_if(impl.handovers, [&](const auto& h) { return impl.now - h.second.asked > 60.0; });
     for (auto& [_, user] : impl.users) {
         if (!user.helping && !user.asking) continue;
         const auto* t = impl.train(user.helping ? user.helping : user.asking);
@@ -3566,7 +3682,7 @@ net::Bytes GameServer::hello_answer() const {
                                       .players = static_cast<std::uint16_t>((std::min)(players_connected(), 65535u)),
                                       .places = static_cast<std::uint16_t>((std::min)(options_.max_players, 65535u))};
     }
-    const auto features = static_cast<std::uint16_t>(net::openrts_features | net::openrts_feature_car_view |
+    const auto features = static_cast<std::uint16_t>(net::openrts_features | net::openrts_feature_car_view | net::openrts_feature_handover |
                                                      (options_.fast_positions ? net::openrts_feature_fast_positions : 0));
     return framed(P(Package::openrts_hello), net::encode_openrts_hello(features, options_.storm, discord));
 }

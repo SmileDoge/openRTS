@@ -566,6 +566,13 @@ openrts_copy_wgpu_runtime(openrts_console_place_test)
 target_link_libraries(openrts_console_place_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.console_place COMMAND openrts_console_place_test)
 
+# The handover's state into the train that took the cars in (net_session.cpp).
+add_executable(openrts_handover_merge_test handover_merge_test.cpp)
+openrts_configure_target(openrts_handover_merge_test)
+openrts_copy_wgpu_runtime(openrts_handover_merge_test)
+target_link_libraries(openrts_handover_merge_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.handover_merge COMMAND openrts_handover_merge_test)
+
 add_executable(openrts_savpe_test savpe_test.cpp)
 openrts_configure_target(openrts_savpe_test)
 target_link_libraries(openrts_savpe_test PRIVATE openrts_simulation)

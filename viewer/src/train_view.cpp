@@ -2111,7 +2111,7 @@ bool TrainView::aboard(const Unit& unit, const std::size_t u) const noexcept {
     return u == 0 && (unit.role == Role::driven || (helping_ != 0 && unit.train && unit.train->id() == helping_));
 }
 
-std::string TrainView::help(const std::uint64_t id) {
+std::string TrainView::help(const std::uint64_t id, const std::size_t seat) {
     if (helping_ == id) return {};
     auto* unit = find_unit(id);
     if (!unit || !unit->remote) return "no such train of another player here";
@@ -2135,8 +2135,10 @@ std::string TrainView::help(const std::uint64_t id) {
     native_.reset();
     driver_.reset();
     follow_ = false;
-    // The cab of the engineer's first engine; the stream fills it.
-    attach_cab(SIZE_MAX);
+    // The cab of the seat's engine, else the engineer's first; the stream
+    // fills it.
+    attach_cab(seat);
+    if (!cab_ && seat != SIZE_MAX) attach_cab(SIZE_MAX);
     LegacyCab::Remote remote;
     remote.output = [this](const std::size_t car) { return interior_output(car); };
     remote.cab = [this](const std::size_t car) -> const formats::CabDescription* {

@@ -2653,6 +2653,112 @@ void car_identity() {
     check(!reused, "ids: a new train's cars never take an old id");
 }
 
+// Coupling two openRTS players' trains (the handover, 2026-11-30): Bob,
+// taken in, hands his cars over and goes on as Alice's helper; the part
+// with his cab cut off is his again, Alice handing it back.
+void handover() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    game.tick(0.0);
+    const auto hello = net::encode_openrts_hello(net::openrts_features | net::openrts_feature_handover);
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    game.received(1, P(Package::openrts_hello), hello);
+    game.connected(2, "127.0.0.1:2");
+    game.received(2, P(Package::login), login(u"Bob"));
+    take_reply(rec, 2);
+    game.received(2, P(Package::openrts_hello), hello);
+    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u && game.add_train(new_train(car, 2, 60.0, 102), error) == 2u,
+          "the handover: two trains: " + error);
+    check(game.assign(1, "Alice", error) && game.assign(2, "Bob", error), "Alice's and Bob's: " + error);
+    game.received(1, P(Package::snapshot), {});
+    game.received(2, P(Package::snapshot), {});
+    rec.out[1].clear();
+    rec.out[2].clear();
+    const auto notes = [&](const std::vector<Got>& got) {
+        std::vector<net::HelperNote> out;
+        for (const auto& g : got)
+            if (g.id == P(Package::helper))
+                if (const auto n = net::decode_helper_note(g.body)) out.push_back(*n);
+        return out;
+    };
+
+    // Alice's train 1 runs into Bob's 2: Bob is asked for his cars first.
+    game.received(1, P(Package::couple), net::encode_couple({.a = 1, .b = 2, .end_a = 1, .end_b = 0}));
+    auto got = take(rec, 2);
+    check(ids(got) == std::vector<std::uint16_t>{P(Package::openrts_handover_ask), P(Package::train_assign), P(Package::couple),
+                                                 P(Package::train_id), P(Package::train_pos)},
+          "Bob: hand your cars over, then not yours, the coupling, the id, the place");
+    if (const auto ask = got.empty() ? std::nullopt : net::decode_handover_ask(got[0].body))
+        check(ask->train == 2 && ask->into == 1 && ask->why == 1, "his train 2 into Alice's 1, taken in");
+    else
+        check(false, "the ask reads");
+    take(rec, 1);
+    // He hands them over in two parts; he drove from his first car.
+    const auto seat = (102u << 18) | 0u;
+    const auto parts = net::encode_handover(1, seat, net::Bytes(20000, 7));
+    check(parts.size() == 2, "20000 bytes: two parts");
+    game.received(2, P(Package::openrts_handover), parts[0]);
+    check(take(rec, 1).empty(), "Alice gets nothing till all the parts came");
+    game.received(2, P(Package::openrts_handover), parts[1]);
+    got = take(rec, 1);
+    std::size_t handed = 0;
+    for (const auto& g : got)
+        if (g.id == P(Package::openrts_handover)) ++handed;
+    const auto alice = notes(got);
+    check(handed == 2, "Alice gets both parts: " + std::to_string(handed));
+    check(alice.size() == 1 && alice[0].kind == net::HelperKind::helper && alice[0].value == 1 && alice[0].train == 1, "Alice: Bob is her helper");
+    auto bob = notes(take(rec, 2));
+    check(bob.size() == 1 && bob[0].kind == net::HelperKind::helping && bob[0].value == static_cast<std::uint8_t>(net::HelperState::helping) &&
+              bob[0].train == 1,
+          "Bob: helping on train 1");
+    game.received(2, P(Package::openrts_handover), parts[1]);
+    check(take(rec, 1).empty(), "a part once the handover is done goes nowhere");
+
+    // Bob's cars are ahead of hers (her front to his rear): a cut before car
+    // 2 with the front part (side 1) takes his cab off. Alice hands it back.
+    game.received(1, P(Package::uncouple), net::encode_uncouple({.train = 1, .car = 2, .part = 100244, .side = 1}));
+    got = take(rec, 1);
+    check(ids(got) == std::vector<std::uint16_t>{P(Package::train_id), P(Package::openrts_handover_ask), P(Package::train_assign), P(Package::helper)},
+          "Alice: the part's id, hand it over, not yours, Bob helps no more");
+    std::uint32_t part = 0;
+    if (const auto change = got.empty() ? std::nullopt : net::decode_train_id_change(got[0].body)) part = change->second;
+    if (const auto ask = got.size() > 1 ? net::decode_handover_ask(got[1].body) : std::nullopt)
+        check(ask->train == part && ask->into == part && ask->why == 2, "the part, given to its cab's player");
+    got = take(rec, 2);
+    check(ids(got) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos), P(Package::helper), P(Package::train_assign)},
+          "Bob: the cut, its place, helping no more, the part is his");
+    check(got.size() == 4 && got[3].body.size() > 4 && got[3].body[4] == 1, "Bob's 0x4601 says his");
+    game.received(1, P(Package::openrts_handover), net::encode_handover(part, 0, net::Bytes(100, 3)).front());
+    check(ids(take(rec, 2)) == std::vector<std::uint16_t>{P(Package::openrts_handover)}, "Bob gets the part's cars");
+    {
+        const auto trains = game.trains();
+        check(trains.size() == 2, "two trains again");
+        for (const auto& t : trains)
+            check(t.owner == (t.id == part ? "Bob" : "Alice"), "train " + std::to_string(t.id) + " is " + t.owner + "'s");
+    }
+
+    // An older openRTS (no handover in its hello) loses its train as in RTS.
+    game.connected(3, "127.0.0.1:3");
+    game.received(3, P(Package::login), login(u"Carl"));
+    take_reply(rec, 3);
+    game.received(3, P(Package::openrts_hello), net::encode_openrts_hello());
+    const auto c = game.add_train(new_train(car, 3, 60.0, 103), error).value_or(0u);
+    check(c != 0 && game.assign(c, "Carl", error), "Carl's train: " + error);
+    game.received(3, P(Package::snapshot), {});
+    rec.out[3].clear();
+    rec.out[1].clear();
+    game.received(1, P(Package::couple), net::encode_couple({.a = 1, .b = c, .end_a = 0, .end_b = 1}));
+    check(ids(take(rec, 3)).front() == P(Package::train_assign), "Carl: not asked, not his");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         content(argv[1]);
@@ -2664,6 +2770,7 @@ int main(int argc, char** argv) {
     placement_format();
     game();
     helpers();
+    handover();
     fast_positions();
     car_identity();
     station_segments();

@@ -64,6 +64,12 @@ openRTS грузит вагоны на пунктах погрузки так ж
   0.3 ) LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. С openRTS идут
   двенадцать: зола, глина, гипс, сланец, стеклобой, щепа, соль, рудная
   порода, кокс, шлак, чугун, агломерат (плотности от тестеров).
+  Пункт и CargoTable называют такой вид по его ID, в любом регистре, как
+  виды RTS (`CargoType ( ASH )`, `Item ( PILE ASH ASH -1 50000 )`); его
+  номер (с 1000) — внутренний openRTS, в файлах не пишется. Вагон берёт
+  его, если в LoadingType его WagonType есть вид погрузки груза (у ASH —
+  PILE): любой WagonType из RTSCargo.dat / RTSCargoCustom.dat с PILE и
+  LoadingArea; списка грузов у вагона нет.
 - Текстура насыпного груза: `GLOBAL/TEXTURES/<texture>1.ace`, иначе без
   номера, иначе `.png` / `.dds`; у RTS это `RTSCargo_coal1.ace` и
   подобные. Без текстуры груз рисуется щебнем RTS.

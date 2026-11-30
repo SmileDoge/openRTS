@@ -2,6 +2,7 @@
 #include <openrts/simulation/train.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 
@@ -270,8 +271,16 @@ Pickup::Pickup(formats::PickupDescription description, const formats::CargoKinds
         }
     }
     // The stock: CargoTable's mass of its cargo, else none (unlimited).
+    // Its id any case: CargoTable's is lower case, openRTS's own kinds keep
+    // theirs as openRTSCargo.dat writes it (ASH). Until 2026-11-30 such a
+    // pickup's stock went unread (unlimited).
+    const auto same = [](const std::string& a, const std::string& b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const char x, const char y) {
+                   return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+               });
+    };
     for (const auto& item : description_.table) {
-        if (cargo_ && item.object.empty() && item.cargo == cargo_->id && item.mass >= 0.0f) stock_ = item.mass;
+        if (cargo_ && item.object.empty() && same(item.cargo, cargo_->id) && item.mass >= 0.0f) stock_ = item.mass;
     }
 }
 
