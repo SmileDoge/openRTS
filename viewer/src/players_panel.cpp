@@ -61,7 +61,34 @@ bool draw_players_section(NetSession& net, const TrainView& trains, const glm::v
     const auto& help = net.help();
     const bool helping = help && help->state == net::HelperState::helping;
     const bool waiting = help && help->state == net::HelperState::waiting;
-    if (helping) {
+    // A train's owners (docs/train-owners.md): ours with others.
+    if (net.owners_server()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", tr("A train here may have several owners: a coupling or the dispatcher makes a player one; each sits in "
+                                     "his own cab."));
+        ImGui::TextDisabled("%s", tr("Anyone may come aboard (Enter at a door) when its passenger doors stand open; the ticks by a player "
+                                     "give him, on your trains, the doors (in through any door) and the controls (a cab's switches)."));
+        ImGui::PopTextWrapPos();
+    }
+    if (help && help->guest()) {
+        const auto label = net.train_label(help->train);
+        ImGui::TextWrapped("%s", help->state == net::HelperState::guest_controls
+                                     ? trf("A guest aboard train %s, with the controls.", label.c_str()).c_str()
+                                     : trf("A guest aboard train %s: its controls are its owners'.", label.c_str()).c_str());
+        if (ImGui::Button(tr("Leave the train"))) net.stop_helping();
+    } else if (help && help->state == net::HelperState::refused && net.owners_server()) {
+        ImGui::TextWrapped("%s", tr("Its doors are shut: in when its passenger doors stand open, or with an owner's \"doors\" right."));
+    } else if (help && help->state == net::HelperState::owner) {
+        const auto label = net.train_label(help->train);
+        ImGui::TextWrapped("%s", help->engineer == 0 ? trf("Train %s is yours with others; the server runs it.", label.c_str()).c_str()
+                                                     : trf("Train %s is yours with others; %s's openRTS runs it.", label.c_str(), help->nick.c_str()).c_str());
+        if (ImGui::Button(tr("Give my share of the train up"))) net.stop_helping();
+    } else if (help && help->state == net::HelperState::owner_away) {
+        ImGui::TextWrapped("%s", trf("Train %s is yours with others; it stands: %s is not in the game.", net.train_label(help->train).c_str(),
+                                     help->nick.c_str())
+                                     .c_str());
+        if (ImGui::Button(tr("Give my share of the train up"))) net.stop_helping();
+    } else if (helping) {
         ImGui::TextWrapped("%s", trf("You are %s's helper (train %s).", help->nick.c_str(), net.train_label(help->train).c_str()).c_str());
         if (ImGui::Button(tr("Stop helping"))) net.stop_helping();
     } else if (waiting) {
@@ -76,11 +103,22 @@ bool draw_players_section(NetSession& net, const TrainView& trains, const glm::v
     if (players.empty()) ImGui::TextDisabled("%s", tr("No other players heard yet."));
     for (const auto& p : players) {
         const float d = glm::length(scene_of(p.at, origin) - eye);
+        // Our rights for him on our trains (stage 2): labelled ticks.
+        if (net.owners_server()) {
+            const auto rights = net.rights_for(p.nick);
+            bool doors = (rights & net::rights_doors) != 0, controls = (rights & net::rights_controls) != 0;
+            bool changed = ImGui::Checkbox((std::string(tr("doors")) + "##doors" + std::to_string(p.user)).c_str(), &doors);
+            ImGui::SameLine();
+            changed |= ImGui::Checkbox((std::string(tr("controls")) + "##controls" + std::to_string(p.user)).c_str(), &controls);
+            ImGui::SameLine();
+            if (changed)
+                net.set_rights(p.nick, static_cast<std::uint8_t>((doors ? net::rights_doors : 0) | (controls ? net::rights_controls : 0)));
+        }
         if (p.train != 0) {
             ImGui::TextUnformatted(
                 trf("%s: in train %s, %s", p.nick.c_str(), net.train_label(p.train).c_str(), distance_text(d).c_str()).c_str());
             // In his train: ask to help him (an openRTS server only).
-            if (net.openrts_server() && !helping && !waiting) {
+            if (net.openrts_server() && !net.owners_server() && !helping && !waiting) {
                 ImGui::SameLine();
                 const std::string label = std::string(tr("Ask to be the helper")) + "##ask" + std::to_string(p.user);
                 if (ImGui::SmallButton(label.c_str())) net.ask_to_help(p.train);
@@ -107,8 +145,17 @@ bool draw_players_section(NetSession& net, const TrainView& trains, const glm::v
         ImGui::TextDisabled("%s", tr("Kept on this computer every 30 s: the air, the devices, the locomotive DLLs."));
     }
     if (!net.helpers().empty()) {
-        ImGui::TextUnformatted(tr("Your helpers:"));
+        // Its other owners (no letting them go: it is theirs too), then the helpers.
+        bool owners = false, helpers = false;
+        for (const auto& h : net.helpers()) (h.owner ? owners : helpers) = true;
+        if (owners) {
+            ImGui::TextUnformatted(tr("Your train's other owners at its controls:"));
+            for (const auto& h : net.helpers())
+                if (h.owner) ImGui::BulletText("%s", h.nick.c_str());
+        }
+        if (helpers) ImGui::TextUnformatted(net.owners_server() ? tr("Guests aboard your train:") : tr("Your helpers:"));
         for (const auto& h : net.helpers()) {
+            if (h.owner) continue;
             ImGui::BulletText("%s", h.nick.c_str());
             ImGui::SameLine();
             const std::string label = std::string(tr("Let go")) + "##drop" + std::to_string(h.user);

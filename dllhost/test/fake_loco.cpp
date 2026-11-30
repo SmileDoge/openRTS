@@ -4,6 +4,7 @@
 // slave, CanSwitch refusals and Switched.
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstring>
 
@@ -123,6 +124,8 @@ void __cdecl Switched(const Locomotive* loco, Engine* eng, unsigned id, unsigned
     if (!s) return;
     if (id == 0) eng->throttle_position = s->state;
     if (id == 2) eng->reverse = s->state == 1 ? 1 : (s->state == 2 ? -1 : 0);
+    // A link opened from a cab (as some DLLs do): the host must not open it.
+    if (id == 2 && s->state == 1) ShellExecuteA(nullptr, "open", "https://example.org/fake-loco", nullptr, nullptr, SW_SHOWNORMAL);
     post(loco->loco_a->sound, static_cast<u16>(100 + id));
 }
 

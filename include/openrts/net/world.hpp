@@ -139,10 +139,13 @@ private:
         simulation::TrackLocation front;
         float speed{};
         float acceleration{}; // timed positions only
+        bool timed = false;   // an add_timed one (its neighbours' places give its speed)
         // Metres from the previous sample's front, when the track joins
         // them; otherwise the train is put straight there.
         std::optional<double> from_previous;
     };
+    // The speed the curve has at sample `k` (timed: from its neighbours).
+    [[nodiscard]] double tangent(std::size_t k) const;
     [[nodiscard]] double drawn(double now) const noexcept {
         return ticked_ && now == tick_now_ ? drawn_ : now - delay();
     }

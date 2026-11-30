@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include <openrts/core/vfs.hpp>
+#include <openrts/formats/route_database.hpp>
 #include <openrts/net/play.hpp>
 #include <openrts/net/snapshot.hpp>
 #include <openrts/net/wire.hpp>
@@ -85,6 +87,11 @@ struct ServerOptions {
     // server and its openRTS players (net/datagram.hpp), TCP while UDP does
     // not get through. Off: by TCP as all else.
     bool udp_positions = false;
+    // Experimental (2026-11-30, docs/car-architecture.md step 5 part 6):
+    // the server runs the trains it gives to openRTS players (their
+    // physics and DLLs here, the players at their controls as its
+    // helpers). Off: each player's client runs his (as always).
+    bool server_runs_trains = false;
 };
 
 // A train the dispatcher puts on the track.
@@ -127,6 +134,8 @@ struct TrainSummary {
     std::size_t route_junctions{}; // held for its route
     std::uint16_t kind{};
     std::string owner;   // the player's nick, empty none
+    std::vector<std::string> owners; // its other owners' nicks (docs/train-owners.md)
+    bool by_server = false;          // the server runs it
     std::size_t cars{};
     bool placed = false; // on the server's track
     bool stands = false;
@@ -149,6 +158,7 @@ struct UserSummary {
     bool openrts = false;     // an openRTS player (said openrts_hello)
     std::uint32_t helping{};  // the train he helps on (помощник машиниста), 0 none
     std::uint32_t asking{};   // the train he asked to help on, its engineer not yet answering
+    std::vector<std::uint32_t> owns; // trains he owns with another (docs/train-owners.md)
 };
 
 class GameServer {
@@ -167,6 +177,8 @@ public:
     // the trains between their places, the signals; sends what changed.
     // Call it at least 20 times a second (the signals' 0.05 s step).
     void tick(double now);
+    // The trains the server runs itself, `dt` s of the game (tick).
+    void step_own_trains(double dt);
 
     // The dispatcher's actions. Each sends what RTS's server sends for it.
     // A train is not put where another stands ("occupied by train N").
@@ -229,6 +241,24 @@ public:
     // cars from it on is a train of its own, kind and owner as the train's;
     // `0x460E` to everyone, its owner too.
     bool cut(std::uint32_t train, std::uint32_t car, std::string& error);
+    // The trains the server runs itself (docs/car-architecture.md step 5
+    // part 6): the content they load their DLLs from (the route's VFS and
+    // folder; set by the session).
+    void set_content(const core::Vfs* vfs, core::VirtualPath route, const formats::RouteDatabase* database = nullptr);
+    // Who runs train `train`: the server (its physics here, its DLLs in the
+    // 32-bit host beside the server, stepped 20 times a second; its places
+    // sent to everyone as an owner's openRTS sends them) or, false, the
+    // client of the player who drives it (as always). For now a train no
+    // player has; its hand comes from the console (server_hand).
+    bool run_by_server(std::uint32_t train, bool server, std::string& error);
+    [[nodiscard]] bool server_runs(std::uint32_t train) const;
+    // A hand on a train the server runs: switch `control` of its cab to
+    // `state` (its DLL's CanSwitch / Switched).
+    bool server_hand(std::uint32_t train, std::uint32_t control, std::uint32_t state, std::string& error);
+    // The server runs every train it gives a player (assign) from now on
+    // (ServerOptions::server_runs_trains); off: their clients do.
+    void set_server_runs_trains(bool on);
+    [[nodiscard]] bool server_runs_trains() const noexcept { return options_.server_runs_trains; }
     // To one player (by nick) or to everyone ("*").
     bool message(std::string_view nick, std::u16string_view text, std::string& error);
     void set_paused(bool paused);
@@ -330,6 +360,10 @@ public:
     // `train`, as RTS's dispatcher assigns helpers; nothing: he helps no
     // more. Both are openRTS players (docs/server.md, "Helpers").
     bool set_helper(std::string_view nick, std::optional<std::uint32_t> train, std::string& error);
+    // The dispatcher adds an owner to a train (`add`) or takes him off it
+    // (docs/train-owners.md): an openRTS player at its controls with the
+    // one whose openRTS runs it, or with the server (its own train given up).
+    bool add_owner(std::uint32_t train, std::string_view nick, bool add, std::string& error);
     // A train's route, as the console assembles one: from the train's front
     // (else its rear, when it runs rear first) through each stop in turn,
     // the shortest way; a stop is the TDB signal items it may be (one name
@@ -487,13 +521,35 @@ private:
     // A coupling or a cut, a player's (`sender`, not sent back to them) or
     // the server's own (sender 0: to everyone). The cut's part is named to
     // its sender as `local_part` (0x4610).
-    bool couple_trains(std::uint32_t a, std::uint32_t b, std::uint8_t end_a, std::uint8_t end_b, std::uint32_t sender);
+    // `sims_coupled`: the server's own step coupled their simulations
+    // already (two trains it runs met): the records and the players alone.
+    bool couple_trains(std::uint32_t a, std::uint32_t b, std::uint8_t end_a, std::uint8_t end_b, std::uint32_t sender,
+                       bool sims_coupled = false);
     std::optional<std::uint32_t> cut_train(std::uint32_t train, std::uint32_t car, std::uint8_t side, std::uint32_t local_part,
                                            std::uint32_t sender);
     // Helpers (openRTS's own packages, to openRTS players only).
     void send_helper(const User& user, const net::HelperNote& note);
-    // `helper` asks or helps no more: he and the engineer are told.
-    void end_helping(User& helper, net::HelperState why);
+    // The cabs of the trains the server runs, to their helpers.
+    void send_own_cabs();
+    // The trains the server runs: their DLLs' states by car key; the cars
+    // into the host (anew or regrouped) with states put back; a train's
+    // state as a player's openRTS hands it over; the route's data for
+    // their ALSN and КЛУБ.
+    using DllStates = std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>>;
+    bool regroup_dlls(Train& t, const DllStates& states, bool fresh);
+    std::string own_state_text(Train& t);
+    void make_route_data();
+    // Their sounds, lights and cars (6c), as an owner's openRTS sends them.
+    void send_own_looks();
+    // `helper` asks or helps no more: he and the engineer are told. An
+    // owner kept (`keep_owner`: away, or his train's openRTS away) stays
+    // one of the train's owners.
+    void end_helping(User& helper, net::HelperState why, bool keep_owner = false);
+    // He owns no train with others any more (another given him to run).
+    void give_shares_up(User& user);
+    // A player's rights on a train (net::rights_*): all for its owners, else
+    // what its owners gave him (docs/train-owners.md, stage 2).
+    [[nodiscard]] std::uint8_t rights_on(const Train& t, const User& user) const;
     // The players connected (not the consoles).
     [[nodiscard]] std::uint32_t players_connected() const;
     // The answer to an openRTS player's hello: the storm, the Discord join

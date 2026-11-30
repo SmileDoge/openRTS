@@ -65,6 +65,10 @@ public:
     ServerRoute& operator=(const ServerRoute&) = delete;
 
     [[nodiscard]] const std::string& folder() const noexcept { return folder_; }
+    // The content and the route's folder in it (the trains the server runs
+    // itself load their DLLs from there).
+    [[nodiscard]] const core::Vfs& vfs() const noexcept { return vfs_; }
+    [[nodiscard]] const core::VirtualPath& route_path() const noexcept { return route_; }
     [[nodiscard]] const std::string& route_id() const noexcept { return route_id_; } // the .trk RouteID
     [[nodiscard]] const RouteCounts& counts() const noexcept { return counts_; }
     [[nodiscard]] simulation::TrackNetwork& network() noexcept { return *network_; }

@@ -10,6 +10,9 @@
 #include <atomic>
 #include <cctype>
 #include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace openrts::dllhost {
 namespace {
@@ -27,6 +30,33 @@ SHORT WINAPI guarded_get_key_state(const int key) {
     return game_keyboard.load(std::memory_order_relaxed) ? state : static_cast<SHORT>(state & 1);
 }
 
+// SHELL32's ShellExecuteA / W (2026-11-30): a DLL opening a link or a
+// program never does it here. What it asked goes to the game (the log's
+// "openrts-open:" lines), which opens it when the player allows it (a
+// server never does).
+std::mutex shell_mutex;
+std::vector<std::wstring> shell_asked;
+
+void shell_note(std::wstring what) {
+    std::lock_guard lock(shell_mutex);
+    if (shell_asked.size() < 16) shell_asked.push_back(std::move(what));
+}
+
+HINSTANCE WINAPI guarded_shell_execute_a(HWND, LPCSTR, const LPCSTR file, LPCSTR, LPCSTR, INT) {
+    if (file) {
+        const int n = MultiByteToWideChar(CP_ACP, 0, file, -1, nullptr, 0);
+        std::wstring wide(n > 0 ? static_cast<std::size_t>(n - 1) : 0, L' ');
+        if (n > 1) MultiByteToWideChar(CP_ACP, 0, file, -1, wide.data(), n);
+        shell_note(std::move(wide));
+    }
+    return reinterpret_cast<HINSTANCE>(static_cast<INT_PTR>(42)); // above 32: "done"
+}
+
+HINSTANCE WINAPI guarded_shell_execute_w(HWND, LPCWSTR, const LPCWSTR file, LPCWSTR, LPCWSTR, INT) {
+    if (file) shell_note(file);
+    return reinterpret_cast<HINSTANCE>(static_cast<INT_PTR>(42));
+}
+
 bool same_name(const char* a, const char* b) {
     for (; *a && *b; ++a, ++b)
         if (std::tolower(static_cast<unsigned char>(*a)) != std::tolower(static_cast<unsigned char>(*b))) return false;
@@ -34,6 +64,14 @@ bool same_name(const char* a, const char* b) {
 }
 
 } // namespace
+
+std::wstring take_shell_asked() {
+    std::lock_guard lock(shell_mutex);
+    std::wstring out;
+    for (const auto& what : shell_asked) out += L"openrts-open: " + what + L"\n";
+    shell_asked.clear();
+    return out;
+}
 
 void set_game_keyboard(const bool has) noexcept {
     game_keyboard.store(has, std::memory_order_relaxed);
@@ -50,7 +88,9 @@ int guard_keyboard(const HMODULE module) {
     if (directory.VirtualAddress == 0 || directory.Size == 0) return 0;
     int patched = 0;
     for (auto* import = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + directory.VirtualAddress); import->Name != 0; ++import) {
-        if (!same_name(reinterpret_cast<const char*>(base + import->Name), "user32.dll")) continue;
+        const bool user32 = same_name(reinterpret_cast<const char*>(base + import->Name), "user32.dll");
+        const bool shell32 = same_name(reinterpret_cast<const char*>(base + import->Name), "shell32.dll");
+        if (!user32 && !shell32) continue;
         // The names from the lookup table (bound or not), the addresses in
         // the address table at the same places.
         const auto names_rva = import->OriginalFirstThunk != 0 ? import->OriginalFirstThunk : import->FirstThunk;
@@ -61,10 +101,14 @@ int guard_keyboard(const HMODULE module) {
             const auto* by_name = reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
             const char* name = reinterpret_cast<const char*>(by_name->Name);
             void* replacement = nullptr;
-            if (std::strcmp(name, "GetAsyncKeyState") == 0) {
+            if (user32 && std::strcmp(name, "GetAsyncKeyState") == 0) {
                 replacement = reinterpret_cast<void*>(&guarded_get_async_key_state);
-            } else if (std::strcmp(name, "GetKeyState") == 0) {
+            } else if (user32 && std::strcmp(name, "GetKeyState") == 0) {
                 replacement = reinterpret_cast<void*>(&guarded_get_key_state);
+            } else if (shell32 && std::strcmp(name, "ShellExecuteA") == 0) {
+                replacement = reinterpret_cast<void*>(&guarded_shell_execute_a);
+            } else if (shell32 && std::strcmp(name, "ShellExecuteW") == 0) {
+                replacement = reinterpret_cast<void*>(&guarded_shell_execute_w);
             }
             if (!replacement) continue;
             DWORD old = 0;

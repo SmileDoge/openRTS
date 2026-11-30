@@ -186,6 +186,10 @@ int main(int argc, char** argv) {
     check(host->can_switch({0, 0, 3}, allowed) && allowed, "CanSwitch allows switch 0 to 3");
     check(host->can_switch({0, 2, 1}, allowed) && allowed, "CanSwitch allows the reverser");
     for (int i = 0; i < 20; ++i) host->step(step, reply);
+    // The reverser's Switched called ShellExecuteA: nothing opened, the
+    // link handed to the game.
+    check(host->take_messages().find("openrts-open: https://example.org/fake-loco") != std::string::npos,
+          "a DLL's ShellExecute opens nothing in the host: the game is told");
     if (reply.cars.size() == 3) {
         check(reply.cars[0].switches[0].state == 3, "switch 0 reached state 3");
         check(reply.cars[0].switches[1].set_state == 0, "the refused switch did not move");

@@ -503,13 +503,13 @@ public:
             // A shape the route places too stays while the route keeps it.
             train_->set_shape_keeper([this](const std::string& key) { return streamer_ && streamer_->holds_model(key); });
             if (content_.realistic_air()) train_->set_realistic_air(true);
-            // Not in a network game: there the server and its dispatchers
-            // own the trains and the track (docs/net.md); but the
-            // dispatcher's console is the map.
-            if (!content_.connection() || content_.console()) {
-                track_control_ = std::make_unique<TrackControl>(track_->network(), origin_);
-                if (content_.track_control() || content_.console()) track_control_->open();
-            }
+            // In a network game the server and its dispatchers own the
+            // trains and the track (docs/net.md): the dispatcher's console
+            // is the map; a player's is a view only (the trains, junctions
+            // and signals, their info, "Teleport here"; 2026-11-30).
+            track_control_ = std::make_unique<TrackControl>(track_->network(), origin_);
+            if (content_.connection() && !content_.console()) track_control_->set_read_only(true);
+            if (content_.track_control() || content_.console()) track_control_->open();
             if (signals_ && track_control_) {
                 track_control_->set_signal_names([signals = signals_.get()](const std::uint32_t object) {
                     return signals->object_name(object);
@@ -542,7 +542,21 @@ public:
                     train_->set_network(true);
                     train_->set_console(content_.console());
                     track_->network().set_switches_stay(true);
-                    if (track_control_) {
+                    if (track_control_ && track_control_->read_only()) {
+                        // A player's map: the trains' numbers and names as
+                        // the server keeps them, nothing sent.
+                        track_control_->set_network_actions({
+                            .train_names = [net = net_.get()](const std::uint64_t train) -> std::pair<std::string, std::string> {
+                                const auto id = net->server_train(train);
+                                if (!id) return {};
+                                const auto* names = net->train_names(id);
+                                const auto number = net->train_number(id);
+                                std::string title = number ? "№" + std::to_string(number) : std::string();
+                                if (names && !names->name.empty()) title += (title.empty() ? "" : " ") + net::to_utf8(names->name);
+                                return {title, names ? net::to_utf8(names->notes) : std::string()};
+                            },
+                        });
+                    } else if (track_control_) {
                         // The console's map: junctions and signals are the server's.
                         track_control_->set_network_actions({
                             .throw_junction = [net = net_.get()](const std::uint32_t node, const std::uint32_t branch) {
@@ -2386,7 +2400,7 @@ public:
         }
         if (track_control_) {
             bool open = track_control_->is_open();
-            if (ImGui::Checkbox(tr("Track control (Ctrl+Alt+F7)"), &open)) track_control_->toggle();
+            if (ImGui::Checkbox(track_control_->read_only() ? tr("Map (Ctrl+Alt+F7)") : tr("Track control (Ctrl+Alt+F7)"), &open)) track_control_->toggle();
             ImGui::SameLine();
         }
         ImGui::Checkbox(tr("Names (F7)"), &place_names_);
@@ -2435,7 +2449,10 @@ public:
                                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs)) {
                     ImGui::TextUnformatted(tr("You have no train: the dispatcher gives you one (\"Give to the player\")."));
-                    ImGui::TextUnformatted(tr("To ride as an engineer's helper: Esc, \"Players\", \"Ask to be the helper\" by his name."));
+                    // A server with owners (stage 2): in by a door, no asking.
+                    ImGui::TextUnformatted(net_ && net_->owners_server()
+                                               ? tr("To ride in another's train: walk up to its door, Enter (its passenger doors open, or his \"doors\" right).")
+                                               : tr("To ride as an engineer's helper: Esc, \"Players\", \"Ask to be the helper\" by his name."));
                 }
                 ImGui::End();
             }

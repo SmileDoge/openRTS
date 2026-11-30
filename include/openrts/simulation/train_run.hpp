@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -113,5 +114,31 @@ struct RunEvent {
     TrainEvent event;
 };
 [[nodiscard]] std::vector<RunEvent> step_physics(std::span<TrainRun* const> runs);
+
+// The world of trains' step (step 5 part 5): what the viewer and the server
+// both run each 0.05 s, after the DLLs' step. The owner keeps the trains
+// (its runs, in its order: the earlier survives a coupling) and changes
+// them itself through the hooks; `runs` gives them as they are now (asked
+// again after a change). In order:
+// 1. the meetings, on the positions the step starts from (resolve_contacts:
+//    this program's trains first, another computer's after, two of those
+//    never meeting): each told to `met`; a coupling changes the runs, and
+//    the rest meet on the next step;
+// 2. the sleep of STATIC consists (step_sleep);
+// 3. the traffic (step_traffic): a train up against the cars it couples to
+//    told to `traffic_couple`;
+// 4. the physics (step_physics): each run's events, in order, to `event`;
+// 5. a broken coupler (the first of a run this step) cut there, from the
+//    last run back (`coupler_broke`: the car before the break, from 1);
+// 6. the dispatcher's paths: progress and the junctions reserved ahead.
+struct WorldHooks {
+    // A meeting: coupled (`result.survivor` took `result.absorbed`: the
+    // owner merges their runs; true: the runs changed) or stopped short.
+    std::function<bool(const ContactResult& result)> met;
+    std::function<void(std::size_t run, bool front)> traffic_couple;
+    std::function<void(std::size_t run, const TrainEvent& event)> event;
+    std::function<void(std::size_t run, std::uint32_t cars_before)> coupler_broke;
+};
+void step_world(const std::function<std::vector<TrainRun*>()>& runs, const TrainWorld& world, const WorldHooks& hooks);
 
 } // namespace openrts::simulation

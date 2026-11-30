@@ -560,6 +560,18 @@ public:
     [[nodiscard]] std::vector<Cut> take_cuts() { return std::exchange(cuts_, {}); }
     // Junctions the engineer threw by hand in a network game since the last
     // call (node, branch): the server decides (0x460A).
+    // A network game with owners (docs/train-owners.md, stage 2): another's
+    // train boarded at a door (Enter): its car, and whether its passenger
+    // doors stood open there; the session asks the server.
+    struct GuestAsk {
+        std::uint64_t train{};
+        std::size_t car{};
+        bool doors_open = false;
+    };
+    [[nodiscard]] std::vector<GuestAsk> take_guest_asks() { return std::exchange(guest_asks_, {}); }
+    void set_guest_boarding(const bool on) noexcept { guest_boarding_ = on; }
+    // A guest's hands: with the "controls" right they work the cab.
+    void set_guest_hands(const bool on) noexcept { guest_hands_ = on; }
     [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint32_t>> take_junction_throws() {
         return std::exchange(junction_throws_, {});
     }
@@ -781,7 +793,9 @@ public:
     };
     // Empty: done; else why not. `seat`: the car whose cab he takes (a
     // player taken in: the engine he drove), else the engineer's first.
-    [[nodiscard]] std::string help(std::uint64_t id, std::size_t seat = SIZE_MAX);
+    // `guest`: 0 at its controls (a helper, an owner), 1 a guest (stage 2;
+    // at the door of car `seat`, his hands idle), 2 a guest with the controls.
+    [[nodiscard]] std::string help(std::uint64_t id, std::size_t seat = SIZE_MAX, bool owner = false, int guest = 0);
     void stop_helping();
     [[nodiscard]] std::uint64_t helping() const noexcept { return helping_; }
     // Car `car`'s cab as the engineer's DLLs showed it; its cab triggers play here.
@@ -1034,7 +1048,6 @@ private:
     // The track's limit for a unit, its scenario's SetSpeedLimit under it.
     [[nodiscard]] simulation::SpeedLimit limit_of(const Unit& unit) const;
     [[nodiscard]] bool dll_car(std::size_t u, std::size_t i) const;
-    [[nodiscard]] const std::array<float, 8>* dll_sound_variables(std::size_t u, std::size_t i) const;
     // The driven unit is one the host already runs (a part cut off): the
     // player takes it over without a new Init (RTS 0x468C74 binds once).
     bool take_over_host_unit();
@@ -1191,6 +1204,13 @@ private:
     bool junction_spots_built_ = false;
     std::uint32_t test_hand_switch_ = 0; // stand_at_hand_switch
     std::vector<std::pair<std::uint32_t, std::uint32_t>> junction_throws_; // take_junction_throws
+    std::vector<GuestAsk> guest_asks_;
+    // A DLL's ShellExecute: waiting for the player's answer, refused this run.
+    std::vector<std::string> shell_asks_, shell_refused_;
+    void take_shell_asks();
+    void draw_shell_asks();
+    bool guest_boarding_ = false;
+    bool guest_hands_ = true;
     // The cabs of engines he is not in, by car key: the ones he stood at
     // (their doors for boarding) and the ones he left, kept with their
     // doors as he left them (RTS keeps each car's cabin, wagon +556); a car's
@@ -1204,6 +1224,11 @@ private:
     [[nodiscard]] simulation::CarDoors& doors_of(const Car& car) const;
     [[nodiscard]] simulation::CarLights& lights_of(const Car& car) const;
     [[nodiscard]] simulation::CarPantographs& pantographs_of(const Car& car) const;
+    // Its sounds as data (step 5 part 4): the triggers and events queued
+    // till update_sounds plays them, its DLL's SMS variables.
+    [[nodiscard]] simulation::CarSounds& sounds_of(const Car& car) const;
+    // After a step: each car's DLL SMS variables into its sounds.
+    void take_sound_variables();
     // A cab view of the car, its state the car's (CarCab): `engine_path` the
     // engine's file name even if the definition has no engine block.
     [[nodiscard]] std::unique_ptr<CabView> make_cab(const Car& car, bool engine_path = false) const;
@@ -1526,11 +1551,8 @@ private:
     // (the testers, 2026-11-21: checking the ЭК). Remembered as klub_objects.
     bool klub_objects_ = false;
     void load_brake_choices();
-    double items_searched_[2]{}; // how far the item list's walks went (ahead, behind), m
-    // The player's train's coordinate (Engine::CurrentMilepost; RTS works it
-    // out while the train moves, simulation/milepost.hpp).
-    simulation::MilepostState milepost_;
-    const simulation::Train* milepost_train_ = nullptr;
+    // How far the item list's walks went and the coordinate: the DLL
+    // driver's route feed (trainplugin::DllWorldFeed).
     const CabView* listener_cab_ = nullptr;
     glm::vec3 listener_local_{};
     int listener_room_ = audio::InteriorAcoustics::outside;

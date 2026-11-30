@@ -377,6 +377,13 @@ wrote in the previous frame.
   keyboard (`StepRequest::keyboard`: its window not focused or minimised,
   or text typed in a field). Before 2026-11-30 the ЭР9П's horn blew with
   the game minimised.
+- **Links and programs the DLLs open.** Some call SHELL32's
+  `ShellExecuteA` / `W` (a web page, an online radio stream). The host
+  points those imports at its own too: nothing is opened in the host; what
+  was asked goes to the game as an `openrts-open: <what>` log line. The
+  viewer opens it when it is on the player's list (`dll_links`), else asks
+  once: "Open it once", "Always open it" (on the list), "Do not open it".
+  A server never opens them (its log has the line).
 - `Engine::BrakeForce`, `Power`, `DynamicBrakePercent` and the rest of the
   physics use are read where the physics needs them (ported in
   `simulation/train.cpp`, `train.md`).

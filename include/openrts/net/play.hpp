@@ -128,6 +128,14 @@ struct TrainStatePart {
 // with it say so in their hello; without it on either side the one taken in
 // loses his train, as in RTS.
 constexpr std::uint16_t openrts_feature_handover = 16;
+// A train's owners (2026-11-30, docs/train-owners.md): the player whose
+// train is taken in, the one the dispatcher adds, a player given a train
+// the server runs is its owner, not a helper. The server keeps him on the
+// train while he is away and seats him again (helper, HelperState::owner,
+// with his car) when he and the train's openRTS are in the game; nobody
+// asks the engineer. A player and a server with it say so in their hello;
+// without it on either side he is a helper as before.
+constexpr std::uint16_t openrts_feature_owners = 32;
 
 // 0x45E4 openrts_handover_ask: server -> a train's owner: hand its cars
 // over. u32 train (his, whose cars go), u32 into (the train they go into, or
@@ -668,6 +676,11 @@ struct OpenrtsMotion {
 // (a player), relays it (the server). A server with it sends a player who
 // has it a car's lights only by openrts_car_view (no car_light).
 constexpr std::uint16_t openrts_feature_car_view = 4;
+// What an openRTS player says it has, in the menu and in the game alike
+// (2026-11-30: the menu's hello said none, and an owner coming back was
+// not known for one till he had the world).
+constexpr std::uint16_t openrts_player_features =
+    openrts_features | openrts_feature_car_view | openrts_feature_handover | openrts_feature_owners;
 // openrts_car_view (0x45E8, openRTS's own, 2026-11-29): a car of a train as
 // its owner shows it, as a whole: u32 train, u32 car, u8 flags (1: the
 // periodic whole, every 5 s), u16 lights then a bit each (the car's Lights
@@ -743,13 +756,31 @@ enum class HelperKind : std::uint8_t {
     helping = 4, // server -> helper: on `train` of `user` (`nick`), `value` a HelperState
     helper = 5,  // server -> engineer: `user` (`nick`) helps on `train` now (`value` 1) or no longer (0)
     drop = 6,    // engineer -> server: `user` helps no more
+    // openrts_feature_owners (docs/train-owners.md, stage 2): player ->
+    // server, his rights for the player `nick` on his trains (`value`:
+    // rights_doors | rights_controls, 0 none). Sent again after each hello.
+    rights = 7,
 };
+constexpr std::uint8_t rights_doors = 1;    // in through a cab's or vestibule's door
+constexpr std::uint8_t rights_controls = 2; // a cab's switches
+// An ask on a server with owners: in through car `seat` (a uid); `value`
+// bit 1: its passenger doors stand open (a multiple unit's vestibule).
 enum class HelperState : std::uint8_t {
     ended = 0,   // not (or no longer) a helper
     waiting = 1, // asked, the engineer has not answered
     helping = 2,
     refused = 3, // the engineer said no
     cannot = 4,  // no such train, nobody drives it, or not an openRTS player
+    // openrts_feature_owners: an owner of `train` at its controls, `user`
+    // (`nick`) the openRTS that runs it (0, «сервер»: the server); an
+    // owner of it whose train's openRTS is not in the game (it stands).
+    owner = 5,
+    owner_away = 6,
+    // A guest aboard `train` (stage 2): in by an owner's "doors" right or
+    // its open passenger doors, at car `seat`; with the "controls" right
+    // his hands work its cab's switches.
+    guest = 7,
+    guest_controls = 8,
 };
 struct HelperNote {
     HelperKind kind = HelperKind::ask;
@@ -757,6 +788,10 @@ struct HelperNote {
     std::uint32_t user{};
     std::uint8_t value{};
     std::u16string nick;
+    // openrts_feature_owners, a trailing u32 when not 0 (to an owner,
+    // HelperState::owner): the car he sits in, by its uid (net::TrainCar).
+    // To the engineer (HelperKind::helper) `value` 2 says an owner.
+    std::uint32_t seat{};
 };
 [[nodiscard]] Bytes encode_helper_note(const HelperNote& note);
 [[nodiscard]] std::optional<HelperNote> decode_helper_note(ByteView body);

@@ -17,6 +17,7 @@ void load_fonts() {
         0x0400, 0x052F, // Cyrillic + supplement
         0x2010, 0x205E, // punctuation (dashes, quotes, ellipsis)
         0x2116, 0x2116, // numero sign
+        0x2190, 0x2193, // arrows (→ in the texts: Esc → «Игроки»)
         0,
     };
     const std::vector<std::string> candidates{

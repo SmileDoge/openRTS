@@ -291,7 +291,7 @@ void Host::log(const std::wstring& line) {
     log_ += L'\n';
 }
 
-std::wstring Host::take_log() { return std::exchange(log_, {}); }
+std::wstring Host::take_log() { return std::exchange(log_, {}) + take_shell_asked(); }
 
 void Host::prepare_fpu() {
     // RTS (C++ Builder) runs with 64-bit precision. Exceptions stay masked

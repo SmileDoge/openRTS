@@ -554,6 +554,13 @@ void helper_packages() {
     const auto back = decode_helper_note(encode_helper_note(note));
     check(back && back->kind == HelperKind::helping && back->train == 7 && back->user == 3 && back->value == 2 && back->nick == u"Машинист",
           "helper note round trip");
+    check(encode_helper_note(note).size() == 1 + 4 + 4 + 1 + 4 + 2 * 9 && back->seat == 0, "no seat: as before (older readers)");
+    auto owner = note;
+    owner.value = static_cast<std::uint8_t>(HelperState::owner);
+    owner.seat = (102u << 18) | 1u;
+    const auto owner_back = decode_helper_note(encode_helper_note(owner));
+    check(owner_back && owner_back->value == 5 && owner_back->seat == owner.seat && owner_back->nick == u"Машинист",
+          "an owner's note with his seat round trip");
     auto bad = encode_helper_note(note);
     bad[0] = 9;
     check(!decode_helper_note(bad), "a helper note of no kind is refused");

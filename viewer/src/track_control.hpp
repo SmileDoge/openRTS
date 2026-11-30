@@ -129,6 +129,12 @@ public:
         network_actions_.power_loads = std::move(loads);
     }
     void open() noexcept { open_ = true; }
+    // A player's map in a network game (2026-11-30): a view only — the
+    // trains, junctions and signals as they are, their info, "Teleport
+    // here"; nothing thrown, set, placed or changed (the server's and its
+    // dispatchers').
+    void set_read_only(bool on) noexcept { read_only_ = on; }
+    [[nodiscard]] bool read_only() const noexcept { return read_only_; }
     // Selects a train and centres the map on it.
     void show_train(TrainView& trains, std::uint64_t train);
 
@@ -268,6 +274,7 @@ private:
     std::vector<bool> electro_built_;
     void draw_electrification_panel(TrainView& trains);
     NetworkActions network_actions_;
+    bool read_only_ = false;
 };
 
 } // namespace openrts::viewer

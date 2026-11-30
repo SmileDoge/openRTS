@@ -1,5 +1,6 @@
 #include <openrts/simulation/train_run.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 #include <openrts/simulation/dispatcher.hpp>
@@ -70,6 +71,52 @@ std::vector<RunEvent> step_physics(const std::span<TrainRun* const> runs) {
         for (auto& event : runs[r]->train->take_events()) events.push_back({r, event});
     }
     return events;
+}
+
+void step_world(const std::function<std::vector<TrainRun*>()>& runs, const TrainWorld& world, const WorldHooks& hooks) {
+    // 1. The meetings: this program's trains first (in a meeting the earlier
+    // survives, and ours takes another client's in), another computer's after.
+    {
+        const auto now = runs();
+        std::vector<Train*> trains;
+        std::vector<std::uint8_t> remote;
+        for (const bool pass : {false, true}) {
+            for (auto* run : now) {
+                if (!run || !run->train || run->remote != pass) continue;
+                trains.push_back(run->train.get());
+                remote.push_back(run->remote ? 1 : 0);
+            }
+        }
+        for (const auto& result : resolve_contacts(trains, remote)) {
+            if (hooks.met && hooks.met(result)) break; // the runs changed: the rest on the next step
+        }
+    }
+    // 2, 3. The sleep and the traffic, its couplings from the last back (the
+    // owner's merges move the runs after them).
+    {
+        const auto now = runs();
+        step_sleep(now);
+        const auto couplings = step_traffic(now, world);
+        for (auto it = couplings.rbegin(); it != couplings.rend(); ++it)
+            if (hooks.traffic_couple) hooks.traffic_couple(it->run, it->front);
+    }
+    // 4. The physics and its events.
+    std::vector<std::pair<std::size_t, std::uint32_t>> breaks;
+    for (const auto& happened : step_physics(runs())) {
+        if (happened.event.kind == TrainEventKind::coupler_break
+            && std::none_of(breaks.begin(), breaks.end(), [&](const auto& b) { return b.first == happened.run; }))
+            breaks.emplace_back(happened.run, happened.event.car + 1);
+        if (hooks.event) hooks.event(happened.run, happened.event);
+    }
+    // 5. A broken coupler uncouples there (the cocks open, RTS's "Train
+    // damaged"); from the last back.
+    for (auto it = breaks.rbegin(); it != breaks.rend(); ++it)
+        if (hooks.coupler_broke) hooks.coupler_broke(it->first, it->second);
+    // 6. Paths: progress and the junctions reserved ahead.
+    std::vector<const Train*> all;
+    for (auto* run : runs())
+        if (run && run->train) all.push_back(run->train.get());
+    world.dispatcher.update(all);
 }
 
 } // namespace openrts::simulation

@@ -1,7 +1,10 @@
 // A snapshot in openRTS terms on a synthetic track (docs/net.md): distances
 // along the track, junctions set the server's way, a train's front from the
 // rear end RTS gives, and a remote train drawn one interval behind.
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <vector>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -285,10 +288,92 @@ void own_position() {
 
 } // namespace
 
+
+// A train speeding up and braking as a sender's 0.05 s steps move it, its
+// motion every 0.1 s, the network 20..120 ms late: how smoothly is it drawn?
+// Returns the largest change of the drawn speed between 60 Hz frames (m/s).
+double motion_roughness(const bool accelerating, const double jitter, const bool print, double* saw = nullptr) {
+    auto net = switch_track();
+    net::RemoteMotion m;
+    const TrackLocation start{1, 1.0, true};
+    double x = 0.0, v = 8.0;
+    double t_send = 0.0;
+    std::uint32_t seed = 12345;
+    const auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / 16777216.0; };
+    struct Packet { double arrive, sent, x, v, a; };
+    std::vector<Packet> wire;
+    double a = 0.0;
+    for (int step = 0; step < 160; ++step) {
+        const double t = step * 0.05;
+        if (accelerating) a = t < 2.0 ? 0.0 : t < 4.0 ? 1.0 : t < 5.0 ? 0.0 : -1.5;
+        v += a * 0.05;
+        x += v * 0.05;
+        t_send = t + 0.05;
+        if (step % 2 == 1) wire.push_back({t_send + 0.02 + jitter * rnd(), t_send, x, v, a});
+    }
+    std::sort(wire.begin(), wire.end(), [](const Packet& p, const Packet& q) { return p.arrive < q.arrive; });
+    // TCP: in order of sending, each no earlier than the one before.
+    std::sort(wire.begin(), wire.end(), [](const Packet& p, const Packet& q) { return p.sent < q.sent; });
+    for (std::size_t i = 1; i < wire.size(); ++i) wire[i].arrive = (std::max)(wire[i].arrive, wire[i - 1].arrive);
+    std::size_t next = 0;
+    double late = 0.0, prev_d = 0.0, prev_v = 0.0, worst = 0.0, prev_dv = 0.0;
+    bool have = false;
+    int frame = 0;
+    for (double now = 0.0; now < 7.5; now += 1.0 / 60.0, ++frame) {
+        while (next < wire.size() && wire[next].arrive <= now) {
+            const auto& p = wire[next++];
+            simulation::TrackTraveller tr(*net, start.node, start.offset, start.forward);
+            tr.move(p.x);
+            const double base = 0.02; // the least delay
+            m.add_timed(*net, p.sent + base, {tr.node(), tr.offset(), tr.forward()}, static_cast<float>(p.v), static_cast<float>(p.a));
+            late = (std::max)(late * 0.995, now - p.sent - base);
+            m.set_timed_delay(std::clamp(0.25 + late + 0.03, 0.25, 1.0));
+        }
+        if (m.empty()) continue;
+        m.tick(now);
+        const auto at = m.at(*net, now);
+        if (!at) continue;
+        const auto d = net::track_distance(*net, start, *at, 400.0);
+        if (!d) continue;
+        const double vel = (*d - prev_d) * 60.0;
+        if (have && now > 1.0 && now < 7.0) {
+            worst = (std::max)(worst, std::abs(vel - prev_v));
+            // At a steady acceleration (drawn some 0.3 s behind): the speed
+            // changes alike from frame to frame, no saw every 0.1 s.
+            if (saw && ((now > 2.8 && now < 4.0) || (now > 5.8 && now < 7.0))) *saw = (std::max)(*saw, std::abs((vel - prev_v) - prev_dv));
+            prev_dv = vel - prev_v;
+            if (print && std::abs(vel - prev_v) > 0.02) std::cout << "  t " << now << " v " << vel << " jump " << vel - prev_v << '\n';
+        }
+        have = prev_d != 0.0 || *d != 0.0;
+        prev_v = vel;
+        prev_d = *d;
+    }
+    return worst;
+}
+
+// Speeding up and braking: drawn without a jerk at each package (testers
+// 2026-11-30: smooth at a steady speed only).
+void smooth_acceleration() {
+    double saw = 0.0;
+    const double worst = motion_roughness(true, 0.05, false, &saw);
+    check(saw < 0.004 && worst < 0.04, "timed positions speeding up and braking: no jerk at each package (" + std::to_string(saw) + ", " +
+                                           std::to_string(worst) + ")");
+    check(motion_roughness(false, 0.1, false) < 0.01, "timed positions at a steady speed: smooth");
+}
+
+void motion_probe() {
+    for (const double j : {0.0, 0.05, 0.1}) {
+        std::cout << "jitter " << j << ": steady " << motion_roughness(false, j, false) << ", accelerating " << motion_roughness(true, j, false) << '\n';
+    }
+    motion_roughness(true, 0.0, true);
+}
+
 int main() {
+    if (std::getenv("OPENRTS_MOTION_PROBE")) { motion_probe(); return 0; }
     distances();
     front();
     motion();
+    smooth_acceleration();
     own_position();
     if (failures == 0) std::cout << "net world tests passed\n";
     return failures == 0 ? 0 : 1;

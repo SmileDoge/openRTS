@@ -27,6 +27,7 @@
 #include <openrts/simulation/train.hpp>
 
 #include "train_view.hpp"
+#include "viewer_state.hpp"
 #include "ui_text.hpp"
 
 namespace openrts::viewer {
@@ -482,12 +483,22 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
     }
     // Switches thrown by hand on foot: the server decides.
     for (const auto& [node, branch] : trains.take_junction_throws()) ask_junction(node, branch);
+    // Another's train boarded at a door: the server lets us in (stage 2).
+    trains.set_guest_boarding(owners_server_ && !console_);
+    for (const auto& ask : trains.take_guest_asks()) {
+        const auto id = server_train(ask.train);
+        const auto it = remotes_.find(id);
+        if (!connection_ || !id || it == remotes_.end() || ask.car >= it->second.record.cars.size()) continue;
+        connection_->send(net::id(net::Package::helper),
+                          net::encode_helper_note({.kind = net::HelperKind::ask, .train = id, .value = static_cast<std::uint8_t>(ask.doors_open ? 1 : 0),
+                                                   .seat = it->second.record.cars[ask.car].uid}));
+        std::cout << "net: asking to come aboard train " << id << " at car " << ask.car + 1 << (ask.doors_open ? " (its doors open)" : "") << std::endl;
+    }
     // openRTS's own packages go to an openRTS server only: it answers this
     // (rts_server.exe leaves an id it does not know to its main thread).
     if (connection_ && !hello_sent_ && !console_) {
         hello_sent_ = true;
-        connection_->send(net::id(net::Package::openrts_hello), net::encode_openrts_hello(net::openrts_features | net::openrts_feature_car_view |
-                                                                                        net::openrts_feature_handover));
+        connection_->send(net::id(net::Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
     }
     if (connection_) {
         if (const bool live = connection_->datagrams_live(); live != udp_live_) {
@@ -577,10 +588,12 @@ void NetSession::position(Remote& remote, const net::TrainPos& pos, simulation::
     }
     if (timed) {
         remote.motion.add_timed(network, timed->time, *front, pos.speed, timed->acceleration);
-        // A package interval and a half (0.1 s by TCP, 0.05 by UDP; up to
-        // a third more at the sender's frame rate), how late they come
-        // lately, a frame or two.
-        const double interval = 1.5 * std::clamp(remote.fast.interval, 0.05, 0.1);
+        // Two package intervals and a half (0.1 s by TCP, 0.05 by UDP; up
+        // to a third more at the sender's frame rate), how late they come
+        // lately, a frame or two: the place drawn has a sample after the
+        // next, whose place gives the curve its speed there
+        // (RemoteMotion::tangent), so a new one never bends it under him.
+        const double interval = 2.5 * std::clamp(remote.fast.interval, 0.05, 0.1);
         remote.motion.set_timed_delay(std::clamp(interval + remote.fast.late + 0.03, interval, 1.0));
         return;
     }
@@ -1091,6 +1104,11 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         if (!openrts_server_) std::cout << "net: the server is openRTS's: players and helpers" << std::endl;
         openrts_server_ = true;
         if (const auto features = net::decode_openrts_hello(body)) {
+            // A train's owners (docs/train-owners.md): no helpers asked for.
+            const bool owners = (*features & net::openrts_feature_owners) != 0;
+            if (owners && !owners_server_) std::cout << "net: the server keeps trains' owners (no helpers asked for)" << std::endl;
+            owners_server_ = owners;
+            if (owners) send_rights();
             const bool fast = (*features & net::openrts_feature_fast_positions) != 0;
             if (fast != fast_positions_)
                 std::cout << (fast ? "net: fast positions: our trains' motion 10 times a second" : "net: fast positions off: as RTS, every 1.5 s")
@@ -1142,7 +1160,7 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
     case P(net::Package::openrts_helper_cars):
         // The engineer's train's cars, for us his helper (F5).
         if (const auto cars = net::decode_openrts_helper_cars(body);
-            cars && help_ && help_->state == net::HelperState::helping && cars->train == help_->train) {
+            cars && help_ && help_->at_controls() && cars->train == help_->train) {
             const auto it = remotes_.find(cars->train);
             if (it == remotes_.end() || it->second.train == 0) return;
             TrainView::ShownCars shown{.driven = cars->driven == 0xFFFFFFFFu ? SIZE_MAX : static_cast<std::size_t>(cars->driven),
@@ -1172,7 +1190,7 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
     case P(net::Package::helper_cab): {
         // The engineer's cab, for us his helper.
         const auto cab = net::decode_helper_cab(body);
-        if (!cab || !help_ || help_->state != net::HelperState::helping || cab->train != help_->train || !helping_view_) return;
+        if (!cab || !help_ || !help_->at_controls() || cab->train != help_->train || !helping_view_) return;
         if (cab->packed.size() < 4) return;
         std::uint32_t size{};
         std::memcpy(&size, cab->packed.data(), 4);
@@ -1283,6 +1301,48 @@ std::vector<NetSession::Player> NetSession::players() const {
     return out;
 }
 
+std::uint8_t NetSession::rights_for(const std::string& nick) const {
+    const_cast<NetSession*>(this)->send_rights_load();
+    const auto it = grants_.find(nick);
+    return it == grants_.end() ? 0 : it->second;
+}
+
+void NetSession::set_rights(const std::string& nick, const std::uint8_t rights) {
+    send_rights_load();
+    if (rights) grants_[nick] = rights;
+    else grants_.erase(nick);
+    std::string text;
+    for (const auto& [n, r] : grants_) text += n + '\t' + std::to_string(r) + ';';
+    remember("mp_rights", text);
+    if (connection_ && owners_server_)
+        connection_->send(net::id(net::Package::helper),
+                          net::encode_helper_note({.kind = net::HelperKind::rights, .value = rights, .nick = net::from_utf8(nick)}));
+}
+
+void NetSession::send_rights_load() {
+    if (grants_loaded_) return;
+    grants_loaded_ = true;
+    const auto text = remembered("mp_rights").value_or("");
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const auto end = text.find(';', at);
+        const auto item = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? text.size() : end + 1;
+        const auto tab = item.find('\t');
+        if (tab == std::string::npos) continue;
+        const auto r = std::atoi(item.c_str() + tab + 1);
+        if (r > 0 && r < 4) grants_[item.substr(0, tab)] = static_cast<std::uint8_t>(r);
+    }
+}
+
+void NetSession::send_rights() {
+    send_rights_load();
+    if (!connection_) return;
+    for (const auto& [nick, rights] : grants_)
+        connection_->send(net::id(net::Package::helper),
+                          net::encode_helper_note({.kind = net::HelperKind::rights, .value = rights, .nick = net::from_utf8(nick)}));
+}
+
 void NetSession::ask_to_help(const std::uint32_t server_train) {
     if (!connection_ || !openrts_server_ || server_train == 0) return;
     connection_->send(net::id(net::Package::helper), net::encode_helper_note({.kind = net::HelperKind::ask, .train = server_train}));
@@ -1323,8 +1383,10 @@ void NetSession::helper_note(const net::HelperNote& note, TrainView& trains) {
     case HelperKind::helper:
         std::erase_if(asking_, [&](const Helper& h) { return h.user == note.user; });
         std::erase_if(helpers_, [&](const Helper& h) { return h.user == note.user; });
-        if (note.value != 0) helpers_.push_back({.user = note.user, .train = note.train, .nick = nick});
-        std::cout << "net: " << nick << (note.value != 0 ? " helps on train " : " helps no more on train ") << note.train << std::endl;
+        if (note.value != 0) helpers_.push_back({.user = note.user, .train = note.train, .nick = nick, .owner = note.value == 2});
+        std::cout << "net: " << nick
+                  << (note.value == 2 ? " at the controls of our train " : note.value != 0 ? " helps on train " : " at its controls no more, train ")
+                  << note.train << std::endl;
         if (helpers_.empty()) {
             cab_sent_.clear();
             cab_watched_.clear();
@@ -1332,21 +1394,29 @@ void NetSession::helper_note(const net::HelperNote& note, TrainView& trains) {
         return;
     case HelperKind::helping: {
         const auto state = static_cast<HelperState>(note.value);
-        help_ = Help{.train = note.train, .engineer = note.user, .nick = nick, .state = state};
+        help_ = Help{.train = note.train, .engineer = note.user, .nick = nick, .state = state, .seat = note.seat};
         std::cout << "net: help on train " << note.train << " (" << nick << "): "
-                  << (state == HelperState::waiting   ? "asked"
-                      : state == HelperState::helping ? "helping"
-                      : state == HelperState::refused ? "refused"
-                      : state == HelperState::cannot  ? "not possible"
-                                                      : "ended")
-                  << std::endl;
-        if (state == HelperState::helping) {
+                  << (state == HelperState::waiting      ? "asked"
+                      : state == HelperState::helping    ? "helping"
+                      : state == HelperState::owner      ? "an owner at its controls"
+                      : state == HelperState::owner_away ? "an owner, its openRTS away: it stands"
+                      : state == HelperState::guest      ? "a guest aboard"
+                      : state == HelperState::guest_controls ? "a guest at the controls"
+                      : state == HelperState::refused    ? "refused"
+                      : state == HelperState::cannot     ? "not possible"
+                                                         : "ended")
+                  << (note.seat != 0 ? ", seat " + std::to_string(note.seat) : std::string()) << std::endl;
+        if (help_->at_controls()) {
             const auto view = view_train(note.train);
-            // Taken in: in the cab we drove from (the train comes with its
-            // next position, the help then).
-            const auto problem = view ? trains.help(view, handover_seat(note.train)) : std::string("the train is not here");
+            // In our cab: the server's seat (an owner's), else the one we
+            // drove from when taken in (the train comes with its next
+            // position, the help then).
+            const int guest = state == HelperState::guest ? 1 : state == HelperState::guest_controls ? 2 : 0;
+            const auto problem = view ? trains.help(view, seat_of(note.train, note.seat), state == HelperState::owner, guest)
+                                      : std::string("the train is not here");
+            if (guest != 0) trains.set_guest_hands(guest == 2);
             helping_view_ = problem.empty();
-            help_retry_ = !view && handover_seat_ != 0;
+            help_retry_ = !view && (handover_seat_ != 0 || note.seat != 0 || state == HelperState::owner);
             if (!problem.empty()) std::cout << "net: cannot help here: " << problem << std::endl;
         } else if (helping_view_) {
             helping_view_ = false;
@@ -1451,6 +1521,16 @@ void NetSession::put_handovers(TrainView& trains) {
 
 // The car of train `server_train` we drove from when it took ours in (its
 // index here), SIZE_MAX none.
+std::size_t NetSession::seat_of(const std::uint32_t server_train, const std::uint32_t seat) const {
+    if (seat == 0) return handover_seat(server_train);
+    const auto it = remotes_.find(server_train);
+    if (it == remotes_.end()) return SIZE_MAX;
+    const auto& cars = it->second.record.cars;
+    for (std::size_t i = 0; i < cars.size(); ++i)
+        if (cars[i].uid == seat) return i;
+    return SIZE_MAX;
+}
+
 std::size_t NetSession::handover_seat(const std::uint32_t server_train) const {
     if (handover_seat_ == 0) return SIZE_MAX;
     const auto it = remotes_.find(server_train);
@@ -1471,16 +1551,29 @@ void NetSession::helper_streams(TrainView& trains, const double t) {
             for (const auto& p : players()) {
                 if (p.nick != *nick || p.train == 0) continue;
                 test_asked_ = true;
+                // A server with owners: aboard his train as a guest at its
+                // first car (OPENRTS_MP_HELP_OPEN: as at its open doors).
+                if (owners_server_) {
+                    const auto it = remotes_.find(p.train);
+                    if (it == remotes_.end() || it->second.record.cars.empty()) continue;
+                    const bool open = environment("OPENRTS_MP_HELP_OPEN").has_value();
+                    std::cout << "net: test: asking to come aboard " << p.nick << "'s train " << p.train << (open ? " at its open doors" : "")
+                              << std::endl;
+                    connection_->send(net::id(net::Package::helper),
+                                      net::encode_helper_note({.kind = net::HelperKind::ask, .train = p.train, .value = static_cast<std::uint8_t>(open ? 1 : 0),
+                                                               .seat = it->second.record.cars.front().uid}));
+                    continue;
+                }
                 std::cout << "net: test: asking " << p.nick << " to take us as the helper on train " << p.train << std::endl;
                 ask_to_help(p.train);
             }
         }
     }
     // Taken in before the train that took us was here: help once it is.
-    if (help_retry_ && help_ && help_->state == net::HelperState::helping && !helping_view_) {
+    if (help_retry_ && help_ && help_->at_controls() && !helping_view_) {
         if (const auto view = view_train(help_->train)) {
             help_retry_ = false;
-            const auto problem = trains.help(view, handover_seat(help_->train));
+            const auto problem = trains.help(view, seat_of(help_->train, help_->seat), help_->state == net::HelperState::owner);
             helping_view_ = problem.empty();
             std::cout << "net: helping in the train that took ours in" << (problem.empty() ? std::string() : ": " + problem) << std::endl;
         }

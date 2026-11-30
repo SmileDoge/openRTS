@@ -36,6 +36,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--max-players <n>` | places: a new player beyond so many connected is refused (`0x4702`, as with `--no-admit`); one coming back under his nick and the dispatcher's consoles are not counted against it; 0 (the default): no limit |
 | `--autosave <minutes>` | every train on the track saved as the placement `autosave` so often and at the stop (2 by default, 0 never); at the start the last run's kept as `autosave-previous` (Placements) |
 | `--discord-join`, `--public-address <host:port>` | openRTS players' Discord profiles get "Join" with that address (none given: the one each player connected to); net.md, "Joining from Discord" |
+| `--server-runs-trains` | experimental: the server runs the trains it gives openRTS players (their physics and DLLs here, the players at the controls as its helpers; car-architecture.md, step 5 part 6; the window's "The server runs the players' trains", the console's `serverruns on\|off`) |
 | `--no-fast-positions` | the players send their trains' positions as RTS, every 1.5 s, not 10 times a second (net.md, "Fast positions"; the window's "Fast train positions", the console's `fastpos on\|off` at any time) |
 | `--udp-positions` | experimental: those positions by UDP on the same port number where it gets through, else TCP (net.md, "Positions by UDP"; the window's "Positions by UDP (experimental)", the console's `udppos on\|off`) |
 | `--dispatcher-password <text>` | the dispatcher's console from another computer logs in with it (none: only from this one; "The dispatcher's console (in the game)" below) |
@@ -190,6 +191,8 @@ before step 7, TRAFFIC).
 | `signal type <type> normal on\|off` | the type shown as normal (its heads count for their signal's aspect; the console's "Отображать как поездной") |
 | `signal save` | the defaults and the types shown as normal into the server's copy of the route database (`<data>/server/<route>/<file>.rtsdb`, the one before kept as `.bak`): the console's "Сохранить всё" for the signals; the server reads that copy first from then on |
 | `couple <train> <train>` | the second joins the first where they stand end to end (the nearest ends within 50 m), as `rts_server.exe` couples a LOOSE train run into another: `0x460F` to everyone, the first's owner too |
+| `runby <train> server\|client` | who runs it (docs/car-architecture.md, step 5 part 6): the server (its physics here, its DLLs in the 32-bit host beside the server, its places sent to everyone as an owner's openRTS sends them) or its player's client; for now a train no player has |
+| `hand <train> <switch> <state>` | a switch of the cab of a train the server runs to a state (its DLL's CanSwitch / Switched) |
 | `cut <train> <car>` | cut before car `car` (from 0): the cars from it on are a train of their own, kind and owner as the train's; `0x460E` to everyone, the owner too |
 | `helper <nick> <train\|off>` | the player is the helper (помощник машиниста) on the train's cab, or no more (openRTS players: "Helpers" below) |
 | `kick <nick>`, `admit on\|off`, `quit` | |
@@ -725,6 +728,8 @@ the clients load them, `simulation::Electrification`).
   else takes them.
 - **It ends** when the helper or the engineer leaves, the train is given to
   another, taken back or removed, or either side says so; both are told.
+- **Owners** (2026-11-30, `docs/train-owners.md`): a newer openRTS is a
+  train's owner, not a helper: `owner <train> <nick> [off]`.
 - `docs/net.md`, "Players and helpers", has the client's side.
 
 ## The code

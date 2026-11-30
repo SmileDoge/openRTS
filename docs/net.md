@@ -241,9 +241,11 @@ others see them:
   cab of his; the Train panel lists them with "Drive" as a reserve. Own
   trains placed while the player's DLLs run join their host, as a part cut
   off does: a DLL is bound when the player first gets in and goes on after
-  he leaves. Track control is not there in a network game: the server and
-  its dispatchers own the track; nor are the Train panel's paths, consists
-  and situations. Each own train sends its position, look and sound by
+  he leaves. In a network game Track control is the player's map, a view
+  only (2026-11-30): the trains, junctions and signals as they are, the
+  signal info window, "Teleport here" (the menu and Ctrl+T); nothing is
+  thrown, set, placed or changed there, the server and its dispatchers own
+  the track. Nor are the Train panel's paths, consists and situations. Each own train sends its position, look and sound by
   itself. Its DLLs start in the snapshot's state: "Холодный" 0 (cold, the
   handbrake on), "Включен" 1, "Движется" running, as `rts1.exe` (`0x5026FC`
   reads the train byte `+2`). The server changes the state by itself: a
@@ -420,7 +422,18 @@ kept for the server's list); the console's dispatcher packages (stage 3 and
 ## Players and helpers (openRTS's own, 2026-11-15)
 
 Between openRTS's server and openRTS players; `rts1.exe` and
-`rts_server.exe` never see these packages.
+`rts_server.exe` never see these packages. Since 2026-11-30 a newer
+openRTS is a train's owner instead of a helper (`docs/train-owners.md`).
+
+**A train the server runs** (2026-11-30, car-architecture.md step 5 part
+6): the server is its engineer (user 0, the nick «сервер»). A player
+given it gets `helper` "helping" for it, not `train_assign`; his openRTS,
+waiting for a train of its own, asks for the world on that note. The
+server sends him its cab (`helper_cab`) for the car he watches, takes his
+hand (`helper_input`), and sends everyone its motion (`0x45EE`,
+`train_pos`), sounds (`sound_trigger`, `sound_values`), cars' views
+(`openrts_car_view`) and its helpers their F5 (`openrts_helper_cars`), as
+an owner's openRTS does.
 
 - **Hello** (`0x45F4 openrts_hello`, `u16` features, 1: players and
   helpers; then, since 2026-11-16, `u8` 1 when the game is a thunderstorm,

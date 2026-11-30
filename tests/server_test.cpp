@@ -2759,6 +2759,138 @@ void handover() {
     check(ids(take(rec, 3)).front() == P(Package::train_assign), "Carl: not asked, not his");
 }
 
+// A train's owners (docs/train-owners.md, 2026-11-30): Bob, taken in,
+// owns Alice's train with her, in his cab; away and back he is seated
+// again; while she is away it stands for him; the dispatcher adds Carl
+// and takes him off; Bob gives his share up.
+void owners() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto hello = net::encode_openrts_hello(net::openrts_features | net::openrts_feature_handover | net::openrts_feature_owners);
+    const auto come = [&](const server::ConnectionId c, const std::u16string& nick) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received(c, P(Package::login), login(nick));
+        take_reply(rec, c);
+        game.received(c, P(Package::openrts_hello), hello);
+    };
+    const auto notes = [&](const server::ConnectionId c) {
+        std::vector<net::HelperNote> out;
+        for (const auto& g : take(rec, c))
+            if (g.id == P(Package::helper))
+                if (const auto n = net::decode_helper_note(g.body)) out.push_back(*n);
+        return out;
+    };
+    const auto is = [](const net::HelperNote& n, const net::HelperState state, const std::uint32_t train) {
+        return n.kind == net::HelperKind::helping && n.value == static_cast<std::uint8_t>(state) && n.train == train;
+    };
+    const auto owners_of = [&](const std::uint32_t train) {
+        for (const auto& t : game.trains())
+            if (t.id == train) return t.owners;
+        return std::vector<std::string>{};
+    };
+    come(1, u"Alice");
+    come(2, u"Bob");
+    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u && game.add_train(new_train(car, 2, 60.0, 102), error) == 2u,
+          "owners: two trains: " + error);
+    check(game.assign(1, "Alice", error) && game.assign(2, "Bob", error), "owners: Alice's and Bob's: " + error);
+    game.received(1, P(Package::snapshot), {});
+    game.received(2, P(Package::snapshot), {});
+    rec.out[1].clear();
+    rec.out[2].clear();
+
+    // Alice takes Bob's train in; his cars come: he owns hers with her, in his cab.
+    game.received(1, P(Package::couple), net::encode_couple({.a = 1, .b = 2, .end_a = 1, .end_b = 0}));
+    const auto seat = (102u << 18) | 0u;
+    for (const auto& part : net::encode_handover(1, seat, net::Bytes(100, 7))) game.received(2, P(Package::openrts_handover), part);
+    auto bob = notes(2);
+    check(bob.size() == 1 && is(bob[0], net::HelperState::owner, 1) && bob[0].seat == seat && bob[0].nick == u"Alice",
+          "owners: Bob owns train 1 with Alice, in his cab");
+    auto alice = notes(1);
+    check(alice.size() == 1 && alice[0].kind == net::HelperKind::helper && alice[0].value == 2 && alice[0].user != 0,
+          "owners: Alice: Bob owns it with her");
+    check(owners_of(1) == std::vector<std::string>{"Bob"}, "owners: train 1's owners: Bob");
+
+    // Bob away: still an owner; back, at its controls again, in his cab.
+    game.closed(2);
+    check(owners_of(1) == std::vector<std::string>{"Bob"}, "owners: Bob away owns it still");
+    take(rec, 1);
+    come(3, u"Bob");
+    game.tick(now += 0.1);
+    bob = notes(3);
+    check(bob.size() == 1 && is(bob[0], net::HelperState::owner, 1) && bob[0].seat == seat, "owners: Bob back: seated again (in the menu)");
+    game.received(3, P(Package::snapshot), {});
+    take(rec, 3);
+
+    // Alice away: it stands; Bob told so, an owner still. She is back: seated.
+    game.closed(1);
+    bob = notes(3);
+    check(bob.size() == 1 && is(bob[0], net::HelperState::owner_away, 1), "owners: Alice away: Bob told it stands");
+    game.tick(now += 0.1);
+    check(notes(3).empty(), "owners: told once");
+    come(4, u"Alice");
+    game.received(4, P(Package::snapshot), {});
+    game.tick(now += 0.1);
+    bob = notes(3);
+    check(bob.size() == 1 && is(bob[0], net::HelperState::owner, 1), "owners: Alice back: Bob at its controls again");
+    take(rec, 4);
+
+    // His cab: the one he watches now (a cut takes him with it).
+    game.received(3, P(Package::helper_input), net::encode_helper_input({.kind = net::HelperInputKind::watch, .train = 1, .car = 0}));
+    take(rec, 4);
+
+    // The dispatcher adds Carl, then takes him off.
+    come(5, u"Carl");
+    take(rec, 5);
+    check(game.add_owner(1, "Carl", true, error), "owners: Carl added: " + error);
+    auto carl = notes(5);
+    check(carl.size() == 1 && is(carl[0], net::HelperState::owner, 1) && carl[0].seat == 0, "owners: Carl at its controls (its first cab)");
+    check(owners_of(1) == std::vector<std::string>{"Bob", "Carl"}, "owners: Bob and Carl");
+    check(game.add_owner(1, "Carl", false, error), "owners: Carl off: " + error);
+    carl = notes(5);
+    check(carl.size() == 1 && is(carl[0], net::HelperState::ended, 1), "owners: Carl at its controls no more");
+    check(!game.add_owner(1, "Alice", true, error), "owners: Alice runs it: not added");
+
+    // Bob gives his share up.
+    game.received(3, P(Package::helper), net::encode_helper_note({.kind = net::HelperKind::ask, .train = 0}));
+    bob = notes(3);
+    check(bob.size() == 1 && is(bob[0], net::HelperState::ended, 1), "owners: Bob gave it up");
+    check(owners_of(1).empty(), "owners: Alice's alone");
+    game.tick(now += 0.1);
+    check(notes(3).empty(), "owners: not seated again");
+
+    // Guests (stage 2): Dave at shut doors is refused; at open passenger
+    // doors he comes aboard, his hand stops at the server; Alice gives him
+    // the controls and his hand reaches her.
+    come(6, u"Dave");
+    game.received(6, P(Package::snapshot), {});
+    take(rec, 6);
+    const auto in_at = (101u << 18) | 1u;
+    game.received(6, P(Package::helper), net::encode_helper_note({.kind = net::HelperKind::ask, .train = 1, .seat = in_at}));
+    auto dave = notes(6);
+    check(dave.size() == 1 && is(dave[0], net::HelperState::refused, 1), "guests: shut doors, no right: refused");
+    game.received(6, P(Package::helper), net::encode_helper_note({.kind = net::HelperKind::ask, .train = 1, .value = 1, .seat = in_at}));
+    dave = notes(6);
+    check(dave.size() == 1 && is(dave[0], net::HelperState::guest, 1) && dave[0].seat == in_at, "guests: in by the open doors, at his car");
+    take(rec, 4);
+    const auto hand = net::encode_helper_input({.kind = net::HelperInputKind::operate, .train = 1, .car = 0, .id = 3, .state = 1});
+    game.received(6, P(Package::helper_input), hand);
+    check(take(rec, 4).empty(), "guests: no controls: his hand stops at the server");
+    game.received(4, P(Package::helper), net::encode_helper_note({.kind = net::HelperKind::rights, .value = 3, .nick = u"Dave"}));
+    dave = notes(6);
+    check(dave.size() == 1 && is(dave[0], net::HelperState::guest_controls, 1), "guests: Alice gave him the controls");
+    take(rec, 4);
+    game.received(6, P(Package::helper_input), hand);
+    check(ids(take(rec, 4)) == std::vector<std::uint16_t>{P(Package::helper_input)}, "guests: his hand reaches Alice");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         content(argv[1]);
@@ -2771,6 +2903,7 @@ int main(int argc, char** argv) {
     game();
     helpers();
     handover();
+    owners();
     fast_positions();
     car_identity();
     station_segments();

@@ -68,6 +68,8 @@ constexpr const char* help_text =
     "  name <train> [text]            its name (the map shows it); notes <train> [text] its notes; none clears\n"
     "  couple <train> <train>         the second joins the first where they stand end to end\n"
     "  cut <train> <car>              cut before car <car> (from 0): its own train, the same owner\n"
+    "  runby <train> server|client    who runs it: the server (its physics and DLLs here) or its player's client\n"
+    "  hand <train> <switch> <state>  a switch of the cab of a train the server runs\n"
     "  say <nick|*> <text>            a message to a player or everyone\n"
     "  generate [n] [any|passenger|freight|engines] [mass A-B] [length A-B] [at <station>] [nodepots] [anyline] [noengine] [seed N]\n"
     "                                 put n trains made from the consists by the rules on the station tracks and named\n"
@@ -110,9 +112,11 @@ constexpr const char* help_text =
     "  signal save                    the defaults and the types shown as normal into the server's copy of\n"
     "                                 the route database (its data folder; the installation is not touched)\n"
     "  helper <nick> <train|off>      make a player the helper (помощник машиниста) on a train's cab, or not\n"
+    "  owner <train> <nick> [off]     make a player one more owner of a train (at its controls with its engineer), or not\n"
     "  kick <nick>                    drop a player\n"
     "  admit on|off                   take new players or not\n"
     "  fastpos on|off                 openRTS players send their trains' motion 10 times a second, or as RTS every 1.5 s\n"
+    "  serverruns on|off              the server runs the trains it gives openRTS players (experimental), or their clients\n"
     "  udppos on|off                  experimental: that motion by UDP where it gets through, else TCP\n"
     "  quit                          stop the server\n";
 
@@ -757,7 +761,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
                 out << "; trains";
                 for (const auto t : u.trains) out << ' ' << t;
             }
-            if (u.helping) out << "; helps on train " << u.helping;
+            if (!u.owns.empty()) {
+                out << "; owns with others";
+                for (const auto t : u.owns) out << ' ' << t;
+            }
+            if (u.helping) out << (std::find(u.owns.begin(), u.owns.end(), u.helping) != u.owns.end() ? "; at the controls of train " : "; helps on train ")
+                               << u.helping;
             if (u.asking) out << "; asks to help on train " << u.asking;
             if (u.openrts) out << "; openRTS";
             if (!u.where.empty()) out << "; " << u.where;
@@ -771,6 +780,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         for (const auto& t : trains) {
             out << t.id << " №" << t.number << ' ' << kind_name(t.kind) << ", " << t.cars << " cars";
             if (!t.owner.empty()) out << ", " << t.owner;
+            if (t.by_server) out << ", run by the server";
+            if (!t.owners.empty()) {
+                out << " (owners";
+                for (const auto& o : t.owners) out << ' ' << o;
+                out << ')';
+            }
             out << (t.stands ? ", stands" : "") << (t.rear_first ? ", runs rear first" : "") << (t.placed ? "" : ", off the server's track");
             if (const auto h = server.head_of(t.id)) {
                 out << ", head " << (h->head_at_rear ? (*h->head_at_rear ? "at its last car" : "at its first car") : "unknown")
@@ -988,6 +1003,23 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         const auto car = number_of(arg(2));
         if (!train || !car) return "usage: cut <train> <car>";
         return done(server.cut(*train, *car, error), "train " + std::to_string(*train) + " cut before car " + std::to_string(*car));
+    }
+    // Who runs a train: the server (its physics and DLLs here) or its
+    // player's client (docs/car-architecture.md step 5 part 6).
+    if (command == "runby") {
+        const auto train = number_of(arg(1));
+        const auto who = arg(2);
+        if (!train || (who != "server" && who != "client")) return "usage: runby <train> server|client";
+        return done(server.run_by_server(*train, who == "server", error), "train " + std::to_string(*train) + " run by the " + std::string(who));
+    }
+    // A hand on a train the server runs: a switch of its cab to a state.
+    if (command == "hand") {
+        const auto train = number_of(arg(1));
+        const auto control = number_of(arg(2));
+        const auto state = number_of(arg(3));
+        if (!train || !control || !state) return "usage: hand <train> <switch> <state>";
+        return done(server.server_hand(*train, *control, *state, error),
+                    "train " + std::to_string(*train) + ": switch " + std::to_string(*control) + " to " + std::to_string(*state));
     }
     if (command == "say") {
         if (words.size() < 3) return "usage: say <nick|*> <text>";
@@ -1389,6 +1421,14 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (!train) return "usage: helper <nick> <train|off>";
         return done(server.set_helper(arg(1), *train, error), std::string(arg(1)) + " helps on train " + std::to_string(*train));
     }
+    if (command == "owner") {
+        if (words.size() < 3) return "usage: owner <train> <nick> [off]";
+        const auto train = number_of(arg(1));
+        if (!train) return "usage: owner <train> <nick> [off]";
+        const bool add = lower(arg(3)) != "off";
+        return done(server.add_owner(*train, arg(2), add, error),
+                    std::string(arg(2)) + (add ? " owns train " : " owns no more train ") + std::to_string(*train));
+    }
     if (command == "kick") {
         if (words.size() < 2) return "usage: kick <nick>";
         return done(server.kick(arg(1), error), std::string(arg(1)) + " dropped");
@@ -1398,6 +1438,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (w != "on" && w != "off") return "usage: admit on|off";
         server.set_admit(w == "on");
         return w == "on" ? "new players are taken" : "no new players";
+    }
+    if (command == "serverruns") {
+        const auto w = arg(1);
+        if (w != "on" && w != "off") return std::string("usage: serverruns on|off (now ") + (server.server_runs_trains() ? "on" : "off") + ")";
+        server.set_server_runs_trains(w == "on");
+        return std::string("the server runs the trains it gives out: ") + std::string(w);
     }
     if (command == "fastpos") {
         const auto w = lower(arg(1));

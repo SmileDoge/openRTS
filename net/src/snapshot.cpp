@@ -2203,6 +2203,7 @@ Bytes encode_helper_note(const HelperNote& n) {
     w.u32(n.user);
     w.u8(n.value);
     w.text_u32(n.nick);
+    if (n.seat != 0) w.u32(n.seat);
     return w.take();
 }
 
@@ -2214,9 +2215,10 @@ std::optional<HelperNote> decode_helper_note(const ByteView body) {
         n.user = r.u32();
         n.value = r.u8();
         n.nick = r.text_u32();
+        if (r.remaining() >= 4) n.seat = r.u32();
     });
     const auto kind = static_cast<std::uint8_t>(n.kind);
-    if (!ok || kind < 1 || kind > 6 || n.nick.size() > 64) return std::nullopt;
+    if (!ok || kind < 1 || kind > 7 || n.nick.size() > 64) return std::nullopt;
     return n;
 }
 

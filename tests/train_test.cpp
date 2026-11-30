@@ -19,6 +19,9 @@
 #include <openrts/simulation/stock_rules.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
+#include <openrts/simulation/dispatcher.hpp>
+#include <openrts/simulation/speed_limits.hpp>
+#include <openrts/simulation/train_run.hpp>
 
 namespace {
 
@@ -986,6 +989,54 @@ void test_uncouple(const Stock& stock) {
         check(r.train.cars().back().pipe < 1.0f && cut && cut->cars().front().pipe < 1.0f, "open pipe ends vent both parts");
         check(cut && cut->cars().front().cylinder > 2.0f && cut->cars().back().pipe < 3.0f, "the vented cut brakes");
     }
+}
+
+// The world of trains' step (docs/car-architecture.md step 5 part 5: the
+// viewer's and the server's): two trains of the owner's meet and couple, the
+// hook merges the owner's runs and the step goes on with the one left; the
+// physics' events come to the owner.
+void test_step_world(const Stock& stock) {
+    auto network = simulation::straight_test_track(3000.0);
+    std::vector<std::unique_ptr<simulation::TrainRun>> owned;
+    for (int k = 0; k < 2; ++k) {
+        auto run = std::make_unique<simulation::TrainRun>();
+        run->train = std::make_unique<simulation::Train>(stock.cars(3));
+        owned.push_back(std::move(run));
+    }
+    auto& ahead = *owned[0]->train;
+    auto& behind = *owned[1]->train;
+    check(ahead.place(*network, 1, 1500.0, true), "step_world: ahead placed");
+    check(behind.place(*network, 1, ahead.rear_end()->offset() - 5.0, true), "step_world: behind placed");
+    const auto cars = ahead.cars().size() + behind.cars().size();
+    behind.add_velocity(1.0f);
+    simulation::Dispatcher dispatcher(*network);
+    simulation::SpeedLimits limits(*network, 0.0f);
+    int couplings = 0, others = 0;
+    simulation::WorldHooks hooks;
+    hooks.met = [&](const simulation::ContactResult& result) {
+        if (result.outcome != simulation::ContactOutcome::coupled) {
+            ++others;
+            return false;
+        }
+        ++couplings;
+        std::erase_if(owned, [&](const auto& run) { return run->train.get() == result.absorbed; });
+        return true;
+    };
+    std::size_t moved_after = 0;
+    hooks.event = [&](std::size_t, const simulation::TrainEvent&) {};
+    const auto runs = [&] {
+        std::vector<simulation::TrainRun*> out;
+        for (auto& run : owned) out.push_back(run.get());
+        return out;
+    };
+    const simulation::TrainWorld world{.dispatcher = dispatcher, .signals = nullptr, .limits = limits};
+    for (int i = 0; i < 200 && couplings == 0; ++i) simulation::step_world(runs, world, hooks);
+    check(couplings == 1 && others == 0, "step_world: the trains met once and coupled");
+    check(owned.size() == 1 && owned[0]->train->cars().size() == cars, "step_world: the owner kept one run with every car");
+    const double at = owned.empty() ? 0.0 : owned[0]->train->front_end()->offset();
+    for (int i = 0; i < 20; ++i) simulation::step_world(runs, world, hooks);
+    if (!owned.empty() && std::abs(owned[0]->train->front_end()->offset() - at) > 0.01) moved_after = 1;
+    check(owned.size() == 1 && moved_after == 1 && couplings == 1, "step_world: the coupled train steps on, moving");
 }
 
 // Two trains meeting: gently they couple, hard they collide, and couplers
@@ -2064,6 +2115,7 @@ int main() {
     test_adhesion(stock);
     test_uncouple(stock);
     test_contacts(stock);
+    test_step_world(stock);
     test_car_ids(stock);
     test_ept();
     test_realistic_air(stock);

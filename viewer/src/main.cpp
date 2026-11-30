@@ -204,7 +204,7 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
         report_status("waiting " + route);
         // An openRTS server answers it and lets an openRTS player in without
         // a train (docs/net.md, "Players and helpers"); rts_server.exe leaves it.
-        connection.send(net::id(net::Package::openrts_hello), net::encode_openrts_hello());
+        connection.send(net::id(net::Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
     }
 
     bool collecting = false;
@@ -242,6 +242,27 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
                     report_status("loading");
                     connection.send(net::id(net::Package::snapshot), {});
                     asked = true;
+                }
+                // A train the server runs given to us (docs/car-architecture.md
+                // step 5 part 6): at its controls as the server's helper; the
+                // note goes on to the session with the world.
+                // An owner of a train (docs/train-owners.md): its world too,
+                // at its controls or waiting for its openRTS.
+                if (package.id == net::id(net::Package::helper)) {
+                    if (const auto note = net::decode_helper_note(package.body);
+                        note && note->kind == net::HelperKind::helping &&
+                        (note->value == static_cast<std::uint8_t>(net::HelperState::helping) ||
+                         note->value == static_cast<std::uint8_t>(net::HelperState::owner) ||
+                         note->value == static_cast<std::uint8_t>(net::HelperState::owner_away))) {
+                        std::cout << "net: train " << note->train << (note->value == static_cast<std::uint8_t>(net::HelperState::helping)
+                                                                          ? " given to us, run by the server"
+                                                                          : " is ours with others")
+                                  << "; asking for the world" << std::endl;
+                        report_status("loading");
+                        connection.send(net::id(net::Package::snapshot), {});
+                        asked = true;
+                        early.push_back(std::move(package));
+                    }
                 }
                 continue;
             }
