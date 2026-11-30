@@ -1832,16 +1832,35 @@ struct ScenarioEditor::Impl {
                     status_error = false;
                 }
                 ImGui::SameLine(0.0f, 6.0f);
-                if (menu_button("Открыть сигнал", ImVec2{150.0f, 26.0f})) {
-                    set_node_values(node, "SetAspect", {"-1", "STOP_AND_PROCEED"});
-                    set_node_values(node, "SetDrawState", {"-1", "-2"});
-                    touch();
-                }
-                ImGui::SameLine(0.0f, 6.0f);
                 if (menu_button("Вернуть сигнал", ImVec2{150.0f, 26.0f})) {
                     set_node_values(node, "Cancel", {});
                     touch();
                 }
+                if (menu_button("Открыть", ImVec2{110.0f, 26.0f})) {
+                    set_node_values(node, "SignalMode", {"NORMAL"});
+                    set_node_values(node, "SetAspect", {"-1", "CLEAR_1"});
+                    set_node_values(node, "SetDrawState", {"-1", "-2"});
+                    touch();
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (menu_button("Маневровый", ImVec2{130.0f, 26.0f})) {
+                    set_node_values(node, "SignalMode", {"SHUNTING"});
+                    set_node_values(node, "SetAspect", {"-1", "RESTRICTING"});
+                    set_node_values(node, "SetDrawState", {"-1", "-2"});
+                    touch();
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                if (menu_button("Красно-жёлтый", ImVec2{140.0f, 26.0f})) {
+                    set_node_values(node, "SignalMode", {"NORMAL"});
+                    set_node_values(node, "SetAspect", {"-1", "STOP_AND_PROCEED"});
+                    set_node_values(node, "SetDrawState", {"-1", "-2"});
+                    touch();
+                }
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(text_dim,
+                                   "Открыть — разрешающий CLEAR_1; Маневровый — SHUNTING + RESTRICTING; "
+                                   "Красно-жёлтый — запрещающий STOP_AND_PROCEED.");
+                ImGui::PopTextWrapPos();
             }
             int erase_value = -1;
             for (std::size_t i = 0; i < node.values.size(); ++i) {
@@ -1940,7 +1959,7 @@ struct ScenarioEditor::Impl {
         case 3: { // Open the signal the player's route needs.
             event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
             formats::ActivityNode signal{"SignalOverride", {}, {}};
-            signal.children.push_back(formats::ActivityNode{"SetAspect", {"-1", "STOP_AND_PROCEED"}, {}});
+            signal.children.push_back(formats::ActivityNode{"SetAspect", {"-1", "CLEAR_1"}, {}});
             signal.children.push_back(formats::ActivityNode{"SetDrawState", {"-1", "-2"}, {}});
             event.outcomes.push_back(std::move(signal));
             break;
@@ -1949,6 +1968,24 @@ struct ScenarioEditor::Impl {
             event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
             formats::ActivityNode signal{"SignalOverride", {}, {}};
             signal.children.push_back(formats::ActivityNode{"Cancel", {}, {}});
+            event.outcomes.push_back(std::move(signal));
+            break;
+        }
+        case 5: { // A shunting signal: SHUNTING + RESTRICTING.
+            event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
+            formats::ActivityNode signal{"SignalOverride", {}, {}};
+            signal.children.push_back(formats::ActivityNode{"SignalMode", {"SHUNTING"}, {}});
+            signal.children.push_back(formats::ActivityNode{"SetAspect", {"-1", "RESTRICTING"}, {}});
+            signal.children.push_back(formats::ActivityNode{"SetDrawState", {"-1", "-2"}, {}});
+            event.outcomes.push_back(std::move(signal));
+            break;
+        }
+        case 6: { // The red ground signal with the red-yellow cab order.
+            event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
+            formats::ActivityNode signal{"SignalOverride", {}, {}};
+            signal.children.push_back(formats::ActivityNode{"SignalMode", {"NORMAL"}, {}});
+            signal.children.push_back(formats::ActivityNode{"SetAspect", {"-1", "STOP_AND_PROCEED"}, {}});
+            signal.children.push_back(formats::ActivityNode{"SetDrawState", {"-1", "-2"}, {}});
             event.outcomes.push_back(std::move(signal));
             break;
         }
@@ -2006,8 +2043,16 @@ struct ScenarioEditor::Impl {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::Separator();
-            if (ImGui::Selectable("Открыть сигнал (SignalOverride)")) {
+            if (ImGui::Selectable("Открыть сигнал (CLEAR_1)")) {
                 add_event_template(events, selected, 3);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Маневровый (SHUNTING + RESTRICTING)")) {
+                add_event_template(events, selected, 5);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Красно-жёлтый (STOP_AND_PROCEED)")) {
+                add_event_template(events, selected, 6);
                 ImGui::CloseCurrentPopup();
             }
             if (ImGui::Selectable("Вернуть сигнал (Cancel)")) {
