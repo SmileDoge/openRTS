@@ -1750,6 +1750,43 @@ struct ScenarioEditor::Impl {
                 status_error = false;
             }
             ImGui::EndDisabled();
+            if (menu_button("Проверить путь", {140.0f, 26.0f})) {
+                if (!network) {
+                    status = "Путевая сеть не загружена.";
+                    status_error = true;
+                } else if (path_editor_points.size() < 2) {
+                    status = "Нужны минимум начало и конец пути.";
+                    status_error = true;
+                } else {
+                    simulation::PathPlan plan;
+                    plan.name = path_editor_name;
+                    plan.start = path_editor_points.front();
+                    plan.start.forward = true;
+                    for (std::size_t i = 1; i < path_editor_points.size(); ++i) {
+                        const auto& location = path_editor_points[i];
+                        simulation::PlanPoint point;
+                        point.kind = i + 1 == path_editor_points.size() ? simulation::PlanPointKind::end
+                                                                        : simulation::PlanPointKind::via;
+                        point.node = location.node;
+                        point.offset = location.offset;
+                        plan.points.push_back(point);
+                    }
+                    auto route = simulation::build_route(*network, plan);
+                    if (!route.ok()) {
+                        plan.start.forward = false;
+                        route = simulation::build_route(*network, plan);
+                    }
+                    if (route.ok()) {
+                        double total = 0.0;
+                        for (const auto& leg : route.legs) total += leg.length();
+                        status = "Путь строится: " + std::to_string(static_cast<int>(total)) + " м.";
+                        status_error = false;
+                    } else {
+                        status = "Путь по этим точкам не строится.";
+                        status_error = true;
+                    }
+                }
+            }
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextColored(text_dim, "Кликайте точки на карте: первая — начало, последняя — конец.");
             ImGui::PopTextWrapPos();
