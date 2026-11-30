@@ -347,6 +347,7 @@ struct ScenarioEditor::Impl {
     int selected_global_event = -1;
     int selected_service_event = -1;
     int selected_menu = -1;
+    int selected_limit = -1;
 
     // "Взять сигнал с карты" for a SignalOverride block: the scope of the
     // event and the path to the block inside its tree.
@@ -1367,6 +1368,55 @@ struct ScenarioEditor::Impl {
         ImGui::TextColored(text_dim, "Тип (ActivityType)");
         ImGui::SetNextItemWidth(-1.0f);
         if (text_input("##type", document.type, 96)) touch();
+        section("Ограничения скорости (TrafficLimitsTable)");
+        if (document.traffic_limits) {
+            auto& limits = *document.traffic_limits;
+            const float list_height =
+                std::min(110.0f, std::max(44.0f, static_cast<float>(limits.size()) * 26.0f + 4.0f));
+            ImGui::BeginChild("##traffic_limits", ImVec2{0.0f, list_height}, ImGuiChildFlags_Borders,
+                              ImGuiWindowFlags_None);
+            for (std::size_t i = 0; i < limits.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                char row[128];
+                std::snprintf(row, sizeof(row), "R %.0f м   V %.0f км/ч", limits[i].radius, limits[i].speed * 3.6f);
+                if (ImGui::Selectable(row, static_cast<int>(i) == selected_limit, ImGuiSelectableFlags_None,
+                                      ImVec2{0.0f, 24.0f}))
+                    selected_limit = static_cast<int>(i);
+                ImGui::PopID();
+            }
+            if (limits.empty()) ImGui::TextColored(text_dim, "Ограничений нет.");
+            ImGui::EndChild();
+        } else {
+            ImGui::TextColored(text_dim, "Ограничения не заданы — RTS берёт значения по умолчанию.");
+        }
+        if (menu_button("+ Ограничение", {140.0f, 28.0f})) {
+            if (!document.traffic_limits) document.traffic_limits.emplace();
+            document.traffic_limits->push_back(formats::ActivityTrafficLimit{1000.0f, 20.0f});
+            selected_limit = static_cast<int>(document.traffic_limits->size()) - 1;
+            touch();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!document.traffic_limits || selected_limit < 0);
+        if (menu_button("Удалить", {86.0f, 28.0f})) {
+            auto& limits = *document.traffic_limits;
+            limits.erase(limits.begin() + selected_limit);
+            selected_limit = limits.empty() ? -1 : std::min(selected_limit, static_cast<int>(limits.size()) - 1);
+            touch();
+        }
+        ImGui::EndDisabled();
+        if (document.traffic_limits && selected_limit >= 0 &&
+            selected_limit < static_cast<int>(document.traffic_limits->size())) {
+            auto& limit = (*document.traffic_limits)[static_cast<std::size_t>(selected_limit)];
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::DragFloat("##traffic_radius", &limit.radius, 10.0f, 1.0f, 100000.0f, "R %.0f м")) touch();
+            ImGui::SameLine();
+            float speed_kmh = limit.speed * 3.6f;
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::DragFloat("##traffic_speed", &speed_kmh, 0.5f, 1.0f, 300.0f, "V %.0f км/ч")) {
+                limit.speed = speed_kmh / 3.6f;
+                touch();
+            }
+        }
     }
 
     void draw_services() {
