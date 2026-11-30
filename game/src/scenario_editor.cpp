@@ -1477,7 +1477,7 @@ struct ScenarioEditor::Impl {
     // Fills the stop times from the path's distance, the train's speed and
     // acceleration, a margin and the dwell. Stations are found by their
     // platforms on the route; if one is missing, distances are spread evenly.
-    void calculate_schedule() {
+    void calculate_schedule(const int anchor = -1) {
         auto* service = selected_service_ptr();
         auto* train = selected_train_ptr();
         if (!service || !train) {
@@ -1607,7 +1607,22 @@ struct ScenarioEditor::Impl {
             static_cast<double>(train->deceleration.value_or(train->acceleration.value_or(0.5f))), 0.05, 5.0);
         int clock = train->start_time.value_or(document.start_time);
         double previous = 0.0;
+        if (anchor >= 0) {
+            if (anchor >= static_cast<int>(train->schedule.size())) {
+                status = "Выбранная остановка вне расписания.";
+                status_error = true;
+                return;
+            }
+            auto& stop = train->schedule[static_cast<std::size_t>(anchor)];
+            if (stop.departure <= 0)
+                stop.departure = stop.arrival > 0
+                                     ? stop.arrival + std::max(0, schedule_dwell)
+                                     : train->start_time.value_or(document.start_time) + std::max(0, schedule_dwell);
+            clock = stop.departure;
+            previous = distances[static_cast<std::size_t>(anchor)];
+        }
         for (std::size_t i = 0; i < train->schedule.size(); ++i) {
+            if (anchor >= 0 && i <= static_cast<std::size_t>(anchor)) continue;
             auto& stop = train->schedule[i];
             double distance = distances[i];
             if (distance < previous) distance = previous;
@@ -1683,6 +1698,15 @@ struct ScenarioEditor::Impl {
         ImGui::DragInt("##schedule_dwell", &schedule_dwell, 1.0f, 0, 3600, "стоянка %d с");
         ImGui::SameLine(0.0f, 6.0f);
         if (menu_button("Рассчитать", {110.0f, 26.0f})) calculate_schedule();
+        ImGui::SameLine(0.0f, 6.0f);
+        if (menu_button("От стоянки", {110.0f, 26.0f})) {
+            if (selected_stop >= 0) {
+                calculate_schedule(selected_stop);
+            } else {
+                status = "Выберите остановку-якорь.";
+                status_error = true;
+            }
+        }
 
         auto* stop = selected_stop_ptr();
         if (!stop) return;
