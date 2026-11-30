@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <string_view>
+#include <unordered_set>
 
 #include <openrts/core/virtual_path.hpp>
 
@@ -87,8 +88,13 @@ BrakesParameters brakes_parameters(const formats::EngineDefinition& engine) {
     const auto not_known = [&](const std::string& name) {
         if (p.unknown.empty()) p.unknown = name;
     };
+    // RTS finds a parameter by its name, so a name given twice is read once,
+    // the first (PROBABLE; docs/reverse/brakes-dll.md, the parameters). The
+    // ТЭМ2 gives BR_FLIPCABS 1 and then 0: the 1 is its cab's 254.
+    std::unordered_set<std::string> seen;
     for (const auto& parameter : library->parameters) {
         const auto name = core::fold_case(parameter.name);
+        if (!seen.insert(name).second) continue;
         if (name == "trans_sound") p.trans_sound = parameter.value == 1.0f;
         if (!name.starts_with("br_")) continue; // the КЛУБ's and the rest: Brakes.dll's own
         std::size_t digits = name.size();
