@@ -352,6 +352,7 @@ struct ScenarioEditor::Impl {
     int selected_block_point = -1;
     int selected_wagon_group = -1;
     int selected_global_block_point = -1;
+    int selected_path_point = -1;
 
     // "Взять сигнал с карты" for a SignalOverride block: the scope of the
     // event and the path to the block inside its tree.
@@ -1688,15 +1689,63 @@ struct ScenarioEditor::Impl {
             if (menu_button("Сохранить путь", {140.0f, 26.0f})) save_path_edit();
             ImGui::SameLine(0.0f, 6.0f);
             if (menu_button("Отмена", {80.0f, 26.0f})) cancel_path_edit();
+            if (!path_editor_points.empty()) {
+                const float points_height = std::min(
+                    88.0f, std::max(40.0f, static_cast<float>(path_editor_points.size()) * 22.0f + 4.0f));
+                ImGui::BeginChild("##path_points", ImVec2{0.0f, points_height}, ImGuiChildFlags_Borders,
+                                  ImGuiWindowFlags_None);
+                for (std::size_t i = 0; i < path_editor_points.size(); ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    char row[64];
+                    std::snprintf(row, sizeof(row), "Точка %d", static_cast<int>(i) + 1);
+                    if (ImGui::Selectable(row, static_cast<int>(i) == selected_path_point,
+                                          ImGuiSelectableFlags_None, ImVec2{0.0f, 20.0f}))
+                        selected_path_point = static_cast<int>(i);
+                    ImGui::PopID();
+                }
+                ImGui::EndChild();
+                ImGui::BeginDisabled(selected_path_point < 0 ||
+                                     selected_path_point >= static_cast<int>(path_editor_points.size()));
+                if (menu_button("Удалить точку", {120.0f, 26.0f})) {
+                    path_editor_points.erase(path_editor_points.begin() + selected_path_point);
+                    selected_path_point = path_editor_points.empty()
+                                              ? -1
+                                              : std::min(selected_path_point,
+                                                         static_cast<int>(path_editor_points.size()) - 1);
+                    status = "Точек пути: " + std::to_string(path_editor_points.size()) + ".";
+                    status_error = false;
+                }
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::BeginDisabled(selected_path_point <= 0);
+                if (menu_button("Вверх", {70.0f, 26.0f})) {
+                    std::swap(path_editor_points[static_cast<std::size_t>(selected_path_point)],
+                              path_editor_points[static_cast<std::size_t>(selected_path_point) - 1]);
+                    --selected_path_point;
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::BeginDisabled(selected_path_point < 0 ||
+                                     selected_path_point + 1 >= static_cast<int>(path_editor_points.size()));
+                if (menu_button("Вниз", {70.0f, 26.0f})) {
+                    std::swap(path_editor_points[static_cast<std::size_t>(selected_path_point)],
+                              path_editor_points[static_cast<std::size_t>(selected_path_point) + 1]);
+                    ++selected_path_point;
+                }
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
+            }
             ImGui::BeginDisabled(path_editor_points.empty());
             if (menu_button("Убрать точку", {120.0f, 26.0f})) {
                 path_editor_points.pop_back();
+                if (selected_path_point >= static_cast<int>(path_editor_points.size()))
+                    selected_path_point = static_cast<int>(path_editor_points.size()) - 1;
                 status = "Точек пути: " + std::to_string(path_editor_points.size()) + ".";
                 status_error = false;
             }
             ImGui::SameLine(0.0f, 6.0f);
             if (menu_button("Очистить", {90.0f, 26.0f})) {
                 path_editor_points.clear();
+                selected_path_point = -1;
                 status = "Точки пути очищены.";
                 status_error = false;
             }
