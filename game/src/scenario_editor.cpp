@@ -27,6 +27,7 @@
 #include <openrts/formats/train_path.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train_route.hpp>
+#include <openrts/simulation/speed_limits.hpp>
 #include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/fonts.hpp>
 
@@ -373,6 +374,7 @@ struct ScenarioEditor::Impl {
         std::string error;
     };
     std::unique_ptr<simulation::TrackNetwork> network;
+    float route_speed_limit = 0.0f;
     std::unique_ptr<trackmap::TrackMap> map;
     std::future<NetworkResult> network_future;
     bool network_loading = false;
@@ -480,6 +482,7 @@ struct ScenarioEditor::Impl {
         if (!route) return;
         stop_network();
         route_index = index;
+        route_speed_limit = formats::load_route_definition(*vfs, *route).speed_limit;
         paths = formats::load_train_paths(*vfs, *route);
         refresh_scenarios();
         start_network();
@@ -1569,6 +1572,35 @@ struct ScenarioEditor::Impl {
             return peak / a + peak / b;
         };
         const double vmax = std::clamp(static_cast<double>(train->max_speed.value_or(25.0f)), 1.0, 120.0);
+        const simulation::SpeedLimits limits(*network, route_speed_limit);
+        simulation::TrainCategory category = simulation::TrainCategory::other;
+        const std::string service_kind = core::fold_case(train->service_type);
+        if (service_kind == "passenger") category = simulation::TrainCategory::passenger;
+        else if (service_kind == "freight") category = simulation::TrainCategory::freight;
+        const auto segment_limit = [&](const double from, const double to) {
+            double cap = vmax;
+            double base = 0.0;
+            for (const auto& leg : route.legs) {
+                for (const auto& span : leg.spans) {
+                    const double span_start = base + span.start;
+                    const double span_end = span_start + span.length();
+                    const double a = std::max(from, span_start);
+                    const double b = std::min(to, span_end);
+                    if (b > a) {
+                        constexpr int samples = 4;
+                        for (int k = 0; k <= samples; ++k) {
+                            const double d = a + (b - a) * static_cast<double>(k) / samples;
+                            const double offset = span.forward ? span.from + (d - span_start)
+                                                               : span.from - (d - span_start);
+                            const float post = limits.limit_at(span.node, offset, span.forward, category);
+                            if (post > 0.0f) cap = std::min(cap, static_cast<double>(post));
+                        }
+                    }
+                }
+                base += leg.length();
+            }
+            return cap;
+        };
         const double accel =
             std::clamp(static_cast<double>(train->acceleration.value_or(0.5f)) * train->efficiency, 0.05, 5.0);
         const double decel = std::clamp(
@@ -1580,8 +1612,9 @@ struct ScenarioEditor::Impl {
             double distance = distances[i];
             if (distance < previous) distance = previous;
             const int arrival =
-                clock + static_cast<int>(std::lround(travel(distance - previous, vmax, accel, decel) *
-                                                     (1.0 + static_cast<double>(schedule_margin) / 100.0)));
+                clock + static_cast<int>(std::lround(
+                             travel(distance - previous, segment_limit(previous, distance), accel, decel) *
+                             (1.0 + static_cast<double>(schedule_margin) / 100.0)));
             const int dwell =
                 stop.departure > stop.arrival ? stop.departure - stop.arrival : std::max(0, schedule_dwell);
             stop.arrival = arrival;
