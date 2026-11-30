@@ -409,7 +409,19 @@ void test_dispatched() {
     }
     check(closed == std::vector<std::uint32_t>{0}, "the first unit closed as the train reached it");
     check(system.unit_mode(0) == UnitMode::manual && system.heads()[0].aspect() == SignalAspect::stop, "manual again: STOP behind the train");
-    check(system.ahead(train).valid == false, "no train chains in the dispatched way");
+    // The dispatched way keeps chains too, nothing evaluated (2026-11-30: a
+    // train the server runs gave its DLLs' ALSN no signal): what the train
+    // sees is the heads as the units set them.
+    {
+        const auto seen = system.ahead(train);
+        const auto& positions = system.positions(train, true);
+        bool same = true;
+        if (seen.valid) {
+            const auto h = system.objects()[seen.object].heads.front();
+            same = seen.aspect == system.heads()[h].aspect();
+        }
+        check(same && (seen.valid == !positions.empty() || !seen.valid), "the dispatched way: the signals ahead as the units set them");
+    }
 
     // Defaults (the route database's) back.
     system.set_defaults(0, {.mode = UnitMode::automatic});

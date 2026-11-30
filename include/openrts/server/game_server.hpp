@@ -250,7 +250,10 @@ public:
     // sent to everyone as an owner's openRTS sends them) or, false, the
     // client of the player who drives it (as always). For now a train no
     // player has; its hand comes from the console (server_hand).
-    bool run_by_server(std::uint32_t train, bool server, std::string& error);
+    // `chosen`: the dispatcher's own choice for this train (the train menu,
+    // the console's runby), kept: giving it to a player later does not
+    // overrule it with the setting "the server runs the players' trains".
+    bool run_by_server(std::uint32_t train, bool server, std::string& error, bool chosen = true);
     [[nodiscard]] bool server_runs(std::uint32_t train) const;
     // A hand on a train the server runs: switch `control` of its cab to
     // `state` (its DLL's CanSwitch / Switched).

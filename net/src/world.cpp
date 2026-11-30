@@ -422,11 +422,28 @@ float RemoteMotion::speed_at(const double time) const {
         const auto& b = samples_[i];
         if (drawn >= b.time) continue;
         if (drawn <= a.time || !b.from_previous) return a.speed;
+        // Timed positions: the speed its owner's simulation had, between
+        // the two (its КЛУБ's, its F5's), not the place curve's slope: that
+        // wobbled with every hundredth of a second in the samples' times,
+        // and F5 and the motors' sound with it (2026-11-30: 15..25 km/h on
+        // F5 at the КЛУБ's 8, at 240 frames a second).
+        if (a.timed && b.timed) {
+            const double share = std::clamp((drawn - a.time) / (b.time - a.time), 0.0, 1.0);
+            return static_cast<float>(a.speed + (b.speed - a.speed) * share);
+        }
         const auto [way, speed] = between(*b.from_previous, tangent(i - 1), tangent(i), b.time - a.time, (drawn - a.time) / (b.time - a.time));
         static_cast<void>(way);
         return static_cast<float>(speed);
     }
-    return standing_ ? 0.0f : samples_.back().speed;
+    if (standing_) return 0.0f;
+    // Past the last one (timed): on at its acceleration, as at() draws it.
+    const auto& last = samples_.back();
+    if (timed_ && last.timed && drawn > last.time && last.speed != 0.0f) {
+        const double past = std::min(drawn - last.time, 0.5);
+        const double v = last.speed + last.acceleration * past;
+        return v * last.speed > 0.0 ? static_cast<float>(v) : 0.0f;
+    }
+    return last.speed;
 }
 
 std::string train_name(const SnapshotTrain& train) {

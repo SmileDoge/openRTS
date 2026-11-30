@@ -282,6 +282,9 @@ struct TrainView::Car {
 // traffic, the DLL host's place, ...) and what draws it.
 struct TrainView::Unit : simulation::TrainRun {
     std::vector<Car> cars;
+    // Another computer's train: its speed at the last step and the
+    // acceleration eased from it (its bodies' sway, Train::sway_moved).
+    float moved_speed = 0.0f, moved_acceleration = 0.0f;
     std::vector<simulation::CarPlacement> previous, current;
     std::vector<double> previous_travelled, current_travelled;
     // Each car's bogies' wheels turned (CarState::rolled: they stand in a
@@ -2037,6 +2040,9 @@ void TrainView::native_operate(const std::uint32_t id, const int direction) {
 }
 
 std::optional<CabView::AirGauges> TrainView::air_gauges(const Unit& unit, const std::size_t car) const {
+    // Another computer's train (at its controls as a helper or an owner):
+    // its gauges as its owner's (or the server's) cab shows them, streamed.
+    if (unit.remote) return std::nullopt;
     if (!gauges_air_loaded_) {
         gauges_air_loaded_ = true;
         gauges_air_ = remembered("gauges_openrts_air").value_or("1") == "1";
@@ -2359,6 +2365,10 @@ void TrainView::change_cab(const std::size_t car) {
 }
 
 bool TrainView::keyboard_captured() const noexcept {
+    // At the controls of another's train (a helper, an owner, a guest): its
+    // cab's keys are his as in his own cab, not openRTS's (2026-11-30: T and
+    // L, the ЭД9М's ЭПТ and cab light, showed the track and signal labels).
+    if (helping_ && helper_cab_) return helper_cab_->keyboard() && cab_keys_live();
     if (!units_.empty() && units_.front().remote) return false; // not his train
     return ((legacy_ && legacy_->keyboard()) || native_) && cab_keys_live();
 }
@@ -2614,6 +2624,17 @@ void TrainView::step_parted() {
 void TrainView::step_trains() {
     OPENRTS_ZONE("trains: physics step");
     step_parted();
+    // Another computer's trains are not stepped: their bodies sway at the
+    // acceleration their places give (eased over some 0.3 s: the speed
+    // comes in steps of a package).
+    for (auto& unit : units_) {
+        if (!unit.remote || !unit.train || !unit.train->placed()) continue;
+        const auto v = static_cast<float>(unit.train->speed());
+        const float a = (v - unit.moved_speed) / static_cast<float>(simulation::train_step);
+        unit.moved_speed = v;
+        unit.moved_acceleration += (std::clamp(a, -3.0f, 3.0f) - unit.moved_acceleration) * 0.15f;
+        unit.train->sway_moved(unit.moved_acceleration);
+    }
     // The world of trains' step (simulation::step_world, the server's too):
     // the meetings, the sleep, the traffic, the physics, the broken
     // couplers, the paths; what changes the units answered here (the
@@ -7183,6 +7204,9 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         helper_cab_->set_on_foot(engineer_.active());
         if (keys_live) {
             for (const auto& key : keys) helper_cab_->key(key, key_eye);
+            // A NONFIXED switch let go (the horn's B): back to its rest, as
+            // in his own cab (2026-11-30: it stayed pressed for a helper).
+            helper_cab_->return_released(elapsed);
         } else if (keys_were_live_) {
             helper_cab_->release_keys();
         }

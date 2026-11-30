@@ -692,6 +692,11 @@ public:
     // The model this step runs: realistic only when no controller needs RTS's.
     [[nodiscard]] BrakeModel brake_model() const noexcept;
     [[nodiscard]] std::uint64_t id() const noexcept { return id_; }
+    // A train another computer runs (not stepped here, moved by its
+    // places): its bodies on their springs a step, at the acceleration its
+    // places give (m/s2, along the train), so the cab rocks and the
+    // engineer's head nods in it as in a train of his own (2026-11-30).
+    void sway_moved(float acceleration);
 
 private:
     void reverse_cars();

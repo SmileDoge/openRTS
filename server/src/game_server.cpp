@@ -25,6 +25,8 @@
 #include <openrts/simulation/train_run.hpp>
 #include <openrts/simulation/train_lights.hpp>
 #include <openrts/trainplugin/legacy_driver.hpp>
+#include <openrts/formats/route_world.hpp>
+#include <openrts/formats/cab_description.hpp>
 #include <openrts/simulation/electronic_map.hpp>
 #include <openrts/simulation/state_text.hpp>
 #include <sstream>
@@ -164,6 +166,10 @@ struct GameServer::Train {
     // physics and its DLLs here, their hand from the console (and its
     // engineer, a helper of the server's, later).
     bool by_server = false;
+    // The dispatcher's choice for it (run_by_server's `chosen`): kept over
+    // the setting when it is given to a player (2026-11-30: chosen "its
+    // player's openRTS", given again, the server took it).
+    std::optional<bool> run_choice;
     std::unique_ptr<trainplugin::LegacyDriver> dlls;
     double next_pos = 0.0; // the server's clock: its next train_pos
     // Its cabs the server's helpers are in (helper_input watch, the
@@ -185,6 +191,14 @@ struct GameServer::Train {
     std::vector<std::array<float, 9>> values_sent;
     std::vector<std::vector<std::uint8_t>> lights_sent;
     std::vector<int> ends_sent;
+    // Its passenger doors (0x45FC): each car's doors' GlobalIDs by .sd
+    // index (its shape's description, read once), the groups last sent.
+    std::vector<std::vector<std::uint32_t>> door_ids;
+    std::vector<std::uint8_t> doors_sent;
+    // Each car's pantographs and engine as last sent (car_state), and when
+    // all are sent again (a player who came later sees them).
+    std::vector<std::pair<std::uint8_t, bool>> looks_sent;
+    double next_looks_whole = 0.0;
     double next_values = 0.0, next_view = 0.0, next_view_whole = 0.0, next_cars = 0.0;
     std::uint32_t owner{};                  // user id, 0 none
     std::uint32_t number{};
@@ -285,6 +299,7 @@ struct GameServer::Impl {
     std::unique_ptr<simulation::ElectronicMap> electronic_map;
     bool route_data_made = false;
     double run_clock = 0.0; // s of the game stepped
+    double late_noted = -100.0;
     double run_due = 0.0;   // s not yet stepped
     // The line (set_electrification): what the dispatcher set, by substation
     // (off, V; <= 0 the file's) and electrosection id (its source), and the
@@ -731,7 +746,9 @@ GameServer::GameServer(Transport& transport, ServerOptions options, simulation::
         // The players' trains run the heads ahead of both ends (RTS train kinds 1 and 4).
         signals->set_player([this](const simulation::Train& train) {
             for (const auto& [_, t] : impl_->trains) {
-                if (t.run.train.get() == &train) return t.record.kind == kind_player;
+                // A train the server runs too (2026-11-30: its DLLs got no
+                // signal ahead, the КЛУБ white, the САУТ dead).
+                if (t.run.train.get() == &train) return t.record.kind == kind_player || t.by_server;
             }
             return false;
         });
@@ -2337,13 +2354,14 @@ void GameServer::make_route_data() {
     impl.note("КЛУБ electronic map for the trains the server runs: " + std::to_string(impl.electronic_map->tracks().size()) + " station tracks");
 }
 
-bool GameServer::run_by_server(const std::uint32_t id, const bool server, std::string& error) {
+bool GameServer::run_by_server(const std::uint32_t id, const bool server, std::string& error, const bool chosen) {
     auto& impl = *impl_;
     auto* t = impl.train(id);
     if (!t) {
         error = "no train " + std::to_string(id);
         return false;
     }
+    if (chosen) t->run_choice = server;
     if (!server) {
         if (!t->by_server) return true;
         // Its helpers (its engineer too) leave its controls.
@@ -2379,7 +2397,13 @@ bool GameServer::run_by_server(const std::uint32_t id, const bool server, std::s
         error = "its DLLs could not be run here (the server's log says why)";
         return false;
     }
-    if (!impl.limits) impl.limits = std::make_unique<simulation::SpeedLimits>(impl.network, 0.0f);
+    // The route's own limit (its .trk SpeedLimit), as a player's openRTS
+    // has it (TrainView): without it the limits ahead were 0, and the
+    // DLLs' КЛУБ and САУТ stood at 43 and 0 (2026-11-30, Kuban).
+    if (!impl.limits) {
+        const auto definition = formats::load_route_definition(*impl.vfs, impl.route);
+        impl.limits = std::make_unique<simulation::SpeedLimits>(impl.network, definition.ok() ? definition.speed_limit : 0.0f);
+    }
     if (!impl.dispatcher) impl.dispatcher = std::make_unique<simulation::Dispatcher>(impl.network);
     if (!impl.electro && !impl.own_line) impl.own_line = simulation::Electrification::load(*impl.vfs, impl.route, impl.network);
     make_route_data();
@@ -2432,6 +2456,12 @@ void GameServer::step_own_trains(const double dt) {
         impl.run_due = 0.0;
         return;
     }
+    // A step that came late (the server busy): said, at most every 10 s.
+    if (dt > 0.15 && impl.now - impl.late_noted > 10.0) {
+        impl.late_noted = impl.now;
+        impl.note("the trains the server runs stepped " + std::to_string(static_cast<int>(dt * 1000.0)) +
+                  " ms after the last time: the server is busy (its window drawing?)");
+    }
     impl.run_due = (std::min)(impl.run_due + dt, 0.5); // no catching up after a stall
     while (impl.run_due >= simulation::train_step) {
         impl.run_due -= simulation::train_step;
@@ -2479,7 +2509,16 @@ void GameServer::step_own_trains(const double dt) {
                     sent.insert(sent.end(), p.exterior[car].begin(), p.exterior[car].end());
                     if (sent.size() > 256) sent.erase(sent.begin(), sent.end() - 256);
                 }
-                for (const auto& [car, until] : t->watched) {
+                // The cabs watched now, and the one each player at its
+                // controls was last in (he looks from outside, F3): its
+                // triggers kept for his return, a loop's end with them
+                // (2026-11-30: the ЭПТ's release sound, started in the cab,
+                // played for ever when he came back from F3).
+                std::set<std::size_t> kept;
+                for (const auto& [car, until] : t->watched) kept.insert(car);
+                for (const auto& [_, user] : impl.users)
+                    if (user.helping == t->record.id && user.watch_car != 0xFFFFFFFFu) kept.insert(user.watch_car);
+                for (const auto car : kept) {
                     if (car < p.cab.size()) {
                         auto& sent = t->cab_triggers[car];
                         for (const auto code : p.cab[car]) sent.push_back(static_cast<std::uint16_t>(code));
@@ -2593,7 +2632,9 @@ void GameServer::step_own_trains(const double dt) {
         if ((moving || was_moving) && options_.fast_positions) {
             net::OpenrtsMotion m;
             m.train = t->record.id;
-            m.sent_ms = static_cast<std::uint32_t>(static_cast<std::uint64_t>(impl.run_clock * 1000.0) & 0xFFFFFFFFull);
+            // Rounded: the clock is a sum of 0.05 s steps, 0.35 is 0.34999..., cut
+            // it was 349 ms, the speed drawn from the places 2 % off at each.
+            m.sent_ms = static_cast<std::uint32_t>(static_cast<std::uint64_t>(std::llround(impl.run_clock * 1000.0)) & 0xFFFFFFFFull);
             m.node = pos->node;
             m.offset = pos->offset;
             m.direction = pos->direction;
@@ -2642,6 +2683,20 @@ void GameServer::send_own_cabs() {
             const auto* out = t.dlls->consist().output(car);
             if (!out) continue;
             dllhost::CarOutput copy = *out;
+            // openRTS's cab brake devices: its gauges and lamps show theirs
+            // (TrainView::cab_state does so for a player's own train); its
+            // helpers' openRTS shows these, not its copy of the air, which
+            // comes twice a second without the УР (2026-11-30: "манометры
+            // не синхронизируются").
+            if (car < t.run.train->cars().size()) {
+                const auto* definition = t.run.train->cars()[car].definition;
+                const auto* asked = t.run.train->demands_of(car);
+                if (definition && definition->engine && asked && asked->cab_brakes) {
+                    const auto parameters = trainplugin::brakes_parameters(*definition->engine);
+                    trainplugin::show_cab_brakes(parameters, trainplugin::working_cab(definition->engine->brakes_library, copy.switches),
+                                                 *asked->cab_brakes, copy.displays);
+                }
+            }
             copy.sound_ext.clear();
             copy.messages.clear();
             copy.exhausts.clear();
@@ -2702,6 +2757,71 @@ void GameServer::send_own_looks() {
             for (const auto code : t.ext_triggers[car])
                 to_playing(framed(P(Package::sound_trigger), net::encode_sound_trigger({.train = id, .car = static_cast<std::uint32_t>(car), .code = code})), false);
             t.ext_triggers[car].clear();
+        }
+        // 1b. Its passenger doors, as an owner's openRTS sends them (0x45FC,
+        // NetSession): the groups its DLLs open in each car (GM_DOOR_OPEN,
+        // a door's GlobalID by its .sd index), when they change
+        // (2026-11-30: a train the server ran never opened them).
+        if (consist && impl.vfs) {
+            if (t.door_ids.size() != n) {
+                t.door_ids.assign(n, {});
+                for (std::size_t car = 0; car < n && car < t.record.cars.size(); ++car) {
+                    const auto* definition = states[car].definition;
+                    if (!definition || definition->shape.empty()) continue;
+                    const auto file = utf8(t.record.cars[car].file);
+                    const auto slash = file.find_first_of("\\/");
+                    const auto folder = slash == std::string::npos ? std::string() : file.substr(0, slash);
+                    const auto shape = core::VirtualPath::parse("TRAINS/TRAINSET/" + folder + "/" + definition->shape);
+                    if (!shape) continue;
+                    if (const auto bytes = impl.vfs->read(formats::shape_description(*impl.vfs, *shape))) {
+                        for (const auto& door : formats::parse_exterior_details(*bytes).door_details) t.door_ids[car].push_back(door.global_id);
+                    }
+                }
+                t.doors_sent.clear();
+            }
+            std::vector<std::uint8_t> groups(n, 0);
+            for (std::size_t car = 0; car < n; ++car) {
+                const auto* out = consist->output(car);
+                if (!out) continue;
+                const auto& ids = t.door_ids[car];
+                for (std::size_t k = 0; k < ids.size() && k < out->doors.size(); ++k)
+                    if (ids[k] >= 1 && ids[k] <= 8 && out->doors[k].set_state != 0) groups[car] |= static_cast<std::uint8_t>(1u << (ids[k] - 1));
+            }
+            if (groups != t.doors_sent) {
+                std::string shown;
+                for (std::size_t car = 0; car < n; ++car) {
+                    const auto* out = consist->output(car);
+                    shown += std::to_string(groups[car]) + " (" + std::to_string(t.door_ids[car].size()) + "/" +
+                             std::to_string(out ? out->doors.size() : 0) + ") ";
+                }
+                impl.note("train " + std::to_string(id) + "'s passenger doors by car: " + shown);
+                t.doors_sent = groups;
+                to_playing(framed(P(Package::openrts_doors), net::encode_openrts_doors({.train = id, .groups = std::move(groups)})), false);
+            }
+        }
+        // 1c. Each car's pantographs as its DLL raises them and a diesel's
+        // engine running, as an owner's openRTS sends them (car_state, on a
+        // change and whole every 5 s; 2026-11-30: they stood down).
+        if (consist) {
+            const bool whole = impl.now >= t.next_looks_whole;
+            if (whole) t.next_looks_whole = impl.now + 5.0;
+            t.looks_sent.resize(n, {0xFF, false});
+            for (std::size_t car = 0; car < n; ++car) {
+                const auto* out = consist->output(car);
+                const auto* definition = states[car].definition;
+                if (!out || !definition || !definition->engine) continue;
+                const auto kind = definition->engine->kind == formats::EngineKind::electric ? 1 : definition->engine->kind == formats::EngineKind::diesel ? 2 : 0;
+                const std::pair<std::uint8_t, bool> look{out->panto_raised, t.record.state != 0};
+                if (!whole && t.looks_sent[car] == look) continue;
+                t.looks_sent[car] = look;
+                net::CarLook l;
+                l.train = id;
+                l.car = static_cast<std::uint32_t>(car);
+                l.kind = static_cast<std::uint8_t>(kind);
+                l.pantographs = look.first;
+                l.running = look.second;
+                to_playing(framed(P(Package::car_state), net::encode_car_state(l)), false);
+            }
         }
         // 2. The sounds' values (Var1..Var8 its DLLs set, the distance run).
         if (impl.now >= t.next_values) {
@@ -2873,9 +2993,9 @@ bool GameServer::assign(const std::uint32_t train, const std::string_view nick, 
     // The server runs the trains it gives out (ServerOptions::
     // server_runs_trains), or runs this one: an openRTS player is its
     // engineer as the server's helper (its physics and DLLs stay here).
-    if (!t->by_server && options_.server_runs_trains && !t->owner && user->openrts) {
+    if (!t->by_server && options_.server_runs_trains && !t->run_choice && !t->owner && user->openrts) {
         std::string why;
-        if (!run_by_server(train, true, why)) impl.note("train " + std::to_string(train) + ": run by the player's client (" + why + ")");
+        if (!run_by_server(train, true, why, false)) impl.note("train " + std::to_string(train) + ": run by the player's client (" + why + ")");
     }
     if (t->by_server) {
         if (!user->openrts) {

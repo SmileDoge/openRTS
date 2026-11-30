@@ -2407,7 +2407,9 @@ void NetSession::send_own(TrainView& trains, const double now) {
                 // clock and the steps' drift apart: the samples' spacing
                 // would not be the way the train went, ±3 %).
                 const double at = trains.step_time();
-                m.sent_ms = static_cast<std::uint32_t>(static_cast<std::uint64_t>((std::max)(at, 0.0) * 1000.0) & 0xFFFFFFFFull);
+                // Rounded, not cut: 0.34999... s is 350 ms (cut, the samples
+                // were 49, 50, 51 ms apart and the speed drawn wobbled 2 %).
+                m.sent_ms = static_cast<std::uint32_t>(static_cast<std::uint64_t>(std::llround((std::max)(at, 0.0) * 1000.0)) & 0xFFFFFFFFull);
                 m.node = pos->node;
                 m.offset = pos->offset;
                 m.direction = pos->direction;
@@ -2645,11 +2647,12 @@ void NetSession::move_trains(simulation::TrackNetwork& network, TrainView& train
             }
         }
         const float speed = remote.motion.speed_at(now);
+        const double found = train->speed();
         if (std::abs(train->speed() - speed) > 1e-3) train->add_velocity(speed - static_cast<float>(train->speed()));
         // OPENRTS_NET_TRACE=1 (automated runs): each frame, how the train
         // moved since the last and how far behind it is drawn.
         if (static const bool trace = std::getenv("OPENRTS_NET_TRACE") != nullptr; trace) {
-            std::cout << "net trace: " << now << " train " << id << " moved " << (d ? *d : 0.0) << " speed " << speed << " delay "
+            std::cout << "net trace: " << now << " train " << id << " moved " << (d ? *d : 0.0) << " speed " << speed << " found " << found << " delay "
                       << remote.motion.delay() << (remote.motion.timed() ? " timed" : " rts") << std::endl;
         }
     }

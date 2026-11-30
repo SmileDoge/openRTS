@@ -2080,6 +2080,12 @@ namespace {
 
 } // namespace
 
+void Train::sway_moved(const float acceleration) {
+    for (auto& car : cars_)
+        if (!car.derailed) car.acceleration = acceleration;
+    sway();
+}
+
 void Train::sway() {
     const auto dt = static_cast<float>(train_step);
     if (settings_.body_motion == BodyMotionModel::openrts) {

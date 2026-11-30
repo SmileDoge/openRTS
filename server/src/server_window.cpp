@@ -2664,6 +2664,11 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         // the present are outside it.
         std::mutex game_lock;
         std::atomic<bool> stepping = false;
+        // The game's step first (2026-11-30: the window took the lock back
+        // at once, frame after frame, drawing Kuban's map; a train the
+        // server runs was stepped seldom: its speed jumped, its sound broke,
+        // its КЛУБ lagged behind): the window waits while the step does.
+        std::atomic<bool> step_waiting = false;
         std::thread stepper;
         const auto stop_stepping = [&] {
             stepping = false;
@@ -2681,6 +2686,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
             if (console) {
+                while (step_waiting.load()) std::this_thread::yield();
                 const std::lock_guard lock(game_lock);
                 running = console->draw();
             } else if (draw_form(form)) {
@@ -2717,13 +2723,15 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                     for (const auto& line : commands) console->run(line);
                     glfwSetWindowTitle(window, ("openRTS server: " + chosen.route).c_str());
                     stepping = true;
-                    stepper = std::thread([&session, &game_lock, &stepping, start = *started] {
+                    stepper = std::thread([&session, &game_lock, &stepping, &step_waiting, start = *started] {
                         while (stepping) {
                             {
+                                step_waiting = true;
                                 const std::lock_guard lock(game_lock);
+                                step_waiting = false;
                                 session->step(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
                             }
-                            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                            std::this_thread::sleep_for(std::chrono::milliseconds(10));
                         }
                     });
                 }

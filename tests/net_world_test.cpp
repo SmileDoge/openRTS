@@ -292,7 +292,8 @@ void own_position() {
 // A train speeding up and braking as a sender's 0.05 s steps move it, its
 // motion every 0.1 s, the network 20..120 ms late: how smoothly is it drawn?
 // Returns the largest change of the drawn speed between 60 Hz frames (m/s).
-double motion_roughness(const bool accelerating, const double jitter, const bool print, double* saw = nullptr) {
+double motion_roughness(const bool accelerating, const double jitter, const bool print, double* saw = nullptr, double fps = 60.0,
+                        double* shown = nullptr) {
     auto net = switch_track();
     net::RemoteMotion m;
     const TrackLocation start{1, 1.0, true};
@@ -309,7 +310,9 @@ double motion_roughness(const bool accelerating, const double jitter, const bool
         v += a * 0.05;
         x += v * 0.05;
         t_send = t + 0.05;
-        if (step % 2 == 1) wire.push_back({t_send + 0.02 + jitter * rnd(), t_send, x, v, a});
+        // Its time in whole milliseconds, cut as an older sender did (0.35 s: 349).
+        const double ms = std::floor(t_send * 1000.0 - 1e-9) / 1000.0;
+        if (step % 2 == 1) wire.push_back({t_send + 0.02 + jitter * rnd(), shown ? ms : t_send, x, v, a});
     }
     std::sort(wire.begin(), wire.end(), [](const Packet& p, const Packet& q) { return p.arrive < q.arrive; });
     // TCP: in order of sending, each no earlier than the one before.
@@ -319,7 +322,8 @@ double motion_roughness(const bool accelerating, const double jitter, const bool
     double late = 0.0, prev_d = 0.0, prev_v = 0.0, worst = 0.0, prev_dv = 0.0;
     bool have = false;
     int frame = 0;
-    for (double now = 0.0; now < 7.5; now += 1.0 / 60.0, ++frame) {
+    double prev_shown = 0.0;
+    for (double now = 0.0; now < 7.5; now += 1.0 / fps, ++frame) {
         while (next < wire.size() && wire[next].arrive <= now) {
             const auto& p = wire[next++];
             simulation::TrackTraveller tr(*net, start.node, start.offset, start.forward);
@@ -335,7 +339,11 @@ double motion_roughness(const bool accelerating, const double jitter, const bool
         if (!at) continue;
         const auto d = net::track_distance(*net, start, *at, 400.0);
         if (!d) continue;
-        const double vel = (*d - prev_d) * 60.0;
+        const double vel = (*d - prev_d) * fps;
+        // The speed F5 and the sound get (RemoteMotion::speed_at).
+        const double said = m.speed_at(now);
+        if (shown && have && now > 1.0 && now < 7.0) *shown = (std::max)(*shown, std::abs(said - prev_shown));
+        prev_shown = said;
         if (have && now > 1.0 && now < 7.0) {
             worst = (std::max)(worst, std::abs(vel - prev_v));
             // At a steady acceleration (drawn some 0.3 s behind): the speed
@@ -359,6 +367,12 @@ void smooth_acceleration() {
     check(saw < 0.004 && worst < 0.04, "timed positions speeding up and braking: no jerk at each package (" + std::to_string(saw) + ", " +
                                            std::to_string(worst) + ")");
     check(motion_roughness(false, 0.1, false) < 0.01, "timed positions at a steady speed: smooth");
+    // At 240 frames a second, the times cut to milliseconds: the speed F5
+    // and the sound get changes by no more than the train's own from frame
+    // to frame (1.5 m/s2: 0.006 m/s), with room.
+    double shown = 0.0;
+    (void)motion_roughness(true, 0.05, false, nullptr, 240.0, &shown);
+    check(shown < 0.02, "the speed shown at 240 frames a second: no wobble (" + std::to_string(shown) + " m/s a frame)");
 }
 
 void motion_probe() {
