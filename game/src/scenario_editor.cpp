@@ -23,6 +23,7 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/activity.hpp>
 #include <openrts/formats/route_world.hpp>
+#include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/simulation/track_network.hpp>
@@ -1601,8 +1602,33 @@ struct ScenarioEditor::Impl {
             }
             return cap;
         };
-        const double accel =
-            std::clamp(static_cast<double>(train->acceleration.value_or(0.5f)) * train->efficiency, 0.05, 5.0);
+        double consist_mass = 0.0;
+        double engine_force = 0.0;
+        double engine_power = 0.0;
+        if (vfs && !train->consist.empty()) {
+            const auto consist = formats::load_consist(*vfs, train->consist);
+            if (consist.ok()) {
+                for (const auto& entry : consist.entries) {
+                    const auto wagon = formats::load_wagon(*vfs, entry.folder, entry.name, entry.engine);
+                    if (!wagon.ok()) continue;
+                    consist_mass += wagon.mass;
+                    if (wagon.engine) {
+                        engine_force += wagon.engine->max_force;
+                        engine_power += wagon.engine->max_power;
+                    }
+                }
+            }
+        }
+        double traction_accel = 0.0;
+        if (consist_mass > 1000.0 && engine_force > 0.0) {
+            const double force_accel = engine_force / consist_mass;
+            const double power_accel = engine_power > 0.0 ? engine_power / (consist_mass * 10.0) : force_accel;
+            traction_accel = std::clamp(std::min(force_accel, std::max(power_accel, 0.05)), 0.05, 1.5);
+        }
+        const double configured_accel = static_cast<double>(train->acceleration.value_or(0.5f));
+        const double accel = std::clamp(
+            (traction_accel > 0.0 ? std::min(configured_accel, traction_accel) : configured_accel) * train->efficiency,
+            0.05, 5.0);
         const double decel = std::clamp(
             static_cast<double>(train->deceleration.value_or(train->acceleration.value_or(0.5f))), 0.05, 5.0);
         int clock = train->start_time.value_or(document.start_time);
