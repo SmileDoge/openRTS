@@ -781,6 +781,26 @@ struct ScenarioEditor::Impl {
                 draw->AddCircle(at, 10.0f, IM_COL32(255, 255, 255, 220), 12, 1.5f);
                 draw->AddText(ImVec2{at.x + 8.0f, at.y - 8.0f}, IM_COL32(245, 247, 250, 255), "P");
             }
+            if (const auto* service = selected_service_ptr(); service && network && map && !service->path.empty()) {
+                for (const auto& path : paths) {
+                    if (core::fold_case(path.file) != core::fold_case(service->path)) continue;
+                    ImVec2 previous;
+                    bool has_previous = false;
+                    for (const auto& point : path.points) {
+                        formats::ActivityPoint position;
+                        position.tile_x = point.position.tile_x;
+                        position.tile_z = point.position.tile_z;
+                        position.x = point.position.x;
+                        position.y = point.position.y;
+                        position.z = point.position.z;
+                        const ImVec2 at = map->screen(to_track(position));
+                        if (has_previous) draw->AddLine(previous, at, IM_COL32(255, 190, 80, 160), 2.0f);
+                        previous = at;
+                        has_previous = true;
+                    }
+                    break;
+                }
+            }
             const auto* train = selected_train_ptr();
             if (!train || !train->start || !train->heading) return;
             const ImVec2 rear = map->screen(to_track(*train->start));
