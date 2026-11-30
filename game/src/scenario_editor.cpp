@@ -2554,6 +2554,40 @@ struct ScenarioEditor::Impl {
                                    "Красно-жёлтый — запрещающий STOP_AND_PROCEED.");
                 ImGui::PopTextWrapPos();
             }
+            if (node.name == "OnMenuSelect") {
+                int menu_id = node.values.empty() ? 0 : std::atoi(node.values[0].c_str());
+                int menu_index = -1;
+                std::vector<std::string> menus;
+                for (std::size_t i = 0; i < document.menus.size(); ++i) {
+                    menus.push_back("#" + std::to_string(document.menus[i].id) + " " + document.menus[i].name);
+                    if (document.menus[i].id == menu_id) menu_index = static_cast<int>(i);
+                }
+                ImGui::SetNextItemWidth(-1.0f);
+                if (list_combo("##onmenu_menu", menu_index, menus, "нет меню") && menu_index >= 0) {
+                    while (node.values.size() < 2) node.values.push_back("0");
+                    node.values[0] = std::to_string(document.menus[static_cast<std::size_t>(menu_index)].id);
+                    node.values[1] =
+                        document.menus[static_cast<std::size_t>(menu_index)].items.empty()
+                            ? "0"
+                            : std::to_string(document.menus[static_cast<std::size_t>(menu_index)].items.front().id);
+                    touch();
+                }
+                if (menu_index >= 0 && menu_index < static_cast<int>(document.menus.size())) {
+                    const auto& menu = document.menus[static_cast<std::size_t>(menu_index)];
+                    const int item_id = node.values.size() > 1 ? std::atoi(node.values[1].c_str()) : 0;
+                    int item_index = -1;
+                    std::vector<std::string> items;
+                    for (std::size_t i = 0; i < menu.items.size(); ++i) {
+                        items.push_back("#" + std::to_string(menu.items[i].id) + " " + menu.items[i].label);
+                        if (menu.items[i].id == item_id) item_index = static_cast<int>(i);
+                    }
+                    ImGui::SetNextItemWidth(-1.0f);
+                    if (list_combo("##onmenu_item", item_index, items, "нет пункта") && item_index >= 0) {
+                        node.values[1] = std::to_string(menu.items[static_cast<std::size_t>(item_index)].id);
+                        touch();
+                    }
+                }
+            }
             int erase_value = -1;
             for (std::size_t i = 0; i < node.values.size(); ++i) {
                 ImGui::PushID(static_cast<int>(i));
