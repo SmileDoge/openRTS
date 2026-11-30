@@ -140,6 +140,9 @@ int main(int argc, char** argv) {
     bool message = false, sound = false;
     for (const auto& m : reply.cars[0].messages)
         if (m.action == 14 && trainplugin::utf16_to_utf8(m.text) == "fake: init done") message = true;
+    // The DLLs' GetAsyncKeyState is the host's: no key down while the game
+    // has not got the keyboard (the ЭР9П's horn with the game minimised).
+    check(reply.cars[0].engine.alsn_on == 7, "the DLL's GetAsyncKeyState import goes through the host");
     for (const auto t : reply.cars[0].sound_cab)
         if (t == 7) sound = true;
     check(message, "the ShowMessage text came through GlobalMsg");

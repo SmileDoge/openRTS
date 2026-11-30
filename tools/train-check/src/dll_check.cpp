@@ -447,7 +447,7 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
             std::fprintf(stderr, "%s/%s: %s\n", entry.folder.c_str(), name.c_str(), def->error.c_str());
             return 2;
         }
-        setups.push_back({def.get(), flipped, 0.0f});
+        setups.push_back({.definition = def.get(), .flipped = flipped}); // (was {def, flipped, 0}: the flip went into the id)
         const auto n = static_cast<std::uint32_t>(legacy.size() + 1);
         legacy.push_back({def.get(), path, n, n}); // uid, key
         stock.push_back(std::move(def));

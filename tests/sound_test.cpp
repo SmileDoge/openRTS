@@ -367,6 +367,55 @@ Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) Distance ( 500 ) ) Str
     check(sink.voices.size() == 3 && sink.seeks.size() == 1, "one-shots start at 0");
 }
 
+// A StartLoopRelease attack (2026-11-30): from its start when alone (a
+// horn: the ЭД4М's outside x_horn.wav, heard in the cab with the cab's
+// horn.wav, began up to a quarter of a second in: twice, and late); up to
+// a quarter of a second in only when another car started the same clip in
+// the same tenth of a second (two sections' engines: not in step).
+void test_attack_offsets() {
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(
+Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) CabCam ( ) Distance ( 500 ) ) Streams ( 1
+    Stream ( Triggers ( 1 Discrete_Trigger ( 8 StartLoopRelease ( 1 File ( "x_horn.wav" -1 ) ) ) ) ) ) ) ))"));
+    const auto clip_with_region = [] {
+        auto clip = std::make_shared<audio::AudioClip>();
+        clip->channels = 1;
+        clip->sample_rate = 22050;
+        clip->frames = 20000;
+        clip->samples.assign(20000, 0.0f);
+        clip->loop_start = 8000;
+        clip->loop_end = 16000;
+        return std::shared_ptr<const audio::AudioClip>(clip);
+    };
+    // Each case its own clip (the starts are noted by clip).
+    const auto run = [&](const std::shared_ptr<const audio::AudioClip>& clip, const std::uint64_t first, const std::uint64_t second) {
+        std::size_t moved = 0;
+        RecordingSink sink;
+        std::vector<std::unique_ptr<audio::SoundInstance>> sounds;
+        for (const auto car : {first, second}) {
+            if (car == 0) continue;
+            sounds.push_back(std::make_unique<audio::SoundInstance>(script, script->groups.at(0), formats::SoundOwner::player_train,
+                                                                    [&](const std::string&) { return clip; }, 11));
+            sounds.back()->set_random_loop_phase(true, car);
+        }
+        audio::SoundInputs inputs;
+        inputs.camera = audio::SoundCamera::cab;
+        inputs[SoundVariable::distance] = 5;
+        for (auto& sound : sounds) {
+            // On, then past its first second (a loop found going on then
+            // starts anywhere in its region).
+            for (int k = 0; k < 4; ++k) sound->update(0.5f, inputs, sink);
+        }
+        const std::uint32_t horn = 8;
+        inputs.discrete = std::span(&horn, 1);
+        for (auto& sound : sounds) sound->update(0.02f, inputs, sink);
+        for (const auto& [id, frame] : sink.seeks) moved += frame > 0 ? 1 : 0;
+        return moved;
+    };
+    check(run(clip_with_region(), 1, 0) == 0, "a horn alone starts from its start");
+    check(run(clip_with_region(), 1, 1) == 0, "two of one car's sounds in step");
+    check(run(clip_with_region(), 1, 2) == 1, "the same clip started by another car in that instant: from a point in its attack");
+}
+
 // Another client's state set right (openrts_car_view, 2026-11-29): a horn
 // whose release was missed stops when the owner's stream is silent; a
 // stream left as it is stays; a silent one starts on the owner's trigger.
@@ -1443,6 +1492,7 @@ int main(int argc, char** argv) {
     test_default_distances();
     test_crossed_distances();
     test_loop_phase();
+    test_attack_offsets();
     test_sync();
     test_one_shot_fade();
     test_day_night();

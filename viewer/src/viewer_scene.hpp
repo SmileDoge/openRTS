@@ -155,6 +155,11 @@ struct SceneInput {
     // Ctrl+F (openRTS): from the engineer (in a cab, on foot) to the free
     // camera where his eyes are; again, back into the driving cab (edge).
     bool free_camera = false;
+    // The game's window has the keyboard (focused, no text being typed):
+    // the locomotives' DLLs read keys themselves (GetAsyncKeyState), and
+    // without it they read none (the ЭР9П's horn on Space blew with the game
+    // minimised, testers 2026-11-30).
+    bool keyboard = true;
     // The engineer on foot (engineer.hpp), with the cab keys or without.
     bool walk_forward = false, walk_back = false, walk_left = false, walk_right = false; // arrows held
     bool walk_run = false;             // Shift held
@@ -262,6 +267,17 @@ public:
     // one sample, HDR, depth-tested against the camera's pre-pass), after
     // the main pass.
     virtual void draw_bloom_sources(WGPURenderPassEncoder, const FrameView&) {}
+    // Into the temporal AA's or DLSS's mask (R8, one sample, depth-tested
+    // against the camera's pre-pass), after the main pass: what has no
+    // motion of its own and should be taken from this frame over the history
+    // (the rain and snow). true: something was drawn.
+    virtual bool draw_reactive_mask(WGPURenderPassEncoder) { return false; }
+    // DLAA this frame (its output the scene's size): the rain and snow are
+    // left out of the main pass and drawn over its output by
+    // draw_precipitation_late (one sample, the camera's pre-pass), which
+    // DLSS's models smoothed away (testers 2026-11-30).
+    virtual void set_precipitation_late(bool) {}
+    virtual bool draw_precipitation_late(WGPURenderPassEncoder, const FrameView&) { return false; }
     // The occlusion queries the main pass is begun with (nullptr: none).
     [[nodiscard]] virtual WGPUQuerySet occlusion_query_set() const { return nullptr; }
     // After the main pass ended, before the encoder is finished; and after

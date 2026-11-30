@@ -15,6 +15,7 @@ set(OPENRTS_DLLHOST_OUTPUT "" CACHE PATH "Where the executable goes")
 add_executable(openrts-dllhost32
     src/main.cpp
     src/host.cpp
+    src/host_keys.cpp
     src/exports.cpp)
 target_compile_features(openrts-dllhost32 PRIVATE cxx_std_20)
 target_include_directories(openrts-dllhost32 PRIVATE "${OPENRTS_SOURCE_ROOT}/include")

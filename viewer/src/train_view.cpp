@@ -6770,6 +6770,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     }
     const SceneInput& input = car_menu_ ? menu_input : given_input;
     frame_elapsed_ = elapsed;
+    keyboard_ = given_input.keyboard;
     if (helper_enter_pending_ && helping_ && cab_) {
         helper_enter_pending_ = false;
         set_engineer(true);
@@ -6887,6 +6888,17 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
                         if (id < shown->displays.size()) std::cout << ' ' << id << '=' << shown->displays[id].value;
                     if (const auto* asked = units_.front().train->demands_of(legacy_->player()))
                         std::cout << " cab_brakes " << (asked->cab_brakes ? 1 : 0);
+                }
+                // The open exterior doors of each car (by GlobalID, as the
+                // DLLs left them): which side the cab's switches opened.
+                std::cout << "; open doors";
+                for (std::size_t i = 0; i < cars.size(); ++i) {
+                    const auto* o = legacy_->output(i);
+                    if (!o) continue;
+                    const auto& groups = doors_of(units_.front().cars[i]).groups;
+                    std::cout << " car " << i + 1 << (cars[i].flipped ? " (turned):" : ":");
+                    for (std::size_t k = 0; k < o->doors.size(); ++k)
+                        if (o->doors[k].set_state != 0) std::cout << ' ' << k << '/' << (k < groups.size() ? groups[k] : 0u);
                 }
             }
             std::cout << std::endl;
@@ -10607,6 +10619,7 @@ void TrainView::feed_world(const Unit& unit) {
     }
     world.day_time = day_time_;
     world.night = night_;
+    world.keyboard = keyboard_;
     world.route_speed_limit = limits_ ? limits_->route_limit() : 0.0f;
     world.limits_without_tolerance = limits_without_tolerance_;
     world.klub_objects = klub_objects_;
@@ -11898,7 +11911,7 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
                 if (sound_trace() && u == 0) car.sound->set_trace("car " + std::to_string(i + 1) + " " + car.definition->name + " (" + car.script_path.str() + ")");
             }
         }
-        if (car.sound) car.sound->set_random_loop_phase(random_loop_phase_);
+        if (car.sound) car.sound->set_random_loop_phase(random_loop_phase_, (static_cast<std::uint64_t>(u + 1) << 32) | (i + 1));
     }
     }
     for (std::size_t u = 0; u < units_.size(); ++u) {

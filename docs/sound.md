@@ -364,7 +364,13 @@ car's sound is made.
   - RTS (PROBABLE, 0x4A8C00): a voice starts at 0, or at a position kept in
     the stream state (+64) when there is one; no random offset seen.
   - `StartLoopRelease` voices and one-shots start at 0: their beginning
-    matters (a start-up sound, a knock).
+    matters (a start-up sound, a knock, a horn). Since 2026-11-28 one with a
+    loop region began up to a quarter of a second into its attack, so two
+    sections' engines started in one frame were not in step; since
+    2026-11-30 only when another car started the same clip within a tenth
+    of a second (`set_random_loop_phase`'s car). Alone it began late, and a
+    horn whose outside set is heard in the cab (the ЭД4М's x_horn.wav with
+    the cab's horn.wav, the cab's always from 0) sounded twice.
 
 ### Triggers
 

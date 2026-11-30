@@ -21,6 +21,9 @@ struct TemporalAAFrame {
     // the trains), 2 the depth it reads, 3 the history alone, 4 how much of
     // the history the clip let go.
     int view = 0;
+    // reactive_target() was drawn into this frame: where it is set the
+    // pixel is taken from this frame over the history (the rain).
+    bool reactive = false;
 };
 
 // Temporal anti-aliasing over the resolved HDR frame (openRTS's own; over
@@ -43,6 +46,10 @@ public:
     // `scene` itself when it cannot (no depth or motion).
     [[nodiscard]] WGPUTextureView resolve(WGPUCommandEncoder encoder, WGPUTextureView scene, WGPUTextureView depth,
                                           WGPUTextureView motion, const TemporalAAFrame& frame);
+    // The mask (R8, one sample) at the scene's size `width` x `height` for
+    // ViewerScene::draw_reactive_mask: how much of each pixel to take from
+    // this frame over the history (TemporalAAFrame::reactive). null: none.
+    [[nodiscard]] WGPUTextureView reactive_target(std::uint32_t width, std::uint32_t height);
 
 private:
     struct Impl;

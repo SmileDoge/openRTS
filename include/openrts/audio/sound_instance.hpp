@@ -138,7 +138,13 @@ public:
     // the first: the same loop on many cars of a train does not add up in
     // phase (one loud point, comb filtering). openRTS choice; RTS starts its
     // buffers at 0 (PROBABLE, docs/sound.md).
-    void set_random_loop_phase(bool on) noexcept { random_loop_phase_ = on; }
+    // StartLoopRelease attacks begin up to a quarter of a second in only when
+    // another car (`car`: the car's sounds share it; 0 this instance alone)
+    // started the same clip in the same tenth of a second.
+    void set_random_loop_phase(bool on, std::uint64_t car = 0) noexcept {
+        random_loop_phase_ = on;
+        loop_phase_car_ = car;
+    }
     // Logs what the streams do (starts, ignored starts, restarts, dropped
     // one-shots, releases and jumps, the group going on and off) to stderr,
     // each line starting with `label` (OPENRTS_SOUND_TRACE in the viewer).
@@ -224,6 +230,7 @@ private:
     std::vector<std::uint32_t> restore_; // restore(): per stream, trigger + 1
     std::vector<std::uint32_t> sync_;    // sync(): per stream, trigger + 1, 0 silent, leave
     bool random_loop_phase_ = false;
+    std::uint64_t loop_phase_car_ = 0; // set_random_loop_phase's car
     std::string trace_; // set_trace: empty, none
     float clock_ = 0.0f; // s of updates, for the trace
     void note(std::size_t stream, const std::string& what) const;

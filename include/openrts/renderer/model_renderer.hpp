@@ -486,8 +486,11 @@ public:
     // Without MSAA under a temporal AA or an upscaler: an alpha test's edge
     // by noise that changes every frame (`frame`), which those blend into a
     // soft edge as alpha to coverage gives under MSAA; off: the test at its
-    // cut (RTS's).
-    void set_stochastic_alpha(bool on, std::uint32_t frame) noexcept;
+    // cut (RTS's). `except_trains`: the trains' models keep the test at its
+    // cut, as their depth for the motion vectors has it (DLSS: the noise's
+    // pixels, the train's motion over what lies behind or the other way
+    // round, trailed through a lit cab glass, 2026-11-30).
+    void set_stochastic_alpha(bool on, std::uint32_t frame, bool except_trains = false) noexcept;
     // Added to every texture's LOD bias this frame: an upscaler drawing at a
     // smaller size than the window's wants log2(that size / the window's)
     // (DLSS's guide), the textures as sharp as at the window's size.

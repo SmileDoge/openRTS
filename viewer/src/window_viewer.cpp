@@ -3950,6 +3950,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
         }
         if (const auto view_camera = capture_view()) frame_input.light_eye = view_camera->eye();
+        frame_input.keyboard = glfwGetWindowAttrib(window.get(), GLFW_FOCUSED) == GLFW_TRUE && glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) == GLFW_FALSE
+                               && !ImGui::GetIO().WantTextInput;
         if (capture && !capture_switched && glfwGetTime() - capture_start >= options.capture_at * 0.5) {
             if (options.capture_cab) scene.enter_cab();
             if (options.capture_menu) frame_input.car_menu = true;
@@ -4356,10 +4358,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (motion_vectors) motion_vectors->reset();
         }
         // Without MSAA the alpha test's edge by noise, which the temporal AA
-        // blends into a soft edge (alpha to coverage under MSAA).
+        // blends into a soft edge (alpha to coverage under MSAA). DLSS: not
+        // the trains', whose depth for the motion vectors keeps the test at
+        // its cut: through a lit cab glass (its dirt around the cut) the
+        // noise's pixels had the cab's motion over the ground's or the other
+        // way round, and DLSS trailed them (testers 2026-11-30); the TAA's
+        // clamp hides it.
         {
             static std::uint32_t stochastic_frame = 0;
-            renderer.set_stochastic_alpha((taa_frame || dlss_frame) && renderer::render_sample_count() <= 1, ++stochastic_frame);
+            renderer.set_stochastic_alpha((taa_frame || dlss_frame) && renderer::render_sample_count() <= 1, ++stochastic_frame, dlss_frame);
             // Upscaling: the textures' detail as at the window's size.
             renderer.set_texture_lod_bias(width < output_width
                                               ? std::log2(static_cast<float>(width) / static_cast<float>(output_width))
@@ -4452,6 +4459,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             effects.record(encoder, depth_draw);
         }
         effects.record_check(encoder);
+        // DLAA (its output the scene's size, the camera's pre-pass there):
+        // the rain and snow over its output, after it (draw_precipitation_late).
+        const bool precipitation_late = dlss_frame && effects.camera_depth() && dlss->render_width() == static_cast<std::uint32_t>(output_width)
+                                        && dlss->render_height() == static_cast<std::uint32_t>(output_height);
+        scene.set_precipitation_late(precipitation_late);
         scene.before_main_pass(encoder, frame);
         stage_clock.mark(FrameStage::effects, stages);
         pass =
@@ -4565,6 +4577,37 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 }
             }
             auto_exposure_was_on = exposure_state != nullptr;
+            // The rain's and snow's mask for the temporal AA: they have no
+            // motion of their own, and the history smoothed them away
+            // (testers 2026-11-30); there this frame is taken over it. DLSS
+            // has such a mask (its bias-current-colour hint), but its
+            // current models do not take it (its guide, 3.15): there the
+            // rain is drawn after it (precipitation_late).
+            bool reactive = false;
+            if (taa_frame && temporal_aa && effects.camera_depth()) {
+                const auto target = temporal_aa->reactive_target(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+                if (target) {
+                    const WGPURenderPassColorAttachment mask_colour{.view = target,
+                                                                    .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                                                    .loadOp = WGPULoadOp_Clear,
+                                                                    .storeOp = WGPUStoreOp_Store,
+                                                                    .clearValue = {0.0, 0.0, 0.0, 0.0}};
+                    const WGPURenderPassDepthStencilAttachment mask_depth{.view = effects.camera_depth(),
+                                                                          .depthLoadOp = WGPULoadOp_Undefined,
+                                                                          .depthStoreOp = WGPUStoreOp_Undefined,
+                                                                          .depthReadOnly = true,
+                                                                          .stencilLoadOp = WGPULoadOp_Undefined,
+                                                                          .stencilStoreOp = WGPUStoreOp_Undefined,
+                                                                          .stencilReadOnly = true};
+                    const WGPURenderPassDescriptor mask_descriptor{.colorAttachmentCount = 1,
+                                                                   .colorAttachments = &mask_colour,
+                                                                   .depthStencilAttachment = &mask_depth};
+                    const auto mask_pass = wgpuCommandEncoderBeginRenderPass(encoder, &mask_descriptor);
+                    reactive = scene.draw_reactive_mask(mask_pass);
+                    wgpuRenderPassEncoderEnd(mask_pass);
+                    wgpuRenderPassEncoderRelease(mask_pass);
+                }
+            }
             // The temporal AA over the resolved frame, before the tone curve.
             WGPUTextureView toned = hdr_view;
             if (taa_frame && temporal_aa && temporal_aa->ready() && motion_vectors && motion_vectors->ready()) {
@@ -4583,7 +4626,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                               .input_width = static_cast<std::uint32_t>(width),
                                               .input_height = static_cast<std::uint32_t>(height),
                                               .jitter = frame_jitter,
-                                              .view = panel.taa_view});
+                                              .view = panel.taa_view,
+                                              .reactive = reactive});
             }
             // DLSS: the motion into its shared texture and the depth into
             // its own (the frame is drawn there already), the submission,
@@ -4625,6 +4669,31 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                        queue, index);
                     wgpuQueueRelease(queue);
                     if (output) toned = output;
+                    // The rain and snow over DLAA's output (one sample, the
+                    // camera's pre-pass for what stands in front), without
+                    // the jitter: its models smoothed them away.
+                    if (output && precipitation_late) {
+                        const WGPURenderPassColorAttachment rain_colour{.view = output,
+                                                                        .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                                                        .loadOp = WGPULoadOp_Load,
+                                                                        .storeOp = WGPUStoreOp_Store};
+                        const WGPURenderPassDepthStencilAttachment rain_depth{.view = effects.camera_depth(),
+                                                                              .depthLoadOp = WGPULoadOp_Undefined,
+                                                                              .depthStoreOp = WGPUStoreOp_Undefined,
+                                                                              .depthReadOnly = true,
+                                                                              .stencilLoadOp = WGPULoadOp_Undefined,
+                                                                              .stencilStoreOp = WGPUStoreOp_Undefined,
+                                                                              .stencilReadOnly = true};
+                        const WGPURenderPassDescriptor rain_descriptor{.colorAttachmentCount = 1,
+                                                                       .colorAttachments = &rain_colour,
+                                                                       .depthStencilAttachment = &rain_depth};
+                        const auto rain_pass = wgpuCommandEncoderBeginRenderPass(encoder, &rain_descriptor);
+                        FrameView steady = frame;
+                        steady.projection = steady_projection;
+                        (void)scene.draw_precipitation_late(rain_pass, steady);
+                        wgpuRenderPassEncoderEnd(rain_pass);
+                        wgpuRenderPassEncoderRelease(rain_pass);
+                    }
                 }
             }
             tone->render(encoder, toned, frame_view, settings, bloom_view, shafts_view, exposure_state);

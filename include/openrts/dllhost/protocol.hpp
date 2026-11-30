@@ -23,7 +23,7 @@
 namespace openrts::dllhost {
 
 inline constexpr std::uint32_t protocol_magic = 0x484C444Fu; // "ODLH"
-inline constexpr std::uint32_t protocol_version = 18;
+inline constexpr std::uint32_t protocol_version = 19;
 inline constexpr std::uint32_t shared_size = 8u << 20;
 inline constexpr std::uint32_t payload_offset = 4096;
 inline constexpr std::uint32_t payload_capacity = shared_size - payload_offset;
@@ -554,6 +554,9 @@ struct StepRequest {
     // Every AuxLibrary's variable stack in the reply (CarOutput::aux_vars):
     // the golden runs of docs/brakes-dll-replacement.md; not in the game.
     std::uint8_t want_aux_vars = 0;
+    // The game has the keyboard (LegacyWorld::keyboard): otherwise the
+    // DLLs' GetAsyncKeyState answers no key down (host_keys.cpp).
+    std::uint8_t keyboard = 1;
 };
 
 struct EngineOutput {
@@ -872,6 +875,7 @@ inline void write(Writer& w, const StepRequest& s) {
     write_list(w, s.items); write_pod_list(w, s.track_items); w.put(s.items_range);
     w.put(s.tape_car); w.put(s.want_aux_vars);
     write_pod_list(w, s.aux_parameters); write_pod_list(w, s.aux_writes);
+    w.put(s.keyboard);
 }
 inline void read(Reader& r, StepRequest& s) {
     s.day_time = r.get<double>(); s.dt = r.get<float>(); s.air_temperature = r.get<float>();
@@ -885,6 +889,7 @@ inline void read(Reader& r, StepRequest& s) {
     s.tape_car = r.get<std::int32_t>();
     s.want_aux_vars = r.get<std::uint8_t>();
     read_pod_list(r, s.aux_parameters, 4096); read_pod_list(r, s.aux_writes, 4096);
+    s.keyboard = r.get<std::uint8_t>();
 }
 
 inline void write(Writer& w, const ReconsistCar& c) { w.put(c.from); write(w, c.spec); }

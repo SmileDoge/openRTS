@@ -351,7 +351,7 @@ struct Instance {
     normal: mat4x4<f32>,
     locals: i32,
     ring: i32,
-    decal: i32,
+    flags: i32, // 1 a decal (a transfer), 2 a train's
     portal: i32,
 };
 
@@ -377,6 +377,16 @@ override blended: bool = false;
 // An alpha test's edge by noise (ModelRenderer::set_stochastic_alpha): the
 // texel kept as often as its coverage says, the noise (interleaved gradient
 // noise) moved every frame; the temporal AA or the upscaler averages it.
+// The alpha test by noise for this pixel (set_stochastic_alpha): not for an
+// instance with flags bit 2 (a train's) when frame.temporal.x is 2.
+fn instance_alpha_cut(flags: i32) -> u32 {
+    return select(0u, 1u, frame.temporal.x > 1.5 && (flags & 2) != 0);
+}
+
+fn stochastic_alpha(input_cut: u32) -> bool {
+    return frame.temporal.x > 0.5 && input_cut == 0u;
+}
+
 fn stochastic_keep(coverage: f32, pixel: vec2<f32>) -> bool {
     let p = pixel + vec2<f32>(5.588238 * frame.temporal.y);
     let noise = fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
@@ -483,6 +493,9 @@ struct VertexOut {
     @location(6) @interpolate(flat) draw_slot: u32, // the primitive (draws[])
     @location(7) @interpolate(flat) portal: i32,    // the instance's portal (set_portal)
     @location(8) tangent: vec4<f32>,                // a normal map's (xyz world, w the bitangent's sign); 0: none
+    // 1: the alpha test at its cut under the noise's frames (a train's when
+    // set_stochastic_alpha keeps the trains': stochastic_alpha()).
+    @location(9) @interpolate(flat) alpha_cut: u32,
 };
 
 // openRTS: does the line from the eye to `world` pass through portal `p`

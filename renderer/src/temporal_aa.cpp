@@ -40,6 +40,32 @@ struct TemporalAA::Impl {
     std::uint32_t width = 0, height = 0;
     std::uint32_t written = 0; // the one written last
     bool valid = false;        // the last written holds a frame to take
+    // The reactive mask (reactive_target) and a 1 x 1 one bound without it.
+    WGPUTexture mask = nullptr, no_mask = nullptr;
+    WGPUTextureView mask_view = nullptr, no_mask_view = nullptr;
+    std::uint32_t mask_width = 0, mask_height = 0;
+
+    WGPUTexture make_mask(const std::uint32_t w, const std::uint32_t h, WGPUTextureView& view) const {
+        const WGPUTextureDescriptor descriptor{
+            .usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding,
+            .dimension = WGPUTextureDimension_2D,
+            .size = {.width = w, .height = h, .depthOrArrayLayers = 1},
+            .format = WGPUTextureFormat_R8Unorm,
+            .mipLevelCount = 1,
+            .sampleCount = 1,
+        };
+        const auto texture = wgpuDeviceCreateTexture(device, &descriptor);
+        view = texture ? wgpuTextureCreateView(texture, nullptr) : nullptr;
+        return texture;
+    }
+
+    void release_mask() {
+        if (mask_view) wgpuTextureViewRelease(mask_view);
+        if (mask) wgpuTextureRelease(mask);
+        mask_view = nullptr;
+        mask = nullptr;
+        mask_width = mask_height = 0;
+    }
 
     void release_history() {
         for (auto& view : views) {
@@ -81,6 +107,9 @@ struct TemporalAA::Impl {
 
     ~Impl() {
         release_history();
+        release_mask();
+        if (no_mask_view) wgpuTextureViewRelease(no_mask_view);
+        if (no_mask) wgpuTextureRelease(no_mask);
         if (sampler) wgpuSamplerRelease(sampler);
         if (params) wgpuBufferRelease(params);
         if (pipeline) wgpuRenderPipelineRelease(pipeline);
@@ -91,7 +120,10 @@ struct TemporalAA::Impl {
 TemporalAA::TemporalAA(const WGPUDevice device) : impl_(std::make_unique<Impl>()) {
     auto& impl = *impl_;
     impl.device = device;
-    std::array<WGPUBindGroupLayoutEntry, 6> entries{};
+    std::array<WGPUBindGroupLayoutEntry, 7> entries{};
+    entries[6] = {.binding = 6, .visibility = WGPUShaderStage_Fragment};
+    entries[6].texture.sampleType = WGPUTextureSampleType_Float;
+    entries[6].texture.viewDimension = WGPUTextureViewDimension_2D;
     entries[0] = {.binding = 0, .visibility = WGPUShaderStage_Fragment};
     entries[0].texture.sampleType = WGPUTextureSampleType_Float; // filtered when upscaling
     entries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
@@ -124,6 +156,7 @@ TemporalAA::TemporalAA(const WGPUDevice device) : impl_(std::make_unique<Impl>()
     impl.sampler = wgpuDeviceCreateSampler(device, &sampler);
     const WGPUBufferDescriptor buffer{.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, .size = sizeof(ParamsUniform)};
     impl.params = wgpuDeviceCreateBuffer(device, &buffer);
+    impl.no_mask = impl.make_mask(1, 1, impl.no_mask_view);
 
     const WGPUShaderSourceWGSL source{.chain = {.sType = WGPUSType_ShaderSourceWGSL},
                                       .code = wgsl_name(detail::shader_code("post/temporal_aa"))};
@@ -150,7 +183,20 @@ TemporalAA::TemporalAA(const WGPUDevice device) : impl_(std::make_unique<Impl>()
 TemporalAA::~TemporalAA() = default;
 
 bool TemporalAA::ready() const noexcept {
-    return impl_->pipeline && impl_->layout && impl_->params && impl_->sampler;
+    return impl_->pipeline && impl_->layout && impl_->params && impl_->sampler && impl_->no_mask_view;
+}
+
+WGPUTextureView TemporalAA::reactive_target(const std::uint32_t width, const std::uint32_t height) {
+    auto& impl = *impl_;
+    if (width == 0 || height == 0) return nullptr;
+    if (impl.mask_view && impl.mask_width == width && impl.mask_height == height) return impl.mask_view;
+    impl.release_mask();
+    impl.mask = impl.make_mask(width, height, impl.mask_view);
+    if (impl.mask_view) {
+        impl.mask_width = width;
+        impl.mask_height = height;
+    }
+    return impl.mask_view;
 }
 
 void TemporalAA::reset() noexcept {
@@ -170,10 +216,12 @@ WGPUTextureView TemporalAA::resolve(const WGPUCommandEncoder encoder, const WGPU
     if (!impl.views[0] || !impl.views[1] || !impl.shown_view) return scene;
     const auto read = impl.written;
     const auto write = 1u - impl.written;
+    // The mask only as large as the scene (drawn this frame).
+    const bool reactive = frame.reactive && impl.mask_view && impl.mask_width == input_width && impl.mask_height == input_height;
     ParamsUniform params{
         .size = {static_cast<float>(frame.width), static_cast<float>(frame.height), 1.0f / static_cast<float>(frame.width),
                  1.0f / static_cast<float>(frame.height)},
-        .view = {static_cast<float>(frame.view), impl.valid ? 1.0f : 0.0f, 0.0f, 0.0f},
+        .view = {static_cast<float>(frame.view), impl.valid ? 1.0f : 0.0f, reactive ? 1.0f : 0.0f, 0.0f},
         .input = {static_cast<float>(input_width), static_cast<float>(input_height), 1.0f / static_cast<float>(input_width),
                   1.0f / static_cast<float>(input_height)},
         .jitter = {frame.jitter.x, frame.jitter.y, 0.0f, 0.0f},
@@ -182,7 +230,8 @@ WGPUTextureView TemporalAA::resolve(const WGPUCommandEncoder encoder, const WGPU
         wgpuQueueWriteBuffer(queue, impl.params, 0, &params, sizeof(params));
         wgpuQueueRelease(queue);
     }
-    std::array<WGPUBindGroupEntry, 6> entries{};
+    std::array<WGPUBindGroupEntry, 7> entries{};
+    entries[6] = {.binding = 6, .textureView = reactive ? impl.mask_view : impl.no_mask_view};
     entries[0] = {.binding = 0, .textureView = scene};
     entries[1] = {.binding = 1, .textureView = impl.views[read]};
     entries[2] = {.binding = 2, .textureView = depth};

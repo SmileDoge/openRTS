@@ -198,6 +198,10 @@ void __cdecl Run(ElectricEngine* eng, ElectricLocomotive* loco, unsigned state, 
         wchar_t* text = g_text;
         std::memcpy(&eng->global_msg[2], &text, sizeof(text));
     }
+    // Its import of GetAsyncKeyState (read from the import table) is the
+    // host's, not USER32's (host_keys.cpp): ALSNOn 7 says so.
+    const auto imported = reinterpret_cast<void*>(&GetAsyncKeyState);
+    eng->alsn_on = imported != reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetAsyncKeyState")) ? 7 : 0;
 }
 
 } // extern "C"

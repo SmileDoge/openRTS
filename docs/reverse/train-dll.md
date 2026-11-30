@@ -364,6 +364,19 @@ wrote in the previous frame.
 - **`GlobalMsg`:** up to 16 `{action, id}` pairs, applied across the train
   (lights, doors, texture changes, on-screen messages; `ts.h` `GM_*`).
   `ShowMessage` stores a raw `wchar_t*` into two of the shorts.
+  `GM_DOOR_OPEN` / `GM_DOOR_CLOSE` name the side (GlobalID 1, 2) of a car
+  not turned, whichever car sends it: a turned car (Flags bit 0) opens its
+  doors of the other GlobalID. The ED4M's and ER9P's DLLs in a turned
+  head car send 2 for their left doors (openRTS runs, 2026-11-30; taken as
+  the sender's side, their rear cab opened the far side).
+- **Keys the DLLs read themselves.** Some poll USER32's `GetAsyncKeyState`
+  (the MaDaDev `er9p.dll` its horn on Space, `Brakes.dll` its handles'
+  springs), which answers whatever window has the keyboard. The host points
+  every loaded module's imports of it and of `GetKeyState` at its own
+  (`dllhost/src/host_keys.cpp`): no key down while the game has not got the
+  keyboard (`StepRequest::keyboard`: its window not focused or minimised,
+  or text typed in a field). Before 2026-11-30 the ЭР9П's horn blew with
+  the game minimised.
 - `Engine::BrakeForce`, `Power`, `DynamicBrakePercent` and the rest of the
   physics use are read where the physics needs them (ported in
   `simulation/train.cpp`, `train.md`).

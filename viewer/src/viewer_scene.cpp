@@ -1454,6 +1454,18 @@ public:
     // after every object of passes -2..2, the glass included, and before the
     // cab (pass 3), without writing depth. RTS lays them over by their alpha;
     // the experimental path adds them (emissive, HDR).
+    bool draw_reactive_mask(const WGPURenderPassEncoder pass) override {
+        return precipitation_ && precipitation_->render_mask(pass);
+    }
+
+    void set_precipitation_late(const bool late) override { precipitation_late_ = late; }
+
+    bool draw_precipitation_late(const WGPURenderPassEncoder pass, const FrameView& frame) override {
+        if (!precipitation_late_ || !precipitation_ || !precipitation_->own_particles()) return false;
+        precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height, true);
+        return true;
+    }
+
     void draw_after_translucent(const WGPURenderPassEncoder pass, const FrameView& frame) override {
         // Rain or snow, then the smoke (RTS 0x408574: the precipitation in
         // the object passes, the smoke after them).
@@ -1461,7 +1473,8 @@ public:
         // them (else the flakes were lost in a cloud behind them).
         if (smoke_) smoke_->render(pass, frame.projection, frame.view, frame.viewport_height);
         if (snow_dust_) snow_dust_->render(pass, frame.projection, frame.view, frame.viewport_height);
-        if (precipitation_) precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height);
+        if (precipitation_ && !(precipitation_late_ && precipitation_->own_particles()))
+            precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height);
         const auto blend = experimental_ ? renderer::GlowBlend::added : renderer::GlowBlend::over;
         if (signals_) signals_->draw_lights(pass, frame, frame.viewport_height, blend);
         if (train_glows_ && train_ && !train_->light_glows().empty()) {
@@ -3440,6 +3453,7 @@ private:
     std::unordered_map<std::string, std::uint32_t> post_textures_; // ACE path key -> texture (0: failed)
     std::unique_ptr<RoadTraffic> roads_;
     std::unique_ptr<PrecipitationView> precipitation_;
+    bool precipitation_late_ = false; // set_precipitation_late: drawn over DLAA's output
     std::unique_ptr<SmokeView> smoke_;
     std::unique_ptr<SmokeView> snow_dust_; // the snow from under the wheels
     std::unique_ptr<audio::SoundBank> weather_bank_;

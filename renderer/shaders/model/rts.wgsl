@@ -19,7 +19,9 @@ fn vs_main(input: VertexIn) -> VertexOut {
     // (transfer_shape.cpp); the two transforms round apart by far less than
     // a ten-thousandth of the distance, so it is drawn that much nearer
     // (reversed Z: a larger depth) and does not flicker against the ground.
-    if (instances[instance_ids[input.instance].x].decal != 0) {
+    let flags = instances[instance_ids[input.instance].x].flags;
+    out.alpha_cut = instance_alpha_cut(flags);
+    if ((flags & 1) != 0) {
         out.clip.z = out.clip.z * 1.0001;
     }
     out.uv = input.uv;
@@ -152,7 +154,7 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
             if (color.w <= 0.0) {
                 discard;
             }
-        } else if (frame.temporal.x > 0.5) {
+        } else if (stochastic_alpha(input.alpha_cut)) {
             if (!stochastic_keep(coverage_alpha(color.w, cutoff, alpha_width, alpha_mip), input.clip.xy)) {
                 discard;
             }

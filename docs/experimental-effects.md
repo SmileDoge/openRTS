@@ -1134,6 +1134,23 @@ by default. The experimental path's HDR frame, not in VR.
   they blend into a soft edge as alpha to coverage gives under MSAA.
   MSAA 2x and up keep alpha to coverage; 1x without them the test at its
   cut, as before.
+- Under DLSS the trains' models keep the test at its cut (2026-11-30;
+  instance flags bit 2, `set_stochastic_alpha(..., except_trains)`): their
+  depth for the motion vectors has it so, and a lit cab glass, its dirt
+  around the cut, gave the noise's pixels the cab's motion over the
+  ground's or the other way round: DLSS trailed what lay behind the glass,
+  the more the lower the frame rate. The TAA's clamp hides it, so it keeps
+  the noise everywhere.
+- Rain and snow (2026-11-30) have no motion of their own: the history
+  smoothed them away. Under the TAA they are drawn again into an R8 mask
+  over the camera's depth pre-pass (`WeatherParticleRenderer::render_mask`,
+  `TemporalAA::reactive_target`), and there the pixel is taken from this
+  frame. DLSS's own such mask (its bias-current-colour hint) is not taken
+  by its current models (its programming guide, 3.15): under DLAA the rain
+  and snow are left out of the main pass and drawn over DLSS's output,
+  one sample, against the pre-pass, without the jitter
+  (`ViewerScene::draw_precipitation_late`). DLSS's upscaling modes (the
+  pre-pass smaller than the output) keep them in the main pass.
 
 ### NVIDIA DLSS: DLAA and upscaling (2026-11-25)
 

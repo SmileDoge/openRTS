@@ -5,12 +5,40 @@
 #include <cstdio>
 #include <string>
 #include <limits>
+#include <mutex>
 #include <optional>
+#include <vector>
 
 namespace openrts::audio {
 
 using formats::SoundActionKind;
 using formats::SoundTriggerKind;
+
+namespace {
+
+// The StartLoopRelease attacks started lately by the instances with a
+// random loop phase: their clip, their car (set_random_loop_phase), when.
+struct AttackStart {
+    const AudioClip* clip = nullptr;
+    std::uint64_t car = 0;
+    std::chrono::steady_clock::time_point at;
+};
+std::mutex attack_mutex;
+std::vector<AttackStart> attack_starts;
+
+// Whether another car started `clip` within the last tenth of a second (two
+// sections' engines in one frame); this start is noted either way.
+bool another_car_started(const AudioClip* clip, const std::uint64_t car) {
+    const auto now = std::chrono::steady_clock::now();
+    const std::lock_guard lock(attack_mutex);
+    std::erase_if(attack_starts, [&](const AttackStart& s) { return now - s.at > std::chrono::milliseconds(100); });
+    const bool found = std::any_of(attack_starts.begin(), attack_starts.end(),
+                                   [&](const AttackStart& s) { return s.clip == clip && s.car != car; });
+    attack_starts.push_back({clip, car, now});
+    return found;
+}
+
+} // namespace
 
 float evaluate_curve(const formats::SoundCurve& curve, const float x) {
     const auto& points = curve.points;
@@ -423,11 +451,16 @@ void SoundInstance::fire(Stream& stream, const std::size_t index, const float vo
             // like a flanger (testers 2026-11-28).
             start_frame = std::uniform_int_distribution<std::uint64_t>(clip->loop_start, clip->loop_end - 1)(random_);
             sink.seek(id, start_frame);
-        } else if (playback == VoicePlayback::loop_region && random_loop_phase_ && clip->has_loop() && clip->sample_rate > 0) {
-            // Started by its trigger (an engine started): its attack, from a
-            // point up to a quarter of a second in (not past the region's
-            // start), so two sections started in one frame do not play in
-            // step (the flanger above).
+        } else if (playback == VoicePlayback::loop_region && random_loop_phase_ && clip->has_loop() && clip->sample_rate > 0
+                   && another_car_started(clip.get(), loop_phase_car_ ? loop_phase_car_ : reinterpret_cast<std::uintptr_t>(this))) {
+            // Started by its trigger (an engine started) just after another
+            // car started the same: its attack, from a point up to a quarter
+            // of a second in (not past the region's start), so two sections
+            // started in one frame do not play in step (the flanger above).
+            // Alone (a horn, a whistle) from its start: from up to a quarter
+            // of a second in, the cab's horn (no random phase) and the same
+            // from the outside set were heard twice, and late (testers
+            // 2026-11-30).
             const auto most = (std::min)(clip->loop_start, static_cast<std::uint64_t>(clip->sample_rate / 4));
             if (most > 0) {
                 start_frame = std::uniform_int_distribution<std::uint64_t>(0, most)(random_);

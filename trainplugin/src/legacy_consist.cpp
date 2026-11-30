@@ -1426,6 +1426,7 @@ bool LegacyConsist::step(double dt, const std::vector<const simulation::Train*>&
     request.dt = static_cast<float>(dt);
     request.air_temperature = world.air_temperature;
     request.night = world.night ? 1 : 0;
+    request.keyboard = world.keyboard ? 1 : 0;
     // RTS's train direction (train +4 bit 0x40): the way the player's cab
     // faces, its car turned or its Cabin ( x 1 ) turned in it. The leading
     // cab gets the signal (Cabin::Signal), and DLLs read it (RTS_TRAINDIR,

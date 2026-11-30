@@ -169,24 +169,39 @@ fn encode(colour: vec3<f32>) -> vec3<f32> {
     return select(colour, pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2)), u.light.w > 0.5);
 }
 
-@fragment
-fn fs_main(input: Out) -> @location(0) vec4<f32> {
-    var a: f32;
-    var colour: vec3<f32>;
+// How much of the pixel the flake or drop covers.
+fn particle_alpha(input: Out) -> f32 {
     if (input.snow > 0.5) {
         // A soft disk.
         let r = length(input.uv);
-        a = (1.0 - smoothstep(0.35, 1.0, r)) * 0.9 * input.alpha;
-        colour = min(u.light.xyz * 1.1 + input.lamp, vec3<f32>(1.0));
-    } else {
-        // A thin streak, soft across, its ends fading.
-        let across = 1.0 - abs(input.uv.x);
-        let along = 1.0 - abs(input.uv.y);
-        a = across * smoothstep(0.0, 0.35, along) * 0.55 * input.alpha;
-        colour = min(u.light.xyz * 1.1 + input.lamp, vec3<f32>(1.0)); // the scene's light (dark at night) and the beams'
+        return (1.0 - smoothstep(0.35, 1.0, r)) * 0.9 * input.alpha;
     }
+    // A thin streak, soft across, its ends fading.
+    let across = 1.0 - abs(input.uv.x);
+    let along = 1.0 - abs(input.uv.y);
+    return across * smoothstep(0.0, 0.35, along) * 0.55 * input.alpha;
+}
+
+@fragment
+fn fs_main(input: Out) -> @location(0) vec4<f32> {
+    let a = particle_alpha(input);
     if (a <= 0.002) {
         discard;
     }
+    // The scene's light (dark at night) and the beams'.
+    let colour = min(u.light.xyz * 1.1 + input.lamp, vec3<f32>(1.0));
     return vec4<f32>(encode(colour) * a, a);
+}
+
+// The temporal AA's and DLSS's mask (WeatherParticleRenderer::render_mask):
+// how much of this frame's pixel to take over the history where a drop or
+// a flake is. They have no motion of their own, so the history kept them
+// smeared and faint (testers 2026-11-30: the rain smoothed away).
+@fragment
+fn fs_mask(input: Out) -> @location(0) vec4<f32> {
+    let a = particle_alpha(input);
+    if (a <= 0.002) {
+        discard;
+    }
+    return vec4<f32>(clamp(a * 2.5, 0.0, 1.0));
 }

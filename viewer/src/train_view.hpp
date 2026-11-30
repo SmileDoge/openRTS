@@ -1607,6 +1607,7 @@ private:
     std::vector<float> lamp_level_; // the engineer's cab or salon, by lamp (LightFade)
     void update_lights(float elapsed, const glm::vec3& eye);
     bool night_ = false;
+    bool keyboard_ = true; // the game has the keyboard (SceneInput::keyboard)
     float world_lit_ = 1.0f;
     std::uint8_t weather_ = 0;
     std::uint8_t season_ = 1;  // 0 spring, 1 summer, 2 autumn, 3 winter

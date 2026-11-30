@@ -257,6 +257,9 @@ struct LegacyCar {
 struct LegacyWorld {
     double day_time = 12.0 * 3600.0; // s since midnight
     bool night = false;
+    // The game has the keyboard (its window focused, no text typed): the
+    // DLLs' GetAsyncKeyState sees the keys; otherwise none is down.
+    bool keyboard = true;
     float air_temperature = 20.0f;   // °C
     // V and Hz at the pantographs for cars whose CarState carries no line
     // (the route's electrification not modelled).
