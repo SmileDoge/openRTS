@@ -2685,6 +2685,35 @@ struct ScenarioEditor::Impl {
                     }
                 }
             }
+            if (node.name == "ShowMessage") {
+                const formats::ActivityNode* text_node = nullptr;
+                const formats::ActivityNode* title_node = nullptr;
+                const formats::ActivityNode* modal_node = nullptr;
+                for (const auto& child : node.children) {
+                    if (core::fold_case(child.name) == "text") text_node = &child;
+                    if (core::fold_case(child.name) == "title") title_node = &child;
+                    if (core::fold_case(child.name) == "showmodal") modal_node = &child;
+                }
+                std::string text = text_node && !text_node->values.empty() ? text_node->values[0] : "";
+                std::string title = title_node && !title_node->values.empty() ? title_node->values[0] : "";
+                bool modal = modal_node && !modal_node->values.empty() && modal_node->values[0] != "0";
+                ImGui::TextColored(text_dim, "Текст");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (text_input("##msg_text", text, 512)) {
+                    set_node_values(node, "Text", {text.c_str()});
+                    touch();
+                }
+                ImGui::TextColored(text_dim, "Заголовок");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (text_input("##msg_title", title, 128)) {
+                    set_node_values(node, "Title", {title.c_str()});
+                    touch();
+                }
+                if (ImGui::Checkbox("Модальное##msg_modal", &modal)) {
+                    set_node_values(node, "ShowModal", {modal ? "1" : "0"});
+                    touch();
+                }
+            }
             int erase_value = -1;
             for (std::size_t i = 0; i < node.values.size(); ++i) {
                 ImGui::PushID(static_cast<int>(i));
