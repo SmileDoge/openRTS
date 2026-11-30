@@ -1231,6 +1231,45 @@ struct ScenarioEditor::Impl {
         status_error = false;
     }
 
+    void jump_to_problem(const std::string& text) {
+        const auto find_id = [&](const char* key) -> std::optional<int> {
+            const auto at = text.find(key);
+            if (at == std::string::npos) return std::nullopt;
+            std::size_t i = at + std::strlen(key);
+            while (i < text.size() && text[i] == ' ') ++i;
+            if (i >= text.size() || text[i] < '0' || text[i] > '9') return std::nullopt;
+            int value = 0;
+            while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+                value = value * 10 + (text[i] - '0');
+                ++i;
+            }
+            return value;
+        };
+        auto service_id = find_id("Служба ");
+        if (!service_id) service_id = find_id("служба ");
+        if (!service_id) return;
+        for (std::size_t s = 0; s < document.services.size(); ++s) {
+            if (document.services[s].id != static_cast<std::uint32_t>(*service_id)) continue;
+            selected_service = static_cast<int>(s);
+            selected_train = document.services[s].trains.empty() ? -1 : 0;
+            selected_stop = -1;
+            selected_service_event = -1;
+            auto train_id = find_id("поезд ");
+            if (!train_id) train_id = find_id("Поезд ");
+            if (train_id) {
+                for (std::size_t t = 0; t < document.services[s].trains.size(); ++t) {
+                    if (document.services[s].trains[t].id == static_cast<std::uint32_t>(*train_id)) {
+                        selected_train = static_cast<int>(t);
+                        break;
+                    }
+                }
+            }
+            status = "Переход к проблеме.";
+            status_error = false;
+            return;
+        }
+    }
+
     // --- drawing -----------------------------------------------------------
 
     void draw_header(const ImVec2 display) {
@@ -3293,7 +3332,13 @@ struct ScenarioEditor::Impl {
             ImGui::TextColored(text_good, "Проблем не найдено.");
         } else {
             ImGui::PushTextWrapPos(0.0f);
-            for (const auto& problem : problems) ImGui::TextColored(text_danger, "• %s", problem.c_str());
+            for (std::size_t i = 0; i < problems.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TextColored(text_danger, "• %s", problems[i].c_str());
+                ImGui::SameLine();
+                if (ImGui::SmallButton(">")) jump_to_problem(problems[i]);
+                ImGui::PopID();
+            }
             ImGui::PopTextWrapPos();
         }
         if (!conflicts.empty()) {
