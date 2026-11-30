@@ -26,9 +26,9 @@ inline bool begin_dialogue(const char* id, const char* title, const ImVec2 size,
     draw->AddLine(ImVec2{origin.x, origin.y + header}, ImVec2{origin.x + size.x, origin.y + header}, line_colour);
     draw->AddText(ui::heading_font(), 18.0f, ImVec2{origin.x + 24.0f, origin.y + 15.0f}, title_colour, title);
 
-    ImGui::SetCursorPos(ImVec2{size.x - 42.0f, 9.0f});
+    ImGui::SetCursorScreenPos(ImVec2{origin.x + size.x - 42.0f, origin.y + 9.0f});
     ImGui::InvisibleButton("##dialogue_close", ImVec2{30.0f, 30.0f});
-    draw->AddText(ui::body_font(), 20.0f, ImVec2{size.x - 33.0f, 12.0f},
+    draw->AddText(ui::body_font(), 20.0f, ImVec2{origin.x + size.x - 33.0f, origin.y + 12.0f},
                   ImGui::IsItemHovered() ? title_colour : cross_colour, "×");
     if (ImGui::IsItemClicked()) {
         closed = true;
@@ -39,7 +39,8 @@ inline bool begin_dialogue(const char* id, const char* title, const ImVec2 size,
         ImGui::CloseCurrentPopup();
     }
 
-    ImGui::SetCursorPos(ImVec2{24.0f, header + 20.0f});
+    ImGui::Indent(16.0f);
+    ImGui::SetCursorScreenPos(ImVec2{origin.x + 24.0f, origin.y + header + 20.0f});
     return true;
 }
 
@@ -49,9 +50,19 @@ inline void dialogue_actions(const ImVec2 size, const float buttons_width) {
     const ImVec2 origin = ImGui::GetWindowPos();
     const float footer = origin.y + size.y - 78.0f;
     draw->AddLine(ImVec2{origin.x, footer}, ImVec2{origin.x + size.x, footer}, IM_COL32(255, 255, 255, 24));
-    ImGui::SetCursorPos(ImVec2{size.x - 16.0f - buttons_width, size.y - 66.0f});
+    ImGui::SetCursorScreenPos(ImVec2{origin.x + size.x - 16.0f - buttons_width, origin.y + size.y - 66.0f});
 }
 
 inline void dialogue_text_wrap(const ImVec2 size) { ImGui::PushTextWrapPos(size.x - 48.0f); }
+
+// Puts the next line back on the body's left axis (24 px from the window edge).
+inline void dialogue_align() {
+    ImGui::SetCursorScreenPos(ImVec2{ImGui::GetWindowPos().x + 24.0f, ImGui::GetCursorScreenPos().y});
+}
+
+inline void end_dialogue() {
+    ImGui::Unindent(16.0f);
+    ImGui::EndPopup();
+}
 
 } // namespace openrts::game::ui

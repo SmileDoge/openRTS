@@ -806,8 +806,6 @@ void ConsistEditor::Impl::draw_header(const ImVec2 display) {
     ImGui::SetCursorScreenPos({24.0f, 22.0f});
     if (menu_button("<", {36.0f, 36.0f})) request_back();
     text_at(draw, ui::heading_font(), 29.0f, {74.0f, 22.0f}, white, "Редактор составов");
-    text_at(draw, ui::small_font(), 13.0f, {76.0f, 57.0f}, grey,
-            "Подвижной состав, порядок вагонов и сохранение в TRAINS/CONSISTS");
 
     struct Action {
         const char* label;
@@ -1130,6 +1128,7 @@ void ConsistEditor::Impl::draw_modals() {
         }
         dialogs::dialogue_text_wrap(dialogue_size);
         ImGui::TextUnformatted("Если продолжить, несохранённые правки состава будут потеряны.");
+        dialogs::dialogue_align();
         ImGui::TextDisabled("Сохранить изменения можно кнопкой «Сохранить» в шапке редактора.");
         ImGui::PopTextWrapPos();
         constexpr float cancel_width = 180.0f;
