@@ -1643,7 +1643,8 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
 
 void TrainView::apply_handles(const SceneInput& input) {
     using Handle = simulation::DriverHandles::BrakeHandle;
-    if (!driver_ || units_.empty() || units_.front().role != Role::driven) return;
+    if (!driver_ || units_.empty()) return;
+    if (!guest_mode_ && units_.front().role != Role::driven) return;
     auto& d = *driver_;
     // Position I is held: the handle springs back to II when [ is let go.
     if (d.brake == Handle::charge && !input.brake_less_held) d.brake = Handle::running;
@@ -1653,7 +1654,17 @@ void TrainView::apply_handles(const SceneInput& input) {
     // The reverser is kept towards the train front; the driver's "forward"
     // is his cab's (a cab facing the train rear: the other way).
     int forward = 1;
-    if (cab_car_ < units_.front().cars.size() && cab_car_ < driven().cars().size()) {
+    if (guest_mode_ && !guest_keys_.empty()) {
+        // A pusher's own locomotive faces the way its crew does: its
+        // "forward" is towards the train rear when the car is turned.
+        const auto& cars = units_.front().cars;
+        for (const auto key : guest_keys_) {
+            const auto car = std::find_if(cars.begin(), cars.end(), [&](const auto& c) { return c.key == key; });
+            if (car == cars.end()) continue;
+            if (car->flipped) forward = -1;
+            break;
+        }
+    } else if (cab_car_ < units_.front().cars.size() && cab_car_ < driven().cars().size()) {
         const bool turned = cab_ && cab_->turned();
         if (driven().cars()[cab_car_].flipped != turned) forward = -1;
     }
@@ -1697,6 +1708,27 @@ void TrainView::reattach_driver(const DrivenKeys* keep) {
         *driver_ = *old;
         driver_->notches = notches;
         driver_->throttle = (std::min)(driver_->throttle, notches);
+    }
+    // A guest's group keeps its own handles when the host changes cab or the
+    // consist is rebound: the host's attach above put its driver on every car.
+    if (!guest_mode_ && guest_driver_ && !guest_keys_.empty()) {
+        std::vector<std::size_t> indices;
+        const auto& cars = units_.front().cars;
+        for (const auto key : guest_keys_) {
+            for (std::size_t i = 0; i < cars.size(); ++i)
+                if (cars[i].key == key) {
+                    indices.push_back(i);
+                    break;
+                }
+        }
+        const auto guest_old = std::optional<simulation::DriverHandles>{*guest_driver_};
+        if (auto group = simulation::attach_keyboard_group(train, indices)) {
+            const auto notches = group->notches;
+            *group = *guest_old;
+            group->notches = notches;
+            group->throttle = (std::min)(group->throttle, notches);
+            guest_driver_ = std::move(group);
+        }
     }
     if (keep && keep_attached(*keep)) return;
     attach_legacy();
@@ -2114,6 +2146,69 @@ const dllhost::CarOutput* TrainView::interior_output(const std::size_t car) cons
 
 bool TrainView::aboard(const Unit& unit, const std::size_t u) const noexcept {
     return u == 0 && (unit.role == Role::driven || (helping_ != 0 && unit.train && unit.train->id() == helping_));
+}
+
+std::string TrainView::add_guest_driver(const std::vector<std::uint32_t>& cars) {
+    if (units_.empty() || units_.front().role != Role::driven || units_.front().remote) return "not driving a local train";
+    if (guest_driver_ && guest_keys_ == cars) return {};
+    auto& unit = units_.front();
+    std::vector<std::size_t> indices;
+    for (const auto key : cars) {
+        for (std::size_t i = 0; i < unit.cars.size(); ++i)
+            if (unit.cars[i].key == key) {
+                indices.push_back(i);
+                break;
+            }
+    }
+    if (indices.empty()) return "no cars of that group here";
+    guest_driver_ = simulation::attach_keyboard_group(driven(), indices);
+    if (!guest_driver_) return "no engine in that group";
+    guest_keys_ = cars;
+    std::cout << "net: a guest drives " << indices.size() << " car(s) of this train" << std::endl;
+    return {};
+}
+
+void TrainView::remove_guest_driver() {
+    if (guest_mode_ || !guest_driver_) return;
+    guest_driver_.reset();
+    guest_keys_.clear();
+    // The host's own keyboard driver takes its engines back.
+    if (!units_.empty() && units_.front().role == Role::driven) reattach_driver();
+}
+
+void TrainView::apply_guest_control(const float throttle, const int reverser, const std::uint8_t brake,
+                                    const float independent, const bool sanding, const bool ep_brake,
+                                    const float ep_target) {
+    if (!guest_driver_ || guest_mode_) return;
+    auto& d = *guest_driver_;
+    d.throttle = static_cast<std::uint32_t>((std::max)(0.0f, (std::min)(throttle, static_cast<float>(d.notches))));
+    d.reverser = reverser < 0 ? -1 : reverser > 0 ? 1 : 0;
+    d.brake = static_cast<simulation::DriverHandles::BrakeHandle>((std::min)(brake, std::uint8_t{6}));
+    d.independent = std::clamp(independent, 0.0f, 4.0f);
+    d.sanding = sanding;
+    d.ep_brake = ep_brake;
+    d.ep_target = std::max(0.0f, ep_target);
+}
+
+std::string TrainView::drive_as_guest(const std::uint64_t id, const std::vector<std::uint32_t>& cars) {
+    if (guest_mode_) stop_driving_as_guest();
+    if (const auto problem = help(id); !problem.empty()) return problem;
+    guest_mode_ = true;
+    guest_keys_ = cars;
+    guest_driver_ = std::make_shared<simulation::DriverHandles>();
+    driver_ = guest_driver_;
+    message_ = "Вы следуете в режиме двойной тяги. Управление локомотивом сохранено";
+    std::cout << "net: " << message_ << std::endl;
+    return {};
+}
+
+void TrainView::stop_driving_as_guest() {
+    if (!guest_mode_) return;
+    guest_mode_ = false;
+    guest_driver_.reset();
+    guest_keys_.clear();
+    driver_.reset();
+    stop_helping();
 }
 
 std::string TrainView::help(const std::uint64_t id) {

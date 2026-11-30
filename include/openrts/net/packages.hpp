@@ -154,6 +154,11 @@ enum class Package : std::uint16_t {
     // engineer -> server -> his helpers on that train: its cars as his
     // simulation has them, for the helpers' F5 (net::OpenrtsHelperCars, 0.53.1).
     openrts_helper_cars = 0x45E5,
+    // server -> a driver and the train's owner: his seat in a coupled train,
+    // and his controls to the owner (net::DriverSeat / DriverControl,
+    // openrts_feature_double_traction).
+    openrts_driver_seat = 0x45E0,
+    openrts_driver_control = 0x45E1,
     // Between openRTS's server and openRTS players (docs/net.md, "Players
     // and helpers"); a player sends them only after the server's hello.
     openrts_hello = 0x45F4,   // player -> server after the snapshot, the server's answer back: both are openRTS

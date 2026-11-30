@@ -820,6 +820,22 @@ public:
     // triggers its DLL posted since the last call; nothing: no DLL cab there.
     [[nodiscard]] std::optional<dllhost::CarOutput> helper_output(std::size_t car);
 
+    // --- Double traction (openrts_feature_double_traction).
+    // Host: a guest's locomotive group, by its car keys, gets its own
+    // keyboard group and handles in the driven train. The guest's controls
+    // arrive in apply_guest_control().
+    [[nodiscard]] std::string add_guest_driver(const std::vector<std::uint32_t>& cars);
+    void remove_guest_driver();
+    void apply_guest_control(float throttle, int reverser, std::uint8_t brake, float independent, bool sanding,
+                             bool ep_brake, float ep_target);
+    [[nodiscard]] const std::shared_ptr<simulation::DriverHandles>& guest_handles() const noexcept { return guest_driver_; }
+    // Guest: view the coupled train as its driver, with a local handles block
+    // for the locomotive group `cars` (the host applies its controls). The
+    // view is the helper's (the host's cab stream); his own train waits.
+    [[nodiscard]] std::string drive_as_guest(std::uint64_t id, const std::vector<std::uint32_t>& cars);
+    void stop_driving_as_guest();
+    [[nodiscard]] bool guest_driver_mode() const noexcept { return guest_mode_; }
+
     // The world clock the DLLs read (RTS_VAR_TIME, RTS_ISNIGHT): the scene's
     // time of day, s since midnight, and whether the sky is at night.
     void set_world_clock(const double day_time, const bool night) noexcept {
@@ -1741,6 +1757,11 @@ private:
     std::unique_ptr<LegacyCab> helper_cab_;                    // the helper's hands on them
     bool helper_enter_pending_ = false;                        // into the engineer's cab once it loads
     std::vector<HelperHand> helper_hands_;
+    // Double traction: the host's attached guest group, or the guest's own
+    // control block (guest_mode_). The keys are the group's cars.
+    std::shared_ptr<simulation::DriverHandles> guest_driver_;
+    std::vector<std::uint32_t> guest_keys_;
+    bool guest_mode_ = false;
     // The engineer's: the cab triggers for his helpers since the last
     // stream, by car, while one watches it (helper_clock_).
     std::map<std::size_t, std::vector<std::uint16_t>> helper_triggers_;

@@ -271,6 +271,11 @@ class Train;
 // first one when it is not an engine) master. Returns the shared handles, or
 // nullptr when the train has no engine.
 std::shared_ptr<DriverHandles> attach_keyboard_driver(Train& train, std::size_t master = SIZE_MAX);
+// The same for one group of a coupled train: controllers on `cars` (indices
+// into train.cars()), one of them the group's brake master. Every group has
+// its own handles and its own 395; the one train pipe is the air model's.
+std::shared_ptr<DriverHandles> attach_keyboard_group(Train& train, const std::vector<std::size_t>& cars,
+                                                     std::size_t master = SIZE_MAX);
 
 enum class TrainEventKind : std::uint8_t {
     joint,        // a bogie passed a section boundary

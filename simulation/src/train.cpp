@@ -568,6 +568,33 @@ std::shared_ptr<DriverHandles> attach_keyboard_driver(Train& train, std::size_t 
     return handles;
 }
 
+std::shared_ptr<DriverHandles> attach_keyboard_group(Train& train, const std::vector<std::size_t>& cars,
+                                                     std::size_t master) {
+    const auto engine = [&](const std::size_t i) {
+        const auto* definition = i < train.cars().size() ? train.cars()[i].definition : nullptr;
+        return definition && definition->engine ? &*definition->engine : nullptr;
+    };
+    const auto in_group = [&](const std::size_t i) {
+        return std::find(cars.begin(), cars.end(), i) != cars.end();
+    };
+    if (!in_group(master) || !engine(master)) {
+        master = SIZE_MAX;
+        for (const auto i : cars)
+            if (engine(i)) {
+                master = i;
+                break;
+            }
+    }
+    if (master == SIZE_MAX) return nullptr;
+    auto handles = std::make_shared<DriverHandles>();
+    if (engine(master)->throttle_notches > 0) handles->notches = engine(master)->throttle_notches;
+    for (const auto i : cars) {
+        if (!engine(i)) continue;
+        train.set_module(i, std::make_unique<KeyboardController>(handles, i == master));
+    }
+    return handles;
+}
+
 void KeyboardController::step(const double dt, const EngineInputs& inputs, EngineDemands& demands) {
     demands = {};
     const auto& handles = *handles_;

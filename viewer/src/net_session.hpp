@@ -396,6 +396,17 @@ private:
     // a train drawn behind by its delay is shown as far behind (players()).
     std::map<std::uint32_t, std::deque<std::pair<double, formats::RoutePosition>>> player_trails_;
     std::optional<Help> help_;
+    // Double traction: the seat the server gave us in a coupled train (guest
+    // side), or the guest group we host (the train is in owned_).
+    struct DriverSeat {
+        std::uint32_t train{};
+        std::vector<std::uint32_t> cars;
+        double next_control = 0.0;
+        std::uint32_t seq{};
+    };
+    std::optional<DriverSeat> driver_seat_;
+    void driver_seat_note(const net::DriverSeat& seat, TrainView& trains);
+    void send_driver_control(TrainView& trains, double now);
     std::vector<Helper> asking_, helpers_;
     void helper_note(const net::HelperNote& note, TrainView& trains);
     void helper_streams(TrainView& trains, double now);

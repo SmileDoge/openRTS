@@ -334,7 +334,7 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 .pipe_volume = volume[i],
                 .auxiliary_volume = distributor_auxiliary_volume(kind),
                 .cylinder_volume = auto_eligible ? a.auto_mode.work_volume : distributor_cylinder_volume,
-                .mass = car_mass(car),
+                .mass = static_cast<float>(car_mass(car)),
                 .ep = (car.definition->brakes.system & 2) != 0,
                 .ep_fill = car.ep_fill,
                 .load = load,

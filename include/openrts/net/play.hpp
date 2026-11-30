@@ -633,6 +633,45 @@ struct OpenrtsMotion {
 // (a player), relays it (the server). A server with it sends a player who
 // has it a car's lights only by openrts_car_view (no car_light).
 constexpr std::uint16_t openrts_feature_car_view = 4;
+// Double traction (2026-11-30): the sender keeps a driver's seat on a train
+// another player drives after a coupling, instead of giving its own train
+// up. The server sends openrts_driver_seat and relays openrts_driver_control
+// to the train's owner. An older player or server keeps the RTS behaviour
+// (the absorbed train's owner loses it).
+constexpr std::uint16_t openrts_feature_double_traction = 8;
+
+// openrts_driver_seat (0x45E0, openRTS's own): u32 train, u32 the driver,
+// u8 active (1: he drives `cars` in that train now; 0: he no longer does),
+// u16 count, then u32 each: the car keys of his locomotive group, as
+// SnapshotTrain::cars keeps them through couplings and cuts.
+struct DriverSeat {
+    std::uint32_t train{};
+    std::uint32_t user{};
+    bool active = true;
+    std::vector<std::uint32_t> cars;
+};
+[[nodiscard]] Bytes encode_driver_seat(const DriverSeat& seat);
+[[nodiscard]] std::optional<DriverSeat> decode_driver_seat(ByteView body);
+
+// openrts_driver_control (0x45E1, openRTS's own): a driver's controls for
+// his group, sent to the train's owner: u32 train, u32 seq, f32 throttle,
+// i8 reverser, u8 the 395 brake handle, f32 independent brake, u8 flags
+// (1 sanding, 2 EP brake), f32 EP target. The owner applies them to that
+// group's keyboard controllers; all groups' brake valves act on the one
+// train pipe (the air model arbitrates it physically).
+struct DriverControl {
+    std::uint32_t train{};
+    std::uint32_t seq{};
+    float throttle{};
+    std::int8_t reverser{};
+    std::uint8_t brake{};
+    float independent{};
+    bool sanding = false;
+    bool ep_brake = false;
+    float ep_target{};
+};
+[[nodiscard]] Bytes encode_driver_control(const DriverControl& control);
+[[nodiscard]] std::optional<DriverControl> decode_driver_control(ByteView body);
 // openrts_car_view (0x45E8, openRTS's own, 2026-11-29): a car of a train as
 // its owner shows it, as a whole: u32 train, u32 car, u8 flags (1: the
 // periodic whole, every 5 s), u16 lights then a bit each (the car's Lights
