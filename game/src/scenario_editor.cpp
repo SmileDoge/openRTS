@@ -348,6 +348,7 @@ struct ScenarioEditor::Impl {
     int selected_service_event = -1;
     int selected_menu = -1;
     int selected_limit = -1;
+    int selected_object = -1;
 
     // "Взять сигнал с карты" for a SignalOverride block: the scope of the
     // event and the path to the block inside its tree.
@@ -1416,6 +1417,66 @@ struct ScenarioEditor::Impl {
                 limit.speed = speed_kmh / 3.6f;
                 touch();
             }
+        }
+
+        section("Статические объекты (StaticObjects)");
+        const float object_height =
+            std::min(110.0f, std::max(44.0f, static_cast<float>(document.objects.size()) * 26.0f + 4.0f));
+        ImGui::BeginChild("##static_objects", ImVec2{0.0f, object_height}, ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_None);
+        for (std::size_t i = 0; i < document.objects.size(); ++i) {
+            const auto& object = document.objects[i];
+            ImGui::PushID(static_cast<int>(i));
+            char row[256];
+            std::snprintf(row, sizeof(row), "%s  %s", object.type.empty() ? "(тип)" : object.type.c_str(),
+                          object.file.empty() ? "(файл)" : object.file.c_str());
+            if (ImGui::Selectable(row, static_cast<int>(i) == selected_object, ImGuiSelectableFlags_None,
+                                  ImVec2{0.0f, 24.0f}))
+                selected_object = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (document.objects.empty()) ImGui::TextColored(text_dim, "Объектов нет.");
+        ImGui::EndChild();
+        if (menu_button("+ Объект", {120.0f, 28.0f})) {
+            formats::ActivityObject object;
+            object.type = "SOUND";
+            object.file = "cab_sounds.sms";
+            document.objects.push_back(std::move(object));
+            selected_object = static_cast<int>(document.objects.size()) - 1;
+            touch();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selected_object < 0);
+        if (menu_button("Удалить", {86.0f, 28.0f})) {
+            document.objects.erase(document.objects.begin() + selected_object);
+            selected_object = document.objects.empty()
+                                  ? -1
+                                  : std::min(selected_object, static_cast<int>(document.objects.size()) - 1);
+            touch();
+        }
+        ImGui::EndDisabled();
+        if (selected_object >= 0 && selected_object < static_cast<int>(document.objects.size())) {
+            auto& object = document.objects[static_cast<std::size_t>(selected_object)];
+            ImGui::TextColored(text_dim, "Тип");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##object_type", object.type, 64)) touch();
+            ImGui::TextColored(text_dim, "Файл (Shape)");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##object_file", object.file, 256)) touch();
+            ImGui::TextColored(text_dim, "Расположение (Location)");
+            int location = object.location;
+            ImGui::SetNextItemWidth(120.0f);
+            if (ImGui::DragInt("##object_location", &location, 0.1f, 1, 3)) {
+                object.location = location;
+                touch();
+            }
+            if (ImGui::Checkbox("Видимый##object_visible", &object.visible)) touch();
+            ImGui::TextColored(text_dim, "SoundType");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##object_sound_type", object.sound_type, 64)) touch();
+            ImGui::TextColored(text_dim, "SoundWagonID");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (text_input("##object_wagon_id", object.wagon_id, 64)) touch();
         }
     }
 
