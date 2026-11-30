@@ -2970,6 +2970,16 @@ struct ScenarioEditor::Impl {
                 ImGui::Checkbox("Номера стрелок", &map->layers.junction_ids);
                 ImGui::EndPopup();
             }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (menu_button("К поезду", ImVec2{88.0f, 26.0f})) {
+                if (const auto* train = selected_train_ptr(); train && train->start) {
+                    map->fit({to_track(*train->start)}, 2.0f);
+                    map_fitted = true;
+                } else {
+                    status = "У выбранного поезда нет точки на карте.";
+                    status_error = true;
+                }
+            }
         }
         ImGui::SameLine();
         if (status.empty()) {
