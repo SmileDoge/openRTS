@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <future>
 #include <optional>
 #include <set>
@@ -25,6 +26,7 @@
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/simulation/track_network.hpp>
+#include <openrts/simulation/train_route.hpp>
 #include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/fonts.hpp>
 
@@ -316,6 +318,7 @@ struct ScenarioEditor::Impl {
     bool loaded = false;
     bool active = false;
     bool back_requested = false;
+    bool play_requested = false;
 
     std::vector<std::string> routes;
     std::vector<std::string> consists;
@@ -351,6 +354,19 @@ struct ScenarioEditor::Impl {
     int pick_event = -1;
     bool pick_outcome = false;
     std::string pick_path;
+
+    int schedule_margin = 5;
+    int schedule_dwell = 120;
+    struct ScheduleConflict {
+        std::string text;
+        int service = -1;
+        int train = -1;
+    };
+    std::vector<ScheduleConflict> conflicts;
+
+    bool path_editor = false;
+    std::string path_editor_name;
+    std::vector<simulation::TrackLocation> path_editor_points;
 
     struct NetworkResult {
         std::unique_ptr<simulation::TrackNetwork> network;
@@ -732,6 +748,19 @@ struct ScenarioEditor::Impl {
                     draw->AddCircle(at, 7.0f, IM_COL32(255, 190, 80, 235), 12, 1.6f);
                 }
             }
+            if (path_editor && network) {
+                ImVec2 previous;
+                bool has_previous = false;
+                for (const auto& location : path_editor_points) {
+                    if (const auto point = network->point(location.node, location.offset)) {
+                        const ImVec2 at = map->screen(*point);
+                        if (has_previous) draw->AddLine(previous, at, IM_COL32(255, 190, 80, 220), 2.0f);
+                        draw->AddCircleFilled(at, 5.0f, IM_COL32(255, 190, 80, 235), 12);
+                        previous = at;
+                        has_previous = true;
+                    }
+                }
+            }
             const auto* train = selected_train_ptr();
             if (!train || !train->start || !train->heading) return;
             const ImVec2 rear = map->screen(to_track(*train->start));
@@ -1047,6 +1076,7 @@ struct ScenarioEditor::Impl {
             if (!int_value(*node, 0, menu_id) || !has_menu(menu_id))
                 problems.emplace_back("ShowActivityMenu ссылается на меню, которого нет.");
         }
+        validate_conflicts();
         if (!player_service) problems.emplace_back("Нет игровой (PLAYER) службы.");
         if (document.player_train) {
             const auto* service = document.service(document.player_train->service);
@@ -1056,6 +1086,70 @@ struct ScenarioEditor::Impl {
         if (!document.route_id.empty() && route_index >= 0 &&
             core::fold_case(document.route_id) != core::fold_case(routes[static_cast<std::size_t>(route_index)]))
             problems.emplace_back("RouteID сценария не совпадает с выбранным маршрутом.");
+    }
+
+    // Two trains on one path with overlapping times: a possible jam, or an
+    // oncoming movement when their directions differ. A heuristic, but it
+    // points at the pairs worth checking in the schedule.
+    void validate_conflicts() {
+        conflicts.clear();
+        struct Window {
+            int service = -1;
+            int train = -1;
+            std::string path;
+            int start = 0;
+            int end = 0;
+            bool forward = true;
+            std::string name;
+        };
+        const auto world_distance = [](const auto& a, const auto& b) {
+            const double dx = (static_cast<double>(a.tile_x) - static_cast<double>(b.tile_x)) * 2048.0 + (a.x - b.x);
+            const double dz = (static_cast<double>(a.tile_z) - static_cast<double>(b.tile_z)) * 2048.0 + (a.z - b.z);
+            return std::sqrt(dx * dx + dz * dz);
+        };
+        std::vector<Window> windows;
+        for (std::size_t s = 0; s < document.services.size(); ++s) {
+            const auto& service = document.services[s];
+            if (service.path.empty()) continue;
+            const formats::TrainPath* path = nullptr;
+            for (const auto& candidate : paths) {
+                if (core::fold_case(candidate.file) == core::fold_case(service.path)) {
+                    path = &candidate;
+                    break;
+                }
+            }
+            for (std::size_t t = 0; t < service.trains.size(); ++t) {
+                const auto& train = service.trains[t];
+                int start = train.start_time.value_or(document.start_time);
+                int end = train.remove_time.value_or(0);
+                if (end <= start) {
+                    end = start + 3600;
+                    for (const auto& stop : train.schedule) end = std::max(end, stop.departure);
+                }
+                bool forward = true;
+                if (path && train.start && !path->points.empty()) {
+                    const auto& front = path->points.front().position;
+                    const auto& back = path->points.back().position;
+                    forward = world_distance(*train.start, front) <= world_distance(*train.start, back);
+                }
+                windows.push_back({static_cast<int>(s), static_cast<int>(t), service.path, start, end, forward,
+                                   "служба " + std::to_string(service.id) + ", поезд " + std::to_string(train.id)});
+            }
+        }
+        for (std::size_t i = 0; i < windows.size(); ++i) {
+            for (std::size_t j = i + 1; j < windows.size(); ++j) {
+                const auto& a = windows[i];
+                const auto& b = windows[j];
+                if (core::fold_case(a.path) != core::fold_case(b.path)) continue;
+                if (a.end <= b.start || b.end <= a.start) continue;
+                ScheduleConflict conflict;
+                conflict.service = a.service;
+                conflict.train = a.train;
+                conflict.text = (a.forward != b.forward ? "Возможное встречное движение: " : "Возможная пробка: ") +
+                                a.name + " и " + b.name + ".";
+                conflicts.push_back(std::move(conflict));
+            }
+        }
     }
 
     // --- drawing -----------------------------------------------------------
@@ -1087,6 +1181,13 @@ struct ScenarioEditor::Impl {
         if (place("Новый", 86.0f, false, true)) request(Pending::create);
         if (place("Дублировать", 116.0f, false, has_document)) request(Pending::duplicate);
         if (place("Удалить", 88.0f, false, has_document && exists)) open_delete = true;
+        if (place("Проверить", 96.0f, false, has_document)) {
+            if (save_document()) {
+                play_requested = true;
+                status = "Сценарий сохранён. Запускаю проверку...";
+                status_error = false;
+            }
+        }
     }
 
     void draw_left(const ImVec2 display, const float top, const float height) {
@@ -1104,7 +1205,12 @@ struct ScenarioEditor::Impl {
         ImGui::Separator();
         const float list_height = std::max(80.0f, height - 170.0f);
         ImGui::BeginChild("##scenario_list", ImVec2{0.0f, list_height}, ImGuiChildFlags_None, ImGuiWindowFlags_None);
-        if (rows.empty()) ImGui::TextColored(text_dim, "В RTS_ACT нет сценариев.");
+        if (has_document && !exists) {
+            ImGui::TextColored(text_good, "● %s", document.name.c_str());
+            ImGui::TextColored(text_dim, "не сохранён");
+            ImGui::Separator();
+        }
+        if (rows.empty() && !has_document) ImGui::TextColored(text_dim, "В RTS_ACT нет сценариев.");
         for (std::size_t i = 0; i < rows.size(); ++i) {
             ImGui::PushID(static_cast<int>(i));
             const bool selected = static_cast<int>(i) == scenario_index;
@@ -1262,6 +1368,19 @@ struct ScenarioEditor::Impl {
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(text_dim, "Path задаёт маршрут поезда; сигналы на нём открывают события SignalOverride.");
         ImGui::PopTextWrapPos();
+        if (!path_editor) {
+            if (menu_button("Новый путь", {120.0f, 26.0f})) start_path_edit();
+        } else {
+            ImGui::SetNextItemWidth(180.0f);
+            text_input("##path_name", path_editor_name, 64);
+            ImGui::SameLine(0.0f, 6.0f);
+            if (menu_button("Сохранить путь", {140.0f, 26.0f})) save_path_edit();
+            ImGui::SameLine(0.0f, 6.0f);
+            if (menu_button("Отмена", {80.0f, 26.0f})) cancel_path_edit();
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(text_dim, "Кликайте точки на карте: первая — начало, последняя — конец.");
+            ImGui::PopTextWrapPos();
+        }
 
         const std::vector<std::string> starts{"NONE", "SINGLE", "SERIAL"};
         int starts_index = 0;
@@ -1352,6 +1471,130 @@ struct ScenarioEditor::Impl {
         ImGui::EndDisabled();
     }
 
+    // Fills the stop times from the path's distance, the train's speed and
+    // acceleration, a margin and the dwell. Stations are found by their
+    // platforms on the route; if one is missing, distances are spread evenly.
+    void calculate_schedule() {
+        auto* service = selected_service_ptr();
+        auto* train = selected_train_ptr();
+        if (!service || !train) {
+            status = "Выберите службу и поезд.";
+            status_error = true;
+            return;
+        }
+        if (!network) {
+            status = "Путевая сеть не загружена.";
+            status_error = true;
+            return;
+        }
+        if (train->schedule.empty()) {
+            status = "Сначала добавьте остановки.";
+            status_error = true;
+            return;
+        }
+        const formats::TrainPath* path = nullptr;
+        for (const auto& candidate : paths) {
+            if (core::fold_case(candidate.file) == core::fold_case(service->path)) {
+                path = &candidate;
+                break;
+            }
+        }
+        if (!path) {
+            status = "У службы не выбран путь (.pat).";
+            status_error = true;
+            return;
+        }
+        std::string error;
+        const auto plan = simulation::plan_from_path(*network, *path, &error);
+        if (!plan) {
+            status = "Путь не разобран: " + (error.empty() ? std::string("неизвестная ошибка") : error);
+            status_error = true;
+            return;
+        }
+        const auto route = simulation::build_route(*network, *plan);
+        if (!route.ok()) {
+            status = "Маршрут по пути не строится.";
+            status_error = true;
+            return;
+        }
+        double total = 0.0;
+        for (const auto& leg : route.legs) total += leg.length();
+        if (total < 1.0) {
+            status = "Длина маршрута нулевая.";
+            status_error = true;
+            return;
+        }
+        const auto station_distance = [&](const std::string& station) -> std::optional<double> {
+            for (const auto& item : network->database().items) {
+                if (item.kind != formats::TrackItemKind::platform || !item.has_position) continue;
+                if (core::fold_case(item.station) != core::fold_case(station)) continue;
+                simulation::TrackPoint point;
+                point.tile_x = item.tile_x;
+                point.tile_z = item.tile_z;
+                point.x = item.x;
+                point.y = item.y;
+                point.z = item.z;
+                const auto location = network->locate(point, 30.0);
+                if (!location) continue;
+                double base = 0.0;
+                for (const auto& leg : route.legs) {
+                    if (const auto distance = leg.locate(location->node, location->offset)) return base + *distance;
+                    base += leg.length();
+                }
+            }
+            return std::nullopt;
+        };
+        std::vector<double> distances;
+        bool found_all = true;
+        for (const auto& stop : train->schedule) {
+            const auto distance = station_distance(stop.station);
+            if (!distance) {
+                found_all = false;
+                break;
+            }
+            distances.push_back(*distance);
+        }
+        if (!found_all) {
+            distances.clear();
+            const double step = total / static_cast<double>(train->schedule.size() + 1);
+            for (std::size_t i = 0; i < train->schedule.size(); ++i)
+                distances.push_back(step * static_cast<double>(i + 1));
+        }
+        const auto travel = [](const double metres, const double vmax, const double a, const double b) {
+            if (metres <= 0.0) return 0.0;
+            const double da = vmax * vmax / (2.0 * a);
+            const double db = vmax * vmax / (2.0 * b);
+            if (da + db <= metres) return vmax / a + vmax / b + (metres - da - db) / vmax;
+            const double peak = std::sqrt(2.0 * metres * a * b / (a + b));
+            return peak / a + peak / b;
+        };
+        const double vmax = std::clamp(static_cast<double>(train->max_speed.value_or(25.0f)), 1.0, 120.0);
+        const double accel =
+            std::clamp(static_cast<double>(train->acceleration.value_or(0.5f)) * train->efficiency, 0.05, 5.0);
+        const double decel = std::clamp(
+            static_cast<double>(train->deceleration.value_or(train->acceleration.value_or(0.5f))), 0.05, 5.0);
+        int clock = train->start_time.value_or(document.start_time);
+        double previous = 0.0;
+        for (std::size_t i = 0; i < train->schedule.size(); ++i) {
+            auto& stop = train->schedule[i];
+            double distance = distances[i];
+            if (distance < previous) distance = previous;
+            const int arrival =
+                clock + static_cast<int>(std::lround(travel(distance - previous, vmax, accel, decel) *
+                                                     (1.0 + static_cast<double>(schedule_margin) / 100.0)));
+            const int dwell =
+                stop.departure > stop.arrival ? stop.departure - stop.arrival : std::max(0, schedule_dwell);
+            stop.arrival = arrival;
+            stop.departure = arrival + dwell;
+            clock = stop.departure;
+            previous = distance;
+        }
+        touch();
+        status = "График рассчитан: " + std::to_string(train->schedule.size()) + " остановок" +
+                 (found_all ? "." : " (станции не найдены — расстояния распределены равномерно).");
+        status_error = false;
+    }
+
     void draw_schedule() {
         auto* train = selected_train_ptr();
         if (!train) return;
@@ -1398,6 +1641,15 @@ struct ScenarioEditor::Impl {
         }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
+
+        ImGui::TextColored(text_dim, "Автограф");
+        ImGui::SetNextItemWidth(92.0f);
+        ImGui::DragInt("##schedule_margin", &schedule_margin, 0.2f, 0, 50, "запас %d%%");
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SetNextItemWidth(104.0f);
+        ImGui::DragInt("##schedule_dwell", &schedule_dwell, 1.0f, 0, 3600, "стоянка %d с");
+        ImGui::SameLine(0.0f, 6.0f);
+        if (menu_button("Рассчитать", {110.0f, 26.0f})) calculate_schedule();
 
         auto* stop = selected_stop_ptr();
         if (!stop) return;
@@ -1801,6 +2053,87 @@ struct ScenarioEditor::Impl {
                        static_cast<int>(outcome_names.size()));
     }
 
+    // Events for every scheduled stop: the train reaching the platform shows
+    // a message. Existing ReachLocation events at the same point are kept.
+    void generate_schedule_events(formats::ActivityService& service) {
+        if (!network) {
+            status = "Путевая сеть не загружена — события не создать.";
+            status_error = true;
+            return;
+        }
+        int added = 0;
+        for (const auto& train : service.trains) {
+            for (const auto& stop : train.schedule) {
+                if (trim(stop.station).empty()) continue;
+                const formats::TrackItem* platform = nullptr;
+                for (const auto& item : network->database().items) {
+                    if (item.kind != formats::TrackItemKind::platform || !item.has_position) continue;
+                    if (core::fold_case(item.station) == core::fold_case(stop.station)) {
+                        platform = &item;
+                        break;
+                    }
+                }
+                if (!platform) continue;
+                const std::array<std::string, 5> point{std::to_string(platform->tile_x), std::to_string(platform->tile_z),
+                                                       point_number(platform->x), point_number(platform->y),
+                                                       point_number(platform->z)};
+                bool exists = false;
+                for (const auto& event : service.events) {
+                    for (const auto& condition : event.conditions) {
+                        if (core::fold_case(condition.name) != "reachlocation") continue;
+                        for (const auto& child : condition.children) {
+                            if (core::fold_case(child.name) != "location" || child.values.size() < 5) continue;
+                            bool same = true;
+                            for (std::size_t k = 0; k < 5 && same; ++k) same = child.values[k] == point[k];
+                            if (same) exists = true;
+                        }
+                    }
+                }
+                if (exists) continue;
+
+                formats::ActivityEvent event;
+                event.id = 0;
+                for (const auto& other : service.events) event.id = std::max(event.id, other.id);
+                ++event.id;
+                event.activation_level = 1;
+                event.enabled = true;
+
+                formats::ActivityNode location;
+                location.name = "Location";
+                location.values.assign(point.begin(), point.end());
+                formats::ActivityNode condition;
+                condition.name = "ReachLocation";
+                condition.children.push_back(std::move(location));
+                condition.children.push_back(formats::ActivityNode{"Radius", {"20"}, {}});
+                event.conditions.push_back(std::move(condition));
+
+                formats::ActivityNode text;
+                text.name = "Text";
+                text.values.push_back("Прибытие: " + stop.station);
+                formats::ActivityNode title;
+                title.name = "Title";
+                title.values.push_back(service.name);
+                formats::ActivityNode message;
+                message.name = "ShowMessage";
+                message.children.push_back(std::move(text));
+                message.children.push_back(std::move(title));
+                event.outcomes.push_back(std::move(message));
+
+                service.events.push_back(std::move(event));
+                ++added;
+            }
+        }
+        if (added > 0) {
+            selected_service_event = static_cast<int>(service.events.size()) - 1;
+            touch();
+            status = "Добавлено событий прибытия: " + std::to_string(added) + ".";
+            status_error = false;
+        } else {
+            status = "Новых событий нет: остановки не найдены или события уже созданы.";
+            status_error = true;
+        }
+    }
+
     void draw_events() {
         section("События сценария (GlobalEvents)");
         ImGui::PushTextWrapPos(0.0f);
@@ -1812,6 +2145,9 @@ struct ScenarioEditor::Impl {
         ImGui::PopID();
         if (auto* service = selected_service_ptr()) {
             section("События службы (ServiceEvents)");
+            if (menu_button("Сгенерировать из расписания", {220.0f, 26.0f})) generate_schedule_events(*service);
+            ImGui::SameLine();
+            ImGui::TextColored(text_dim, "прибытие на остановки");
             ImGui::PushID("service_events");
             draw_event_block(service->events, selected_service_event, "service");
             ImGui::PopID();
@@ -1923,6 +2259,11 @@ struct ScenarioEditor::Impl {
         if (!has_document) {
             ImGui::Dummy(ImVec2{0.0f, 20.0f});
             ImGui::TextColored(text_dim, "Выберите сценарий слева или создайте новый.");
+            ImGui::Dummy(ImVec2{0.0f, 10.0f});
+            ImGui::TextColored(text_grey, "Быстрый старт");
+            ImGui::TextColored(text_dim, "1. Выберите маршрут слева.");
+            ImGui::TextColored(text_dim, "2. Нажмите «Новый сценарий».");
+            ImGui::TextColored(text_dim, "3. Поставьте поезд на карту внизу и нажмите «Сохранить».");
             panel_end();
             return;
         }
@@ -2023,6 +2364,44 @@ struct ScenarioEditor::Impl {
             panel_end();
             return;
         }
+        section("Порядок действий");
+        const auto* player = document.player_service();
+        const formats::ActivityTrain* train = nullptr;
+        if (document.player_train) {
+            if (const auto* service = document.service(document.player_train->service))
+                train = service->train(document.player_train->train);
+        }
+        if (!train && player && !player->trains.empty()) train = &player->trains.front();
+        bool consist_ok = false;
+        if (train && !trim(train->consist).empty()) {
+            consist_ok = consists.empty() || std::any_of(consists.begin(), consists.end(), [&](const std::string& name) {
+                return core::fold_case(name) == core::fold_case(train->consist);
+            });
+        }
+        const bool has_path = player && !trim(player->path).empty();
+        const bool placed = train && train->start && train->heading;
+        const bool has_stops = train && !train->schedule.empty();
+        struct ChecklistStep {
+            const char* text;
+            bool done;
+        };
+        const ChecklistStep steps[] = {
+            {"Маршрут выбран", route_index >= 0},
+            {"У сценария есть название", !trim(document.name).empty()},
+            {"Есть игровая служба (PLAYER)", player != nullptr},
+            {"У поезда выбран состав", consist_ok},
+            {"У службы выбран путь (.pat)", has_path},
+            {"Поезд поставлен на карту", placed},
+            {"Добавлены остановки", has_stops},
+            {"Сценарий сохранён", exists && !dirty},
+        };
+        bool marked = false;
+        for (const auto& step : steps) {
+            const bool current = !step.done && !marked;
+            if (current) marked = true;
+            ImGui::TextColored(step.done ? text_good : (current ? text_white : text_dim), "• %s", step.text);
+        }
+        if (!has_stops) ImGui::TextColored(text_dim, "Остановки можно добавить позже.");
         draw_player_and_rules();
         section("Проверка");
         if (problems.empty()) {
@@ -2031,6 +2410,24 @@ struct ScenarioEditor::Impl {
             ImGui::PushTextWrapPos(0.0f);
             for (const auto& problem : problems) ImGui::TextColored(text_danger, "• %s", problem.c_str());
             ImGui::PopTextWrapPos();
+        }
+        if (!conflicts.empty()) {
+            ImGui::Dummy(ImVec2{0.0f, 4.0f});
+            ImGui::TextColored(text_danger, "Конфликты:");
+            for (std::size_t i = 0; i < conflicts.size(); ++i) {
+                const auto& conflict = conflicts[i];
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(text_danger, "• %s", conflict.text.c_str());
+                ImGui::PopTextWrapPos();
+                if (ImGui::SmallButton("Перейти")) {
+                    selected_service = conflict.service;
+                    selected_train = conflict.train;
+                    selected_stop = -1;
+                    selected_service_event = -1;
+                }
+                ImGui::PopID();
+            }
         }
         section("Файл");
         if (route_index >= 0) ImGui::TextWrapped("Маршрут: %s", routes[static_cast<std::size_t>(route_index)].c_str());
@@ -2116,6 +2513,172 @@ struct ScenarioEditor::Impl {
         status_error = false;
     }
 
+    // UTF-16LE with a BOM (the .pat files' encoding), plus a .bak of the old
+    // file and a .tmp write: the same contract as the scenario writer.
+    static bool write_utf16(const std::filesystem::path& path, const std::string& text, std::string& error) {
+        std::string bytes;
+        bytes.reserve(text.size() * 2 + 2);
+        bytes.push_back(static_cast<char>(0xFF));
+        bytes.push_back(static_cast<char>(0xFE));
+        for (std::size_t i = 0; i < text.size();) {
+            const unsigned char c = static_cast<unsigned char>(text[i]);
+            std::uint32_t code = 0;
+            int extra = 0;
+            if (c < 0x80) {
+                code = c;
+            } else if ((c & 0xE0) == 0xC0) {
+                code = c & 0x1F;
+                extra = 1;
+            } else if ((c & 0xF0) == 0xE0) {
+                code = c & 0x0F;
+                extra = 2;
+            } else {
+                code = c & 0x07;
+                extra = 3;
+            }
+            ++i;
+            for (int k = 0; k < extra && i < text.size(); ++k, ++i)
+                code = (code << 6) | (static_cast<unsigned char>(text[i]) & 0x3F);
+            if (code >= 0x10000) {
+                code -= 0x10000;
+                const std::uint16_t high = static_cast<std::uint16_t>(0xD800 + (code >> 10));
+                const std::uint16_t low = static_cast<std::uint16_t>(0xDC00 + (code & 0x3FF));
+                bytes.push_back(static_cast<char>(high & 0xFF));
+                bytes.push_back(static_cast<char>(high >> 8));
+                bytes.push_back(static_cast<char>(low & 0xFF));
+                bytes.push_back(static_cast<char>(low >> 8));
+            } else {
+                const std::uint16_t unit = static_cast<std::uint16_t>(code);
+                bytes.push_back(static_cast<char>(unit & 0xFF));
+                bytes.push_back(static_cast<char>(unit >> 8));
+            }
+        }
+        std::error_code code;
+        std::filesystem::create_directories(path.parent_path(), code);
+        if (std::filesystem::exists(path)) {
+            auto backup = path;
+            backup += ".bak";
+            std::filesystem::copy_file(path, backup, std::filesystem::copy_options::overwrite_existing, code);
+        }
+        auto temp = path;
+        temp += ".tmp";
+        {
+            std::ofstream file(temp, std::ios::binary);
+            if (!file) {
+                error = "Не удалось открыть файл пути.";
+                return false;
+            }
+            file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        std::filesystem::remove(path, code);
+        std::filesystem::rename(temp, path, code);
+        if (code) {
+            error = "Не удалось сохранить файл пути.";
+            return false;
+        }
+        return true;
+    }
+
+    void start_path_edit() {
+        if (!network) {
+            status = "Путевая сеть не загружена.";
+            status_error = true;
+            return;
+        }
+        path_editor = true;
+        path_editor_points.clear();
+        path_editor_name = "path_" + std::to_string(paths.size() + 1);
+        status = "Кликните начальную точку пути на карте.";
+        status_error = false;
+    }
+
+    void cancel_path_edit() {
+        path_editor = false;
+        path_editor_points.clear();
+        status = "Создание пути отменено.";
+        status_error = false;
+    }
+
+    void add_path_point(const simulation::TrackLocation& location) {
+        path_editor_points.push_back(location);
+        status = "Точек пути: " + std::to_string(path_editor_points.size()) +
+                 ". Сохраните путь в свойствах службы.";
+        status_error = false;
+    }
+
+    void save_path_edit() {
+        auto* service = selected_service_ptr();
+        if (!service) {
+            status = "Сначала выберите службу.";
+            status_error = true;
+            return;
+        }
+        if (path_editor_points.size() < 2) {
+            status = "Нужны минимум начало и конец пути.";
+            status_error = true;
+            return;
+        }
+        if (!network || !vfs || route_index < 0) {
+            status = "Путевая сеть или папка игры не загружены.";
+            status_error = true;
+            return;
+        }
+        simulation::PathPlan plan;
+        plan.name = path_editor_name;
+        plan.start = path_editor_points.front();
+        plan.start.forward = true;
+        for (std::size_t i = 1; i < path_editor_points.size(); ++i) {
+            const auto& location = path_editor_points[i];
+            simulation::PlanPoint point;
+            point.kind = i + 1 == path_editor_points.size() ? simulation::PlanPointKind::end
+                                                            : simulation::PlanPointKind::via;
+            point.node = location.node;
+            point.offset = location.offset;
+            plan.points.push_back(point);
+        }
+        auto route = simulation::build_route(*network, plan);
+        if (!route.ok()) {
+            plan.start.forward = false;
+            route = simulation::build_route(*network, plan);
+        }
+        if (!route.ok()) {
+            status = "Путь по этим точкам не строится.";
+            status_error = true;
+            return;
+        }
+        auto path = simulation::path_from_route(*network, plan, route);
+        std::string stem = sanitise_stem(path_editor_name);
+        if (stem.empty()) stem = "path";
+        const auto taken = [&](const std::string& name) {
+            return std::any_of(paths.begin(), paths.end(), [&](const formats::TrainPath& candidate) {
+                return core::fold_case(candidate.file) == core::fold_case(name);
+            });
+        };
+        std::string unique = stem;
+        for (int suffix = 2; taken(unique); ++suffix) unique = stem + "_" + std::to_string(suffix);
+        stem = unique;
+        path.file = stem;
+        path.id = stem;
+        path.name = path_editor_name;
+        std::string error;
+        const auto directory = root / "ROUTES" /
+                               std::filesystem::u8path(routes[static_cast<std::size_t>(route_index)]) / "PATHS";
+        if (!write_utf16(directory / std::filesystem::u8path(stem + ".pat"), formats::write_train_path(path), error)) {
+            status = error;
+            status_error = true;
+            return;
+        }
+        if (const auto route_path =
+                core::VirtualPath::parse("ROUTES/" + routes[static_cast<std::size_t>(route_index)]))
+            paths = formats::load_train_paths(*vfs, *route_path);
+        service->path = stem;
+        path_editor = false;
+        path_editor_points.clear();
+        touch();
+        status = "Путь сохранён: " + stem + ".pat";
+        status_error = false;
+    }
+
     void draw_map(const ImVec2 display, const float y, const float height) {
         if (!panel_begin("##scenario_map", ImVec2{display.x - 48.0f, height})) {
             panel_end();
@@ -2157,6 +2720,8 @@ struct ScenarioEditor::Impl {
                         status = "Рядом с кликом нет сигнала — кликните ближе к оранжевой отметке.";
                         status_error = true;
                     }
+                } else if (path_editor) {
+                    if (const auto track = map->nearest_track(frame.mouse, 14.0)) add_path_point(*track);
                 } else if (const auto track = map->nearest_track(frame.mouse, 14.0)) {
                     place_selected(*track);
                 }
@@ -2179,7 +2744,6 @@ struct ScenarioEditor::Impl {
             if (discard_closed) pending = Pending::none;
             dialogs::dialogue_text_wrap(dialogue_size);
             ImGui::TextUnformatted("В сценарии есть несохранённые изменения.");
-            ImGui::TextDisabled("Если продолжить без сохранения, правки будут потеряны.");
             ImGui::PopTextWrapPos();
             constexpr float cancel_width = 140.0f;
             constexpr float discard_width = 170.0f;
@@ -2289,7 +2853,9 @@ struct ScenarioEditor::Impl {
         if (!io.WantTextInput && !ImGui::IsAnyItemActive() &&
             !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                if (picking_signal) {
+                if (path_editor) {
+                    cancel_path_edit();
+                } else if (picking_signal) {
                     picking_signal = false;
                     pick_path.clear();
                     status = "Выбор сигнала отменён.";
@@ -2335,6 +2901,15 @@ bool ScenarioEditor::take_back_request() {
     if (!impl_->back_requested) return false;
     impl_->back_requested = false;
     impl_->active = false;
+    return true;
+}
+
+bool ScenarioEditor::take_play_request(std::string& route, std::string& activity) {
+    if (!impl_->play_requested) return false;
+    impl_->play_requested = false;
+    if (impl_->route_index < 0 || impl_->file_stem.empty()) return false;
+    route = impl_->routes[static_cast<std::size_t>(impl_->route_index)];
+    activity = impl_->file_stem;
     return true;
 }
 

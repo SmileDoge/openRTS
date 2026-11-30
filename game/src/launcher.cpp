@@ -3072,6 +3072,17 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
                 s.page = State::Page::home;
                 break;
             }
+            std::string play_route;
+            std::string play_activity;
+            if (s.scenario.take_play_request(play_route, play_activity)) {
+                SessionRequest request;
+                request.root = s.root;
+                request.route = play_route;
+                request.activity = play_activity;
+                request.start_view = 1;
+                request.title = play_activity;
+                s.pending_session = request;
+            }
         }
         // The editor's other half: the consist editor and the scenario
         // editor are two pages of the same "Редактор" card.  The switch sits
