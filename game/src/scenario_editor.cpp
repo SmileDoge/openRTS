@@ -350,6 +350,7 @@ struct ScenarioEditor::Impl {
     int selected_limit = -1;
     int selected_object = -1;
     int selected_block_point = -1;
+    int selected_wagon_group = -1;
 
     // "Взять сигнал с карты" for a SignalOverride block: the scope of the
     // event and the path to the block inside its tree.
@@ -2059,6 +2060,84 @@ struct ScenarioEditor::Impl {
         if (ImGui::Combo("##schedule_category", &category, "Другой\0Пассажирский\0Грузовой\0")) {
             train->service_type = category == 1 ? "PASSENGER" : category == 2 ? "FREIGHT" : "";
             touch();
+        }
+
+        section("Группы вагонов (WagonParameters)");
+        const float wg_height =
+            std::min(80.0f, std::max(40.0f, static_cast<float>(train->wagon_groups.size()) * 22.0f + 4.0f));
+        ImGui::BeginChild("##wagon_groups", ImVec2{0.0f, wg_height}, ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_None);
+        for (std::size_t i = 0; i < train->wagon_groups.size(); ++i) {
+            const auto& group = train->wagon_groups[i];
+            ImGui::PushID(static_cast<int>(i));
+            char row[80];
+            std::snprintf(row, sizeof(row), "Вагоны %d..%d", group.first, group.last);
+            if (ImGui::Selectable(row, static_cast<int>(i) == selected_wagon_group, ImGuiSelectableFlags_None,
+                                  ImVec2{0.0f, 22.0f}))
+                selected_wagon_group = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (train->wagon_groups.empty()) ImGui::TextColored(text_dim, "Групп нет.");
+        ImGui::EndChild();
+        if (menu_button("+ Группа", {110.0f, 28.0f})) {
+            train->wagon_groups.push_back(formats::ActivityWagonGroup{});
+            selected_wagon_group = static_cast<int>(train->wagon_groups.size()) - 1;
+            touch();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selected_wagon_group < 0);
+        if (menu_button("Удалить", {86.0f, 28.0f})) {
+            train->wagon_groups.erase(train->wagon_groups.begin() + selected_wagon_group);
+            selected_wagon_group =
+                train->wagon_groups.empty()
+                    ? -1
+                    : std::min(selected_wagon_group, static_cast<int>(train->wagon_groups.size()) - 1);
+            touch();
+        }
+        ImGui::EndDisabled();
+        if (selected_wagon_group >= 0 &&
+            selected_wagon_group < static_cast<int>(train->wagon_groups.size())) {
+            auto& group = train->wagon_groups[static_cast<std::size_t>(selected_wagon_group)];
+            int first = group.first;
+            ImGui::SetNextItemWidth(90.0f);
+            if (ImGui::DragInt("##wg_first", &first, 0.1f, -1, 999)) {
+                group.first = first;
+                touch();
+            }
+            ImGui::SameLine();
+            int last = group.last;
+            ImGui::SetNextItemWidth(90.0f);
+            if (ImGui::DragInt("##wg_last", &last, 0.1f, -1, 999)) {
+                group.last = last;
+                touch();
+            }
+            int drag = group.place_drag;
+            ImGui::SetNextItemWidth(150.0f);
+            if (ImGui::Combo("##wg_drag", &drag, "Без башмаков\0Передний\0Задний\0Оба\0")) {
+                group.place_drag = static_cast<std::uint8_t>(std::clamp(drag, 0, 3));
+                touch();
+            }
+            bool handbrake = group.handbrake.has_value();
+            if (ImGui::Checkbox("Ручной тормоз##wg_handbrake", &handbrake)) {
+                group.handbrake = handbrake ? std::optional<float>(1.0f) : std::nullopt;
+                touch();
+            }
+            if (group.handbrake) {
+                ImGui::SameLine();
+                float percent = *group.handbrake * 100.0f;
+                ImGui::SetNextItemWidth(110.0f);
+                if (ImGui::DragFloat("##wg_handbrake_value", &percent, 0.5f, 0.0f, 100.0f, "%.0f %%")) {
+                    *group.handbrake = percent / 100.0f;
+                    touch();
+                }
+            }
+            int cold = group.cold ? (*group.cold ? 1 : 2) : 0;
+            ImGui::SetNextItemWidth(150.0f);
+            if (ImGui::Combo("##wg_cold", &cold, "Не задано\0Холодный\0Горячий\0")) {
+                if (cold == 0) group.cold.reset();
+                else group.cold = cold == 1;
+                touch();
+            }
         }
 
         auto* stop = selected_stop_ptr();
