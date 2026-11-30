@@ -349,6 +349,7 @@ struct ScenarioEditor::Impl {
     int selected_menu = -1;
     int selected_limit = -1;
     int selected_object = -1;
+    int selected_block_point = -1;
 
     // "Взять сигнал с карты" for a SignalOverride block: the scope of the
     // event and the path to the block inside its tree.
@@ -1583,6 +1584,121 @@ struct ScenarioEditor::Impl {
         if (list_combo("##service_starts", starts_index, starts)) {
             service->starts = starts[static_cast<std::size_t>(starts_index)];
             touch();
+        }
+
+        section("Блок-посты (ServiceBlockPoints)");
+        const float bp_height =
+            std::min(100.0f, std::max(44.0f, static_cast<float>(service->block_points.size()) * 24.0f + 4.0f));
+        ImGui::BeginChild("##service_block_points", ImVec2{0.0f, bp_height}, ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_None);
+        for (std::size_t i = 0; i < service->block_points.size(); ++i) {
+            const auto& point = service->block_points[i];
+            ImGui::PushID(static_cast<int>(i));
+            char row[96];
+            std::snprintf(row, sizeof(row), "#%d  passed %d", point.id, point.passed);
+            if (ImGui::Selectable(row, static_cast<int>(i) == selected_block_point, ImGuiSelectableFlags_None,
+                                  ImVec2{0.0f, 22.0f}))
+                selected_block_point = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (service->block_points.empty()) ImGui::TextColored(text_dim, "Блок-постов нет.");
+        ImGui::EndChild();
+        if (menu_button("+ Блок-пост", {130.0f, 28.0f})) {
+            formats::ActivityBlockPoint point;
+            point.id = 0;
+            for (const auto& other : service->block_points) point.id = std::max(point.id, other.id);
+            ++point.id;
+            point.enabled = true;
+            service->block_points.push_back(std::move(point));
+            selected_block_point = static_cast<int>(service->block_points.size()) - 1;
+            touch();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selected_block_point < 0);
+        if (menu_button("Удалить", {86.0f, 28.0f})) {
+            service->block_points.erase(service->block_points.begin() + selected_block_point);
+            selected_block_point =
+                service->block_points.empty()
+                    ? -1
+                    : std::min(selected_block_point, static_cast<int>(service->block_points.size()) - 1);
+            touch();
+        }
+        ImGui::EndDisabled();
+        if (selected_block_point >= 0 &&
+            selected_block_point < static_cast<int>(service->block_points.size())) {
+            auto& point = service->block_points[static_cast<std::size_t>(selected_block_point)];
+            int id = point.id;
+            ImGui::SetNextItemWidth(100.0f);
+            if (ImGui::DragInt("##block_id", &id, 0.1f, 0, 9999)) {
+                point.id = id;
+                touch();
+            }
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Включён##block_enabled", &point.enabled)) touch();
+            int passed = point.passed;
+            ImGui::SetNextItemWidth(100.0f);
+            if (ImGui::DragInt("##block_passed", &passed, 0.1f, 0, 100)) {
+                point.passed = passed;
+                touch();
+            }
+            if (ImGui::Checkbox("Ручной выпуск##block_manual", &point.release_manual)) touch();
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Без ошибок##block_suppress", &point.suppress_errors)) touch();
+            ImGui::TextColored(text_dim, "Точка (Location)");
+            if (!point.location) {
+                if (menu_button("Задать точку", {130.0f, 26.0f})) {
+                    point.location = formats::ActivityPoint{};
+                    touch();
+                }
+                ImGui::SameLine();
+                if (menu_button("Из поезда", {120.0f, 26.0f})) {
+                    if (const auto* train = selected_train_ptr(); train && train->start) {
+                        point.location = *train->start;
+                        touch();
+                    }
+                }
+            } else {
+                int tile_x = point.location->tile_x;
+                int tile_z = point.location->tile_z;
+                float x = static_cast<float>(point.location->x);
+                float y = static_cast<float>(point.location->y);
+                float z = static_cast<float>(point.location->z);
+                ImGui::SetNextItemWidth(90.0f);
+                if (ImGui::DragInt("##bp_tile_x", &tile_x, 0.1f)) {
+                    point.location->tile_x = tile_x;
+                    touch();
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(90.0f);
+                if (ImGui::DragInt("##bp_tile_z", &tile_z, 0.1f)) {
+                    point.location->tile_z = tile_z;
+                    touch();
+                }
+                ImGui::SameLine();
+                if (menu_button("Из поезда", {110.0f, 26.0f})) {
+                    if (const auto* train = selected_train_ptr(); train && train->start) {
+                        point.location = *train->start;
+                        touch();
+                    }
+                }
+                ImGui::SetNextItemWidth(110.0f);
+                if (ImGui::DragFloat("##bp_x", &x, 0.1f)) {
+                    point.location->x = x;
+                    touch();
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(110.0f);
+                if (ImGui::DragFloat("##bp_y", &y, 0.1f)) {
+                    point.location->y = y;
+                    touch();
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(110.0f);
+                if (ImGui::DragFloat("##bp_z", &z, 0.1f)) {
+                    point.location->z = z;
+                    touch();
+                }
+            }
         }
     }
 
