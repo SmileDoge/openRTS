@@ -372,6 +372,7 @@ struct ScenarioEditor::Impl {
     bool path_editor = false;
     std::string path_editor_name;
     std::vector<simulation::TrackLocation> path_editor_points;
+    std::string scenario_search;
 
     struct NetworkResult {
         std::unique_ptr<simulation::TrackNetwork> network;
@@ -1275,6 +1276,8 @@ struct ScenarioEditor::Impl {
         ImGui::Dummy(ImVec2{0.0f, 8.0f});
         ImGui::TextColored(text_grey, "Сценарии  (%d)", static_cast<int>(rows.size()));
         ImGui::Separator();
+        ImGui::SetNextItemWidth(-1.0f);
+        text_input("##scenario_search", scenario_search, 64);
         const float list_height = std::max(80.0f, height - 170.0f);
         ImGui::BeginChild("##scenario_list", ImVec2{0.0f, list_height}, ImGuiChildFlags_None, ImGuiWindowFlags_None);
         if (has_document && !exists) {
@@ -1283,7 +1286,11 @@ struct ScenarioEditor::Impl {
             ImGui::Separator();
         }
         if (rows.empty() && !has_document) ImGui::TextColored(text_dim, "В RTS_ACT нет сценариев.");
+        const std::string query = core::fold_case(scenario_search);
         for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (!query.empty() && core::fold_case(rows[i].name).find(query) == std::string::npos &&
+                core::fold_case(rows[i].file).find(query) == std::string::npos)
+                continue;
             ImGui::PushID(static_cast<int>(i));
             const bool selected = static_cast<int>(i) == scenario_index;
             if (ImGui::Selectable(rows[i].name.empty() ? rows[i].file.c_str() : rows[i].name.c_str(), selected,
