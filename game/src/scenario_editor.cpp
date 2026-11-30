@@ -1733,6 +1733,16 @@ struct ScenarioEditor::Impl {
                 status_error = true;
             }
         }
+        ImGui::TextColored(text_dim, "Категория поезда для ограничений");
+        int category = 0;
+        const std::string service_kind = core::fold_case(train->service_type);
+        if (service_kind == "passenger") category = 1;
+        else if (service_kind == "freight") category = 2;
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::Combo("##schedule_category", &category, "Другой\0Пассажирский\0Грузовой\0")) {
+            train->service_type = category == 1 ? "PASSENGER" : category == 2 ? "FREIGHT" : "";
+            touch();
+        }
 
         auto* stop = selected_stop_ptr();
         if (!stop) return;
