@@ -1570,6 +1570,19 @@ struct ScenarioEditor::Impl {
             if (menu_button("Сохранить путь", {140.0f, 26.0f})) save_path_edit();
             ImGui::SameLine(0.0f, 6.0f);
             if (menu_button("Отмена", {80.0f, 26.0f})) cancel_path_edit();
+            ImGui::BeginDisabled(path_editor_points.empty());
+            if (menu_button("Убрать точку", {120.0f, 26.0f})) {
+                path_editor_points.pop_back();
+                status = "Точек пути: " + std::to_string(path_editor_points.size()) + ".";
+                status_error = false;
+            }
+            ImGui::SameLine(0.0f, 6.0f);
+            if (menu_button("Очистить", {90.0f, 26.0f})) {
+                path_editor_points.clear();
+                status = "Точки пути очищены.";
+                status_error = false;
+            }
+            ImGui::EndDisabled();
             ImGui::PushTextWrapPos(0.0f);
             ImGui::TextColored(text_dim, "Кликайте точки на карте: первая — начало, последняя — конец.");
             ImGui::PopTextWrapPos();
