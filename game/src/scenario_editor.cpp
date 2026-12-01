@@ -381,6 +381,7 @@ struct ScenarioEditor::Impl {
     std::vector<simulation::TrackLocation> path_editor_points;
     std::vector<simulation::PlanPointKind> path_editor_kinds;
     std::vector<float> path_editor_waits;
+    std::vector<std::map<std::uint32_t, std::uint32_t>> path_editor_branches;
     std::string scenario_search;
 
     struct NetworkResult {
@@ -1784,6 +1785,8 @@ struct ScenarioEditor::Impl {
                         path_editor_kinds.erase(path_editor_kinds.begin() + selected_path_point);
                     if (selected_path_point < static_cast<int>(path_editor_waits.size()))
                         path_editor_waits.erase(path_editor_waits.begin() + selected_path_point);
+                    if (selected_path_point < static_cast<int>(path_editor_branches.size()))
+                        path_editor_branches.erase(path_editor_branches.begin() + selected_path_point);
                     selected_path_point = path_editor_points.empty()
                                               ? -1
                                               : std::min(selected_path_point,
@@ -1800,6 +1803,8 @@ struct ScenarioEditor::Impl {
                         std::swap(path_editor_kinds[index], path_editor_kinds[index - 1]);
                     if (index < path_editor_waits.size() && index - 1 < path_editor_waits.size())
                         std::swap(path_editor_waits[index], path_editor_waits[index - 1]);
+                    if (index < path_editor_branches.size() && index - 1 < path_editor_branches.size())
+                        std::swap(path_editor_branches[index], path_editor_branches[index - 1]);
                     --selected_path_point;
                 }
                 ImGui::EndDisabled();
@@ -1813,6 +1818,8 @@ struct ScenarioEditor::Impl {
                         std::swap(path_editor_kinds[index], path_editor_kinds[index + 1]);
                     if (index < path_editor_waits.size() && index + 1 < path_editor_waits.size())
                         std::swap(path_editor_waits[index], path_editor_waits[index + 1]);
+                    if (index < path_editor_branches.size() && index + 1 < path_editor_branches.size())
+                        std::swap(path_editor_branches[index], path_editor_branches[index + 1]);
                     ++selected_path_point;
                 }
                 ImGui::EndDisabled();
@@ -1830,6 +1837,10 @@ struct ScenarioEditor::Impl {
                         if (index < path_editor_waits.size()) {
                             const auto wait = path_editor_waits[index];
                             path_editor_waits.insert(path_editor_waits.begin() + index + 1, wait);
+                        }
+                        if (index < path_editor_branches.size()) {
+                            const auto branches = path_editor_branches[index];
+                            path_editor_branches.insert(path_editor_branches.begin() + index + 1, branches);
                         }
                         ++selected_path_point;
                         status = "Точек пути: " + std::to_string(path_editor_points.size()) + ".";
@@ -1878,6 +1889,33 @@ struct ScenarioEditor::Impl {
                                 path_editor_waits[index] = wait;
                         }
                     }
+                    if (index < path_editor_branches.size() && network) {
+                        if (const auto at = network->point(location.node, location.offset)) {
+                            if (const auto junction = simulation::junction_near(*network, *at, 3.0)) {
+                                const auto* junction_node = network->node(*junction);
+                                const int branch_count =
+                                    junction_node ? static_cast<int>(junction_node->pins.size()) - 1 : 0;
+                                if (branch_count > 0) {
+                                    std::vector<std::string> options{"Авто"};
+                                    for (int b = 0; b < branch_count; ++b)
+                                        options.push_back("Ветвь " + std::to_string(b + 1));
+                                    const auto found = path_editor_branches[index].find(*junction);
+                                    int selection = found == path_editor_branches[index].end()
+                                                        ? 0
+                                                        : static_cast<int>(found->second) + 1;
+                                    ImGui::TextColored(text_dim, "Ветвь стрелки");
+                                    ImGui::SetNextItemWidth(160.0f);
+                                    if (list_combo("##pp_branch", selection, options)) {
+                                        if (selection == 0)
+                                            path_editor_branches[index].erase(*junction);
+                                        else
+                                            path_editor_branches[index][*junction] =
+                                                static_cast<std::uint32_t>(selection - 1);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             ImGui::BeginDisabled(path_editor_points.empty());
@@ -1885,6 +1923,7 @@ struct ScenarioEditor::Impl {
                 path_editor_points.pop_back();
                 if (!path_editor_kinds.empty()) path_editor_kinds.pop_back();
                 if (!path_editor_waits.empty()) path_editor_waits.pop_back();
+                if (!path_editor_branches.empty()) path_editor_branches.pop_back();
                 if (selected_path_point >= static_cast<int>(path_editor_points.size()))
                     selected_path_point = static_cast<int>(path_editor_points.size()) - 1;
                 status = "Точек пути: " + std::to_string(path_editor_points.size()) + ".";
@@ -1895,6 +1934,7 @@ struct ScenarioEditor::Impl {
                 path_editor_points.clear();
                 path_editor_kinds.clear();
                 path_editor_waits.clear();
+                path_editor_branches.clear();
                 selected_path_point = -1;
                 status = "Точки пути очищены.";
                 status_error = false;
@@ -1918,6 +1958,7 @@ struct ScenarioEditor::Impl {
                         point.kind = i < path_editor_kinds.size() ? path_editor_kinds[i]
                                                                   : simulation::PlanPointKind::via;
                         point.wait = i < path_editor_waits.size() ? path_editor_waits[i] : 0.0f;
+                        if (i < path_editor_branches.size()) point.branches = path_editor_branches[i];
                         if (i + 1 == path_editor_points.size() && point.kind == simulation::PlanPointKind::via)
                             point.kind = simulation::PlanPointKind::end;
                         point.node = location.node;
@@ -3718,9 +3759,11 @@ struct ScenarioEditor::Impl {
         path_editor_points.clear();
         path_editor_kinds.clear();
         path_editor_waits.clear();
+        path_editor_branches.clear();
         path_editor_points.push_back(plan->start);
         path_editor_kinds.push_back(simulation::PlanPointKind::via);
         path_editor_waits.push_back(0.0f);
+        path_editor_branches.emplace_back();
         for (const auto& point : plan->points) {
             simulation::TrackLocation location;
             location.node = point.node;
@@ -3728,6 +3771,7 @@ struct ScenarioEditor::Impl {
             path_editor_points.push_back(location);
             path_editor_kinds.push_back(point.kind);
             path_editor_waits.push_back(point.wait);
+            path_editor_branches.push_back(point.branches);
         }
         path_editor_name = path->name.empty() ? path->file : path->name;
         status = "Путь " + path->file + " загружен. Сохраните его как новый путь; ветви стрелок пересоберутся.";
@@ -3744,6 +3788,7 @@ struct ScenarioEditor::Impl {
         path_editor_points.clear();
         path_editor_kinds.clear();
         path_editor_waits.clear();
+        path_editor_branches.clear();
         path_editor_name = "path_" + std::to_string(paths.size() + 1);
         status = "Кликните начальную точку пути на карте.";
         status_error = false;
@@ -3760,6 +3805,7 @@ struct ScenarioEditor::Impl {
         path_editor_points.push_back(location);
         path_editor_kinds.push_back(simulation::PlanPointKind::via);
         path_editor_waits.push_back(0.0f);
+        path_editor_branches.emplace_back();
         status = "Точек пути: " + std::to_string(path_editor_points.size()) +
                  ". Сохраните путь в свойствах службы.";
         status_error = false;
@@ -3791,6 +3837,7 @@ struct ScenarioEditor::Impl {
             simulation::PlanPoint point;
             point.kind = i < path_editor_kinds.size() ? path_editor_kinds[i] : simulation::PlanPointKind::via;
             point.wait = i < path_editor_waits.size() ? path_editor_waits[i] : 0.0f;
+            if (i < path_editor_branches.size()) point.branches = path_editor_branches[i];
             if (i + 1 == path_editor_points.size() && point.kind == simulation::PlanPointKind::via)
                 point.kind = simulation::PlanPointKind::end;
             point.node = location.node;
