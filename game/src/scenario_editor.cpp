@@ -340,6 +340,11 @@ struct ScenarioEditor::Impl {
     bool has_document = false;
     bool exists = false;
     bool dirty = false;
+    std::vector<formats::Activity> undo_stack;
+    std::vector<formats::Activity> redo_stack;
+    formats::Activity undo_baseline;
+    bool undo_ready = false;
+    double undo_time = 0.0;
 
     int selected_service = -1;
     int selected_train = -1;
@@ -492,6 +497,7 @@ struct ScenarioEditor::Impl {
     }
 
     void select_route(const int index) {
+        reset_undo();
         if (index < 0 || static_cast<std::size_t>(index) >= routes.size()) return;
         if (index == route_index) return;
         const auto route = core::VirtualPath::parse("ROUTES/" + routes[static_cast<std::size_t>(index)]);
@@ -535,6 +541,7 @@ struct ScenarioEditor::Impl {
         has_document = true;
         exists = true;
         dirty = false;
+        reset_undo();
         selected_service = document.services.empty() ? -1 : 0;
         selected_train = selected_service >= 0 && !document.services[static_cast<std::size_t>(selected_service)].trains.empty() ? 0 : -1;
         selected_stop = -1;
@@ -628,6 +635,7 @@ struct ScenarioEditor::Impl {
         has_document = true;
         exists = false;
         dirty = true;
+        reset_undo();
         selected_service = 0;
         selected_train = 0;
         selected_stop = -1;
@@ -651,7 +659,7 @@ struct ScenarioEditor::Impl {
         document = std::move(copy);
         file_stem = unique_stem(document.name);
         exists = false;
-        dirty = true;
+        touch();
         status = "Копия создана: сохраните её под своим именем.";
         status_error = false;
     }
@@ -740,7 +748,71 @@ struct ScenarioEditor::Impl {
         pending_index = -1;
     }
 
-    void touch() { dirty = true; }
+    void reset_undo() {
+        undo_stack.clear();
+        redo_stack.clear();
+        undo_baseline = document;
+        undo_ready = has_document;
+        undo_time = 0.0;
+    }
+
+    void clamp_navigation() {
+        selected_global_event =
+            std::clamp(selected_global_event, -1, static_cast<int>(document.global_events.size()) - 1);
+        selected_menu = std::clamp(selected_menu, -1, static_cast<int>(document.menus.size()) - 1);
+        if (const auto* service = selected_service_ptr(); service) {
+            selected_service_event =
+                std::clamp(selected_service_event, -1, static_cast<int>(service->events.size()) - 1);
+        } else {
+            selected_service_event = -1;
+        }
+    }
+
+    void undo_document() {
+        if (!has_document || undo_stack.empty()) return;
+        redo_stack.push_back(document);
+        if (redo_stack.size() > 32) redo_stack.erase(redo_stack.begin());
+        document = std::move(undo_stack.back());
+        undo_stack.pop_back();
+        undo_baseline = document;
+        undo_ready = true;
+        undo_time = 0.0;
+        dirty = true;
+        clamp_selection();
+        clamp_navigation();
+        status = "Отменено.";
+        status_error = false;
+    }
+
+    void redo_document() {
+        if (!has_document || redo_stack.empty()) return;
+        undo_stack.push_back(document);
+        if (undo_stack.size() > 32) undo_stack.erase(undo_stack.begin());
+        document = std::move(redo_stack.back());
+        redo_stack.pop_back();
+        undo_baseline = document;
+        undo_ready = true;
+        undo_time = 0.0;
+        dirty = true;
+        clamp_selection();
+        clamp_navigation();
+        status = "Возвращено.";
+        status_error = false;
+    }
+
+    void touch() {
+        dirty = true;
+        if (!has_document) return;
+        const double now = ImGui::GetTime();
+        if (undo_ready && now - undo_time >= 0.4) {
+            undo_stack.push_back(undo_baseline);
+            if (undo_stack.size() > 32) undo_stack.erase(undo_stack.begin());
+            redo_stack.clear();
+            undo_time = now;
+        }
+        undo_baseline = document;
+        undo_ready = true;
+    }
 
     // --- track map ---------------------------------------------------------
 
@@ -4316,6 +4388,11 @@ struct ScenarioEditor::Impl {
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save_document();
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false)) request_new(0);
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) request(Pending::duplicate);
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+                if (io.KeyShift) redo_document();
+                else undo_document();
+            }
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) redo_document();
         }
 
         ImGui::PopStyleColor(11);
