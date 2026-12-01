@@ -3940,6 +3940,10 @@ struct ScenarioEditor::Impl {
                     place_selected(*track);
                 }
             }
+            if (frame.active && ImGui::IsMouseDown(ImGuiMouseButton_Left) && !picking_signal &&
+                !picking_location && !picking_player && !path_editor) {
+                if (const auto track = map->nearest_track(frame.mouse, 14.0)) place_selected(*track);
+            }
         } else {
             ImGui::TextColored(text_dim, "Путевая сеть не загружена.");
         }
