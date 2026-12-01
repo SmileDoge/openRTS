@@ -17,8 +17,9 @@ struct Colour {
     ImU32 value;
 };
 
-// The drive panel's palette over ImGui's stock widget states: quiet frames,
-// lime highlights and the same dim separators and table rules.
+// The drive panel's palette over ImGui's stock widget states: quiet white
+// highlights and the same dim separators and table rules. Green is left to
+// the speed readout alone.
 constexpr Colour window_colours[] = {
     {ImGuiCol_Text, text_colour},
     {ImGuiCol_TextDisabled, dim_colour},
@@ -35,18 +36,18 @@ constexpr Colour window_colours[] = {
     {ImGuiCol_ScrollbarGrab, IM_COL32(255, 255, 255, 56)},
     {ImGuiCol_ScrollbarGrabHovered, IM_COL32(255, 255, 255, 84)},
     {ImGuiCol_ScrollbarGrabActive, IM_COL32(255, 255, 255, 112)},
-    {ImGuiCol_CheckMark, green_colour},
-    {ImGuiCol_SliderGrab, green_colour},
-    {ImGuiCol_SliderGrabActive, tape_on_colour},
+    {ImGuiCol_CheckMark, IM_COL32(255, 255, 255, 255)},
+    {ImGuiCol_SliderGrab, IM_COL32(255, 255, 255, 200)},
+    {ImGuiCol_SliderGrabActive, IM_COL32(255, 255, 255, 255)},
     {ImGuiCol_FrameBg, IM_COL32(255, 255, 255, 16)},
     {ImGuiCol_FrameBgHovered, IM_COL32(255, 255, 255, 28)},
     {ImGuiCol_FrameBgActive, IM_COL32(255, 255, 255, 40)},
     {ImGuiCol_Button, IM_COL32(255, 255, 255, 18)},
-    {ImGuiCol_ButtonHovered, IM_COL32(167, 241, 29, 40)},
-    {ImGuiCol_ButtonActive, IM_COL32(167, 241, 29, 64)},
-    {ImGuiCol_Header, IM_COL32(167, 241, 29, 34)},
-    {ImGuiCol_HeaderHovered, IM_COL32(167, 241, 29, 48)},
-    {ImGuiCol_HeaderActive, IM_COL32(167, 241, 29, 64)},
+    {ImGuiCol_ButtonHovered, IM_COL32(255, 255, 255, 24)},
+    {ImGuiCol_ButtonActive, IM_COL32(255, 255, 255, 40)},
+    {ImGuiCol_Header, IM_COL32(255, 255, 255, 26)},
+    {ImGuiCol_HeaderHovered, IM_COL32(255, 255, 255, 36)},
+    {ImGuiCol_HeaderActive, IM_COL32(255, 255, 255, 48)},
     {ImGuiCol_Separator, separator_colour},
     {ImGuiCol_SeparatorHovered, IM_COL32(200, 200, 200, 96)},
     {ImGuiCol_SeparatorActive, IM_COL32(200, 200, 200, 128)},
@@ -58,9 +59,9 @@ constexpr Colour window_colours[] = {
     {ImGuiCol_TableBorderLight, IM_COL32(200, 200, 200, 38)},
     {ImGuiCol_TableRowBg, IM_COL32(0, 0, 0, 0)},
     {ImGuiCol_TableRowBgAlt, IM_COL32(255, 255, 255, 8)},
-    {ImGuiCol_TextSelectedBg, IM_COL32(167, 241, 29, 48)},
-    {ImGuiCol_DragDropTarget, IM_COL32(167, 241, 29, 160)},
-    {ImGuiCol_NavHighlight, IM_COL32(167, 241, 29, 160)},
+    {ImGuiCol_TextSelectedBg, IM_COL32(255, 255, 255, 48)},
+    {ImGuiCol_DragDropTarget, IM_COL32(255, 255, 255, 160)},
+    {ImGuiCol_NavHighlight, IM_COL32(255, 255, 255, 160)},
     {ImGuiCol_NavWindowingHighlight, IM_COL32(255, 255, 255, 180)},
     {ImGuiCol_NavWindowingDimBg, IM_COL32(20, 20, 20, 80)},
     {ImGuiCol_ModalWindowDimBg, IM_COL32(20, 20, 20, 120)},

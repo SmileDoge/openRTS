@@ -790,19 +790,19 @@ void GameShell::draw_pause_overlay() const {
             s.pause_hover[i] += ((hovered ? 1.0f : 0.0f) - s.pause_hover[i]) * (std::min)(1.0f, ImGui::GetIO().DeltaTime * 12.0f);
             const auto h = s.pause_hover[i];
             // The F4 panel's rows: a separator, a faint hover wash, upper-case
-            // tracked text and a green highlight instead of a filled button.
+            // tracked text and a white highlight instead of a filled button.
             draw->AddLine({min.x + pad, item_min.y - item_gap * 0.5f}, {max.x - pad, item_min.y - item_gap * 0.5f},
                           viewer::hud::separator_colour, 1.0f);
             if (h > 0.01f)
                 draw->AddRectFilled(item_min, item_max, IM_COL32(255, 255, 255, static_cast<int>(8 + 10 * h)),
                                     6.0f * scale);
-            const auto text_colour = h > 0.35f ? viewer::hud::green_colour
+            const auto text_colour = h > 0.35f ? IM_COL32(255, 255, 255, 255)
                                                : (i == 0 ? viewer::hud::text_colour : viewer::hud::label_colour);
             viewer::hud::text(draw, ui::hud_text_font(), 15.0f * scale,
                               {item_min.x + 4.0f * scale, item_min.y + 13.0f * scale}, text_colour,
                               viewer::hud::upper(items[i]), 1.2f);
             const auto arrow_centre = ImVec2{item_max.x - 20.0f * scale, (item_min.y + item_max.y) * 0.5f};
-            arrow_up_right(draw, arrow_centre, 12.0f * scale, h > 0.35f ? viewer::hud::green_colour : viewer::hud::dim_colour);
+            arrow_up_right(draw, arrow_centre, 12.0f * scale, h > 0.35f ? IM_COL32(255, 255, 255, 255) : viewer::hud::dim_colour);
             if (!pressed) continue;
             switch (i) {
             case 0:
@@ -846,7 +846,7 @@ void GameShell::draw_pause_overlay() const {
         if (exit_hovered)
             draw->AddRectFilled(exit_min, exit_max, IM_COL32(255, 255, 255, 12), 6.0f * scale);
         viewer::hud::text(draw, ui::hud_text_font(), 15.0f * scale, {exit_min.x + 4.0f * scale, exit_min.y + 13.0f * scale},
-                          exit_hovered ? viewer::hud::green_colour : viewer::hud::dim_colour,
+                          exit_hovered ? IM_COL32(255, 255, 255, 255) : viewer::hud::dim_colour,
                           viewer::hud::upper("Выйти в меню"), 1.2f);
         if (exit_pressed) {
             s.end_session("Вы вышли в главное меню");
