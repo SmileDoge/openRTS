@@ -1298,6 +1298,24 @@ struct ScenarioEditor::Impl {
         status_error = false;
     }
 
+    int problem_service(const std::string& text) {
+        const auto find = [&](const char* key) -> int {
+            const auto at = text.find(key);
+            if (at == std::string::npos) return -1;
+            std::size_t i = at + std::strlen(key);
+            while (i < text.size() && text[i] == ' ') ++i;
+            if (i >= text.size() || text[i] < '0' || text[i] > '9') return -1;
+            int value = 0;
+            while (i < text.size() && text[i] >= '0' && text[i] <= '9') {
+                value = value * 10 + (text[i] - '0');
+                ++i;
+            }
+            return value;
+        };
+        const int id = find("Служба ");
+        return id >= 0 ? id : find("служба ");
+    }
+
     void jump_to_problem(const std::string& text) {
         const auto find_id = [&](const char* key) -> std::optional<int> {
             const auto at = text.find(key);
@@ -3604,8 +3622,15 @@ struct ScenarioEditor::Impl {
         if (problems.empty()) {
             ImGui::TextColored(text_good, "Проблем не найдено.");
         } else {
+            int last_service = -2;
             ImGui::PushTextWrapPos(0.0f);
             for (std::size_t i = 0; i < problems.size(); ++i) {
+                const int service = problem_service(problems[i]);
+                if (service >= 0 && service != last_service) {
+                    if (last_service != -2) ImGui::Dummy(ImVec2{0.0f, 2.0f});
+                    ImGui::TextColored(text_grey, "Служба %d", service);
+                    last_service = service;
+                }
                 ImGui::PushID(static_cast<int>(i));
                 ImGui::TextColored(text_danger, "• %s", problems[i].c_str());
                 ImGui::SameLine();
