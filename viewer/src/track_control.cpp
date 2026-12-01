@@ -3,6 +3,7 @@
 
 #include "console_panel.hpp"
 #include "file_dialog.hpp"
+#include "hud_style.hpp"
 #include "ui_fonts.hpp"
 #include "ui_text.hpp"
 #include "viewer_state.hpp"
@@ -432,13 +433,16 @@ void TrackControl::draw(TrainView& trains, simulation::SignalSystem* signals) {
         const auto* driven = trains.train();
         if (driven && driven->placed() && driven->front_end()) map_.centre_on(driven->front_end()->pose());
     }
+    hud::push_window_style();
     ImGui::SetNextWindowSize(ImVec2(1150.0f, 720.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(read_only_ ? tr("Map (Ctrl+Alt+F7)###track_control") : tr("Track control (Ctrl+Alt+F7)###track_control"), &open_)) {
         ImGui::End();
+        hud::pop_window_style();
         return;
     }
     focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     poll_routing();
+    hud::push_window_font();
     ImGui::BeginChild("panel", ImVec2(320.0f, 0.0f), true);
     // Setting a route: the panel greyed under what is asked (as the server's).
     if (routing_.active) routing_banner();
@@ -446,11 +450,13 @@ void TrackControl::draw(TrainView& trains, simulation::SignalSystem* signals) {
     draw_panel(trains, signals);
     ImGui::EndDisabled();
     ImGui::EndChild();
+    hud::pop_window_font();
     ImGui::SameLine();
     ImGui::BeginChild("map", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     draw_map(trains, signals);
     ImGui::EndChild();
     ImGui::End();
+    hud::pop_window_style();
     draw_signal_window(signals);
 #else
     (void)trains;
@@ -1245,7 +1251,10 @@ void TrackControl::draw_signal_window(simulation::SignalSystem* signals) {
     std::snprintf(title, sizeof title, tr("Signal %s###signal_info"), name.empty() ? std::to_string(index).c_str() : name.c_str());
     bool open = true;
     ImGui::SetNextWindowSize(ImVec2(560.0f, 420.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.96f);
+    hud::push_window_style();
     if (ImGui::Begin(title, &open)) {
+        hud::push_window_font();
         const auto& p = object.placement.position;
         ImGui::TextWrapped(tr("Object %u, UiD %u, shape %s"), index, object.placement.uid, object.placement.shape_file.string().c_str());
         ImGui::Text(tr("Tile %d %d, x %.1f, z %.1f"), p.tile_x, p.tile_z, p.x, p.z);
@@ -1300,8 +1309,10 @@ void TrackControl::draw_signal_window(simulation::SignalSystem* signals) {
                                    forced->aspect ? formats::to_string(*forced->aspect) : tr("by the script"));
             }
         }
+        hud::pop_window_font();
     }
     ImGui::End();
+    hud::pop_window_style();
     if (!open) signal_window_.reset();
 #else
     (void)signals;
