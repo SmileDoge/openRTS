@@ -345,6 +345,10 @@ struct ScenarioEditor::Impl {
     formats::Activity undo_baseline;
     bool undo_ready = false;
     double undo_time = 0.0;
+    std::filesystem::path autosave_path;
+    std::string autosave_status;
+    bool autosave_error = false;
+    double last_autosave_time = 0.0;
 
     int selected_service = -1;
     int selected_train = -1;
@@ -754,6 +758,10 @@ struct ScenarioEditor::Impl {
         undo_baseline = document;
         undo_ready = has_document;
         undo_time = 0.0;
+        autosave_path.clear();
+        autosave_status.clear();
+        autosave_error = false;
+        last_autosave_time = 0.0;
     }
 
     void clamp_navigation() {
@@ -812,6 +820,51 @@ struct ScenarioEditor::Impl {
         }
         undo_baseline = document;
         undo_ready = true;
+    }
+
+    void autosave_document() {
+        if (!has_document || !dirty) return;
+        last_autosave_time = ImGui::GetTime();
+        std::error_code error;
+        const auto directory = std::filesystem::temp_directory_path(error) / "openrts_autosave";
+        if (error) return;
+        std::filesystem::create_directories(directory, error);
+        if (error) return;
+        const auto target = directory / (file_stem + ".act");
+        std::string message;
+        if (!formats::save_activity(target, document, message)) {
+            autosave_error = true;
+            autosave_status = message.empty() ? "Автосохранение не удалось." : message;
+            return;
+        }
+        autosave_path = target;
+        autosave_error = false;
+        autosave_status = "Автосохранение: " + target.filename().string();
+    }
+
+    void restore_autosave() {
+        if (autosave_path.empty()) return;
+        std::ifstream file(autosave_path, std::ios::binary);
+        if (!file) {
+            autosave_error = true;
+            autosave_status = "Не удалось открыть автосохранение.";
+            return;
+        }
+        std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        auto restored = formats::parse_activity(bytes);
+        if (!restored.ok()) {
+            autosave_error = true;
+            autosave_status = "Автосохранение повреждено.";
+            return;
+        }
+        document = std::move(restored);
+        has_document = true;
+        dirty = true;
+        clamp_selection();
+        clamp_navigation();
+        touch();
+        status = "Восстановлено из автосохранения.";
+        status_error = false;
     }
 
     // --- track map ---------------------------------------------------------
@@ -3831,6 +3884,12 @@ struct ScenarioEditor::Impl {
         ImGui::TextWrapped("Файл: %s.act", file_stem.c_str());
         if (exists) ImGui::TextColored(text_dim, "Сохранён в RTS_ACT (UTF-16LE, .bak рядом).");
         else ImGui::TextColored(text_dim, "Ещё не сохранён.");
+        if (!autosave_status.empty())
+            ImGui::TextColored(autosave_error ? text_danger : text_dim, "%s", autosave_status.c_str());
+        std::error_code autosave_ec;
+        if (!autosave_path.empty() && std::filesystem::exists(autosave_path, autosave_ec)) {
+            if (menu_button("Восстановить автосохранение", ImVec2{-1.0f, 26.0f})) restore_autosave();
+        }
         if (!status.empty()) {
             ImGui::Dummy(ImVec2{0.0f, 6.0f});
             ImGui::PushTextWrapPos(0.0f);
@@ -4393,6 +4452,12 @@ struct ScenarioEditor::Impl {
                 else undo_document();
             }
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) redo_document();
+        }
+
+        if (has_document && dirty) {
+            const double now = ImGui::GetTime();
+            if (last_autosave_time <= 0.0) last_autosave_time = now;
+            if (now - last_autosave_time >= 60.0) autosave_document();
         }
 
         ImGui::PopStyleColor(11);
