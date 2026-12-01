@@ -405,6 +405,7 @@ struct ScenarioEditor::Impl {
     enum class Pending { none, back, route, scenario, create, duplicate };
     Pending pending = Pending::none;
     int pending_index = -1;
+    int pending_template = 0;
     bool open_discard = false;
     bool open_delete = false;
 
@@ -566,7 +567,7 @@ struct ScenarioEditor::Impl {
         return stem + "_new";
     }
 
-    void new_document() {
+    void new_document(int preset = 0) {
         if (route_index < 0) return;
         document = {};
         document.route_id = routes[static_cast<std::size_t>(route_index)];
@@ -592,6 +593,33 @@ struct ScenarioEditor::Impl {
         train.max_speed = 25.0f;
         train.service_type = "PASSENGER";
         train.state = 1;
+        if (preset == 1) {
+            document.name = "Пассажирский сценарий";
+            document.type = "PASSENGER";
+            document.duration = 2 * 3600;
+            service.name = "Пассажирская служба";
+            train.service_type = "PASSENGER";
+            train.max_speed = 25.0f;
+        } else if (preset == 2) {
+            document.name = "Грузовой сценарий";
+            document.type = "FREIGHT";
+            document.duration = 2 * 3600;
+            service.name = "Грузовая служба";
+            train.service_type = "FREIGHT";
+            train.max_speed = 20.0f;
+        } else if (preset == 3) {
+            document.name = "Манёвры";
+            document.type = "SHUNTING";
+            service.name = "Маневровая служба";
+            train.service_type = "FREIGHT";
+            train.max_speed = 10.0f;
+        } else if (preset == 4) {
+            document.name = "Перегон";
+            document.type = "TRANSFER";
+            service.name = "Перегонная служба";
+            train.service_type = "PASSENGER";
+            train.max_speed = 25.0f;
+        }
         service.trains.push_back(train);
         document.services.push_back(service);
         document.player_train = formats::Activity::PlayerTrain{1, 1, 0, "CABIN"};
@@ -609,6 +637,11 @@ struct ScenarioEditor::Impl {
         picking_signal = false;
         status = "Новый сценарий: сохраните его, чтобы он появился в списке.";
         status_error = false;
+    }
+
+    void request_new(const int preset) {
+        pending_template = preset;
+        request(Pending::create);
     }
 
     void duplicate_document() {
@@ -699,7 +732,7 @@ struct ScenarioEditor::Impl {
             break;
         case Pending::route: select_route(index); break;
         case Pending::scenario: select_scenario(index); break;
-        case Pending::create: new_document(); break;
+        case Pending::create: new_document(pending_template); pending_template = 0; break;
         case Pending::duplicate: duplicate_document(); break;
         case Pending::none: break;
         }
@@ -1330,7 +1363,7 @@ struct ScenarioEditor::Impl {
             return pressed;
         };
         if (place("Сохранить", 100.0f, true, has_document)) save_document();
-        if (place("Новый", 86.0f, false, true)) request(Pending::create);
+        if (place("Новый", 86.0f, false, true)) request_new(0);
         if (place("Дублировать", 116.0f, false, has_document)) request(Pending::duplicate);
         if (place("Удалить", 88.0f, false, has_document && exists)) open_delete = true;
         if (place("Проверить", 96.0f, false, has_document)) {
@@ -1384,7 +1417,31 @@ struct ScenarioEditor::Impl {
         }
         ImGui::EndChild();
         ImGui::Dummy(ImVec2{0.0f, 6.0f});
-        if (menu_button("Новый сценарий", ImVec2{-1.0f, 34.0f})) request(Pending::create);
+        if (menu_button("Новый сценарий", ImVec2{-1.0f, 34.0f})) ImGui::OpenPopup("##new_scenario_template");
+        if (ImGui::BeginPopup("##new_scenario_template")) {
+            ImGui::TextColored(text_dim, "Шаблон сценария");
+            if (ImGui::Selectable("Обычный сценарий")) {
+                request_new(0);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Пассажирский")) {
+                request_new(1);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Грузовой")) {
+                request_new(2);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Манёвры")) {
+                request_new(3);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Перегон")) {
+                request_new(4);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
 
         if (network_loading) ImGui::TextColored(text_dim, "Загрузка путевой сети…");
         else if (!network_error.empty()) ImGui::TextColored(text_danger, "Карта: %s", network_error.c_str());
@@ -4139,7 +4196,7 @@ struct ScenarioEditor::Impl {
                 }
             }
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save_document();
-            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false)) request(Pending::create);
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_N, false)) request_new(0);
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false)) request(Pending::duplicate);
         }
 
