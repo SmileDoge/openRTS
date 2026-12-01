@@ -2764,6 +2764,37 @@ struct ScenarioEditor::Impl {
                     touch();
                 }
             }
+            if (node.name == "OnActivationLevel") {
+                std::string threshold = "1";
+                bool above = false;
+                for (const auto& child : node.children) {
+                    if (core::fold_case(child.name) == "whenabove") {
+                        above = true;
+                        if (!child.values.empty()) threshold = child.values[0];
+                    } else if (core::fold_case(child.name) == "whenbelow") {
+                        above = false;
+                        if (!child.values.empty()) threshold = child.values[0];
+                    }
+                }
+                const auto rewrite = [&]() {
+                    node.children.erase(std::remove_if(node.children.begin(), node.children.end(),
+                                                       [](const formats::ActivityNode& child) {
+                                                           const auto name = core::fold_case(child.name);
+                                                           return name == "whenabove" || name == "whenbelow";
+                                                       }),
+                                        node.children.end());
+                    node.children.push_back({above ? "WhenAbove" : "WhenBelow", {threshold}, {}});
+                    touch();
+                };
+                int mode = above ? 0 : 1;
+                ImGui::SetNextItemWidth(160.0f);
+                if (ImGui::Combo("##onlevel_mode", &mode, "WhenAbove\0WhenBelow\0")) {
+                    above = mode == 0;
+                    rewrite();
+                }
+                ImGui::SetNextItemWidth(100.0f);
+                if (text_input("##onlevel_value", threshold, 32)) rewrite();
+            }
             int erase_value = -1;
             for (std::size_t i = 0; i < node.values.size(); ++i) {
                 ImGui::PushID(static_cast<int>(i));
