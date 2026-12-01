@@ -1355,6 +1355,95 @@ struct ScenarioEditor::Impl {
         }
     }
 
+    bool problem_fixable(const std::string& text) {
+        if (text.find("состав") != std::string::npos) return !consists.empty();
+        if (text.find("путь") != std::string::npos) return !paths.empty();
+        if (text.find("игровой службы") != std::string::npos) return true;
+        if (text.find("RouteID") != std::string::npos) return route_index >= 0;
+        if (text.find("player_train") != std::string::npos || text.find("Игрок") != std::string::npos) return true;
+        return false;
+    }
+
+    bool fix_problem(const std::string& text) {
+        jump_to_problem(text);
+        bool changed = false;
+        const auto find_player = [&]() -> formats::ActivityService* {
+            for (auto& service : document.services)
+                if (service.type == formats::ActivityServiceType::player) return &service;
+            return nullptr;
+        };
+        if (text.find("состав") != std::string::npos) {
+            if (auto* train = selected_train_ptr(); train && !consists.empty()) {
+                train->consist = consists.front();
+                changed = true;
+            }
+        }
+        if (text.find("путь") != std::string::npos) {
+            if (auto* service = selected_service_ptr(); service && !paths.empty()) {
+                service->path = paths.front().file;
+                changed = true;
+            }
+        }
+        if (text.find("RouteID") != std::string::npos && route_index >= 0) {
+            document.route_id = routes[static_cast<std::size_t>(route_index)];
+            changed = true;
+        }
+        if (text.find("игровой службы") != std::string::npos) {
+            auto* player = find_player();
+            if (!player) {
+                formats::ActivityService service;
+                service.id = 1;
+                for (const auto& other : document.services) service.id = std::max(service.id, other.id + 1);
+                service.name = "Игровая служба";
+                service.type = formats::ActivityServiceType::player;
+                service.type_name = "PLAYER";
+                service.starts = "SINGLE";
+                if (!paths.empty()) service.path = paths.front().file;
+                formats::ActivityTrain train;
+                train.id = 1;
+                if (!consists.empty()) train.consist = consists.front();
+                train.start_time = document.start_time;
+                train.max_speed = 25.0f;
+                train.service_type = "PASSENGER";
+                train.state = 1;
+                service.trains.push_back(train);
+                document.services.push_back(std::move(service));
+                player = &document.services.back();
+                selected_service = static_cast<int>(document.services.size()) - 1;
+                selected_train = 0;
+                changed = true;
+            } else if (player->trains.empty()) {
+                formats::ActivityTrain train;
+                train.id = 1;
+                if (!consists.empty()) train.consist = consists.front();
+                train.start_time = document.start_time;
+                train.max_speed = 25.0f;
+                train.service_type = "PASSENGER";
+                train.state = 1;
+                player->trains.push_back(train);
+                changed = true;
+            }
+            if (player && !player->trains.empty()) {
+                document.player_train =
+                    formats::Activity::PlayerTrain{player->id, player->trains.front().id, 0, "CABIN"};
+                changed = true;
+            }
+        }
+        if (text.find("player_train") != std::string::npos || text.find("Игрок") != std::string::npos) {
+            if (auto* player = find_player(); player && !player->trains.empty()) {
+                document.player_train =
+                    formats::Activity::PlayerTrain{player->id, player->trains.front().id, 0, "CABIN"};
+                changed = true;
+            }
+        }
+        if (changed) {
+            touch();
+            status = "Проблема исправлена.";
+            status_error = false;
+        }
+        return changed;
+    }
+
     // --- drawing -----------------------------------------------------------
 
     void draw_header(const ImVec2 display) {
@@ -3635,6 +3724,10 @@ struct ScenarioEditor::Impl {
                 ImGui::TextColored(text_danger, "• %s", problems[i].c_str());
                 ImGui::SameLine();
                 if (ImGui::SmallButton(">")) jump_to_problem(problems[i]);
+                if (problem_fixable(problems[i])) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Испр.")) fix_problem(problems[i]);
+                }
                 ImGui::PopID();
             }
             ImGui::PopTextWrapPos();
