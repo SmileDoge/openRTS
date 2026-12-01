@@ -1437,7 +1437,7 @@ struct Launcher::State {
 
 void Launcher::State::draw_footer(ImDrawList* draw, const float scale, const ImVec2 display) {
     const auto y = display.y - 38.0f * scale;
-    const auto left = std::string("DARK TEAM  /  Build: ") + std::string(core::version());
+    const auto left = std::string("DARK TEAM  /  Build: v.") + std::string(core::version());
     label(draw, ui::small_font(), 12.0f * scale, {72.0f * scale, y}, dim, left);
 
     struct Link {

@@ -3660,7 +3660,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     panel.menu = options.menu;
     panel.fps_limit = clamp_fps_limit(options.fps_limit);
     WindowModeKeeper window_mode;
-    panel.window_mode_fixed = capture || options.menu;
+    panel.window_mode_fixed = capture;
     if (!panel.window_mode_fixed) {
         panel.window_mode = options.window_mode.value_or(WindowMode::fullscreen);
         if (panel.window_mode != WindowMode::windowed) panel.full_mode = panel.window_mode;

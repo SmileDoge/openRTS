@@ -24,6 +24,7 @@
 #endif
 
 #include "key_layout.hpp"
+#include "hud_style.hpp"
 #include "menu/ui_image.hpp"
 #include "menu/ui_sound.hpp"
 #include "viewer_state.hpp"
@@ -42,12 +43,59 @@ constexpr const char* stage_names[stage_count] = {
     "Финальная проверка",
 };
 
-constexpr const char* loading_tips[] = {
-    "Тормозной путь зависит от скорости, массы поезда и уклона пути.",
-    "Перед отправлением проверьте показания светофоров и положение стрелок.",
-    "В дождь сцепление колёс с рельсами снижается — тормозной путь растёт.",
-    "Давление в тормозной магистрали контролируется по манометрам в кабине.",
-    "На затяжных подъёмах следите за нагревом тяговых двигателей.",
+// One fact of the fifty is shown on every launch (the timestamp seeds the
+// choice), so the loading screen does not repeat itself.
+constexpr const char* launch_facts[] = {
+    "Первая железная дорога в России официально открылась 30 октября (11 ноября) 1837 года и соединила Санкт-Петербург с Царским Селом.",
+    "Ширина колеи первой Царскосельской дороги составляла 1829 мм (6 футов) — так увеличивали вместимость вагонов и перевозили громоздкие грузы.",
+    "Первый паровоз в России построили крепостные умельцы Ефим и Мирон Черепановы в 1834 году на Нижнетагильском заводе; он развивал скорость 13–16 км/ч.",
+    "Изначально железные дороги в России не признавали: в 1835 году комиссия решила, что паровые двигатели нужны только для пассажиров, а для торговых путей сохранить лошадиную тягу.",
+    "Министр финансов Егор Канкрин считал строительство железной дороги от Казани до Петербурга «на несколько веков преждевременным».",
+    "Император Николай I, чтобы побороть страх публики перед новым транспортом, поставил свой экипаж на грузовую платформу и проехал так до Царского Села во время первого рейса.",
+    "Транссибирская магистраль — самая длинная железная дорога в мире, её протяжённость составляет 9288,2 км.",
+    "Транссиб проходит через 8 часовых поясов и пересекает две части света: Европу (19,1% длины) и Азию (80,9%).",
+    "Строительство Транссиба началось в 1891 году с двух сторон — от Владивостока и от Челябинска, а первый камень в фундамент заложил будущий император Николай II.",
+    "Амурский мост в Хабаровске длиной 2568 м на момент открытия в 1916 году был крупнейшим мостом Евразии и получил название «Амурское чудо».",
+    "Поезд № 1/2 «Россия» преодолевает расстояние от Москвы до Владивостока за 6 суток и 10 минут.",
+    "БАМ (Байкало-Амурская магистраль) имеет протяжённость 4287 км и обеспечивает второй выход к Тихому океану.",
+    "Северомуйский тоннель на БАМе — самый длинный железнодорожный тоннель в России, его длина составляет 15 343 метра.",
+    "Северомуйский тоннель строили дольше всего — его сдали только в 2003 году, а до этого дорога шла в обход.",
+    "При строительстве БАМа ворота Северомуйского тоннеля были созданы с применением технологий из ракетостроения.",
+    "БАМ строили представители 108 национальностей СССР, что нашло отражение в архитектуре вокзалов.",
+    "Почти 60% строителей БАМа были моложе 30 лет; всего в строительстве участвовало около 2 миллионов человек.",
+    "За сутки строители БАМа прокладывали по пять километров путей, работая в три смены.",
+    "Самая северная действующая железная дорога в мире — линия Обская — Бованенково — Карская протяжённостью 573 км.",
+    "На этой северной линии находится самый длинный мост в мире за полярным кругом.",
+    "Кругобайкальская железная дорога (КБЖД) — самая короткая по протяжённости, но самая сложная по условиям строительства; её называют «главной рукотворной достопримечательностью Байкала».",
+    "На КБЖД на участке протяжённостью 161 км было построено 40 тоннелей, 16 галерей и 470 виадуков и мостов.",
+    "Ледокол-паром «Байкал», курсировавший с 1900 года, был самым мощным в мире ледокольным железнодорожным паромом и обеспечивал сквозное сообщение через Байкал.",
+    "Первые железнодорожные билеты в России были выполнены из латуни, имели прямоугольную форму и использовались многократно; в народе их называли «жестянками».",
+    "Бумажные одноразовые билеты в России были введены только в 1860 году.",
+    "Плацкарт появился на первых отечественных вагонах в связи со строительством дороги Санкт-Петербург — Москва; в первых вагонах третьего класса были деревянные скамьи на 90 человек.",
+    "Тепловоз ТЭП80 в 1992 году установил неофициальный мировой рекорд скорости для дизельных поездов — 262 км/ч (по некоторым данным, 271 км/ч) на обычной линии Москва — Петербург.",
+    "Электропоезд ЭР200 был разработан в 1960-х годах и стал первым советским скоростным электропоездом с конструкционной скоростью 200 км/ч.",
+    "Поезд «Сапсан» за 16 лет эксплуатации перевёз более 68 млн пассажиров, а парк вырос с 8 до 20 составов.",
+    "Поезд «Аврора» в 2025 году вошёл в Книгу рекордов России как регулярный поезд с наибольшим количеством пассажирских мест — 1504 места в 18-вагонном двухэтажном составе.",
+    "Крупнейшая сортировочная станция в России — Екатеринбург-Сортировочный.",
+    "Крупнейшая грузовая железнодорожная станция в России и СНГ — Лужская, обслуживающая порт Усть-Луга; на ней работает единственная в России уникальная сортировочная горка.",
+    "РЖД проводила поезд весом свыше 100 тысяч тонн: тягу 1028 вагонов обеспечивали 10 двухсекционных локомотивов, распределённых по длине состава.",
+    "Регулярное тяжеловесное движение предполагает пропуск поездов массой 7100 тонн и выше, тогда как ещё недавно максимальная масса составляла 6300 тонн.",
+    "Первая единая форма одежды для железнодорожников была утверждена в 1878 году и разрабатывалась для разных категорий служащих в зависимости от разрядов.",
+    "В СССР первая форменная одежда железнодорожников была введена в 1932 году, а с 2010 года началось поэтапное внедрение новой формы РЖД.",
+    "Музей железных дорог России в Санкт-Петербурге — один из крупнейших железнодорожных музеев мира; его площадь составляет 57 тыс. кв. м.",
+    "Музейный комплекс состоит из реконструированного паровозного депо XIX века и нового блока, соединённых стеклянной галереей и подвесным мостом.",
+    "Первая детская железная дорога была открыта 1 августа 1936 года; сегодня в России действует 27 детских железных дорог, где обучается более 18 тысяч учеников.",
+    "Более 60% выпускников детских железных дорог остаются работать в РЖД.",
+    "Старейшая детская железная дорога в России находится в Красноярске; она была первой в стране и второй в мире.",
+    "Железнодорожные войска России отмечают день создания 6 августа; в 2026 году им исполнилось 175 лет.",
+    "Девиз Железнодорожных войск — «Стальные с 1851 года».",
+    "Самая высокогорная точка железных дорог России — перевал Мурурин на БАМе, 1323 метра над уровнем моря (по некоторым данным, высшая точка находится на отметке 1624 метра).",
+    "Железнодорожный мост через Енисей в Красноярске длиной 907 метров считается самым длинным железнодорожным мостом в России (исключая Крымский мост).",
+    "Крымский мост является самым протяжённым в России, его длина — 19 километров, включая железнодорожную часть.",
+    "Самое длинное однословное название железнодорожной станции в России — Энгельгардтовская в Смоленской области (40 знаков).",
+    "Станция Мариинск на Транссибе уникальна тем, что на ней происходит смена рода тяги с постоянного тока (3 тыс. вольт) на переменный (27 тыс. вольт), что требует смены локомотивов всех транзитных поездов.",
+    "Двухсистемные электровозы позволяют сократить стоянку на станциях смены рода тока с 30–40 минут до нескольких минут.",
+    "Железнодорожные паромы работают на линии Усть-Луга — Балтийск (Калининградская область); в 2024 году были заказаны два новых парома длиной почти 200 метров.",
 };
 
 struct BuildResult {
@@ -279,7 +327,7 @@ struct GameShell::State {
         if (audio) audio->set_volume(next.volume);
         clock_pending = true;
         load_started = std::chrono::steady_clock::now();
-        loading_tip = static_cast<std::size_t>(load_started.time_since_epoch().count()) % std::size(loading_tips);
+        loading_tip = static_cast<std::size_t>(load_started.time_since_epoch().count()) % std::size(launch_facts);
         paused = false;
         pause_settings = false;
         pause_full_settings = false;
@@ -606,9 +654,6 @@ void GameShell::draw_loading_overlay() const {
                             {panel_max.x + grow, panel_max.y + grow + 2.0f * scale}, IM_COL32(0, 0, 0, 12), radius + grow);
     }
     draw->AddRectFilled(panel_min, panel_max, IM_COL32(10, 14, 22, 58), radius);
-    draw->AddRectFilledMultiColor({panel_min.x + radius, panel_min.y + 1.0f * scale},
-                                  {panel_max.x - radius, panel_min.y + 54.0f * scale}, IM_COL32(255, 255, 255, 16),
-                                  IM_COL32(255, 255, 255, 16), IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0));
     draw->AddRect(panel_min, panel_max, IM_COL32(255, 255, 255, 84), radius, 0, 1.0f * scale);
     // The mockup's inner separator and its progress track.
     draw->AddLine({panel_min.x + 33.0f * scale, panel_min.y + 116.0f * scale},
@@ -616,8 +661,9 @@ void GameShell::draw_loading_overlay() const {
 
     const auto pad = 36.0f * scale;
     label(draw, ui::heading_font(), 26.0f * scale, {panel_min.x + pad, panel_min.y + 32.0f * scale}, white, "Знаете ли вы?");
-    const auto tip = std::string(loading_tips[s.loading_tip % std::size(loading_tips)]);
-    draw->AddText(ui::body_font(), 18.0f * scale, {panel_min.x + pad, panel_min.y + 70.0f * scale}, grey, tip.c_str());
+    const auto tip = std::string(launch_facts[s.loading_tip % std::size(launch_facts)]);
+    draw->AddText(ui::body_font(), 17.0f * scale, {panel_min.x + pad, panel_min.y + 70.0f * scale}, grey, tip.c_str(),
+                  nullptr, panel_max.x - panel_min.x - pad * 2.0f);
 
     const auto stage = std::clamp(s.loading_stage(), 0, stage_count - 1);
     char counter[32]{};
@@ -677,13 +723,13 @@ void GameShell::draw_pause_overlay() const {
     const auto height = (s.pause_settings ? 430.0f : (s.pause_note.empty() ? 388.0f : 412.0f)) * scale;
     const ImVec2 min{(display.x - width) * 0.5f, (display.y - height) * 0.5f};
     const ImVec2 max{(display.x + width) * 0.5f, (display.y + height) * 0.5f};
-    draw->AddRectFilled(min, max, IM_COL32(20, 22, 27, 252), 24.0f * scale);
-    draw->AddRect(min, max, IM_COL32(255, 255, 255, 28), 24.0f * scale, 0, 1.0f);
+    viewer::hud::plate(draw, min, {width, height}, 24.0f * scale);
 
     const auto pad = 30.0f * scale;
-    label(draw, ui::small_font(), 11.0f * scale, {min.x + pad, min.y + 24.0f * scale}, IM_COL32(120, 126, 138, 255), "ПАУЗА");
-    label(draw, ui::heading_font(), 27.0f * scale, {min.x + pad, min.y + 44.0f * scale}, IM_COL32(247, 248, 250, 255),
-          s.pause_settings ? "Настройки" : "Одиночная игра");
+    viewer::hud::text(draw, ui::hud_label_font(), 11.0f * scale, {min.x + pad, min.y + 24.0f * scale}, viewer::hud::dim_colour,
+                      "ПАУЗА", 1.6f);
+    viewer::hud::text(draw, ui::hud_title_font(), 28.0f * scale, {min.x + pad, min.y + 44.0f * scale}, viewer::hud::text_colour,
+                      viewer::hud::upper(s.pause_settings ? "Настройки" : "Одиночная игра"), 0.6f);
 
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         if (s.pause_settings) {
@@ -699,10 +745,10 @@ void GameShell::draw_pause_overlay() const {
     }
 
     if (s.pause_settings) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4{0.10f, 0.11f, 0.14f, 1.0f});
-        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4{0.90f, 0.91f, 0.93f, 1.0f});
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.82f, 0.84f, 0.88f, 1.0f});
-        ImGui::PushFont(ui::body_font());
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4{0.22f, 0.22f, 0.22f, 0.9f});
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4{0.84f, 0.84f, 0.84f, 1.0f});
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.84f, 0.84f, 0.84f, 1.0f});
+        ImGui::PushFont(ui::hud_text_font());
         ImGui::SetCursorScreenPos({min.x + pad, min.y + 102.0f * scale});
         ImGui::BeginGroup();
         ImGui::SetNextItemWidth(width - pad * 2.0f);
@@ -743,15 +789,20 @@ void GameShell::draw_pause_overlay() const {
             ImGui::PopID();
             s.pause_hover[i] += ((hovered ? 1.0f : 0.0f) - s.pause_hover[i]) * (std::min)(1.0f, ImGui::GetIO().DeltaTime * 12.0f);
             const auto h = s.pause_hover[i];
-            const auto fill = i == 0 ? ImVec4{0.96f + 0.04f * h, 0.96f + 0.04f * h, 0.97f + 0.03f * h, 1.0f}
-                                     : ImVec4{0.10f + 0.05f * h, 0.11f + 0.05f * h, 0.13f + 0.06f * h, 1.0f};
-            draw->AddRectFilled(item_min, item_max, ImGui::ColorConvertFloat4ToU32(fill), 11.0f * scale);
-            if (i != 0) draw->AddRect(item_min, item_max, IM_COL32(255, 255, 255, static_cast<int>(20 + 40 * h)), 11.0f * scale);
-            const auto text_colour = i == 0 ? IM_COL32(19, 21, 25, 255) : IM_COL32(225, 229, 236, 255);
-            label(draw, ui::button_font(), 15.0f * scale, {item_min.x + 18.0f * scale, item_min.y + 14.0f * scale}, text_colour, items[i]);
-            const auto arrow_centre = ImVec2{item_max.x - 26.0f * scale, (item_min.y + item_max.y) * 0.5f};
-            arrow_up_right(draw, arrow_centre, 12.0f * scale,
-                           i == 0 ? IM_COL32(19, 21, 25, 255) : IM_COL32(140, 146, 158, 255));
+            // The F4 panel's rows: a separator, a faint hover wash, upper-case
+            // tracked text and a green highlight instead of a filled button.
+            draw->AddLine({min.x + pad, item_min.y - item_gap * 0.5f}, {max.x - pad, item_min.y - item_gap * 0.5f},
+                          viewer::hud::separator_colour, 1.0f);
+            if (h > 0.01f)
+                draw->AddRectFilled(item_min, item_max, IM_COL32(255, 255, 255, static_cast<int>(8 + 10 * h)),
+                                    6.0f * scale);
+            const auto text_colour = h > 0.35f ? viewer::hud::green_colour
+                                               : (i == 0 ? viewer::hud::text_colour : viewer::hud::label_colour);
+            viewer::hud::text(draw, ui::hud_text_font(), 15.0f * scale,
+                              {item_min.x + 4.0f * scale, item_min.y + 13.0f * scale}, text_colour,
+                              viewer::hud::upper(items[i]), 1.2f);
+            const auto arrow_centre = ImVec2{item_max.x - 20.0f * scale, (item_min.y + item_max.y) * 0.5f};
+            arrow_up_right(draw, arrow_centre, 12.0f * scale, h > 0.35f ? viewer::hud::green_colour : viewer::hud::dim_colour);
             if (!pressed) continue;
             switch (i) {
             case 0:
@@ -790,9 +841,13 @@ void GameShell::draw_pause_overlay() const {
         ImGui::SetCursorScreenPos(exit_min);
         const bool exit_pressed = ImGui::InvisibleButton("##leave", {exit_max.x - exit_min.x, exit_max.y - exit_min.y});
         const bool exit_hovered = ImGui::IsItemHovered();
-        draw->AddRect(exit_min, exit_max, exit_hovered ? IM_COL32(255, 255, 255, 70) : IM_COL32(255, 255, 255, 24), 11.0f * scale);
-        label(draw, ui::button_font(), 14.0f * scale, {exit_min.x + 18.0f * scale, exit_min.y + 14.0f * scale},
-              exit_hovered ? IM_COL32(247, 248, 250, 255) : IM_COL32(160, 166, 178, 255), "Выйти в меню");
+        draw->AddLine({min.x + pad, exit_min.y - item_gap * 0.5f}, {max.x - pad, exit_min.y - item_gap * 0.5f},
+                      viewer::hud::separator_colour, 1.0f);
+        if (exit_hovered)
+            draw->AddRectFilled(exit_min, exit_max, IM_COL32(255, 255, 255, 12), 6.0f * scale);
+        viewer::hud::text(draw, ui::hud_text_font(), 15.0f * scale, {exit_min.x + 4.0f * scale, exit_min.y + 13.0f * scale},
+                          exit_hovered ? viewer::hud::green_colour : viewer::hud::dim_colour,
+                          viewer::hud::upper("Выйти в меню"), 1.2f);
         if (exit_pressed) {
             s.end_session("Вы вышли в главное меню");
             close_overlay();
