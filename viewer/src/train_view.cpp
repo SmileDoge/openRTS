@@ -3107,7 +3107,9 @@ void TrainView::collect_car_numbers(std::vector<WorldLabel>& labels, const glm::
                 // Full up to half the range, then fading out.
                 const float fade = std::clamp(2.0f - 2.0f * distance / range, 0.0f, 1.0f);
                 const auto alpha = static_cast<std::uint32_t>(fade * 255.0f);
-                labels.push_back({.position = position, .text = text, .colour = (alpha << 24) | 0x00f0f0f0u});
+                WorldLabel label{position, text, (alpha << 24) | 0x00f0f0f0u};
+                label.hint = true;
+                labels.push_back(label);
             }
         }
     }

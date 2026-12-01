@@ -225,7 +225,9 @@ void TrackView::collect_places(std::vector<WorldLabel>& labels, std::vector<Worl
         if (text.empty()) continue;
         const auto top = middle + glm::vec3{0.0f, platform ? 8.0f : 6.0f, 0.0f};
         lines.push_back({middle, top, line_colour, 1.5f});
-        labels.push_back({.position = top, .text = std::move(text), .colour = text_colour});
+        WorldLabel label{top, std::move(text), text_colour};
+        label.hint = true;
+        labels.push_back(std::move(label));
     }
 }
 

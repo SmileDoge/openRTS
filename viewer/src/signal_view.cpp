@@ -111,7 +111,9 @@ void SignalView::collect_names(std::vector<WorldLabel>& labels, const glm::vec3&
         // Full up to 30 m, then fading out by 150 m; colour (1, 0.9, 0.25).
         const float alpha = d <= 30.0f ? 1.0f : 1.0f - (d - 30.0f) / 120.0f;
         const auto a = static_cast<std::uint32_t>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
-        labels.push_back({at, name.text, (a << 24) | (64u << 16) | (230u << 8) | 255u});
+        WorldLabel label{at, name.text, (a << 24) | (64u << 16) | (230u << 8) | 255u};
+        label.hint = true;
+        labels.push_back(label);
     }
 }
 

@@ -19,6 +19,7 @@
 #include <openrts/renderer/model_library.hpp>
 #include <openrts/renderer/model_renderer.hpp>
 
+#include "hud_style.hpp"
 #include "mod_files.hpp"
 #include "train_view.hpp"
 #include "ui_slider.hpp"
@@ -358,11 +359,15 @@ void Inspector::draw_tree(const InspectorWorld& world) {
 #ifdef OPENRTS_HAS_IMGUI
     ImGui::SetNextWindowPos({16.0f, 96.0f}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize({380.0f, 560.0f}, ImGuiCond_FirstUseEver);
+    hud::push_window_style(20.0f, 16.0f, true);
+    ImGui::SetNextWindowBgAlpha(0.96f);
     const std::string title = std::string(tr("Inspector: the map's objects")) + "###inspector_tree";
-    if (!ImGui::Begin(title.c_str(), &open_)) {
+    if (!ImGui::Begin(title.c_str(), &open_, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
+        hud::pop_window_style();
         return;
     }
+    hud::push_window_font();
     ImGui::Checkbox(tr("Choose with a click in the world"), &picking_);
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputTextWithHint("##inspector_filter", tr("Filter by name"), filter_, sizeof filter_);
@@ -440,7 +445,9 @@ void Inspector::draw_tree(const InspectorWorld& world) {
     }
     scroll_to_selection_ = false;
     ImGui::EndChild();
+    hud::pop_window_font();
     ImGui::End();
+    hud::pop_window_style();
 #else
     (void)world;
 #endif
@@ -450,15 +457,21 @@ void Inspector::draw_properties(const InspectorWorld& world) {
 #ifdef OPENRTS_HAS_IMGUI
     ImGui::SetNextWindowPos({412.0f, 96.0f}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize({520.0f, 560.0f}, ImGuiCond_FirstUseEver);
+    hud::push_window_style(20.0f, 16.0f, true);
+    ImGui::SetNextWindowBgAlpha(0.96f);
     const std::string title = std::string(tr("Inspector: properties")) + "###inspector_properties";
-    if (!ImGui::Begin(title.c_str(), &open_)) {
+    if (!ImGui::Begin(title.c_str(), &open_, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
+        hud::pop_window_style();
         return;
     }
+    hud::push_window_font();
     const auto chosen = resolve(world);
     if (!chosen) {
         ImGui::TextWrapped("%s", tr("Nothing is chosen: choose an object in the tree, or click it in the world."));
+        hud::pop_window_font();
         ImGui::End();
+        hud::pop_window_style();
         return;
     }
     ImGui::TextUnformatted(chosen->name.c_str());
@@ -543,7 +556,9 @@ void Inspector::draw_properties(const InspectorWorld& world) {
     draw_lamps(world, chosen->shape);
     draw_materials(world, chosen->shape);
     draw_pbr_material(world, chosen->shape);
+    hud::pop_window_font();
     ImGui::End();
+    hud::pop_window_style();
 #else
     (void)world;
 #endif
