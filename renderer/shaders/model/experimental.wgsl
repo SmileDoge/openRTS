@@ -25,7 +25,9 @@ fn vs_main(input: VertexIn) -> VertexOut {
     // (transfer_shape.cpp); the two transforms round apart by far less than
     // a ten-thousandth of the distance, so it is drawn that much nearer
     // (reversed Z: a larger depth) and does not flicker against the ground.
-    if (instances[instance_ids[input.instance].x].decal != 0) {
+    let flags = instances[instance_ids[input.instance].x].flags;
+    out.alpha_cut = instance_alpha_cut(flags);
+    if ((flags & 1) != 0) {
         out.clip.z = out.clip.z * 1.0001;
     }
     out.uv = input.uv;
@@ -207,7 +209,7 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
             if (coverage <= 0.0) {
                 discard;
             }
-        } else if (frame.temporal.x > 0.5) {
+        } else if (stochastic_alpha(input.alpha_cut)) {
             if (!stochastic_keep(coverage_alpha(texel.w, cutoff, alpha_width, alpha_mip), input.clip.xy)) {
                 discard;
             }
@@ -227,6 +229,10 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     if (effects.views.x > 0.5 && effects.views.x < 1.5) {
         // Debug view: the base colour (the texture times the factor).
         return debug_view(base, coverage);
+    }
+    if (effects.views.x > 6.5) {
+        // Debug views of the shadows by rays (common/ray_shadow).
+        return debug_view(effects_ray_debug(u32(effects.views.x + 0.5) - 7u, input.clip), coverage);
     }
     if (!unlit) {
         let sun = frame.lights[0];
@@ -452,7 +458,7 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
         }
         colour = colour + glow;
     }
-    if (effects.views.x > 5.5) {
+    if (effects.views.x > 5.5 && effects.views.x < 6.5) {
         // Debug view: the emission.
         return debug_view(colour * select(0.0, 1.0, any(draw.emissive.xyz > vec3<f32>(0.0))), coverage);
     }

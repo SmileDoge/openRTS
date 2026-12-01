@@ -1,6 +1,8 @@
 #include <openrts/server/console.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <random>
 #include <charconv>
 #include <cstdlib>
 #include <cstdio>
@@ -14,6 +16,8 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/net/placement.hpp>
 #include <openrts/net/wire.hpp>
+#include <openrts/simulation/electrification.hpp>
+#include <openrts/simulation/electronic_map.hpp>
 
 namespace openrts::server {
 
@@ -64,7 +68,15 @@ constexpr const char* help_text =
     "  name <train> [text]            its name (the map shows it); notes <train> [text] its notes; none clears\n"
     "  couple <train> <train>         the second joins the first where they stand end to end\n"
     "  cut <train> <car>              cut before car <car> (from 0): its own train, the same owner\n"
+    "  runby <train> server|client    who runs it: the server (its physics and DLLs here) or its player's client\n"
+    "  hand <train> <switch> <state>  a switch of the cab of a train the server runs\n"
     "  say <nick|*> <text>            a message to a player or everyone\n"
+    "  generate [n] [any|passenger|freight|engines] [mass A-B] [length A-B] [at <station>] [nodepots] [anyline] [noengine] [seed N]\n"
+    "                                 put n trains made from the consists by the rules on the station tracks and named\n"
+    "                                 sidings, one a track, at random; on depot tracks (\"депо\", \"ТЧ\", \"ПТОЛ\") the engines\n"
+    "                                 alone, on stabling ones (\"отстой\") engines or multiple units (nodepots: as any); an electric\n"
+    "                                 engine only under its line (anyline: anywhere); a rake of cars on a station track an\n"
+    "                                 engine at its head (noengine: left alone); then placement save <name>\n"
     "  power [text]                   the line: substations (on or off, voltage, what the trains draw: MW and A by phase),\n"
     "                                 electrosections (each one's source and supply type; text: those whose name has it)\n"
     "  substation <id> on|off|voltage <V|file>  switch a substation, or set its voltage\n"
@@ -100,9 +112,11 @@ constexpr const char* help_text =
     "  signal save                    the defaults and the types shown as normal into the server's copy of\n"
     "                                 the route database (its data folder; the installation is not touched)\n"
     "  helper <nick> <train|off>      make a player the helper (помощник машиниста) on a train's cab, or not\n"
+    "  owner <train> <nick> [off]     make a player one more owner of a train (at its controls with its engineer), or not\n"
     "  kick <nick>                    drop a player\n"
     "  admit on|off                   take new players or not\n"
     "  fastpos on|off                 openRTS players send their trains' motion 10 times a second, or as RTS every 1.5 s\n"
+    "  serverruns on|off              the server runs the trains it gives openRTS players (experimental), or their clients\n"
     "  udppos on|off                  experimental: that motion by UDP where it gets through, else TCP\n"
     "  quit                          stop the server\n";
 
@@ -153,6 +167,202 @@ std::optional<NewTrain> train_at(ServerRoute& route, const std::string_view cons
     train.offset = front.offset;
     train.forward = front.forward;
     return train;
+}
+
+std::string generate_placement(GameServer& server, ServerRoute& route, const GenerateRules& rules) {
+    std::ostringstream out;
+    // The consists: each one's kind, mass, length and electric engines.
+    // The consists, as read at the server's start (ServerRoute's summaries).
+    route.start_consist_summaries();
+    const auto* all = route.consist_summaries();
+    if (!all) {
+        const auto [read, total] = route.consist_summaries_read();
+        return "the consists are still being read (" + std::to_string(read) + " of " + std::to_string(total) +
+               "): try again in a few seconds";
+    }
+    using Info = ServerRoute::ConsistSummary;
+    std::vector<Info> consists;
+    for (const auto& info : *all) {
+        if (rules.mass_min > 0.0f && info.mass < rules.mass_min) continue;
+        if (rules.mass_max > 0.0f && info.mass > rules.mass_max) continue;
+        if (rules.length_min > 0.0f && info.length < rules.length_min) continue;
+        if (rules.length_max > 0.0f && info.length > rules.length_max) continue;
+        consists.push_back(info);
+    }
+    // The places: each station track's longest stretch (the route
+    // database's, as the ЭК's), and the named sidings of the TDB whose two
+    // ends lie on one node ("Павловск-I ТЧэ п.52", "Коромыслово ДМВ п.4
+    // (отстой)"; not САУТ's "%…" labels). What a track is for, by its name:
+    // a depot ("депо", "ТЧ…", "ПТОЛ") or a stabling one ("отстой").
+    enum class Use : std::uint8_t { station, depot, stabling };
+    struct Place {
+        std::string station, track; // a siding: its name, no track
+        std::uint32_t node{};
+        double from{}, to{};
+        Use use = Use::station;
+        bool no_wire = false;  // "[Н/Э]" in its name: not electrified, whatever the line's data say
+        bool engines = false;  // "отстой лок": engines alone
+        bool units = false;    // "отстой МВПС" / "ДМВ": multiple units
+    };
+    const auto use_of = [](const std::string& folded) {
+        // Word by word: "тч" only as a word's start ("ТЧэ", "ТЧ-1"), not inside one.
+        std::string word;
+        bool depot = false, stabling = false;
+        const auto check = [&] {
+            if (word.rfind(core::fold_case("тч"), 0) == 0 && word.size() <= 8) depot = true;
+            if (word.find(core::fold_case("депо")) != std::string::npos || word == core::fold_case("птол")) depot = true;
+            if (word.find(core::fold_case("отстой")) != std::string::npos) stabling = true;
+            word.clear();
+        };
+        for (const char c : folded) {
+            if (c == ' ' || c == '.' || c == ',' || c == '(' || c == ')' || c == '[' || c == ']' || c == '-' || c == '/')
+                check();
+            else
+                word.push_back(c);
+        }
+        check();
+        return depot ? Use::depot : stabling ? Use::stabling : Use::station;
+    };
+    const auto folded_at = core::fold_case(rules.at);
+    const auto wanted = [&](const std::string& folded) { return folded_at.empty() || folded.find(folded_at) != std::string::npos; };
+    const simulation::ElectronicMap map(route.network(), route.route_database(), {});
+    std::vector<Place> places;
+    for (const auto& t : map.tracks()) {
+        const auto station = core::fold_case(t.station);
+        if (!wanted(station)) continue;
+        const simulation::MapTrack::Span* longest = nullptr;
+        for (const auto& span : t.spans)
+            if (!longest || span.to - span.from > longest->to - longest->from) longest = &span;
+        if (!longest || longest->to - longest->from < 20.0) continue;
+        places.push_back({t.station, t.name, longest->node, longest->from, longest->to, use_of(station + " " + core::fold_case(t.name))});
+    }
+    const auto& items = route.network().database().items;
+    for (std::uint32_t n = 0; n <= route.network().node_count(); ++n) {
+        const auto* node = route.network().node(n);
+        if (!node || node->kind != formats::TrackNodeKind::vector) continue;
+        for (const auto& entry : node->items) {
+            if (entry.item >= items.size()) continue;
+            const auto& item = items[entry.item];
+            if (item.kind != formats::TrackItemKind::siding || item.name.empty() || item.name[0] == '%') continue;
+            if (item.linked <= entry.item || item.linked >= items.size()) continue; // each pair once
+            const simulation::NetworkItem* other = nullptr;
+            for (const auto& e : node->items)
+                if (e.item == item.linked) other = &e;
+            if (!other) continue; // its other end on another node
+            const double from = (std::min)(entry.offset, other->offset), to = (std::max)(entry.offset, other->offset);
+            const auto folded = core::fold_case(item.name);
+            if (to - from < 20.0 || !wanted(folded)) continue;
+            places.push_back({item.name, {}, node->index, from, to, use_of(folded), folded.find(core::fold_case("н/э")) != std::string::npos,
+                              folded.find(core::fold_case("отстой лок")) != std::string::npos,
+                              folded.find(core::fold_case("мвпс")) != std::string::npos || folded.find(core::fold_case("дмв")) != std::string::npos});
+        }
+    }
+    // The line over a place's middle: none (no wire, a dead stretch, or a
+    // route without its electrification), else its supply.
+    const auto* electro = server.electrification();
+    const auto line_at = [&](const Place& p) -> std::optional<simulation::LineSupply> {
+        if (!electro || p.no_wire) return std::nullopt;
+        const double middle = 0.5 * (p.from + p.to);
+        for (const auto& s : electro->stretches(p.node)) {
+            if (middle < s.from || middle > s.to) continue;
+            if (s.state != simulation::LineState::live) return std::nullopt;
+            if (const auto* type = electro->supply_type(static_cast<std::size_t>(s.section)))
+                return simulation::LineSupply{type->voltage, type->frequency};
+            return std::nullopt;
+        }
+        return std::nullopt;
+    };
+    const auto runs_here = [&](const Info& c, const Place& p) {
+        if (!rules.by_line || c.electric.empty() || !electro) return true;
+        const auto line = line_at(p);
+        if (!line) return false;
+        return std::all_of(c.electric.begin(), c.electric.end(),
+                           [&](const std::vector<formats::LineVoltageRange>& e) { return simulation::Electrification::works_on(e, *line); });
+    };
+    // A depot's track the engines alone; a stabling one the engines or a
+    // passenger train (the multiple units stand there), never freight.
+    const auto kind_fits = [&](const Info& c, const Place& p) {
+        if (rules.depots && p.engines) return c.locomotive;
+        if (rules.depots && p.units) return c.multiple_unit;
+        if (p.use == Use::depot && rules.depots) return c.locomotive;
+        if (p.use == Use::stabling && rules.depots) return c.locomotive || c.multiple_unit || (c.passenger && !c.freight);
+        switch (rules.kind) {
+        case GenerateRules::Kind::passenger: return c.multiple_unit || c.passenger;
+        case GenerateRules::Kind::freight: return c.freight && !c.passenger;
+        case GenerateRules::Kind::engines: return c.locomotive;
+        case GenerateRules::Kind::any: return true;
+        }
+        return true;
+    };
+    std::mt19937 random(rules.seed ? rules.seed
+                                   : static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::shuffle(places.begin(), places.end(), random);
+    std::uint32_t put = 0;
+    std::vector<std::string> lines;
+    for (const auto& place : places) {
+        if (put >= rules.trains) break;
+        const double room = place.to - place.from - 10.0;
+        std::vector<const Info*> fit;
+        for (const auto& c : consists)
+            if (c.length <= room && kind_fits(c, place) && runs_here(c, place)) fit.push_back(&c);
+        if (fit.empty()) continue;
+        const auto& chosen = *fit[std::uniform_int_distribution<std::size_t>(0, fit.size() - 1)(random)];
+        const auto number = server.free_number();
+        // A rake on a station track: an engine at its head that works under
+        // the line there and leaves the train room on the track.
+        const Info* engine = nullptr;
+        if (rules.engine && chosen.rake && place.use == Use::station) {
+            std::vector<const Info*> engines;
+            for (const auto& c : consists)
+                if (c.locomotive && c.mass >= 50.0f && c.length + chosen.length <= room && runs_here(c, place)) engines.push_back(&c); // not a draisine
+            if (!engines.empty()) engine = engines[std::uniform_int_distribution<std::size_t>(0, engines.size() - 1)(random)];
+        }
+        const double length = chosen.length + (engine ? engine->length : 0.0);
+        auto made = engine ? route.consist_of({engine->path, chosen.path}, number) : route.consist(chosen.path, number);
+        if (!made.ok()) continue;
+        // Its rear 5 m into the track, its front along the node.
+        auto train = made_train(std::move(made), number);
+        train.node = place.node;
+        train.offset = place.from + 5.0 + length;
+        train.forward = true;
+        std::string error;
+        const auto id = server.add_train(std::move(train), error);
+        if (!id) continue; // taken
+        ++put;
+        // What hangs over it: the line's kind (a check that each electric
+        // engine went under its own), none on a route without the line.
+        std::string over = "no line";
+        if (!electro) {
+            over = "no electrification data";
+        } else if (const auto line = line_at(place)) {
+            char kind[48];
+            std::snprintf(kind, sizeof kind, "%.0f kV %s", static_cast<double>(line->voltage) / 1000.0, line->frequency > 0.0f ? "AC" : "DC");
+            over = kind;
+        }
+        char text[640];
+        const auto where = place.track.empty() ? "siding \"" + place.station + "\"" : place.station + ", track " + place.track;
+        const auto what = engine ? engine->name + " + " + chosen.name : chosen.name;
+        const bool electric = !chosen.electric.empty() || (engine && !engine->electric.empty());
+        std::snprintf(text, sizeof text, "train %u (No.%u) %s: %s (%.0f t, %.0f m, %s%s%s)", *id, number, what.c_str(), where.c_str(),
+                      static_cast<double>(chosen.mass + (engine ? engine->mass : 0.0f)), length, electric ? "electric, " : "", over.c_str(),
+                      place.use == Use::depot ? ", depot" : place.use == Use::stabling ? ", stabling" : "");
+        lines.emplace_back(text);
+    }
+    const auto depots = std::count_if(places.begin(), places.end(), [](const Place& p) { return p.use == Use::depot; });
+    const auto stabling = std::count_if(places.begin(), places.end(), [](const Place& p) { return p.use == Use::stabling; });
+    const Place station_place{};
+    const auto of_kind = std::count_if(consists.begin(), consists.end(), [&](const Info& c) { return kind_fits(c, station_place); });
+    double longest_place = 0.0, shortest_of_kind = 0.0;
+    for (const auto& p : places) longest_place = (std::max)(longest_place, p.to - p.from);
+    for (const auto& c : consists)
+        if (kind_fits(c, station_place) && (shortest_of_kind == 0.0 || c.length < shortest_of_kind)) shortest_of_kind = c.length;
+    out << "generated: " << put << " of " << rules.trains << " trains (" << consists.size() << " consists in the bounds, " << of_kind
+        << " of the kind, the shortest " << static_cast<int>(shortest_of_kind) << " m; the longest track " << static_cast<int>(longest_place) << " m; " << places.size()
+        << " tracks and sidings" << (rules.at.empty() ? "" : " at \"" + rules.at + "\"") << ": " << depots << " depot, " << stabling
+        << " stabling)\n";
+    for (const auto& line : lines) out << "  " << line << '\n';
+    if (put > 0) out << "save it: placement save <name>";
+    return out.str();
 }
 
 std::optional<NewTrain> train_on_path(ServerRoute& route, const std::string_view consist, const std::string_view path_name,
@@ -551,7 +761,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
                 out << "; trains";
                 for (const auto t : u.trains) out << ' ' << t;
             }
-            if (u.helping) out << "; helps on train " << u.helping;
+            if (!u.owns.empty()) {
+                out << "; owns with others";
+                for (const auto t : u.owns) out << ' ' << t;
+            }
+            if (u.helping) out << (std::find(u.owns.begin(), u.owns.end(), u.helping) != u.owns.end() ? "; at the controls of train " : "; helps on train ")
+                               << u.helping;
             if (u.asking) out << "; asks to help on train " << u.asking;
             if (u.openrts) out << "; openRTS";
             if (!u.where.empty()) out << "; " << u.where;
@@ -565,6 +780,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         for (const auto& t : trains) {
             out << t.id << " №" << t.number << ' ' << kind_name(t.kind) << ", " << t.cars << " cars";
             if (!t.owner.empty()) out << ", " << t.owner;
+            if (t.by_server) out << ", run by the server";
+            if (!t.owners.empty()) {
+                out << " (owners";
+                for (const auto& o : t.owners) out << ' ' << o;
+                out << ')';
+            }
             out << (t.stands ? ", stands" : "") << (t.rear_first ? ", runs rear first" : "") << (t.placed ? "" : ", off the server's track");
             if (const auto h = server.head_of(t.id)) {
                 out << ", head " << (h->head_at_rear ? (*h->head_at_rear ? "at its last car" : "at its first car") : "unknown")
@@ -783,6 +1004,23 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (!train || !car) return "usage: cut <train> <car>";
         return done(server.cut(*train, *car, error), "train " + std::to_string(*train) + " cut before car " + std::to_string(*car));
     }
+    // Who runs a train: the server (its physics and DLLs here) or its
+    // player's client (docs/car-architecture.md step 5 part 6).
+    if (command == "runby") {
+        const auto train = number_of(arg(1));
+        const auto who = arg(2);
+        if (!train || (who != "server" && who != "client")) return "usage: runby <train> server|client";
+        return done(server.run_by_server(*train, who == "server", error), "train " + std::to_string(*train) + " run by the " + std::string(who));
+    }
+    // A hand on a train the server runs: a switch of its cab to a state.
+    if (command == "hand") {
+        const auto train = number_of(arg(1));
+        const auto control = number_of(arg(2));
+        const auto state = number_of(arg(3));
+        if (!train || !control || !state) return "usage: hand <train> <switch> <state>";
+        return done(server.server_hand(*train, *control, *state, error),
+                    "train " + std::to_string(*train) + ": switch " + std::to_string(*control) + " to " + std::to_string(*state));
+    }
     if (command == "say") {
         if (words.size() < 3) return "usage: say <nick|*> <text>";
         std::string text;
@@ -811,6 +1049,33 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         w.weather = *kind;
         server.set_weather(w);
         return std::string("weather: ") + names[*kind];
+    }
+    if (command == "generate") {
+        // generate [count] [any|passenger|freight|engines] [mass A-B] [length A-B] [at <text>] [nodepots] [anyline] [seed N]
+        GenerateRules rules;
+        const auto range = [](const std::string_view text, float& low, float& high) {
+            const auto dash = text.find('-');
+            const std::string a(text.substr(0, dash)), b(dash == std::string_view::npos ? std::string_view{} : text.substr(dash + 1));
+            low = a.empty() ? 0.0f : static_cast<float>(std::atof(a.c_str()));
+            high = b.empty() ? 0.0f : static_cast<float>(std::atof(b.c_str()));
+        };
+        for (std::size_t w = 1; w < words.size(); ++w) {
+            const auto word = lower(std::string(arg(w)));
+            if (const auto n = number_of(word); n && w == 1) rules.trains = (std::min)(*n, 500u);
+            else if (word == "any") rules.kind = GenerateRules::Kind::any;
+            else if (word == "passenger") rules.kind = GenerateRules::Kind::passenger;
+            else if (word == "freight") rules.kind = GenerateRules::Kind::freight;
+            else if (word == "engines") rules.kind = GenerateRules::Kind::engines;
+            else if (word == "nodepots") rules.depots = false;
+            else if (word == "anyline") rules.by_line = false;
+            else if (word == "noengine") rules.engine = false;
+            else if (word == "mass" && w + 1 < words.size()) range(arg(++w), rules.mass_min, rules.mass_max);
+            else if (word == "length" && w + 1 < words.size()) range(arg(++w), rules.length_min, rules.length_max);
+            else if (word == "at" && w + 1 < words.size()) rules.at = std::string(arg(++w));
+            else if (word == "seed" && w + 1 < words.size()) rules.seed = number_of(arg(++w)).value_or(0);
+            else return "usage: generate [count] [any|passenger|freight|engines] [mass A-B] [length A-B] [at <station>] [nodepots] [anyline] [noengine] [seed N]";
+        }
+        return generate_placement(server, route, rules);
     }
     if (command == "power") {
         if (!server.electrification()) return "the route has no electrosections (.electrotype and .electrodb)";
@@ -1156,6 +1421,14 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (!train) return "usage: helper <nick> <train|off>";
         return done(server.set_helper(arg(1), *train, error), std::string(arg(1)) + " helps on train " + std::to_string(*train));
     }
+    if (command == "owner") {
+        if (words.size() < 3) return "usage: owner <train> <nick> [off]";
+        const auto train = number_of(arg(1));
+        if (!train) return "usage: owner <train> <nick> [off]";
+        const bool add = lower(arg(3)) != "off";
+        return done(server.add_owner(*train, arg(2), add, error),
+                    std::string(arg(2)) + (add ? " owns train " : " owns no more train ") + std::to_string(*train));
+    }
     if (command == "kick") {
         if (words.size() < 2) return "usage: kick <nick>";
         return done(server.kick(arg(1), error), std::string(arg(1)) + " dropped");
@@ -1165,6 +1438,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (w != "on" && w != "off") return "usage: admit on|off";
         server.set_admit(w == "on");
         return w == "on" ? "new players are taken" : "no new players";
+    }
+    if (command == "serverruns") {
+        const auto w = arg(1);
+        if (w != "on" && w != "off") return std::string("usage: serverruns on|off (now ") + (server.server_runs_trains() ? "on" : "off") + ")";
+        server.set_server_runs_trains(w == "on");
+        return std::string("the server runs the trains it gives out: ") + std::string(w);
     }
     if (command == "fastpos") {
         const auto w = lower(arg(1));

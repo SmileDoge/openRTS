@@ -134,8 +134,10 @@ struct GpuInstance {
     glm::mat4 normal;
     std::int32_t locals; // first animated local of this instance, -1: rest pose
     std::int32_t ring;   // its ring of further lights (LightRings::ring_for)
-    // 1: a decal on the ground (a transfer), drawn a hair nearer (vs_main).
-    std::int32_t decal;
+    // Bits: 1 a decal on the ground (a transfer), drawn a hair nearer
+    // (vs_main); 2 a train's (set_train: its alpha test at its cut when the
+    // trains keep it, set_stochastic_alpha).
+    std::int32_t flags;
     // Through a portal (ModelRenderer::set_portal): +k only through portal
     // k - 1, -k all but through it, 0 none.
     std::int32_t portal;
@@ -180,7 +182,8 @@ struct FrameUniform {
     float rain_front[4];
     float rain_side[4]; // xy the side drops' run (m), zw their way now
     float snow_cover[4]; // x how much of the snow maps' snow lies (0..1); y the snow's run up the front glass, zw along the side windows (m)
-    // x 1: an alpha test's edge by noise (set_stochastic_alpha); y the frame's number for the noise.
+    // x 1: an alpha test's edge by noise (set_stochastic_alpha), 2: not the
+    // trains' (except_trains); y the frame's number for the noise.
     float temporal[4];
     float rain_wiped[rain_grid_columns * rain_grid_rows];
 };
@@ -1076,6 +1079,8 @@ struct RenderModel::Impl {
     // Matrices, hierarchy and animations, kept when the shape is animated so
     // instances can be drawn at their own frame.
     std::shared_ptr<const formats::ShapeModel> rig;
+    // RenderModel::wheel_extent: per node, the lowest and highest y (lo > hi: none).
+    std::vector<std::pair<float, float>> wheel_extents;
     std::shared_ptr<const GpuGeometry> geometry;
     std::vector<std::shared_ptr<const GpuTexture>> textures; // by shape image index
     std::vector<TextureAvailability> availability;
@@ -1174,6 +1179,13 @@ std::vector<std::string> RenderModel::dependency_keys() const {
 
 const formats::ShapeModel* RenderModel::rig() const noexcept {
     return impl_ ? impl_->rig.get() : nullptr;
+}
+
+std::optional<std::pair<float, float>> RenderModel::wheel_extent(const std::size_t node) const noexcept {
+    if (!impl_ || node >= impl_->wheel_extents.size()) return std::nullopt;
+    const auto extent = impl_->wheel_extents[node];
+    if (extent.first > extent.second) return std::nullopt;
+    return extent;
 }
 
 std::uint32_t RenderModel::alternative_texture() const noexcept { return impl_ ? impl_->alternative_texture : 0u; }
@@ -1347,6 +1359,7 @@ struct ModelRenderer::Impl {
     bool submit_moving = false; // set_moving
     bool submit_train = false;  // set_train
     bool stochastic_alpha = false; // set_stochastic_alpha
+    bool stochastic_except_trains = false;
     float texture_lod_bias = 0.0f;  // set_texture_lod_bias
     std::uint32_t stochastic_frame = 0;
     std::uint64_t moving_signature = 0;
@@ -2421,6 +2434,31 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         rig->hierarchy = model.hierarchy;
         rig->animations = model.animations;
         gpu->rig = std::move(rig);
+        // The WHEELS* nodes' drawn height (wheel_extent), from the nearest
+        // level's vertices through the node chain (MSTS row vectors).
+        for (const auto& draw : model.draws) {
+            if (draw.level != 0 || draw.matrix_index < 0 || static_cast<std::size_t>(draw.matrix_index) >= model.matrices.size()) continue;
+            const auto& name = model.matrices[static_cast<std::size_t>(draw.matrix_index)].name;
+            if (name.size() < 6 || (name[0] | 0x20) != 'w' || (name[1] | 0x20) != 'h' || (name[2] | 0x20) != 'e' || (name[3] | 0x20) != 'e'
+                || (name[4] | 0x20) != 'l' || (name[5] | 0x20) != 's')
+                continue;
+            if (gpu->wheel_extents.empty()) gpu->wheel_extents.assign(model.matrices.size(), {1e9f, -1e9f});
+            auto& extent = gpu->wheel_extents[static_cast<std::size_t>(draw.matrix_index)];
+            for (std::uint32_t k = 0; k < draw.index_count; ++k) {
+                if (draw.first_index + k >= model.indices.size()) break;
+                const auto index = model.indices[draw.first_index + k];
+                if (index >= model.vertices.size()) continue;
+                glm::vec3 p{model.vertices[index].position[0], model.vertices[index].position[1], model.vertices[index].position[2]};
+                std::int32_t node = draw.matrix_index;
+                for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.matrices.size() && guard <= model.matrices.size(); ++guard) {
+                    const auto& v = model.matrices[static_cast<std::size_t>(node)].values;
+                    p = {p.x * v[0] + p.y * v[3] + p.z * v[6] + v[9], p.x * v[1] + p.y * v[4] + p.z * v[7] + v[10], p.x * v[2] + p.y * v[5] + p.z * v[8] + v[11]};
+                    node = static_cast<std::size_t>(node) < model.hierarchy.size() ? model.hierarchy[static_cast<std::size_t>(node)] : -1;
+                }
+                extent.first = (std::min)(extent.first, p.y);
+                extent.second = (std::max)(extent.second, p.y);
+            }
+        }
     }
 
     std::vector<GpuVertex> vertices;
@@ -2706,9 +2744,10 @@ void ModelRenderer::submit(RenderModel& model, const ModelTransform& transform) 
     impl_->queue.back().train = impl_->submit_train;
 }
 
-void ModelRenderer::set_stochastic_alpha(const bool on, const std::uint32_t frame) noexcept {
+void ModelRenderer::set_stochastic_alpha(const bool on, const std::uint32_t frame, const bool except_trains) noexcept {
     if (!impl_) return;
     impl_->stochastic_alpha = on;
+    impl_->stochastic_except_trains = except_trains;
     impl_->stochastic_frame = frame;
 }
 
@@ -3263,7 +3302,7 @@ void ModelRenderer::prepare() {
                 .normal = glm::mat4{glm::inverseTranspose(glm::mat3{submitted.transform})},
                 .locals = static_cast<std::int32_t>(submitted.matrices),
                 .ring = static_cast<std::int32_t>(rings.ring_for(centre, bounds.radius * scale)),
-                .decal = submitted.transfer ? 1 : 0,
+                .flags = (submitted.transfer ? 1 : 0) | (submitted.train ? 2 : 0),
                 .portal = submitted.portal,
             };
             impl_->instance_spheres[k] = glm::vec4{centre, bounds.radius * scale};
@@ -3289,7 +3328,7 @@ void ModelRenderer::prepare() {
     impl_->uploaded = true;
 
     auto lighting = frame_uniform(impl_->frame.lighting, impl_->frame.view_projection, impl_->frame.camera_position);
-    lighting.temporal[0] = impl_->stochastic_alpha ? 1.0f : 0.0f;
+    lighting.temporal[0] = !impl_->stochastic_alpha ? 0.0f : impl_->stochastic_except_trains ? 2.0f : 1.0f;
     lighting.temporal[1] = static_cast<float>(impl_->stochastic_frame % 1024u);
     lighting.temporal[2] = impl_->texture_lod_bias;
     const auto queue = wgpuDeviceGetQueue(impl_->device);
@@ -3311,6 +3350,26 @@ void ModelRenderer::prepare() {
 // (not blended, not cut out: the maps keep those), their BLAS made as they
 // first come (some hundreds a frame at most), the TLAS built every frame
 // (bound in the effects' group, it must be).
+// Whether the ray scene takes a primitive, by its material and mask (its
+// geometry aside): the untraced cascades (DepthCasters::untraced) draw the
+// others.
+bool ModelRenderer::in_rays(const RenderModel::Impl& model, const std::size_t index) {
+    using Kind = formats::ShadowCaster::Kind;
+    const auto& draw = model.draws[index];
+    const auto fixed = rts::apply_material(draw.material);
+    const bool blend_shader =
+        draw.material.shader == rts::NamedShader::blend_a_tex || draw.material.shader == rts::NamedShader::blend_a_tex_diff;
+    // A mask without its own (the masks' array or the UVs' buffer full)
+    // nearly all opaque counts as solid (a body with a mask for its rails
+    // and ladders, a wheel's disc: their shadows were rings, testers
+    // 2026-11-27); the rest stays out.
+    const bool casts = draw.ray_kind == Kind::solid || draw.ray_mask >= 0 || (draw.ray_kind == Kind::mask && draw.opaque_share >= 0.9f);
+    // A transmission (glass) only with its own layer; drawn without
+    // depth too.
+    if (draw.ray_kind == Kind::transmission) return draw.ray_mask >= 0 && draw.range.index_count >= 3;
+    return draw.material.depth_write && (!fixed.blend || blend_shader) && casts && draw.range.index_count >= 3;
+}
+
 void ModelRenderer::build_ray_scene() {
 #ifdef OPENRTS_HAS_RAY_QUERY
     if (!impl_ || !ray_queries() || !impl_->device) return;
@@ -3324,21 +3383,8 @@ void ModelRenderer::build_ray_scene() {
     pending.reserve(64);
     builds.reserve(64);
     // Whether the ray scene takes a primitive (opaque: the rays read no texture).
-    const auto traced = [](const RenderModel::Impl::Draw& draw, const GpuGeometry& geometry) {
-        using Kind = formats::ShadowCaster::Kind;
-        const auto fixed = rts::apply_material(draw.material);
-        const bool blend_shader =
-            draw.material.shader == rts::NamedShader::blend_a_tex || draw.material.shader == rts::NamedShader::blend_a_tex_diff;
-        // A mask without its own (the masks' array or the UVs' buffer full)
-        // nearly all opaque counts as solid (a body with a mask for its rails
-        // and ladders, a wheel's disc: their shadows were rings, testers
-        // 2026-11-27); the rest stays out.
-        const bool casts = draw.ray_kind == Kind::solid || draw.ray_mask >= 0 || (draw.ray_kind == Kind::mask && draw.opaque_share >= 0.9f);
-        // A transmission (glass) only with its own layer; drawn without
-        // depth too.
-        if (draw.ray_kind == Kind::transmission)
-            return draw.ray_mask >= 0 && draw.range.index_count >= 3 && geometry.vertex_count > 0;
-        return draw.material.depth_write && (!fixed.blend || blend_shader) && casts && draw.range.index_count >= 3 && geometry.vertex_count > 0;
+    const auto traced = [](const RenderModel::Impl& model, const std::size_t index, const GpuGeometry& geometry) {
+        return in_rays(model, index) && geometry.vertex_count > 0;
     };
     // A geometry's entry in the cut-outs' table: (its UVs' first, its mask
     // layer), or opaque (a solid one, or the buffer full).
@@ -3431,7 +3477,7 @@ void ModelRenderer::build_ray_scene() {
                     bool omm_pending = false;
                     for (const auto index : model.draws_at(level)) {
                         const auto& draw = model.draws[index];
-                        if (!traced(draw, geometry)) continue;
+                        if (!traced(model, index, geometry)) continue;
                         std::uint32_t flags = 0;
                         const auto entry = entry_of(model, index, flags);
                         entries.insert(entries.end(), entry.begin(), entry.end());
@@ -3509,7 +3555,7 @@ void ModelRenderer::build_ray_scene() {
                 if (impl_->hides(queued, draw)) continue;
                 auto& state = model.blas_state[index];
                 if (state == 0) {
-                    if (!traced(draw, geometry)) {
+                    if (!traced(model, index, geometry)) {
                         state = 2;
                         continue;
                     }
@@ -3696,12 +3742,10 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     if (!impl_->uploaded || impl_->depth_batches.empty() || !impl_->depth_binding) return;
     auto& impl = *impl_;
     const bool shadow = kind != DepthPassKind::camera;
-    // The sun's cascades with shadows by rays: the cut-outs alone (the rest
-    // the rays see, build_ray_scene).
-    bool rays_cast = false;
-#ifdef OPENRTS_HAS_RAY_QUERY
-    rays_cast = kind == DepthPassKind::sun_shadow && ray_shadows_wanted();
-#endif
+    // The untraced cascades (shadows by rays): what the rays do not see
+    // alone. The sun's other cascades take everything (the light shafts
+    // and the glass read them; until 2026-11-30 they left out the moving
+    // primitives the rays saw).
     {
         // The view-projection, and for the camera's pass the frame's portals.
         struct {
@@ -3735,15 +3779,7 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     ids.reserve(impl.depth_id_total);
     for (const auto& batch : impl.depth_batches) {
         if (batch.shadow_only && !shadow) continue;
-#ifdef OPENRTS_HAS_RAY_QUERY
-        if (rays_cast) {
-            const auto& model = *batch.model;
-            const auto index = static_cast<std::size_t>(batch.draw - model.draws.data());
-            if (index < model.blas_state.size() && model.blas_state[index] == 1) continue;
-        }
-#else
-        static_cast<void>(rays_cast);
-#endif
+        if (casters == DepthCasters::untraced && in_rays(*batch.model, static_cast<std::size_t>(batch.draw - batch.model->draws.data()))) continue;
         if ((casters == DepthCasters::still && batch.moving) || (casters == DepthCasters::moving && !batch.moving)
             || (casters == DepthCasters::trains && !batch.train))
             continue;

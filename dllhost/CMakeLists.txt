@@ -15,6 +15,7 @@ set(OPENRTS_DLLHOST_OUTPUT "" CACHE PATH "Where the executable goes")
 add_executable(openrts-dllhost32
     src/main.cpp
     src/host.cpp
+    src/host_keys.cpp
     src/exports.cpp)
 target_compile_features(openrts-dllhost32 PRIVATE cxx_std_20)
 target_include_directories(openrts-dllhost32 PRIVATE "${OPENRTS_SOURCE_ROOT}/include")
@@ -42,6 +43,7 @@ endif()
 # (tests/dllhost_test.cpp).
 add_library(openrts_fake_loco SHARED test/fake_loco.cpp test/fake_loco.def)
 target_compile_features(openrts_fake_loco PRIVATE cxx_std_20)
+target_link_libraries(openrts_fake_loco PRIVATE shell32)
 target_compile_definitions(openrts_fake_loco PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 set_property(TARGET openrts_fake_loco PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 if(MSVC)

@@ -1280,6 +1280,55 @@ std::vector<Bytes> encode_train_state(const std::uint32_t train, const ByteView 
     return out;
 }
 
+Bytes encode_handover_ask(const HandoverAsk& ask) {
+    WireWriter w;
+    w.u32(ask.train);
+    w.u32(ask.into);
+    w.u8(ask.why);
+    return w.take();
+}
+
+std::optional<HandoverAsk> decode_handover_ask(const ByteView body) {
+    WireReader r(body);
+    HandoverAsk a;
+    a.train = r.u32();
+    a.into = r.u32();
+    a.why = r.u8();
+    if (!r.ok() || a.train == 0 || a.into == 0) return std::nullopt;
+    return a;
+}
+
+std::vector<Bytes> encode_handover(const std::uint32_t into, const std::uint32_t seat, const ByteView state) {
+    constexpr std::size_t most = 12000;
+    const auto parts = static_cast<std::uint16_t>((std::max<std::size_t>)(1, (state.size() + most - 1) / most));
+    std::vector<Bytes> out;
+    for (std::uint16_t p = 0; p < parts; ++p) {
+        WireWriter w;
+        w.u32(into);
+        w.u32(seat);
+        w.u16(p);
+        w.u16(parts);
+        const auto from = static_cast<std::size_t>(p) * most;
+        const auto count = (std::min)(most, state.size() - (std::min)(from, state.size()));
+        w.bytes(state.subspan(from, count));
+        out.push_back(w.take());
+    }
+    return out;
+}
+
+std::optional<HandoverPart> decode_handover(const ByteView body) {
+    WireReader r(body);
+    HandoverPart p;
+    p.into = r.u32();
+    p.seat = r.u32();
+    p.part = r.u16();
+    p.parts = r.u16();
+    if (!r.ok() || p.into == 0 || p.parts == 0 || p.part >= p.parts) return std::nullopt;
+    const auto rest = r.bytes(r.remaining());
+    p.bytes.assign(rest.begin(), rest.end());
+    return p;
+}
+
 std::optional<TrainStatePart> decode_train_state(const ByteView body) {
     WireReader r(body);
     TrainStatePart p;
@@ -2154,6 +2203,7 @@ Bytes encode_helper_note(const HelperNote& n) {
     w.u32(n.user);
     w.u8(n.value);
     w.text_u32(n.nick);
+    if (n.seat != 0) w.u32(n.seat);
     return w.take();
 }
 
@@ -2165,9 +2215,10 @@ std::optional<HelperNote> decode_helper_note(const ByteView body) {
         n.user = r.u32();
         n.value = r.u8();
         n.nick = r.text_u32();
+        if (r.remaining() >= 4) n.seat = r.u32();
     });
     const auto kind = static_cast<std::uint8_t>(n.kind);
-    if (!ok || kind < 1 || kind > 6 || n.nick.size() > 64) return std::nullopt;
+    if (!ok || kind < 1 || kind > 7 || n.nick.size() > 64) return std::nullopt;
     return n;
 }
 

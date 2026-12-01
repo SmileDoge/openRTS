@@ -38,7 +38,18 @@ std::string tape_line(const TapeRecord& r) {
         static_cast<int>(r.kind), static_cast<int>(r.season), static_cast<int>(r.weather), r.ep ? 1 : 0,
         static_cast<double>(r.speed_limit), r.equalising * psi, static_cast<double>(r.ordinate));
     if (n <= 0) return {};
-    return std::string(buffer, static_cast<std::size_t>(n) < sizeof buffer ? static_cast<std::size_t>(n) : sizeof buffer - 1);
+    std::string line(buffer, static_cast<std::size_t>(n) < sizeof buffer ? static_cast<std::size_t>(n) : sizeof buffer - 1);
+    if (r.klub_permitted >= 0.0f) {
+        // The КЛУБ's permitted speed and why, before the line's end.
+        std::string why = r.klub_why;
+        for (auto& c : why)
+            if (c == '#' || c == '\r' || c == '\n') c = ' ';
+        char permitted[32];
+        std::snprintf(permitted, sizeof permitted, "#%0.0f#", static_cast<double>(r.klub_permitted));
+        if (line.size() >= 2 && line.compare(line.size() - 2, 2, "\r\n") == 0) line.resize(line.size() - 2);
+        line += permitted + why + "\r\n";
+    }
+    return line;
 }
 
 std::string tape_file_name(const std::tm& started, const std::string_view series) {
@@ -84,8 +95,8 @@ std::optional<TapeRecord> parse_tape_line(std::string_view line) {
         start = hash + 1;
     }
     if (count < 45) return std::nullopt;
-    double v[47]{};
-    const std::size_t read = (std::min)(count, std::size_t{47});
+    double v[48]{};
+    const std::size_t read = (std::min)(count, std::size_t{48});
     for (std::size_t i = 0; i < read; ++i) {
         if (!number(fields[i], v[i])) return std::nullopt;
     }
@@ -123,6 +134,8 @@ std::optional<TapeRecord> parse_tape_line(std::string_view line) {
     r.ep = v[41] != 0.0;
     if (count > 45) r.equalising = static_cast<float>(v[45] / psi);
     r.ordinate = count > 46 ? static_cast<float>(v[46]) : -1.0f;
+    if (count > 47) r.klub_permitted = static_cast<float>(v[47]);
+    if (count > 48) r.klub_why = std::string(fields[48]);
     return r;
 }
 

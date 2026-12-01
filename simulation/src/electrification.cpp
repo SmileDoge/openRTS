@@ -487,9 +487,13 @@ std::vector<Electrification::Stretch> Electrification::stretches(const std::uint
 }
 
 bool Electrification::works_on(const formats::EngineDefinition& engine, const LineSupply& supply) {
+    return works_on(std::span<const formats::LineVoltageRange>(engine.line_voltages), supply);
+}
+
+bool Electrification::works_on(const std::span<const formats::LineVoltageRange> voltages, const LineSupply& supply) {
     if (supply.voltage <= 0.0f) return false;
-    if (engine.line_voltages.empty()) return true;
-    return std::any_of(engine.line_voltages.begin(), engine.line_voltages.end(), [&](const formats::LineVoltageRange& r) {
+    if (voltages.empty()) return true;
+    return std::any_of(voltages.begin(), voltages.end(), [&](const formats::LineVoltageRange& r) {
         return supply.frequency >= r.min_frequency && supply.frequency <= r.max_frequency;
     });
 }

@@ -189,6 +189,20 @@ public:
     // at the cab's eye, as before.
     void stand_by(const CabView& cab, std::size_t chair);
     void off() noexcept;
+    // His place in the cab, kept by a saved game and a debug view: seated in
+    // `chair` or standing at `feet` (cab space) by it, the head turned by
+    // `look_yaw` (from the car's way) and `look_pitch`.
+    struct Spot {
+        bool seated = true;
+        std::size_t chair = 0;
+        glm::vec3 feet{0.0f};
+        float look_yaw = 0.0f, look_pitch = -0.05f;
+    };
+    [[nodiscard]] Spot spot() const noexcept {
+        return {.seated = mode_ == Mode::seated, .chair = chair_, .feet = feet_, .look_yaw = look_yaw_, .look_pitch = look_pitch_};
+    }
+    // Put there (inside `cab`), the head turned so from the next update.
+    void put(const CabView& cab, const Spot& spot);
 
     // `car`: the cab car's body this frame (cab shape -> scene). Moves the
     // engineer and puts the camera at his eye; the mouse turns his head.
@@ -281,6 +295,7 @@ private:
     glm::vec3 up_feet_{};         // where he stands then (Pos2; on the shape, on its floor)
     glm::vec3 lean_{}, lean_goal_{}; // the wheel's offset of the head at the chair, cab space
     bool rebase_ = false;         // keep the camera's heading on entering a car
+    bool look_kept_ = false;      // put(): the head as given, not the camera's
     std::optional<std::size_t> pass_;
     std::string prompt_;
     Passage passage_;

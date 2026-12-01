@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <array>
 #include <cstdint>
@@ -92,6 +92,11 @@ struct ShapeDescription {
     std::vector<WalkBox> boxes;          // ESD_Complex, else ESD_Bounding_Box
     std::optional<PickupObject> pickup_object; // our cargo_system's
     std::optional<PickupDescription> pickup;   // cargo_view.hpp: the shape is a pickup
+    // ESD_Dyntrack ( ShapeLength ( m ) CurveSubdivision ( m ) ): the shape is
+    // the piece of track RTS bends along dynamic track (GLOBAL/SHAPES/
+    // dyntrack.s: 20 m, cut every 5 m on a curve).
+    float dyntrack_length{};
+    float dyntrack_subdivision{};
 };
 
 struct ShapeDescriptionResult {

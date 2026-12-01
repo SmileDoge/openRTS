@@ -46,7 +46,8 @@ WorldApplied apply_signals(simulation::SignalSystem& signals, const Snapshot& sn
         }
         simulation::SignalOverride value;
         const auto aspect = static_cast<int>(h.state);
-        if (aspect >= 0 && aspect <= static_cast<int>(formats::SignalAspect::clear_2)) {
+        // Every aspect the server's head has, 8 and 9 too (SignalHeads::apply).
+        if (aspect >= 0 && aspect <= static_cast<int>(formats::SignalAspect::failed)) {
             value.aspect = static_cast<formats::SignalAspect>(aspect);
         }
         value.draw_state = static_cast<int>(h.draw_state);
@@ -152,7 +153,11 @@ bool SignalHeads::apply(simulation::SignalSystem& signals, const SignalHeadState
     if (it == by_item_.end() || it->first != head.item) return false;
     simulation::SignalOverride value;
     const auto aspect = static_cast<int>(head.state);
-    if (aspect >= 0 && aspect <= static_cast<int>(formats::SignalAspect::clear_2)) {
+    // Every aspect the server's head has, 8 (BLOCK_OBSTRUCTED) and 9 (FAILED)
+    // too: left out, the head ran its own script here, whose chain may end
+    // at a head with enabled 0, and gave 1, a КЖ under a green (testers,
+    // the 2026-11-28 event; docs/signals-rts-vs-openrts.md 5.2).
+    if (aspect >= 0 && aspect <= static_cast<int>(formats::SignalAspect::failed)) {
         value.aspect = static_cast<formats::SignalAspect>(aspect);
     }
     value.draw_state = static_cast<int>(head.draw_state);
@@ -208,7 +213,7 @@ void RemoteMotion::add(simulation::TrackNetwork& network, const double time, con
     const bool after_timed = timed_ || last_timed_;
     untimed();
     last_timed_ = false;
-    Sample sample{time, front, speed, 0.0f, std::nullopt};
+    Sample sample{time, front, speed, 0.0f, false, std::nullopt};
     if (!samples_.empty()) {
         const auto& last = samples_.back();
         const double gap = time - last.time;
@@ -257,7 +262,7 @@ void RemoteMotion::add_timed(simulation::TrackNetwork& network, double time, con
         auto at = std::upper_bound(samples_.begin(), samples_.end(), time, [](const double t, const Sample& s) { return t < s.time; });
         const auto& before = *(at - 1);
         if (std::abs(before.time - time) < 1e-4) return;
-        Sample late{time, front, speed, acceleration, std::nullopt};
+        Sample late{time, front, speed, acceleration, true, std::nullopt};
         late.from_previous = track_distance(network, before.front, front, 50.0 + 2.0 * (time - before.time) * 112.0);
         at = samples_.insert(at, late);
         auto& next = *(at + 1);
@@ -266,7 +271,7 @@ void RemoteMotion::add_timed(simulation::TrackNetwork& network, double time, con
     }
     if (!samples_.empty() && std::abs(samples_.back().time - time) < 1e-4) return;
     if (!samples_.empty()) time = std::max(time, samples_.back().time + 1e-3);
-    Sample sample{time, front, speed, acceleration, std::nullopt};
+    Sample sample{time, front, speed, acceleration, true, std::nullopt};
     if (!samples_.empty()) {
         const auto& last = samples_.back();
         // As far as the train can go in twice the gap at 400 km/h, with room.
@@ -360,6 +365,26 @@ void RemoteMotion::tick(const double now) {
     tick_now_ = now;
 }
 
+double RemoteMotion::tangent(const std::size_t k) const {
+    // Timed positions (2026-11-30): the speed at a sample from its
+    // neighbours' places, weighted by their spans (exact for a steady
+    // acceleration), not the speed sent. A sender's speed and its places do
+    // not quite agree (its steps of 0.05 s): the curve broke at each sample,
+    // the drawn speed jumping every 0.1 s while the train sped up or braked
+    // ("поддергивает"), smooth only at a steady speed.
+    const auto& s = samples_[k];
+    if (!timed_ || k == 0 || k + 1 >= samples_.size()) return s.speed;
+    const auto& before = samples_[k - 1];
+    const auto& after = samples_[k + 1];
+    if (!before.timed || !s.timed || !after.timed || !s.from_previous || !after.from_previous) return s.speed;
+    const double h0 = s.time - before.time, h1 = after.time - s.time;
+    if (h0 <= 1e-4 || h1 <= 1e-4 || h0 > 1.0 || h1 > 1.0) return s.speed;
+    const double into = *s.from_previous / h0, out = *after.from_previous / h1;
+    // A stop or a turn there: the speed sent.
+    if (into * out <= 0.0 || s.speed == 0.0f) return s.speed;
+    return (into * h1 + out * h0) / (h0 + h1);
+}
+
 std::optional<simulation::TrackLocation> RemoteMotion::at(simulation::TrackNetwork& network, const double time) const {
     if (samples_.empty()) return std::nullopt;
     const double drawn = this->drawn(time);
@@ -369,7 +394,7 @@ std::optional<simulation::TrackLocation> RemoteMotion::at(simulation::TrackNetwo
         const auto& b = samples_[i];
         if (drawn >= b.time) continue;
         if (!b.from_previous) return a.front; // not joined: wait for b and jump there
-        const auto [way, speed] = between(*b.from_previous, a.speed, b.speed, b.time - a.time, (drawn - a.time) / (b.time - a.time));
+        const auto [way, speed] = between(*b.from_previous, tangent(i - 1), tangent(i), b.time - a.time, (drawn - a.time) / (b.time - a.time));
         simulation::TrackTraveller t(network, a.front.node, a.front.offset, a.front.forward);
         t.move(way);
         return simulation::TrackLocation{t.node(), t.offset(), t.forward()};
@@ -397,7 +422,7 @@ float RemoteMotion::speed_at(const double time) const {
         const auto& b = samples_[i];
         if (drawn >= b.time) continue;
         if (drawn <= a.time || !b.from_previous) return a.speed;
-        const auto [way, speed] = between(*b.from_previous, a.speed, b.speed, b.time - a.time, (drawn - a.time) / (b.time - a.time));
+        const auto [way, speed] = between(*b.from_previous, tangent(i - 1), tangent(i), b.time - a.time, (drawn - a.time) / (b.time - a.time));
         static_cast<void>(way);
         return static_cast<float>(speed);
     }

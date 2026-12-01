@@ -6,6 +6,8 @@ add_library(openrts_trainplugin STATIC
     src/brakes_parameters.cpp
     src/klub_parameters.cpp
     src/legacy_consist.cpp
+    src/legacy_driver.cpp
+    src/dll_world.cpp
     src/native_plugin.cpp)
 openrts_configure_target(openrts_trainplugin)
 target_link_libraries(openrts_trainplugin PUBLIC openrts_simulation openrts_formats openrts_core)

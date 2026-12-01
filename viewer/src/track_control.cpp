@@ -433,7 +433,7 @@ void TrackControl::draw(TrainView& trains, simulation::SignalSystem* signals) {
         if (driven && driven->placed() && driven->front_end()) map_.centre_on(driven->front_end()->pose());
     }
     ImGui::SetNextWindowSize(ImVec2(1150.0f, 720.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(tr("Track control (Ctrl+Alt+F7)###track_control"), &open_)) {
+    if (!ImGui::Begin(read_only_ ? tr("Map (Ctrl+Alt+F7)###track_control") : tr("Track control (Ctrl+Alt+F7)###track_control"), &open_)) {
         ImGui::End();
         return;
     }
@@ -788,6 +788,14 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
         selected_ = id;
         ImGui::TextDisabled(tr("%s (%s, %zu cars)"), it->name.c_str(), role_name(it->role), it->cars);
         if (ImGui::MenuItem(tr("Jump to train"))) trains.follow_train(id);
+        // A player's map: the train's number and name as the server keeps
+        // them, nothing more to do with it.
+        if (read_only_) {
+            if (network_actions_.train_names) {
+                if (const auto title = network_actions_.train_names(id).first; !title.empty()) ImGui::TextDisabled("%s", title.c_str());
+            }
+            break;
+        }
         // A network game: the server's train. Who drives it, its route and
         // the rest are the console window's.
         if (network_actions_.throw_junction) {
@@ -929,7 +937,9 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
         if (ImGui::MenuItem(tr("Teleport here"))) {
             if (const auto at = network_->node_position(n)) request_teleport(world_x(*at), world_z(*at), &*at);
         }
-        if (ImGui::MenuItem(tr("Throw"))) {
+        if (read_only_) {
+            ImGui::TextDisabled("%s", tr("the server's dispatcher throws it"));
+        } else if (ImGui::MenuItem(tr("Throw"))) {
             const auto next = static_cast<std::uint32_t>((state->selected + 1) % (std::max<std::size_t>)(node->branch_count(), 1));
             if (network_actions_.throw_junction) {
                 network_actions_.throw_junction(n, next);
@@ -965,6 +975,7 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
         selected_signal_ = menu_.signal;
         ImGui::TextDisabled(tr("Signal object %u"), menu_.signal);
         if (ImGui::MenuItem(tr("Signal info"))) signal_window_ = menu_.signal;
+        if (read_only_) break;
         if (signals && ImGui::MenuItem(tr("Run all heads every step"), nullptr, false)) signals->set_full_evaluation(true);
         // A network game: the server's signals. The dispatcher's console
         // holds a head at an aspect there, or gives it back to its script.
@@ -1138,13 +1149,13 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
             }
             if (ImGui::MenuItem(tr("Place reverse point"))) add_point(simulation::PlanPointKind::reverse);
             if (ImGui::MenuItem(tr("Place end point"))) add_point(simulation::PlanPointKind::end);
-        } else if (selected_ != 0 && !network_actions_.throw_junction && ImGui::MenuItem(tr("Path for the selected train to here"))) {
+        } else if (selected_ != 0 && !read_only_ && !network_actions_.throw_junction && ImGui::MenuItem(tr("Path for the selected train to here"))) {
             // Single player's path editor; the network's routes are the server's (above).
             start_editing(trains, selected_);
             plan_.points.clear();
             add_point(simulation::PlanPointKind::end);
         }
-        if ((!network_actions_.throw_junction || network_actions_.place_consist) && ImGui::BeginMenu(tr("Put a consist here"))) {
+        if (!read_only_ && (!network_actions_.throw_junction || network_actions_.place_consist) && ImGui::BeginMenu(tr("Put a consist here"))) {
             // Choosing a consist shows it here first (a preview to drag and
             // turn), it is placed on Enter / "Put it here".
             ImGui::InputText(tr("filter"), consist_filter_, sizeof consist_filter_);
@@ -1242,14 +1253,16 @@ void TrackControl::draw_signal_window(simulation::SignalSystem* signals) {
             const simulation::TrackPoint at{.tile_x = p.tile_x, .tile_z = p.tile_z, .x = p.x, .y = p.y, .z = p.z};
             request_teleport(world_x(at), world_z(at), nullptr);
         }
-        ImGui::SameLine();
-        bool overridden = false;
-        for (const auto h : object.heads) overridden = overridden || signals->override_of(h);
-        ImGui::BeginDisabled(!overridden);
-        if (ImGui::Button(tr("Clear the overrides"))) {
-            for (const auto h : object.heads) signals->clear_override(h);
+        if (!read_only_) {
+            ImGui::SameLine();
+            bool overridden = false;
+            for (const auto h : object.heads) overridden = overridden || signals->override_of(h);
+            ImGui::BeginDisabled(!overridden);
+            if (ImGui::Button(tr("Clear the overrides"))) {
+                for (const auto h : object.heads) signals->clear_override(h);
+            }
+            ImGui::EndDisabled();
         }
-        ImGui::EndDisabled();
         constexpr const char* functions[] = {"?", "NORMAL", "SHUNTING", "DISTANCE", "REPEATER", "INFO"};
         constexpr const char* mode_names[] = {"NORMAL", "SHUNT", "FAILED", "EXCL"};
         for (const auto h : object.heads) {
@@ -1301,6 +1314,11 @@ void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signa
     if (ImGui::Button(tr("Centre on me"))) map_.centre(map_x(eye_.x), map_z(eye_.z));
     ImGui::SameLine();
     ImGui::TextDisabled("%s", tr("Ctrl+T: teleport to the cursor"));
+    if (read_only_) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", tr("A view only: the server's dispatcher throws the junctions and sets the signals."));
+        ImGui::PopTextWrapPos();
+    }
     if (placement_.active) {
         ImGui::SeparatorText(tr("Placing a consist"));
         ImGui::TextWrapped("%s", placement_.layout.name.c_str());
@@ -1377,7 +1395,7 @@ void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signa
                             settings.obey_info ? tr(", obeys info") : "");
             }
         }
-        ImGui::TextWrapped("%s", tr(trains.path_status(selected->id).c_str()));
+        if (!read_only_) ImGui::TextWrapped("%s", tr(trains.path_status(selected->id).c_str()));
         if (const auto* train = trains.train_by_id(selected->id); train && train->placed()) {
             const auto limit = trains.speed_limits().evaluate(*train, simulation::TrainCategory::passenger);
             if (limit.current > 0.0f) {
@@ -1389,58 +1407,61 @@ void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signa
             }
         }
         if (ImGui::Button(tr("Jump to"))) trains.follow_train(selected->id);
-        ImGui::SameLine();
-        if (editing_ && ImGui::Button(tr("Stop editing"))) {
-            editing_ = false;
-        } else if (!editing_ && ImGui::Button(trains.dispatcher().plan(selected->id) ? tr("Edit path") : tr("Create path"))) {
-            start_editing(trains, selected->id);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Cancel path"))) {
-            trains.clear_path(selected->id);
-            editing_ = false;
-        }
-        // Not for the train driven already; the label says the player moves
-        // over (testers 2026-11-22: "Drive" pressed by chance, the cab dead).
-        if (selected->role != TrainView::Role::driven && ImGui::Button(tr("Move into this train")))
-            message_ = trains.set_role(selected->id, TrainView::Role::driven);
-        if (selected->role != TrainView::Role::driven) {
-            // RTS's Cast to PLAYER / STATIC / TRAFFIC: what the train is now.
-            int cast = selected->role == TrainView::Role::ai ? 2 : selected->live ? 0 : 1;
-            const char* casts[] = {tr("player's: its systems working"), tr("static: everything still"), tr("traffic: goes by its path")};
-            ImGui::SetNextItemWidth(260.0f);
-            if (ImGui::Combo(tr("Kind##cast"), &cast, casts, 3)) {
-                if (cast == 0) message_ = trains.set_live(selected->id, true);
-                if (cast == 1) {
-                    message_ = trains.set_role(selected->id, TrainView::Role::standing);
-                    if (message_.empty()) message_ = trains.set_live(selected->id, false);
+        // A player's map: nothing to change on a train.
+        if (!read_only_) {
+            ImGui::SameLine();
+            if (editing_ && ImGui::Button(tr("Stop editing"))) {
+                editing_ = false;
+            } else if (!editing_ && ImGui::Button(trains.dispatcher().plan(selected->id) ? tr("Edit path") : tr("Create path"))) {
+                start_editing(trains, selected->id);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Cancel path"))) {
+                trains.clear_path(selected->id);
+                editing_ = false;
+            }
+            // Not for the train driven already; the label says the player moves
+            // over (testers 2026-11-22: "Drive" pressed by chance, the cab dead).
+            if (selected->role != TrainView::Role::driven && ImGui::Button(tr("Move into this train")))
+                message_ = trains.set_role(selected->id, TrainView::Role::driven);
+            if (selected->role != TrainView::Role::driven) {
+                // RTS's Cast to PLAYER / STATIC / TRAFFIC: what the train is now.
+                int cast = selected->role == TrainView::Role::ai ? 2 : selected->live ? 0 : 1;
+                const char* casts[] = {tr("player's: its systems working"), tr("static: everything still"), tr("traffic: goes by its path")};
+                ImGui::SetNextItemWidth(260.0f);
+                if (ImGui::Combo(tr("Kind##cast"), &cast, casts, 3)) {
+                    if (cast == 0) message_ = trains.set_live(selected->id, true);
+                    if (cast == 1) {
+                        message_ = trains.set_role(selected->id, TrainView::Role::standing);
+                        if (message_.empty()) message_ = trains.set_live(selected->id, false);
+                    }
+                    if (cast == 2) message_ = trains.set_role(selected->id, TrainView::Role::ai);
                 }
-                if (cast == 2) message_ = trains.set_role(selected->id, TrainView::Role::ai);
             }
-        }
-        // A traffic train's speed and rates (its own; the scenario's keep theirs).
-        if (selected->role == TrainView::Role::ai) {
-            auto now = trains.traffic_tuning(selected->id, true);
-            float kmh = now.max_speed * 3.6f;
-            bool changed = false;
-            ImGui::SetNextItemWidth(160.0f);
-            changed |= ImGui::DragFloat(tr("Top speed, km/h##traffic"), &kmh, 0.5f, 5.0f, 300.0f, "%.0f");
-            ImGui::SetNextItemWidth(160.0f);
-            changed |= ImGui::DragFloat(tr("Speeding up, m/s2##traffic"), &now.acceleration, 0.01f, 0.05f, 3.0f, "%.2f");
-            ImGui::SetNextItemWidth(160.0f);
-            changed |= ImGui::DragFloat(tr("Slowing down, m/s2##traffic"), &now.deceleration, 0.01f, 0.05f, 3.0f, "%.2f");
-            changed |= ImGui::Checkbox(tr("Couples to cars standing on its way##traffic"), &now.couple);
-            changed |= ImGui::Checkbox(tr("Stops at every platform##traffic"), &now.stop_at_platforms);
-            if (now.stop_at_platforms) {
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(110.0f);
-                changed |= ImGui::DragFloat(tr("stands, s##traffic"), &now.platform_wait, 1.0f, 5.0f, 1800.0f, "%.0f");
+            // A traffic train's speed and rates (its own; the scenario's keep theirs).
+            if (selected->role == TrainView::Role::ai) {
+                auto now = trains.traffic_tuning(selected->id, true);
+                float kmh = now.max_speed * 3.6f;
+                bool changed = false;
+                ImGui::SetNextItemWidth(160.0f);
+                changed |= ImGui::DragFloat(tr("Top speed, km/h##traffic"), &kmh, 0.5f, 5.0f, 300.0f, "%.0f");
+                ImGui::SetNextItemWidth(160.0f);
+                changed |= ImGui::DragFloat(tr("Speeding up, m/s2##traffic"), &now.acceleration, 0.01f, 0.05f, 3.0f, "%.2f");
+                ImGui::SetNextItemWidth(160.0f);
+                changed |= ImGui::DragFloat(tr("Slowing down, m/s2##traffic"), &now.deceleration, 0.01f, 0.05f, 3.0f, "%.2f");
+                changed |= ImGui::Checkbox(tr("Couples to cars standing on its way##traffic"), &now.couple);
+                changed |= ImGui::Checkbox(tr("Stops at every platform##traffic"), &now.stop_at_platforms);
+                if (now.stop_at_platforms) {
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(110.0f);
+                    changed |= ImGui::DragFloat(tr("stands, s##traffic"), &now.platform_wait, 1.0f, 5.0f, 1800.0f, "%.0f");
+                }
+                if (changed) {
+                    now.max_speed = kmh / 3.6f;
+                    trains.set_traffic_tuning(selected->id, now);
+                }
+                if (ImGui::Button(tr("Defaults##traffic"))) trains.set_traffic_tuning(selected->id, {});
             }
-            if (changed) {
-                now.max_speed = kmh / 3.6f;
-                trains.set_traffic_tuning(selected->id, now);
-            }
-            if (ImGui::Button(tr("Defaults##traffic"))) trains.set_traffic_tuning(selected->id, {});
         }
         if (editing_) {
             ImGui::TextWrapped(tr("Editing: right-click the track for start, waiting, reverse and end points; a junction to switch it "
@@ -1540,6 +1561,8 @@ void TrackControl::draw_electrification_panel(TrainView& trains) {
         }
     }
     ImGui::TextDisabled(tr("Grey: wire without voltage (a dead or neutral stretch)."));
+    // A player's map: the sources as they are, not switched.
+    ImGui::BeginDisabled(read_only_);
     ImGui::Checkbox(tr("A section with several sources feeds what the engine works on"), &electro.automatic_sources);
     ImGui::SameLine();
     ImGui::TextDisabled(tr("(RTS in an activity)"));
@@ -1573,6 +1596,7 @@ void TrackControl::draw_electrification_panel(TrainView& trains) {
             ImGui::EndCombo();
         }
     }
+    ImGui::EndDisabled();
     // The console: the substations switched by the server (RTS's console
     // "Электроснабжение"); more in the server window and its console
     // (power, substation, section).

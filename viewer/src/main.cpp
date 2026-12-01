@@ -201,7 +201,7 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
         report_status("waiting " + route);
         // An openRTS server answers it and lets an openRTS player in without
         // a train (docs/net.md, "Players and helpers"); rts_server.exe leaves it.
-        connection.send(net::id(net::Package::openrts_hello), net::encode_openrts_hello());
+        connection.send(net::id(net::Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
     }
 
     bool collecting = false;
@@ -236,6 +236,27 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
                     report_status("loading");
                     connection.send(net::id(net::Package::snapshot), {});
                     asked = true;
+                }
+                // A train the server runs given to us (docs/car-architecture.md
+                // step 5 part 6): at its controls as the server's helper; the
+                // note goes on to the session with the world.
+                // An owner of a train (docs/train-owners.md): its world too,
+                // at its controls or waiting for its openRTS.
+                if (package.id == net::id(net::Package::helper)) {
+                    if (const auto note = net::decode_helper_note(package.body);
+                        note && note->kind == net::HelperKind::helping &&
+                        (note->value == static_cast<std::uint8_t>(net::HelperState::helping) ||
+                         note->value == static_cast<std::uint8_t>(net::HelperState::owner) ||
+                         note->value == static_cast<std::uint8_t>(net::HelperState::owner_away))) {
+                        std::cout << "net: train " << note->train << (note->value == static_cast<std::uint8_t>(net::HelperState::helping)
+                                                                          ? " given to us, run by the server"
+                                                                          : " is ours with others")
+                                  << "; asking for the world" << std::endl;
+                        report_status("loading");
+                        connection.send(net::id(net::Package::snapshot), {});
+                        asked = true;
+                        early.push_back(std::move(package));
+                    }
                 }
                 continue;
             }
@@ -274,6 +295,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     // --view first: it sets what to open and the conditions; later flags win.
     std::string view_mode;
     std::string view_content;
+    std::filesystem::path view_save;
     for (std::size_t i = 0; i + 1 < flags.size(); ++i) {
         if (flags[i] != "--view") continue;
         std::string error;
@@ -294,6 +316,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             view_mode = "--" + view->mode;
             view_content = view->content;
         }
+        // Its saved game (a train in it), beside it: started from.
+        if (!view->save.empty()) view_save = file.parent_path() / std::filesystem::path(std::u8string(view->save.begin(), view->save.end()));
         options.view = std::move(view);
     }
     if (mode == "--view") {
@@ -308,6 +332,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     std::string train_path;
     bool track_control = false;
     int start_state = -1;
+    bool start_chocks = false; // --chocks: the player's train on chocks when its consist has none
     std::filesystem::path situation; // --situation
     int start_view = 0;              // --spawn
     bool realistic_air = false;      // --realistic-air
@@ -343,6 +368,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             // The DLLs' start state, as an activity's TrainState.
             const auto& value = flags[++i];
             start_state = value == "cold" ? 0 : value == "on" ? 1 : -1;
+        } else if (flags[i] == "--chocks") {
+            start_chocks = true;
         } else if (flags[i] == "--activity" && has_value) {
             activity_name = std::string(flags[++i]);
         } else if (flags[i] == "--load" && has_value) {
@@ -522,6 +549,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         } else if (flags[i] == "--compress-textures" && has_value) {
             const std::string value(flags[++i]);
             options.compress_textures = value == "off" ? 0 : value == "memory" ? 1 : 2;
+        } else if (flags[i] == "--save-view-after" && has_value) {
+            options.save_view_after = std::atof(std::string(flags[++i]).c_str());
         } else if (flags[i] == "--save-game-after" && i + 2 < flags.size()) {
             const double after = std::atof(std::string(flags[++i]).c_str());
             options.save_game_after = std::pair{after, std::string(flags[++i])};
@@ -550,8 +579,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.ground_bounce = static_cast<float>(std::atof(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--material-view" && has_value) {
             const std::string view(flags[++i]);
-            const char* names[] = {"none", "base", "roughness", "metallic", "normal", "ao", "emissive"};
-            for (int k = 0; k < 7; ++k) {
+            const char* names[] = {"none", "base", "roughness", "metallic", "normal", "ao", "emissive", "rays-sun", "rays-lamps", "rays-pick"};
+            for (int k = 0; k < 10; ++k) {
                 if (view == names[k]) options.material_view = k;
             }
         } else if (flags[i] == "--auto-exposure" && has_value) {
@@ -628,6 +657,9 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         }
         path = server_route;
     }
+
+    // A debug view with a train: its saved game, unless --load gives one.
+    if (load_game.empty() && !view_save.empty()) load_game = view_save;
 
     // --load: a saved game (docs/saves.md). Its header names the route, the
     // scenario and the clock: the world starts so, the save goes over it.
@@ -729,6 +761,13 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             }
         }
     }
+    // The shared content the route's .trk mounts (ORTSAddMountRoutePath: a
+    // converted ZDS route's ZDS_General) shows under its own folders.
+    if (mode == "--route") {
+        for (const auto& mount : openrts::formats::mount_route_paths(*vfs, target->path))
+            std::cout << "content: ROUTES/" << mount.name << " mounted onto " << target->path.str()
+                      << (mount.error.empty() ? std::string() : " failed: " + mount.error) << '\n';
+    }
     const auto stats = vfs->stats();
     std::cout << "content: " << target->root.string() << " -> " << target->path.str() << " (" << stats.sources
               << " sources, " << stats.files << " files)\n";
@@ -822,7 +861,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
 
     const openrts::viewer::SceneContent content{
         .vfs = vfs, .watching = watching, .consist = consist, .path = train_path, .track_control = track_control,
-        .start_state = start_state, .situation = situation, .start_view = start_view, .realistic_air = realistic_air,
+        .start_state = start_state, .start_chocks = start_chocks, .situation = situation, .start_view = start_view, .realistic_air = realistic_air,
         .save_situation = save_situation, .root = target->root, .snapshot = snapshot, .connection = connection,
         .early = std::move(early), .console = mp_console, .activity = activity, .activity_folder = activity_folder,
         .load_game = load_game, .activity_name = activity_name};

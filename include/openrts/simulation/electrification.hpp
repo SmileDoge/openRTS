@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <utility>
+#include <span>
 #include <vector>
 
 #include <openrts/core/vfs.hpp>
@@ -163,6 +164,8 @@ public:
     // outside the listed ranges near substations (Chernyshevsk up to 3.8 kV
     // against the VL10k's 2.5..3.5 kV).
     [[nodiscard]] static bool works_on(const formats::EngineDefinition& engine, const LineSupply& supply);
+    // The same by its WorksOnLineVoltages alone (none: any line).
+    [[nodiscard]] static bool works_on(std::span<const formats::LineVoltageRange> voltages, const LineSupply& supply);
 
 private:
     [[nodiscard]] float source_voltage(const formats::ElectroPowerSource& source, const TrackPoint& where) const;

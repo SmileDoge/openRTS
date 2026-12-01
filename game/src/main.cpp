@@ -1,4 +1,4 @@
-// openrts_game: the game's one window. The menu, the route setup and the
+﻿// openrts_game: the game's one window. The menu, the route setup and the
 // simulation itself live in this process; openrts_viewer stays the headless
 // capture and CI viewer.
 
@@ -86,6 +86,7 @@ int main(int argc, char* argv[]) {
             play_route = std::string(args[++i]);
         } else if (args[i] == "--consist") {
             play_consist = std::string(args[++i]);
+            options.capture_ui = true; // the menu is all interface
         }
     }
     if (!play_route.empty() && !shell.play(play_route, play_consist)) {

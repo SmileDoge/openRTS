@@ -87,7 +87,16 @@ public:
     WeatherParticleRenderer& operator=(const WeatherParticleRenderer&) = delete;
 
     [[nodiscard]] bool ready() const noexcept;
-    void render(WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view, const WeatherParticles& weather);
+    // `single_sample`: into a one-sample frame of the target format over
+    // the camera's depth pre-pass (an upscaler's output: DLAA), not the
+    // scene's pass.
+    void render(WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view, const WeatherParticles& weather,
+                bool single_sample = false);
+    // After render() this frame: the same particles into an R8 mask, one
+    // sample, over the camera's depth pre-pass (depth_format, read only):
+    // how much of each pixel they cover, for the temporal AA and DLSS to
+    // take this frame there over the history. false: none drawn.
+    bool render_mask(WGPURenderPassEncoder pass);
     // How many particles a frame draws at `amount` (tests, the report).
     [[nodiscard]] static std::uint32_t count(float amount, bool snow) noexcept;
 

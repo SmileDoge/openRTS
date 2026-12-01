@@ -50,6 +50,14 @@ struct Module {
 // Loads `path`, reads DLLVersion and resolves the entry points; does not
 // call InitRTSLibrary. Returns false with module.error set on failure.
 bool load_module(Module& module, const std::wstring& path, std::wstring* exports = nullptr);
+// host_keys.cpp: the module's imports of USER32's GetAsyncKeyState and
+// GetKeyState answer no key down while the game has not got the keyboard
+// (set_game_keyboard, StepRequest::keyboard); the count patched.
+int guard_keyboard(HMODULE module);
+void set_game_keyboard(bool has) noexcept;
+// Their imports of SHELL32's ShellExecuteA / W do nothing here: what they
+// asked to open, as "openrts-open: <what>" lines for the game's log.
+std::wstring take_shell_asked();
 // Compares the DLLVersion answers with the host's layouts; "" when they match.
 std::wstring layout_mismatch(const Module& module);
 // Decides how RTS would run the module (0x5364D0): directly, through the

@@ -200,6 +200,7 @@ bool load_module(Module& module, const std::wstring& path, std::wstring* exports
         module.error = L"LoadLibrary: " + last_error_text();
         return false;
     }
+    guard_keyboard(module.handle);
     auto proc = [&](const char* name) -> void* {
         void* p = reinterpret_cast<void*>(GetProcAddress(module.handle, name));
         if (p && exports) {
@@ -290,7 +291,7 @@ void Host::log(const std::wstring& line) {
     log_ += L'\n';
 }
 
-std::wstring Host::take_log() { return std::exchange(log_, {}); }
+std::wstring Host::take_log() { return std::exchange(log_, {}) + take_shell_asked(); }
 
 void Host::prepare_fpu() {
     // RTS (C++ Builder) runs with 64-bit precision. Exceptions stay masked
@@ -1447,6 +1448,7 @@ void Host::regroup(CarMirror& player, const bool players) {
 bool Host::step(const StepRequest& request, StepReply& reply) {
     day_time_ = request.day_time;
     night_ = request.night != 0;
+    set_game_keyboard(request.keyboard != 0);
     train_reversed_ = request.train_direction == 0;
     air_temperature_ = request.air_temperature;
     set_direction_ = 0;
@@ -2387,13 +2389,15 @@ void Host::collect_car(CarMirror& car, CarOutput& out) {
         // right after: the ED9M's door lamp went back on when it stayed 0.
         if (action == abi::gm_door_open || action == abi::gm_door_close) {
             const std::uint32_t open = action == abi::gm_door_open ? 1u : 0u;
-            // The sides (1 right, 2 left) are the sending car's: a car turned
-            // the other way in the train (Flags bit 0 not as the sender's)
-            // has that side's doors under the other GlobalID. openRTS: an
-            // ED4M's turned third car opened its doors on the far side.
-            const bool sender_flipped = (car.wagon()->flags & 1) != 0;
+            // The sides (GlobalID 1, 2) are those of a car that is not turned:
+            // a turned car (Flags bit 0) has that side's doors under the other
+            // GlobalID (an ED4M's turned third car opened the far side). A DLL
+            // in a turned cab sends its side so already: the ED4M's rear head
+            // car sends 2 for its left doors. Taken as the sender's side, the
+            // rear cabs of the ED4M and ER9P opened the far side (testers
+            // 2026-11-30).
             for (auto& other : cars_) {
-                const bool turned = ((other->wagon()->flags & 1) != 0) != sender_flipped;
+                const bool turned = (other->wagon()->flags & 1) != 0;
                 const std::uint32_t id = turned && (m.id == 1 || m.id == 2) ? 3u - m.id : m.id;
                 for (std::size_t k = 0; k < other->doors.size(); ++k) {
                     auto& door = other->doors[k];

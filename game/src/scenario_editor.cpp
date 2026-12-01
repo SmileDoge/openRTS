@@ -785,7 +785,9 @@ struct ScenarioEditor::Impl {
                 for (const auto& path : paths) {
                     if (core::fold_case(path.file) != core::fold_case(service->path)) continue;
                     ImVec2 previous;
+                    ImVec2 before_previous;
                     bool has_previous = false;
+                    bool has_before = false;
                     for (const auto& point : path.points) {
                         formats::ActivityPoint position;
                         position.tile_x = point.position.tile_x;
@@ -794,9 +796,17 @@ struct ScenarioEditor::Impl {
                         position.y = point.position.y;
                         position.z = point.position.z;
                         const ImVec2 at = map->screen(to_track(position));
-                        if (has_previous) draw->AddLine(previous, at, IM_COL32(255, 190, 80, 160), 2.0f);
+                        if (has_previous) {
+                            draw->AddLine(previous, at, IM_COL32(255, 190, 80, 160), 2.0f);
+                            before_previous = previous;
+                            has_before = true;
+                        }
                         previous = at;
                         has_previous = true;
+                    }
+                    if (has_before) {
+                        trackmap::draw_direction_arrow(draw, previous, before_previous, accent,
+                                                       IM_COL32(0, 0, 0, 200), 6.0f);
                     }
                     break;
                 }
@@ -2731,6 +2741,26 @@ struct ScenarioEditor::Impl {
                 }
                 if (ImGui::Checkbox("Модальное##msg_modal", &modal)) {
                     set_node_values(node, "ShowModal", {modal ? "1" : "0"});
+                    touch();
+                }
+                const auto message_value = [&](const char* name) {
+                    for (const auto& child : node.children)
+                        if (core::fold_case(child.name) == name)
+                            return child.values.empty() ? std::string() : child.values[0];
+                    return std::string();
+                };
+                std::string buttons = message_value("buttons");
+                std::string colour = message_value("colour");
+                ImGui::TextColored(text_dim, "Кнопки");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (text_input("##msg_buttons", buttons, 64)) {
+                    set_node_values(node, "Buttons", {buttons.c_str()});
+                    touch();
+                }
+                ImGui::TextColored(text_dim, "Цвет");
+                ImGui::SetNextItemWidth(-1.0f);
+                if (text_input("##msg_colour", colour, 32)) {
+                    set_node_values(node, "Colour", {colour.c_str()});
                     touch();
                 }
             }

@@ -1,4 +1,4 @@
-#include <openrts/ui/fonts.hpp>
+﻿#include <openrts/ui/fonts.hpp>
 
 #include <filesystem>
 #include <string>

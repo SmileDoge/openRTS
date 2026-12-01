@@ -772,11 +772,15 @@ struct ConsistEditor::Impl {
         if (!library) return;
         float total = 0.0f;
         for (const auto& car : cars) total += car.length + 0.15f;
-        float at = -total * 0.5f;
+        // Consist entries run from the train's front to its rear.  The preview
+        // looks along +X, so the first car sits at +X and later cars extend
+        // towards -X; laying them the other way made mirrored section shapes
+        // (2ES6, VL80) face each other instead of outwards.
+        float at = total * 0.5f;
         for (std::size_t i = 0; i < cars.size(); ++i) {
             const auto& car = cars[i];
-            const float centre = at + car.length * 0.5f;
-            at += car.length + 0.15f;
+            const float centre = at - car.length * 0.5f;
+            at -= car.length + 0.15f;
             if (car.shape.empty()) continue;
             const auto path = core::VirtualPath::parse(car.shape);
             if (!path) continue;

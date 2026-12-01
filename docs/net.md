@@ -240,9 +240,11 @@ others see them:
   cab of his; the Train panel lists them with "Drive" as a reserve. Own
   trains placed while the player's DLLs run join their host, as a part cut
   off does: a DLL is bound when the player first gets in and goes on after
-  he leaves. Track control is not there in a network game: the server and
-  its dispatchers own the track; nor are the Train panel's paths, consists
-  and situations. Each own train sends its position, look and sound by
+  he leaves. In a network game Track control is the player's map, a view
+  only (2026-11-30): the trains, junctions and signals as they are, the
+  signal info window, "Teleport here" (the menu and Ctrl+T); nothing is
+  thrown, set, placed or changed there, the server and its dispatchers own
+  the track. Nor are the Train panel's paths, consists and situations. Each own train sends its position, look and sound by
   itself. Its DLLs start in the snapshot's state: "Холодный" 0 (cold, the
   handbrake on), "Включен" 1, "Движется" running, as `rts1.exe` (`0x5026FC`
   reads the train byte `+2`). The server changes the state by itself: a
@@ -321,6 +323,30 @@ trains' streams the same way.
   DLL host, which keeps it parked by its key with its DLL's state; when it
   comes back (that train cut and the part given to us, or the whole train)
   its DLL goes on as it left it, without a new `Init`.
+- **Two players' trains (the handover, 2026-11-30, openRTS's own).** When
+  both players and the server have it (hello feature 16), the one whose
+  train is taken in keeps playing it:
+  - before the server tells B the train is no longer his, it asks him for
+    its cars (`0x45E4 openrts_handover_ask`, why 1). B's openRTS sends their
+    state as its simulation has it (`TrainView::own_state`: the cars' air,
+    brakes, modules, every DLL's saved state as RTS keeps it in a saved
+    game) with the cars' uids, zlib-packed in parts (`0x45E3
+    openrts_handover`), and the car he drove from;
+  - the server passes it to A; A's openRTS lays it over its own state of
+    those cars, found by uid (`merge_handover`: their motion stays A's), so
+    B's engine goes on as it was, not from a fresh `Init`;
+  - the server then makes B A's helper, seated in the cab he drove from
+    (`TrainView::help` with that car): his hands work that engine's DLL on
+    A's computer, which simulates the whole train (B's engine's own
+    traction, its 367 set as he sets it);
+  - a later cut whose part holds B's cab gives that part back to him: A
+    hands its cars over the same way (why 2), A's part is taken away, B
+    helps no more and the part is his to drive;
+  - without it on either side, B loses the train as in RTS. Checked
+    2026-11-30 on one computer (server and two players on TestRoute_RTS):
+    a ЧС2 backed into another, then two `mdd VL80s-001`: B's two sections
+    with their 2 DLL states went into A's train (1 KB), B sat in his front
+    section's cab, the server's cut gave them back with A's state.
 
 **The rest of the server's world:**
 - **Pause** (`0x4616`): time and trains stand; nothing is sent, as RTS.
@@ -395,7 +421,18 @@ kept for the server's list); the console's dispatcher packages (stage 3 and
 ## Players and helpers (openRTS's own, 2026-11-15)
 
 Between openRTS's server and openRTS players; `rts1.exe` and
-`rts_server.exe` never see these packages.
+`rts_server.exe` never see these packages. Since 2026-11-30 a newer
+openRTS is a train's owner instead of a helper (`docs/train-owners.md`).
+
+**A train the server runs** (2026-11-30, car-architecture.md step 5 part
+6): the server is its engineer (user 0, the nick «сервер»). A player
+given it gets `helper` "helping" for it, not `train_assign`; his openRTS,
+waiting for a train of its own, asks for the world on that note. The
+server sends him its cab (`helper_cab`) for the car he watches, takes his
+hand (`helper_input`), and sends everyone its motion (`0x45EE`,
+`train_pos`), sounds (`sound_trigger`, `sound_values`), cars' views
+(`openrts_car_view`) and its helpers their F5 (`openrts_helper_cars`), as
+an owner's openRTS does.
 
 - **Hello** (`0x45F4 openrts_hello`, `u16` features, 1: players and
   helpers; then, since 2026-11-16, `u8` 1 when the game is a thunderstorm,

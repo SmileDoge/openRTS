@@ -122,6 +122,18 @@ public:
     // Mounts every *.zip in `directory` with `layer`, and keeps following the
     // directory: archives added, replaced or removed there are (re)mounted.
     void mount_pack_directory(const std::filesystem::path& directory, VfsLayer layer);
+    // Path mounts: the files under the virtual folder `source` (as the
+    // other mounts give them) show under `target` too, read from where they
+    // are (ROUTES/ZDS_General onto ROUTES/ZDS-Kyiv-Poltava: the route's
+    // SHAPES and TEXTURES then hold ZDS_General's as well; a route's .trk
+    // asks for it with ORTSAddMountRoutePath). A path there already keeps
+    // its own file unless `over`. Applied after every folder and archive, in
+    // mount order; one path mount does not see another's files. Returns its
+    // id; build_index() applies it.
+    std::size_t mount_path(const VirtualPath& source, const VirtualPath& target, bool over = false);
+    // Takes a mount away (a folder, an archive or a path mount) by the id
+    // its mount call returned; false: no such mount. build_index() applies it.
+    bool unmount(std::size_t id);
     void build_index();
 
     [[nodiscard]] bool exists(const VirtualPath& path) const;

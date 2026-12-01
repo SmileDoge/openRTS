@@ -29,7 +29,7 @@ struct Instance {
     normal: mat4x4<f32>,
     locals: i32,
     ring: i32,
-    decal: i32,
+    flags: i32,
     portal: i32,
 };
 struct Local {

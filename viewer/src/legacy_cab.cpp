@@ -1,4 +1,4 @@
-#include "legacy_cab.hpp"
+﻿#include "legacy_cab.hpp"
 
 #include <glm/geometric.hpp>
 #include <algorithm>
@@ -34,22 +34,6 @@ std::string lower(std::string_view s) {
     std::string r(s);
     for (auto& c : r) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return r;
-}
-
-// The folder the old DLLs take bass.dll and the Borland runtime from: the
-// content root, its RTS subfolder or the running program's folder, whichever
-// holds rts1.exe (trainplugin::legacy_program_folder).
-std::filesystem::path rts_program_folder(const core::Vfs& vfs, const std::vector<LegacyCarRef>& cars) {
-    for (const auto& car : cars) {
-        if (!car.definition) continue;
-        const auto path = formats::wagon_path(car.folder, car.definition->name, car.definition->engine.has_value());
-        const auto real = vfs.real_path(path, std::filesystem::temp_directory_path() / "openrts");
-        if (!real) continue;
-        // <root>/TRAINS/TRAINSET/<folder>/<file>
-        const auto root = real->parent_path().parent_path().parent_path().parent_path();
-        return trainplugin::legacy_program_folder(root);
-    }
-    return {};
 }
 
 } // namespace
@@ -120,51 +104,12 @@ void cab_log(const std::string& text) {
 std::unique_ptr<LegacyCab> LegacyCab::attach(const core::Vfs& vfs, const std::vector<LegacyCarRef>& cars,
                                              simulation::Train& train, std::string& status, const int start_state,
                                              const core::VirtualPath* route, const bool fresh) {
-    status.clear();
-    bool any = false;
-    for (const auto& c : cars)
-        if (c.definition && c.definition->engine && !c.definition->engine->library_module.empty()) any = true;
-    if (!any) return nullptr;
-    std::vector<trainplugin::LegacyCar> legacy;
-    for (const auto& c : cars) {
-        trainplugin::LegacyCar l;
-        l.definition = c.definition;
-        l.uid = c.uid;
-        l.key = c.key;
-        if (c.definition) l.file = formats::wagon_path(c.folder, c.definition->name, c.definition->engine.has_value());
-        legacy.push_back(std::move(l));
-    }
-    std::string error;
-    auto consist = trainplugin::LegacyConsist::create(vfs, std::filesystem::temp_directory_path() / "openrts", legacy,
-                                                      rts_program_folder(vfs, cars), &error, {}, route);
-    if (!consist) {
-        status = error;
-        cab_log("attach: consist failed: " + error);
-        return nullptr;
-    }
+    auto driver = trainplugin::LegacyDriver::attach(vfs, cars, train, status, start_state, route, fresh);
+    if (!driver) return nullptr;
     std::unique_ptr<LegacyCab> cab(new LegacyCab());
-    std::size_t player = SIZE_MAX;
-    for (std::size_t i = 0; i < cars.size(); ++i) {
-        if (!consist->has_dll(i)) continue;
-        train.set_module(i, consist->controller(i));
-        if (player == SIZE_MAX) player = i;
-    }
-    // A train just made takes its air from Init, as in RTS.
-    const bool entered = fresh ? trainplugin::enter_new_train(*consist, player, train, true, start_state)
-                               : consist->enter(player, train, true, start_state);
-    if (!entered) {
-        status = "enter: " + consist->error() + "\n" + consist->take_messages();
-        cab_log("attach: enter failed: " + status);
-        return nullptr;
-    }
-    for (const auto& m : consist->modules()) {
-        if (m.status < 0) status += "refused: " + trainplugin::utf16_to_utf8(m.path) + "\n";
-    }
-    cab_log("attach: " + std::to_string(cars.size()) + " cars, player " + std::to_string(player) + ", modules " +
-            std::to_string(consist->modules().size()) + (status.empty() ? ", ok" : ", " + status));
-    cab->consist_ = std::move(consist);
-    cab->bind_keys(player);
-    cab->log(cab->consist_->take_messages());
+    cab->driver_ = std::move(driver);
+    cab->bind_keys(cab->driver_->consist().player());
+    cab->take_log();
     return cab;
 }
 
@@ -182,7 +127,7 @@ void LegacyCab::bind_keys(const std::size_t car) {
     }
     // The КЛУБ's buttons on the numeric keypad (key_layout.hpp,
     // klub_numpad): its cab's KLUB_B*ID switches there.
-    const auto* definition = consist_ ? consist_->car_definition(car) : nullptr;
+    const auto* definition = driver_ ? driver_->consist().car_definition(car) : nullptr;
     if (definition && definition->engine) {
         const auto klub = trainplugin::klub_parameters(*definition->engine);
         if (klub.present) {
@@ -204,57 +149,33 @@ void LegacyCab::bind_keys(const std::size_t car) {
     }
 }
 
-namespace {
-
-std::vector<trainplugin::LegacyCar> legacy_cars(const std::vector<LegacyCarRef>& cars) {
-    std::vector<trainplugin::LegacyCar> legacy;
-    for (const auto& c : cars) {
-        trainplugin::LegacyCar l;
-        l.definition = c.definition;
-        l.uid = c.uid;
-        l.key = c.key;
-        if (c.definition) l.file = formats::wagon_path(c.folder, c.definition->name, c.definition->engine.has_value());
-        legacy.push_back(std::move(l));
-    }
-    return legacy;
-}
-
-} // namespace
-
 bool LegacyCab::reconsist(const core::Vfs& vfs, const std::vector<std::vector<LegacyCarRef>>& trains,
                           const std::vector<simulation::Train*>& sims) {
-    if (!consist_ || trains.empty() || sims.size() != trains.size() || !sims[0]) return false;
-    std::vector<std::vector<trainplugin::LegacyCar>> legacy;
-    for (const auto& cars : trains) legacy.push_back(legacy_cars(cars));
-    std::vector<const simulation::Train*> views(sims.begin(), sims.end());
-    const auto before = consist_->player();
-    const bool ok = consist_->reconsist(vfs, std::move(legacy), views);
-    log(consist_->take_messages());
+    if (!driver_) return false;
+    const auto before = driver_->consist().player();
+    const bool ok = driver_->reconsist(vfs, trains, sims);
+    take_log();
     if (!ok) return false;
-    auto& train = *sims[0];
-    const auto& cars = trains[0];
     // What the mouse holds in the player's cab stays held (at its car's new
     // place); in another car it is let go.
-    const auto player = consist_->player();
+    const auto player = driver_->consist().player();
     if (held_ && held_->first == before) held_->first = player; else held_.reset();
     if (drag_ && drag_->car == before) drag_->car = player; else drag_.reset();
     std::map<std::uint64_t, std::uint8_t> going_down;
     for (const auto& [k, v] : going_down_)
         if ((k >> 32) == before) going_down[(static_cast<std::uint64_t>(player) << 32) | (k & 0xFFFFFFFFu)] = v;
     going_down_ = std::move(going_down);
-    for (std::size_t i = 0; i < cars.size(); ++i)
-        if (consist_->has_dll(i)) train.set_module(i, consist_->controller(i));
-    if (player < cars.size()) bind_keys(player);
+    if (player < trains[0].size()) bind_keys(player);
     return true;
 }
 
 bool LegacyCab::enter(const std::size_t car, const simulation::Train& train, const int state) {
-    if (!consist_ || !consist_->has_dll(car) || car == consist_->player()) return false;
+    if (!driver_ || !driver_->consist().has_dll(car) || car == driver_->consist().player()) return false;
     release_keys();
     held_.reset();
     drag_.reset();
-    const bool ok = consist_->enter(car, train, state < 0, state);
-    log(consist_->take_messages());
+    const bool ok = driver_->enter(car, train, state);
+    take_log();
     if (!ok) return false;
     bind_keys(car);
     return true;
@@ -263,18 +184,22 @@ bool LegacyCab::enter(const std::size_t car, const simulation::Train& train, con
 void LegacyCab::log(std::string line) {
     while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
     if (line.empty()) return;
+    // A DLL's ShellExecute (the host opens nothing): for the game to decide.
+    static constexpr std::string_view open_mark = "openrts-open: ";
+    if (line.starts_with(open_mark)) {
+        if (shell_asked_.size() < 16) shell_asked_.push_back(line.substr(open_mark.size()));
+        return;
+    }
     log_.push_back(std::move(line));
     while (log_.size() > 40) log_.pop_front();
 }
 
 const std::array<float, 8>* LegacyCab::sound_variables(std::size_t car) const {
-    const auto* out = consist_ ? consist_->output(car) : nullptr;
-    return out && out->has_engine ? &out->sms_ext : nullptr;
+    return driver_ ? driver_->sound_variables(0, car) : nullptr;
 }
 
 const std::array<float, 8>* LegacyCab::cab_sound_variables(std::size_t car) const {
-    const auto* out = consist_ ? consist_->output(car) : nullptr;
-    return out && out->has_engine ? &out->sms_cab : nullptr;
+    return driver_ ? driver_->cab_sound_variables(car) : nullptr;
 }
 
 const std::array<float, 8>* LegacyCab::aux_sound_variables(std::size_t car, std::size_t library) const {
@@ -282,108 +207,29 @@ const std::array<float, 8>* LegacyCab::aux_sound_variables(std::size_t car, std:
 }
 
 const std::array<float, 8>* LegacyCab::sound_variables(std::size_t train, std::size_t car) const {
-    const auto* out = consist_ ? consist_->output(train, car) : nullptr;
-    return out && out->has_engine ? &out->sms_ext : nullptr;
+    return driver_ ? driver_->sound_variables(train, car) : nullptr;
 }
 
 const std::array<float, 8>* LegacyCab::aux_sound_variables(std::size_t train, std::size_t car, std::size_t library) const {
-    const auto* out = consist_ ? consist_->output(train, car) : nullptr;
-    return out && library < out->aux_sound.size() ? &out->aux_sound[library].vars : nullptr;
+    return driver_ ? driver_->aux_sound_variables(train, car, library) : nullptr;
 }
 
 void LegacyCab::step(const std::vector<const simulation::Train*>& trains, std::vector<Triggers>& posted) {
     posted.assign(trains.size(), {});
-    if (!consist_) return;
-    if (!consist_->step(simulation::train_step, trains, world_)) {
-        log(consist_->take_messages());
-        log(tr("the DLL host stopped: ") + consist_->error());
-        return;
-    }
-    for (std::size_t t = 0; t < trains.size(); ++t) {
-        if (!trains[t]) continue;
-        auto& p = posted[t];
-        const auto n = trains[t]->cars().size();
-        p.exterior.resize(n);
-        p.cab.resize(n);
-        p.aux.resize(n);
-        for (std::size_t i = 0; i < n; ++i) {
-            const auto* out = consist_->output(t, i);
-            if (!out) continue;
-            for (const auto code : out->sound_ext) p.exterior[i].push_back(code);
-            for (const auto code : out->sound_cab) p.cab[i].push_back(code);
-            if (p.aux[i].size() < out->aux_sound.size()) p.aux[i].resize(out->aux_sound.size());
-            for (std::size_t k = 0; k < out->aux_sound.size(); ++k)
-                for (const auto code : out->aux_sound[k].triggers) p.aux[i][k].push_back(code);
-            for (const auto& m : out->messages) {
-                if (!m.text.empty()) log(trainplugin::utf16_to_utf8(m.text));
-                // GM_SMS_POST id: that trigger in the sound of every car of the
-                // train (RTS 0x424488 -> 0x46AF1C).
-                constexpr std::uint16_t gm_sms_post = 5;
-                if (m.action == gm_sms_post && m.id != 0)
-                    for (auto& each : p.exterior) each.push_back(m.id);
-            }
-        }
-    }
-    log(consist_->take_messages());
-}
-
-void LegacyCab::step(const simulation::Train& train, std::vector<std::vector<std::uint32_t>>& triggers,
-                     std::vector<std::vector<std::uint32_t>>& cab_triggers,
-                     std::vector<std::vector<std::vector<std::uint32_t>>>& aux_triggers) {
-    if (!consist_) return;
-    if (!consist_->step(simulation::train_step, train, world_)) {
-        log(consist_->take_messages());
-        log(tr("the DLL host stopped: ") + consist_->error());
-        return;
-    }
-    triggers.resize(train.cars().size());
-    cab_triggers.resize(train.cars().size());
-    aux_triggers.resize(train.cars().size());
-    for (std::size_t i = 0; i < train.cars().size(); ++i) {
-        const auto* out = consist_->output(i);
-        if (!out) continue;
-        for (const auto t : out->sound_ext) triggers[i].push_back(t);
-        for (const auto t : out->sound_cab) cab_triggers[i].push_back(t);
-        if (aux_triggers[i].size() < out->aux_sound.size()) aux_triggers[i].resize(out->aux_sound.size());
-        for (std::size_t k = 0; k < out->aux_sound.size(); ++k)
-            for (const auto t : out->aux_sound[k].triggers) aux_triggers[i][k].push_back(t);
-        for (const auto& m : out->messages) {
-            if (!m.text.empty()) log(trainplugin::utf16_to_utf8(m.text));
-            // GM_SMS_POST id: that trigger in the sound of every car of the
-            // train (RTS 0x424488 -> 0x46AF1C), e.g. the ED9M's door sounds
-            // (105 opening, 106 closing).
-            constexpr std::uint16_t gm_sms_post = 5;
-            if (m.action == gm_sms_post && m.id != 0)
-                for (auto& each : triggers) each.push_back(m.id);
-        }
-    }
-    // The DLL's side of the story while a locomotive does not pull: its
-    // traction controller's answers, twice a second (testers, 2026-11-26).
-    {
-        static std::uint64_t steps = 0;
-        if (++steps % 40 == 1) {
-            if (const auto* first = consist_->output(0)) {
-                char text[256];
-                std::snprintf(text, sizeof text,
-                              "step: throttle %u, reverse %d, force %.0f N, panto %u, main switch %u, diesel %u, speed %.2f m/s",
-                              first->engine.throttle, first->engine.reverse, static_cast<double>(first->engine.force),
-                              static_cast<unsigned>(first->engine.panto), static_cast<unsigned>(first->engine.main_switch),
-                              static_cast<unsigned>(first->engine.diesel_on), static_cast<double>(train.speed()));
-                cab_log(text);
-            }
-        }
-    }
-    log(consist_->take_messages());
+    if (!driver_) return;
+    const bool ok = driver_->step(trains, posted);
+    take_log();
+    if (!ok) log(tr("the DLL host stopped: ") + driver_->consist().error());
 }
 
 const dllhost::CarOutput* LegacyCab::out_of(const std::size_t car) const {
     if (remote_) return remote_->output ? remote_->output(car) : nullptr;
-    return consist_ ? consist_->output(car) : nullptr;
+    return driver_ ? driver_->consist().output(car) : nullptr;
 }
 
 const formats::CabDescription* LegacyCab::cab_of(const std::size_t car) const {
     if (remote_) return remote_->cab ? remote_->cab(car) : nullptr;
-    return consist_ ? consist_->cab(car) : nullptr;
+    return driver_ ? driver_->consist().cab(car) : nullptr;
 }
 
 void LegacyCab::apply_operate(const std::size_t car, const std::uint32_t id, const std::uint32_t state) {
@@ -391,7 +237,7 @@ void LegacyCab::apply_operate(const std::size_t car, const std::uint32_t id, con
         if (remote_->operate) remote_->operate(car, id, state);
         return;
     }
-    if (consist_) consist_->operate(car, id, state);
+    if (driver_) driver_->consist().operate(car, id, state);
 }
 
 void LegacyCab::apply_drag(const std::size_t car, const std::uint32_t id, const float delta, const bool release) {
@@ -399,11 +245,12 @@ void LegacyCab::apply_drag(const std::size_t car, const std::uint32_t id, const 
         if (remote_->drag) remote_->drag(car, id, delta, release);
         return;
     }
-    if (consist_) consist_->drag(car, id, delta, release);
+    if (driver_) driver_->consist().drag(car, id, delta, release);
 }
 
 void LegacyCab::take_log() {
-    if (consist_) log(consist_->take_messages());
+    if (!driver_) return;
+    for (auto& line : driver_->take_log()) log(std::move(line));
 }
 
 std::unique_ptr<LegacyCab> LegacyCab::remote(Remote target, const std::size_t player) {
@@ -424,15 +271,15 @@ void LegacyCab::set_remote_player(const std::size_t car) {
 }
 
 bool LegacyCab::operate_switch(const std::size_t car, const std::uint32_t id, const std::uint32_t state) {
-    if (!consist_) return false;
-    const bool done = consist_->operate(car, id, state);
+    if (!driver_) return false;
+    const bool done = driver_->consist().operate(car, id, state);
     take_log();
     return done;
 }
 
 void LegacyCab::drag_switch(const std::size_t car, const std::uint32_t id, const float delta, const bool release) {
-    if (!consist_) return;
-    consist_->drag(car, id, delta, release);
+    if (!driver_) return;
+    driver_->consist().drag(car, id, delta, release);
     take_log();
 }
 
@@ -442,7 +289,7 @@ std::size_t LegacyCab::car_or_player(const std::size_t car) const {
 
 bool LegacyCab::has_cab(const std::size_t car) const {
     if (remote_) return cab_of(car) && out_of(car);
-    return consist_ && consist_->cab(car) && consist_->output(car) && consist_->has_dll(car);
+    return driver_ && driver_->consist().cab(car) && driver_->consist().output(car) && driver_->consist().has_dll(car);
 }
 
 std::uint32_t LegacyCab::next_state(std::uint32_t id, int direction, bool shift, std::size_t car) {
@@ -717,18 +564,18 @@ void LegacyCab::key(const KeyEvent& event, const std::optional<glm::vec3>& eye) 
 
 void LegacyCab::draw_window(const std::function<void()>& extra) {
 #ifdef OPENRTS_HAS_IMGUI
-    if (!consist_) return;
-    const auto player = consist_->player();
+    if (!driver_) return;
+    const auto player = driver_->consist().player();
     ImGui::SetNextWindowSize(ImVec2(560.0f, 620.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(tr("Cab (locomotive DLL)###legacy_cab"))) {
         ImGui::End();
         return;
     }
-    const auto* out = consist_->output(player);
-    if (!consist_->alive()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s %s", tr("The DLL host stopped:"), consist_->error().c_str());
+    const auto* out = driver_->consist().output(player);
+    if (!driver_->consist().alive()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s %s", tr("The DLL host stopped:"), driver_->consist().error().c_str());
     }
-    for (const auto& m : consist_->modules()) {
+    for (const auto& m : driver_->consist().modules()) {
         const auto path = trainplugin::utf16_to_utf8(m.path);
         const auto slash = path.find_last_of("/\\");
         ImGui::TextDisabled("%s: %s, TS_VERSION %u", path.substr(slash == std::string::npos ? 0 : slash + 1).c_str(),
@@ -747,7 +594,7 @@ void LegacyCab::draw_window(const std::function<void()>& extra) {
         ImGui::Text(tr("Equalising reservoir %.2f atm  brake pipe rate %.3f  independent %.2f"), e.equalising,
                     e.train_pipe_rate, e.independent_brake);
     }
-    const auto* sd = consist_->cab(player);
+    const auto* sd = driver_->consist().cab(player);
     if (sd && out && ImGui::CollapsingHeader(tr("Switches"), ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::InputText(tr("Filter"), filter_, sizeof(filter_));
         const auto filter = lower(filter_);

@@ -1,4 +1,4 @@
-# Train on the track (plan)
+﻿# Train on the track (plan)
 
 Status: done (2026-10-31), except the items under "Not in this step".
 Roadmap step 2: a real consist from the content stands on a
@@ -67,7 +67,16 @@ Extend `docs/reverse/runtime-overview.md`, or a new `docs/reverse/train.md`:
   - bogie positions and pitch from bogie heights;
   - wheel and bogie node animation (`0x4F0BC8`: `wheels*`, `bogie*`),
     wheel radius;
-  - flipped cars.
+  - flipped cars;
+  - the height on the rails (openRTS's own rule, `TrainView::fit_shapes`):
+    the tread (the first WHEELS* node of each name's axle height less the
+    wheel's radius) on the rail head, 0.1..0.5 m; the radius is
+    WheelRadius unless the drawn wheel (`RenderModel::wheel_extent`, half
+    its node's height) is smaller by over 5 cm (2026-11-30: the Д1-770's
+    0.615 against 0.475 lifted it 0.14 m; a WHEELS node often draws more
+    than the wheel, the ВЛ80С's 0.688 against 0.625, so a larger drawn
+    one keeps WheelRadius). The log names a car held at the range's end,
+    one without WHEELS nodes, and one put on its drawn wheel.
 - **Leftovers:**
   - the coupler damping step `0x504648`;
   - the rebasing of offsets;
@@ -1262,8 +1271,15 @@ The train emits events for sound and, later, signals:
   - follows the train (V);
   - free fly stays;
   - cab view is the cab step.
-- **Debug views:** saved views (Ctrl+F6) also record the train: consist, position
-  and speed. A run can then be restarted exactly.
+- **Debug views:** a view saved (Ctrl+F6) with a train in a single player
+  game (2026-11-30) has the game saved beside it (`<view>.save`, docs/saves.md:
+  the trains, their place, state, DLLs, the junctions) and `save = ...` in
+  it; `cab = 1` when the engineer was in the cab. `--view` starts from that
+  save (as `--load`) and, from the cab, keeps the engineer's camera: the same
+  cab's car, his chair (seated) or feet (standing) and the head's turn. A cab
+  picture reopens as it was. `--save-view-after <s>` saves one in automated
+  runs; `OPENRTS_CAB_LOOK_ADD=<yaw>,<pitch>` (radians) turns the head that
+  much more than saved (a check of what depends on the view).
 
 ## 5. Rendering the train
 

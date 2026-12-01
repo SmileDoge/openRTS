@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include <openrts/formats/sound.hpp>
 #include <openrts/simulation/train_lights.hpp>
 
 namespace openrts::simulation {
@@ -103,12 +104,29 @@ struct CarCab {
     std::vector<CabAnimation> animations;
 };
 
+// The car's sounds as its simulation leaves them (cars as entities, step 5
+// part 4): data, not sound objects. What its DLL, a scenario or the train's
+// physics asked of them, queued till the sounds play it (the viewer) or the
+// network sends it; the SMS variables its DLL keeps, as last stepped.
+struct CarSounds {
+    std::vector<std::uint32_t> triggers;                  // the exterior script's discrete triggers
+    std::vector<std::uint32_t> cab_triggers;              // the cab script's (RTSCabinSound)
+    std::vector<std::vector<std::uint32_t>> aux_triggers; // each AuxLibrary's own script's
+    std::vector<formats::SoundEvent> events;              // the run's: joints, junctions
+    std::vector<std::pair<std::uint8_t, float>> flats;    // wheel flats struck: the bogie (its end), mm
+    // Var1..Var8 its DLL set (exterior, cab; each AuxLibrary's own), after
+    // its last step; none: no DLL steps the car here.
+    std::optional<std::array<float, 8>> vars, cab_vars;
+    std::vector<std::array<float, 8>> aux_vars;
+};
+
 // Everything a car has besides its physics (that is the train's CarState).
 struct CarComponents {
     CarDoors doors;
     CarLights lights;
     CarPantographs pantographs;
     CarCab cab;
+    CarSounds sounds;
 };
 
 } // namespace openrts::simulation

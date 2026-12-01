@@ -180,8 +180,9 @@ waking it and switching back.
 
 `--frame-log <file.csv>` (the viewer): a line a frame, its time since the
 start, the frame in ms, every stage's ms (the names above), the GPU's frame
-when it was read that frame (else blank), the lamps, the lamp shadows and
-the model instances. For stutters: which frames are long and which stage
+when it was read that frame (else blank), the lamps, the lamp shadows,
+the model instances and the shadows' rays pass's GPU ms (blank: not read,
+or no rays). For stutters: which frames are long and which stage
 took it.
 
 **GPU times need the GPU awake.** With `--fps-limit 30` the video card

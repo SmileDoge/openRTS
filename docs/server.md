@@ -36,6 +36,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--max-players <n>` | places: a new player beyond so many connected is refused (`0x4702`, as with `--no-admit`); one coming back under his nick and the dispatcher's consoles are not counted against it; 0 (the default): no limit |
 | `--autosave <minutes>` | every train on the track saved as the placement `autosave` so often and at the stop (2 by default, 0 never); at the start the last run's kept as `autosave-previous` (Placements) |
 | `--discord-join`, `--public-address <host:port>` | openRTS players' Discord profiles get "Join" with that address (none given: the one each player connected to); net.md, "Joining from Discord" |
+| `--server-runs-trains` | experimental: the server runs the trains it gives openRTS players (their physics and DLLs here, the players at the controls as its helpers; car-architecture.md, step 5 part 6; the window's "The server runs the players' trains", the console's `serverruns on\|off`) |
 | `--no-fast-positions` | the players send their trains' positions as RTS, every 1.5 s, not 10 times a second (net.md, "Fast positions"; the window's "Fast train positions", the console's `fastpos on\|off` at any time) |
 | `--udp-positions` | experimental: those positions by UDP on the same port number where it gets through, else TCP (net.md, "Positions by UDP"; the window's "Positions by UDP (experimental)", the console's `udppos on\|off`) |
 | `--dispatcher-password <text>` | the dispatcher's console from another computer logs in with it (none: only from this one; "The dispatcher's console (in the game)" below) |
@@ -190,6 +191,8 @@ before step 7, TRAFFIC).
 | `signal type <type> normal on\|off` | the type shown as normal (its heads count for their signal's aspect; the console's "Отображать как поездной") |
 | `signal save` | the defaults and the types shown as normal into the server's copy of the route database (`<data>/server/<route>/<file>.rtsdb`, the one before kept as `.bak`): the console's "Сохранить всё" for the signals; the server reads that copy first from then on |
 | `couple <train> <train>` | the second joins the first where they stand end to end (the nearest ends within 50 m), as `rts_server.exe` couples a LOOSE train run into another: `0x460F` to everyone, the first's owner too |
+| `runby <train> server\|client` | who runs it (docs/car-architecture.md, step 5 part 6): the server (its physics here, its DLLs in the 32-bit host beside the server, its places sent to everyone as an owner's openRTS sends them) or its player's client; for now a train no player has |
+| `hand <train> <switch> <state>` | a switch of the cab of a train the server runs to a state (its DLL's CanSwitch / Switched) |
 | `cut <train> <car>` | cut before car `car` (from 0): the cars from it on are a train of their own, kind and owner as the train's; `0x460E` to everyone, the owner too |
 | `helper <nick> <train\|off>` | the player is the helper (помощник машиниста) on the train's cab, or no more (openRTS players: "Helpers" below) |
 | `kick <nick>`, `admit on\|off`, `quit` | |
@@ -279,7 +282,19 @@ openRTS itself is the console (the user's choice, 2026-11-09):
   `rts_server.exe` `0x40C52C`) and tells everyone else. The server sets
   those of its own trains (no player's) itself. A hand switch on foot is
   asked (`0x4642`) and refused when locked, reserved or occupied.
-- The window "Пульт ДСП":
+- The window "Пульт ДСП" (three tabs from 2026-11-29, testers: "the trains
+  placed, dispatching to the fore"): the time and the pause above them;
+  - **"Диспетчеризация"**: on the left the trains by number and name alone,
+    their colour what they do (moves, stands, route set, route waits); on
+    the right the picked one's route only: its queue, the routes it can
+    take (the list as tall as the window), "Задать", the route to a signal
+    and its cancel, a waiting route; every train's queue folded below;
+  - **"Поезда и расстановка"**: the trains' table, the picked one's number,
+    name, notes, driver, head and way, kind, removal; a new train; the
+    placement generator (the `generate` command); the placements;
+  - **"Сервер"**: the players and messages, the signals, the log and the
+    commands.
+  What each holds:
   - the time, the pause, setting the time;
   - the trains (number, kind, driver, speed, route): picking one centres
     the map on it; give it to a player, take it back, remove it, set or
@@ -437,6 +452,41 @@ last run's is kept as `autosave-previous`: after a crash or a restart
 trains stand as they stood. Written whole, then put in place of the old
 file: a crash while saving leaves the last one.
 
+**The placement generator** (2026-11-29, testers): `generate [n]
+[any|passenger|freight|engines] [mass A-B] [length A-B] [at <text>]
+[nodepots] [anyline] [noengine] [seed N]`, the window's "Поезда" tab
+"Генератор расстановки" and the dispatcher's console ("Поезда и
+расстановка") put n trains (10) made from the installation's consists by
+the rules, one a track, at random, numbered from the lowest free; then
+`placement save <name>` keeps it as any placement.
+- The consists: `TRAINS/CONSISTS_RTS`, `CONSISTS` and the folders under
+  them (the MDD build keeps its freight trains in "Грузовые поезда
+  РЖД/..."), those whose cars are installed; within the mass (t) and the
+  length (m) asked (0: no bound). Their summary is read on a thread of its
+  own from the server's start (the MDD build's 2800 consists take some 12
+  s): until then `generate` answers that they are still being read. Kinds:
+  passenger (a passenger car, or a multiple unit), freight (a freight car,
+  no passenger one), engines (an engine alone: up to 4 sections, 70 m).
+  A multiple unit: its cars all engines (RTS's ЭР9 and ЭД9М trailers are
+  engines too) and not an engine alone.
+- The places: the route database's station tracks (as the ЭК's, the
+  longest stretch on one node) and the TDB's named sidings whose two ends
+  lie on one node ("Павловск-I ТЧэ п.52"; not САУТ's "%…"); `at` keeps
+  those whose station or siding name has the text. By the name (unless
+  `nodepots`): a depot's track ("депо", "ТЧ…", "ПТОЛ") the engines alone;
+  a stabling one ("отстой") engines, multiple units or passenger cars,
+  "отстой лок" engines, "МВПС" / "ДМВ" multiple units.
+- The line (unless `anyline`): an electric engine only where the line
+  over the place's middle is live and of a kind it works on (its
+  WorksOnLineVoltages: DC under DC, AC under AC); a siding named "[Н/Э]"
+  has no wire whatever the line's data say; a diesel anywhere.
+- A rake (no engine: the MDD build's freight and mail trains) on a station
+  track gets an engine at its head (unless `noengine`): an engine alone of
+  50 t and more (not a draisine) that works under the line there and
+  leaves the train room; on a stabling track the rake stands alone.
+- What it tells: a line a train (what, where, t, m, the line over it,
+  depot / stabling), how many consists and places fit.
+
 Checked: `openrts.content.server_kuban` saves Kuban's train named and
 numbered, clears the track, puts it back (number, name, notes, kind,
 state, cars, its place within 0.5 m) and reads the file as a console
@@ -447,7 +497,11 @@ not itself) puts it, `placement get` marks it `from`; an upload of 41
 trains in several parts written as sent; the autosave and the last run's
 kept. `openrts.server` reads the single player's older file, writes and
 reads the new fields, resolves includes (a loop, a missing one) and the
-upload's lines back to the text.
+upload's lines back to the text. The generator: on Kuban 8 trains within
+50-700 t and 10-250 m, none electric where no line hangs, the placement
+saved, cleared and loaded back; on Pavlovsk the "ТЧэ" sidings got engines
+alone (diesels on the "[Н/Э]" ones), "отстой лок" engines, "МВПС" / "ДМВ"
+multiple units, every electric one under the AC line.
 
 ## What it does
 
@@ -675,6 +729,8 @@ the clients load them, `simulation::Electrification`).
   else takes them.
 - **It ends** when the helper or the engineer leaves, the train is given to
   another, taken back or removed, or either side says so; both are told.
+- **Owners** (2026-11-30, `docs/train-owners.md`): a newer openRTS is a
+  train's owner, not a helper: `owner <train> <nick> [off]`.
 - `docs/net.md`, "Players and helpers", has the client's side.
 
 ## The code

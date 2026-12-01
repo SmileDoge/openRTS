@@ -22,6 +22,46 @@ routes (`openrts-track-check`). Implemented in `formats` (`track_sections`,
 
 ### CONFIRMED
 
+- **The files (2026-11-30, disassembly).** The route's `.trk` may name the
+  global file: `UseTSection ( name )` (`0x407A29`; none: `tsection.dat`).
+  The loader `0x483694` reads `<root>GLOBAL\<name>` (sections and shapes),
+  then the route's own `tsection.dat` in its folder (the folder the `.tdb`
+  is read from; `TrackSections`, `SectionIdx`: dynamic track's sections).
+  So a route with its own rails can keep a global file of its own beside
+  the shared one instead of replacing it. No installed route uses
+  `UseTSection`; openRTS does not read it yet.
+- **Dynamic track (2026-11-30).** RTS reads the world object `Dyntrack`
+  (`dyntrack` among its world types) and draws it by bending a piece of
+  track: `GLOBAL/SHAPES/dyntrack.s` (20 m along +z: ballast, sleepers,
+  rails, snow), whose `.sd` gives `ESD_Dyntrack ( ShapeLength ( 20.0 )
+  CurveSubdivision ( 5.0 ) )`. No installed route has dynamic track.
+  openRTS draws it so too (`renderer/src/dynamic_track_shape.cpp`): the
+  piece repeated along the object's sections, the last one cut where the
+  track ends, cut across every 5 m to follow a curve, one model a
+  `Dyntrack` (`<world file>.<UiD>.dyntrack`). The object's sections:
+  `TrackSection ( SectionCurve ( c ) uid a b )`, five, those with uid
+  4294967295 unused; a straight's `a` is its length, a curve's `a` its
+  angle in radians and `b` its radius (CONFIRMED for MSTS by Open Rails's
+  reader, `WorldFile.cs`, and its builder, `DynamicTrack.cs`: the curve's
+  centre to the right for a + angle). A + angle turns to +x, as
+  `tsection.dat`'s (its `A1t500r10d.s` has `SectionCurve ( 500 -10 )` and
+  its rails go to -x). `Elevation` is read, not used (Open Rails does not
+  use it either). Open Rails lays the sections by the object's whole turn
+  (a pitch: the track's grade) but keeps each cross-section level (the
+  mesh turned by the heading alone, no roll); openRTS turns the bent model
+  with the whole object, so on a curve with a grade the cross-section leans
+  by about the grade (under a degree at 0.02).
+- **A route's own sections.** A route's `tsection.dat` keeps its dynamic
+  track's sections in the same form as the world object's, with no
+  `SectionSize`: `TrackSection ( SectionCurve ( c ) index a b )` (`b` 0: a
+  straight of length `a`; else a curve of radius `b`, angle `a` in
+  radians), and `SectionIdx ( n TrackPath ( id count sections… ) … )`, a
+  path a `Dyntrack` (its `SectionIdx`; the track database's vector
+  sections name it as their shape). Open Rails reads them so
+  (`RouteTrackSection`, `TrackPath` in `TrackSectionsFile.cs`). openRTS
+  reads these sections beside the global ones
+  (`formats/src/track_sections.cpp`); before 2026-11-30 it took them for
+  the global form and lost them.
 - **Sections:**
   - `SectionSize (gauge length)` gives a straight;
   - `SectionCurve (radius angle)` gives an arc: `length = |angle| · π/180 ·

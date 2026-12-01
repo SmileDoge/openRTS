@@ -3,7 +3,8 @@
 Status: a design under discussion (2026-11-06). Step 1 (`CarId`) is built
 (2026-11-23, "Step 1: CarId" below), step 2 too (the doors, the lights,
 the pantographs: "Step 2: ..."), step 3 ("Step 3: the cab's state"), step 4 ("Step 4:
-modules"); the rest is not.
+modules"); step 5 is begun ("Step 5: the step leaves the viewer": parts
+1-5 built); the rest is not.
 - The plan it serves is the roadmap step "Cars as entities"
   (`roadmap.md`); the replaceable train systems there build on it.
 - **Proposed** marks what this document suggests; the user's questions are
@@ -350,6 +351,161 @@ What drives a car is one interface, `CarModule` (`train.hpp`, the former
 - **Tests:** `openrts.train` "module blocks" (the block written, restored;
   an old save; another version and another module left out), the rest of
   the suite unchanged.
+
+### Step 5: the step leaves the viewer (begun 2026-11-29)
+
+The aim (the user's answer 6 below): the openRTS server runs the trains,
+DLLs included, the client sends its hand and draws. Today `TrainView`
+(some 13 000 lines) steps the trains and draws them in one class. In
+parts, each built and checked on its own, the trains behaving as before:
+1. **`TrainRun`** (built 2026-11-29, `train_run.hpp`): the simulation's
+   train without the drawing: the `Train`, its role
+   (`TrainRole`: driven, AI, standing), category, the traffic (controller,
+   settings, `TrafficTuning`, waits, platform stops), the sleep of a
+   STATIC consist, its place in the DLL host, remote or not, its scenario
+   service. `TrainView::Unit` is one (its cars' drawing, the interpolation,
+   the helpers' F5 beside). The step's parts: `step_sleep`,
+   `step_traffic` (it returns the couplings the traffic asks for) and
+   `step_physics` (it returns the events, by train, in order). The viewer
+   answers what they return (sounds, messages, couplings, cuts).
+   Test: `openrts.path` runs a traffic train by hand and through the
+   step: the same top speed and end.
+2. **The DLLs' world** (built 2026-11-30, `trainplugin/dll_world.hpp`):
+   `DllWorldFeed` works out what a train's DLLs get of the route (the
+   track items and their walks, the coordinate, the limits, the signals
+   ahead, ALSN's arrays, the ЭК's map) from the simulation's objects
+   (`DllRoute`: the signals, the limits, the signal units, the map;
+   `DllTrainPlace`: the train, its limit and category, driven from the
+   rear). The viewer's `feed_world` adds only what is its own: the time,
+   the keyboard, the tape, the КЛУБ settings and the SMS trigger pairs
+   (its sounds).
+3. **The DLL host and the cab apart** (built 2026-11-30,
+   `trainplugin/legacy_driver.hpp`): `LegacyDriver` owns the consist on
+   the host, attaches to a train, enters a locomotive, regroups after a
+   coupling or a cut, steps and hands out each train's sound triggers,
+   and keeps the world and its feed. `LegacyCab` (viewer) is the cab's
+   input over it: the keys, the mouse, the buttons' return, a helper's
+   hand, the window; a helper's has no driver.
+   Checked: the suite; the Kuban debug view at speed from the rear cab
+   (ALSN's signals and aspects, the items, the coordinate, the ЭК's map,
+   8 of 8 DLLs); two players' trains coupled and cut (ВЛ80С); a cab
+   change on the ЭР9П.
+4. **The cars apart** (built 2026-11-30): a car's sounds as data are a
+   component, `CarSounds` (`car_components.hpp`): the triggers its DLL, a
+   scenario, the cab or the run posted (exterior, cab, each AuxLibrary's),
+   the run's events, the wheel flats struck, queued till the sounds play
+   them or the network sends them; and the SMS variables its DLL left
+   (`TrainView::take_sound_variables` after each DLL step and each frame;
+   a remote train's from its owner). The DLLs' outputs are the driver's
+   (part 3). The viewer keeps the models, the sound objects, the picking.
+   Checked: the variables read from the component against the DLLs'
+   outputs every frame on the Kuban debug view, 6000 car-frames, none
+   apart. A car's cargo (`CarCargo`, its mass) stays the viewer's until
+   the server needs the pickups.
+5. **A world of trains** (built 2026-11-30, `simulation::step_world` in
+   `train_run.hpp`): the step's order the viewer and the server both run
+   each 0.05 s after the DLLs': the meetings (this program's trains first,
+   another computer's after), the sleep of STATIC consists, the traffic
+   and its couplings, the physics and its events, a broken coupler cut,
+   the dispatcher's paths. The owner keeps its trains (the viewer its
+   units, the server its own) and answers through `WorldHooks` what
+   changes them: a coupling merges its runs, a broken coupler splits one,
+   an event plays a sound. Test: `openrts.train` "step_world" (two trains
+   meet, couple, the one left steps on); live: two players' trains
+   coupled and cut (ВЛ80С).
+6. **The server runs a train:** the engineer sends his hand (as a
+   helper's), the server steps it and sends the cab and the motion. In
+   stages:
+   - **6a (built 2026-11-30):** the server's train keeps a `TrainRun`
+     (`run.train`, the copy it always had). `runby <train> server` (the
+     console; a train no player has) attaches its DLLs
+     (`trainplugin::LegacyDriver`, the 32-bit host beside the server, the
+     air as RTS's for a train just taken), and the server steps it 20
+     times a second in `tick`: the line at its pantographs (the
+     dispatcher's line, else one as a client's openRTS loads it), the
+     DLLs' world (`DllWorldFeed` from the server's signals and limits),
+     their step, then `step_world`. Its places go to everyone as an
+     owner's openRTS sends them (`0x45EE` 10 times a second, `train_pos`
+     every 1.5 s). `hand <train> <switch> <state>` works its cab.
+     `OPENRTS_SERVER_RUN_TRACE` logs its speed, forces, air, line and
+     handles each second. Checked: ЭД9М-0062 on TestRoute_RTS, its DLLs
+     Init running (pantographs up, main switch on, 26 kV), the controller
+     to М and I: 109 kN, it moves; its vigilance (nobody at the РБ) then
+     vents the pipe, as with a driver asleep.
+   - **6b (built 2026-11-30):** its engineer is the server's helper. The
+     dispatcher gives the train (`assign`) to an openRTS player: the
+     server tells him he helps on it (`helper` "helping", user 0, the
+     nick «сервер»); his openRTS, still waiting for a train of its own,
+     asks for the world on that note and sits in its first engine's cab
+     (`TrainView::help`). He says which cab he is in (`helper_input`
+     watch), and the server sends that cab as its DLLs show it
+     (`helper_cab`, zlib over the host's `CarOutput`, as an engineer's
+     openRTS packs it: `send_own_cabs`) with its cab's and libraries'
+     triggers; his hand (`helper_input` operate, drag) works its DLLs on
+     the server. Other players may join its controls (`helper` ask). The
+     setting "the server runs the players' trains" (`ServerOptions::
+     server_runs_trains`: `--server-runs-trains`, the console's
+     `serverruns on|off`, the start form's checkbox, off by default)
+     runs every train given to an openRTS player so; the server window's
+     train menu has "Runs it: the server | its player's openRTS".
+     Checked: an ЭД9М the server runs given to EngA: his openRTS came in,
+     sat in car 1, got its cab (790 switches, 1000 displays, 6 screens,
+     2 KB packed) and his hand put the controller at 6 on the server.
+   - **6c (built 2026-11-30):** what the others see and hear of it, as
+     an owner's openRTS sends it (`send_own_looks`): every exterior
+     trigger of its DLLs (`sound_trigger`), the sounds' values every
+     0.2 s when they changed (`sound_values`), each car's lights (its
+     DLL's flags, else its conditions as a PLAYER train's; the night by
+     the server's clock, 6:00 to 20:00 the day) and pipe ends
+     (`openrts_car_view`, on a change and whole every 5 s), its cars'
+     air and forces to its helpers every 0.5 s (`openrts_helper_cars`,
+     F5). Two trains it runs that meet and couple (`step_world`) are
+     coupled as any (`couple_trains`, the simulations joined already):
+     the absorbed one's DLLs are given up and the survivor's regroup (its
+     new cars' DLLs start anew: their state stayed in the other's host).
+     Checked: EngA got its F5, views, 452 triggers and 116 values in a
+     minute; two ЭД9М the server runs, one pulled into the other at
+     10 km/h: coupled, 8 cars.
+   - **6d (built 2026-11-30): the rest of its life.**
+     - Its DLLs as a player's openRTS runs them by default: the realistic
+       air, openRTS's valve over the DLL's, its cab brake devices and
+       КЛУБ, no Brakes.dll (`regroup_dlls`).
+     - A train nobody runs (standing, left: no player's, not the
+       server's) meets the server's in its step, passive, and is taken in.
+       A player's train meets it on his computer, which couples and tells
+       the server (`0x460F`). The server then hands its train over to him
+       as a player's openRTS does (`openrts_handover`: its state lines and
+       every DLL's save, `own_state_text`); its helpers go on at his train's
+       controls.
+     - A coupling of two trains it runs keeps the absorbed one's DLLs'
+       states (saved by car key, put back in the survivor's host after
+       it regroups). A cut (`cut_train`) regroups the train's DLLs and runs
+       the part on here with its own, their states put back; who is at the
+       controls of a cab in the part goes with it.
+     - Its DLLs' ALSN gets the route database's signal units by TDB item,
+       and openRTS's КЛУБ the electronic map (`make_route_data`, from the
+       server's route database).
+     - Checked on TestRoute_RTS: two ЭД9М the server runs coupled (4 of 4
+       DLL states put back) and cut again (the part's 4 of 4); one taken
+       in a standing ЭД9М nobody ran; a ВЛ80С it ran rolled into EngA's
+       standing ВЛ80С: his openRTS coupled, the server handed it over
+       (1228 bytes), his openRTS put its 2 DLL states back.
+
+**Who runs a train** (the user, 2026-11-29): a server setting, the
+default for the trains, "the client" (as today) or "the server", and per
+train in the dispatcher's train menu. A coupling of two players' trains
+under the server makes one train with two engineers, each at his own
+engine's controls (double heading, a banker).
+
+**Threads** (the user, 2026-11-29): the trains' physics in parallel. In a
+step the trains touch each other only at the meetings (couplings), done
+before; then each `Train::step` reads the track and the signals and
+writes only its own. So `step_physics` runs the trains on the task pool,
+each train's events kept apart and joined in the trains' order after
+(the same result whichever thread ran which). The traffic's orders read
+the others' places, so they stay before, in one thread (or on the pool
+against a copy of the places). On the server a train's DLL host is its own
+process already; its steps are asked in parallel the same way.
 
 ## The user's answers (2026-11-24)
 

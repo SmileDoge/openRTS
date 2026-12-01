@@ -41,7 +41,12 @@ struct WeatherParticleRenderer::Impl {
     WGPUBuffer uniform = nullptr;
     WGPUBindGroup group = nullptr;
     WGPURenderPipeline pipeline = nullptr;
+    WGPURenderPipeline mask_pipeline = nullptr; // render_mask: R8, one sample
+    WGPURenderPipeline single_pipeline = nullptr; // render(..., single_sample): over an upscaler's output
+    std::uint32_t drawn = 0;                    // render()'s particles this frame
     ~Impl() {
+        if (mask_pipeline) wgpuRenderPipelineRelease(mask_pipeline);
+        if (single_pipeline) wgpuRenderPipelineRelease(single_pipeline);
         if (pipeline) wgpuRenderPipelineRelease(pipeline);
         if (group) wgpuBindGroupRelease(group);
         if (uniform) wgpuBufferRelease(uniform);
@@ -115,6 +120,22 @@ WeatherParticleRenderer::WeatherParticleRenderer(const WGPUDevice device, const 
         .fragment = &fragment,
     };
     impl.pipeline = wgpuDeviceCreateRenderPipeline(device, &descriptor);
+    // The mask: the most a pixel's drops cover, over the camera's depth
+    // pre-pass (one sample).
+    const WGPUBlendState most{
+        .color = {.operation = WGPUBlendOperation_Max, .srcFactor = WGPUBlendFactor_One, .dstFactor = WGPUBlendFactor_One},
+        .alpha = {.operation = WGPUBlendOperation_Max, .srcFactor = WGPUBlendFactor_One, .dstFactor = WGPUBlendFactor_One},
+    };
+    const WGPUColorTargetState mask_target{.format = WGPUTextureFormat_R8Unorm, .blend = &most, .writeMask = WGPUColorWriteMask_All};
+    const WGPUFragmentState mask_fragment{.module = module, .entryPoint = name("fs_mask"), .targetCount = 1, .targets = &mask_target};
+    WGPURenderPipelineDescriptor mask_descriptor = descriptor;
+    mask_descriptor.multisample = {.count = 1, .mask = ~0u};
+    mask_descriptor.fragment = &mask_fragment;
+    impl.mask_pipeline = wgpuDeviceCreateRenderPipeline(device, &mask_descriptor);
+    // Over DLAA's output (one sample) against the camera's depth pre-pass.
+    WGPURenderPipelineDescriptor single_descriptor = descriptor;
+    single_descriptor.multisample = {.count = 1, .mask = ~0u};
+    impl.single_pipeline = wgpuDeviceCreateRenderPipeline(device, &single_descriptor);
     wgpuPipelineLayoutRelease(pipeline_layout);
     wgpuShaderModuleRelease(module);
 }
@@ -126,9 +147,10 @@ bool WeatherParticleRenderer::ready() const noexcept {
 }
 
 void WeatherParticleRenderer::render(const WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view,
-                                     const WeatherParticles& weather) {
+                                     const WeatherParticles& weather, const bool single_sample) {
     auto& impl = *impl_;
     const auto n = count(weather.amount, weather.snow);
+    impl.drawn = 0;
     if (!ready() || n == 0 || weather.viewport_height <= 0.0f) return;
     Uniform u{};
     u.view_projection = projection * view;
@@ -177,9 +199,22 @@ void WeatherParticleRenderer::render(const WGPURenderPassEncoder pass, const glm
     if (!queue) return;
     wgpuQueueWriteBuffer(queue, impl.uniform, 0, &u, sizeof(u));
     wgpuQueueRelease(queue);
-    wgpuRenderPassEncoderSetPipeline(pass, impl.pipeline);
+    const auto pipeline = single_sample ? impl.single_pipeline : impl.pipeline;
+    if (!pipeline) return;
+    wgpuRenderPassEncoderSetPipeline(pass, pipeline);
     wgpuRenderPassEncoderSetBindGroup(pass, 0, impl.group, 0, nullptr);
     wgpuRenderPassEncoderDraw(pass, n * 6u, 1, 0, 0);
+    impl.drawn = n;
+}
+
+bool WeatherParticleRenderer::render_mask(const WGPURenderPassEncoder pass) {
+    auto& impl = *impl_;
+    if (!impl.mask_pipeline || impl.drawn == 0) return false;
+    wgpuRenderPassEncoderSetPipeline(pass, impl.mask_pipeline);
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, impl.group, 0, nullptr);
+    wgpuRenderPassEncoderDraw(pass, impl.drawn * 6u, 1, 0, 0);
+    impl.drawn = 0;
+    return true;
 }
 
 } // namespace openrts::renderer

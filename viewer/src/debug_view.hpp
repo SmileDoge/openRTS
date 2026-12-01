@@ -27,6 +27,12 @@ struct DebugView {
     std::int32_t season{};
     std::int32_t weather{};
     bool experimental = false;
+    // With a train (single player): its saved game beside the view (a file
+    // name in the view's folder), `--view` starts from it; `cab`: the
+    // engineer was in the cab, the camera is his (the save keeps the cab's
+    // car, his chair or feet and the head's turn).
+    std::string save;
+    bool cab = false;
 };
 
 [[nodiscard]] std::optional<DebugView> load_debug_view(const std::filesystem::path& file, std::string& error);

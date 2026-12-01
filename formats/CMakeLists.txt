@@ -31,7 +31,10 @@
     src/car_spawn.cpp
     src/cargo_file.cpp
     src/cargo.cpp
-    src/cassette.cpp)
+    src/cassette.cpp
+    src/zds_route.cpp
+    src/zds_scenery.cpp
+    src/bmp_tga.cpp)
 openrts_configure_target(openrts_formats)
 target_link_libraries(openrts_formats PUBLIC openrts_core)
 target_link_libraries(openrts_formats PRIVATE ZLIB::ZLIB)

@@ -4,6 +4,7 @@
 // slave, CanSwitch refusals and Switched.
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstring>
 
@@ -123,6 +124,8 @@ void __cdecl Switched(const Locomotive* loco, Engine* eng, unsigned id, unsigned
     if (!s) return;
     if (id == 0) eng->throttle_position = s->state;
     if (id == 2) eng->reverse = s->state == 1 ? 1 : (s->state == 2 ? -1 : 0);
+    // A link opened from a cab (as some DLLs do): the host must not open it.
+    if (id == 2 && s->state == 1) ShellExecuteA(nullptr, "open", "https://example.org/fake-loco", nullptr, nullptr, SW_SHOWNORMAL);
     post(loco->loco_a->sound, static_cast<u16>(100 + id));
 }
 
@@ -198,6 +201,10 @@ void __cdecl Run(ElectricEngine* eng, ElectricLocomotive* loco, unsigned state, 
         wchar_t* text = g_text;
         std::memcpy(&eng->global_msg[2], &text, sizeof(text));
     }
+    // Its import of GetAsyncKeyState (read from the import table) is the
+    // host's, not USER32's (host_keys.cpp): ALSNOn 7 says so.
+    const auto imported = reinterpret_cast<void*>(&GetAsyncKeyState);
+    eng->alsn_on = imported != reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetAsyncKeyState")) ? 7 : 0;
 }
 
 } // extern "C"

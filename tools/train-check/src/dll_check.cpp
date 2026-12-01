@@ -1,4 +1,4 @@
-// openrts-train-check <root> --dll <TRAINSET folder> <eng|wag>[!] ... [--script <file>] [--seconds <s>]
+﻿// openrts-train-check <root> --dll <TRAINSET folder> <eng|wag>[!] ... [--script <file>] [--seconds <s>]
 //
 // Runs legacy RTS locomotive DLLs through openrts-dllhost32 on a straight
 // level test track: the consist is the named .eng / .wag files of one

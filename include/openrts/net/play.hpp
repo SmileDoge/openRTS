@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <array>
 #include <cstdint>
@@ -120,6 +120,49 @@ struct TrainStatePart {
     Bytes bytes;
 };
 [[nodiscard]] std::vector<Bytes> encode_train_state(std::uint32_t train, ByteView state);
+// Coupling two players' trains (openRTS's own, 2026-11-30): the player whose
+// train is taken in becomes the other's helper, seated in the cab he drove
+// from, and hands his cars over as his simulation had them (their air, their
+// modules, their DLLs' saved state: TrainView::own_state); a part with that
+// cab cut off later goes back to him the same way. A player and a server
+// with it say so in their hello; without it on either side the one taken in
+// loses his train, as in RTS.
+constexpr std::uint16_t openrts_feature_handover = 16;
+// A train's owners (2026-11-30, docs/train-owners.md): the player whose
+// train is taken in, the one the dispatcher adds, a player given a train
+// the server runs is its owner, not a helper. The server keeps him on the
+// train while he is away and seats him again (helper, HelperState::owner,
+// with his car) when he and the train's openRTS are in the game; nobody
+// asks the engineer. A player and a server with it say so in their hello;
+// without it on either side he is a helper as before.
+constexpr std::uint16_t openrts_feature_owners = 32;
+
+// 0x45E4 openrts_handover_ask: server -> a train's owner: hand its cars
+// over. u32 train (his, whose cars go), u32 into (the train they go into, or
+// the part given away, as its new owner knows it), u8 why (1: taken into
+// another player's train, 2: a part with another player's cab given to him).
+struct HandoverAsk {
+    std::uint32_t train{};
+    std::uint32_t into{};
+    std::uint8_t why{};
+};
+[[nodiscard]] Bytes encode_handover_ask(const HandoverAsk& ask);
+[[nodiscard]] std::optional<HandoverAsk> decode_handover_ask(ByteView body);
+
+// 0x45E3 openrts_handover: the owner -> server -> the cars' new owner:
+// their state, in parts as 0x45FB (a package holds 0x3C00 bytes at most).
+// u32 into, u32 seat (the uid of the car he drove from, when he goes on as
+// the helper; 0 none), u16 part (0-based), u16 parts, the bytes. The whole:
+// u32 its size, then zlib of "cars=<uid> ..." (the cars in order, as the
+// state numbers them) and TrainView::own_state's lines.
+struct HandoverPart {
+    std::uint32_t into{};
+    std::uint32_t seat{};
+    std::uint16_t part{}, parts{};
+    Bytes bytes;
+};
+[[nodiscard]] std::vector<Bytes> encode_handover(std::uint32_t into, std::uint32_t seat, ByteView state);
+[[nodiscard]] std::optional<HandoverPart> decode_handover(ByteView body);
 // 0x45FC openrts_doors (openRTS's own, 2026-11-21): a train's passenger
 // doors as its owner shows them, a byte per car (bit n: the doors of
 // GlobalID n + 1 open; 1 the right ones, 2 the left). RTS shares none
@@ -633,45 +676,11 @@ struct OpenrtsMotion {
 // (a player), relays it (the server). A server with it sends a player who
 // has it a car's lights only by openrts_car_view (no car_light).
 constexpr std::uint16_t openrts_feature_car_view = 4;
-// Double traction (2026-11-30): the sender keeps a driver's seat on a train
-// another player drives after a coupling, instead of giving its own train
-// up. The server sends openrts_driver_seat and relays openrts_driver_control
-// to the train's owner. An older player or server keeps the RTS behaviour
-// (the absorbed train's owner loses it).
-constexpr std::uint16_t openrts_feature_double_traction = 8;
-
-// openrts_driver_seat (0x45E0, openRTS's own): u32 train, u32 the driver,
-// u8 active (1: he drives `cars` in that train now; 0: he no longer does),
-// u16 count, then u32 each: the car keys of his locomotive group, as
-// SnapshotTrain::cars keeps them through couplings and cuts.
-struct DriverSeat {
-    std::uint32_t train{};
-    std::uint32_t user{};
-    bool active = true;
-    std::vector<std::uint32_t> cars;
-};
-[[nodiscard]] Bytes encode_driver_seat(const DriverSeat& seat);
-[[nodiscard]] std::optional<DriverSeat> decode_driver_seat(ByteView body);
-
-// openrts_driver_control (0x45E1, openRTS's own): a driver's controls for
-// his group, sent to the train's owner: u32 train, u32 seq, f32 throttle,
-// i8 reverser, u8 the 395 brake handle, f32 independent brake, u8 flags
-// (1 sanding, 2 EP brake), f32 EP target. The owner applies them to that
-// group's keyboard controllers; all groups' brake valves act on the one
-// train pipe (the air model arbitrates it physically).
-struct DriverControl {
-    std::uint32_t train{};
-    std::uint32_t seq{};
-    float throttle{};
-    std::int8_t reverser{};
-    std::uint8_t brake{};
-    float independent{};
-    bool sanding = false;
-    bool ep_brake = false;
-    float ep_target{};
-};
-[[nodiscard]] Bytes encode_driver_control(const DriverControl& control);
-[[nodiscard]] std::optional<DriverControl> decode_driver_control(ByteView body);
+// What an openRTS player says it has, in the menu and in the game alike
+// (2026-11-30: the menu's hello said none, and an owner coming back was
+// not known for one till he had the world).
+constexpr std::uint16_t openrts_player_features =
+    openrts_features | openrts_feature_car_view | openrts_feature_handover | openrts_feature_owners;
 // openrts_car_view (0x45E8, openRTS's own, 2026-11-29): a car of a train as
 // its owner shows it, as a whole: u32 train, u32 car, u8 flags (1: the
 // periodic whole, every 5 s), u16 lights then a bit each (the car's Lights
@@ -747,13 +756,31 @@ enum class HelperKind : std::uint8_t {
     helping = 4, // server -> helper: on `train` of `user` (`nick`), `value` a HelperState
     helper = 5,  // server -> engineer: `user` (`nick`) helps on `train` now (`value` 1) or no longer (0)
     drop = 6,    // engineer -> server: `user` helps no more
+    // openrts_feature_owners (docs/train-owners.md, stage 2): player ->
+    // server, his rights for the player `nick` on his trains (`value`:
+    // rights_doors | rights_controls, 0 none). Sent again after each hello.
+    rights = 7,
 };
+constexpr std::uint8_t rights_doors = 1;    // in through a cab's or vestibule's door
+constexpr std::uint8_t rights_controls = 2; // a cab's switches
+// An ask on a server with owners: in through car `seat` (a uid); `value`
+// bit 1: its passenger doors stand open (a multiple unit's vestibule).
 enum class HelperState : std::uint8_t {
     ended = 0,   // not (or no longer) a helper
     waiting = 1, // asked, the engineer has not answered
     helping = 2,
     refused = 3, // the engineer said no
     cannot = 4,  // no such train, nobody drives it, or not an openRTS player
+    // openrts_feature_owners: an owner of `train` at its controls, `user`
+    // (`nick`) the openRTS that runs it (0, «сервер»: the server); an
+    // owner of it whose train's openRTS is not in the game (it stands).
+    owner = 5,
+    owner_away = 6,
+    // A guest aboard `train` (stage 2): in by an owner's "doors" right or
+    // its open passenger doors, at car `seat`; with the "controls" right
+    // his hands work its cab's switches.
+    guest = 7,
+    guest_controls = 8,
 };
 struct HelperNote {
     HelperKind kind = HelperKind::ask;
@@ -761,6 +788,10 @@ struct HelperNote {
     std::uint32_t user{};
     std::uint8_t value{};
     std::u16string nick;
+    // openrts_feature_owners, a trailing u32 when not 0 (to an owner,
+    // HelperState::owner): the car he sits in, by its uid (net::TrainCar).
+    // To the engineer (HelperKind::helper) `value` 2 says an owner.
+    std::uint32_t seat{};
 };
 [[nodiscard]] Bytes encode_helper_note(const HelperNote& note);
 [[nodiscard]] std::optional<HelperNote> decode_helper_note(ByteView body);
@@ -799,5 +830,30 @@ struct HelperInput {
 [[nodiscard]] std::optional<std::u16string> decode_message(ByteView body);
 // 0x4616 pause: suspended or not.
 [[nodiscard]] std::optional<bool> decode_pause(ByteView body);
+
+// Our double-traction packets, kept for saves and older hosts while the v0.54
+// owners' model is the network's own (the server no longer sends them).
+constexpr std::uint16_t openrts_feature_double_traction = 8;
+struct DriverSeat {
+    std::uint32_t train{};
+    std::uint32_t user{};
+    bool active = true;
+    std::vector<std::uint32_t> cars;
+};
+[[nodiscard]] Bytes encode_driver_seat(const DriverSeat& seat);
+[[nodiscard]] std::optional<DriverSeat> decode_driver_seat(ByteView body);
+struct DriverControl {
+    std::uint32_t train{};
+    std::uint32_t seq{};
+    float throttle{};
+    std::int8_t reverser{};
+    std::uint8_t brake{};
+    float independent{};
+    bool sanding = false;
+    bool ep_brake = false;
+    float ep_target{};
+};
+[[nodiscard]] Bytes encode_driver_control(const DriverControl& control);
+[[nodiscard]] std::optional<DriverControl> decode_driver_control(ByteView body);
 
 } // namespace openrts::net

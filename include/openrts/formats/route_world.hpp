@@ -33,6 +33,7 @@ struct RouteEnvironment {
 
 struct RouteDefinition {
     std::string route_id;
+    std::string name; // Name: what menus show (MSTS's, RTS's); empty when not given
     std::filesystem::path root;
     std::optional<RoutePosition> start;
     std::vector<RouteEnvironment> environments;
@@ -46,6 +47,12 @@ struct RouteDefinition {
     // Electrified ( 1 ): RTS gives an electric engine its own voltage on a
     // route without an .electrotype (docs/electrification.md).
     bool electrified = false;
+    // ORTSAddMountRoutePath ( "name" ), openRTS's own, any number of them:
+    // other folders of ROUTES whose SHAPES and TEXTURES the route's objects
+    // are looked up in too, after its own and before GLOBAL's (the ZDS
+    // converter's shared ZDS_General: the game's library converted once;
+    // routes that do not mount it never see it). RTS skips the token.
+    std::vector<std::string> mounted_routes;
     std::string error;
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
 };
@@ -63,6 +70,7 @@ enum class WorldObjectKind {
     level_crossing, // LevelCr: a crossing's shape, gates closed by trains (0x422C18)
     pickup,         // Pickup: a water tower, fuel point ... (drawn at rest)
     car_spawner,    // CarSpawner: road traffic between two road items, no shape file
+    dynamic_track,  // Dyntrack: track laid by its sections, no shape file (RTS bends GLOBAL/SHAPES/dyntrack.s)
 };
 
 [[nodiscard]] const char* to_string(WorldObjectKind kind) noexcept;
@@ -71,6 +79,18 @@ enum class WorldObjectKind {
 struct WorldSignalUnit {
     std::uint32_t sub_object{};
     std::uint32_t track_item{}; // TrItemId (the second value; the first is the database, 0 = TDB)
+};
+
+// A Dyntrack's piece: TrackSection ( SectionCurve ( curved ) UiD a b ), five
+// of them, those with UiD 4294967295 unused. A straight: a = its length (m);
+// a curve: a = its angle (radians, + to the right), b = its radius (m)
+// (MSTS's world file, as Open Rails reads it; PROBABLE for RTS).
+struct DynamicTrackSection {
+    bool curved = false;
+    std::uint32_t section{}; // its TrackSection number in the route's tsection.dat
+    float a{}, b{};
+    [[nodiscard]] bool used() const noexcept { return section != 0xFFFFFFFFu; }
+    [[nodiscard]] float length() const noexcept { return curved ? (a < 0.0f ? -a : a) * b : a; }
 };
 
 struct WorldObjectPlacement {
@@ -127,6 +147,9 @@ struct WorldObjectPlacement {
     float pickup_type_value{};
     std::array<float, 2> pickup_speed_range{};
     std::array<float, 2> pickup_capacity{};
+    // Dyntrack: its sections in order (the used ones), Elevation (read).
+    std::vector<DynamicTrackSection> dynamic_track;
+    float elevation{};
 };
 
 struct WorldTile {
@@ -150,6 +173,16 @@ parse_world_tile_name(std::string_view filename);
 // Through the content VFS: `route` is the route folder (ROUTES/<name>); the
 // .trk is `<name>.trk`, or the only .trk in the folder.
 [[nodiscard]] RouteDefinition load_route_definition(const core::Vfs& vfs, const core::VirtualPath& route);
+// A route's ORTSAddMountRoutePath folders path-mounted onto it
+// (Vfs::mount_path ROUTES/<name> -> the route): the shared content its
+// .trk names shows under its own folders; the index rebuilt when any.
+// Each one's id (0: not mounted, `error` says why).
+struct RouteMount {
+    std::string name;
+    std::size_t id{};
+    std::string error;
+};
+std::vector<RouteMount> mount_route_paths(core::Vfs& vfs, const core::VirtualPath& route);
 [[nodiscard]] WorldTile load_world_tile(const core::Vfs& vfs, const core::VirtualPath& file);
 
 } // namespace openrts::formats

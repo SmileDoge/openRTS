@@ -60,6 +60,9 @@ struct WindowOptions {
     // --save-game-after <s> <name>: save the game once, that long after the
     // loading ended (scripted checks of the saved games).
     std::optional<std::pair<double, std::string>> save_game_after;
+    // --save-view-after <s> (automated runs): a debug view saved once (as
+    // Ctrl+F6), s seconds after the world loaded.
+    std::optional<double> save_view_after;
     // --cab-shadows on|off: this run's shadow map around the cab.
     std::optional<bool> cab_shadows;
     std::int32_t time_of_day = 12 * 3600; // seconds
@@ -104,6 +107,9 @@ struct WindowOptions {
     std::optional<DebugView> view;
     // A menu (openrts_game): the scene draws the whole interface, no viewer panel.
     bool menu = false;
+    // The key the window's size and place are remembered under (empty: the
+    // menu's or the game's).
+    std::string placement_key;
     // The Discord profile (discord_status.hpp); off with --no-discord, and
     // never for a capture.
     bool discord = true;

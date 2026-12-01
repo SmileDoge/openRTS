@@ -1,4 +1,4 @@
-// openrts-path-check <installation root> <route> <consist> [path...] [--seconds N] [--together] [--following M]
+// openrts-path-check <installation root> <route> <consist> [path...] [--seconds N] [--together] [--following M] [--mount <folder|zip>]
 // openrts-path-check <installation root> <route> x --replan      (plan every path from its ends, compare)
 // openrts-path-check <installation root> <route> x --junction N  (a junction, its tracks and their signals)
 //
@@ -94,9 +94,13 @@ int main(int argc, char** argv) {
     bool together = false;
     double following = 0.0;
     bool mileposts = false; // --mileposts: Engine::CurrentMilepost every 10 s
+    std::vector<std::filesystem::path> mounts; // --mount <folder | zip>: a mod's (as the viewer's --mount)
     for (int i = 4; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg == "--seconds" && i + 1 < argc) {
+        if (arg == "--mount" && i + 1 < argc) {
+            const std::string value = argv[++i];
+            mounts.emplace_back(std::u8string(value.begin(), value.end()));
+        } else if (arg == "--seconds" && i + 1 < argc) {
             seconds = std::atof(argv[++i]);
         } else if (arg == "--mileposts") {
             mileposts = true;
@@ -121,6 +125,16 @@ int main(int argc, char** argv) {
     }
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
+    int mount_order = 1000;
+    for (const auto& extra : mounts) {
+        const core::VfsMountOptions mount{.layer = core::VfsLayer::mod, .priority = mount_order++};
+        if (std::filesystem::is_directory(extra)) {
+            vfs.mount_directory(extra, mount);
+        } else {
+            vfs.mount_zip(extra, mount);
+        }
+    }
+    if (!mounts.empty()) vfs.build_index();
     const auto route = *core::VirtualPath::parse("ROUTES/" + route_name);
     std::string error;
     auto network = simulation::TrackNetwork::load(vfs, route, &error);

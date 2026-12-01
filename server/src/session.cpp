@@ -19,6 +19,8 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     s.route_ = ServerRoute::load(settings.root, settings.route, error, settings.data);
     if (!s.route_) return nullptr;
     auto& route = *s.route_;
+    // The placement generator's consists, read on their own thread meanwhile.
+    route.start_consist_summaries();
     for (const auto& note : route.notes()) lines.push_back("note: " + note);
     const auto& counts = route.counts();
     char text[400];
@@ -48,9 +50,12 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     options.public_address = settings.public_address;
     options.max_players = settings.max_players;
     options.fast_positions = settings.fast_positions;
+    options.server_runs_trains = settings.server_runs_trains;
     options.udp_positions = settings.udp_positions;
     s.game_ = std::make_unique<GameServer>(*s.tcp_, options, route.network(), route.signals());
     s.game_->set_electrification(route.electrification());
+    // The trains the server runs itself load their DLLs from the route's content.
+    s.game_->set_content(&route.vfs(), route.route_path(), &route.route_database());
     {
         // The journal names the signals as the route database does.
         std::map<std::uint32_t, std::string> names;

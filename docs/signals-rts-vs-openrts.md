@@ -155,7 +155,7 @@ defaults; right-click on the map: hold an aspect or automatic.
 | | RTS | openRTS |
 |---|---|---|
 | Single player recompute | every frame | when dirty (dependencies), plus stale |
-| MP client signals | shows the server's, runs no scripts | runs its own scripts; server aspects 0..7 forced as overrides, 8/9 local |
+| MP client signals | shows the server's, runs no scripts | runs its own scripts; the server's aspects 0..9 forced as overrides (8/9 since 0.53.5) |
 | MP client's next signal | (client computes Cabin::Signal from shown states, PROBABLE) | own chain along the client's junctions |
 | Hand route | a length along the junctions as they stand | also through named signals by the shortest free way |
 | Junction requests | 0x460A unchecked | refused if locked, held or occupied |
@@ -205,7 +205,9 @@ opened stands at aspect 1.
    to 5 s): the block signal goes to 1 early; fits flicker more than a
    steady КЖ. PROBABLE.
 4. **Aspects 8/9 not forced on the client** — the local script, with
-   enabled 0 at the chain's end, can give 1. PROBABLE.
+   enabled 0 at the chain's end, can give 1. PROBABLE. Fixed in 0.53.5:
+   the client takes every aspect 0..9 of the server's heads
+   (`net::SignalHeads::apply`, `net::apply_signals`).
 5. **The КЛУБ holding an earlier КЖ** (ALSN delay, after_kzh) — stretches a
    transient from 1–4; the rising permitted speed fits the limit coming back.
 6. Client and server content differ (a head with no server state). UNKNOWN.

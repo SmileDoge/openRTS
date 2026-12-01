@@ -24,6 +24,7 @@ CabBrakeNumbers CabBrakeNumbers::brakes_dll() {
     n.service = 0.22f;
     n.emergency_ur = 0.4f;
     n.valve334_rate = 0.5f;
+    n.valve334_overcharge = 0.01f;
     n.independent_steps = {1.0f, 2.0f, 3.0f, 4.0f};
     // 0.1 a step; RTS steps its DLLs about 30 times a second.
     n.independent_release = 3.0f;
@@ -75,7 +76,8 @@ CabBrakeNumbers CabBrakeNumbers::openrts() {
     // V: 0.5 to 0.4 MPa in 4-6 s (p. 102): 0.17-0.25 atm/s, Brakes.dll's
     // 0.22 within. VЭ (Va): 0.5 to 0.45 MPa in 15-20 s (p. 103), 0.03
     // within. The stabiliser: 6.0 to 5.8 in 80-120 s
-    // (docs/reverse/air-brakes-real.md, 9), 0.002 within.
+    // (docs/reverse/air-brakes-real.md, 9), 0.002 within; the 334's
+    // stabiliser as the 395's.
     // The 254: III 0.1-0.13 MPa, VI 0.38-0.4 MPa (§27, p. 115), 1 and 4
     // within. Its I lets the engine's own train brake off (p. 114), not
     // only with BR_BUFERKVT; its II lets the independent brake off at the
@@ -87,6 +89,7 @@ CabBrakeNumbers CabBrakeNumbers::openrts() {
     // behind the air).
     n.cylinder_needle_near = n.cylinder_needle_far = n.cylinder_needle_band = 0.0f;
     n.pipe_needle_fall = 0.0f;
+    n.valve334_overcharge = n.stabiliser;
     return n;
 }
 
@@ -145,7 +148,7 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     bool emergency = false;
     // The 334 (§10, "The 334") as the 395's position its lamps, the ЭПТ's
     // commands and the sounds go by: 0 VI; 1 V, or VЭ with the ЭПТ on (the
-    // pipe held, no venting); 2 III; 3 .. 5 II (3 holding the ЭПТ).
+    // pipe held, no venting); 2 III; 3, 4 II (3 holding the ЭПТ); 5 I.
     std::optional<ValvePosition> valve = c.valve;
     bool hold334 = false;
     if (c.valve334) {
@@ -153,19 +156,43 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
         valve = k <= 0   ? ValvePosition::emergency
               : k == 1   ? (c.ep_on ? ValvePosition::ep_service : ValvePosition::service)
               : k == 2   ? ValvePosition::lap
+              : k >= 5   ? ValvePosition::charge
                          : ValvePosition::running;
         hold334 = k == 3;
-        if (k == 1) {
-            // Braking: the УР down without the ЭПТ; with it the ЭПТ alone.
+        if (k >= 5) {
+            // I: the УР to the main reservoir as the 395's I (Brakes.dll's
+            // is at 8 atm in two seconds), the pipe fed through the relay
+            // valve, not straight.
+            ur += (std::min)((std::max)(n.charge_ur_gain * (mr - ur), 0.0f), n.charge_ur_rate) * dt;
+            ur = (std::min)(ur, mr);
+        } else if (k == 1) {
+            // Braking: the УР down without the ЭПТ; with it the ЭПТ alone,
+            // the pipe lapped as in III (Brakes.dll's: the cylinders full,
+            // the pipe down by its leaks; fed, the distributors let the
+            // cylinders off under the ЭПТ).
             if (!c.ep_on) ur = (std::max)(ur - n.service * dt, 0.0f);
+            else out.feed = false;
             out.braking = true;
         } else if (k == 2) {
             if (ur > air.pipe) ur = (std::max)(ur - n.lap_ur_rate * dt, air.pipe);
             out.feed = false;
         } else if (k >= 3) {
-            // Train and charge: the УР to the charging pressure either way.
+            // II, IIA: the УР up to the charging pressure; down to it fast
+            // only while over the pipe, then an overcharge off slowly as a
+            // stabiliser does. Taken down at 0.5 atm/s all the way, the
+            // pipe fell from 5.7 to 4.5 in 3 s after I and the cars braked
+            // (testers 2026-11-28: the overcharge came off too fast).
             const float top = (std::min)(charging, mr);
-            ur += std::clamp(top - ur, -n.valve334_rate * dt, n.valve334_rate * dt);
+            if (ur < top) {
+                ur = (std::min)(ur + n.valve334_rate * dt, top);
+            } else if (ur > top) {
+                // Fast to 0.1 over the pipe, so the relay keeps feeding it
+                // (chased to the pipe itself, the УР followed it down as it
+                // charged the reservoirs, and fed it nothing).
+                const float fast_to = (std::max)(top, air.pipe + 0.1f);
+                if (ur > fast_to) ur = (std::max)(ur - n.valve334_rate * dt, fast_to);
+                else ur = (std::max)(ur - n.valve334_overcharge * dt, top);
+            }
         } else {
             ur = (std::max)(ur - n.emergency_ur * dt, 0.0f);
             emergency = true;
@@ -374,7 +401,7 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
         const float rising = (s.sounds & 0x20u) ? 0.003f : 0.01f; // on over 0.01 atm/s, off under 0.003
         const bool charging = air.pipe < c.charging - 0.4f || s.pipe_rise > rising;
         sound(0x20, own && at(ValvePosition::running) && air.valve_feed > 0.05f && charging, 126, c.sounds_130);
-        sound(0x40, own && at(ValvePosition::service) && air.pipe > 0.1f, 128, c.sounds_130);
+        sound(0x40, own && (at(ValvePosition::service) || c.saut_venting) && air.pipe > 0.1f, 128, c.sounds_130);
     }
     // The pipe vented at the engine (VI, ЭТ, a stop valve, the ЭПК; Brakes.dll's
     // TrainPipeRate −1.2) while there is air in it.

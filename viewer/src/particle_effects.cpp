@@ -200,14 +200,18 @@ void PrecipitationView::update(const float elapsed, const glm::vec3& eye, const 
 }
 
 void PrecipitationView::render(const WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view,
-                               const float viewport_height) {
+                               const float viewport_height, const bool single_sample) {
     if (own_drawn_ && particles_) {
         weather_.viewport_height = viewport_height;
-        particles_->render(pass, projection, view, weather_);
+        particles_->render(pass, projection, view, weather_, single_sample);
         return;
     }
-    if (!drawn_ || drops_.empty()) return;
+    if (single_sample || !drawn_ || drops_.empty()) return;
     sprites_->render(pass, projection, view, viewport_height, renderer::GlowBlend::over);
+}
+
+bool PrecipitationView::render_mask(const WGPURenderPassEncoder pass) {
+    return own_drawn_ && particles_ && particles_->render_mask(pass);
 }
 
 SmokeView::SmokeView(const WGPUDevice device, const WGPUTextureFormat target_format, std::shared_ptr<const core::Vfs> vfs)

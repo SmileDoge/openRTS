@@ -73,6 +73,11 @@ private:
     std::vector<std::array<float, 2>> uv_offsets_;
 };
 
+// The latitude (degrees, north positive) of a route's tile row and its
+// local z (metres north of the tile's centre): MSTS's world as Goode's
+// homolosine projection.
+[[nodiscard]] double route_latitude(std::int32_t tile_z, double z = 0.0);
+
 // Pure parts, exposed for tests.
 [[nodiscard]] SatelliteState evaluate_satellite(const formats::SkySatellite& satellite,
                                                 double time_of_day,

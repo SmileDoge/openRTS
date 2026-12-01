@@ -146,7 +146,15 @@ fn effects_lamp_shadow_slot(s: u32, world: vec3<f32>, normal: vec3<f32>, frag: v
 // The sun's light reaching a point: what things nearby leave of it, and the
 // clouds (effects_cloud_shadow).
 fn effects_shadow(world: vec3<f32>, normal: vec3<f32>, frag: vec4<f32>) -> f32 {
-    // Rays (ray_shadow, the opaque models) with the maps (the cut-outs too).
+    // On a surface the rays were traced from: theirs, with the untraced
+    // cascades' (what the rays do not see: a cut-out past the masks' 256
+    // layers, a blended body). With all the maps' least the maps' texels
+    // showed: thin casters' shadows (wires, a mast's head) in steps under
+    // the rays' smooth ones (testers 2026-11-29). Before it (glass, a
+    // blended body) the maps for the point, the rays' for behind.
+    if (effects_ray_on_surface(frag)) {
+        return min(effects_ray_shadow(world, normal, frag), effects_untraced_shadow(world, normal, frag)) * effects_cloud_shadow(world);
+    }
     return min(effects_cascade_shadow(world, normal, frag), effects_ray_shadow(world, normal, frag)) * effects_cloud_shadow(world);
 }
 

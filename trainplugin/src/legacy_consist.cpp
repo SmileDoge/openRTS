@@ -127,6 +127,9 @@ struct LegacyConsist::KlubCar {
     std::uint32_t ek_logged_object = ~0u;
     float ek_turn_hold = 0.0f;   // m: the head over a switch the map's way takes off the straight
     float ek_turn_speed = 0.0f;  // m/s: that switch's (switch_speed)
+    // The permitted speed's reason last logged (KlubState::why, its speed).
+    std::uint8_t logged_why = 0xFF;
+    int logged_why_speed = -1;
 };
 
 namespace {
@@ -586,6 +589,14 @@ private:
         controls.emergency = controls.emergency || vent;
         controls.wagons = wagons_;
         const auto o = outputs_.lock();
+        // openRTS's САУТ braking (below): the air goes out through the
+        // valve's exhaust as in V while it takes the УР down and the pipe
+        // follows (testers, the 2026-11-28 event: the САУТ braked silently).
+        {
+            const float asked = o && car_ < o->klub_saut_service.size() ? o->klub_saut_service[car_] : 0.0f;
+            controls.saut_venting = asked > 0.0f && saut_ur_ > 0.0f &&
+                                    (saut_ur_ > controls.charging - asked + 0.01f || inputs.train_pipe > saut_ur_ + 0.05f);
+        }
         std::vector<std::uint16_t>* sounds = nullptr;
         if (o) {
             if (o->own_air.size() <= car_) {
@@ -1419,6 +1430,7 @@ bool LegacyConsist::step(double dt, const std::vector<const simulation::Train*>&
     request.dt = static_cast<float>(dt);
     request.air_temperature = world.air_temperature;
     request.night = world.night ? 1 : 0;
+    request.keyboard = world.keyboard ? 1 : 0;
     // RTS's train direction (train +4 bit 0x40): the way the player's cab
     // faces, its car turned or its Cabin ( x 1 ) turned in it. The leading
     // cab gets the signal (Cabin::Signal), and DLLs read it (RTS_TRAINDIR,
@@ -2360,8 +2372,10 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
                     car.ek_turn_speed = car.ek_turn_hold > 0.0f ? (std::min)(car.ek_turn_speed, v) : v;
                     car.ek_turn_hold = 12.0f;
                 }
-                if (car.ek_turn_hold > 0.0f)
+                if (car.ek_turn_hold > 0.0f) {
                     in.limit = in.limit < 0.0f ? car.ek_turn_speed : (std::min)(in.limit, car.ek_turn_speed);
+                    in.limit_switch = in.limit == car.ek_turn_speed; // KlubWhy: the switch's
+                }
                 float speed = -1.0f, distance = -1.0f;
                 const auto need = [](const float v, const double d) { return v * v + 1.2 * d; }; // v² + 2·0.6 m/s²·d
                 for (const auto& [v, d] : target.limits) {
@@ -2379,6 +2393,9 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
                 }
                 in.next_limit = speed;
                 in.next_limit_distance = distance;
+                // A switch's (its turn at that place), not a speed post's.
+                for (const auto& [d, v] : target.turns)
+                    if (v == speed && std::abs(d - static_cast<double>(distance)) < 0.5) in.next_limit_switch = true;
             }
             in.ek = {.given = true, .matched = target.matched, .has_target = target.has_target, .distance = static_cast<float>(target.distance)};
             if (target.matched && target.has_target && world.route_database && target.unit >= 0
@@ -2415,6 +2432,18 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             test_track > 0 && car.state.track == 0)
             car.state.track = static_cast<std::uint32_t>(test_track) & 0x7Fu;
         simulation::step_klub(car.state, p.settings, in, car.out);
+        // The log: why the permitted speed is what it is, when that changes
+        // (the kind and its speed; a curve's metres run down every step).
+        if (i == leading && in.powered) {
+            const int why_speed = static_cast<int>(std::lround(car.state.why_speed));
+            if (car.state.why != car.logged_why || why_speed != car.logged_why_speed) {
+                car.logged_why = car.state.why;
+                car.logged_why_speed = why_speed;
+                if (const auto text = simulation::klub_why_text(car.state); !text.empty())
+                    std::cout << "КЛУБ: допустимая " << static_cast<int>(std::lround(simulation::klub_why_permitted(car.state))) << " — " << text
+                              << std::endl;
+            }
+        }
         // OPENRTS_KLUB_TRACE=1: what the КЛУБ reckons, once a second.
         if (static const bool trace = std::getenv("OPENRTS_KLUB_TRACE") != nullptr; trace && i == leading) {
             static double clock = 0.0, next = 0.0;
@@ -2840,8 +2869,28 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
             ri.date_day = local.tm_mday;
             ri.date_weekday = local.tm_wday;
         }
+        // Engine::ALSNOn as the train's DLL left it: Brakes.dll's recorder
+        // reads the shared field. The ТУ2's tu2.dll keeps it 1; with SL_SETUP
+        // 0x20 and no ЭПК key Brakes.dll leaves it so, and the "ALSN off on
+        // the move" 12 s rule (КОН) never runs. Ours kept its own 0 and vented
+        // the pipe 12 s after starting on openRTS's brakes (testers
+        // 2026-11-29). Where the DLL does not touch it, it is ours as written
+        // before its Run (alsn_on_word).
+        car.state.alsn_on = out.engine.alsn_on != 0;
         simulation::step_recorder(car.state, p.settings, ri, car.out);
         simulation::recorder_switched(car.state, p.settings, ri, car.out);
+        // OPENRTS_RECORDER_TRACE (a check): each second the recorder's ALSN,
+        // the train DLL's ALSNOn, the КОН timer and its vent.
+        if (static const bool trace = std::getenv("OPENRTS_RECORDER_TRACE") != nullptr; trace) {
+            static double clock = 0.0, next = 0.0;
+            clock += request.dt;
+            if (clock >= next) {
+                next = clock + 1.0;
+                std::printf("recorder %zu: t %.1f SL_SETUP %u powered %d dll ALSNOn %u ALSN %d КОН %.1f vent %d speed %.2f\n", i, clock,
+                            p.settings.setup, ri.powered ? 1 : 0, static_cast<unsigned>(out.engine.alsn_on), car.state.alsn_on ? 1 : 0,
+                            static_cast<double>(car.state.kon_timer), car.out.vent ? 1 : 0, static_cast<double>(ri.speed));
+            }
+        }
         // Brakes.dll's odometer goes on in its Run all the same: the same.
         car.last_var4 = var_bits(4);
         car.last_ep = var_at(40, 0.0f);

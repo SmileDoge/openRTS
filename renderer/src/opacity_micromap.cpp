@@ -95,10 +95,12 @@ BakedMicromaps bake_opacity_micromaps(const float* uvs, const std::size_t triang
                 p[k][0] = (c[0] * w + c[2] * u + c[4] * v) * static_cast<float>(size);
                 p[k][1] = (c[1] * w + c[3] * u + c[5] * v) * static_cast<float>(size);
             }
-            const float x0 = std::floor(std::min({p[0][0], p[1][0], p[2][0]}));
-            const float x1 = std::floor(std::max({p[0][0], p[1][0], p[2][0]}));
-            const float y0 = std::floor(std::min({p[0][1], p[1][1], p[2][1]}));
-            const float y1 = std::floor(std::max({p[0][1], p[1][1], p[2][1]}));
+            // Every texel the rays' filter reads there: the shader takes the
+            // mask between the four nearest texels, so half a texel round.
+            const float x0 = std::floor(std::min({p[0][0], p[1][0], p[2][0]}) - 0.5f);
+            const float x1 = std::floor(std::max({p[0][0], p[1][0], p[2][0]}) + 0.5f);
+            const float y0 = std::floor(std::min({p[0][1], p[1][1], p[2][1]}) - 0.5f);
+            const float y1 = std::floor(std::max({p[0][1], p[1][1], p[2][1]}) + 0.5f);
             MicroState state = MicroState::unknown_opaque;
             if (std::isfinite(x0) && std::isfinite(y0) && std::isfinite(x1) && std::isfinite(y1) && x1 - x0 <= 64.0f && y1 - y0 <= 64.0f) {
                 // Every texel the micro-triangle's box touches (conservative:

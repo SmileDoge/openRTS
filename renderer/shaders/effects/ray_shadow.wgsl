@@ -1,8 +1,10 @@
 // The shadows by rays (ray_scene.hpp), from the camera's pre-pass depth, a
 // pixel at a time, into the mask the main pass reads (common/ray_shadow):
+//   a: the sun's colour through glass (bits 0-23), bit 24 its ray traced;
 //   r: the sun's light (a ray towards a point of the sun's disc widened by
-//      the shadow softness, another point each pixel and frame: the
-//      temporal AA averages them), 1 lit, 0 something between;
+//      the shadow softness, each pixel of a 5 x 5 block another of 25: the
+//      blur's box (effects/ray_shadow_blur) takes them all; turned each
+//      frame when the temporal AA averages them), 1 lit, 0 something between;
 //   lamps: of the pixel's cluster, the three lighting it most that have no
 //      shadow map, a ray to each.
 // Packed (scene_effects.cpp, ray_mask_format): r the lights 0..255 (the sun
@@ -37,10 +39,21 @@ fn cut_out_alpha(c: RayIntersection, entry: vec4<u32>) -> f32 {
     let first = entry.x + c.primitive_index * 3u;
     let b = c.barycentrics;
     let uv = cut_out_uvs[first] * (1.0 - b.x - b.y) + cut_out_uvs[first + 1u] * b.x + cut_out_uvs[first + 2u] * b.y;
-    let size = textureDimensions(cut_out_masks);
-    let wrapped = uv - floor(uv);
-    let texel = min(vec2<u32>(wrapped * vec2<f32>(size)), size - 1u);
-    return textureLoad(cut_out_masks, texel, entry.y & 0xFFFFu, 0).r;
+    // Between the four nearest texels (wrapping), as the drawing filters
+    // it: the nearest one alone cut a mask's edge (a cab's curtain close
+    // up) into texel squares in its shadow (testers 2026-11-29).
+    let size = vec2<i32>(textureDimensions(cut_out_masks));
+    let layer = entry.y & 0xFFFFu;
+    let at = (uv - floor(uv)) * vec2<f32>(size) - vec2<f32>(0.5);
+    let corner = floor(at);
+    let f = at - corner;
+    let t0 = (vec2<i32>(corner) % size + size) % size;
+    let t1 = (t0 + vec2<i32>(1)) % size;
+    let m00 = textureLoad(cut_out_masks, vec2<i32>(t0.x, t0.y), layer, 0).r;
+    let m10 = textureLoad(cut_out_masks, vec2<i32>(t1.x, t0.y), layer, 0).r;
+    let m01 = textureLoad(cut_out_masks, vec2<i32>(t0.x, t1.y), layer, 0).r;
+    let m11 = textureLoad(cut_out_masks, vec2<i32>(t1.x, t1.y), layer, 0).r;
+    return mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y);
 }
 
 // Past this many metres from the eye the cut-outs' textures are not read: a
@@ -88,7 +101,9 @@ fn light_through(origin: vec3<f32>, towards: vec3<f32>, reach: f32, far: bool, o
             continue;
         }
         if ((entry.y >> 24u) == 0u) {
-            if (far || u32(round(cut_out_alpha(c, entry) * 255.0)) > ((entry.y >> 16u) & 0xFFu)) { rayQueryConfirmIntersection(&rq); }
+            // The mask is the drawing's cut-off already (0 or 1 a texel):
+            // solid where the filtered value is half or more.
+            if (far || cut_out_alpha(c, entry) >= 0.5) { rayQueryConfirmIntersection(&rq); }
             continue;
         }
         // A transmission: once a geometry of an instance.
@@ -109,6 +124,22 @@ fn light_through(origin: vec3<f32>, towards: vec3<f32>, reach: f32, far: bool, o
     }
     if (rayQueryGetCommittedIntersection(&rq).kind != 0u) { return vec3<f32>(0.0); }
     return through;
+}
+
+// The sun's disc (widened by the softness to `spread`) as 25 points of a
+// golden-angle spiral (even over it, the radius growing with the index),
+// turned by `turn` (0..1). Pixel p takes point 5 s + t, s = (x + 2 y) mod 5,
+// t = y mod 5: any 5 x 5 block (the blur's box) has all 25, any 5 of a row
+// or a column every radius band. A random point a pixel (the radius and the
+// angle both from one noise) drew a cab curtain's penumbra in dashes along
+// the rows without the TAA (testers 2026-11-29).
+fn sun_point(sun: vec3<f32>, across: vec3<f32>, along: vec3<f32>, spread: f32, p: vec2<i32>, turn: f32) -> vec3<f32> {
+    let x = u32(p.x) % 5u;
+    let y = u32(p.y) % 5u;
+    let i = 5u * ((x + 2u * y) % 5u) + y;
+    let r = sqrt((f32(i) + 0.5) / 25.0) * spread;
+    let a = 6.2831853 * turn + 2.3999632 * f32(i);
+    return normalize(sun + (across * cos(a) + along * sin(a)) * r);
 }
 
 // A lamp with a shadow map of its own (SceneEffects::choose_lamp_shadows).
@@ -133,13 +164,19 @@ fn ray_shadow(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let world = world_at(p, size);
-    // The surface's normal from the nearer neighbours on each axis.
-    let right = world_at(min(p + vec2<i32>(1, 0), vec2<i32>(dims) - 1), size);
+    // The surface's normal from the nearer neighbours on each axis; at the
+    // frame's edge the one inside it (the pixel itself as its own neighbour,
+    // nearest of all, gave no normal: the first and last rows and columns
+    // took the sky's and their light was wrong, testers 2026-11-29).
+    let last = vec2<i32>(dims) - 1;
+    let right = world_at(min(p + vec2<i32>(1, 0), last), size);
     let left = world_at(max(p - vec2<i32>(1, 0), vec2<i32>(0)), size);
-    let down = world_at(min(p + vec2<i32>(0, 1), vec2<i32>(dims) - 1), size);
+    let down = world_at(min(p + vec2<i32>(0, 1), last), size);
     let up = world_at(max(p - vec2<i32>(0, 1), vec2<i32>(0)), size);
-    let dx = select(world - left, right - world, distance(right, world) < distance(left, world));
-    let dy = select(world - up, down - world, distance(down, world) < distance(up, world));
+    let right_nearer = p.x == 0 || (p.x < last.x && distance(right, world) < distance(left, world));
+    let down_nearer = p.y == 0 || (p.y < last.y && distance(down, world) < distance(up, world));
+    let dx = select(world - left, right - world, right_nearer);
+    let dy = select(world - up, down - world, down_nearer);
     var n = cross(dy, dx);
     let to_eye = normalize(effects.eye.xyz - world);
     n = select(vec3<f32>(0.0, 1.0, 0.0), normalize(n), dot(n, n) > 1e-12);
@@ -154,24 +191,22 @@ fn ray_shadow(@builtin(global_invocation_id) id: vec3<u32>) {
     let reach = 0.02 + pixel;
     let base = world + n * reach + to_eye * (0.25 * pixel);
 
-    // Interleaved gradient noise, moved each frame (views.w - 1).
-    let shift = f32(u32(effects.views.w) - 1u) * 5.588238;
-    let q = vec2<f32>(p) + vec2<f32>(shift, shift);
-    let u = fract(52.9829189 * fract(dot(q, vec2<f32>(0.06711056, 0.00583715))));
-    let v = fract(u * 7.7319 + 0.6180339);
+    // The sun's points turned each frame (views.w - 1) by the golden ratio
+    // when the temporal AA averages the frames; else still (a turning
+    // pattern without it would shimmer).
+    let frame = u32(effects.views.w) - 1u;
+    let turn = select(0.0, fract(f32(frame) * 0.618034), effects.rays.x > 0.5);
 
     // The sun (facing away from it: its own shade, the lighting has it).
     var sun_lit = vec3<f32>(1.0);
     let sun = normalize(effects.sun.xyz);
-    if (dot(n, sun) > 0.0) {
+    let sun_traced = dot(n, sun) > 0.0;
+    if (sun_traced) {
         let spread = 0.0047 * max(effects.shadow.z, 1.0);
         let axis_up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(sun.y) > 0.9);
         let across = normalize(cross(sun, axis_up));
         let along = cross(across, sun);
-        let r = sqrt(u) * spread;
-        let a = 6.2831853 * v;
-        let towards = normalize(sun + (across * cos(a) + along * sin(a)) * r);
-        sun_lit = light_through(base + sun * reach, towards, 3000.0, far > cut_out_reach, 0u);
+        sun_lit = light_through(base + sun * reach, sun_point(sun, across, along, spread, p, turn), 3000.0, far > cut_out_reach, 0u);
     }
 
     // The three lamps lighting it most of those without a map (the clustered list).
@@ -190,7 +225,19 @@ fn ray_shadow(@builtin(global_invocation_id) id: vec3<u32>) {
             let index = cluster_lights[first + i];
             let light = scene_lights[index];
             if (has_map(index)) { continue; }
-            let strength = physical_light(light, vec4<f32>(world, 1.0), n);
+            // On either side of the surface: the normal from the depth is not
+            // the model's the lighting takes (curved bodies, smoothed or odd
+            // normals). By its sign alone a lamp near the edge of facing a
+            // car's side was picked by some pixels and not their neighbours
+            // (a speckled band), and where it was not the lighting lit the
+            // side unshadowed, through the car (testers 2026-11-29, Nsight).
+            // Behind the surface its ray meets the surface: a shadow. One
+            // behind ranks at a tenth: it fills a free place only; ranked
+            // alike, lamps behind a cab's wall took the three places from the
+            // one lighting its pillar through the window, the pillar dark as
+            // the head turned a little (testers 2026-11-29).
+            let front = physical_light(light, vec4<f32>(world, 1.0), n);
+            let strength = select(0.1 * physical_light(light, vec4<f32>(world, 1.0), -n), front, front > 0.0);
             if (strength <= 0.0) { continue; }
             let colour = select(light.diffuse.xyz, light.ambient.xyz, light.ambient.w > 0.5);
             let seen = strength * dot(colour, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -248,5 +295,9 @@ fn ray_shadow(@builtin(global_invocation_id) id: vec3<u32>) {
         let c = vec3<u32>(round(clamp(sun_lit / max(strongest, 1e-6), vec3<f32>(0.0), vec3<f32>(1.0)) * 255.0));
         tint = c.x | (c.y << 8u) | (c.z << 16u);
     }
+    // Bit 24: the sun's ray traced here (a surface facing it); one facing
+    // away takes the maps' shadow (common/ray_shadow: foliage lit on both
+    // sides kept its volume's shade by them).
+    if (sun_traced) { tint = tint | (1u << 24u); }
     textureStore(mask, p, vec4<u32>(sun_byte | (lit[0] << 8u) | (lit[1] << 16u) | (lit[2] << 24u), keys[0] | (keys[1] << 16u), keys[2], tint));
 }

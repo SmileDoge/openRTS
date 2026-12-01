@@ -283,6 +283,7 @@ struct StartForm {
     bool discord = false; // the players' Discord "Join"
     char address[128]{};  // the address it hands over (empty: the one each connected to)
     bool fast_positions = true; // ServerOptions::fast_positions
+    bool server_runs_trains = false; // ServerOptions::server_runs_trains (experimental)
     bool udp_positions = false; // ServerOptions::udp_positions (experimental)
     std::string error;
     int loading = 0; // frames since "Start": the load runs after "Loading" is shown
@@ -325,6 +326,7 @@ struct StartForm {
                 else if (key == "weather_dynamic") weather_dynamic = value == "1";
                 else if (key == "public_address") std::snprintf(address, sizeof address, "%s", value.c_str());
                 else if (key == "fast_positions") fast_positions = value == "1";
+                else if (key == "server_runs_trains") server_runs_trains = value == "1";
                 else if (key == "udp_positions") udp_positions = value == "1";
             } catch (const std::exception&) {
                 // a number spoilt by hand: the default kept
@@ -338,7 +340,7 @@ struct StartForm {
         out << "root=" << root << "\nroute=" << (route >= 0 ? routes[static_cast<std::size_t>(route)] : std::string()) << "\nseason=" << season
             << "\nweather=" << weather << "\ntime=" << time << "\nport=" << port << "\nadmit=" << (admit ? 1 : 0)
             << "\ndispatcher_password=" << password << "\nplaces=" << places << "\ndiscord_join=" << (discord ? 1 : 0) << "\npublic_address=" << address
-            << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0)
+            << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) << "\nserver_runs_trains=" << (server_runs_trains ? 1 : 0)
             << "\nudp_positions=" << (udp_positions ? 1 : 0) << '\n';
     }
 };
@@ -704,7 +706,9 @@ private:
                          : t.kind == kind_static    ? IM_COL32(140, 120, 20, 255)
                                                     : IM_COL32(120, 120, 120, 255);
             for (const auto& car : cars) train.cars.emplace_back(car.front, car.rear);
-            train.label = std::to_string(t.number) + (t.owner.empty() ? std::string() : ' ' + t.owner) + ' ' + trf("%.0f km/h", std::abs(t.speed) * 3.6);
+            train.label = std::to_string(t.number) + (t.owner.empty() ? std::string() : ' ' + t.owner);
+            for (const auto& o : t.owners) train.label += '+' + o;
+            train.label += ' ' + trf("%.0f km/h", std::abs(t.speed) * 3.6);
             map_.trains.push_back(std::move(train));
         }
         route_lines();
@@ -1242,6 +1246,37 @@ private:
             } else if (ImGui::MenuItem(trf("Take it back from %s", it->owner.c_str()).c_str())) {
                 report(game.unassign(id, error), trf("train %u taken back", id), error);
             }
+            // Its other owners (docs/train-owners.md): at its controls with
+            // its player (or the server); a player added, one taken off.
+            if (!it->owner.empty() || it->by_server) {
+                std::string owners;
+                for (const auto& o : it->owners) owners += (owners.empty() ? "" : ", ") + o;
+                if (ImGui::BeginMenu(trf("Other owners: %s", owners.empty() ? tr("none") : owners.c_str()).c_str())) {
+                    for (const auto& user : game.users()) {
+                        if (user.console || !user.connected || user.nick == it->owner) continue;
+                        const bool owns = std::find(it->owners.begin(), it->owners.end(), user.nick) != it->owners.end();
+                        if (ImGui::MenuItem(user.nick.c_str(), nullptr, owns))
+                            report(game.add_owner(id, user.nick, !owns, error),
+                                   owns ? trf("%s owns train %u no more", user.nick.c_str(), id) : trf("%s owns train %u too", user.nick.c_str(), id),
+                                   error);
+                    }
+                    ImGui::TextDisabled("%s", tr("A tick: that player owns it too and sits at its controls."));
+                    ImGui::EndMenu();
+                }
+            }
+            // Who runs it (docs/car-architecture.md step 5 part 6): the server
+            // (its physics and DLLs here, its player at the controls as the
+            // server's helper) or its player's openRTS.
+            {
+                const bool by_server = game.server_runs(id);
+                if (ImGui::BeginMenu(trf("Runs it: %s", by_server ? tr("the server") : tr("its player's openRTS")).c_str())) {
+                    if (ImGui::MenuItem(tr("The server (experimental)"), nullptr, by_server, by_server || it->owner.empty()))
+                        report(game.run_by_server(id, true, error), trf("train %u run by the server", id), error);
+                    if (ImGui::MenuItem(tr("Its player's openRTS"), nullptr, !by_server))
+                        report(game.run_by_server(id, false, error), trf("train %u run by its player's openRTS", id), error);
+                    ImGui::EndMenu();
+                }
+            }
             // Its head and its way, two things (2026-11-29; RTS's ТЧД "Голова
             // сзади"): the head as its driver's cab says or as set here.
             if (const auto h = game.head_of(id)) {
@@ -1402,7 +1437,12 @@ private:
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(t.kind < 4 ? kinds[t.kind] : "?");
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(t.owner.empty() ? "-" : t.owner.c_str());
+                {
+                    // Its player (the server when it runs it), then its other owners.
+                    std::string who = t.owner.empty() ? (t.by_server ? std::string(tr("the server")) : std::string("-")) : t.owner;
+                    for (const auto& o : t.owners) who += " + " + o;
+                    ImGui::TextUnformatted(who.c_str());
+                }
                 ImGui::TableNextColumn();
                 ImGui::Text("%zu", t.cars);
                 ImGui::TableNextColumn();
@@ -1517,9 +1557,53 @@ private:
         opened_picked_.assign(opened_trains_.size(), 1);
     }
 
+    // The placement generator (testers 2026-11-29): trains by rules on the
+    // station tracks, the engines alone on the depots', each electric engine
+    // under its line; then saved as any placement.
+    void generator_ui() {
+        // OPENRTS_SERVER_TAB=generator (automated captures): open, scrolled to.
+        static bool generator_first = [] {
+            const char* tab = std::getenv("OPENRTS_SERVER_TAB");
+            return tab && std::string(tab) == "generator";
+        }();
+        if (generator_first) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+        if (!ImGui::CollapsingHeader(tr("Placement generator"))) return;
+        if (generator_first) {
+            ImGui::SetScrollHereY(0.0f);
+            generator_first = false;
+        }
+        auto& rules = generate_rules_;
+        int count = static_cast<int>(rules.trains);
+        ImGui::SetNextItemWidth(120.0f);
+        if (ImGui::InputInt(tr("trains##generate"), &count)) rules.trains = static_cast<std::uint32_t>(std::clamp(count, 1, 500));
+        const char* kinds[] = {tr("any trains"), tr("passenger trains"), tr("freight trains"), tr("engines alone")};
+        int kind = static_cast<int>(rules.kind);
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::Combo(tr("kind##generate"), &kind, kinds, 4)) rules.kind = static_cast<server::GenerateRules::Kind>(kind);
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputFloat2(tr("mass, t (from, to; 0 any)"), &rules.mass_min, "%.0f");
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputFloat2(tr("length, m (from, to; 0 any)"), &rules.length_min, "%.0f");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##generate_at", tr("stations whose name has (empty: every one)"), generate_at_, sizeof generate_at_);
+        ImGui::Checkbox(tr("the engines alone on the depots' tracks (\"депо\", \"ТЧ\", \"отстой\")"), &rules.depots);
+        ImGui::Checkbox(tr("an electric engine only under its line (DC or AC)"), &rules.by_line);
+        ImGui::Checkbox(tr("a rake of cars on a station track gets an engine at its head"), &rules.engine);
+        if (ImGui::Button(tr("Generate"))) {
+            rules.at = generate_at_;
+            rules.seed = 0;
+            generate_report_ = server::generate_placement(s_.game(), s_.route(), rules);
+            log(generate_report_.substr(0, generate_report_.find('\n')));
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr("then save it under Placements"));
+        if (!generate_report_.empty()) ImGui::TextUnformatted(generate_report_.c_str());
+    }
+
     void placements_ui() {
         auto& game = s_.game();
         auto& route = s_.route();
+        generator_ui();
         ImGui::SeparatorText(tr("Placements"));
         ImGui::SetNextItemWidth(220.0f);
         ImGui::InputTextWithHint("##placement_name", tr("placement's name"), placement_name_, sizeof placement_name_);
@@ -2348,6 +2432,9 @@ private:
     // Placements (placements_ui); the one opened: its includes and trains
     // (with the included ones'), the picked put or saved as another.
     char placement_name_[80]{};
+    server::GenerateRules generate_rules_; // the placement generator's rules
+    char generate_at_[96]{};
+    std::string generate_report_;
     std::vector<std::string> placements_;
     bool placements_listed_ = false;
     std::string opened_;
@@ -2453,6 +2540,9 @@ bool draw_form(StartForm& form) {
     ImGui::Checkbox(tr("Positions by UDP (experimental)"), &form.udp_positions);
     ImGui::EndDisabled();
     ImGui::TextDisabled("%s", tr("The fast positions by UDP on the same port number where it gets through (open the UDP port too), else by TCP."));
+    ImGui::Checkbox(tr("The server runs the players' trains (experimental)"), &form.server_runs_trains);
+    ImGui::TextDisabled("%s", form.server_runs_trains ? tr("A train given to an openRTS player runs here (its physics and DLLs); he is at its controls as the server's helper.")
+                                                    : tr("Each player's openRTS runs his own train (as always)."));
     ImGui::TextUnformatted(tr("The server's folder (the route database it saves)"));
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputText("##data", form.data, sizeof form.data);
@@ -2537,6 +2627,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         std::snprintf(form.password, sizeof form.password, "%s", settings.dispatcher_password.c_str());
         form.discord = settings.discord_join;
         form.fast_positions = settings.fast_positions;
+        form.server_runs_trains = settings.server_runs_trains;
         form.udp_positions = settings.udp_positions;
         if (settings.max_players > 0) form.places = static_cast<int>(settings.max_players);
         std::snprintf(form.address, sizeof form.address, "%s", settings.public_address.c_str());
@@ -2606,6 +2697,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.dispatcher_password = form.password;
                 chosen.discord_join = form.discord;
                 chosen.fast_positions = form.fast_positions;
+                chosen.server_runs_trains = form.server_runs_trains;
                 chosen.udp_positions = form.udp_positions;
                 chosen.max_players = static_cast<std::uint32_t>(form.places);
                 chosen.public_address = form.address;

@@ -255,6 +255,7 @@ public:
     [[nodiscard]] const std::shared_ptr<core::Vfs>& vfs() const noexcept { return content_.vfs; }
     [[nodiscard]] const std::string& consist() const noexcept { return content_.consist; }
     [[nodiscard]] int start_state() const noexcept { return content_.start_state; }
+    [[nodiscard]] bool start_chocks() const noexcept { return content_.start_chocks; }
     [[nodiscard]] const std::filesystem::path& situation() const noexcept { return content_.situation; }
     [[nodiscard]] int start_view() const noexcept { return content_.start_view; }
     [[nodiscard]] bool realistic_air() const noexcept { return content_.realistic_air; }
@@ -504,13 +505,13 @@ public:
             train_->set_shape_keeper([this](const std::string& key) { return streamer_ && streamer_->holds_model(key); });
             if (content_.realistic_air()) train_->set_realistic_air(true);
             train_->set_brake_settings(content_.brakes());
-            // Not in a network game: there the server and its dispatchers
-            // own the trains and the track (docs/net.md); but the
-            // dispatcher's console is the map.
-            if (!content_.connection() || content_.console()) {
-                track_control_ = std::make_unique<TrackControl>(track_->network(), origin_);
-                if (content_.track_control() || content_.console()) track_control_->open();
-            }
+            // In a network game the server and its dispatchers own the
+            // trains and the track (docs/net.md): the dispatcher's console
+            // is the map; a player's is a view only (the trains, junctions
+            // and signals, their info, "Teleport here"; 2026-11-30).
+            track_control_ = std::make_unique<TrackControl>(track_->network(), origin_);
+            if (content_.connection() && !content_.console()) track_control_->set_read_only(true);
+            if (content_.track_control() || content_.console()) track_control_->open();
             if (signals_ && track_control_) {
                 track_control_->set_signal_names([signals = signals_.get()](const std::uint32_t object) {
                     return signals->object_name(object);
@@ -525,6 +526,7 @@ public:
                 signals_->set_player([trains = train_.get()](const simulation::Train& train) { return trains->is_player(train.id()); });
             }
             train_->set_start_state(content_.start_state());
+            train_->set_start_chocks(content_.start_chocks());
             train_->set_start_view(static_cast<TrainView::StartView>(std::clamp(content_.start_view(), 0, 3)));
             if (!content_.situation().empty()) {
                 // A bare name: the route's situation folder.
@@ -539,7 +541,23 @@ public:
                     // the track and keeps the world as the server says.
                     net_ = std::make_unique<NetSession>(content_.connection(), *snapshot, content_.take_early(), content_.console());
                     train_->set_network(true);
-                    if (track_control_) {
+                    train_->set_console(content_.console());
+                    track_->network().set_switches_stay(true);
+                    if (track_control_ && track_control_->read_only()) {
+                        // A player's map: the trains' numbers and names as
+                        // the server keeps them, nothing sent.
+                        track_control_->set_network_actions({
+                            .train_names = [net = net_.get()](const std::uint64_t train) -> std::pair<std::string, std::string> {
+                                const auto id = net->server_train(train);
+                                if (!id) return {};
+                                const auto* names = net->train_names(id);
+                                const auto number = net->train_number(id);
+                                std::string title = number ? "№" + std::to_string(number) : std::string();
+                                if (names && !names->name.empty()) title += (title.empty() ? "" : " ") + net::to_utf8(names->name);
+                                return {title, names ? net::to_utf8(names->notes) : std::string()};
+                            },
+                        });
+                    } else if (track_control_) {
                         // The console's map: junctions and signals are the server's.
                         track_control_->set_network_actions({
                             .throw_junction = [net = net_.get()](const std::uint32_t node, const std::uint32_t branch) {
@@ -1433,6 +1451,18 @@ public:
     // after every object of passes -2..2, the glass included, and before the
     // cab (pass 3), without writing depth. RTS lays them over by their alpha;
     // the experimental path adds them (emissive, HDR).
+    bool draw_reactive_mask(const WGPURenderPassEncoder pass) override {
+        return precipitation_ && precipitation_->render_mask(pass);
+    }
+
+    void set_precipitation_late(const bool late) override { precipitation_late_ = late; }
+
+    bool draw_precipitation_late(const WGPURenderPassEncoder pass, const FrameView& frame) override {
+        if (!precipitation_late_ || !precipitation_ || !precipitation_->own_particles()) return false;
+        precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height, true);
+        return true;
+    }
+
     void draw_after_translucent(const WGPURenderPassEncoder pass, const FrameView& frame) override {
         // Rain or snow, then the smoke (RTS 0x408574: the precipitation in
         // the object passes, the smoke after them).
@@ -1440,7 +1470,8 @@ public:
         // them (else the flakes were lost in a cloud behind them).
         if (smoke_) smoke_->render(pass, frame.projection, frame.view, frame.viewport_height);
         if (snow_dust_) snow_dust_->render(pass, frame.projection, frame.view, frame.viewport_height);
-        if (precipitation_) precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height);
+        if (precipitation_ && !(precipitation_late_ && precipitation_->own_particles()))
+            precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height);
         const auto blend = experimental_ ? renderer::GlowBlend::added : renderer::GlowBlend::over;
         if (signals_) signals_->draw_lights(pass, frame, frame.viewport_height, blend);
         if (train_glows_ && train_ && !train_->light_glows().empty()) {
@@ -1946,10 +1977,17 @@ public:
             return {};
         }
         if (!train_ || !track_) return tr("there is no game to save");
-        if (train_->loading_game()) return tr("the saved game is still being put back");
         std::string clean;
         for (const char c : name) clean += (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') ? '_' : c;
         if (clean.empty()) return tr("give the save a name");
+        std::error_code fs_error;
+        std::filesystem::create_directories(saves_folder(), fs_error);
+        return save_game_file(saves_folder() / std::filesystem::path(std::u8string(clean.begin(), clean.end())).replace_extension(".save"));
+    }
+    [[nodiscard]] bool viewing_cab() const override { return train_ && train_->viewing_inside(); }
+    [[nodiscard]] std::string save_game_file(const std::filesystem::path& file) override {
+        if (net_ || !train_ || !track_) return tr("there is no game to save");
+        if (train_->loading_game()) return tr("the saved game is still being put back");
         std::ostringstream out;
         out << std::setprecision(17);
         out << "# openRTS saved game\nversion=1\nroute=" << route_.filename() << '\n';
@@ -1965,9 +2003,6 @@ public:
         }
         out << "@@ trains\n" << train_->save_game();
         if (activity_) out << "@@ activity\n" << activity_->save();
-        std::error_code fs_error;
-        std::filesystem::create_directories(saves_folder(), fs_error);
-        const auto file = saves_folder() / std::filesystem::path(std::u8string(clean.begin(), clean.end())).replace_extension(".save");
         std::ofstream output(file, std::ios::binary | std::ios::trunc);
         output << out.str();
         if (!output) return tr("the save could not be written");
@@ -2306,7 +2341,7 @@ public:
         }
         if (track_control_) {
             bool open = track_control_->is_open();
-            if (ImGui::Checkbox(tr("Track control (Ctrl+Alt+F7)"), &open)) track_control_->toggle();
+            if (ImGui::Checkbox(track_control_->read_only() ? tr("Map (Ctrl+Alt+F7)") : tr("Track control (Ctrl+Alt+F7)"), &open)) track_control_->toggle();
             ImGui::SameLine();
         }
         ImGui::Checkbox(tr("Names (F7)"), &place_names_);
@@ -2355,7 +2390,10 @@ public:
                                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs)) {
                     ImGui::TextUnformatted(tr("You have no train: the dispatcher gives you one (\"Give to the player\")."));
-                    ImGui::TextUnformatted(tr("To ride as an engineer's helper: Esc, \"Players\", \"Ask to be the helper\" by his name."));
+                    // A server with owners (stage 2): in by a door, no asking.
+                    ImGui::TextUnformatted(net_ && net_->owners_server()
+                                               ? tr("To ride in another's train: walk up to its door, Enter (its passenger doors open, or his \"doors\" right).")
+                                               : tr("To ride as an engineer's helper: Esc, \"Players\", \"Ask to be the helper\" by his name."));
                 }
                 ImGui::End();
             }
@@ -2823,8 +2861,15 @@ private:
                     const auto row = lamp.array_count >= 2 ? lamp.array_count : 1u;
                     const float half_row = glm::length(step) * static_cast<float>(row - 1) * 0.5f;
                     const glm::vec3 middle = at + step * (static_cast<float>(row - 1) * 0.5f);
-                    if (!frustum.intersects_sphere(middle, reach + half_row)) continue;
                     auto light = scenery_light(lamp, instance.transform);
+                    // The experimental path: kept while its own reach (a
+                    // cone's by its spread, as it lights) meets the view.
+                    // RTS's reach is shorter for a wide cone: a station lamp
+                    // behind the cab lit its pillar through the window and was
+                    // dropped as the head turned, its light with it (testers
+                    // 2026-11-29). RTS's path keeps RTS's test.
+                    const float bound = experimental_ ? (std::max)(reach, renderer::light_bounding_sphere(light).second) : reach;
+                    if (!frustum.intersects_sphere(middle, bound + half_row)) continue;
                     light.owner = static_cast<std::uint32_t>(index + 1); // its instance's tag (submit)
                     if (fade.level < 1.0f) {
                         // RTS's packing (0x4AEBEC) scales red and alpha by the
@@ -2852,7 +2897,7 @@ private:
                             const glm::vec3 shift = step * static_cast<float>(n);
                             const glm::vec3 place = at + shift;
                             if (lamp.distance > 0.0f && glm::distance(eye, place) > lamp.distance * distance_scale) continue;
-                            if (!frustum.intersects_sphere(place, reach)) continue;
+                            if (!frustum.intersects_sphere(place, bound)) continue;
                             auto one = light;
                             one.to_light = light.to_light * glm::translate(glm::mat4{1.0f}, -shift);
                             light_rings_.add(one, place, reach);
@@ -3343,6 +3388,7 @@ private:
     std::unordered_map<std::string, std::uint32_t> post_textures_; // ACE path key -> texture (0: failed)
     std::unique_ptr<RoadTraffic> roads_;
     std::unique_ptr<PrecipitationView> precipitation_;
+    bool precipitation_late_ = false; // set_precipitation_late: drawn over DLAA's output
     std::unique_ptr<SmokeView> smoke_;
     std::unique_ptr<SmokeView> snow_dust_; // the snow from under the wheels
     std::unique_ptr<audio::SoundBank> weather_bank_;

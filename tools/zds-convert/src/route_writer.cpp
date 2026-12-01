@@ -1,0 +1,664 @@
+#include "route_writer.hpp"
+
+#include "msts_text.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <numbers>
+#include <tuple>
+
+#include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
+
+#include <openrts/formats/route_world.hpp>
+#include <openrts/formats/train_path.hpp>
+
+namespace openrts::zds {
+namespace {
+
+namespace fs = std::filesystem;
+constexpr double pi = std::numbers::pi;
+constexpr double tile_size = 2048.0;
+constexpr std::uint32_t none = 0xFFFFFFFFu;
+
+[[nodiscard]] double cross(const glm::dvec2 a, const glm::dvec2 b) { return a.x * b.y - a.y * b.x; }
+
+// ZDS plan heading (x right, y along) as MSTS's: clockwise from +y.
+[[nodiscard]] double heading_of(const glm::dvec2 t) { return std::atan2(t.x, t.y); }
+
+// An arc (or a straight) from `from` along `tangent` to `to`, in ZDS's plan.
+struct PlanPiece {
+    bool curved = false;
+    double length{}, radius{}, angle{}; // angle + to the right (MSTS)
+    glm::dvec2 from{}, tangent{};
+};
+
+[[nodiscard]] PlanPiece arc_to(const glm::dvec2 from, const glm::dvec2 tangent, const glm::dvec2 to) {
+    PlanPiece piece{.from = from, .tangent = tangent};
+    const auto chord = to - from;
+    const double c = glm::length(chord);
+    const double phi = std::atan2(cross(tangent, chord), glm::dot(tangent, chord)); // + to the left
+    // A straight when the arc would stand off the chord by under a
+    // millimetre (or its radius would be huge).
+    const double sagitta = c * 0.5 * std::abs(std::tan(phi * 0.5));
+    if (std::abs(phi) < 1e-12 || sagitta < 0.001) {
+        piece.length = c;
+        return piece;
+    }
+    piece.curved = true;
+    piece.radius = c / (2.0 * std::abs(std::sin(phi)));
+    piece.angle = -2.0 * phi;
+    piece.length = piece.radius * std::abs(piece.angle);
+    return piece;
+}
+
+// The tangent at `b` of the circle through a, b, c (|c|^2 a + |a|^2 c of
+// the chords a = b - a and c = c - b).
+[[nodiscard]] glm::dvec2 circle_tangent(const glm::dvec2 a, const glm::dvec2 b, const glm::dvec2 c) {
+    const auto in = b - a, out = c - b;
+    const auto v = glm::dot(out, out) * in + glm::dot(in, in) * out;
+    return glm::length(v) > 1e-12 ? glm::normalize(v) : glm::normalize(out);
+}
+
+// The biarc from (p0, t0) to (p1, t1): one piece when one arc (or a
+// straight) does it, else two meeting halfway with equal tangent lengths.
+[[nodiscard]] std::vector<PlanPiece> biarc(const glm::dvec2 p0, const glm::dvec2 t0, const glm::dvec2 p1, const glm::dvec2 t1) {
+    const auto single = arc_to(p0, t0, p1);
+    // Where the one arc ends heading: within 1e-6 rad of t1, it is enough.
+    const double end_heading = heading_of(t0) + single.angle;
+    double miss = std::remainder(end_heading - heading_of(t1), 2.0 * pi);
+    if (std::abs(miss) < 1e-6) return {single};
+    const auto v = p1 - p0;
+    const double vt = glm::dot(v, t0 + t1);
+    const double denom = 2.0 * (1.0 - glm::dot(t0, t1));
+    double d{};
+    if (denom < 1e-12) {
+        const double along = glm::dot(v, t0);
+        if (std::abs(along) < 1e-9) return {single};
+        d = glm::dot(v, v) / (4.0 * along);
+    } else {
+        d = (-vt + std::sqrt(vt * vt + denom * glm::dot(v, v))) / denom;
+    }
+    const auto q1 = p0 + d * t0;
+    const auto q2 = p1 - d * t1;
+    const auto middle = (q1 + q2) * 0.5;
+    const auto q = q2 - q1;
+    if (glm::length(q) < 1e-12) return {single};
+    const auto tm = glm::normalize(q);
+    auto first = arc_to(p0, t0, middle);
+    auto second = arc_to(middle, tm, p1);
+    second.tangent = tm;
+    // Two arcs of one curvature: the single arc.
+    const auto curvature = [](const PlanPiece& piece) { return piece.curved ? piece.angle / piece.length : 0.0; };
+    if (std::abs(curvature(first) - curvature(second)) < 1e-7) return {single};
+    return {first, second};
+}
+
+[[nodiscard]] glm::dvec2 plan(const glm::dvec3 p) { return {p.x, p.y}; }
+
+// The position `s` metres into a section, as openRTS's evaluate_section
+// (simulation/track_geometry.cpp) and RTS take it.
+[[nodiscard]] LinePoint evaluate(const FittedSection& section, const double s_in) {
+    const double s = std::clamp(s_in, 0.0, section.length);
+    double forward = s, lateral = 0.0, turn = 0.0;
+    if (section.curved && section.radius > 0.0) {
+        turn = section.angle * (section.length > 0.0 ? s / section.length : 0.0);
+        forward = section.radius * std::sin(std::abs(turn));
+        lateral = section.radius * (1.0 - std::cos(turn)) * (turn > 0.0 ? 1.0 : -1.0);
+    }
+    const double h = section.heading;
+    LinePoint point{.at = section.start, .heading = h + turn};
+    point.at.x += std::sin(h) * forward + std::cos(h) * lateral;
+    point.at.z += std::cos(h) * forward - std::sin(h) * lateral;
+    point.at.y -= std::sin(section.pitch) * forward;
+    return point;
+}
+
+// --- writing -----------------------------------------------------------------
+
+
+
+// A position in MSTS axes from the origin tile's centre as a tile and the
+// place in it.
+struct TilePlace {
+    std::int32_t tile_x{}, tile_z{};
+    double x{}, y{}, z{};
+};
+
+[[nodiscard]] TilePlace place(const glm::dvec3 p, const RouteWriteOptions& options) {
+    const auto offset = [](const double v) { return static_cast<std::int32_t>(std::floor((v + tile_size * 0.5) / tile_size)); };
+    const auto dx = offset(p.x), dz = offset(p.z);
+    return {options.origin_tile_x + dx, options.origin_tile_z + dz, p.x - dx * tile_size, p.y, p.z - dz * tile_size};
+}
+
+// MSTS's QDirection of an object heading `h` and pitched down `p` (checked on
+// Kuban_RTS's track objects: the conjugate openRTS applies, route_space.cpp,
+// turns +z to (cos p sin h, -sin p, cos p cos h)).
+[[nodiscard]] std::array<double, 4> qdirection(const double h, const double p) {
+    const double sp = std::sin(p * 0.5), cp = std::cos(p * 0.5), sh = std::sin(h * 0.5), ch = std::cos(h * 0.5);
+    return {-sp * ch, -cp * sh, sp * sh, cp * ch};
+}
+
+// The route's own sections, one number for each distinct one.
+struct SectionTable {
+    std::uint32_t next{};
+    std::map<std::tuple<bool, std::int64_t, std::int64_t>, std::uint32_t> numbers;
+    std::string text;
+    std::size_t count{};
+
+    std::uint32_t number(const FittedSection& s) {
+        // Straights by length (0.1 mm), arcs by angle (1e-9 rad) and radius (0.1 mm).
+        const auto key = s.curved ? std::tuple{true, std::llround(s.angle * 1e9), std::llround(s.radius * 1e4)}
+                                  : std::tuple{false, std::llround(s.length * 1e4), std::int64_t{0}};
+        if (const auto it = numbers.find(key); it != numbers.end()) return it->second;
+        const auto n = next++;
+        numbers.emplace(key, n);
+        ++count;
+        text += s.curved ? format("\tTrackSection ( SectionCurve ( 1 ) %u %.9g %.4f )\r\n", n, std::get<1>(key) * 1e-9, std::get<2>(key) * 1e-4)
+                         : format("\tTrackSection ( SectionCurve ( 0 ) %u %.4f 0 )\r\n", n, std::get<1>(key) * 1e-4);
+        return n;
+    }
+};
+
+// A world file being filled.
+struct WorldFile {
+    std::uint32_t next_uid = 1;
+    std::string objects;
+    std::size_t count{};
+};
+
+[[nodiscard]] std::string world_name(const std::int32_t x, const std::int32_t z) { return format("w%+07d%+07d.w", x, z); }
+
+} // namespace
+
+double FittedSection::forward() const { return curved && radius > 0.0 ? radius * std::sin(std::abs(angle)) : length; }
+
+ElementKind element_kind(const std::string& command) {
+    if (command.empty() || command == "m:" || command == "---") return ElementKind::straight;
+    char* end = nullptr;
+    const double value = std::strtod(command.c_str(), &end);
+    if (end != command.c_str() && *end == '\0') {
+        if (value == 0.0) return ElementKind::straight;
+        if (std::abs(value) >= 50.0) return ElementKind::curve;
+    }
+    return ElementKind::other;
+}
+
+std::vector<FittedElement> fit_track(const std::vector<glm::dvec3>& points, const std::vector<ElementKind>& given_kinds) {
+    std::vector<FittedElement> out;
+    if (points.size() < 2) return out;
+    const std::size_t n = points.size() - 1;
+    out.resize(n);
+    std::vector<glm::dvec2> flat;
+    for (const auto& p : points) flat.push_back(plan(p));
+    // An element shorter than a centimetre stays empty (no sections); the
+    // others' numbers keep ZDS's.
+    std::vector<bool> real(n);
+    std::vector<ElementKind> kinds(n, ElementKind::other);
+    std::vector<glm::dvec2> chord(n), start_tangent(n), end_tangent(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        real[i] = glm::length(flat[i + 1] - flat[i]) >= 0.01;
+        if (real[i]) chord[i] = glm::normalize(flat[i + 1] - flat[i]);
+        if (i < given_kinds.size()) kinds[i] = given_kinds[i];
+        start_tangent[i] = end_tangent[i] = chord[i];
+    }
+    // A chord in line with the one before or after it lies on a straight,
+    // whatever its command: a turnout's S (Kyiv-Poltava's 1track1+22, 25 m
+    // elements `1+22` shifting the track 7.5 m: 0, 1.0, 4.1, 6.6, 7.5 m, on
+    // its model's centre line) leaves the straight before it tangent to it.
+    // Until 2026-11-30 the point there took the circle through its
+    // neighbours' tangent and the straight element before bent towards the
+    // S, the track up to 0.7 m off the rails ahead of the turnout (testers).
+    const auto in_line = [&](const std::size_t a, const std::size_t b) {
+        return real[a] && real[b] && std::abs(std::atan2(cross(chord[a], chord[b]), glm::dot(chord[a], chord[b]))) < 0.05 * pi / 180.0;
+    };
+    const auto straight = [&](const std::size_t i) {
+        return kinds[i] == ElementKind::straight || (i >= 1 && in_line(i - 1, i)) || (i + 1 < n && in_line(i, i + 1));
+    };
+    for (std::size_t j = 1; j < n; ++j) {
+        if (!real[j - 1] || !real[j]) continue;
+        const bool before = straight(j - 1), after = straight(j);
+        glm::dvec2 t{};
+        if (before && after) {
+            const double kink = std::atan2(cross(chord[j - 1], chord[j]), glm::dot(chord[j - 1], chord[j]));
+            if (std::abs(kink) < 0.2 * pi / 180.0) continue; // each keeps its own heading
+            t = circle_tangent(flat[j - 1], flat[j], flat[j + 1]);
+        } else if (before) {
+            t = chord[j - 1];
+        } else if (after) {
+            t = chord[j];
+        } else {
+            t = circle_tangent(flat[j - 1], flat[j], flat[j + 1]);
+        }
+        end_tangent[j - 1] = start_tangent[j] = t;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!real[i]) continue;
+        const auto pieces = biarc(flat[i], start_tangent[i], flat[i + 1], end_tangent[i]);
+        auto& element = out[i];
+        double run = 0.0;
+        for (const auto& piece : pieces) {
+            FittedSection s{.curved = piece.curved, .length = piece.length, .radius = piece.radius, .angle = piece.angle};
+            run += s.forward();
+            element.sections.push_back(s);
+        }
+        // One grade over the element: its height comes down by sin(pitch)
+        // times each section's forward run, to the end point's.
+        const double drop = points[i].z - points[i + 1].z;
+        const double pitch = run > 0.0 ? std::asin(std::clamp(drop / run, -1.0, 1.0)) : 0.0;
+        double height = points[i].z;
+        for (std::size_t k = 0; k < element.sections.size(); ++k) {
+            auto& s = element.sections[k];
+            s.start = {pieces[k].from.x, height, pieces[k].from.y};
+            s.heading = heading_of(pieces[k].tangent);
+            s.pitch = pitch;
+            height -= std::sin(pitch) * s.forward();
+        }
+    }
+    return out;
+}
+
+LinePoint point_along(const std::vector<FittedElement>& line, double along) {
+    LinePoint last{};
+    for (const auto& element : line) {
+        for (const auto& s : element.sections) {
+            if (along <= s.length) return evaluate(s, along);
+            along -= s.length;
+            last = evaluate(s, s.length);
+        }
+    }
+    return last;
+}
+
+WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, const RouteWriteOptions& options) {
+    WrittenRoute result;
+    const auto folder = options.routes_folder / fs::path(std::u8string(options.route_id.begin(), options.route_id.end()));
+    result.folder = folder;
+    std::error_code ec;
+    fs::create_directories(folder / "WORLD", ec);
+    fs::create_directories(folder / "PATHS", ec);
+    if (ec) {
+        result.error = "cannot make " + folder.string() + ": " + ec.message();
+        return result;
+    }
+
+    std::array<std::vector<FittedElement>, 2> lines;
+    for (std::size_t t = 0; t < 2; ++t) {
+        std::vector<ElementKind> kinds;
+        for (const auto& e : route.tracks[t]) kinds.push_back(element_kind(e.command));
+        lines[t] = fit_track(layout.mains[t], kinds);
+    }
+
+    // ZDS gives a single-track stretch in both files, the same points: such
+    // an element of track 2 is track 1's. Track 2 is its own where it is
+    // not, leaving track 1 at a junction and joining it again at another.
+    const auto& one = route.tracks[0];
+    const auto& two = route.tracks[1];
+    std::vector<bool> shared(lines[1].size(), false);
+    for (std::size_t i = 0; i < shared.size() && i < one.size() && i < two.size(); ++i) {
+        const auto near = [](const formats::ZdsPoint& a, const formats::ZdsPoint& b) { return std::hypot(a.x - b.x, a.y - b.y) < 0.2; };
+        shared[i] = near(one[i].begin, two[i].begin) && near(one[i].end, two[i].end);
+    }
+    const auto drawn = [&](const std::size_t t, const std::size_t e) {
+        return !lines[t][e].sections.empty() && !(t == 1 && shared[e]);
+    };
+
+    SectionTable sections{.next = options.first_section};
+    // Paths (a Dyntrack's TrackPath) numbered after the sections: counted
+    // first, numbered once the sections are known.
+    struct PathEntry {
+        std::vector<std::uint32_t> sections;
+    };
+    std::vector<PathEntry> paths;
+    std::map<std::pair<std::int32_t, std::int32_t>, WorldFile> worlds;
+    struct ElementPlace {
+        std::int32_t world_x{}, world_z{};
+        std::uint32_t uid{};
+        std::size_t path{};
+    };
+    std::array<std::vector<ElementPlace>, 2> placed;
+    for (std::size_t t = 0; t < 2; ++t) {
+        placed[t].resize(lines[t].size());
+        for (std::size_t e = 0; e < lines[t].size(); ++e) {
+            if (!drawn(t, e)) continue;
+            const auto& element = lines[t][e];
+            const auto where = place(element.sections.front().start, options);
+            auto& world = worlds[{where.tile_x, where.tile_z}];
+            placed[t][e] = {where.tile_x, where.tile_z, world.next_uid++, paths.size()};
+            PathEntry path;
+            for (const auto& s : element.sections) path.sections.push_back(sections.number(s));
+            paths.push_back(std::move(path));
+        }
+    }
+    const std::uint32_t first_path = sections.next;
+    const auto path_number = [&](const std::size_t i) { return first_path + static_cast<std::uint32_t>(i); };
+    const std::uint32_t junction_shape = first_path + static_cast<std::uint32_t>(paths.size());
+
+    // World objects: a Dyntrack an element, its sections in MSTS's five
+    // slots (straight, curve, straight, curve, straight).
+    if (options.dynamic_track) {
+        for (std::size_t t = 0; t < 2; ++t) {
+            const auto& line = lines[t];
+            for (std::size_t e = 0; e < line.size(); ++e) {
+                if (!drawn(t, e)) continue;
+                const auto& element = line[e];
+                const auto& p = placed[t][e];
+                const auto& first = element.sections.front();
+                const auto where = place(first.start, options);
+                std::array<std::string, 5> slots;
+                for (std::size_t k = 0; k < 5; ++k) slots[k] = format("\t\t\tTrackSection ( SectionCurve ( %d ) 4294967295 0 0 )\r\n", static_cast<int>(k % 2));
+                std::size_t slot = 0;
+                const auto& numbers = paths[p.path].sections;
+                for (std::size_t k = 0; k < element.sections.size(); ++k) {
+                    const auto& s = element.sections[k];
+                    while (slot < 5 && (slot % 2 == 1) != s.curved) ++slot;
+                    if (slot >= 5) break;
+                    slots[slot++] = s.curved ? format("\t\t\tTrackSection ( SectionCurve ( 1 ) %u %.9g %.4f )\r\n", numbers[k], s.angle, s.radius)
+                                             : format("\t\t\tTrackSection ( SectionCurve ( 0 ) %u %.4f 0 )\r\n", numbers[k], s.length);
+                }
+                const auto q = qdirection(first.heading, first.pitch);
+                auto& world = worlds[{p.world_x, p.world_z}];
+                world.objects += "\tDyntrack (\r\n" + format("\t\tUiD ( %u )\r\n", p.uid) + "\t\tTrackSections (\r\n";
+                for (const auto& slot_text : slots) world.objects += slot_text;
+                world.objects += "\t\t)\r\n" + format("\t\tSectionIdx ( %u )\r\n", path_number(p.path)) +
+                                 format("\t\tElevation ( %.9g )\r\n", first.pitch) + "\t\tCollideFlags ( 39 )\r\n\t\tStaticFlags ( 00100000 )\r\n" +
+                                 format("\t\tPosition ( %.4f %.4f %.4f )\r\n", where.x, where.y, where.z) +
+                                 format("\t\tQDirection ( %.9g %.9g %.9g %.9g )\r\n", q[0], q[1], q[2], q[3]) + "\t\tVDbId ( 4294967295 )\r\n\t)\r\n";
+                ++world.count;
+            }
+        }
+    }
+
+    // The scenery: a Static an object, in the tile it stands in.
+    if (options.scenery) {
+        for (const auto& object : *options.scenery) {
+            const auto where = place(object.position, options);
+            auto& world = worlds[{where.tile_x, where.tile_z}];
+            const auto q = qdirection(object.heading, object.pitch);
+            world.objects += "\tStatic (\r\n" + format("\t\tUiD ( %u )\r\n", world.next_uid++) + "\t\tFileName ( " + object.shape + " )\r\n" +
+                             format("\t\tPosition ( %.4f %.4f %.4f )\r\n", where.x, where.y, where.z) +
+                             format("\t\tQDirection ( %.9g %.9g %.9g %.9g )\r\n", q[0], q[1], q[2], q[3]) + "\t\tVDbId ( 4294967295 )\r\n\t)\r\n";
+            ++world.count;
+            ++result.statics;
+        }
+    }
+
+    // The track database's graph. Track 1 is cut where track 2 leaves or
+    // joins it; a junction there: where track 2 leaves (the way of rising
+    // numbers), its trunk the piece before, branch 0 track 1 on, branch 1
+    // track 2; where it joins, its trunk the piece after, branch 0 track 2,
+    // branch 1 track 1. The main route (branch 0) keeps each way's trains
+    // on their own track: track 1's run with the numbers, track 2's against.
+    const std::size_t n1 = lines[0].size(), n2 = lines[1].size();
+    struct Run {
+        std::size_t first{}, last{};
+    };
+    std::vector<Run> runs;
+    for (std::size_t i = 0; i < n2;) {
+        if (shared[i]) {
+            ++i;
+            continue;
+        }
+        auto j = i;
+        while (j + 1 < n2 && !shared[j + 1]) ++j;
+        bool any = false;
+        for (auto e = i; e <= j; ++e) any = any || drawn(1, e);
+        if (any) runs.push_back({i, j});
+        i = j + 1;
+    }
+    std::map<std::size_t, bool> leaves; // track 1's point -> track 2 leaves there (else joins)
+    for (const auto& run : runs) {
+        if (run.first > 0 && run.first < n1) leaves[run.first] = true;
+        if (run.last + 1 < n2 && run.last + 1 < n1) leaves[run.last + 1] = false;
+    }
+    struct Pin {
+        std::uint32_t node{}, direction{};
+    };
+    enum class Kind { end, junction, vector };
+    struct GraphNode {
+        Kind kind{};
+        std::size_t track{}, first{}, last{}; // a vector node's elements
+        LinePoint at{};                       // an end's or a junction's place
+        double pitch{};
+        std::size_t element{}; // the element whose world tile the UiD names
+        std::vector<Pin> pins;
+    };
+    std::vector<GraphNode> graph(1);
+    const auto add = [&](GraphNode node) {
+        graph.push_back(std::move(node));
+        return static_cast<std::uint32_t>(graph.size() - 1);
+    };
+    // A track's point: the start of element `p`'s line, or the end of the
+    // last element before it with sections.
+    const auto point_of = [&](const std::size_t t, std::size_t p) -> std::pair<LinePoint, double> {
+        if (p < lines[t].size() && !lines[t][p].sections.empty()) {
+            const auto& s = lines[t][p].sections.front();
+            return {{s.start, s.heading}, s.pitch};
+        }
+        while (p > 0) {
+            --p;
+            if (!lines[t][p].sections.empty()) {
+                const auto& s = lines[t][p].sections.back();
+                return {evaluate(s, s.length), s.pitch};
+            }
+        }
+        return {};
+    };
+    const auto end_node = [&](const std::size_t t, const std::size_t p) {
+        const auto [at, pitch] = point_of(t, p);
+        return add({.kind = Kind::end, .track = t, .at = at, .pitch = pitch, .element = (std::min)(p, lines[t].size() - 1)});
+    };
+    std::map<std::size_t, std::uint32_t> junction_at; // track 1's point -> node
+    std::map<std::size_t, std::uint32_t> piece_from;  // track 1's piece starting at a point
+    std::map<std::size_t, std::uint32_t> piece_to;    // ... and ending at one
+    if (n1 > 0) {
+        std::vector<std::size_t> bounds{0};
+        for (const auto& [p, leaving] : leaves) bounds.push_back(p);
+        bounds.push_back(n1);
+        const auto start = end_node(0, 0);
+        std::uint32_t previous = start;
+        for (std::size_t k = 0; k + 1 < bounds.size(); ++k) {
+            const auto piece = add({.kind = Kind::vector, .track = 0, .first = bounds[k], .last = bounds[k + 1] - 1});
+            piece_from[bounds[k]] = piece;
+            piece_to[bounds[k + 1]] = piece;
+            if (k + 2 < bounds.size()) {
+                const auto [at, pitch] = point_of(0, bounds[k + 1]);
+                junction_at[bounds[k + 1]] = add({.kind = Kind::junction, .track = 0, .at = at, .pitch = pitch, .element = bounds[k + 1]});
+            }
+            previous = piece;
+        }
+        const auto finish = end_node(0, n1);
+        // Track 1's pins.
+        graph[start].pins = {{piece_from[0], 1}};
+        graph[finish].pins = {{piece_to[n1], 0}};
+        for (std::size_t k = 0; k + 1 < bounds.size(); ++k) {
+            auto& piece = graph[piece_from[bounds[k]]];
+            const auto a = bounds[k], b = bounds[k + 1];
+            // Its start's trunk where track 2 joins at a, its end's where it leaves at b.
+            piece.pins.push_back(a == 0 ? Pin{start, 1} : Pin{junction_at[a], leaves[a] ? 0u : 1u});
+            piece.pins.push_back(b == n1 ? Pin{finish, 1} : Pin{junction_at[b], leaves[b] ? 1u : 0u});
+        }
+        (void)previous;
+    }
+    // Track 2's own runs.
+    for (const auto& run : runs) {
+        const auto piece = add({.kind = Kind::vector, .track = 1, .first = run.first, .last = run.last});
+        Pin start_pin{}, end_pin{};
+        if (const auto it = junction_at.find(run.first); run.first > 0 && it != junction_at.end()) {
+            start_pin = {it->second, 0};
+            // Track 2 leaves: trunk the piece before, branch 0 track 1 on, branch 1 this.
+            graph[it->second].pins = {{piece_to[run.first], 0}, {piece_from[run.first], 1}, {piece, 1}};
+        } else {
+            const auto own = end_node(1, run.first);
+            graph[own].pins = {{piece, 1}};
+            start_pin = {own, 1};
+        }
+        if (const auto it = junction_at.find(run.last + 1); run.last + 1 < n2 && it != junction_at.end()) {
+            end_pin = {it->second, 0};
+            // Track 2 joins: trunk the piece after, branch 0 this, branch 1 track 1.
+            graph[it->second].pins = {{piece_from[run.last + 1], 1}, {piece, 0}, {piece_to[run.last + 1], 0}};
+        } else {
+            const auto own = end_node(1, run.last + 1);
+            graph[own].pins = {{piece, 0}};
+            end_pin = {own, 1};
+        }
+        graph[piece].pins = {start_pin, end_pin};
+    }
+
+    const auto uid_text = [&](const GraphNode& node, const bool world_object) {
+        const auto where = place(node.at.at, options);
+        const auto& p = placed[node.track][(std::min)(node.element, placed[node.track].size() - 1)];
+        return format("\t\t\tUiD ( %d %d %u 1 %d %d %.4f %.4f %.4f %.9g %.9g 0 )\r\n", world_object ? p.world_x : where.tile_x,
+                      world_object ? p.world_z : where.tile_z, world_object ? p.uid : 0u, where.tile_x, where.tile_z, where.x, where.y, where.z,
+                      node.pitch, node.at.heading);
+    };
+    const auto pins_text = [](const std::vector<Pin>& pins, const std::size_t in) {
+        std::string text = format("\t\t\tTrPins ( %zu %zu\r\n", in, pins.size() - in);
+        for (const auto& pin : pins) text += format("\t\t\t\tTrPin ( %u %u )\r\n", pin.node, pin.direction);
+        return text + "\t\t\t)\r\n";
+    };
+    std::string nodes_text;
+    std::size_t junctions = 0;
+    for (std::uint32_t index = 1; index < graph.size(); ++index) {
+        const auto& node = graph[index];
+        nodes_text += format("\t\tTrackNode ( %u\r\n", index);
+        if (node.kind == Kind::end) {
+            nodes_text += "\t\t\tTrEndNode ( 0 )\r\n" + uid_text(node, true) + pins_text(node.pins, 1);
+        } else if (node.kind == Kind::junction) {
+            ++junctions;
+            // No world object of its own yet (stage 2b: the turnouts).
+            nodes_text += format("\t\t\tTrJunctionNode ( 0 %u 0 )\r\n", junction_shape) + uid_text(node, false) + pins_text(node.pins, 1);
+        } else {
+            std::size_t count = 0;
+            std::string list;
+            for (auto e = node.first; e <= node.last && e < lines[node.track].size(); ++e) {
+                if (!drawn(node.track, e)) continue;
+                const auto& p = placed[node.track][e];
+                for (std::size_t k = 0; k < lines[node.track][e].sections.size(); ++k) {
+                    const auto& s = lines[node.track][e].sections[k];
+                    const auto where = place(s.start, options);
+                    list += format(" %u %u %d %d %u 0 1 00 %d %d %.4f %.4f %.4f %.9g %.9g 0", paths[p.path].sections[k], path_number(p.path), p.world_x,
+                                   p.world_z, p.uid, where.tile_x, where.tile_z, where.x, where.y, where.z, s.pitch, s.heading);
+                    ++count;
+                }
+            }
+            nodes_text += "\t\t\tTrVectorNode (\r\n" + format("\t\t\t\tTrVectorSections ( %zu", count) + list + " )\r\n\t\t\t)\r\n" +
+                          pins_text(node.pins, 1);
+        }
+        nodes_text += "\t\t)\r\n";
+    }
+    const std::uint32_t node_count = static_cast<std::uint32_t>(graph.size() - 1);
+    result.junctions = junctions;
+    if (junctions > 0) result.notes.push_back(std::to_string(junctions) + " junctions where track 2 leaves or joins track 1 (single-track stretches)");
+    const auto file_stem = std::u8string(options.route_id.begin(), options.route_id.end());
+    bool ok = write_unicode(folder / (file_stem + u8".tdb"), "SIMISA@@@@@@@@@@JINX0T0t______\r\n\r\nTrackDB (\r\n\tSerial ( 1 )\r\n" +
+                                                                 format("\tTrackNodes ( %u\r\n", node_count) + nodes_text +
+                                                                 "\t)\r\n\tTrItemTable ( 0\r\n\t)\r\n)\r\n");
+
+    // The route's tsection.dat: its sections, its dynamic tracks' paths and
+    // the junctions' shape (its main route 0; no shape file of its own yet).
+    std::string tsection = "SIMISA@@@@@@@@@@JINX0T0t______\r\n\r\n" + format("TrackSections ( %u\r\n", sections.next) + sections.text + ")\r\n";
+    if (junctions > 0) {
+        tsection += format("TrackShapes ( %u\r\n", junction_shape + 1) + format("\tTrackShape ( %u\r\n", junction_shape) +
+                    "\t\tFileName ( ZDS_Junction.s )\r\n\t\tNumPaths ( 2 )\r\n\t\tSectionIdx ( 0 0 0 0 0 )\r\n\t\tSectionIdx ( 0 0 0 0 0 )\r\n"
+                    "\t\tMainRoute ( 0 )\r\n\t)\r\n)\r\n";
+    }
+    tsection += format("SectionIdx ( %zu\r\n", paths.size());
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        tsection += format("\tTrackPath ( %u %zu", path_number(i), paths[i].sections.size());
+        for (const auto n : paths[i].sections) tsection += format(" %u", n);
+        tsection += " )\r\n";
+    }
+    tsection += ")\r\n";
+    ok = write_unicode(folder / "tsection.dat", tsection) && ok;
+
+    // World files.
+    for (const auto& [tile, world] : worlds) {
+        ok = write_unicode(folder / "WORLD" / world_name(tile.first, tile.second),
+                           "SIMISA@@@@@@@@@@JINX0w0t______\r\n\r\nTr_Worldfile (\r\n" + world.objects + ")\r\n") &&
+             ok;
+        result.objects += world.count;
+    }
+    result.world_files = worlds.size();
+
+    // The route file.
+    double top_speed = 0.0;
+    for (const auto& list : route.speeds)
+        for (const auto& s : list) top_speed = (std::max)(top_speed, s.kmh);
+    bool electrified = false;
+    for (const auto& track : route.tracks)
+        for (const auto& e : track) electrified = electrified || e.voltage != 0;
+    const auto route_start = lines[0].empty() ? TilePlace{} : place(lines[0].front().sections.front().start, options);
+    std::string description = "Маршрут ZDSimulator, переведённый openrts-zds-convert со своей копии игры из Steam.";
+    std::string trk = "SIMISA@@@@@@@@@@JINX0r1t______\r\n\r\nTr_RouteFile (\r\n" + format("\tRouteID ( %s )\r\n", options.route_id.c_str()) +
+                      "\tName ( \"" + options.name + "\" )\r\n\tDescription ( \"" + description + "\" )\r\n" +
+                      format("\tFileName ( %s )\r\n", options.route_id.c_str()) + format("\tElectrified ( %08x )\r\n", electrified ? 1u : 0u) +
+                      "\tMountains ( 00000000 )\r\n\tOverheadWireHeight ( 6 )\r\n\tPassengerRuleSet ( 0 )\r\n\tFreightRuleSet ( 0 )\r\n"
+                      "\tSignalSet ( 0 )\r\n\tGantrySet ( 0 )\r\n\tTrackGauge ( 0 )\r\n\tEra ( 0 )\r\n" +
+                      format("\tSpeedLimit ( %.4f )\r\n", (top_speed > 0.0 ? top_speed : 120.0) / 3.6) + "\tTerrainErrorScale ( 1 )\r\n" +
+                      format("\tRouteStart ( %d %d %.3f %.3f )\r\n", route_start.tile_x, route_start.tile_z, route_start.x, route_start.z) +
+                      "\tMilepostUnitsKilometers ( )\r\n\tTempRestrictedSpeed ( 6.9444447 )\r\n";
+    // The shared folders its objects come from too (openRTS mounts them onto
+    // the route; RTS skips the token).
+    for (const auto& mounted : options.mount_routes) trk += "\tORTSAddMountRoutePath ( \"" + mounted + "\" )\r\n";
+    // The sky and weather of an installed route: its ENVFILES and the
+    // seasons' files its .trk names.
+    if (!options.environment_from.empty()) {
+        const auto definition = formats::load_route_definition(options.environment_from);
+        const auto source = options.environment_from / "ENVFILES";
+        std::error_code copy_error;
+        if (!definition.ok() || definition.environments.empty() || !fs::is_directory(source, copy_error)) {
+            result.notes.push_back("no sky taken: " + options.environment_from.string() + " has no ENVFILES or no Environment in its .trk");
+        } else {
+            fs::copy(source, folder / "ENVFILES", fs::copy_options::recursive | fs::copy_options::overwrite_existing, copy_error);
+            if (copy_error) result.notes.push_back("ENVFILES not copied: " + copy_error.message());
+            trk += "\tEnvironment (\r\n";
+            for (const auto& entry : definition.environments) trk += "\t\t" + entry.condition + " ( " + entry.file + " )\r\n";
+            trk += "\t)\r\n";
+        }
+    }
+    trk += ")\r\n";
+    ok = write_unicode(folder / (file_stem + u8".trk"), trk) && ok;
+
+    // A path a main track: a kilometre in, to 200 m before its far end;
+    // track 2's trains run from its far end.
+    for (int t = 0; t < 2; ++t) {
+        const auto& line = lines[static_cast<std::size_t>(t)];
+        if (line.empty()) continue;
+        double length = 0.0;
+        for (const auto& element : line)
+            for (const auto& s : element.sections) length += s.length;
+        const double margin_start = (std::min)(1000.0, length * 0.25), margin_end = (std::min)(200.0, length * 0.1);
+        const double from = t == 0 ? margin_start : length - margin_start;
+        const double to = t == 0 ? length - margin_end : margin_end;
+        formats::TrainPath path;
+        const auto number = std::to_string(t + 1);
+        path.id = options.route_id + " " + number;
+        path.name = options.name + ": путь " + number;
+        path.start = "путь " + number;
+        path.end = "путь " + number;
+        for (const double along : {from, to}) {
+            const auto at = place(point_along(line, along).at, options);
+            path.points.push_back({.position = {at.tile_x, at.tile_z, at.x, at.y, at.z}, .kind = 1, .flags = 1});
+        }
+        path.nodes = {{.flags = 0, .next = 1, .next_siding = formats::PathNode::invalid, .point = 0},
+                      {.flags = 0, .next = formats::PathNode::invalid, .next_siding = formats::PathNode::invalid, .point = 1}};
+        const auto bytes = formats::write_train_path(path);
+        std::ofstream out(folder / "PATHS" / (file_stem + u8"_" + std::u8string(number.begin(), number.end()) + u8".pat"), std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        ok = static_cast<bool>(out) && ok;
+    }
+
+    result.sections = sections.count;
+    result.paths = paths.size();
+    result.nodes = node_count;
+    if (sections.next + paths.size() > 65536)
+        result.notes.push_back("section and path numbers go past 65535 (" + std::to_string(sections.next + paths.size()) + ")");
+    if (!ok) result.error = "some files could not be written in " + folder.string();
+    return result;
+}
+
+} // namespace openrts::zds

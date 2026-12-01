@@ -16,6 +16,7 @@
 #include <openrts/assets/content_resolver.hpp>
 #include <openrts/renderer/route_space.hpp>
 
+#include "dynamic_track_shape.hpp"
 #include "forest_shape.hpp"
 #include "transfer_shape.hpp"
 
@@ -109,6 +110,10 @@ struct RouteStreamer::Impl {
                 // Trees RTS builds itself (forest_shape.hpp); an incomplete
                 // forest is not drawn, as in RTS.
                 if (object.forest_complete) source = forest_shape_path(file, object.uid);
+            } else if (object.kind == formats::WorldObjectKind::dynamic_track) {
+                // Track laid by its sections: RTS's piece of track bent along
+                // them (dynamic_track_shape.hpp).
+                source = dynamic_track_shape_path(file, object.uid);
             } else if (object.kind == formats::WorldObjectKind::car_spawner) {
                 // Road traffic: no shape of its own; listed (an empty path)
                 // for the viewer's RoadTraffic to find it.

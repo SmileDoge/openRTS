@@ -1677,10 +1677,14 @@ public:
                     }
                     // openRTS's materials (PBR stage 4, docs/pbr-materials.md):
                     // a part of the models' material as the colour, a check.
+                    // 7 .. 9: the shadows by rays' mask (common/ray_shadow's effects_ray_debug).
                     const char* material_views[] = {tr("the picture"), tr("base colour"), tr("roughness"), tr("metallic"),
-                                                    tr("normals"), tr("occlusion (the map's and GTAO's)"), tr("emission")};
+                                                    tr("normals"), tr("occlusion (the map's and GTAO's)"), tr("emission"),
+                                                    tr("rays: the sun (purple: not traced, the maps')"),
+                                                    tr("rays: the lamps (a colour each, dim in shadow)"),
+                                                    tr("rays: whose pixel (green own, yellow a neighbour's, red none)")};
                     ImGui::SetNextItemWidth(200.0f);
-                    ImGui::Combo(tr("Show the material (a check)"), &panel.effects.material_view, material_views, 7);
+                    ImGui::Combo(tr("Show the material (a check)"), &panel.effects.material_view, material_views, 10);
                     ImGui::Unindent();
                 }
                 if (!panel.hdr) {
@@ -2889,7 +2893,7 @@ void apply_view(const DebugView& view, const std::optional<formats::RoutePositio
 }
 
 // Writes debug_views/last.view and a timestamped copy; returns a status line.
-[[nodiscard]] std::string save_view(DebugView view, const std::optional<formats::RoutePosition>& origin,
+[[nodiscard]] std::string save_view(DebugView view, ViewerScene& scene, const std::optional<formats::RoutePosition>& origin,
                                     const ViewerCamera& camera, const ClockControls& clock,
                                     const renderer::ShadingPath shading) {
     const auto absolute = [&](const glm::vec3& local) {
@@ -2926,7 +2930,23 @@ void apply_view(const DebugView& view, const std::optional<formats::RoutePositio
     std::string error;
     const auto directory = debug_view_directory();
     const auto copy = directory / (name + "_" + stamp + ".view");
-    if (!save_debug_view(directory / "last.view", view, error) || !save_debug_view(copy, view, error)) return error;
+    // A train (single player): its saved game beside the view, the cab and
+    // where the engineer is in it with it (testers 2026-11-30: a cab's
+    // picture reopened as it was).
+    std::error_code made;
+    std::filesystem::create_directories(directory, made);
+    const auto save_name = copy.stem().string() + ".save";
+    if (scene.save_game_file(directory / save_name).empty()) {
+        std::error_code copy_error;
+        std::filesystem::copy_file(directory / save_name, directory / "last.save", std::filesystem::copy_options::overwrite_existing, copy_error);
+        view.cab = scene.viewing_cab();
+        view.save = save_name;
+        auto last = view;
+        last.save = "last.save";
+        if (!save_debug_view(directory / "last.view", last, error) || !save_debug_view(copy, view, error)) return error;
+    } else if (!save_debug_view(directory / "last.view", view, error) || !save_debug_view(copy, view, error)) {
+        return error;
+    }
     std::cout << "debug view saved: " << copy.string() << std::endl;
     return "saved " + copy.filename().string() + " (and last.view)";
 }
@@ -3349,7 +3369,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
     }
     // The size and place it was left at (not for a capture: its frame is 1280 x 720).
-    const std::string placement_key = options.menu ? "window_menu" : "window_game";
+    const std::string placement_key = !options.placement_key.empty() ? options.placement_key : options.menu ? "window_menu" : "window_game";
     WindowPlacement placement;
     if (!capture) {
         if (const auto saved = remembered_placement(placement_key)) {
@@ -3603,7 +3623,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         return exit_code::renderer_failed;
     }
 
-    if (options.view) apply_view(*options.view, scene.origin(), camera);
+    // A view from the cab: the engineer's camera, put back with the save.
+    if (options.view && !options.view->cab) apply_view(*options.view, scene.origin(), camera);
     // From the end of the start's loading (moved on while it lasts).
     double capture_start = glfwGetTime();
     // The camera as the scene left it while it loads: no input moves it.
@@ -3614,7 +3635,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // camera far from it (rebase_near): a copy of the camera would be left
     // behind and the origin would run away.
     const auto capture_view = [&]() -> std::optional<ViewerCamera> {
-        if (!capture || !options.view || options.capture_camera) return std::nullopt;
+        if (!capture || !options.view || options.view->cab || options.capture_camera) return std::nullopt;
         ViewerCamera view_camera = camera;
         apply_view(*options.view, scene.origin(), view_camera);
         return view_camera;
@@ -3702,7 +3723,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     if (options.lamps_daylight) panel.effects.lamps_in_daylight = std::clamp(*options.lamps_daylight, 0.0f, 1.0f);
     if (options.ground_bounce) panel.effects.ground_bounce = std::clamp(*options.ground_bounce, 0.0f, 0.5f);
     if (options.auto_exposure) panel.auto_exposure.on = *options.auto_exposure;
-    if (options.material_view) panel.effects.material_view = std::clamp(*options.material_view, 0, 6);
+    if (options.material_view) panel.effects.material_view = std::clamp(*options.material_view, 0, 9);
     if (options.auto_exposure_strength) panel.auto_exposure.strength = std::clamp(*options.auto_exposure_strength, 0.0f, 1.0f);
     if (options.sky_light_strength) panel.effects.sky_light_strength = std::clamp(*options.sky_light_strength, 0.0f, 2.0f);
     if (options.sky_reflections) panel.effects.sky_reflection_strength = std::clamp(*options.sky_reflections, 0.0f, 2.0f);
@@ -3799,7 +3820,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // the menu runs the game): what a frame waits on, without the panel.
     double perf_at = last_time + 10.0;
     DiscordStatus discord(options.discord && !capture);
-    double scripted_save_loaded_at = -1.0; // --save-game-after
+    double scripted_save_loaded_at = -1.0; // --save-game-after, --save-view-after
+    bool scripted_view_saved = false;
     bool scripted_save_done = false;
     bool lost = false;
     while (!glfwWindowShouldClose(window.get())) {
@@ -3890,7 +3912,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 *frame_log << ',';
                 if (gpu_times.frames > 0) *frame_log << gpu_times.frame_ms / gpu_times.frames;
                 const auto effect_stats = effects.stats();
-                *frame_log << ',' << effect_stats.lights << ',' << effect_stats.lamp_shadows << ',' << renderer.stats().instances << '\n';
+                *frame_log << ',' << effect_stats.lights << ',' << effect_stats.lamp_shadows << ',' << renderer.stats().instances;
+                // The shadows' rays pass (GPU ms; blank: not read this frame).
+                *frame_log << ',';
+                if (const auto rays = static_cast<std::size_t>(renderer::GpuPass::ray_shadows); gpu_times.frames > 0 && gpu_times.seen[rays])
+                    *frame_log << gpu_times.ms[rays] / gpu_times.frames;
+                *frame_log << '\n';
             }
             panel.stats.add(now - last_time, stages, gpu_times);
         }
@@ -4009,6 +4036,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
         }
         if (const auto view_camera = capture_view()) frame_input.light_eye = view_camera->eye();
+        frame_input.keyboard = glfwGetWindowAttrib(window.get(), GLFW_FOCUSED) == GLFW_TRUE && glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) == GLFW_FALSE
+                               && !ImGui::GetIO().WantTextInput;
         if (capture && !capture_switched && glfwGetTime() - capture_start >= options.capture_at * 0.5) {
             if (options.capture_cab) scene.enter_cab();
             if (options.capture_menu) frame_input.car_menu = true;
@@ -4258,12 +4287,17 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         const bool save_keys = glfwGetKey(window.get(), GLFW_KEY_F6) == GLFW_PRESS
             && (glfwGetKey(window.get(), GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window.get(), GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS);
         panel.save_view = save_keys && !input.save_key_down;
+        if (options.save_view_after && !scripted_view_saved && scripted_save_loaded_at >= 0.0
+            && glfwGetTime() - scripted_save_loaded_at >= *options.save_view_after) {
+            panel.save_view = true;
+            scripted_view_saved = true;
+        }
         input.save_key_down = save_keys;
         panel.present_mode = surface.present_mode_name();
         panel.sound = sound.get();
         overlay.build(scene, camera, renderer, clock, environment.time_of_day_applies, panel);
         if (panel.save_view) {
-            panel.save_status = save_view(options.identity, scene.origin(), camera, clock, renderer.shading_path());
+            panel.save_status = save_view(options.identity, scene, scene.origin(), camera, clock, renderer.shading_path());
         }
         surface.set_vsync(panel.vsync);
 #endif
@@ -4415,10 +4449,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (motion_vectors) motion_vectors->reset();
         }
         // Without MSAA the alpha test's edge by noise, which the temporal AA
-        // blends into a soft edge (alpha to coverage under MSAA).
+        // blends into a soft edge (alpha to coverage under MSAA). DLSS: not
+        // the trains', whose depth for the motion vectors keeps the test at
+        // its cut: through a lit cab glass (its dirt around the cut) the
+        // noise's pixels had the cab's motion over the ground's or the other
+        // way round, and DLSS trailed them (testers 2026-11-30); the TAA's
+        // clamp hides it.
         {
             static std::uint32_t stochastic_frame = 0;
-            renderer.set_stochastic_alpha((taa_frame || dlss_frame) && renderer::render_sample_count() <= 1, ++stochastic_frame);
+            renderer.set_stochastic_alpha((taa_frame || dlss_frame) && renderer::render_sample_count() <= 1, ++stochastic_frame, dlss_frame);
             // Upscaling: the textures' detail as at the window's size.
             renderer.set_texture_lod_bias(width < output_width
                                               ? std::log2(static_cast<float>(width) / static_cast<float>(output_width))
@@ -4511,6 +4550,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             effects.record(encoder, depth_draw);
         }
         effects.record_check(encoder);
+        // DLAA (its output the scene's size, the camera's pre-pass there):
+        // the rain and snow over its output, after it (draw_precipitation_late).
+        const bool precipitation_late = dlss_frame && effects.camera_depth() && dlss->render_width() == static_cast<std::uint32_t>(output_width)
+                                        && dlss->render_height() == static_cast<std::uint32_t>(output_height);
+        scene.set_precipitation_late(precipitation_late);
         scene.before_main_pass(encoder, frame);
         stage_clock.mark(FrameStage::effects, stages);
         pass =
@@ -4624,6 +4668,37 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 }
             }
             auto_exposure_was_on = exposure_state != nullptr;
+            // The rain's and snow's mask for the temporal AA: they have no
+            // motion of their own, and the history smoothed them away
+            // (testers 2026-11-30); there this frame is taken over it. DLSS
+            // has such a mask (its bias-current-colour hint), but its
+            // current models do not take it (its guide, 3.15): there the
+            // rain is drawn after it (precipitation_late).
+            bool reactive = false;
+            if (taa_frame && temporal_aa && effects.camera_depth()) {
+                const auto target = temporal_aa->reactive_target(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+                if (target) {
+                    const WGPURenderPassColorAttachment mask_colour{.view = target,
+                                                                    .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                                                    .loadOp = WGPULoadOp_Clear,
+                                                                    .storeOp = WGPUStoreOp_Store,
+                                                                    .clearValue = {0.0, 0.0, 0.0, 0.0}};
+                    const WGPURenderPassDepthStencilAttachment mask_depth{.view = effects.camera_depth(),
+                                                                          .depthLoadOp = WGPULoadOp_Undefined,
+                                                                          .depthStoreOp = WGPUStoreOp_Undefined,
+                                                                          .depthReadOnly = true,
+                                                                          .stencilLoadOp = WGPULoadOp_Undefined,
+                                                                          .stencilStoreOp = WGPUStoreOp_Undefined,
+                                                                          .stencilReadOnly = true};
+                    const WGPURenderPassDescriptor mask_descriptor{.colorAttachmentCount = 1,
+                                                                   .colorAttachments = &mask_colour,
+                                                                   .depthStencilAttachment = &mask_depth};
+                    const auto mask_pass = wgpuCommandEncoderBeginRenderPass(encoder, &mask_descriptor);
+                    reactive = scene.draw_reactive_mask(mask_pass);
+                    wgpuRenderPassEncoderEnd(mask_pass);
+                    wgpuRenderPassEncoderRelease(mask_pass);
+                }
+            }
             // The temporal AA over the resolved frame, before the tone curve.
             WGPUTextureView toned = hdr_view;
             if (taa_frame && temporal_aa && temporal_aa->ready() && motion_vectors && motion_vectors->ready()) {
@@ -4642,7 +4717,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                               .input_width = static_cast<std::uint32_t>(width),
                                               .input_height = static_cast<std::uint32_t>(height),
                                               .jitter = frame_jitter,
-                                              .view = panel.taa_view});
+                                              .view = panel.taa_view,
+                                              .reactive = reactive});
             }
             // DLSS: the motion into its shared texture and the depth into
             // its own (the frame is drawn there already), the submission,
@@ -4684,6 +4760,31 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                        queue, index);
                     wgpuQueueRelease(queue);
                     if (output) toned = output;
+                    // The rain and snow over DLAA's output (one sample, the
+                    // camera's pre-pass for what stands in front), without
+                    // the jitter: its models smoothed them away.
+                    if (output && precipitation_late) {
+                        const WGPURenderPassColorAttachment rain_colour{.view = output,
+                                                                        .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                                                        .loadOp = WGPULoadOp_Load,
+                                                                        .storeOp = WGPUStoreOp_Store};
+                        const WGPURenderPassDepthStencilAttachment rain_depth{.view = effects.camera_depth(),
+                                                                              .depthLoadOp = WGPULoadOp_Undefined,
+                                                                              .depthStoreOp = WGPUStoreOp_Undefined,
+                                                                              .depthReadOnly = true,
+                                                                              .stencilLoadOp = WGPULoadOp_Undefined,
+                                                                              .stencilStoreOp = WGPUStoreOp_Undefined,
+                                                                              .stencilReadOnly = true};
+                        const WGPURenderPassDescriptor rain_descriptor{.colorAttachmentCount = 1,
+                                                                       .colorAttachments = &rain_colour,
+                                                                       .depthStencilAttachment = &rain_depth};
+                        const auto rain_pass = wgpuCommandEncoderBeginRenderPass(encoder, &rain_descriptor);
+                        FrameView steady = frame;
+                        steady.projection = steady_projection;
+                        (void)scene.draw_precipitation_late(rain_pass, steady);
+                        wgpuRenderPassEncoderEnd(rain_pass);
+                        wgpuRenderPassEncoderRelease(rain_pass);
+                    }
                 }
             }
             tone->render(encoder, toned, frame_view, settings, bloom_view, shafts_view, exposure_state);

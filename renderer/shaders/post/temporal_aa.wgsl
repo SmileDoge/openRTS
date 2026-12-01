@@ -3,7 +3,7 @@
 // round the pixel.
 struct Params {
     size: vec4<f32>,   // the output's (the history's): width, height, 1 / width, 1 / height
-    view: vec4<f32>,   // x: what to show (TemporalAAFrame::view), 0 the result; y: 1 a history to take
+    view: vec4<f32>,   // x: what to show (TemporalAAFrame::view), 0 the result; y: 1 a history to take; z: 1 the reactive mask
     input: vec4<f32>,  // the scene's (the depth's, the motion's) size, as `size`; smaller: upscaling (TAAU)
     jitter: vec4<f32>, // xy: this frame's jitter (MotionVectors::jitter, the scene's pixels)
 };
@@ -36,6 +36,9 @@ fn shown(mode: f32, motion_pixels: vec2<f32>, is_moving: bool, depth: f32, raw: 
 @group(0) @binding(3) var motion_vectors: texture_2d<f32>;
 @group(0) @binding(4) var linear_sampler: sampler;
 @group(0) @binding(5) var<uniform> params: Params;
+// How much of this frame to take over the history (the rain and snow, which
+// have no motion of their own: TemporalAAFrame::reactive), the scene's size.
+@group(0) @binding(6) var reactive: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -223,6 +226,10 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> Out {
     if (upscaling) {
         let off = abs(fract(sample_at) - vec2<f32>(0.5));
         weight = weight * (params.input.x * params.size.z) * mix(1.0, 0.5, clamp(length(off) * 2.0, 0.0, 1.0));
+    }
+    // The rain and snow: this frame's drops over the history's smear.
+    if (params.view.z > 0.5) {
+        weight = max(weight, textureLoad(reactive, p, 0).r);
     }
     if (params.view.x > 0.5) {
         return Out(vec4<f32>(sane(unsqueeze(mix(past, current, weight))), 1.0),

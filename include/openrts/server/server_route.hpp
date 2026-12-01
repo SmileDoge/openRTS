@@ -1,5 +1,7 @@
 #pragma once
 
+#include <thread>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -63,6 +65,10 @@ public:
     ServerRoute& operator=(const ServerRoute&) = delete;
 
     [[nodiscard]] const std::string& folder() const noexcept { return folder_; }
+    // The content and the route's folder in it (the trains the server runs
+    // itself load their DLLs from there).
+    [[nodiscard]] const core::Vfs& vfs() const noexcept { return vfs_; }
+    [[nodiscard]] const core::VirtualPath& route_path() const noexcept { return route_; }
     [[nodiscard]] const std::string& route_id() const noexcept { return route_id_; } // the .trk RouteID
     [[nodiscard]] const RouteCounts& counts() const noexcept { return counts_; }
     [[nodiscard]] simulation::TrackNetwork& network() noexcept { return *network_; }
@@ -75,11 +81,41 @@ public:
     [[nodiscard]] const std::vector<formats::TrainPath>& paths() const noexcept { return paths_; }
     // A path by file stem or TrPathName, case ignored.
     [[nodiscard]] const formats::TrainPath* path(std::string_view name) const;
-    // The consists of the installation (TRAINS/CONSISTS_RTS, then CONSISTS), by name.
+    // The consists of the installation (TRAINS/CONSISTS_RTS, then CONSISTS,
+    // and the folders under them: the MDD build keeps its freight trains in
+    // "Грузовые поезда РЖД/..."), by name, the first of a name kept.
     [[nodiscard]] std::vector<std::string> consist_names() const;
+    // The same with each one's file (a path consist() takes as it is).
+    struct ConsistFile {
+        std::string name; // the file's stem
+        std::string path; // e.g. "TRAINS/CONSISTS/Грузовые поезда РЖД/Крытые/x.con"
+    };
+    [[nodiscard]] std::vector<ConsistFile> consist_files() const;
+    // What the placement generator needs of each consist whose cars are
+    // installed, read on a thread of its own (the MDD build's 2800
+    // consists take some 12 s; the server goes on meanwhile): started by
+    // start_consist_summaries() (the session's start), null until read.
+    struct ConsistSummary {
+        std::string name, path;
+        bool passenger = false, freight = false;
+        // An engine alone (up to 4 sections, 70 m: 3ТЭ10М, ВЛ80С by 2); a
+        // multiple unit: its cars all engines (RTS's ЭР9 and ЭД9М trailers
+        // are engines too), not an engine alone; a rake: no engine at all.
+        bool locomotive = false, multiple_unit = false, rake = true;
+        float mass = 0.0f; // t
+        double length = 0.0;
+        // Each electric engine's WorksOnLineVoltages (empty: any line).
+        std::vector<std::vector<formats::LineVoltageRange>> electric;
+    };
+    void start_consist_summaries();
+    [[nodiscard]] const std::vector<ConsistSummary>* consist_summaries() const noexcept;
+    [[nodiscard]] std::pair<std::size_t, std::size_t> consist_summaries_read() const noexcept { return {summaries_read_, summaries_total_}; }
     // A consist's cars; `number` goes into each car's uid (number << 18 |
     // index). The wagon files are read once and kept for the server's life.
     [[nodiscard]] ConsistTrain consist(std::string_view name, std::uint32_t number);
+    // Several consists one after another as one train (the placement
+    // generator's engine at a rake's head); its top speed the lowest given.
+    [[nodiscard]] ConsistTrain consist_of(const std::vector<std::string>& names, std::uint32_t number);
     // The same from the cars alone (a console's consist): `max_velocity` the
     // consist's (m/s, 0 none).
     [[nodiscard]] ConsistTrain cars(const std::vector<formats::ConsistEntry>& entries, float max_velocity, std::uint32_t number);
@@ -116,6 +152,11 @@ public:
 
 private:
     ServerRoute() = default;
+
+    std::thread summaries_thread_;
+    std::atomic<bool> summaries_stop_{false}, summaries_ready_{false};
+    std::atomic<std::size_t> summaries_read_{0}, summaries_total_{0};
+    std::vector<ConsistSummary> summaries_; // written once, before summaries_ready_
 
     core::Vfs vfs_;
     std::shared_ptr<simulation::StockRules> stock_rules_; // TRAINS/OPENRTS/STOCK, read with the first car

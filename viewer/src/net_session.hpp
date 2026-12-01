@@ -33,6 +33,17 @@ class TrainView;
 // lights and pantographs their owners send. It sends the camera's place
 // (player_pos, so the server relays the trains' looks to it) and asks each
 // train's owner for its look (state_request 2); nothing else yet.
+// The handover (2026-11-30): `ours` (TrainView::own_state of our train)
+// with `theirs` (the cars handed over: "cars=" their uids in order, then
+// their own_state) over their cars, found by uid in `uids` (our train's
+// cars in order). Their cars' motion stays ours; the DLLs' states are
+// theirs alone (ours run on).
+struct HandoverMerge {
+    std::string text;
+    std::size_t cars{}, lines{}, dlls{};
+};
+[[nodiscard]] HandoverMerge merge_handover(const std::string& ours, const std::string& theirs, const std::vector<std::uint32_t>& uids);
+
 class NetSession {
 public:
     // The player's save (F2 in a network game): the driven train's state sent
@@ -44,7 +55,7 @@ public:
     void signal_passed(std::uint64_t view_train, std::uint32_t item, std::uint8_t aspect);
     // A player with no train of his own and helping nobody (the free camera).
     [[nodiscard]] bool without_train() const noexcept {
-        return !console_ && owned_.empty() && !(help_ && help_->state == net::HelperState::helping);
+        return !console_ && owned_.empty() && !(help_ && help_->at_controls());
     }
     // `early`: packages that came with the snapshot, after its end.
     // `console`: logged in as the dispatcher's console (--mp-console).
@@ -154,6 +165,13 @@ public:
     // --- Players and helpers (docs/net.md, "Players and helpers").
     // The server is openRTS's: it answered openrts_hello (helpers need it).
     [[nodiscard]] bool openrts_server() const noexcept { return openrts_server_; }
+    // The server keeps trains' owners (net::openrts_feature_owners): nobody
+    // asks to be a helper.
+    [[nodiscard]] bool owners_server() const noexcept { return owners_server_; }
+    // Our rights for another player on our trains (docs/train-owners.md,
+    // stage 2; net::rights_*), kept on this computer and told to the server.
+    [[nodiscard]] std::uint8_t rights_for(const std::string& nick) const;
+    void set_rights(const std::string& nick, std::uint8_t rights);
     // Its game is a thunderstorm (its answer to openrts_hello).
     [[nodiscard]] bool server_storm() const noexcept { return server_storm_; }
     // The server lets its game be joined from Discord: the address it gives
@@ -183,6 +201,13 @@ public:
         std::uint32_t engineer{};
         std::string nick;               // the engineer's
         net::HelperState state = net::HelperState::ended;
+        std::uint32_t seat{};           // an owner's car (its uid), 0 none
+        // At its controls: a helper, or an owner of it (docs/train-owners.md).
+        [[nodiscard]] bool at_controls() const noexcept {
+            return state == net::HelperState::helping || state == net::HelperState::owner || guest();
+        }
+        [[nodiscard]] bool guest() const noexcept { return state == net::HelperState::guest || state == net::HelperState::guest_controls; }
+        [[nodiscard]] bool owner() const noexcept { return state == net::HelperState::owner || state == net::HelperState::owner_away; }
     };
     [[nodiscard]] const std::optional<Help>& help() const noexcept { return help_; }
     void ask_to_help(std::uint32_t server_train);
@@ -192,6 +217,7 @@ public:
         std::uint32_t user{};
         std::uint32_t train{};
         std::string nick;
+        bool owner = false; // owns it with us (docs/train-owners.md)
     };
     [[nodiscard]] const std::vector<Helper>& asking() const noexcept { return asking_; }
     [[nodiscard]] const std::vector<Helper>& helpers() const noexcept { return helpers_; }
@@ -321,6 +347,20 @@ private:
     // their train to be on the track here.
     std::map<std::uint32_t, std::vector<net::Bytes>> state_parts_;
     std::map<std::uint32_t, std::string> pending_states_;
+    // The handover (2026-11-30): cars handed over to us coming in parts,
+    // and those waiting for their train to be ours here; the car we drove
+    // from when another player's train took ours in (its uid: we help him
+    // from its cab); the help asked before his train was here.
+    std::map<std::uint32_t, std::vector<net::Bytes>> handover_parts_;
+    std::map<std::uint32_t, std::string> handover_pending_;
+    std::uint32_t handover_seat_ = 0;
+    bool help_retry_ = false;
+    void hand_over(const net::HandoverAsk& ask, TrainView& trains);
+    void handover_part(const net::HandoverPart& part, TrainView& trains);
+    void put_handovers(TrainView& trains);
+    // The car (index) of `seat` (a car's uid) in that train, else the handover's.
+    [[nodiscard]] std::size_t seat_of(std::uint32_t server_train, std::uint32_t seat) const;
+    [[nodiscard]] std::size_t handover_seat(std::uint32_t server_train) const;
     // The cab doors on the train we are on (ours, or the one we help on),
     // by car, as last sent or taken (0x45FD).
     std::uint32_t cab_doors_train_ = 0;
@@ -382,6 +422,11 @@ private:
     // Players and helpers.
     bool hello_sent_ = false;
     bool openrts_server_ = false;
+    bool owners_server_ = false;
+    std::map<std::string, std::uint8_t> grants_;
+    bool grants_loaded_ = false;
+    void send_rights();
+    void send_rights_load();
     bool server_storm_ = false;
     // The server's hello says its players send their trains' motion 10
     // times a second (net::openrts_feature_fast_positions).

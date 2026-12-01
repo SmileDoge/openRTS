@@ -23,8 +23,37 @@ using detail::Tokenizer;
     return static_cast<std::uint32_t>(*value);
 }
 
+// A route's own section, dynamic track's (MSTS's and RTS's route
+// tsection.dat; RTS 0x483694 reads it with no SectionSize):
+// `TrackSection ( SectionCurve ( curved ) index a b )` after `SectionCurve`:
+// b 0, a straight of length a; else a curve of radius b and angle a in
+// radians (Open Rails's RouteTrackSection reads it so).
+void read_route_section(Tokenizer& tokens, TrackSectionLibrary& library) {
+    if (!tokens.open_block()) return;
+    tokens.skip_block(); // SectionCurve's own flag: b tells
+    const auto index = integer(tokens);
+    const auto a = number(tokens);
+    const auto b = number(tokens);
+    TrackSectionDefinition section{.index = index.value_or(0), .gauge = 1.5f};
+    if (b && *b != 0.0) {
+        section.curved = true;
+        section.radius = static_cast<float>(*b);
+        section.angle_degrees = static_cast<float>(a.value_or(0.0) * 180.0 / std::numbers::pi);
+        section.length = std::abs(section.angle_degrees) * std::numbers::pi_v<float> / 180.0f * section.radius;
+    } else {
+        section.length = static_cast<float>(a.value_or(0.0));
+    }
+    tokens.skip_block();
+    if (index) library.sections[section.index] = section;
+}
+
 // Parses `TrackSection ( index ... )` after its opening bracket.
 void read_section(Tokenizer& tokens, TrackSectionLibrary& library) {
+    if (const auto first = tokens.peek(); first && equals_ignore_case(*first, "SectionCurve")) {
+        (void)tokens.next(); // the SectionCurve word
+        read_route_section(tokens, library);
+        return;
+    }
     const auto index = integer(tokens);
     TrackSectionDefinition section{.index = index.value_or(0)};
     std::string name;

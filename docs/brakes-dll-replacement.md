@@ -344,7 +344,13 @@ scenarios run with Brakes.dll and with openRTS side by side
    2ВЛ60к, ВЛ80С), the УКБМ (`SL_SETUP` 8: 2ТЭ10У, 2ТЭ10В, 3ТЭ10У, 2М62У),
    the МУ blocks (`SL_SETUP` `0x10`: no content of the installation); the
    recorder's state in a saved game (it starts afresh); openRTS's tape
-   (docs/tape.md) from it.
+   (docs/tape.md) from it. The ALSN's state each step starts from
+   `Engine::ALSNOn` as the train's DLL left it (2026-11-30): Brakes.dll reads
+   the shared field. The ТУ2's tu2.dll keeps it 1 and its recorder
+   (`SL_SETUP` `0x20`, no ЭПК key) leaves it so: the "ALSN off on the move"
+   rule never runs. Ours kept its own 0 and vented 12 s after starting on
+   openRTS's brakes (testers). `OPENRTS_RECORDER_TRACE` prints each second the
+   ALSN, the DLL's ALSNOn, the 12 s timer and the vent.
 5. **The rest of the cab** (done 2026-11-20): the coordinate
    (`Engine::CurrentMilepost`) as RTS works it out
    (docs/reverse/train-dll.md §21; `simulation/milepost.cpp`), given to
@@ -369,6 +375,28 @@ scenarios run with Brakes.dll and with openRTS side by side
      no КЛУБ, so Brakes.dll is still loaded for its vigilance, ЭПК and ALSN;
      the Train window says that it then keeps the train under 40 km/h out of
      MDD Launcher.
+   - 2026-11-30: the 334's handle as Brakes.dll reads it. The index above
+     runs from V; the handle's state (the ЭР9П's cabs: 0 I, IIA, II, III,
+     IV, 5 V, `BR_FLIPCABS 1`) is turned by `BR_FLIPCABS` as the 395's and
+     then counted from V (`5 - direct_state`). Taken as it was, I vented
+     the pipe and V released (testers). Measured against Brakes.dll on the
+     ЭР9П-199 (`openrts-train-check --dll`, each position from a charged
+     train): I takes the УР to the main reservoir (now as the 395's I,
+     the pipe through the relay valve), IIA and II to the charge, III and
+     IV lap the pipe (IV with the ЭПТ braking), V vents it.
+   - 2026-11-30: the 334's II and IIA after I: the УР down at 0.5 atm/s
+     only to 0.1 over the pipe, then an overcharge off at 0.01 atm/s
+     (`valve334_overcharge`; Brakes.dll's: 8 to the pipe's 5.3 fast, then
+     5.3 to 5.05 in 24 s; the books' numbers: the 395's stabiliser).
+     Taken down at 0.5 atm/s all the way to the charge, the pipe fell from
+     5.7 to 4.5 in 3 s and the cars braked (testers, the 2026-11-28
+     event: the overcharge came off too fast). The 395 was measured as it
+     should be: its stabiliser, 0.002 atm/s.
+   - 2026-11-30: openRTS's САУТ braking (it takes the УР down past the
+     valve, `LegacyConsist`, `klub_saut_service`) plays the valve's V
+     sound (128 / 129, `CabBrakeControls::saut_venting`) while it lowers
+     the УР and the pipe follows; it braked silently (testers, the
+     2026-11-28 event).
    - 2026-11-24: a car with no vigilance of Brakes.dll's at all (no
      `PB_SETUP`, no РБ or ЭПК key: the ЭР9's and ЭР2's cars between the head
      cars, their brakes only) no longer counts as "no КЛУБ": it needs

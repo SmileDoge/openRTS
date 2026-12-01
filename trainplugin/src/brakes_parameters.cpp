@@ -176,10 +176,14 @@ simulation::CabBrakeControls cab_brake_controls(const BrakesParameters& p, const
     };
     const auto on = [&](const std::int32_t id) { return state(id) > 0; };
     if (ids.valve334 >= 0) {
-        // The 334 (the ЭР2's and ЭР9's valve): its state 0 .. 5 as it is.
+        // The 334 (the ЭР9П's valve): its handle's state with I first by
+        // BR_FLIPCABS, as the 395's, and Brakes.dll's index from V (0 V ..
+        // 5 I). Taken as it was, the handle worked the wrong way round: I
+        // vented the pipe, V released (testers 2026-11-29; Brakes.dll
+        // charges in I and vents in V, as the cab's hints have it).
         c.valve = simulation::ValvePosition::running;
         const int k = state(ids.valve334);
-        c.valve334 = k >= 0 ? k : 4; // not read: train
+        c.valve334 = k >= 0 ? 5 - simulation::direct_state((std::min)(k, 5), 5, p.flipped) : 4; // not read: IIA, train
     } else if (ids.valve >= 0 || ids.controller >= 0) {
         std::optional<simulation::ValvePosition> position;
         if (valve.position >= 0 && valve.position <= 6) position = static_cast<simulation::ValvePosition>(valve.position);

@@ -60,6 +60,8 @@ std::optional<DebugView> load_debug_view(const std::filesystem::path& file, std:
         .season = static_cast<std::int32_t>(number("season")),
         .weather = static_cast<std::int32_t>(number("weather")),
         .experimental = number("experimental") != 0.0,
+        .save = text("save"),
+        .cab = number("cab") != 0.0,
     };
     if (view.mode.empty() || view.content.empty()) {
         error = file.string() + ": mode or content missing";
@@ -93,6 +95,7 @@ bool save_debug_view(const std::filesystem::path& file, const DebugView& view, s
         << "season = " << view.season << '\n'
         << "weather = " << view.weather << '\n'
         << "experimental = " << (view.experimental ? 1 : 0) << '\n';
+    if (!view.save.empty()) out << "save = " << view.save << '\n' << "cab = " << (view.cab ? 1 : 0) << '\n';
     std::ofstream output(file, std::ios::binary | std::ios::trunc);
     output << out.str();
     if (!output) {

@@ -190,6 +190,10 @@ void read_extensions(const std::string_view text, ShapeDescription& description)
     const auto* lights_owner = find_node(root, "esd_lightsources");
     if (lights_owner) description.lights = detail::read_light_sources(*lights_owner);
     if (const auto* pickup = find_node(root, "esd_pickup_object")) description.pickup = detail::read_pickup_description(*pickup);
+    if (const auto* dyntrack = find_node(root, "esd_dyntrack")) {
+        description.dyntrack_length = value(dyntrack->child("shapelength"), 0);
+        description.dyntrack_subdivision = value(dyntrack->child("curvesubdivision"), 0);
+    }
 }
 
 } // namespace

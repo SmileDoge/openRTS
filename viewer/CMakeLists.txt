@@ -15,6 +15,7 @@ add_library(openrts_viewer_core STATIC
     src/thunder_view.cpp
     src/weather_cycle.cpp
     src/train_view.cpp
+    src/shell_open.cpp
     src/train_extra_sounds.cpp
     src/pantograph_arcs.cpp
     src/speed_post_view.cpp
@@ -53,6 +54,10 @@ target_include_directories(openrts_viewer_core PUBLIC src)
 target_link_libraries(openrts_viewer_core PUBLIC openrts_assets openrts_formats openrts_renderer openrts_platform openrts_simulation openrts_audio openrts_trainplugin openrts_net_world)
 # The helper's cab streams (net_session.cpp) are zlib-packed.
 target_link_libraries(openrts_viewer_core PRIVATE ZLIB::ZLIB)
+# A locomotive DLL's link opened when the player allows it (shell_open.cpp).
+if(WIN32)
+    target_link_libraries(openrts_viewer_core PRIVATE shell32)
+endif()
 
 if(OPENRTS_ENABLE_GLFW)
     target_link_libraries(openrts_viewer_core PUBLIC glfw)
