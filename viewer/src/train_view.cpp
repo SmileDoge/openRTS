@@ -6625,7 +6625,7 @@ void TrainView::draw_hud() {
                 bool nearest = true;
                 for (const auto& [speed, distance] : ahead) {
                     ImGui::TableNextRow();
-                    if (nearest) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(167, 241, 29, 24));
+                    if (nearest) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(255, 255, 255, 24));
                     ImGui::TableNextColumn();
                     ImGui::Text("%.0f", speed * 3.6f);
                     ImGui::TableNextColumn();
