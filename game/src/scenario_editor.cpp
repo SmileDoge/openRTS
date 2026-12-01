@@ -357,6 +357,7 @@ struct ScenarioEditor::Impl {
     // "Взять сигнал с карты" for a SignalOverride block: the scope of the
     // event and the path to the block inside its tree.
     bool picking_signal = false;
+    bool picking_location = false;
     bool picking_player = false;
     bool pick_global = true;
     int pick_service = -1;
@@ -2635,6 +2636,15 @@ struct ScenarioEditor::Impl {
             ImGui::TextColored(text_dim, "Имя блока");
             ImGui::SetNextItemWidth(-1.0f);
             if (text_input("##node_name", node.name, 64)) touch();
+            if (node.name == "ReachLocation") {
+                ImGui::TextColored(text_dim, "Точка срабатывания ReachLocation.");
+                if (menu_button("Взять точку с карты", {200.0f, 26.0f})) {
+                    picking_location = true;
+                    pick_path = path;
+                    status = "Кликните по пути на карте для ReachLocation.";
+                    status_error = false;
+                }
+            }
             if (node.name == "SignalOverride") {
                 ImGui::TextColored(text_dim, "Сигнал задаётся точкой Position — её можно взять с карты.");
                 if (menu_button("Взять сигнал с карты", ImVec2{200.0f, 26.0f})) {
@@ -3878,6 +3888,26 @@ struct ScenarioEditor::Impl {
                         status = "Рядом с кликом нет сигнала — кликните ближе к оранжевой отметке.";
                         status_error = true;
                     }
+                } else if (picking_location) {
+                    if (const auto track = map->nearest_track(frame.mouse, 14.0)) {
+                        if (const auto point = network->point(track->node, track->offset)) {
+                            if (auto* node = node_at_path(pick_path)) {
+                                const std::string tile_x = std::to_string(point->tile_x);
+                                const std::string tile_z = std::to_string(point->tile_z);
+                                const std::string x = point_number(point->x);
+                                const std::string y = point_number(point->y);
+                                const std::string z = point_number(point->z);
+                                set_node_values(*node, "Location",
+                                                {tile_x.c_str(), tile_z.c_str(), x.c_str(), y.c_str(), z.c_str()});
+                                set_node_values(*node, "Radius", {"20"});
+                                touch();
+                                status = "Точка ReachLocation задана.";
+                                status_error = false;
+                            }
+                            picking_location = false;
+                            pick_path.clear();
+                        }
+                    }
                 } else if (picking_player) {
                     if (const auto track = map->nearest_track(frame.mouse, 14.0)) {
                         if (const auto point = network->point(track->node, track->offset)) {
@@ -4021,7 +4051,12 @@ struct ScenarioEditor::Impl {
         if (!io.WantTextInput && !ImGui::IsAnyItemActive() &&
             !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
             if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-                if (picking_player) {
+                if (picking_location) {
+                    picking_location = false;
+                    pick_path.clear();
+                    status = "Выбор точки ReachLocation отменён.";
+                    status_error = false;
+                } else if (picking_player) {
                     picking_player = false;
                     status = "Выбор старта игрока отменён.";
                     status_error = false;
