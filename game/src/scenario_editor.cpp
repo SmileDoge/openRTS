@@ -349,6 +349,8 @@ struct ScenarioEditor::Impl {
     std::string autosave_status;
     bool autosave_error = false;
     double last_autosave_time = 0.0;
+    std::vector<std::pair<std::string, std::string>> recent;
+    std::string pending_recent_scenario;
 
     int selected_service = -1;
     int selected_train = -1;
@@ -426,6 +428,7 @@ struct ScenarioEditor::Impl {
         root = std::move(installation);
         loaded = true;
         rescan();
+        load_recent();
     }
 
     void rescan() {
@@ -514,6 +517,36 @@ struct ScenarioEditor::Impl {
         start_network();
     }
 
+    std::filesystem::path recent_file() const {
+        if (const char* appdata = std::getenv("APPDATA"); appdata && *appdata)
+            return std::filesystem::path(appdata) / "openRTS" / "recent_scenarios.txt";
+        std::error_code error;
+        return std::filesystem::temp_directory_path(error) / "openRTS" / "recent_scenarios.txt";
+    }
+
+    void load_recent() {
+        recent.clear();
+        std::ifstream file(recent_file());
+        std::string line;
+        while (std::getline(file, line) && recent.size() < 8) {
+            const auto tab = line.find('\t');
+            if (tab == std::string::npos) continue;
+            recent.emplace_back(line.substr(0, tab), line.substr(tab + 1));
+        }
+    }
+
+    void remember_scenario(const std::string& route, const std::string& scenario) {
+        if (route.empty() || scenario.empty()) return;
+        recent.erase(std::remove(recent.begin(), recent.end(), std::make_pair(route, scenario)), recent.end());
+        recent.insert(recent.begin(), std::make_pair(route, scenario));
+        if (recent.size() > 8) recent.resize(8);
+        std::error_code error;
+        const auto path = recent_file();
+        std::filesystem::create_directories(path.parent_path(), error);
+        std::ofstream file(path, std::ios::binary);
+        for (const auto& entry : recent) file << entry.first << '\t' << entry.second << '\n';
+    }
+
     void refresh_scenarios() {
         rows.clear();
         scenario_index = -1;
@@ -534,7 +567,19 @@ struct ScenarioEditor::Impl {
             const int by_name = core::fold_case(a.name).compare(core::fold_case(b.name));
             return by_name != 0 ? by_name < 0 : core::fold_case(a.file) < core::fold_case(b.file);
         });
-        if (!rows.empty()) select_scenario(0);
+        if (!rows.empty()) {
+            int target = 0;
+            if (!pending_recent_scenario.empty()) {
+                for (std::size_t i = 0; i < rows.size(); ++i) {
+                    if (rows[i].file == pending_recent_scenario) {
+                        target = static_cast<int>(i);
+                        break;
+                    }
+                }
+                pending_recent_scenario.clear();
+            }
+            select_scenario(target);
+        }
     }
 
     void select_scenario(const int index) {
@@ -546,6 +591,9 @@ struct ScenarioEditor::Impl {
         exists = true;
         dirty = false;
         reset_undo();
+        if (route_index >= 0 && static_cast<std::size_t>(route_index) < routes.size())
+            remember_scenario(routes[static_cast<std::size_t>(route_index)],
+                              rows[static_cast<std::size_t>(index)].file);
         selected_service = document.services.empty() ? -1 : 0;
         selected_train = selected_service >= 0 && !document.services[static_cast<std::size_t>(selected_service)].trains.empty() ? 0 : -1;
         selected_stop = -1;
@@ -1615,7 +1663,27 @@ struct ScenarioEditor::Impl {
         ImGui::TextColored(text_grey, "Маршрут");
         int route = route_index;
         ImGui::SetNextItemWidth(-1.0f);
-        if (list_combo("##route", route, routes, "нет маршрутов") && route != route_index) request(Pending::route, route);
+        if (list_combo("##route", route, routes, "нет маршрутов") && route != route_index) {
+            pending_recent_scenario.clear();
+            request(Pending::route, route);
+        }
+        std::vector<std::string> recent_labels;
+        recent_labels.reserve(recent.size());
+        for (const auto& entry : recent) recent_labels.push_back(entry.first + " / " + entry.second);
+        int recent_choice = -1;
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo("##recent_scenarios", recent_choice, recent_labels, "Недавние сценарии") &&
+            recent_choice >= 0) {
+            const auto& entry = recent[static_cast<std::size_t>(recent_choice)];
+            const auto found = std::find(routes.begin(), routes.end(), entry.first);
+            if (found == routes.end()) {
+                status = "Маршрут недавнего сценария не найден.";
+                status_error = true;
+            } else {
+                pending_recent_scenario = entry.second;
+                request(Pending::route, static_cast<int>(std::distance(routes.begin(), found)));
+            }
+        }
 
         ImGui::Dummy(ImVec2{0.0f, 8.0f});
         ImGui::TextColored(text_grey, "Сценарии  (%d)", static_cast<int>(rows.size()));
