@@ -139,6 +139,8 @@ double field(const std::string& name, const trainplugin::LegacyConsist& consist,
     if (name == "reverse") return e.reverse;
     if (name == "panto") return e.panto;
     if (name == "main_switch") return e.main_switch;
+    if (name == "diesel") return e.diesel_on; // DieselEngine::DieselOn
+    if (name == "rpm") return e.rpm;
     if (name == "ur") return e.equalising;
     if (name == "brake_force") return e.brake_force;
     if (name == "loco_flags") return out->loco_flags;

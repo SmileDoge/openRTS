@@ -11,6 +11,7 @@
 //       signals and stations, says what it found, and draws the scheme
 //       (<out>/<route>-scheme.svg) to check by eye.
 //   ... --rts <ROUTES folder> [--route-id <name>] [--env-from <RTS route folder>]
+//       [--signals-from <RTS route folder> | --no-signals]
 //       [--place kyiv|europe|moscow | --lat <deg> --lon <deg>]
 //       Stage 2a: also writes the route there as an RTS route: its main
 //       tracks (track database, the route's tsection.dat, dynamic track in
@@ -20,7 +21,8 @@
 //       openrts.ini), or an RTS installation's own. --env-from: an installed
 //       RTS route whose sky and weather (ENVFILES) the route takes; --place
 //       or --lat/--lon: where on the MSTS map (location.hpp; Kyiv when not
-//       given).
+//       given). --signals-from: the RTS route whose signal set the signals
+//       take (Kuban_RTS beside the --env-from route when not given).
 //
 // Only routes Steam installed for this account (the game's own folder, its
 // DLC, its Workshop items) are read; the converter hands nothing on.
@@ -40,6 +42,7 @@
 #include <openrts/formats/zds_route.hpp>
 
 #include "convert.hpp"
+#include "signal_set.hpp"
 #include "scenery.hpp"
 #include "layout.hpp"
 #include "location.hpp"
@@ -93,6 +96,7 @@ void usage() {
     std::cerr << "openrts-zds-convert --list\n"
                  "openrts-zds-convert <route name | route folder> [--out <folder>] [--language Russian] [--dump <file>]\n"
                  "                    [--rts <ROUTES folder> [--route-id <name>] [--env-from <RTS route folder>]\n"
+                 "                     [--signals-from <RTS route folder> | --no-signals]\n"
                  "                     [--place kyiv|europe|moscow | --lat <degrees> --lon <degrees>] [--no-shared]]\n"
                  "openrts-zds-convert --game-content --rts <ROUTES folder>\n";
 }
@@ -164,6 +168,8 @@ int main(int argc, char** argv) {
     fs::path rts_routes;
     std::string route_id;
     fs::path environment_from;
+    fs::path signals_from;
+    bool no_signals = false;
     std::string place = "kyiv";
     std::optional<double> latitude, longitude;
     std::string language = "Russian";
@@ -175,6 +181,8 @@ int main(int argc, char** argv) {
         else if (args[i] == "--rts" && i + 1 < args.size()) rts_routes = utf8_path(args[++i]);
         else if (args[i] == "--route-id" && i + 1 < args.size()) route_id = args[++i];
         else if (args[i] == "--env-from" && i + 1 < args.size()) environment_from = utf8_path(args[++i]);
+        else if (args[i] == "--signals-from" && i + 1 < args.size()) signals_from = utf8_path(args[++i]);
+        else if (args[i] == "--no-signals") no_signals = true;
         else if (args[i] == "--place" && i + 1 < args.size()) place = args[++i];
         else if (args[i] == "--lat" && i + 1 < args.size()) latitude = std::atof(args[++i].c_str());
         else if (args[i] == "--lon" && i + 1 < args.size()) longitude = std::atof(args[++i].c_str());
@@ -263,6 +271,14 @@ int main(int argc, char** argv) {
         request.route_id = route_id.empty() ? zds::default_route_id(route.name) : route_id;
         request.name = route.name + " (ZDS)";
         request.environment_from = environment_from;
+        // The signals: given, else the set of the RTS installation the sky
+        // came from (its ROUTES' Kuban_RTS).
+        request.signals = !no_signals;
+        if (!no_signals) {
+            request.signals_from = signals_from;
+            if (request.signals_from.empty() && !environment_from.empty())
+                request.signals_from = zds::default_signal_route(environment_from.parent_path().parent_path());
+        }
         request.shared_library = shared;
         std::optional<zds::Tile> origin;
         if (latitude && longitude) {

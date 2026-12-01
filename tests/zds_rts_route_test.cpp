@@ -16,14 +16,18 @@
 #include <glm/vec2.hpp>
 
 #include <openrts/formats/bmp_tga.hpp>
+#include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/shape_binary.hpp>
 #include <openrts/formats/shape_file.hpp>
+#include <openrts/formats/signal_script.hpp>
+#include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/formats/zds_route.hpp>
 #include <openrts/formats/zds_scenery.hpp>
+#include <openrts/simulation/speed_limits.hpp>
 #include <openrts/simulation/track_geometry.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/track_traveller.hpp>
@@ -34,6 +38,7 @@
 #include "../tools/zds-convert/src/location.hpp"
 #include "../tools/zds-convert/src/route_writer.hpp"
 #include "../tools/zds-convert/src/shape_writer.hpp"
+#include "../tools/zds-convert/src/signal_set.hpp"
 
 namespace {
 
@@ -572,6 +577,177 @@ end of file
     for (const char* name : {"ZDS-Test_1.pat", "ZDS-Test_2.pat"}) {
         const auto path = formats::parse_train_path(read(folder / "PATHS" / name));
         check(path.ok() && path.points.size() == 2, std::string(name) + " reads: " + path.error);
+    }
+
+    // --- the track's items: signals, speed limits, platforms --------------
+    // Two tracks of 12 elements of 100 m, single-track at both ends (track
+    // 2 its own from point 5 to 10, 7.5 m to the left), as the Single route.
+    {
+        formats::ZdsRoute items;
+        items.name = "Items";
+        for (int t = 0; t < 2; ++t) {
+            for (int i = 0; i < 12; ++i) {
+                const auto x = [&](const int p) { return t == 0 || p <= 5 || p >= 10 ? 3.75 : -3.75; };
+                formats::ZdsTrackElement e;
+                e.begin = {x(i), i * 100.0, 0.0};
+                e.end = {x(i + 1), (i + 1) * 100.0, 0.0};
+                e.command = "0";
+                items.tracks[static_cast<std::size_t>(t)].push_back(e);
+            }
+        }
+        // A block signal on track 1 at point 3 (ZDS's model of it 5 m on,
+        // 3 m to the right: it stands there), a home signal on track 2's own
+        // run at point 7 (its trains come in at the element's end, 800 m).
+        items.signals[0].push_back({.element = 3, .type = "ab_line", .liter = "1"});
+        items.signals[1].push_back({.element = 7, .type = "ab_entr", .liter = "Н"});
+        // Track 1: 60 km/h to point 5, 80 on; track 2 (from the far end):
+        // 50 over its own run's 8 .. 6, 70 from 5 to the start.
+        items.speeds[0] = {{.from = 0, .to = 5, .kmh = 60.0}, {.from = 6, .to = 11, .kmh = 80.0}};
+        items.speeds[1] = {{.from = 8, .to = 6, .kmh = 50.0}, {.from = 5, .to = 0, .kmh = 70.0}};
+        items.stations.push_back({.name = "Станция", .forward = 3, .backward = 7});
+        const std::vector<zds::SceneryPlacement> scenery{
+            {.shape = "signal_line.s", .position = {6.75, 0.0, 305.0}, .source = "signal_line", .caption = "1"},
+            {.shape = "tree.s", .position = {-20.0, 0.0, 300.0}, .source = "tree"},
+        };
+        zds::SignalSet set;
+        set.styles.emplace("main", zds::SignalStyle{.shape = "T_Signal_Head_YGR-new.s", .sub_objects = 1, .heads = {{0, "T_Head_YGR-new"}}, .side = 3.1});
+        zds::RouteWriteOptions item_options{.routes_folder = routes, .route_id = "ZDS-Items", .name = "Items (ZDS)"};
+        item_options.origin_tile_x = 0;
+        item_options.origin_tile_z = 0;
+        item_options.scenery = &scenery;
+        item_options.signals = &set;
+        const auto item_written = zds::write_route(items, zds::lay_out(items), item_options);
+        check(item_written.error.empty(), "the route with items written: " + item_written.error);
+        check(item_written.signals == 2 && item_written.signals_at_models == 1, "two signals, one at ZDS's model of it");
+        check(item_written.speed_posts == 4 && item_written.platforms == 2, "four speed limits, two platforms");
+        auto database = formats::parse_track_database(read(item_written.folder / "ZDS-Items.tdb"));
+        auto library = formats::parse_track_sections(read(item_written.folder / "tsection.dat"));
+        check(database.items.size() == 10, "ten track items: " + std::to_string(database.items.size()));
+        std::size_t signal_items = 0, along = 0, against = 0, platform_items = 0;
+        for (const auto& item : database.items) {
+            if (item.kind == formats::TrackItemKind::signal) {
+                ++signal_items;
+                (item.signal_direction == 0 ? along : against) += 1;
+                check(item.name == "T_Head_YGR-new", "the signal item's type");
+            }
+            if (item.kind == formats::TrackItemKind::platform) {
+                ++platform_items;
+                check(item.station == "Станция", "the platform's station: " + item.station);
+            }
+        }
+        check(signal_items == 2 && along == 1 && against == 1, "a signal for each track's way");
+        check(platform_items == 4, "two platforms of two items");
+        simulation::TrackNetwork network(std::move(database), std::move(library));
+        // Each item on a node, the signal moved to ZDS's model (5 m on).
+        const auto& db = network.database();
+        for (std::uint32_t n = 1; n < network.node_count(); ++n) {
+            const auto* node = network.node(n);
+            if (!node) continue;
+            for (const auto& entry : node->items)
+                if (db.items[entry.item].kind == formats::TrackItemKind::signal && db.items[entry.item].signal_direction == 0)
+                    check(std::abs(entry.offset - 305.0) < 0.01, "track 1's signal at ZDS's model: " + std::to_string(entry.offset));
+        }
+        // The limits as a train meets them: track 1's trains up the node,
+        // track 2's down it.
+        simulation::SpeedLimits limits(network, 0.0f);
+        // (The nodes run up the elements' numbers: north, +z.)
+        const auto kmh = [&](const double x, const double z, const bool forward) {
+            const auto at = network.locate({.tile_x = 0, .tile_z = 0, .x = x, .y = 0.0, .z = z}, 2.0);
+            if (!at) return -1.0f;
+            return limits.limit_at(at->node, at->offset, forward, simulation::TrainCategory::other) * 3.6f;
+        };
+        check(std::abs(kmh(3.75, 350.0, true) - 60.0f) < 0.5f, "track 1 at 350 m: 60 km/h, " + std::to_string(kmh(3.75, 350.0, true)));
+        check(std::abs(kmh(3.75, 850.0, true) - 80.0f) < 0.5f, "track 1 at 850 m: 80 km/h, " + std::to_string(kmh(3.75, 850.0, true)));
+        check(std::abs(kmh(-3.75, 750.0, false) - 50.0f) < 0.5f, "track 2 at 750 m: 50 km/h, " + std::to_string(kmh(-3.75, 750.0, false)));
+        // (At 550 m track 2 crosses from 3.75 m to -3.75 m: x 0.)
+        check(std::abs(kmh(0.0, 550.0, false) - 70.0f) < 0.5f, "track 2 at 550 m: 70 km/h, " + std::to_string(kmh(0.0, 550.0, false)));
+        // The liters in the route database; ZDS's model left out, the tree kept.
+        const auto names = formats::parse_route_database(read(item_written.folder / "ZDS-Items.rtsdb"));
+        check(names.signal_units.size() == 2 && names.signal_units[0].name == "1" && names.signal_units[1].name == "Н",
+              "the liters in the route database");
+        std::size_t signal_objects = 0, models = 0, trees = 0;
+        for (const auto& entry : fs::directory_iterator(item_written.folder / "WORLD")) {
+            for (const auto& object : formats::load_world_tile(entry.path()).objects) {
+                const auto file = object.shape_file.filename().string();
+                if (object.kind == formats::WorldObjectKind::signal) ++signal_objects;
+                if (file == "signal_line.s") ++models;
+                if (file == "tree.s") ++trees;
+            }
+        }
+        check(signal_objects == 2 && models == 0 && trees == 1, "two signal objects; ZDS's signal model left out, the tree kept");
+    }
+
+    // --- ZDS's own signal models lit by their configs ---------------------
+    // A made-up config in ZDS's format (docs.zdsimulator.com/routes/signals):
+    // three lenses, flag 4 swapping red and green, an offset.
+    {
+        const auto configs_folder = routes.parent_path() / "signals";
+        fs::create_directories(configs_folder);
+        std::ofstream(configs_folder / "signal_line.ini") << "; test\n"
+                                                             "lens.y1=0 0 5.4 yellow\nlens.r=0 0 4.8 red\nlens.g=0 0 5.1 green\n"
+                                                             "lens.r4=0 0 5.1 red\nlens.g4=0.1 -0.05 4.8 green 0.5\n"
+                                                             "aspect.off=\naspect.red=r\naspect.yellow=y1\naspect.green=g\n"
+                                                             "aspect.red[4]=r4\naspect.green[4]=g4 y1\naspect.green_clear[4]=g4\n"
+                                                             "offset=0 -1 0 0\n";
+        formats::ZdsRoute zds;
+        zds.tracks[0].resize(12);
+        zds.signals[0].push_back({.element = 3, .type = "ab_line", .liter = "6"});
+        zds.signals[0].push_back({.element = 5, .type = "ab_line", .liter = "4", .flag = "4"});
+        // A home signal before a crossover (100 km/h, then 40 over the
+        // elements 8 and 9): two yellows.
+        zds.signals[0].push_back({.element = 7, .type = "ab_entr", .liter = "Ч"});
+        zds.speeds[0] = {{.from = 0, .to = 7, .kmh = 100.0}, {.from = 8, .to = 9, .kmh = 40.0}, {.from = 10, .to = 11, .kmh = 100.0}};
+        zds.signals[1].push_back({.element = 7, .type = "ab_exit", .liter = "Н1"}); // signal_exit: no config here
+        const auto records = zds::signal_records(zds);
+        check(records.contains("signal_line") && records.contains("signal_enter") && records.contains("signal_pred") && records.contains("signal_exit"),
+              "the default records");
+        std::filesystem::copy_file(configs_folder / "signal_line.ini", configs_folder / "signal_enter.ini", fs::copy_options::overwrite_existing);
+        std::vector<std::string> notes;
+        const auto set = zds::zds_signal_set(zds, {{"signal_line", "signal_line.s"}, {"signal_enter", "signal_enter.s"}, {"signal_exit", "signal_exit.s"}},
+                                             {{"signal_line", configs_folder / "signal_line.ini"}, {"signal_enter", configs_folder / "signal_enter.ini"}},
+                                             {}, notes);
+        check(set.ok() && set.zds() && set.zds_styles.size() == 3, "three kinds: signal_line with no flag and with flag 4, signal_enter");
+        check(!notes.empty(), "the exit signal with no config is left out (noted)");
+        const auto* home = set.style_of(zds.signals[0][2]);
+        check(home && home->heads.front().second.ends_with("_D"), "the home signal before the crossover: its two-yellow kind");
+        const auto* plain = set.style_of(zds.signals[0][0]);
+        const auto* four = set.style_of(zds.signals[0][1]);
+        check(plain && four && plain->shape == "signal_line.s" && plain->side == 2.5 && std::abs(plain->offset_y + 1.0) < 1e-9,
+              "the model, 2.5 m to the right, the config's offset");
+        check(!set.style_of(zds.signals[1][0]), "no style for the exit signal");
+        const auto config = formats::parse_signal_config(set.sigcfg);
+        check(config.ok(), "the sigcfg reads: " + config.error);
+        const auto* type = four ? config.find_type(four->heads.front().second) : nullptr;
+        check(type && type->draw_states.size() == 8, "the flag-4 type with eight draw states");
+        if (type) {
+            // Red is r4 (5.1 up); the green before a green (4) g4 alone, at
+            // (-X, Z, -Y): (-0.1, 4.8, 0.05), a lens of half the size.
+            const auto lit = [&](const std::uint32_t state) {
+                std::vector<const formats::SignalLight*> out;
+                for (const auto& s : type->draw_states)
+                    if (s.index == state)
+                        for (const auto& d : s.lights)
+                            for (const auto& l : type->lights)
+                                if (l.index == d.light) out.push_back(&l);
+                return out;
+            };
+            const auto red = lit(0), green = lit(2), clear = lit(4);
+            check(red.size() == 1 && red[0]->colour == "Red Light" && std::abs(red[0]->position[1] - 5.1f) < 1e-4f, "flag 4: red is r4");
+            check(green.size() == 2, "flag 4: green before a yellow is green and yellow");
+            check(clear.size() == 1 && clear[0]->colour == "Green Light" && std::abs(clear[0]->position[0] + 0.1f) < 1e-4f &&
+                      std::abs(clear[0]->position[2] - 0.05f) < 1e-4f && std::abs(clear[0]->radius - 0.06f) < 1e-4f,
+                  "flag 4: green before a green is g4 alone, at (-X, Z, -Y)");
+            check(lit(3).empty(), "dark lights nothing");
+        }
+        const auto scripts = formats::compile_signal_scripts(set.sigscr, &config);
+        // The scenery's signal models lit closed: a type a record with a config.
+        check(set.closed_types.size() == 2 && set.closed_types.contains("signal_line") && set.closed_types.contains("signal_enter"),
+              "a closed kind for each model with a config");
+        const auto* closed = config.find_type(set.closed_types.count("signal_line") ? set.closed_types.at("signal_line") : std::string{});
+        check(closed && closed->draw_states.size() == 1 && closed->lights.size() == 1 && closed->lights[0].colour == "Red Light",
+              "the closed kind lights the red lens");
+        check(scripts.scripts.size() == 5 && scripts.messages.empty(),
+              "the scripts compile: " + std::to_string(scripts.scripts.size()) + (scripts.messages.empty() ? "" : ", " + scripts.messages.front()));
     }
 
     if (failures) {

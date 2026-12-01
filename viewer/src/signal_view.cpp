@@ -273,7 +273,7 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
                                 renderer::ModelLibrary& library,
                                 const glm::vec3& eye, const float draw_distance, const float zoom) {
     sprites_.clear();
-    if (!system_ || !lights_) return;
+    if (!system_) return;
     const auto& config = system_->config();
     const auto& heads = system_->heads();
     for (const auto& instance : instances) {
@@ -562,8 +562,8 @@ void SignalView::draw_overlay() {
     ImGui::Text(tr("Last step: %zu chain runs, %zu free runs; %zu heads run every step"), stats.chain_runs, stats.free_runs,
                 stats.always_run_heads);
     ImGui::Text(tr("Lights drawn: %zu"), sprites_.size());
-    ImGui::SameLine();
-    ImGui::Checkbox(tr("Lights"), &lights_);
+    // The lights are always drawn (2026-12-01: the "Lights" tick, unticked by
+    // chance in this panel, left the signals dark).
     ImGui::SameLine();
     ImGui::Checkbox(tr("Aspect posts"), &show_markers_);
     if (train_) {

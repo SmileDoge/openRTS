@@ -51,6 +51,27 @@ namespace {
     return out;
 }
 
+// A line of tab-separated fields where an empty one counts (svetofor*.dat:
+// "560<TAB>ab_entr<TAB>Ч<TAB><TAB>signal_enterN", no flag, a model; ZDS's
+// docs, routes/signals); each field trimmed. A line without a tab: as
+// columns() (spaces).
+[[nodiscard]] std::vector<std::string> tab_columns(const std::string& line) {
+    if (line.find('\t') == std::string::npos) return columns(line);
+    std::vector<std::string> out;
+    std::size_t at = 0;
+    while (true) {
+        const auto tab = line.find('\t', at);
+        auto field = line.substr(at, tab == std::string::npos ? std::string::npos : tab - at);
+        const auto a = field.find_first_not_of(" ;");
+        const auto b = field.find_last_not_of(" ;");
+        out.push_back(a == std::string::npos ? std::string{} : field.substr(a, b - a + 1));
+        if (tab == std::string::npos) break;
+        at = tab + 1;
+    }
+    while (!out.empty() && out.back().empty()) out.pop_back();
+    return out;
+}
+
 [[nodiscard]] std::optional<long long> integer(const std::string& token) {
     if (token.empty()) return std::nullopt;
     char* end = nullptr;
@@ -198,7 +219,7 @@ void read_signals(const std::filesystem::path& path, const std::size_t elements,
     for (const auto& line : lines_of(*text)) {
         ++number_of_line;
         if (line.empty() || line.front() == ';') continue;
-        const auto tokens = columns(line);
+        const auto tokens = tab_columns(line);
         if (tokens.size() < 2) continue;
         const auto element = integer(tokens[0]);
         if (!element || *element < 1 || static_cast<std::size_t>(*element) > elements) {

@@ -260,6 +260,10 @@ struct LegacyWorld {
     // The game has the keyboard (its window focused, no text typed): the
     // DLLs' GetAsyncKeyState sees the keys; otherwise none is down.
     bool keyboard = true;
+    // The player sits at the desk at the rear end of a cab with a desk at
+    // each end (one shape, two desks: the ЧС4т): the train is driven from
+    // that end (RTS train +4 bit 0x40, RTS_TRAINDIR) as from a turned cab.
+    bool rear_desk = false;
     float air_temperature = 20.0f;   // °C
     // V and Hz at the pantographs for cars whose CarState carries no line
     // (the route's electrification not modelled).
@@ -498,6 +502,9 @@ private:
     void stub_after();
     void recorder_before(dllhost::StepRequest& request);
     void recorder_after(const dllhost::StepRequest& request, const LegacyWorld& world);
+    // A line in the log for each ЭПК trip of a КЛУБ (Brakes.dll's or
+    // openRTS's): the car, the cab, why (its flags), the speed.
+    void epk_watch(const dllhost::StepRequest& request);
     std::unordered_map<std::uint32_t, std::unique_ptr<RecorderCar>> recorder_;
     bool own_klub_ = false;
     std::size_t klub_working_ = 0;
@@ -535,6 +542,7 @@ private:
     std::vector<std::pair<std::size_t, std::uint32_t>> start_switches_;
     std::size_t restored_ = 0;
     std::string messages_;
+    std::vector<char> epk_vented_; // by car: its ЭПК tripped at the last step
 public:
     // The host's number of car `car`'s auxiliary library `name` (AuxLibraryName,
     // case ignored), -1 when it has none or its module was not found: its

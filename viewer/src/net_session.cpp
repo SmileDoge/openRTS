@@ -2365,6 +2365,21 @@ void NetSession::send_own(TrainView& trains, const double now) {
             break;
         }
     }
+    // OPENRTS_NET_UNCOUPLE=<at s>:<car> (automated runs): our driven train
+    // uncoupled before that car, as from the car menu, once.
+    if (static const char* cut = std::getenv("OPENRTS_NET_UNCOUPLE"); cut) {
+        static double started = -1.0;
+        static bool done = false;
+        if (started < 0.0) started = now;
+        double at = 40.0;
+        int car = 1;
+        std::sscanf(cut, "%lf:%d", &at, &car);
+        if (!done && now - started >= at && trains.train()) {
+            done = true;
+            const auto problem = trains.uncouple_at(trains.train()->id(), static_cast<std::size_t>(car));
+            std::cout << "net: test: uncoupled our train before car " << car + 1 << (problem.empty() ? "" : ": " + problem) << std::endl;
+        }
+    }
     for (auto& [id, own] : owned_) {
         if (own.train == 0 || own.waiting) continue;
         const auto* train = trains.find_train(own.train);

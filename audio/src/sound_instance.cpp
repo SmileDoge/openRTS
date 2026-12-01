@@ -573,19 +573,27 @@ void SoundInstance::fire(Stream& stream, const std::size_t index, const float vo
             const bool jump = action.kind == SoundActionKind::release_loop_release_with_jump;
             bool gone = false;
             if (jump && voice->clip && voice->clip->frames > 0) {
-                // WithJump (case 6): from the place reached in a loop region
-                // on to the end of the file; without one from (length - that
-                // place), as much of the end as was played of the start.
-                const auto frames = voice->clip->frames;
+                // WithJump (RTS 0x4A8C00 case 6): from (length - the place
+                // reached), as much of the end as was played of the start,
+                // but not before a loop region's start; on to the end of the
+                // file. Only a loop started inside its region (RTS: the loop
+                // alone, the group come on again) plays on from where it is.
+                // Until 2026-12-01 every loop with a region did: a horn
+                // tapped (the ЭР9П's tifon.wav, its region 0.49-1.42 s of
+                // 1.78 s) sounded 1.7 s, in RTS a moment (testers).
+                const auto& clip = *voice->clip;
+                const auto frames = clip.frames;
                 std::uint64_t at = 0;
                 if (const auto c = sink.cursor(voice->id)) {
                     at = *c;
                 } else {
-                    at = voice->start_frame + static_cast<std::uint64_t>(voice->age * static_cast<float>(voice->clip->sample_rate));
+                    at = voice->start_frame + static_cast<std::uint64_t>(voice->age * static_cast<float>(clip.sample_rate));
                 }
                 at %= frames;
-                if (!voice->region) {
-                    const auto from = frames - at;
+                const bool loop_alone = voice->region && clip.has_loop() && voice->start_frame >= clip.loop_start;
+                if (!loop_alone) {
+                    auto from = frames - at;
+                    if (voice->region && clip.has_loop()) from = (std::max)(from, clip.loop_start);
                     if (from + 1 >= frames) {
                         gone = true; // nothing left to play: started and released in one go
                     } else {

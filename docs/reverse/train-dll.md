@@ -492,6 +492,12 @@ types 1, 2 and 4).** For each locomotive with a bound DLL (`LocoFlags &
   14 free animation (48), 15 internal light
   (136), 18 texture change (24), 24 chair (108), 25 seat (100). `ByName`
   variants compare `lstrcmpiW` with the object's name (`+8` of activators).
+  openRTS's host answers NULL as RTS for an index of −1 or past the cab's
+  (the DLLs ask so to see whether a cab has one); for a cab it does not know
+  at all (a stale pointer, another section's) it gives an empty object of
+  that kind instead (a switch with two states, a display ranging 0..1) and
+  logs it once: a DLL reading the answer unchecked crashed there in a
+  network game (2026-12-01).
 - **`_RTSGetNamedInteger(sms, 5, name)`** looks the name up in the SMS's
   named triggers; **`_RTSIsSMSTriggerOn`** answers −3 without an SMS, −2
   without its stream table, −4 for an unknown trigger (`0x439548`).

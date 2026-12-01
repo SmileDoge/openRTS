@@ -407,9 +407,21 @@ struct WagonDefinition {
     // Lights ( n Light ( ... ) ) and RTSLights: by LightID (RTS 0x44247C,
     // 0x50036C); an entry that was never given has no states.
     std::vector<LightDefinition> lights;
+    // SMECable / HVBus ( front rear ) in the Wagon block of a car without
+    // an engine: the cables run through it (a DMU's or an EMU's trailers,
+    // .rtswag: Д1, ЭР2К; without them a motor car behind the trailers was
+    // no slave of the head car, and the Д1's second diesel did not start).
+    std::array<std::uint8_t, 2> sme_cable{};
+    std::array<std::uint8_t, 2> hv_bus{};
     std::optional<EngineDefinition> engine;
     std::string error;
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
+    // The car's cable ends ( front rear ): an engine's from EngExtended, a
+    // wagon's from its Wagon block.
+    [[nodiscard]] const std::array<std::uint8_t, 2>& cable_ends(const bool hv) const noexcept {
+        if (engine) return hv ? engine->hv_bus : engine->sme_cable;
+        return hv ? hv_bus : sme_cable;
+    }
 };
 
 // Parses one wagon / engine text (already merged with its companions).

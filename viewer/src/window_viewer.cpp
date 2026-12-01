@@ -88,6 +88,19 @@
 namespace openrts::viewer {
 namespace {
 
+// A greyed note under a setting, wrapped at the window's (or the column's)
+// edge: the long ones ran past it (testers 2026-11-30, the start menu and
+// the settings cut at their edges).
+void disabled_note(const char* text) {
+#ifdef OPENRTS_HAS_IMGUI
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", text);
+    ImGui::PopTextWrapPos();
+#else
+    (void)text;
+#endif
+}
+
 // The scene's depth and MSAA colour at a size of their own (an upscaler's
 // internal size), and its HDR frame when asked (TAAU; DLSS draws into its
 // shared texture), made again when the size changes.
@@ -1192,7 +1205,7 @@ public:
                 set_klub_numpad(klub_keypad);
                 remember("klub_numpad", klub_keypad ? "1" : "0");
             }
-            ImGui::TextDisabled("%s", tr("Digits, П on *, К on /, ВВОД on Enter; the keypad's own keys wait while NumLock is on."));
+            disabled_note(tr("Digits, П on *, К on /, ВВОД on Enter; the keypad's own keys wait while NumLock is on."));
             bool wasd = wasd_walking();
             if (ImGui::Checkbox(tr("Walk on W A S D while standing (seated: the cab's keys)"), &wasd)) {
                 set_wasd_walking(wasd);
@@ -1210,20 +1223,20 @@ public:
                 set_mouse_smoothing(smooth);
                 remember("mouse_smoothing_ms", std::to_string(mouse_smoothing()));
             }
-            ImGui::TextDisabled("%s", tr("(0: the view turns at once with the mouse; more: smoother, a little behind it)"));
+            disabled_note(tr("(0: the view turns at once with the mouse; more: smoother, a little behind it)"));
             bool lock = mouse_lock();
             if (ImGui::Checkbox(tr("Mouse lock (the side mouse button or Caps Lock)"), &lock)) {
                 set_mouse_lock(lock);
                 remember("mouse_lock", lock ? "1" : "0");
             }
-            ImGui::TextDisabled("%s", tr("(the view always turns with the mouse, the cursor hidden; a dot in the middle clicks the cab's controls; while the panel (Esc) is shown the cursor is free)"));
+            disabled_note(tr("(the view always turns with the mouse, the cursor hidden; a dot in the middle clicks the cab's controls; while the panel (Esc) is shown the cursor is free)"));
             float head = head_motion();
             ImGui::SetNextItemWidth(220.0f);
             if (slider_with_input(tr("Head motion in the cab"), &head, 0.0f, max_head_motion, "%.2f", "%.2f")) {
                 set_head_motion(head);
                 remember("head_motion", std::to_string(head_motion()));
             }
-            ImGui::TextDisabled("%s", tr("(the head nods with speeding up, braking and rail joints and leans in curves; 0: as RTS, the cab only sways)"));
+            disabled_note(tr("(the head nods with speeding up, braking and rail joints and leans in curves; 0: as RTS, the cab only sways)"));
             int joints = rail_joint_layout() == simulation::RailJointLayout::rts ? 1 : 0;
             const char* joint_layouts[] = {"openRTS", "RTS"};
             ImGui::SetNextItemWidth(220.0f);
@@ -1231,7 +1244,7 @@ public:
                 set_rail_joint_layout(joints == 1 ? simulation::RailJointLayout::rts : simulation::RailJointLayout::openrts);
                 remember("rail_joints", joints == 1 ? "rts" : "openrts");
             }
-            ImGui::TextDisabled("%s", joints == 1 ? tr("(as RTS: a joint every 50 m; on stretches over 2 km four joints 12.5 m apart every 600 m)")
+            disabled_note(joints == 1 ? tr("(as RTS: a joint every 50 m; on stretches over 2 km four joints 12.5 m apart every 600 m)")
                                                   : tr("(25 m rails; on stretches of 1 km or more between switches welded strings of about 800 m with 3 or 4 joints 12.5 m apart between them)"));
             int bodies = body_motion_model() == simulation::BodyMotionModel::rts ? 1 : 0;
             const char* body_models[] = {"openRTS", "RTS"};
@@ -1240,7 +1253,7 @@ public:
                 set_body_motion_model(bodies == 1 ? simulation::BodyMotionModel::rts : simulation::BodyMotionModel::openrts);
                 remember("body_motion", bodies == 1 ? "rts" : "openrts");
             }
-            ImGui::TextDisabled("%s", bodies == 1 ? tr("(as RTS: one swing that grows with the speed, sideways, up and down)")
+            disabled_note(bodies == 1 ? tr("(as RTS: one swing that grows with the speed, sideways, up and down)")
                                                   : tr("(each body on its own springs over its bogies: the track's errors under each bogie, rail joints and switches, hunting, curves; bounce, pitch, sway, yaw and roll)"));
             if (bodies == 0) {
                 float throws = switch_throws();
@@ -1249,14 +1262,14 @@ public:
                     set_switch_throws(throws);
                     remember("switch_throws", std::to_string(switch_throws()));
                 }
-                ImGui::TextDisabled("%s", tr("(1: a smooth push of the bogie, harder with the speed and on the diverging route; 0: none)"));
+                disabled_note(tr("(1: a smooth push of the bogie, harder with the speed and on the diverging route; 0: none)"));
             }
             if (scene.networked()) {
-                ImGui::TextDisabled("%s", tr("No pause in a network game: the others play on."));
+                disabled_note(tr("No pause in a network game: the others play on."));
                 // The network game's save: the player's train (its place and
                 // the rest are the server's placements).
                 if (ImGui::Button(tr("Save my train (F2)"))) panel.save_request = tr("quick save");
-                ImGui::TextDisabled("%s", tr("Its cab, brakes and devices go to the server and are kept here; when the train is yours again they are offered back."));
+                disabled_note(tr("Its cab, brakes and devices go to the server and are kept here; when the train is yours again they are offered back."));
             }
             else ImGui::Checkbox(tr("Pause (Pause or F1)"), &panel.paused);
             if (const auto folder = scene.saves_folder(); !folder.empty()) {
@@ -1267,10 +1280,10 @@ public:
                 ImGui::SameLine();
                 if (ImGui::Button(tr("Save##game"))) panel.save_request = panel.save_name.data();
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", tr("(F2: quick save)"));
+                disabled_note(tr("(F2: quick save)"));
                 const auto saves = scene.saved_games();
                 if (saves.empty()) {
-                    ImGui::TextDisabled("%s", tr("(no saves on this route yet)"));
+                    disabled_note(tr("(no saves on this route yet)"));
                 } else {
                     panel.save_choice = std::clamp(panel.save_choice, 0, static_cast<int>(saves.size()) - 1);
                     ImGui::SetNextItemWidth(220.0f);
@@ -1354,7 +1367,7 @@ public:
                 } else if (drawn != panel.msaa_asked) {
                     ImGui::TextDisabled(tr("(%ux: this video card does not take it here, drawn with %ux)"), panel.msaa_asked, drawn);
                 } else if (drawn <= 1) {
-                    ImGui::TextDisabled("%s", tr("(off: RTS's content loses its alpha to coverage, thin wires break up)"));
+                    disabled_note(tr("(off: RTS's content loses its alpha to coverage, thin wires break up)"));
                 }
             }
             // The lighting: RTS's or the experimental one (R); not on OpenGL.
@@ -1376,7 +1389,7 @@ public:
                 remember("backend", renderer::graphics_backend_key(static_cast<renderer::GraphicsBackend>(panel.backend_choice)));
             ImGui::SameLine();
             ImGui::TextColored(restart_colour, "%s", tr("after a restart"));
-            ImGui::TextDisabled("%s", trf("now: %s", std::string(panel.backend_now).c_str()).c_str());
+            disabled_note(trf("now: %s", std::string(panel.backend_now).c_str()).c_str());
             ImGui::BeginDisabled(!panel.vsync_optional);
             const auto vsync_label = std::string(tr("VSync")) + " (" + panel.present_mode + ")###vsync";
             ImGui::Checkbox(vsync_label.c_str(), &panel.vsync);
@@ -1390,7 +1403,7 @@ public:
                     panel.fps_limit = shown > max_fps_limit ? 0 : shown;
                     remember("fps_limit", std::to_string(panel.fps_limit));
                 }
-                ImGui::TextDisabled("%s", tr("In the background (another window in front, or minimised): at most 30 frames/s."));
+                disabled_note(tr("In the background (another window in front, or minimised): at most 30 frames/s."));
             }
             if (!panel.window_mode_fixed) {
                 // In a window, borderless or full screen (Alt+Enter: the window
@@ -1426,7 +1439,7 @@ public:
             ImGui::SetNextItemWidth(220.0f);
             if (slider_with_input(tr("World draw distance"), &panel.world_draw_distance, 500.0f, 4000.0f, tr("%.0f m"), "%.0f"))
                 remember("world_draw_distance", std::to_string(panel.world_draw_distance));
-            ImGui::TextDisabled("%s", tr("(objects as far as this; 1800 m as RTS; over 1900 m the next ring of tiles loads too, from the route's next load, heavier)"));
+            disabled_note(tr("(objects as far as this; 1800 m as RTS; over 1900 m the next ring of tiles loads too, from the route's next load, heavier)"));
             ImGui::BeginDisabled(!panel.experimental_supported);
             if (ImGui::Checkbox(tr("openRTS grass near the eye (experimental path, not as in RTS)"), &panel.grass))
                 remember("grass", panel.grass ? "1" : "0");
@@ -1445,21 +1458,21 @@ public:
                 remember("signal_lights_real_size", panel.signal_lights_real_size ? "1" : "0");
             if (ImGui::Checkbox(tr("Night textures of the models (as in RTS)"), &panel.night_textures))
                 remember("night_textures", panel.night_textures ? "1" : "0");
-            ImGui::TextDisabled("%s", tr("(TEXTURES\\NIGHT: lit windows and lamps painted in; off: the day's textures at night, lit by the lamps)"));
+            disabled_note(tr("(TEXTURES\\NIGHT: lit windows and lamps painted in; off: the day's textures at night, lit by the lamps)"));
             if (ImGui::Checkbox(tr("Smooth the compression blocks of the trains' textures (BC7, not as in RTS)"), &panel.smooth_train_textures))
                 remember("smooth_train_textures", panel.smooth_train_textures ? "1" : "0");
-            ImGui::TextDisabled("%s", tr("(the DXT1 of cars and cabs: the squares of its 4x4 blocks smoothed where they meet, kept in BC7, twice the video memory of the trains; a train loaded after: the first time some seconds longer, then from the cache)"));
+            disabled_note(tr("(the DXT1 of cars and cabs: the squares of its 4x4 blocks smoothed where they meet, kept in BC7, twice the video memory of the trains; a train loaded after: the first time some seconds longer, then from the cache)"));
             {
                 const char* modes[] = {tr("Don't compress (as in RTS)"), tr("Compress, not kept on disk"), tr("Compress and keep on disk")};
                 ImGui::SetNextItemWidth(260.0f);
                 if (ImGui::Combo(tr("Uncompressed textures and PBR maps (BC7, normals BC5)"), &panel.compress_textures, modes, 3))
                     remember("compress_textures", std::to_string(panel.compress_textures));
-                ImGui::TextDisabled("%s", tr("(compressed: a quarter of their video memory, barely seen; on disk: the first load longer, then read from the cache; not kept: each load longer, nothing written; textures loaded after the change)"));
+                disabled_note(tr("(compressed: a quarter of their video memory, barely seen; on disk: the first load longer, then read from the cache; not kept: each load longer, nothing written; textures loaded after the change)"));
                 const char* sizes[] = {tr("as the files give them (as in RTS)"), "1024", "512", "256"};
                 ImGui::SetNextItemWidth(260.0f);
                 if (ImGui::Combo(tr("Textures' largest side##texture_size"), &panel.texture_size, sizes, 4))
                     remember("texture_size", std::to_string(panel.texture_size));
-                ImGui::TextDisabled("%s", tr(panel.texture_size == 0   ? "(full size: as much video memory as the content takes)"
+                disabled_note(tr(panel.texture_size == 0   ? "(full size: as much video memory as the content takes)"
                                              : panel.texture_size == 1 ? "(2048 ones at 1024: a quarter of their memory, near objects a little softer)"
                                              : panel.texture_size == 2 ? "(at 512: a quarter of 1024's; cabs and near cars blurred)"
                                                                        : "(at 256: the least memory; everything near blurred)"));
@@ -1478,7 +1491,7 @@ public:
                     std::cout << "texture cache: removed " << removed.files << " files, " << removed.bytes / 1048576 << " MB" << std::endl;
                     counted_at = -100.0;
                 }
-                ImGui::TextDisabled("%s", tr("(the textures already loaded stay; the next loads compress theirs again)"));
+                disabled_note(tr("(the textures already loaded stay; the next loads compress theirs again)"));
             }
             // The materials' height maps (SceneEffectSettings::parallax).
             if (ImGui::Checkbox(tr("Relief by the materials' height maps (parallax, not as in RTS)"), &panel.effects.parallax))
@@ -1488,14 +1501,14 @@ public:
                 if (slider_with_input(tr("Relief out to"), &panel.effects.parallax_distance, 5.0f, 100.0f, tr("%.0f m"), "%.0f"))
                     remember("parallax_distance", std::to_string(panel.effects.parallax_distance));
             }
-            ImGui::TextDisabled("%s", tr("(only materials with a height map: the image shifts where the eye's ray meets the relief; the outline stays flat)"));
+            disabled_note(tr("(only materials with a height map: the image shifts where the eye's ray meets the relief; the outline stays flat)"));
             if (ImGui::Checkbox(tr("Sharp cab screens: drawn at a higher resolution (not as in RTS)"), &panel.screen_supersampling))
                 remember("screen_supersampling", panel.screen_supersampling ? "1" : "0");
-            ImGui::TextDisabled("%s", tr("(each screen drawn into an image of its own and blended in linear light: thin lines keep their brightness, no steps on edges and needles)"));
+            disabled_note(tr("(each screen drawn into an image of its own and blended in linear light: thin lines keep their brightness, no steps on edges and needles)"));
             ImGui::SetNextItemWidth(220.0f);
             if (slider_with_input(tr("Near plane seated in the cab (experiment)"), &panel.cab_near_plane, 0.0f, 0.3f, tr("%.2f m"), "%.2f"))
                 remember("cab_near_plane", std::to_string(panel.cab_near_plane));
-            ImGui::TextDisabled("%s", tr("(0: as anywhere else, 1 cm; RTS draws with 0.2 m: what is nearer the eye is cut away)"));
+            disabled_note(tr("(0: as anywhere else, 1 cm; RTS draws with 0.2 m: what is nearer the eye is cut away)"));
             if (ImGui::Checkbox(tr("openRTS sky: atmosphere, volumetric clouds (not as in RTS)"), &panel.native_sky))
                 remember("native_sky", panel.native_sky ? "1" : "0");
             if (panel.native_sky) {
@@ -1557,7 +1570,7 @@ public:
                     if (slider_with_input(tr("How fast it gets used to the light"), &a.speed, 0.1f, 5.0f, "%.1f", "%.1f", ImGuiSliderFlags_Logarithmic))
                         remember("auto_exposure_speed", std::to_string(a.speed));
                     if (renderer.shading_path() != renderer::ShadingPath::experimental) {
-                        ImGui::TextDisabled("%s", tr("(in effect in the experimental renderer)"));
+                        disabled_note(tr("(in effect in the experimental renderer)"));
                     } else {
                         const float stops = std::log2((std::max)(panel.auto_exposure_factor, 1e-3f));
                         ImGui::TextDisabled(tr("now: x %.2f (%+.1f stops)"), panel.auto_exposure_factor, stops);
@@ -1580,7 +1593,7 @@ public:
                     ImGui::SetNextItemWidth(220.0f);
                     if (slider_with_input(tr("Monitor peak"), &renderer::hdr_peak(), 200.0f, 4000.0f, tr("%.0f nits"), "%.0f", ImGuiSliderFlags_Logarithmic))
                         remember("hdr_peak", std::to_string(renderer::hdr_peak()));
-                    ImGui::TextDisabled("%s", tr("(HDR output: the paper white is the panels' and an ordinary white's brightness, the peak the brightest highlights)"));
+                    disabled_note(tr("(HDR output: the paper white is the panels' and an ordinary white's brightness, the peak the brightest highlights)"));
                     if (ImGui::Button(tr("HDR calibration"))) panel.hdr_calibration = 1;
                 }
                 if (panel.tone_curve == 4 || panel.tone_curve == 5) {
@@ -1654,11 +1667,11 @@ public:
                     ImGui::Unindent();
                 }
                 if (!panel.hdr) {
-                    ImGui::TextDisabled("%s", tr("(needs HDR: turn it on in the start menu)"));
+                    disabled_note(tr("(needs HDR: turn it on in the start menu)"));
                 } else if (!renderer::linear_hdr()) {
-                    ImGui::TextDisabled("%s", tr("(needs the HDR frame in linear light, below)"));
+                    disabled_note(tr("(needs the HDR frame in linear light, below)"));
                 } else if (renderer.shading_path() != renderer::ShadingPath::experimental) {
-                    ImGui::TextDisabled("%s", tr("(in effect in the experimental renderer)"));
+                    disabled_note(tr("(in effect in the experimental renderer)"));
                 }
             }
             ImGui::SeparatorText(tr("Sun"));
@@ -1818,8 +1831,8 @@ public:
                 ImGui::SetNextItemWidth(200.0f);
                 if (slider_with_input(tr("Light shafts' strength"), &panel.effects.light_shafts_strength, 0.0f, 4.0f, "%.2f", "%.2f"))
                     remember("shafts_strength", std::to_string(panel.effects.light_shafts_strength));
-                ImGui::TextDisabled("%s", tr("(the dust in the air: stronger in haze and fog, and in the cab, where a beam through a window shows)"));
-                if (!panel.effects.shadows) ImGui::TextDisabled("%s", tr("(they need the sun shadows on)"));
+                disabled_note(tr("(the dust in the air: stronger in haze and fog, and in the cab, where a beam through a window shows)"));
+                if (!panel.effects.shadows) disabled_note(tr("(they need the sun shadows on)"));
                 ImGui::Unindent();
             }
             if (ImGui::IsItemHovered())
@@ -1862,7 +1875,7 @@ public:
                 }
                 draw_sound_extras();
             } else {
-                ImGui::TextDisabled("%s", tr("Sound: off"));
+                disabled_note(tr("Sound: off"));
             }
         }
 
@@ -1913,7 +1926,7 @@ public:
                     ImGui::EndTable();
                 }
             } else {
-                ImGui::TextDisabled("%s", tr("GPU pass: no timestamp queries on this device"));
+                disabled_note(tr("GPU pass: no timestamp queries on this device"));
             }
             const auto gpu = renderer.stats();
             ImGui::Text(tr("GPU: %zu textures, %zu retired waiting, frame %llu done"), gpu.cached_textures, gpu.retired_pending,
@@ -2119,7 +2132,7 @@ private:
         ImGui::EndDisabled();
         if (cycle.settings.dynamic) {
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", tr("(the dynamic weather began from it)"));
+            disabled_note(tr("(the dynamic weather began from it)"));
         }
         draw_dynamic_weather(clock.season);
         ImGui::EndDisabled();
@@ -2136,7 +2149,7 @@ private:
             if (ImGui::Button(tr("Strike lightning ahead"))) renderer::lightning_test_request() = test_distance;
             if (clock.speed <= 0.0f || clock.speed > 16.0f) {
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", tr("(no lightning while the clock stands or runs faster than x16)"));
+                disabled_note(tr("(no lightning while the clock stands or runs faster than x16)"));
             }
         }
     }
@@ -2149,7 +2162,7 @@ private:
         auto& s = cycle.settings;
         if (ImGui::Checkbox(tr("Dynamic weather (openRTS)"), &s.dynamic)) remember("weather_dynamic", s.dynamic ? "1" : "0");
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", tr(s.dynamic ? "(clouds, rain or snow and thunderstorms change by themselves; not in network games, where the server's weather stands)"
+        disabled_note(tr(s.dynamic ? "(clouds, rain or snow and thunderstorms change by themselves; not in network games, where the server's weather stands)"
                                                : "(off: the weather chosen stays, as in RTS)"));
         if (!s.dynamic) return;
         if (cycle.shown_valid) {
@@ -2161,12 +2174,12 @@ private:
                 ImGui::TextDisabled(tr("(the next weather begins to come in %.0f game minutes)"), *next / 60.0);
             } else if (cycle.forced) {
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", tr("(changed by hand: it holds a spell, then the weather goes on by itself)"));
+                disabled_note(tr("(changed by hand: it holds a spell, then the weather goes on by itself)"));
             }
         }
         if (ImGui::Checkbox(tr("By the season##weather"), &s.by_season)) remember("weather_by_season", s.by_season ? "1" : "0");
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", tr(s.by_season ? "(winter overcast with snow; spring and autumn rainy; summer clearer, with thunderstorms)"
+        disabled_note(tr(s.by_season ? "(winter overcast with snow; spring and autumn rainy; summer clearer, with thunderstorms)"
                                                  : "(the climate below)"));
         ImGui::BeginDisabled(s.by_season);
         float cloudiness = s.climate.cloudiness * 100.0f, wet = s.climate.wet * 100.0f, storms = s.climate.storms * 100.0f;
@@ -2192,7 +2205,7 @@ private:
         ImGui::SetNextItemWidth(220.0f);
         if (ImGui::SliderFloat(tr("Turns into the next over, game minutes"), &s.change_minutes, 1.0f, 60.0f, "%.0f"))
             remember("weather_change", std::to_string(s.change_minutes));
-        ImGui::TextDisabled("%s", tr("(at most half a weather's time; the clock's x60 runs it 60 times as fast)"));
+        disabled_note(tr("(at most half a weather's time; the clock's x60 runs it 60 times as fast)"));
         // A change by hand: to it over a change, held a spell.
         const bool winter = season == static_cast<int>(renderer::rts::Season::winter);
         ImGui::TextUnformatted(tr("Change now to:"));

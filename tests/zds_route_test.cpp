@@ -57,7 +57,8 @@ int main() {
     // its exit Н3; a second one that never comes back (a warning).
     write(folder / "branch_tracks1.dat", "; станция А, 3 путь\n10\t7.5\n20\t0\tН3\nsh_sig\t15\t0\tМ7\n");
     write(folder / "branch_tracks2.dat", "; съезд\n21\t-7.47\n12\t0\n");
-    write(folder / "svetofor1.dat", "5\tab_entr\tН\t4\n15\tab_exit\tН1\t4\tsignal_exit2x2\n25\tab_enter\tX\n99\tab_line\t1\n");
+    // 28: no flag, a model (two tabs: the flag's empty field).
+    write(folder / "svetofor1.dat", "5\tab_entr\tН\t4\n15\tab_exit\tН1\t4\tsignal_exit2x2\n25\tab_enter\tX\n28\tab_entr\tЧ\t\tsignal_enterN\n99\tab_line\t1\n");
     write(folder / "speeds1.dat", "1\t30\t80\n");
     // Track 2: from the higher number, a note, an end past the route.
     write(folder / "speeds2.dat", "40\t10\t70\tСтанция А\n");
@@ -76,8 +77,9 @@ int main() {
         check(b.points[0].element == 9 && std::abs(b.points[0].offset - 7.5) < 1e-9, "it leaves at element 10, 7.5 m");
         check(b.points[1].element == 19 && b.points[1].offset == 0.0 && b.points[1].signal == "Н3", "it comes back at element 20 with Н3");
     }
-    check(route.signals[0].size() == 3, "three signals on track 1 (one out of range skipped)");
-    if (route.signals[0].size() == 3) {
+    check(route.signals[0].size() == 4, "four signals on track 1 (one out of range skipped)");
+    if (route.signals[0].size() == 4) {
+        check(route.signals[0][3].flag.empty() && route.signals[0][3].model == "signal_enterN", "an empty flag keeps the model in its column");
         check(route.signals[0][1].model == "signal_exit2x2" && route.signals[0][1].liter == "Н1", "an exit signal's liter and model");
         check(route.signals[0][2].type == "ab_entr", "ab_enter read as ab_entr: " + route.signals[0][2].type);
     }

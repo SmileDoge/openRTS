@@ -205,6 +205,11 @@ void __cdecl Run(ElectricEngine* eng, ElectricLocomotive* loco, unsigned state, 
     // host's, not USER32's (host_keys.cpp): ALSNOn 7 says so.
     const auto imported = reinterpret_cast<void*>(&GetAsyncKeyState);
     eng->alsn_on = imported != reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetAsyncKeyState")) ? 7 : 0;
+    // A display of a cab the host does not know (a stale pointer): an empty
+    // one, not NULL, read unchecked as some DLLs do; else ALSNOn + 100.
+    static Cabin unknown{};
+    const auto* display = static_cast<const ActDisplay*>(g_cab_object(g_dll, &unknown, ot_display, 38, -1));
+    if (!display || display->values_range[1] < 0.0f) eng->alsn_on += 100;
 }
 
 } // extern "C"

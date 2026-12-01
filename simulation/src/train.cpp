@@ -410,8 +410,15 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
         if (mu > 0.0f) force = (std::min)(force, inputs.definition->mass * 10.0f * mu * 0.9f);
         demands.force = force * static_cast<float>(reverser);
     }
-    // Compressor with hysteresis (every engine).
-    demands.main_reservoir_rate = compressor_rate(compressor_, inputs);
+    // Compressor with hysteresis (every engine); an electric one's only
+    // with the line under its pantographs (2026-11-30: it charged with them
+    // down).
+    if (powered) {
+        demands.main_reservoir_rate = compressor_rate(compressor_, inputs);
+    } else {
+        compressor_ = false;
+        demands.main_reservoir_rate = 0.0f;
+    }
     // The independent brake acts on every engine (multiple-unit line).
     demands.independent_brake = std::clamp(handles.independent, 0.0f, 4.0f);
     demands.sanding = handles.sanding;
@@ -500,14 +507,13 @@ Train::Train(std::vector<CarSetup> cars, const TrainSettings settings)
         cars_.back().pipe_ends |= pipe_hose_rear | charging_hose_rear | ep_cable_rear | pipe_cock_rear;
     }
     // Multiple-unit cables start connected where both touching ends have
-    // one (SMECable / HVBus front, rear of the .eng; a flipped car's own
-    // front faces the train rear). RTS's start state is not traced; the car
-    // menu connects and disconnects them.
+    // one (SMECable / HVBus front, rear of the .eng, or of a trailer's
+    // Wagon block; a flipped car's own front faces the train rear). RTS's
+    // start state is not traced; the car menu connects and disconnects them.
     const auto end_has = [](const CarState& c, const bool train_front, const bool hv) {
-        if (!c.definition || !c.definition->engine) return false;
-        const auto& e = *c.definition->engine;
+        if (!c.definition) return false;
         const bool own_front = train_front != c.flipped;
-        return (hv ? e.hv_bus : e.sme_cable)[own_front ? 0 : 1] != 0;
+        return c.definition->cable_ends(hv)[own_front ? 0 : 1] != 0;
     };
     for (std::size_t i = 0; i + 1 < cars_.size(); ++i) {
         auto& ahead = cars_[i];

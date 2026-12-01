@@ -650,6 +650,14 @@ WagonDefinition parse_wagon(const std::string_view bytes) {
         }
     }
 
+    for (const bool hv : {false, true}) {
+        if (auto c = values(t, hv ? "hvbus" : "smecable", *block); c.found()) {
+            auto& ends = hv ? wagon.hv_bus : wagon.sme_cable;
+            ends[0] = static_cast<std::uint8_t>(c.atof() != 0.0);
+            ends[1] = static_cast<std::uint8_t>(c.atof() != 0.0);
+        }
+    }
+
     if (const auto engine = rts_find(t, "engine")) {
         wagon.engine = read_engine(t, *engine);
         wagon.cab_sound = values(t, "rtscabinsound", *engine).token();

@@ -2593,7 +2593,89 @@ void* Host::scan_loco_by_name(const abi::Locomotive* loco, const int code, const
     }
 }
 
+namespace {
+
+// What a DLL gets for an object of a cab the host does not know (a stale
+// cab pointer, another section's): an empty one of that kind instead of
+// NULL, which some DLLs use unchecked (2026-12-01: a 2ТЭ10Ут's te10u.dll,
+// reading a display's range, crashed in a network game). Its writes go
+// nowhere; a switch has two states, a display a range of 0..1.
+void* stand_in(const int code) {
+    static wchar_t empty[1] = {0};
+    static float scale[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+    static float trajectory[16] = {};
+    static void* no_nodes[4] = {};
+    static wchar_t* no_names[4] = {empty, empty, empty, empty};
+    const auto activator = [&](abi::Activator& a) {
+        a.name = empty;
+        a.hint = empty;
+    };
+    switch (code) {
+    case abi::ot_switch: {
+        static abi::ActSwitch s{};
+        activator(s);
+        s.num_states = 2;
+        s.anim_scale = scale;
+        return &s;
+    }
+    case abi::ot_display: {
+        static abi::ActDisplay d{};
+        activator(d);
+        d.values_range[0] = 0.0f;
+        d.values_range[1] = 1.0f;
+        d.values_range[2] = 0.0f;
+        d.values_range[3] = 1.0f;
+        d.granularity = 1.0f;
+        return &d;
+    }
+    case abi::ot_door: {
+        static abi::ActDoor d{};
+        activator(d);
+        d.trajectory = trajectory;
+        return &d;
+    }
+    case abi::ot_free_anim: {
+        static abi::FreeAnimation a{};
+        a.name = empty;
+        a.nodes = no_nodes;
+        a.anim_scale = scale;
+        a.node_names = no_names;
+        return &a;
+    }
+    case abi::ot_int_light: {
+        static abi::InternalLight l{};
+        return &l;
+    }
+    case abi::ot_tex_change: {
+        static abi::TexChange t{};
+        t.old_name = empty;
+        t.name = empty;
+        return &t;
+    }
+    default:
+        return nullptr;
+    }
+}
+
+} // namespace
+
 void* Host::cab_object(const Module* caller, const abi::Cabin* cab, int code, int index, int sub) {
+    void* found = cab_object_found(caller, cab, code, index, sub);
+    if (found) return found;
+    // Only for a cab the host does not know: in a cab it knows, NULL as RTS
+    // (the DLLs ask with an index of -1, Brakes.dll's "none", or past the
+    // cab's, to see whether it has one: a stand-in switch at 0 closed the
+    // ВЛ10's combined valve).
+    if (index < 0 || (cab && car_of_cabin(cab))) return nullptr;
+    found = stand_in(code);
+    if (found)
+        trace_once(L"cab_stand_in" + std::to_wstring(code),
+                   L"RTSGetCabObject code " + std::to_wstring(code) + L" index " + std::to_wstring(index) +
+                       L": a cab the host does not know, an empty one given (not NULL)");
+    return found;
+}
+
+void* Host::cab_object_found(const Module* caller, const abi::Cabin* cab, int code, int index, int sub) {
     CarMirror* car = cab ? car_of_cabin(cab) : nullptr;
     if (!car) return nullptr;
     const auto i = static_cast<std::uint32_t>(index);

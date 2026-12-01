@@ -61,6 +61,19 @@
 namespace openrts::game {
 namespace {
 
+// A greyed note under a setting, wrapped at the window's (or the column's)
+// edge: the long ones ran past it (testers 2026-11-30, the start menu and
+// the settings cut at their edges).
+void disabled_note(const char* text) {
+#ifdef OPENRTS_HAS_IMGUI
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", text);
+    ImGui::PopTextWrapPos();
+#else
+    (void)text;
+#endif
+}
+
 namespace fs = std::filesystem;
 using viewer::remember;
 using viewer::remembered;
@@ -1338,7 +1351,7 @@ void Launcher::State::draw_network(const float height) {
         ImGui::Spacing();
         ImGui::SeparatorText(tr("Servers joined before"));
         if (servers.empty()) {
-            ImGui::TextDisabled("%s", tr("none yet"));
+            disabled_note(tr("none yet"));
         } else {
             const auto rows = static_cast<float>((std::min)(servers.size(), servers_kept));
             const float box = rows * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().FramePadding.y * 2.0f;
@@ -1406,9 +1419,18 @@ void Launcher::State::draw_settings(const float height) {
             const float read_width = ImGui::CalcTextSize(read).x + pad;
             const float browse_width = ImGui::CalcTextSize(browse).x + pad;
             const float registry_width = ImGui::CalcTextSize(registry).x + pad;
-            ImGui::SetNextItemWidth(-(read_width + browse_width + registry_width + spacing * 3.0f));
+            // A narrow column (a small window): the buttons under the field,
+            // not cut off at its edge (testers 2026-11-30).
+            const float buttons = read_width + browse_width + registry_width + spacing * 3.0f;
+            const bool narrow = ImGui::GetContentRegionAvail().x < buttons + 160.0f;
+            ImGui::SetNextItemWidth(narrow ? -FLT_MIN : -buttons);
             const bool entered = ImGui::InputText("##root", root_text.data(), root_text.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-            ImGui::SameLine();
+            if (!narrow) ImGui::SameLine();
+            // The next button on this line when it fits, else on the next.
+            const auto beside = [&](const float width) {
+                const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+                if (ImGui::GetItemRectMax().x + spacing + width <= right) ImGui::SameLine();
+            };
             bool chosen = false;
             if (ImGui::Button(browse, {browse_width, 0.0f})) {
                 // The system's folder picker, from the folder given (or the one above it).
@@ -1420,7 +1442,7 @@ void Launcher::State::draw_settings(const float height) {
                     chosen = true;
                 }
             }
-            ImGui::SameLine();
+            beside(registry_width);
             if (ImGui::Button(registry, {registry_width, 0.0f})) {
                 // RTS's own key (MSTS's before it): where the installers put it.
                 const auto folder = core::registered_installation();
@@ -1430,7 +1452,7 @@ void Launcher::State::draw_settings(const float height) {
                     chosen = true;
                 }
             }
-            ImGui::SameLine();
+            beside(read_width);
             if (ImGui::Button(read, {read_width, 0.0f}) || entered || chosen) {
                 set_root(from_utf8(std::string(root_text.data())));
                 scan();
@@ -1473,14 +1495,14 @@ void Launcher::State::draw_settings(const float height) {
                 viewer::set_mouse_smoothing(smooth);
                 remember("mouse_smoothing_ms", std::to_string(viewer::mouse_smoothing()));
             }
-            ImGui::TextDisabled("%s", tr("(0: the view turns at once with the mouse; more: smoother, a little behind it)"));
+            disabled_note(tr("(0: the view turns at once with the mouse; more: smoother, a little behind it)"));
             form_row(tr("Mouse lock (the wheel's click)"));
             bool lock = viewer::mouse_lock();
             if (ImGui::Checkbox("##mouse_lock", &lock)) {
                 viewer::set_mouse_lock(lock);
                 remember("mouse_lock", lock ? "1" : "0");
             }
-            ImGui::TextDisabled("%s", tr("(the view always turns with the mouse, the cursor hidden; a dot in the middle clicks the cab's controls; while the panel (Esc) is shown the cursor is free)"));
+            disabled_note(tr("(the view always turns with the mouse, the cursor hidden; a dot in the middle clicks the cab's controls; while the panel (Esc) is shown the cursor is free)"));
             form_row(tr("Head motion in the cab"));
             float head = viewer::head_motion();
             ImGui::SetNextItemWidth(220.0f);
@@ -1488,7 +1510,7 @@ void Launcher::State::draw_settings(const float height) {
                 viewer::set_head_motion(head);
                 remember("head_motion", std::to_string(viewer::head_motion()));
             }
-            ImGui::TextDisabled("%s", tr("(the head nods with speeding up, braking and rail joints and leans in curves; 0: as RTS, the cab only sways)"));
+            disabled_note(tr("(the head nods with speeding up, braking and rail joints and leans in curves; 0: as RTS, the cab only sways)"));
             ImGui::EndTable();
         }
         if (vfs) {
@@ -1526,7 +1548,7 @@ void Launcher::State::draw_settings(const float height) {
                 viewer::set_rail_joint_layout(joints == 1 ? simulation::RailJointLayout::rts : simulation::RailJointLayout::openrts);
                 remember("rail_joints", joints == 1 ? "rts" : "openrts");
             }
-            ImGui::TextDisabled("%s", joints == 1 ? tr("(as RTS: a joint every 50 m; on stretches over 2 km four joints 12.5 m apart every 600 m)")
+            disabled_note(joints == 1 ? tr("(as RTS: a joint every 50 m; on stretches over 2 km four joints 12.5 m apart every 600 m)")
                                                   : tr("(25 m rails; on stretches of 1 km or more between switches welded strings of about 800 m with 3 or 4 joints 12.5 m apart between them)"));
             form_row(tr("Body motion"));
             int bodies = viewer::body_motion_model() == simulation::BodyMotionModel::rts ? 1 : 0;
@@ -1536,7 +1558,7 @@ void Launcher::State::draw_settings(const float height) {
                 viewer::set_body_motion_model(bodies == 1 ? simulation::BodyMotionModel::rts : simulation::BodyMotionModel::openrts);
                 remember("body_motion", bodies == 1 ? "rts" : "openrts");
             }
-            ImGui::TextDisabled("%s", bodies == 1 ? tr("(as RTS: one swing that grows with the speed, sideways, up and down)")
+            disabled_note(bodies == 1 ? tr("(as RTS: one swing that grows with the speed, sideways, up and down)")
                                                   : tr("(each body on its own springs over its bogies: the track's errors under each bogie, rail joints and switches, hunting, curves; bounce, pitch, sway, yaw and roll)"));
             ImGui::EndTable();
         }
@@ -1714,7 +1736,7 @@ void Launcher::State::draw_graphics(const float height) {
         viewer::draw_own_graphics_presets(own_presets, g, 260.0f);
         ImGui::Spacing();
         // The load's scale, in its colours.
-        ImGui::TextDisabled("%s", tr("The load on the processor (CPU) and the video card (GPU):"));
+        disabled_note(tr("The load on the processor (CPU) and the video card (GPU):"));
         for (const Load load : {Load::none, Load::negligible, Load::medium, Load::above_medium, Load::high, Load::extreme}) {
             ImGui::SameLine();
             ImGui::TextColored(load_colour(load), "%s", tr(load_name(load)));
@@ -1805,7 +1827,7 @@ void Launcher::State::draw_graphics(const float height) {
             group_row("HDR", Load::none, Load::negligible);
             ImGui::Checkbox("##hdr", &g.hdr);
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", tr("tone curve with the experimental renderer"));
+            disabled_note(tr("tone curve with the experimental renderer"));
             if (g.hdr) {
                 const char* curves[] = {tr("none (as RTS)"), "Khronos PBR Neutral", "AgX (punchy)", "ACES", tr("auto: Khronos by day, AgX by night"),
                                         tr("auto: ACES by day, AgX by night")};
@@ -1816,7 +1838,7 @@ void Launcher::State::draw_graphics(const float height) {
                 group_row(tr("Auto exposure"), Load::none, Load::negligible);
                 ImGui::Checkbox("##auto_exposure", &g.auto_exposure.on);
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", tr("the picture gets used to the light, as an eye"));
+                disabled_note(tr("the picture gets used to the light, as an eye"));
                 if (g.auto_exposure.on) {
                     group_row(tr("Auto exposure strength"), Load::none, Load::none);
                     viewer::slider_with_input("##auto_exposure_strength", &g.auto_exposure.strength, 0.0f, 1.0f, "%.2f", "%.2f");
@@ -1830,7 +1852,7 @@ void Launcher::State::draw_graphics(const float height) {
                 group_row(tr("HDR output"), Load::none, Load::negligible);
                 ImGui::Checkbox("##hdr_output", &g.hdr_output);
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", tr("to an HDR monitor: DirectX 12, HDR on in Windows"));
+                disabled_note(tr("to an HDR monitor: DirectX 12, HDR on in Windows"));
                 if (g.hdr_output) {
                     group_row(tr("Paper white"), Load::none, Load::none);
                     viewer::slider_with_input("##hdr_paper_white", &g.hdr_paper_white, 80.0f, 600.0f, tr("%.0f nits"), "%.0f");
@@ -2068,10 +2090,10 @@ void Launcher::State::draw_info(const float height) {
         ImGui::TextWrapped("%s", tr("Questions, discussion and bug reports: our Discord. The releases, the source and the documentation: GitHub."));
         if (ImGui::Button(tr("Discord: join the server"))) open_page(discord_invite);
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", discord_invite);
+        disabled_note(discord_invite);
         if (ImGui::Button(tr("GitHub: the project's page"))) open_page(project_page);
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", project_page);
+        disabled_note(project_page);
         ImGui::SeparatorText(tr("Controls"));
         viewer::draw_controls_help();
     }
@@ -2090,9 +2112,9 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
         const auto server = address_text();
         const auto who = nick_text();
         ImGui::Text("%s  ·  %s", server.empty() ? tr("no server address") : server.c_str(), who.empty() ? tr("no nick") : who.c_str());
-        ImGui::TextDisabled("%s", tr("The route, the time and the train come from the server."));
+        disabled_note(tr("The route, the time and the train come from the server."));
     } else if (!ready()) {
-        ImGui::TextDisabled("%s", tr("Choose a route and a consist."));
+        disabled_note(tr("Choose a route and a consist."));
     } else if (!consist_used()) {
         const auto what = situation >= 0 ? viewer::trf("situation %s", situations[static_cast<std::size_t>(situation)].c_str())
                                          : std::string(tr("no train"));

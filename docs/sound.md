@@ -97,7 +97,9 @@ what the DLLs post play in the viewer (the sections below).
 - **Other blocks** inside `Triggers` (`Dist_Travelled_Trigger`, …) keep
   their place in the list and do nothing. `EnableTrigger ( n )` /
   `DisableTrigger ( n )` count them; `Skip` blocks are not counted, being
-  removed.
+  removed. Files count from 1 (an index equal to the triggers' number)
+  or from 0 (an index 0), never both in one stream (the installed content:
+  45 and 79 streams): a stream that names trigger 0 counts from 0.
 - **Variable names**, exact: `speed`, `variable1`…`variable8`, `distance`,
   `distance_travelled`, `acceleration`, `radius`, plus `_dec_past` /
   `_inc_past`. Curve controllers: `speedcontrolled`,
@@ -201,10 +203,12 @@ The action of a trigger is the first keyword found in this order:
   its current pass to the end. With `Fade`: it fades out.
 - **`ReleaseLoopReleaseWithJump`** stops the buffer and goes on from another
   place, once:
-  - a loop region from cue points: from the current place to the end of
-    the file;
-  - no cue points: from (length − the place it had reached), so it plays as
-    much of the file's end as it had played of its start.
+  - from (length − the place it had reached), so it plays as much of the
+    file's end as it had played of its start; with a loop, not before the
+    loop's start (the buffer runs from the file's start to the loop's end,
+    above);
+  - the loop alone (the group come on again): from the current place to
+    the end of the file.
 
   A loop started and released with a jump in the same frame therefore
   plays almost nothing.
@@ -446,8 +450,12 @@ car's sound is made.
   stops and the loop starts anew.
 - **`ReleaseLoopRelease`:** leaves the loop; the current pass plays to the
   end.
-- **`…WithJump`:** in a loop region it plays on to the end of the file;
-  otherwise from (length − the place reached), found by the voice's cursor.
+- **`…WithJump`:** from (length − the place reached, found by the voice's
+  cursor), not before a loop region's start, on to the end of the file; a
+  loop started inside its region (the group come on, a loop going on)
+  plays on from where it is. Until 2026-12-01 every loop with a region
+  did, so a horn tapped (the ЭР9П's `tifon.wav`, its region 0.49–1.42 s
+  of 1.78 s) sounded 1.7 s, in RTS a moment (testers).
   Started and released in one update, the sound stops at once (the ChS4t's
   auxiliary compressor above 7 atm: silent, as in RTS).
 - **`Fade`:** a started loop fades in, a released loop fades out and stops.

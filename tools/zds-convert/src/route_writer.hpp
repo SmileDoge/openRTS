@@ -25,6 +25,9 @@
 
 namespace openrts::zds {
 
+struct SignalSet; // signal_set.hpp
+
+
 // One section of the fitted line, its start in MSTS axes (metres from the
 // origin tile's centre).
 struct FittedSection {
@@ -74,6 +77,8 @@ struct SceneryPlacement {
     glm::dvec3 position{};
     double heading{}; // radians, clockwise from +z
     double pitch{};   // radians, + down the way it faces
+    std::string source;  // its name in route1.map, lower case
+    std::string caption; // its caption there (a signal's liter)
 };
 
 struct RouteWriteOptions {
@@ -92,6 +97,13 @@ struct RouteWriteOptions {
     // Folders of ROUTES the route mounts (ORTSAddMountRoutePath: the game's
     // library converted once, ZDS_General) for the shapes its objects name.
     std::vector<std::string> mount_routes;
+    // The track's items: ZDS's main-track signals as this set's (copied into
+    // the route by the caller; nullptr: none), standing where ZDS's own
+    // signal model with that liter stands (that model left out of the
+    // scenery); its speeds as speed posts; its stations as platforms.
+    const SignalSet* signals = nullptr;
+    bool speed_posts = true;
+    bool platforms = true;
 };
 
 struct WrittenRoute {
@@ -99,6 +111,10 @@ struct WrittenRoute {
     std::size_t sections{}, paths{}, nodes{}, world_files{}, objects{};
     std::size_t junctions{}; // where track 2 leaves or joins track 1
     std::size_t statics{};   // the scenery's objects
+    // The track's items: signals (those standing at ZDS's own model of
+    // theirs), speed posts, platforms (a pair of items each).
+    std::size_t signals{}, signals_at_models{}, speed_posts{}, platforms{};
+    std::size_t closed_signals{}; // the scenery's signal models lit closed
     std::vector<std::string> notes;
     std::string error;
 };

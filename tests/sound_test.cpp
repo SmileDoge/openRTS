@@ -236,6 +236,28 @@ Tr_SMS ( ScalabiltyGroup ( 0
               nested_actions.at(1).files.size() == 1 && nested_actions.at(1).files.at(0).name == "tifon.wav",
           "a StartLoopRelease inside a StartLoopRelease plays the inner one's file");
 
+    // DisableTrigger ( 0 ): a stream that counts its triggers from 0 (the
+    // ЧС4т's radio); another one's ( 2 ) from 1, as before.
+    const auto counted = formats::parse_sound_script(R"(SIMISA@@@@@@@@@@JINX0x1t______
+Tr_SMS ( ScalabiltyGroup ( 0
+    Streams ( 2
+        Stream ( Triggers ( 3
+            Random_Trigger ( Delay_Min_Max ( 75 275 ) PlayOneShot ( 1 File ( "r.wav" -1 ) ) )
+            Initial_Trigger ( DisableTrigger ( 0 ) )
+            Discrete_Trigger ( 136 EnableTrigger ( 0 ) )
+        ) )
+        Stream ( Triggers ( 2
+            Random_Trigger ( Delay_Min_Max ( 1 2 ) PlayOneShot ( 1 File ( "r.wav" -1 ) ) )
+            Initial_Trigger ( DisableTrigger ( 1 ) )
+        ) )
+    ) ) )
+)");
+    const auto& from_zero = counted.groups.at(0).streams.at(0).triggers;
+    const auto& from_one = counted.groups.at(0).streams.at(1).triggers;
+    check(from_zero.at(1).actions.at(0).index == 1 && from_zero.at(2).actions.at(0).index == 1,
+          "DisableTrigger ( 0 ) / EnableTrigger ( 0 ): the stream's first trigger");
+    check(from_one.at(1).actions.at(0).index == 1, "DisableTrigger ( 1 ) elsewhere: the first trigger as before");
+
     const auto world = formats::parse_world_sounds(
         "SIMISA@@@@@@@@@@JINX0W0t______\nTr_Worldsoundfile ( Soundsource ( Position ( 1199.5 1 485.5 ) "
         "FileName ( sta.sms ) UiD ( 100000 ) ) )",
@@ -953,12 +975,30 @@ Tr_SMS ( ScalabiltyGroup ( 7 Streams ( 3
     sink.cursors[loop] = 30;
     send({3});
     check(sink.seeks.contains(loop) && sink.seeks[loop] == 70 && sink.voices[loop].released, "WithJump: from (length - played)");
-    // With a loop region: on from where it is to the end, no jump.
+    // With a loop region [20, 60), started from the file's start (RTS: the
+    // buffer from the start to the loop's end): the same jump, not before
+    // the region's start. Released in its attack (5 frames in): the last 5
+    // frames (a horn tapped: a moment, testers 2026-12-01); in its region
+    // (40): from 60, not 20.
+    send({5});
+    const auto in_attack = sink.next - 1;
+    sink.cursors[in_attack] = 5;
+    send({6});
+    check(sink.seeks.contains(in_attack) && sink.seeks[in_attack] == 95 && sink.voices[in_attack].released,
+          "WithJump in its attack: as much of the end as was played");
+    sink.advance();
     send({5});
     const auto in_region = sink.next - 1;
     sink.cursors[in_region] = 40;
     send({6});
-    check(!sink.seeks.contains(in_region) && sink.voices[in_region].released, "WithJump in a loop region: plays on to the end");
+    check(sink.seeks.contains(in_region) && sink.seeks[in_region] == 60 && sink.voices[in_region].released,
+          "WithJump in its region: from (length - played), the region's end here");
+    sink.advance();
+    send({5});
+    const auto late = sink.next - 1;
+    sink.cursors[late] = 90;
+    send({6});
+    check(sink.seeks.contains(late) && sink.seeks[late] == 20, "WithJump: not before the region's start");
 }
 
 // Rooms and sound proofing (RTS 0x51434C, 0x5143DC): a ChS4t-like cab, two

@@ -9,9 +9,10 @@
 // - when a pantograph's head touches the wire (risen) or leaves it (going
 //   down), on a live line, in any season;
 // - in winter (the season, or snow falling: ice on the wire), now and then
-//   while running, only at the train's leading raised pantograph by the way
-//   it goes (the one behind runs on a wire it has cleaned); more often the
-//   faster.
+//   while running, at every raised pantograph, the train's leading one by
+//   the way it goes most (the ones behind run on a wire it has partly
+//   cleaned: half as often; testers 2026-11-30: all of them spark, not the
+//   first alone); more often the faster.
 // Its sounds are the content's SOUND/OPENRTS/PANTOGRAPH/arc_snap.wav and
 // arc_buzz.wav when a mod lays them down, else ones made here.
 
@@ -68,8 +69,10 @@ public:
     };
     [[nodiscard]] const std::vector<Start>& started() const noexcept { return started_; }
 
-    // Running sparks a second at `speed` m/s on an icy wire.
+    // Running sparks a second at `speed` m/s on an icy wire, at the leading
+    // pantograph; the ones behind it get this share of them.
     [[nodiscard]] static float icy_rate(float speed) noexcept;
+    static constexpr float trailing_share = 0.5f;
 
 private:
     struct Arc {

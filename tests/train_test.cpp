@@ -1821,6 +1821,25 @@ void test_wheel_flats(const Stock& stock) {
     check(knocks == 0 && r.train.cars()[car].flat[bogie] == 0.0f, "new wheel sets: no flat, no knock");
 }
 
+// A DMU's trailers with SMECable in their Wagon block (.rtswag, Д1): the
+// control cable runs through them to the motor car behind.
+void test_trailer_cables() {
+    const auto head = formats::parse_wagon(engine_text + " EngExtended ( SMECable ( 1 1 ) )");
+    const auto trailer = formats::parse_wagon(wagon_text.substr(0, wagon_text.size() - 1) + " SMECable ( 1 1 ) )");
+    const auto plain = formats::parse_wagon(wagon_text);
+    check(head.engine && head.cable_ends(false)[0] && head.cable_ends(false)[1], "an engine's SMECable from EngExtended");
+    check(!trailer.engine && trailer.cable_ends(false)[0] && trailer.cable_ends(false)[1] && !trailer.cable_ends(true)[0],
+          "a trailer's SMECable from its Wagon block");
+    using simulation::cable_sme_front, simulation::cable_sme_rear;
+    simulation::Train dmu({{.definition = &head}, {.definition = &trailer}, {.definition = &trailer}, {.definition = &head}});
+    const auto& c = dmu.cars();
+    check((c[0].cables & cable_sme_rear) && (c[1].cables & cable_sme_front) && (c[1].cables & cable_sme_rear) &&
+              (c[2].cables & cable_sme_front) && (c[2].cables & cable_sme_rear) && (c[3].cables & cable_sme_front),
+          "the control cable joins both motor cars through the trailers");
+    simulation::Train cut({{.definition = &head}, {.definition = &plain}, {.definition = &head}});
+    check(!(cut.cars()[0].cables & cable_sme_rear) && !(cut.cars()[2].cables & cable_sme_front), "a wagon without one parts it");
+}
+
 void test_engine_keys() {
     const auto engine = formats::parse_wagon(engine_text.substr(0, engine_text.size() - 1) + R"(
         MaxSandingTime ( 600 )
@@ -2126,6 +2145,7 @@ int main() {
     test_wheel_slip(stock);
     test_wheel_flats(stock);
     test_engine_keys();
+    test_trailer_cables();
     if (failures == 0) std::cout << "train tests passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -374,34 +374,50 @@ SceneryResult convert_scenery(const SceneryRequest& request) {
     std::vector<Wanted> wanted;
     std::map<std::string, GeneralContent::Shape> from_general;
     std::set<std::string> seen, missing_types;
-    for (const auto& object : map.objects) {
-        const auto name = lower(object.name);
-        if (!seen.insert(name).second) continue;
-        if (const auto* own = types.find(object.name)) {
-            wanted.push_back({name, own, request.zds_folder});
-            continue;
-        }
-        const formats::ZdsObjectType* found = nullptr;
-        fs::path base;
-        for (const auto& library : libraries) {
-            if ((found = library.types.find(object.name))) {
-                base = library.base;
-                break;
+    // A type: the route's own, else the library's (placed from ZDS_General
+    // when it has it); its signal config where ZDS looks for one.
+    const auto want = [&](const std::string& type_name) -> bool {
+        const auto name = lower(type_name);
+        const formats::ZdsObjectType* found = types.find(type_name);
+        fs::path base = request.zds_folder;
+        if (!found) {
+            for (const auto& library : libraries) {
+                if ((found = library.types.find(type_name))) {
+                    base = library.base;
+                    break;
+                }
             }
         }
-        if (!found) {
-            missing_types.insert(name);
-            continue;
+        if (!found) return false;
+        if (!request.game_folder.empty() || base == request.zds_folder) {
+            std::string model = found->model;
+            while (!model.empty() && (model.front() == '\\' || model.front() == '/')) model.erase(0, 1);
+            std::replace(model.begin(), model.end(), '\\', '/');
+            std::error_code error;
+            const auto beside = base / fs::path(std::u8string(model.begin(), model.end())).parent_path() / fs::path(std::u8string(name.begin(), name.end()) + u8".ini");
+            const auto common = request.game_folder / "data" / "global" / "signals" / fs::path(std::u8string(name.begin(), name.end()) + u8".ini");
+            if (fs::exists(beside, error)) result.type_configs[name] = beside;
+            else if (!request.game_folder.empty() && fs::exists(common, error)) result.type_configs[name] = common;
         }
-        // ZDS_General lists a type by its full name (a map's cut to 20
-        // characters finds it so).
-        if (general) {
+        if (found != types.find(type_name) && general) {
+            // ZDS_General lists a type by its full name (a map's cut to 20
+            // characters finds it so).
             if (const auto it = general->types.find(lower(found->name)); it != general->types.end()) {
                 from_general[name] = it->second;
-                continue;
+                return true;
             }
         }
         wanted.push_back({name, found, base});
+        return true;
+    };
+    for (const auto& object : map.objects) {
+        const auto name = lower(object.name);
+        if (!seen.insert(name).second) continue;
+        if (!want(object.name)) missing_types.insert(name);
+    }
+    for (const auto& extra : request.extra_types) {
+        if (!seen.insert(lower(extra)).second) continue;
+        want(extra);
     }
     result.unknown_types = 0;
     for (const auto& object : map.objects)
@@ -419,6 +435,12 @@ SceneryResult convert_scenery(const SceneryRequest& request) {
     result.missing_models = converted.missing_models.size();
     if (!converted.missing_models.empty())
         result.notes.push_back(std::to_string(converted.missing_models.size()) + " object types whose model is not there (left out)");
+    // The shapes of the types wanted, the extra ones among them.
+    for (const auto& extra : request.extra_types) {
+        const auto name = lower(extra);
+        if (const auto it = converted.shape_of.find(name); it != converted.shape_of.end()) result.type_shapes[name] = it->second.name + ".s";
+        else if (const auto it2 = from_general.find(name); it2 != from_general.end()) result.type_shapes[name] = it2->second.name + ".s";
+    }
 
     // The placements: ZDS's axes to MSTS's, its angles as the track
     // database's heading and pitch.
@@ -441,7 +463,9 @@ SceneryResult convert_scenery(const SceneryRequest& request) {
         result.placements.push_back({.shape = shape->name + ".s",
                                      .position = {object.position.x, object.position.z, object.position.y},
                                      .heading = object.angle_z * degrees,
-                                     .pitch = object.angle_x * degrees});
+                                     .pitch = object.angle_x * degrees,
+                                     .source = name,
+                                     .caption = object.caption});
     }
     result.objects = result.placements.size();
     if (rolled > 0) result.notes.push_back(std::to_string(rolled) + " objects with a roll (AngleY), placed without it");

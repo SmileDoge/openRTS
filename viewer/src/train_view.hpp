@@ -463,6 +463,8 @@ public:
     // turned, or its Cabin ( x 1 ) turned in it): the train runs that way
     // for the cab's devices and the dispatcher (RTS train +4 bit 0x40).
     [[nodiscard]] bool driven_from_rear() const;
+    // At the rear desk of a cab with a desk at each end (driven_from_rear).
+    [[nodiscard]] bool at_rear_desk() const;
     // The car he drives from, 0-based in the driven train (the train's head
     // for the dispatcher, 2026-11-29); SIZE_MAX none.
     [[nodiscard]] std::size_t head_car() const { return driven_car(); }

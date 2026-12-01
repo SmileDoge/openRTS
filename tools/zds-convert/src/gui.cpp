@@ -19,6 +19,7 @@
 #include <openrts/formats/zds_route.hpp>
 
 #include "convert.hpp"
+#include "signal_set.hpp"
 #include "scenery.hpp"
 #include "file_dialog.hpp"
 #include "layout.hpp"
@@ -273,6 +274,8 @@ struct State {
         request.route_id = route_id.data();
         request.name = name.data();
         if (environment >= 0) request.environment_from = environments[static_cast<std::size_t>(environment)].folder;
+        // The signals of the installation's Kuban_RTS (signal_set.hpp).
+        request.signals_from = default_signal_route(root);
         request.origin = *origin();
         request.place = place_text();
         // RTS's own ROUTES: what RTS reads (DXT1, plain RGBA, UTF-16 shapes).

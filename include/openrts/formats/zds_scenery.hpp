@@ -77,6 +77,9 @@ struct ZdsMapObject {
     std::string name;
     ZdsPoint position;
     double angle_x{}, angle_y{}, angle_z{};
+    // The lone line after it, when there is one: its caption (a picket's
+    // number, a signal's liter: `signal_exit,...;` then `Н21`).
+    std::string caption;
 };
 
 struct ZdsMap {

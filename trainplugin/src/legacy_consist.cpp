@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <map>
@@ -360,9 +361,20 @@ public:
         const auto* engine_definition = inputs.definition && inputs.definition->engine ? &*inputs.definition->engine : nullptr;
         const bool wrong_line = engine_definition && engine_definition->kind == formats::EngineKind::electric && inputs.line_voltage > 0.0f &&
                                 !simulation::Electrification::works_on(*engine_definition, {inputs.line_voltage, inputs.line_frequency});
-        if (outputs->cold || wrong_line) {
+        // An electric engine's (a motor car's) compressor is fed after its
+        // main switch (ГВ, ВВ, ВУ) from the line its pantographs take
+        // (testers 2026-11-30: on every electric engine the main reservoir
+        // charged from the pantograph's raising to full, lowering it or the
+        // batteries off did not stop it): none under the pantographs (all
+        // down, a modelled line), or the DLL's main switch off, it stands.
+        // The switch only on a DLL that ever sets it (some never do).
+        const bool electric = engine_definition && engine_definition->kind == formats::EngineKind::electric;
+        if (electric && out.engine.main_switch != 0) main_switch_seen_ = true;
+        const bool unfed = electric && ((inputs.line_voltage >= 0.0f && inputs.line_voltage < 1.0f) ||
+                                        (main_switch_seen_ && out.engine.main_switch == 0));
+        if (outputs->cold || wrong_line || unfed) {
             demands.main_reservoir_rate = 0.0f;
-            if (wrong_line) compressor_ = false;
+            if (wrong_line || unfed) compressor_ = false;
         } else if (dll_compressor_ &&
                    inputs.main_reservoir < (std::min)(10.0f, simulation::compressor_range(inputs.definition && inputs.definition->engine
                                                                                                ? &*inputs.definition->engine
@@ -684,6 +696,7 @@ private:
     std::size_t last_cab_ = 0; // the working cab at the last step
     bool compressor_ = false;
     bool dll_compressor_ = false; // its DLL's compressor sound on (12, not yet 13)
+    bool main_switch_seen_ = false; // its DLL has set its main switch on (ElectricEngine::MainSwitch)
     float air_trace_time_ = 0.0f;  // OPENRTS_AIR_TRACE: since the last line
     LegacyConsist::CompressorCodes compressor_codes_; // its scripts' compressor loop codes
     float last_dll_ur_{};      // the DLL's УР at the last step
@@ -1442,6 +1455,9 @@ bool LegacyConsist::step(double dt, const std::vector<const simulation::Train*>&
         const bool cab_turned = definition && definition->engine && !definition->engine->cabin.empty() && definition->engine->cabin_param == 1;
         if (i < cars.size() && cars[i].flipped != cab_turned) request.train_direction = 0;
     }
+    // At the rear desk of a two-desk cab: the other way (2026-11-30, the
+    // ЧС4т: its ALSN read from the desk left, on the cars' side).
+    if (world.rear_desk) request.train_direction = request.train_direction ? 0 : 1;
     request.cars = inputs(trains, &world);
     request.route = world.route;
     request.signal = world.signal;
@@ -1509,6 +1525,7 @@ bool LegacyConsist::step(double dt, const std::vector<const simulation::Train*>&
     own_air_after();
     klub_after(request, world);
     recorder_after(request, world);
+    epk_watch(request);
     stub_after();
     if (outputs_->cold && has_power(outputs_->cars)) outputs_->cold = false;
     items_wanted_ = reply.items_wanted;
@@ -2718,6 +2735,50 @@ void LegacyConsist::recorder_before(StepRequest& request) {
     }
 }
 
+void LegacyConsist::epk_watch(const StepRequest& request) {
+    // The КЛУБ's ЭПК trip is var + 8's epk_vented (Brakes.dll's and
+    // openRTS's КЛУБ keep the same variables, klub.hpp), why it whistled
+    // the flags beside it: the testers' reports of a trip had nothing of it
+    // in openrts.log (2026-12-01).
+    namespace f = simulation::klub_flag;
+    namespace d = simulation::klub_device;
+    const auto& cars = outputs_->cars;
+    epk_vented_.resize(cars.size(), 0);
+    for (std::size_t i = 0; i < cars.size(); ++i) {
+        const int brakes = aux_library(i, "BRAKES");
+        if (brakes < 0 || static_cast<std::size_t>(brakes) >= cars[i].aux_vars.size()) continue;
+        const auto& var = cars[i].aux_vars[static_cast<std::size_t>(brakes)].var;
+        const auto bits = [&](const std::size_t offset) {
+            std::uint32_t u = 0;
+            if (offset / 4 < var.size()) std::memcpy(&u, &var[offset / 4], sizeof u);
+            return u;
+        };
+        const auto flags = bits(8), device = bits(4), power = bits(32);
+        const bool vented = (flags & f::epk_vented) != 0;
+        const bool was = epk_vented_[i] != 0;
+        epk_vented_[i] = vented ? 1 : 0;
+        if (!vented || was) continue;
+        std::string why;
+        if (flags & f::tskbm) why = "ТСКБМ: бодрствование не подтверждено";
+        // (var + 4's kon comes with every trip: not a cause.)
+        else if (device & d::kon_vented) why = "КОН: движение при выключенном ключе ЭПК";
+        else if (flags & (f::overspeed | f::over_permitted)) why = "превышение допустимой скорости";
+        else if (!(power & 4u)) why = "КЛУБ без питания";
+        else if (flags & f::epk_test) why = "проверка ЭПК";
+        else if (flags & f::vigilance) why = "бдительность не подтверждена (РБ, РБС)";
+        else why = "причина не видна по флагам КЛУБ";
+        const float kmh = i < request.cars.size() ? std::abs(request.cars[i].velocity) * 3.6f : 0.0f;
+        const auto& file = i < cars_.size() ? cars_[i].file.str() : std::string{};
+        char speed[32];
+        std::snprintf(speed, sizeof speed, "%.0f", kmh);
+        char hex[16];
+        std::snprintf(hex, sizeof hex, "%X", flags);
+        // In openrts.log (stdout), as the consist's other lines.
+        std::cout << "ЭПК сорвал: вагон " << i + 1 << " (" << file << "), КЛУБ " << (own_klub_ ? "openRTS" : "Brakes.dll") << ": " << why
+                  << "; скорость " << speed << " км/ч, флаги КЛУБ 0x" << hex << std::endl;
+    }
+}
+
 void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld& world) {
     (void)world;
     if (outputs_->klub_vent.size() != outputs_->cars.size()) outputs_->klub_vent.assign(outputs_->cars.size(), 0);
@@ -3082,6 +3143,9 @@ void LegacyConsist::stub_after() {
             for (std::size_t c = 0; c < bp.cabs.size(); ++c) {
                 const auto& cab = bp.cabs[c];
                 if (cab.valve == id) sounds.push_back((now && now != 6) ? (bp.sounds_130 ? 3917 : 917) : (bp.sounds_130 ? 3918 : 918));
+                // The 334's handle clicks as the 395's (2026-12-01: the ЭР9П's
+                // round cabs had none): off its 0 and 5 the one, else the other.
+                else if (cab.valve334 == id) sounds.push_back((now && now != 5) ? 917 : 918);
                 else if (cab.independent == id || cab.independent2 == id) sounds.push_back(bp.sounds_224 ? 3919 : 919);
                 const auto* kc = c < kp.cabs.size() ? &kp.cabs[c] : nullptr;
                 if (kc && (kc->rb == id || kc->rbs == id)) sounds.push_back(now ? 901 : 902);

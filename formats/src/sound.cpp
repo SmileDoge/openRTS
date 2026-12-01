@@ -293,6 +293,21 @@ struct Reader {
         if (const auto* triggers = find(node, "triggers")) {
             const auto count = limit(*triggers, triggers->children.size());
             for (std::size_t i = 0; i < count; ++i) result.triggers.push_back(trigger(triggers->children[i]));
+            // EnableTrigger / DisableTrigger count the stream's triggers from
+            // 1 in some files (an index equal to their number) and from 0 in
+            // others (an index 0), never both in one stream (the installed
+            // content's .sms, 2026-11-30: 45 and 79 streams). A stream that
+            // names trigger 0 counts from 0 (the ЧС4т's radio, its Random_
+            // Trigger disabled by DisableTrigger ( 0 ), played with its
+            // breaker off: openRTS took 0 for none).
+            bool from_zero = false;
+            for (const auto& t : result.triggers)
+                for (const auto& a : t.actions)
+                    if ((a.kind == SoundActionKind::enable_trigger || a.kind == SoundActionKind::disable_trigger) && a.index == 0) from_zero = true;
+            if (from_zero)
+                for (auto& t : result.triggers)
+                    for (auto& a : t.actions)
+                        if (a.kind == SoundActionKind::enable_trigger || a.kind == SoundActionKind::disable_trigger) ++a.index;
         }
         if (const auto* curve_node = find(node, "volumecurve")) result.volume_curve = curve(*curve_node);
         if (const auto* curve_node = find(node, "frequencycurve")) result.frequency_curve = curve(*curve_node);

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <optional>
+#include <set>
 #include <sstream>
 
 #include <openrts/core/core.hpp>
@@ -13,6 +14,7 @@
 
 #include "layout.hpp"
 #include "route_writer.hpp"
+#include "signal_set.hpp"
 
 namespace openrts::zds {
 namespace {
@@ -207,12 +209,15 @@ ConvertResult convert(const ConvertRequest& request) {
     // The scenery first (it is most of the work: the textures), then the
     // route with its objects in the world files.
     SceneryResult scenery;
+    // ZDS's own signal models with the scenery (signal_set.hpp).
+    const auto records = request.signals ? signal_records(route) : std::set<std::string>{};
     if (request.scenery) {
         scenery = convert_scenery({.zds_folder = request.source.folder,
                                    .game_folder = request.game_folder,
                                    .route_folder = folder,
                                    .target = request.textures,
                                    .general = shared && library.ok() ? &library : nullptr,
+                                   .extra_types = {records.begin(), records.end()},
                                    .progress = request.progress});
         if (!scenery.ok()) {
             result.error = "the scenery: " + scenery.error;
@@ -229,11 +234,45 @@ ConvertResult convert(const ConvertRequest& request) {
     options.dynamic_track = request.dynamic_track || !request.scenery;
     if (request.scenery) options.scenery = &scenery.placements;
     if (scenery.general_objects > 0) options.mount_routes.push_back(general_route_id);
+    // The signals: ZDS's own models lit by their configs; without the
+    // scenery (no models), an installed RTS route's set.
+    SignalSet signals;
+    if (request.signals) {
+        if (request.scenery && !scenery.type_shapes.empty()) {
+            std::vector<std::string> notes;
+            // The glow of the RTS route's signals (Kuban_RTS's), else of the
+            // one the sky came from.
+            auto light = request.signals_from.empty() ? fs::path{} : signal_light_texture(request.signals_from);
+            if (light.empty() && !request.environment_from.empty()) light = signal_light_texture(request.environment_from);
+            // The records' shapes: the extra types', and the map's signal
+            // models' (their placements').
+            auto shapes = scenery.type_shapes;
+            for (const auto& placement : scenery.placements)
+                if (scenery.type_configs.contains(placement.source)) shapes.emplace(placement.source, placement.shape);
+            signals = zds_signal_set(route, shapes, scenery.type_configs, light, notes);
+            for (const auto& note : notes) result.lines.push_back(note);
+        }
+        if (!signals.zds()) {
+            signals = request.signals_from.empty() ? SignalSet{.error = "no RTS route with a signal set given"} : signal_set(request.signals_from);
+        }
+        if (signals.ok()) options.signals = &signals;
+        else result.lines.push_back("no signals: " + signals.error);
+    }
     const auto written = write_route(route, layout, options);
     if (!written.error.empty()) {
         result.error = written.error;
         return result;
     }
+    if (options.signals) {
+        std::vector<std::string> notes;
+        if (!copy_signal_set(signals, folder, notes)) notes.push_back("the signal set was not copied whole");
+        for (const auto& note : notes) result.lines.push_back(note);
+        result.lines.push_back(signals.zds() ? "ZDS's own signal models, lit by their configs (" + std::to_string(signals.zds_styles.size()) + " kinds)"
+                                             : "signals of " + utf8(signals.from.filename()) + " (sigcfg.dat, sigscr.dat, their shapes and images)");
+    }
+    result.signals = written.signals;
+    result.speed_posts = written.speed_posts;
+    result.platforms = written.platforms;
     if (request.scenery) {
         result.statics = written.statics;
         result.shapes = scenery.shapes;

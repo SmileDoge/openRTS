@@ -113,8 +113,9 @@ rail lasts the engine's length of travel after it stops. A DLL sands with
 The car menu (Num3, `docs/reverse/car-menu.md`) now has everything RTS
 offers:
 - **Cables**: the control cable (`SMECable`) and the high-voltage bus
-  (`HVBus`) where both touching ends have one (`.eng`, front / rear). They
-  start connected; uncoupling parts them (`0x469858`), coupling does not
+  (`HVBus`) where both touching ends have one (`.eng`, front / rear; a
+  trailer without an engine, such as a DMU's or an EMU's, gives them in
+  the Wagon block of its `.rtswag`: Д1, ЭР2К). They start connected; uncoupling parts them (`0x469858`), coupling does not
   join them (`0x469ED8`): the menu connects them (SMS 88 / 89, 90 / 91).
   A parted control cable regroups the DLLs (`0x4F995C`): a slave left out
   of its master's group gets `LostMaster`. The HV bus decides which

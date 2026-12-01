@@ -30,6 +30,7 @@
 #include <iterator>
 #include <random>
 
+#include <openrts/formats/shape_animation.hpp>
 #include <openrts/formats/shape_file.hpp>
 #include <openrts/formats/sound.hpp>
 #include <openrts/formats/terrain.hpp>
@@ -182,6 +183,10 @@ struct TrainView::Car {
     std::vector<std::pair<std::int32_t, std::uint8_t>> pantograph_nodes;
     std::array<float, 4> pantograph_z{};
     std::uint32_t pantograph_frames{};    // frames of the shape's animation
+    // Its arcs: bit n-1, pantograph n's head rises to the wire (not a roof
+    // switch on its channel); each one's head along the shape when up.
+    std::uint8_t pantograph_wire = 0x0F;
+    std::array<float, 4> pantograph_head_z{};
     // The pantographs' state is the car's (simulation::CarPantographs,
     // pantographs_of()): wanted up, risen, heard, sent.
     // The shape's ExteriorDoors as drawn: door k of the car's doors
@@ -1468,6 +1473,13 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             }
             for (std::size_t n = 0; n < 4; ++n)
                 if (z_count[n] > 0) car.pantograph_z[n] = z_sum[n] / static_cast<float>(z_count[n]);
+            if (static const bool probe = std::getenv("OPENRTS_PANTO_PROBE") != nullptr; probe) {
+                std::cout << "panto probe " << car.shape.str() << ":";
+                for (const auto& [matrix, number] : car.pantograph_nodes)
+                    std::cout << " " << rig.matrices[static_cast<std::size_t>(matrix)].name << "#" << int(number) << " z " << shape_point(static_cast<std::size_t>(matrix))
+                              << " base z " << shape_point(base_of(static_cast<std::size_t>(matrix)));
+                std::cout << std::endl;
+            }
             if (!moved.empty()) std::cout << "pantographs of " << car.shape.str() << " by where they stand (as RTS):" << moved << std::endl;
         }
         if (!car.pantograph_nodes.empty()) {
@@ -1487,6 +1499,56 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             }
             car.pantograph_frames = last_key > 0.0f ? static_cast<std::uint32_t>(std::lround(last_key)) + 1u
                                                     : model->animation().frame_count;
+            // Where each one's head is when up, for its arcs: its highest
+            // node at the last frame, and whether that is a pantograph at
+            // all. Some shapes move a roof disconnector with a pantograph's
+            // channel (the ВЛ80С's PANTOGRAPH*2 at mid-body, a few cm of
+            // travel): it draws no arc (testers 2026-11-30: sparks in the
+            // middle of the body).
+            car.pantograph_wire = 0;
+            car.pantograph_head_z = car.pantograph_z;
+            if (!rig.animations.empty() && car.pantograph_frames >= 2) {
+                const auto down = formats::animate_matrices(rig, 0, 0.0f);
+                const auto up = formats::animate_matrices(rig, 0, static_cast<float>(car.pantograph_frames - 1u));
+                const auto point = [&](const std::vector<formats::ShapeMatrix>& local, std::size_t m) {
+                    glm::vec3 p{0.0f};
+                    for (std::size_t guard = 0; m < local.size() && guard <= local.size(); ++guard) {
+                        const auto& v = local[m].values;
+                        p = {p.x * v[0] + p.y * v[3] + p.z * v[6] + v[9], p.x * v[1] + p.y * v[4] + p.z * v[7] + v[10],
+                             p.x * v[2] + p.y * v[5] + p.z * v[8] + v[11]};
+                        const auto parent = m < rig.hierarchy.size() ? rig.hierarchy[m] : -1;
+                        if (parent < 0) break;
+                        m = static_cast<std::size_t>(parent);
+                    }
+                    return p;
+                };
+                std::array<float, 4> top_down, top_up;
+                top_down.fill(-1e9f);
+                top_up.fill(-1e9f);
+                for (const auto& [matrix, number] : car.pantograph_nodes) {
+                    const auto m = static_cast<std::size_t>(matrix);
+                    const auto n = static_cast<std::size_t>(number - 1u);
+                    top_down[n] = (std::max)(top_down[n], point(down, m).y);
+                    const auto head = point(up, m);
+                    if (head.y > top_up[n]) {
+                        top_up[n] = head.y;
+                        car.pantograph_head_z[n] = head.z;
+                    }
+                }
+                // Up, its highest node stands 0.3 m over the highest of it
+                // down: a pantograph's head rises 0.55 (the ЭП2К's knee, its
+                // head node misplaced in the shape) to 1.35 m (the ЭД4М's);
+                // the ВЛ80С's switch stays inside the body and drops.
+                for (std::size_t n = 0; n < 4; ++n)
+                    if (top_up[n] > -1e8f && top_up[n] - top_down[n] >= 0.3f) car.pantograph_wire |= static_cast<std::uint8_t>(1u << n);
+            } else {
+                car.pantograph_wire = 0x0F;
+            }
+            if (static const bool probe = std::getenv("OPENRTS_PANTO_PROBE") != nullptr; probe) {
+                std::cout << "panto heads " << car.shape.str() << ": reach the wire 0x" << std::hex << int(car.pantograph_wire) << std::dec;
+                for (std::size_t n = 0; n < 4; ++n) std::cout << " z" << (n + 1) << " " << car.pantograph_head_z[n];
+                std::cout << std::endl;
+            }
         }
         if (const auto bytes = vfs_->read(formats::shape_description(*vfs_, car.shape))) {
             const auto details = formats::parse_exterior_details(*bytes);
@@ -9386,11 +9448,12 @@ std::vector<TrainView::CarMenuItem> TrainView::car_menu_items(const CarMenu& men
             }
         }
         // The multiple-unit cables (0x462FC8): where the car ahead has one at
-        // its rear and the car behind at its front (SMECable / HVBus of the .eng).
+        // its rear and the car behind at its front (SMECable / HVBus of the
+        // .eng, or of a trailer's Wagon block).
         const auto end_has = [](const simulation::CarState& c, const bool train_front, const bool hv) {
-            if (!c.definition->engine) return false;
+            if (!c.definition) return false;
             const bool own_front = train_front != c.flipped;
-            return (hv ? c.definition->engine->hv_bus : c.definition->engine->sme_cable)[own_front ? 0 : 1] != 0;
+            return c.definition->cable_ends(hv)[own_front ? 0 : 1] != 0;
         };
         if (end_has(*ahead, false, false) && end_has(*behind, true, false)) {
             if ((ahead->cables & simulation::cable_sme_rear) && (behind->cables & simulation::cable_sme_front)) {
@@ -10669,6 +10732,7 @@ void TrainView::feed_world(const Unit& unit) {
     world.day_time = day_time_;
     world.night = night_;
     world.keyboard = keyboard_;
+    world.rear_desk = at_rear_desk();
     world.limits_without_tolerance = limits_without_tolerance_;
     world.klub_objects = klub_objects_;
     // The SMS objects' trigger pairs (RTSIsSMSTriggerOn): the exterior and
@@ -10723,7 +10787,24 @@ bool TrainView::driven_from_rear() const {
                             && car.definition->engine->cabin_param == 1;
     // The train's own car (its flip as the train runs it, as the DLLs get it).
     const bool flipped = unit.train && cab_car_ < unit.train->cars().size() ? unit.train->cars()[cab_car_].flipped : car.flipped;
-    return flipped != cab_turned;
+    return (flipped != cab_turned) != at_rear_desk();
+}
+
+bool TrainView::at_rear_desk() const {
+    // A cab with chairs at both of its ends (one shape, two desks: the
+    // ЧС4т), the player at one behind its middle (the chair he sits in or
+    // last took; 2026-11-30: after his cab change the train still ran from
+    // the desk left, its ALSN from the cars' side).
+    if (!cab_ || engineer_car_ != cab_car_) return false;
+    const auto& chairs = cab_->description().chairs;
+    bool front = false, rear = false;
+    for (const auto& c : chairs) {
+        front = front || c.position[2] > 1.0f;
+        rear = rear || c.position[2] < -1.0f;
+    }
+    if (!front || !rear) return false;
+    const auto chair = engineer_.chair();
+    return chair < chairs.size() && chairs[chair].position[2] < 0.0f;
 }
 
 std::uint32_t TrainView::signal_aspect(const Unit& unit) const {
@@ -11267,8 +11348,10 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
 }
 
 // openRTS's pantograph arcs (pantograph_arcs.hpp). Each pantograph's head
-// meets the wire over its PANTOGRAPH node's place along the car, at the
-// contact wire's height (6.25 m over the rails, which the shapes stand on).
+// meets the wire over its head's place along the car when up (its highest
+// PANTOGRAPH node at the last frame), at the contact wire's height (6.25 m
+// over the rails, which the shapes stand on); a roof switch moved on a
+// pantograph's channel has none.
 // At the wire: its animation at its top (as pantographs_up takes it),
 // without one what is wanted up. Live: the line's voltage at the car (none
 // modelled: live).
@@ -11300,10 +11383,10 @@ void TrainView::update_arcs(const float elapsed, const glm::vec3& eye, std::vect
             for (const auto& [node, number] : car.pantograph_nodes) numbers |= static_cast<std::uint8_t>(1u << (number - 1u));
             for (std::uint8_t n = 1; n <= 4; ++n) {
                 const auto bit = static_cast<std::uint8_t>(1u << (n - 1u));
-                if (!(numbers & bit)) continue;
+                if (!(numbers & bit) || !(car.pantograph_wire & bit)) continue;
                 ArcPantograph p;
                 p.key = car.key * 8u + n;
-                p.position = glm::vec3{body->transform * glm::vec4{0.0f, wire_height, car.pantograph_z[n - 1u], 1.0f}};
+                p.position = glm::vec3{body->transform * glm::vec4{0.0f, wire_height, car.pantograph_head_z[n - 1u], 1.0f}};
                 p.contact = animated ? pantos.rise[n - 1u] >= 0.99f : (pantos.wanted & bit) != 0;
                 p.live = states[i].line_voltage != 0.0f;
                 p.speed = static_cast<float>(std::abs(unit.train->speed()));

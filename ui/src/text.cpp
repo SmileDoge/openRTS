@@ -974,6 +974,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Mouse smoothing, ms", "Сглаживание мыши, мс"},
         {"(0: the view turns at once with the mouse; more: smoother, a little behind it)",
          "(0 — камера поворачивается сразу за мышью; больше — плавнее, но чуть с запаздыванием)"},
+        {"Mouse lock (the wheel's click)", "Лок мыши (щелчок колесом)"},
         {"Mouse lock (the side mouse button or Caps Lock)", "Лок мыши (боковая кнопка мыши или Caps Lock)"},
         {"(the view always turns with the mouse, the cursor hidden; a dot in the middle clicks the cab's controls; while the panel (Esc) is shown the cursor is free)",
          "(камера всегда поворачивается за мышью, курсор скрыт; органы кабины нажимаются точкой в центре; пока открыта панель (Esc), курсор свободен)"},

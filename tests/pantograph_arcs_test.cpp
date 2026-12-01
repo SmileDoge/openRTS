@@ -1,6 +1,6 @@
 // openRTS's pantograph arcs (viewer/src/pantograph_arcs.hpp): an arc when
 // a head touches the wire and when it leaves it, none on a dead line; on an
-// icy wire sparks while running, at the leading pantograph only; the made
+// icy wire sparks while running, at every pantograph, the leading one most; the made
 // crack is a sound. And the photometric lamps' numbers
 // (renderer/photometric.hpp).
 
@@ -74,7 +74,7 @@ int main() {
         }
         std::cerr << "  ice, 72 km/h, a minute: " << at_front << " sparks at the leading pantograph, " << at_rear << " behind" << std::endl;
         check(at_front > 30 && at_front < 150, "ice: sparks at the leading pantograph, about one a second");
-        check(at_rear == 0, "ice: none at the one behind");
+        check(at_rear > 10 && at_rear < at_front, "ice: the one behind sparks too, less often");
         ps[0].speed = ps[1].speed = 0.0f;
         check(run(arcs, ps, true, 60.0f, 1) == 0, "ice, standing: none");
     }

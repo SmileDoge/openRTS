@@ -58,6 +58,10 @@ struct SceneryRequest {
     // The game's library converted: its types placed from it, not converted
     // again (the route then mounts it). Null: the route takes what it uses.
     const GeneralContent* general = nullptr;
+    // Types (objects.ref records) wanted though the map places none: the
+    // signals' models the game sets up itself (svetofor*.dat). Their shapes
+    // and their lens configs come back in type_shapes / type_configs.
+    std::vector<std::string> extra_types;
     Progress progress;
 };
 
@@ -74,6 +78,11 @@ struct SceneryResult {
     std::uintmax_t source_bytes{}, ace_bytes{};
     std::vector<std::string> notes;
     std::vector<std::string> texture_report; // a line a texture: its size, alpha, BC1's PSNR, the format taken
+    // The extra types' (lower case): their shape (x.s, the route's own or
+    // ZDS_General's) and their signal config, ZDS's way: <record>.ini beside
+    // the model, else data/global/signals/<record>.ini (none: not there).
+    std::map<std::string, std::string> type_shapes;
+    std::map<std::string, std::filesystem::path> type_configs;
     std::string error;
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
 };
