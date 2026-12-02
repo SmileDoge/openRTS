@@ -288,7 +288,16 @@ public:
         realistic_air_loaded_ = true;
     }
     // Switch `id` of the player's cab to `state` (--capture-switch).
+    // 100000 + n: the cab's InteriorWindow n opened (state 1) or shut, as by
+    // hand (not while its DLL keeps it as it is).
     void set_cab_switch(std::uint32_t id, std::uint32_t state) {
+        if (id >= 100000u) {
+            const std::size_t window = id - 100000u;
+            if (cab_ && window < cab_->description().windows.size() && !cab_->window_locked(window) &&
+                cab_->window_wanted(window) != (state != 0))
+                cab_->toggle_window(window);
+            return;
+        }
         if (legacy_) legacy_->set_switch(id, state);
         if (native_) (void)native_->operate(static_cast<OrtsHandle>(id), static_cast<float>(state));
     }

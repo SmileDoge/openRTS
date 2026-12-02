@@ -330,7 +330,10 @@ std::optional<std::size_t> Engineer::chair_window(const CabView& cab) const {
     }
     if (!name || name->empty()) return std::nullopt;
     const auto window = cab.find_window(*name);
-    if (!window || !cab.description().windows[*window].can_open || cab.window_locked(*window)) return std::nullopt;
+    // A window its DLL keeps as it is (the ВЛ82М's with the armrest up: kept
+    // open) still lets the head out while open (testers 2026-12-02).
+    if (!window || !cab.description().windows[*window].can_open || (cab.window_locked(*window) && !cab.window_wanted(*window)))
+        return std::nullopt;
     return window;
 }
 
@@ -803,7 +806,7 @@ void Engineer::update(CabView& cab, const EngineerControls& controls, const glm:
     // key_layout.hpp): the chair's window, the head out of it.
     if (mode_ == Mode::seated) {
         const auto window = chair_window(cab);
-        if (controls.window && window && !head_out_) cab.toggle_window(*window);
+        if (controls.window && window && !head_out_ && !cab.window_locked(*window)) cab.toggle_window(*window);
         if (controls.head_out && window && (head_out_ || cab.window_open(*window))) {
             blend_from_ = local_eye(cab);
             blend_ = 0.0f;

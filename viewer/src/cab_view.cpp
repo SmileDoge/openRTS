@@ -1109,8 +1109,35 @@ void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer:
         switch (d.type) {
         case formats::CabDisplayType::arrow: {
             const float span = d.range[1] - d.range[0];
-            const float t = span != 0.0f ? std::clamp((value - d.range[0]) / span, 0.0f, 1.0f) : 0.0f;
-            out.push_back({.matrix = b.node, .frame = b.at(t)});
+            // Past the scale a little: the needle meets its stop and bounces.
+            const float goal = span != 0.0f ? std::clamp((value - d.range[0]) / span, -0.08f, 1.08f) : 0.0f;
+            if (needles_.size() < cab_.displays.size()) needles_.resize(cab_.displays.size());
+            auto& n = needles_[i];
+            const auto now = std::chrono::steady_clock::now();
+            float dt = n.set ? std::chrono::duration<float>(now - n.when).count() : 1.0f;
+            if (!n.set || dt > 0.5f) {
+                n.at = std::clamp(goal, 0.0f, 1.0f);
+                n.speed = 0.0f;
+                n.set = true;
+                n.when = now;
+            } else if (dt > 0.0005f) {
+                n.when = now;
+                constexpr float omega = 14.0f, damping = 0.55f, restitution = 0.35f;
+                while (dt > 0.0f) {
+                    const float h = (std::min)(dt, 1.0f / 480.0f);
+                    dt -= h;
+                    n.speed += (omega * omega * (goal - n.at) - 2.0f * damping * omega * n.speed) * h;
+                    n.at += n.speed * h;
+                    if (n.at > 1.0f) {
+                        n.at = 1.0f;
+                        if (n.speed > 0.0f) n.speed = -n.speed * restitution;
+                    } else if (n.at < 0.0f) {
+                        n.at = 0.0f;
+                        if (n.speed < 0.0f) n.speed = -n.speed * restitution;
+                    }
+                }
+            }
+            out.push_back({.matrix = b.node, .frame = b.at(n.at)});
             break;
         }
         case formats::CabDisplayType::lamp:

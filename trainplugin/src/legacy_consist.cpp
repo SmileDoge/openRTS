@@ -635,14 +635,22 @@ private:
                 sounds->push_back(static_cast<std::uint16_t>(brakes_.sounds_224 ? 3121 : 121));
             }
         }
+        const bool sensor418_by_483 = inputs.definition && simulation::sensor418_fitted(*inputs.definition);
+        const bool sensor418_off = inputs.definition && inputs.definition->brakes.sensor418 == false;
         const simulation::CabBrakeAir air{
             .pipe = inputs.train_pipe,
             .main_reservoir = inputs.main_reservoir,
             .cylinder = inputs.cylinder,
             .independent = inputs.independent,
             .valve_feed = inputs.valve_feed,
-            .distributor_known = inputs.realistic_air,
-            .sensor418_fitted = inputs.definition && simulation::sensor418_fitted(*inputs.definition),
+            // The distributor's channels decide the 418 only on a 483 (or
+            // none where the .eng says ORTSBrakeSensor418 ( 0 )); another
+            // locomotive whose Brakes.dll has a 418 switch (the 2ТЭ10's,
+            // the ВЛ80's: a 292 inferred, no 483 given) takes the pipe's
+            // fall, as Brakes.dll: its lamp never lit with the realistic air
+            // (testers 2026-12-02).
+            .distributor_known = (inputs.realistic_air && sensor418_by_483) || sensor418_off,
+            .sensor418_fitted = sensor418_by_483,
             .distributor_channel = inputs.distributor_channel,
             .distributor_discharge = inputs.distributor_discharge,
         };
@@ -3194,9 +3202,23 @@ void LegacyConsist::stub_after() {
         car.switches = out.switches;
         if (sounds.empty()) continue;
         const int brakes = aux_library(i, "BRAKES");
-        if (brakes >= 0 && static_cast<std::size_t>(brakes) < out.aux_sound.size()) {
+        // The library's own sound (AuxLibrarySound: Brakes.sms), else the
+        // engine's cab sound, where Brakes.dll posts them when its library
+        // has none (the 2ТЭ10М's and 2ТЭ10В's: the 395's and 254's clicks in
+        // their cab .sms; testers 2026-12-02: none with openRTS's brakes).
+        bool own_sound = false;
+        for (const auto& library : d->engine->aux_libraries) {
+            const auto& name = library.name;
+            if (name.size() == 6 && std::equal(name.begin(), name.end(), "BRAKES", [](const char a, const char b) {
+                    return std::toupper(static_cast<unsigned char>(a)) == b;
+                }))
+                own_sound = !library.sound.empty();
+        }
+        if (own_sound && brakes >= 0 && static_cast<std::size_t>(brakes) < out.aux_sound.size()) {
             auto& triggers = out.aux_sound[static_cast<std::size_t>(brakes)].triggers;
             triggers.insert(triggers.end(), sounds.begin(), sounds.end());
+        } else if (!bp.trans_sound) {
+            out.sound_cab.insert(out.sound_cab.end(), sounds.begin(), sounds.end());
         }
         if (bp.trans_sound) {
             out.sound_ext.insert(out.sound_ext.end(), sounds.begin(), sounds.end());

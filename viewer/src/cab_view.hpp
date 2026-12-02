@@ -365,6 +365,15 @@ private:
     // switch; < 0: at rest. Picking uses it: RTS finds a control by drawing
     // its node as it is (0x5290C8), so a lowered curtain is grabbed low.
     mutable std::vector<float> switch_frames_;
+    // Each ARROW display's needle (0..1 of its range) on a spring: it swings
+    // to what the DLL says, a little past, and bounces off its stops (the
+    // ВЛ10's line kilovoltmeter jumped at once; testers 2026-12-02).
+    struct Needle {
+        float at = 0.0f, speed = 0.0f;
+        std::chrono::steady_clock::time_point when{};
+        bool set = false;
+    };
+    mutable std::vector<Needle> needles_;
     std::vector<std::optional<glm::vec3>> control_centres_, display_centres_; // of their surfaces
     // Each switch's own nodes and the box around their surfaces (rest pose;
     // lower > upper: none), so a ray is tried against a posed switch's

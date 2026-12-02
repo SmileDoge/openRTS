@@ -2858,6 +2858,15 @@ void owners() {
     check(carl.size() == 1 && is(carl[0], net::HelperState::ended, 1), "owners: Carl at its controls no more");
     check(!game.add_owner(1, "Alice", true, error), "owners: Alice runs it: not added");
 
+    // Bob out on foot and back through a door, the doors shut: an owner
+    // still, in the car he came in by (testers 2026-12-02: a guest).
+    game.received(3, P(Package::helper), net::encode_helper_note({.kind = net::HelperKind::ask, .train = 1, .seat = seat}));
+    bob = notes(3);
+    check(!bob.empty() && is(bob.back(), net::HelperState::owner, 1) && bob.back().seat == seat,
+          "owners: Bob back aboard by a door: an owner, in his cab");
+    check(owners_of(1) == std::vector<std::string>{"Bob"}, "owners: Bob owns it still after the door");
+    take(rec, 4);
+
     // Bob gives his share up.
     game.received(3, P(Package::helper), net::encode_helper_note({.kind = net::HelperKind::ask, .train = 0}));
     bob = notes(3);

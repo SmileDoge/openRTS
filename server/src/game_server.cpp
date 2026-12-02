@@ -1462,9 +1462,21 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
             // 0: he helps no more, an owner gives his share of it up.
             if (note->train == 0 && user->helping)
                 if (auto* left = impl.train(user->helping)) std::erase_if(left->owners, [&](const Train::Owner& o) { return o.user == user->id; });
-            end_helping(*user, HelperState::ended);
+            // Coming aboard (a door): an owner stays one of the train he
+            // was on (testers 2026-12-02: out on foot and back through a
+            // door, the second engineer of a double heading was a guest,
+            // and lost his engine at the cut).
+            end_helping(*user, HelperState::ended, note->train != 0);
             if (note->train == 0) return;
-            const auto* t = impl.train(note->train);
+            auto* t = impl.train(note->train);
+            // One of its owners comes aboard as one, whatever its doors, in
+            // the car he came in by.
+            if (user->owners() && t)
+                if (auto* entry = t->owner_entry(user->id)) {
+                    if (note->seat != 0) entry->seat = note->seat;
+                    start_helping(*user, note->train);
+                    return;
+                }
             // A server with owners (stage 2): anyone may come aboard, through
             // a door an owner's "doors" right opens, or a multiple unit's
             // passenger doors standing open; nobody asks the engineer.

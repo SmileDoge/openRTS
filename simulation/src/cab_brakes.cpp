@@ -17,7 +17,7 @@ CabBrakeNumbers CabBrakeNumbers::brakes_dll() {
     // brakes took some 40 s to let off (testers).
     n.running_ur_rate = 0.25f;
     n.running_ur_gain = 1.0f;
-    n.stabiliser = 0.002f;
+    n.stabiliser = stabiliser_rate(); // 0.002 at its 100 s
     n.charging_drop = 0.1f;
     n.lap_ur_rate = 0.1f;
     n.slow_service = 0.03f;

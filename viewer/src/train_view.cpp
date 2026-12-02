@@ -1864,6 +1864,8 @@ void TrainView::load_brake_choices() {
         klub_map_ = remembered("klub_map").value_or("1") != "0";
         klub_objects_ = remembered("klub_objects").value_or("0") == "1";
         simulation::ek_switch_limits() = remembered("ek_switches").value_or("1") == "1";
+        simulation::overcharge_removal_seconds() =
+            static_cast<float>(std::clamp(std::atoi(remembered("overcharge_removal").value_or("100").c_str()), 50, 200));
         no_brakes_dll_ = remembered("no_brakes_dll").value_or("1") == "1";
     }
     trainplugin::LegacyConsist::set_without_brakes_dll(no_brakes_dll_ && realistic_air_ && dll_air_ != 0 && own_klub_ == 1 && own_brakes_ == 1);
@@ -3365,6 +3367,7 @@ void TrainView::apply_brake_settings(const BrakeSettings& s) {
     klub_objects_ = s.klub_objects;
     klub_map_ = s.klub_map;
     simulation::ek_switch_limits() = s.ek_switches;
+    simulation::overcharge_removal_seconds() = static_cast<float>(s.overcharge_seconds);
     own_brakes_loaded_ = true;
     if (legacy_) legacy_->set_air(static_cast<trainplugin::DllAir>(dll_air_));
     for (auto& unit : units_) {

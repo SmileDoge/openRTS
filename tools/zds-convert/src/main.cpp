@@ -31,6 +31,7 @@
 // Steam or the route is not one of it.
 
 #include <algorithm>
+#include <cstdint>
 #include <cctype>
 #include <cstdio>
 #include <fstream>
@@ -101,6 +102,49 @@ void usage() {
                  "openrts-zds-convert --game-content --rts <ROUTES folder>\n";
 }
 
+#ifdef _WIN32
+// The window's log (testers 2026-12-02: the converter closed at once, its
+// console gone with nothing to read): what it prints, from the start to the
+// conversion's end, in openrts-zds-convert.log beside the exe (else in
+// %TEMP%), and a crash's code and place in it.
+LONG WINAPI log_crash(EXCEPTION_POINTERS* info) {
+    HMODULE module = nullptr;
+    const auto* address = info->ExceptionRecord->ExceptionAddress;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       static_cast<LPCWSTR>(address), &module);
+    wchar_t name[MAX_PATH]{};
+    if (module) GetModuleFileNameW(module, name, MAX_PATH);
+    std::fprintf(stdout, "CRASH: exception 0x%08lX at %p (%ls + 0x%llX)\n", info->ExceptionRecord->ExceptionCode, address, name,
+                 static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(address) - reinterpret_cast<std::uintptr_t>(module)));
+    std::fflush(stdout);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void start_log() {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring path = exe;
+    path = path.substr(0, path.find_last_of(L"\\/") + 1) + L"openrts-zds-convert.log";
+    FILE* f = nullptr;
+    if (_wfreopen_s(&f, path.c_str(), L"w", stdout) != 0) {
+        wchar_t temp[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, temp);
+        path = std::wstring(temp) + L"openrts-zds-convert.log";
+        if (_wfreopen_s(&f, path.c_str(), L"w", stdout) != 0) return;
+    }
+    FILE* e = nullptr;
+    _wfreopen_s(&e, path.c_str(), L"a", stderr);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    std::cout.clear();
+    std::cerr.clear();
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    std::printf("openrts-zds-convert %04u-%02u-%02u %02u:%02u:%02u\n", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+    SetUnhandledExceptionFilter(log_crash);
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -115,6 +159,7 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
         DWORD processes[2]{};
         if (args.empty() && GetConsoleProcessList(processes, 2) == 1) FreeConsole();
+        start_log();
 #endif
         return zds::run_window(args.empty() ? nullptr : args[1].c_str());
     }
