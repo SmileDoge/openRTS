@@ -62,6 +62,10 @@ int main() {
           "only his DLLs' states, renumbered; none of a car not here");
     check(merged.dlls == 2, "two DLLs: " + std::to_string(merged.dlls));
     check(merge_handover(ours, "state=c0.air 1\n", {10}).cars == 0, "no car list: nothing of his");
+    // Our cars he had taken in on his computer come as 0: not his to give.
+    const auto taken = merge_handover(ours, "cars=0 0 12\nstate=c0.air 1\nstate=c1.air 1\nstate=c2.air 4\n", {10, 11, 12, 13});
+    check(taken.cars == 1 && has(taken.text, "state=c0.air 5") && has(taken.text, "state=c1.air 5") && has(taken.text, "state=c2.air 4"),
+          "cars he took in from us (uid 0) stay ours");
     if (failures == 0) std::cout << "handover merge: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

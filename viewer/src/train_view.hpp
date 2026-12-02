@@ -815,6 +815,8 @@ public:
     // The engineer's side: car `car`'s cab for his helpers, the cab
     // triggers its DLL posted since the last call; nothing: no DLL cab there.
     [[nodiscard]] std::optional<dllhost::CarOutput> helper_output(std::size_t car);
+    // A helper_output not sent: its triggers go with the next one.
+    void helper_keep_triggers(std::size_t car, const dllhost::CarOutput& unsent);
 
     // The world clock the DLLs read (RTS_VAR_TIME, RTS_ISNIGHT): the scene's
     // time of day, s since midnight, and whether the sky is at night.
@@ -939,6 +941,8 @@ public:
     // For the capture report: lights, pantographs, the line, cables, the
     // native plugin, of every train.
     [[nodiscard]] std::string systems_report() const;
+    // The driven train's engines' air and ЭПТ, a line (--capture-air).
+    [[nodiscard]] std::string air_report() const;
     void pointer(const glm::vec3& eye, const std::optional<glm::vec3>& direction, bool click, bool shift, float scroll,
                  bool release = false, const glm::vec2& cursor = {}, bool held = false);
     // On foot by a car: its ExteriorDoor under the mouse (openRTS: a click

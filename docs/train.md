@@ -693,7 +693,11 @@ built, against the proposal below:
   `packs/stock/freight_locomotives.luau`, `docs/scripting.md`); their EP
   flag stays: the locomotive feeds the train's ЭПТ line and its 395
   works it, its own cylinder answers the pipe through the 483 (an ЭВР 305
-  sits on a 292). A player chooses it in the car menu at a bogie, with the
+  sits on a 292). In VЭ a light 2ТЭ10 with the ЭПТ on brakes only as far
+  as the slow fall of the pipe takes its 483 (about 0.5); Brakes.dll fills
+  its cylinder by the ЭПТ too, which a 2ТЭ10М's brake scheme (483 alone)
+  does not have; kept so (2026-12-02, after testers asked for RTS's way).
+  A player chooses it in the car menu at a bogie, with the
   realistic air, three lines since 2026-11-20 (the player's wish):
   "Distributor: 483, freight, by the car's type (switch to 292, passenger,
   kept in a mod)"; with a 292 "EP brake: none / EVR 305-000 / EVR 305-001

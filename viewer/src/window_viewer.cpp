@@ -972,7 +972,10 @@ struct ClockControls {
 #ifdef OPENRTS_HAS_IMGUI
 class DebugOverlay {
 public:
-    DebugOverlay(GLFWwindow* window, const WGPUDevice device, const WGPUTextureFormat target_format, const bool menu) {
+    // own_pass: drawn in a pass of its own, without the scene's depth and
+    // multisampling (the HDR frame; VR, where it goes over the window's
+    // mirror of the headset).
+    DebugOverlay(GLFWwindow* window, const WGPUDevice device, const WGPUTextureFormat target_format, const bool menu, const bool own_pass) {
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
         // Where the windows were left: imgui.ini beside the settings (UTF-8,
@@ -994,9 +997,12 @@ public:
         info.Device = device;
         info.NumFramesInFlight = 3;
         info.RenderTargetFormat = target_format;
-        // In the main pass it shares the scene's depth; with HDR it draws in a pass of its own.
-        info.DepthStencilFormat = renderer::scene_hdr() ? WGPUTextureFormat_Undefined : renderer::depth_format;
-        info.PipelineMultisampleState.count = renderer::scene_hdr() ? 1u : renderer::render_sample_count();
+        // In the main pass it shares the scene's depth; with HDR or in VR it
+        // draws in a pass of its own (testers 2026-12-01: VR without the HDR
+        // frame failed on its first frame, the panels' pipeline with the
+        // scene's depth in the mirror's pass without one).
+        info.DepthStencilFormat = own_pass ? WGPUTextureFormat_Undefined : renderer::depth_format;
+        info.PipelineMultisampleState.count = own_pass ? 1u : renderer::render_sample_count();
         initialized_ = ImGui_ImplWGPU_Init(&info);
     }
 
@@ -1312,7 +1318,18 @@ public:
                 if (ImGui::BeginCombo(tr("Graphics preset"), preset ? tr(graphics_preset_name(*preset)) : tr("Custom"))) {
                     for (int i = 0; i < graphics_preset_count; ++i) {
                         const auto which = static_cast<GraphicsPreset>(i);
-                        if (ImGui::Selectable(tr(graphics_preset_name(which)), preset && *preset == which)) {
+                        // The last, everything at its most: its name bold and red.
+                        const bool warns = graphics_preset_warns(which);
+                        if (warns) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1.0f, 0.22f, 0.18f, 1.0f});
+                            if (bold_font()) ImGui::PushFont(bold_font());
+                        }
+                        const bool picked = ImGui::Selectable(tr(graphics_preset_name(which)), preset && *preset == which);
+                        if (warns) {
+                            if (bold_font()) ImGui::PopFont();
+                            ImGui::PopStyleColor();
+                        }
+                        if (picked) {
                             auto now = current;
                             apply_graphics_preset(now, which);
                             save_graphics_settings(now, current);
@@ -1778,6 +1795,36 @@ public:
                     remember("effect_ao_quality", "high");
                 }
                 ImGui::Unindent();
+            }
+            {
+                // The sky seen by rays (effects/ray_sky): only where the GPU has ray queries.
+                ImGui::BeginDisabled(!renderer::ray_queries());
+                ImGui::TextUnformatted(renderer::ray_queries() ? tr("The sky's light by rays:") : tr("The sky's light by rays (this graphics card has no ray tracing):"));
+                for (const std::uint32_t count : {0u, 1u, 2u, 4u}) {
+                    ImGui::SameLine();
+                    const char* names[] = {"off##sky_rays", "1 ray a pixel", "2 rays a pixel", "", "4 rays a pixel"};
+                    if (ImGui::RadioButton(tr(names[count]), panel.effects.ray_sky == count)) {
+                        panel.effects.ray_sky = count;
+                        remember("sky_rays", std::to_string(count));
+                    }
+                }
+                if (panel.effects.ray_sky > 0) {
+                    ImGui::Indent();
+                    ImGui::SetNextItemWidth(220.0f);
+                    if (slider_with_input(tr("Sky rays' reach, m"), &panel.effects.ray_sky_reach, 10.0f, 400.0f, "%.0f", "%.0f"))
+                        remember("sky_rays_reach", std::to_string(panel.effects.ray_sky_reach));
+                    if (ImGui::Checkbox(tr("Denoise the rays (SVGF): even light without grain and blotches"), &panel.effects.ray_sky_denoise))
+                        remember("sky_denoise", panel.effects.ray_sky_denoise ? "1" : "0");
+                    if (ImGui::Checkbox(tr("Light thrown back by rays (lamps, sun, sky)"), &panel.effects.ray_bounce))
+                        remember("sky_bounce", panel.effects.ray_bounce ? "1" : "0");
+                    if (panel.effects.ray_bounce) {
+                        ImGui::SetNextItemWidth(220.0f);
+                        if (slider_with_input(tr("Light thrown back's strength"), &panel.effects.ray_bounce_strength, 0.0f, 2.0f, "%.2f", "%.2f"))
+                            remember("sky_bounce_strength", std::to_string(panel.effects.ray_bounce_strength));
+                    }
+                    ImGui::Unindent();
+                }
+                ImGui::EndDisabled();
             }
             if (ImGui::Checkbox(tr("Aerial perspective"), &panel.effects.aerial_perspective))
                 remember("effect_aerial", panel.effects.aerial_perspective ? "1" : "0");
@@ -3374,7 +3421,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::unique_ptr<VrSession> vr;
     if (options.vr) {
         std::string error;
-        vr = VrSession::start(context.context.instance(), device, surface.format(), options.vr_scale, error);
+        if (options.vr_fake) {
+            // A Quest 3's recommended eye (2064 x 2208) times the scale.
+            const auto w = options.vr_fake_width ? options.vr_fake_width : static_cast<std::uint32_t>(2064.0f * options.vr_scale);
+            const auto h = options.vr_fake_height ? options.vr_fake_height : static_cast<std::uint32_t>(2208.0f * options.vr_scale);
+            vr = VrSession::start_fake(device, surface.format(), w, h, 3);
+        } else {
+            vr = VrSession::start(context.context.instance(), device, surface.format(), options.vr_scale, error);
+        }
         if (!vr) std::cerr << "VR off: " << error << std::endl;
     }
     bool vr_recenter_down = false;
@@ -3385,7 +3439,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // The interface language chosen last time (Russian by default).
     set_ui_language(remembered("language").value_or("ru") == "en" ? UiLanguage::english : UiLanguage::russian);
 #ifdef OPENRTS_HAS_IMGUI
-    const DebugOverlay overlay(window.get(), device, renderer::hdr_output() ? renderer::hdr_ui_format : surface.format(), options.menu);
+#ifdef OPENRTS_HAS_XR
+    const bool overlay_own_pass = renderer::scene_hdr() || vr != nullptr;
+#else
+    const bool overlay_own_pass = renderer::scene_hdr();
+#endif
+    const DebugOverlay overlay(window.get(), device, renderer::hdr_output() ? renderer::hdr_ui_format : surface.format(), options.menu,
+                               overlay_own_pass);
     if (!overlay.ok()) {
         std::cerr << "ImGui initialization failed.\n";
         return exit_code::renderer_failed;
@@ -3431,8 +3491,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             };
             const WGPURenderPassDescriptor descriptor{.colorAttachmentCount = 1, .colorAttachments = &colour};
             pass = wgpuCommandEncoderBeginRenderPass(encoder, &descriptor);
-        } else if (renderer::scene_hdr()) {
-            // ImGui draws in a pass of its own then: no depth, one sample.
+        } else if (overlay_own_pass) {
+            // ImGui draws in a pass of its own then (HDR, VR): no depth, one sample.
             const WGPURenderPassColorAttachment colour{
                 .view = view,
                 .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
@@ -3585,6 +3645,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     };
     bool capture_switched = false;
     std::size_t capture_switch_next = 0; // the next --capture-switch to make
+    std::size_t capture_timed_next = 0;  // the next --capture-switch-at to make
+    double capture_air_printed = -1.0;   // --capture-air: the last line's time
     bool capture_menu_picked = false;
     std::size_t capture_menu_next = 0; // of capture_menu_more: the next to open and pick
     bool capture_menu_open = false;
@@ -3717,6 +3779,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         panel.effects.light_shafts = has("shafts");
         panel.effects.temporal_aa = has("taa");
         panel.effects.ray_shadows = has("rays");
+        // gi: the light thrown back by the sky's rays.
+        panel.effects.ray_bounce = has("gi");
+        // nodenoise: the sky's rays' frames averaged alone, without the filter.
+        panel.effects.ray_sky_denoise = !has("nodenoise");
+        // sky1, sky2 or sky4: the sky by rays, its rays a pixel.
+        if (const auto at = list.find("sky"); at != std::string::npos && at + 3 < list.size() && list[at + 3] >= '0' && list[at + 3] <= '4')
+            panel.effects.ray_sky = static_cast<std::uint32_t>(list[at + 3] - '0');
         if (const auto at = list.find("taau"); at != std::string::npos && at + 4 < list.size() && list[at + 4] >= '0' && list[at + 4] <= '4')
             panel.taa_scale = list[at + 4] - '0';
         if (const auto at = list.find("taa-view"); at != std::string::npos && at + 8 < list.size())
@@ -3754,7 +3823,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         frame_log = std::make_unique<std::ofstream>(std::filesystem::path(std::u8string(options.frame_log.begin(), options.frame_log.end())));
         *frame_log << "t,frame_ms";
         for (const auto* name : frame_stage_names) *frame_log << ',' << name;
-        *frame_log << ",gpu_ms,lights,lamp_shadows,instances\n";
+        *frame_log << ",gpu_ms,lights,lamp_shadows,instances,ray_shadows_ms,ray_sky_ms,ray_sky_denoise_ms\n";
     }
     FovKeys fov_keys;
     double last_time = glfwGetTime();
@@ -3787,10 +3856,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         const bool background = !options.fps_background
                                 && (glfwGetWindowAttrib(window.get(), GLFW_FOCUSED) == GLFW_FALSE
                                     || glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) == GLFW_TRUE);
-        // VR: the headset paces the frames (xrWaitFrame), never the limit.
+        // VR: the headset paces the frames (xrWaitFrame), never the limit
+        // (openRTS's fake headset does not).
         const bool vr_paced =
 #ifdef OPENRTS_HAS_XR
-            vr != nullptr;
+            vr != nullptr && !vr->fake();
 #else
             false;
 #endif
@@ -3859,6 +3929,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 *frame_log << ',';
                 if (const auto rays = static_cast<std::size_t>(renderer::GpuPass::ray_shadows); gpu_times.frames > 0 && gpu_times.seen[rays])
                     *frame_log << gpu_times.ms[rays] / gpu_times.frames;
+                // The sky's rays pass (as above).
+                *frame_log << ',';
+                if (const auto sky = static_cast<std::size_t>(renderer::GpuPass::ray_sky); gpu_times.frames > 0 && gpu_times.seen[sky])
+                    *frame_log << gpu_times.ms[sky] / gpu_times.frames;
+                // Their denoiser's filter (as above).
+                *frame_log << ',';
+                if (const auto filter = static_cast<std::size_t>(renderer::GpuPass::ray_sky_denoise); gpu_times.frames > 0 && gpu_times.seen[filter])
+                    *frame_log << gpu_times.ms[filter] / gpu_times.frames;
                 *frame_log << '\n';
             }
             panel.stats.add(now - last_time, stages, gpu_times);
@@ -4107,6 +4185,18 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             const auto [id, state] = options.capture_switches[capture_switch_next++];
             scene.set_cab_switch(id, state);
         }
+        if (capture) {
+            const double since = glfwGetTime() - capture_start;
+            while (capture_timed_next < options.capture_timed_switches.size() && since >= options.capture_timed_switches[capture_timed_next].at) {
+                const auto& s = options.capture_timed_switches[capture_timed_next++];
+                scene.set_cab_switch(s.id, s.state);
+                std::cout << "capture: " << since << " s: cab switch " << s.id << " -> " << s.state << std::endl;
+            }
+            if (options.capture_air && since - capture_air_printed >= 1.0) {
+                capture_air_printed = since;
+                if (const auto air = scene.air_report(); !air.empty()) std::cout << "air " << since << " s: " << air << std::endl;
+            }
+        }
         if (capture && options.capture_switch_path && panel.experimental_supported) {
             const double since = glfwGetTime() - capture_start;
             const int wanted = since >= options.capture_at * (2.0 / 3.0) ? 2 : since >= options.capture_at / 3.0 ? 1 : 0;
@@ -4257,7 +4347,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (keys && !vr_recenter_down) vr->recenter();
             vr_recenter_down = keys;
         }
-        const bool vr_frame = vr && !capture && vr->begin_frame();
+        // A capture draws the window alone, but with openRTS's fake headset
+        // (the VR path's check): the window then shows the mirror.
+        const bool vr_frame = vr && (!capture || vr->fake()) && vr->begin_frame();
         const std::size_t view_count = vr_frame ? vr->eye_count() : 1;
 #else
         constexpr bool vr_frame = false;
@@ -4418,7 +4510,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                              .near_plane = near_plane_of(camera),
                              .far_plane = camera.far_plane(),
                              .width = static_cast<std::uint32_t>(width),
-                             .height = static_cast<std::uint32_t>(height)},
+                             .height = static_cast<std::uint32_t>(height),
+                             .riding = scene.riding_body()},
                             environment.lighting, experimental, environment.cloud_shadow, [&] {
                                  // The sky's light, made last frame (PBR only).
                                  renderer::SkyLightView sky{};
@@ -4477,6 +4570,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         const bool precipitation_late = dlss_frame && effects.camera_depth() && dlss->render_width() == static_cast<std::uint32_t>(output_width)
                                         && dlss->render_height() == static_cast<std::uint32_t>(output_height);
         scene.set_precipitation_late(precipitation_late);
+        // The cab screens likewise over DLAA's output, or over the temporal
+        // AA's at the window's size (not TAAU's: the depth is smaller): their
+        // text sharp, without the jitter and the history (testers
+        // 2026-12-02: "the text is smeared").
+        const bool taa_resolves = taa_frame && temporal_aa && temporal_aa->ready() && motion_vectors && motion_vectors->ready();
+        const bool screens_late = effects.camera_depth()
+                                  && (precipitation_late
+                                      || (taa_resolves && width == output_width && height == output_height));
+        scene.set_screens_late(screens_late);
         scene.before_main_pass(encoder, frame);
         stage_clock.mark(FrameStage::effects, stages);
         pass =
@@ -4498,7 +4600,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         stage_clock.mark(FrameStage::models, stages);
         scene.draw_foreground(pass, frame);
 #ifdef OPENRTS_HAS_IMGUI
-        if (!hdr && !vr_frame && (!capture || options.capture_ui)) overlay.render(pass);
+        if (!hdr && !vr_frame && !overlay_own_pass && (!capture || options.capture_ui)) overlay.render(pass);
 #endif
         stage_clock.mark(FrameStage::foreground, stages);
         wgpuRenderPassEncoderEnd(pass);
@@ -4531,6 +4633,150 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 .paper_white = renderer::hdr_output() ? renderer::hdr_paper_white() : 0.0f,
                 .peak = renderer::hdr_peak(),
             };
+            // The rain's and snow's mask for the temporal AA: they have no
+            // motion of their own, and the history smoothed them away
+            // (testers 2026-11-30); there this frame is taken over it. DLSS
+            // has such a mask (its bias-current-colour hint), but its
+            // current models do not take it (its guide, 3.15): there the
+            // rain is drawn after it (precipitation_late).
+            bool reactive = false;
+            if (taa_frame && temporal_aa && effects.camera_depth()) {
+                const auto target = temporal_aa->reactive_target(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+                if (target) {
+                    const WGPURenderPassColorAttachment mask_colour{.view = target,
+                                                                    .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                                                    .loadOp = WGPULoadOp_Clear,
+                                                                    .storeOp = WGPUStoreOp_Store,
+                                                                    .clearValue = {0.0, 0.0, 0.0, 0.0}};
+                    const WGPURenderPassDepthStencilAttachment mask_depth{.view = effects.camera_depth(),
+                                                                          .depthLoadOp = WGPULoadOp_Undefined,
+                                                                          .depthStoreOp = WGPUStoreOp_Undefined,
+                                                                          .depthReadOnly = true,
+                                                                          .stencilLoadOp = WGPULoadOp_Undefined,
+                                                                          .stencilStoreOp = WGPUStoreOp_Undefined,
+                                                                          .stencilReadOnly = true};
+                    const WGPURenderPassDescriptor mask_descriptor{.colorAttachmentCount = 1,
+                                                                   .colorAttachments = &mask_colour,
+                                                                   .depthStencilAttachment = &mask_depth};
+                    const auto mask_pass = wgpuCommandEncoderBeginRenderPass(encoder, &mask_descriptor);
+                    reactive = scene.draw_reactive_mask(mask_pass);
+                    wgpuRenderPassEncoderEnd(mask_pass);
+                    wgpuRenderPassEncoderRelease(mask_pass);
+                }
+            }
+            // Drawn over an output (DLAA's, the temporal AA's): one sample,
+            // the camera's pre-pass for what stands in front, without the
+            // jitter (the encoder as it is then: DLSS begins a new one).
+            const auto draw_late = [&](const WGPUTextureView target, const auto& draw) {
+                const WGPURenderPassColorAttachment late_colour{.view = target,
+                                                                .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                                                .loadOp = WGPULoadOp_Load,
+                                                                .storeOp = WGPUStoreOp_Store};
+                const WGPURenderPassDepthStencilAttachment late_depth{.view = effects.camera_depth(),
+                                                                      .depthLoadOp = WGPULoadOp_Undefined,
+                                                                      .depthStoreOp = WGPUStoreOp_Undefined,
+                                                                      .depthReadOnly = true,
+                                                                      .stencilLoadOp = WGPULoadOp_Undefined,
+                                                                      .stencilStoreOp = WGPUStoreOp_Undefined,
+                                                                      .stencilReadOnly = true};
+                const WGPURenderPassDescriptor late_descriptor{.colorAttachmentCount = 1,
+                                                               .colorAttachments = &late_colour,
+                                                               .depthStencilAttachment = &late_depth};
+                const auto late_pass = wgpuCommandEncoderBeginRenderPass(encoder, &late_descriptor);
+                FrameView steady = frame;
+                steady.projection = steady_projection;
+                draw(late_pass, steady);
+                wgpuRenderPassEncoderEnd(late_pass);
+                wgpuRenderPassEncoderRelease(late_pass);
+            };
+            // The temporal AA over the resolved frame, before the tone curve.
+            WGPUTextureView toned = hdr_view;
+            if (taa_resolves) {
+                // The screen's motion since the last frame, then the blend.
+                const auto motion = motion_vectors->compute(encoder, effects.camera_depth(), effects.moving_depth(),
+                                                            {.view_projection = frame.projection * frame.view,
+                                                             .steady_view_projection = steady_projection * frame.view,
+                                                             .eye = frame.eye,
+                                                             .train = scene.player_train_place(),
+                                                             .riding = scene.riding_body(),
+                                                             .width = static_cast<std::uint32_t>(width),
+                                                             .height = static_cast<std::uint32_t>(height)});
+                toned = temporal_aa->resolve(encoder, hdr_view, effects.camera_depth(), motion,
+                                             {.width = static_cast<std::uint32_t>(output_width),
+                                              .height = static_cast<std::uint32_t>(output_height),
+                                              .input_width = static_cast<std::uint32_t>(width),
+                                              .input_height = static_cast<std::uint32_t>(height),
+                                              .jitter = frame_jitter,
+                                              .view = panel.taa_view,
+                                              .reactive = reactive});
+                if (screens_late && toned != hdr_view) draw_late(toned, [&](const WGPURenderPassEncoder late, const FrameView& steady) {
+                    (void)scene.draw_screens_late(late, steady, false);
+                });
+            }
+            // DLSS: the motion into its shared texture and the depth into
+            // its own (the frame is drawn there already), the submission,
+            // DLSS on its D3D11 device in step with it, then the tone curve
+            // from its output (the window's size) in a new encoder.
+            if (dlss_frame && motion_vectors && motion_vectors->ready()) {
+                const bool reset = !motion_vectors->has_last();
+                const auto last = motion_vectors->last_view_projection();
+                const auto motion = motion_vectors->compute(encoder, effects.camera_depth(), effects.moving_depth(),
+                                                            {.view_projection = frame.projection * frame.view,
+                                                             .steady_view_projection = steady_projection * frame.view,
+                                                             .eye = frame.eye,
+                                                             .train = scene.player_train_place(),
+                                                             .riding = scene.riding_body(),
+                                                             .width = static_cast<std::uint32_t>(width),
+                                                             .height = static_cast<std::uint32_t>(height)},
+                                                            dlss->motion_view());
+                if (motion && dlss->record_inputs(encoder, effects.camera_depth())) {
+                    const auto inputs = wgpuCommandEncoderFinish(encoder, nullptr);
+                    auto early = parallel ? effects.finish_parallel(recording_pool) : std::vector<WGPUCommandBuffer>{};
+                    early.push_back(inputs);
+                    const auto queue = wgpuDeviceGetQueue(device);
+                    const WGPUSubmissionIndex index = wgpuQueueSubmitForIndex(queue, early.size(), early.data());
+                    for (const auto buffer : early) wgpuCommandBufferRelease(buffer);
+                    parallel = false;
+                    wgpuCommandEncoderRelease(encoder);
+                    encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+                    // DLSS in step with this submission (on the GPU on D3D12).
+                    const auto output = dlss->evaluate({.projection = steady_projection,
+                                                            .view = frame.view,
+                                                            .previous_view_projection = last,
+                                                            .jitter = frame_jitter,
+                                                            .eye = frame.eye,
+                                                            .near_plane = near_plane_of(camera),
+                                                            .far_plane = camera.far_plane(),
+                                                            .vertical_fov = frame.vertical_fov,
+                                                            .aspect = frame.aspect,
+                                                            .reset = reset},
+                                                       queue, index);
+                    wgpuQueueRelease(queue);
+                    if (output) toned = output;
+                    // The rain and snow over DLAA's output (one sample, the
+                    // camera's pre-pass for what stands in front), without
+                    // the jitter: its models smoothed them away.
+                    // The cab screens over it too.
+                    if (output && (precipitation_late || screens_late)) {
+                        draw_late(output, [&](const WGPURenderPassEncoder late, const FrameView& steady) {
+                            (void)scene.draw_precipitation_late(late, steady);
+                            (void)scene.draw_screens_late(late, steady, false);
+                        });
+                    }
+                }
+            }
+            // The cab screens drawn over the AA's output (screens_late) go
+            // into the frame too, once the AA has read it: the bloom below,
+            // the auto exposure and the light kept for the rays see their
+            // glow (testers 2026-12-02: with DLAA or the TAA the screens lost
+            // their bloom, and the light thrown back by rays their light).
+            // Where the AA did not run this frame, they are seen from here.
+            // So the bloom, the light shafts, the exposure and the kept light
+            // come after the AA (DLSS: in the encoder after it, the queue
+            // waiting for it on the GPU before writing its input).
+            if (screens_late) draw_late(hdr_view, [&](const WGPURenderPassEncoder late, const FrameView& steady) {
+                (void)scene.draw_screens_late(late, steady, true);
+            });
             // The bloom (the experimental path): the scene's lights drawn once
             // more into its source against the camera's depth pre-pass, then
             // taken down and up; the tone curve adds it.
@@ -4590,125 +4836,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 }
             }
             auto_exposure_was_on = exposure_state != nullptr;
-            // The rain's and snow's mask for the temporal AA: they have no
-            // motion of their own, and the history smoothed them away
-            // (testers 2026-11-30); there this frame is taken over it. DLSS
-            // has such a mask (its bias-current-colour hint), but its
-            // current models do not take it (its guide, 3.15): there the
-            // rain is drawn after it (precipitation_late).
-            bool reactive = false;
-            if (taa_frame && temporal_aa && effects.camera_depth()) {
-                const auto target = temporal_aa->reactive_target(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
-                if (target) {
-                    const WGPURenderPassColorAttachment mask_colour{.view = target,
-                                                                    .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-                                                                    .loadOp = WGPULoadOp_Clear,
-                                                                    .storeOp = WGPUStoreOp_Store,
-                                                                    .clearValue = {0.0, 0.0, 0.0, 0.0}};
-                    const WGPURenderPassDepthStencilAttachment mask_depth{.view = effects.camera_depth(),
-                                                                          .depthLoadOp = WGPULoadOp_Undefined,
-                                                                          .depthStoreOp = WGPUStoreOp_Undefined,
-                                                                          .depthReadOnly = true,
-                                                                          .stencilLoadOp = WGPULoadOp_Undefined,
-                                                                          .stencilStoreOp = WGPUStoreOp_Undefined,
-                                                                          .stencilReadOnly = true};
-                    const WGPURenderPassDescriptor mask_descriptor{.colorAttachmentCount = 1,
-                                                                   .colorAttachments = &mask_colour,
-                                                                   .depthStencilAttachment = &mask_depth};
-                    const auto mask_pass = wgpuCommandEncoderBeginRenderPass(encoder, &mask_descriptor);
-                    reactive = scene.draw_reactive_mask(mask_pass);
-                    wgpuRenderPassEncoderEnd(mask_pass);
-                    wgpuRenderPassEncoderRelease(mask_pass);
-                }
-            }
-            // The temporal AA over the resolved frame, before the tone curve.
-            WGPUTextureView toned = hdr_view;
-            if (taa_frame && temporal_aa && temporal_aa->ready() && motion_vectors && motion_vectors->ready()) {
-                // The screen's motion since the last frame, then the blend.
-                const auto motion = motion_vectors->compute(encoder, effects.camera_depth(), effects.moving_depth(),
-                                                            {.view_projection = frame.projection * frame.view,
-                                                             .steady_view_projection = steady_projection * frame.view,
-                                                             .eye = frame.eye,
-                                                             .train = scene.player_train_place(),
-                                                             .riding = scene.riding_body(),
-                                                             .width = static_cast<std::uint32_t>(width),
-                                                             .height = static_cast<std::uint32_t>(height)});
-                toned = temporal_aa->resolve(encoder, hdr_view, effects.camera_depth(), motion,
-                                             {.width = static_cast<std::uint32_t>(output_width),
-                                              .height = static_cast<std::uint32_t>(output_height),
-                                              .input_width = static_cast<std::uint32_t>(width),
-                                              .input_height = static_cast<std::uint32_t>(height),
-                                              .jitter = frame_jitter,
-                                              .view = panel.taa_view,
-                                              .reactive = reactive});
-            }
-            // DLSS: the motion into its shared texture and the depth into
-            // its own (the frame is drawn there already), the submission,
-            // DLSS on its D3D11 device in step with it, then the tone curve
-            // from its output (the window's size) in a new encoder.
-            if (dlss_frame && motion_vectors && motion_vectors->ready()) {
-                const bool reset = !motion_vectors->has_last();
-                const auto last = motion_vectors->last_view_projection();
-                const auto motion = motion_vectors->compute(encoder, effects.camera_depth(), effects.moving_depth(),
-                                                            {.view_projection = frame.projection * frame.view,
-                                                             .steady_view_projection = steady_projection * frame.view,
-                                                             .eye = frame.eye,
-                                                             .train = scene.player_train_place(),
-                                                             .riding = scene.riding_body(),
-                                                             .width = static_cast<std::uint32_t>(width),
-                                                             .height = static_cast<std::uint32_t>(height)},
-                                                            dlss->motion_view());
-                if (motion && dlss->record_inputs(encoder, effects.camera_depth())) {
-                    const auto inputs = wgpuCommandEncoderFinish(encoder, nullptr);
-                    auto early = parallel ? effects.finish_parallel(recording_pool) : std::vector<WGPUCommandBuffer>{};
-                    early.push_back(inputs);
-                    const auto queue = wgpuDeviceGetQueue(device);
-                    const WGPUSubmissionIndex index = wgpuQueueSubmitForIndex(queue, early.size(), early.data());
-                    for (const auto buffer : early) wgpuCommandBufferRelease(buffer);
-                    parallel = false;
-                    wgpuCommandEncoderRelease(encoder);
-                    encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
-                    // DLSS in step with this submission (on the GPU on D3D12).
-                    const auto output = dlss->evaluate({.projection = steady_projection,
-                                                            .view = frame.view,
-                                                            .previous_view_projection = last,
-                                                            .jitter = frame_jitter,
-                                                            .eye = frame.eye,
-                                                            .near_plane = near_plane_of(camera),
-                                                            .far_plane = camera.far_plane(),
-                                                            .vertical_fov = frame.vertical_fov,
-                                                            .aspect = frame.aspect,
-                                                            .reset = reset},
-                                                       queue, index);
-                    wgpuQueueRelease(queue);
-                    if (output) toned = output;
-                    // The rain and snow over DLAA's output (one sample, the
-                    // camera's pre-pass for what stands in front), without
-                    // the jitter: its models smoothed them away.
-                    if (output && precipitation_late) {
-                        const WGPURenderPassColorAttachment rain_colour{.view = output,
-                                                                        .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-                                                                        .loadOp = WGPULoadOp_Load,
-                                                                        .storeOp = WGPUStoreOp_Store};
-                        const WGPURenderPassDepthStencilAttachment rain_depth{.view = effects.camera_depth(),
-                                                                              .depthLoadOp = WGPULoadOp_Undefined,
-                                                                              .depthStoreOp = WGPUStoreOp_Undefined,
-                                                                              .depthReadOnly = true,
-                                                                              .stencilLoadOp = WGPULoadOp_Undefined,
-                                                                              .stencilStoreOp = WGPUStoreOp_Undefined,
-                                                                              .stencilReadOnly = true};
-                        const WGPURenderPassDescriptor rain_descriptor{.colorAttachmentCount = 1,
-                                                                       .colorAttachments = &rain_colour,
-                                                                       .depthStencilAttachment = &rain_depth};
-                        const auto rain_pass = wgpuCommandEncoderBeginRenderPass(encoder, &rain_descriptor);
-                        FrameView steady = frame;
-                        steady.projection = steady_projection;
-                        (void)scene.draw_precipitation_late(rain_pass, steady);
-                        wgpuRenderPassEncoderEnd(rain_pass);
-                        wgpuRenderPassEncoderRelease(rain_pass);
-                    }
-                }
-            }
+            // The frame's light kept for the next one's light thrown back by
+            // rays (the frame the AA read, before the tone curve; not in VR).
+            if (experimental_frame) effects.keep_frame(encoder, hdr_view);
             tone->render(encoder, toned, frame_view, settings, bloom_view, shafts_view, exposure_state);
             if (hdr_calibration && panel.hdr_calibration > 0)
                 hdr_calibration->draw(encoder, frame_view, panel.hdr_calibration, renderer::hdr_peak(), renderer::hdr_paper_white(),
@@ -4737,6 +4867,19 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
 #endif
         }
+#ifdef OPENRTS_HAS_IMGUI
+        // VR without the HDR frame, the headset not drawn this frame: the
+        // panels over the window in their own pass, as the pipeline is made.
+        if (!hdr && !vr_frame && overlay_own_pass && (!capture || options.capture_ui)) {
+            const WGPURenderPassColorAttachment ui_colour{
+                .view = frame_view, .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED, .loadOp = WGPULoadOp_Load, .storeOp = WGPUStoreOp_Store};
+            const WGPURenderPassDescriptor ui_descriptor{.colorAttachmentCount = 1, .colorAttachments = &ui_colour};
+            const auto ui = wgpuCommandEncoderBeginRenderPass(encoder, &ui_descriptor);
+            overlay.render(ui);
+            wgpuRenderPassEncoderEnd(ui);
+            wgpuRenderPassEncoderRelease(ui);
+        }
+#endif
         scene.after_main_pass(encoder);
         // The sky's light from the probe the scene has just drawn (PBR stage
         // 2), for the next frame: the sun (linear) and the ground's
@@ -4751,16 +4894,17 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
 
         shot = {};
         depth_shot = {};
-        if (capture_now) shot = begin_capture(device, encoder, frame_texture, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
-        if (capture_now && depth_copy && depth_export->texture())
+        // A VR frame: the window's shot after the mirror (below), none of an eye.
+        if (capture_now && !vr_frame) shot = begin_capture(device, encoder, frame_texture, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+        if (capture_now && !vr_frame && depth_copy && depth_export->texture())
             depth_shot = begin_capture(device, encoder, depth_export->texture(), static_cast<std::uint32_t>(width),
                                        static_cast<std::uint32_t>(height));
         hdr_shot = {};
         hdr_linear = renderer::frame_linear();
-        if (capture_now && hdr && surface.hdr_texture())
+        if (capture_now && !vr_frame && hdr && surface.hdr_texture())
             hdr_shot = begin_capture(device, encoder, surface.hdr_texture(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 8);
         shafts_shot = {};
-        if (capture_now && shafts && shafts->texture() && panel.effects.light_shafts)
+        if (capture_now && !vr_frame && shafts && shafts->texture() && panel.effects.light_shafts)
             shafts_shot = begin_capture(device, encoder, shafts->texture(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 8);
         stage_clock.mark(FrameStage::post, stages);
 #ifdef OPENRTS_HAS_XR
@@ -4797,6 +4941,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             width = window_width;
             height = window_height;
             hdr = false;
+            if (capture_now) shot = begin_capture(device, encoder, frame_texture, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
         }
 #endif
         }

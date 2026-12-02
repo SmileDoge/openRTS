@@ -44,6 +44,11 @@ constexpr WGPUTextureFormat ray_mask_format = WGPUTextureFormat_RGBA32Uint;
 constexpr std::uint32_t cluster_count = cluster_x * cluster_y * cluster_z;
 constexpr WGPUTextureFormat shadow_format = WGPUTextureFormat_Depth32Float;
 constexpr WGPUTextureFormat ao_format = WGPUTextureFormat_R32Float;
+// The rays' own sums (effects/ray_sky), the occlusion with the sky seen and
+// the light thrown back (two layers, the main pass's then), the frame's
+// light kept (effects/radiance_keep).
+constexpr WGPUTextureFormat ray_light_format = WGPUTextureFormat_RGBA16Float;
+constexpr WGPUTextureFormat sky_guide_format = WGPUTextureFormat_RGBA8Snorm;
 
 // Laid out as `Effects` in shaders/common/effects_struct.wgsl.
 struct EffectsUniform {
@@ -96,6 +101,18 @@ struct EffectsUniform {
     // the height maps' relief out to this many metres (0: off), z: its steps at most.
     glm::vec4 views{0.0f};
     glm::vec4 rays{0.0f};
+    // The light thrown back by rays (effects/ray_sky): the last frame's
+    // world -> clip and eye (keep_frame kept its light), a point of the car
+    // the eye rides in now -> then; x 1 on, z its strength.
+    glm::mat4 previous_clip{1.0f};
+    glm::mat4 previous_riding{1.0f};
+    glm::vec4 previous_eye{0.0f};
+    glm::vec4 light{0.0f};
+    // The sky's rays over the frames (effects/ray_sky_keep): x 1 the last
+    // frame's kept, y the frames averaged at most, z the rays' radius
+    // offset this frame (0..1; 0.5 still); w 1 their denoiser's filter
+    // (effects/ray_sky_denoise).
+    glm::vec4 sky_history{0.0f, 1.0f, 0.5f, 0.0f};
 };
 static_assert(sizeof(EffectsUniform) % 16 == 0);
 
@@ -330,10 +347,12 @@ WGPUBindGroupLayout create_scene_effects_layout(const WGPUDevice device) {
     entries[2].binding = 2;
     entries[2].visibility = WGPUShaderStage_Fragment;
     entries[2].sampler.type = WGPUSamplerBindingType_Comparison;
+    // The occlusion: layer 0 (r; g the sky seen by rays), layer 1 the light
+    // thrown back by rays.
     entries[3].binding = 3;
     entries[3].visibility = WGPUShaderStage_Fragment;
     entries[3].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
-    entries[3].texture.viewDimension = WGPUTextureViewDimension_2D;
+    entries[3].texture.viewDimension = WGPUTextureViewDimension_2DArray;
     for (std::uint32_t i = 4; i < 7; ++i) {
         entries[i].binding = i;
         entries[i].visibility = WGPUShaderStage_Fragment;
@@ -446,6 +465,98 @@ struct SceneEffects::Impl {
     WGPUComputePipeline ray_blur = nullptr;
     WGPUBindGroup ray_blur_group = nullptr;
     bool rays_this_frame = false;
+    // The sky seen by rays (effects/ray_sky): the pre-pass depth, the TLAS,
+    // sky_raw written; its blur (effects/ray_sky_blur): sky_raw and the
+    // occlusion read, ao_sky written, bound for the main pass instead of ao.
+    WGPUBindGroupLayout sky_layout = nullptr;
+    WGPUComputePipeline sky_pipeline = nullptr;
+    WGPUBindGroup sky_group = nullptr;
+    WGPUBindGroupLayout sky_blur_layout = nullptr;
+    WGPUComputePipeline sky_blur = nullptr;
+    WGPUBindGroup sky_blur_group = nullptr;
+    // Over the frames (effects/ray_sky_keep): sky_fresh and the last
+    // frame's sky_kept_frames read, this frame's written (they take turns,
+    // sky_turn the one written).
+    WGPUBindGroupLayout sky_keep_layout = nullptr;
+    WGPUComputePipeline sky_keep = nullptr;
+    std::array<WGPUBindGroup, 2> sky_keep_groups{};
+    // The denoiser's filter (effects/ray_sky_denoise): five passes, 1, 2,
+    // 4, 8 and 16 pixels apart: the frames' average into sky_filtered, then
+    // sky_fresh and sky_filtered by turns, the last into ao_sky.
+    WGPUBindGroupLayout sky_denoise_layout = nullptr;
+    std::array<WGPUComputePipeline, 5> sky_denoise{};
+    std::array<WGPUBindGroup, 2> sky_denoise_first{}; // sky_kept_frames[turn] -> sky_filtered
+    WGPUBindGroup sky_denoise_there = nullptr;        // sky_filtered -> sky_fresh
+    WGPUBindGroup sky_denoise_back = nullptr;         // sky_fresh -> sky_filtered
+    WGPUBindGroup sky_denoise_last = nullptr;         // sky_fresh -> ao_sky
+    Texture sky_raw;                         // the sky's rays' sums
+    Texture thrown_up;                       // the light thrown back: the rays up's
+    Texture thrown_down;                     // the rays down's
+    Texture sky_guide;                       // the surface's normal (RGBA8 snorm), for the denoiser
+    Texture sky_fresh;                       // the blur's: this frame's alone; then the denoiser's
+    Texture sky_filtered;                    // the denoiser's
+    std::array<Texture, 2> sky_kept_frames;  // the frames' average and its moments, the last frame's and this one's
+    Texture ao_sky;                          // two layers: the occlusion and the sky seen; the light thrown back
+    bool sky_this_frame = false;
+    mutable std::uint32_t sky_turn = 0; // sky_kept_frames[sky_turn] written this frame
+    mutable bool sky_kept = false; // the other holds the last frame's (set as it is recorded)
+    void ensure_sky(const bool wanted) {
+        const bool make = wanted && ao_is_real && ao.texture;
+        const bool fits = ao_sky.texture && ao_sky.width == ao.width && ao_sky.height == ao.height;
+        if (make == static_cast<bool>(ao_sky.texture) && (!make || fits)) return;
+        for (auto* texture : {&sky_raw, &thrown_up, &thrown_down, &sky_guide, &sky_fresh, &sky_filtered, &sky_kept_frames[0], &sky_kept_frames[1], &ao_sky,
+                              &kept_light})
+            texture->release();
+        sky_kept = false;
+        if (make) {
+            const auto usage = WGPUTextureUsage_StorageBinding | WGPUTextureUsage_TextureBinding;
+            sky_raw = make_texture(device, ray_light_format, usage, ao.width, ao.height, 1, WGPUTextureViewDimension_2D);
+            thrown_up = make_texture(device, ray_light_format, usage, ao.width, ao.height, 1, WGPUTextureViewDimension_2D);
+            thrown_down = make_texture(device, ray_light_format, usage, ao.width, ao.height, 1, WGPUTextureViewDimension_2D);
+            sky_guide = make_texture(device, sky_guide_format, usage, ao.width, ao.height, 1, WGPUTextureViewDimension_2D);
+            sky_fresh = make_texture(device, ray_light_format, usage, ao.width, ao.height, 2, WGPUTextureViewDimension_2DArray);
+            sky_filtered = make_texture(device, ray_light_format, usage, ao.width, ao.height, 2, WGPUTextureViewDimension_2DArray);
+            for (auto& kept : sky_kept_frames)
+                kept = make_texture(device, ray_light_format, usage, ao.width, ao.height, 2, WGPUTextureViewDimension_2DArray);
+            ao_sky = make_texture(device, ray_light_format, usage, ao.width, ao.height, 2, WGPUTextureViewDimension_2DArray);
+            // The frame's light kept (keep_frame), at half the size: made here,
+            // as the frame begins. Made by keep_frame, after the main pass, it
+            // took the groups away from the camera's passes still being
+            // recorded on another thread (record_parallel): a dispatch
+            // without its group, the first frame of the light thrown back.
+            kept_light = make_texture(device, ray_light_format, usage, (ao.width + 1) / 2, (ao.height + 1) / 2, 1, WGPUTextureViewDimension_2D);
+        }
+        release_groups();
+    }
+    // The occlusion as the main pass's binding takes it (a 2D array of one).
+    WGPUTextureView ao_array = nullptr;
+    void make_ao_array() {
+        if (ao_array) wgpuTextureViewRelease(ao_array);
+        ao_array = nullptr;
+        if (!ao.texture) return;
+        const WGPUTextureViewDescriptor descriptor{.format = ao_format,
+                                                   .dimension = WGPUTextureViewDimension_2DArray,
+                                                   .baseMipLevel = 0,
+                                                   .mipLevelCount = 1,
+                                                   .baseArrayLayer = 0,
+                                                   .arrayLayerCount = 1,
+                                                   .aspect = WGPUTextureAspect_All};
+        ao_array = wgpuTextureCreateView(ao.texture, &descriptor);
+    }
+    // The frame's light kept for the next (keep_frame, effects/radiance_keep)
+    // at half the size; a stand-in where there is none; the frame it was
+    // kept from.
+    WGPUBindGroupLayout keep_layout = nullptr;
+    WGPUComputePipeline keep_pipeline = nullptr;
+    Texture kept_light;
+    Texture kept_stand_in;
+    bool bounce_wanted = false;
+    bool frame_kept = false; // keep_frame since the last begin_frame
+    // The last frame's world -> clip, eye and car ridden (its light kept,
+    // its sky's rays kept).
+    glm::mat4 last_clip{1.0f};
+    glm::vec3 last_eye{0.0f};
+    std::optional<glm::mat4> last_riding;
     bool groups_stale = true;
 
     EffectsUniform frame{};
@@ -520,7 +631,16 @@ struct SceneEffects::Impl {
     };
     std::array<CascadeCache, max_cascades> cached{};
     std::array<bool, max_cascades> redraw{};
-    std::uint64_t frame_index = 0;
+    std::uint64_t frame_index = 0; // the frames with the sun's shadow maps (their cascades' cache)
+    // Every frame begun: the rays' turn. frame_index stood still without the
+    // sun's shadows (at night): the sky's rays went the same ways each
+    // frame, the frames averaged the same picture (testers 2026-12-02: a
+    // cab screen's light thrown back in sharp spokes, a post's in dots).
+    std::uint64_t frames_begun = 0;
+    // The frames' pace (2026-12-02): the sky's rays keep their frames over a
+    // time, not a count (sky_history's y). An average of the frames' times.
+    std::optional<std::chrono::steady_clock::time_point> sky_clock;
+    float sky_frame_seconds = 1.0f / 60.0f;
     std::uint64_t shadow_generation = 1; // grows when the shadow array is made again
 
     // The sun's shadow cache (2026-11-17, SceneEffectSettings::cache_far_cascades):
@@ -720,6 +840,19 @@ struct SceneEffects::Impl {
             if (layer) wgpuTextureViewRelease(layer);
         }
         lamp_shadow.release();
+        if (ao_array) wgpuTextureViewRelease(ao_array);
+        for (auto* texture : {&sky_raw, &thrown_up, &thrown_down, &sky_guide, &sky_fresh, &sky_filtered, &sky_kept_frames[0], &sky_kept_frames[1],
+                              &ao_sky, &kept_light, &kept_stand_in})
+            texture->release();
+        for (const auto pipeline : {sky_pipeline, sky_blur, sky_keep, keep_pipeline}) {
+            if (pipeline) wgpuComputePipelineRelease(pipeline);
+        }
+        for (const auto pipeline : sky_denoise) {
+            if (pipeline) wgpuComputePipelineRelease(pipeline);
+        }
+        for (const auto layout : {sky_layout, sky_blur_layout, sky_keep_layout, sky_denoise_layout, keep_layout}) {
+            if (layout) wgpuBindGroupLayoutRelease(layout);
+        }
         depth.release();
         moving_depth.release();
         release_view_depth();
@@ -743,7 +876,9 @@ struct SceneEffects::Impl {
     }
 
     void release_groups() {
-        for (auto* group : {&main_group, &gtao_group, &blur_group, &cluster_group, &prefilter_group, &ray_group, &ray_blur_group}) {
+        for (auto* group : {&main_group, &gtao_group, &blur_group, &cluster_group, &prefilter_group, &ray_group, &ray_blur_group, &sky_group,
+                            &sky_blur_group, &sky_keep_groups[0], &sky_keep_groups[1], &sky_denoise_first[0], &sky_denoise_first[1],
+                            &sky_denoise_there, &sky_denoise_back, &sky_denoise_last}) {
             if (*group) wgpuBindGroupRelease(*group);
             *group = nullptr;
         }
@@ -874,6 +1009,7 @@ struct SceneEffects::Impl {
             ray_raw.release();
             ao = make_texture(device, ao_format, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, 1, 1, 1,
                               WGPUTextureViewDimension_2D);
+            make_ao_array();
             const float one = 1.0f;
             if (ao.texture) {
                 const auto queue = wgpuDeviceGetQueue(device);
@@ -910,13 +1046,86 @@ struct SceneEffects::Impl {
         ao_raw = make_texture(device, ao_format, usage, half ? (width + 1) / 2 : width, half ? (height + 1) / 2 : height, 1,
                               WGPUTextureViewDimension_2D);
         ao = make_texture(device, ao_format, usage, width, height, 1, WGPUTextureViewDimension_2D);
+        make_ao_array();
         ao_is_real = true;
         release_groups();
+    }
+
+    // The sky seen by rays ready to be drawn: its passes' groups made.
+    [[nodiscard]] bool sky_ready() const noexcept {
+        return sky_group && sky_blur_group && sky_keep_groups[0] && sky_keep_groups[1] && sky_denoise_first[0] && sky_denoise_first[1]
+               && sky_denoise_there && sky_denoise_back && sky_denoise_last && std::all_of(sky_denoise.begin(), sky_denoise.end(), [](auto p) { return p != nullptr; });
     }
 
     void ensure_groups() {
         if (!groups_stale) return;
         release_groups();
+#ifdef OPENRTS_HAS_RAY_QUERY
+        // The sky seen by rays first: the main pass reads its result then.
+        if (sky_layout && sky_blur_layout && sky_keep_layout && sky_denoise_layout && ao_is_real && ao_sky.view && sky_fresh.view
+            && sky_filtered.view && sky_kept_frames[0].view && sky_kept_frames[1].view && sky_guide.view && sky_raw.view && thrown_up.view
+            && thrown_down.view && depth.view && ao.view && kept_stand_in.view && sky_sampler) {
+            if (const auto tlas = detail::RayScene::get().tlas(device)) {
+                WGPUBindGroupEntryAccelerationStructure scene_entry{
+                    .chain = {.sType = static_cast<WGPUSType>(WGPUSType_BindGroupEntryAccelerationStructure)}, .tlas = tlas};
+                auto& rays_scene = detail::RayScene::get();
+                std::array<WGPUBindGroupEntry, 12> entries{};
+                entries[0] = {.binding = 0, .buffer = uniform, .size = sizeof(EffectsUniform)};
+                entries[1] = {.binding = 1, .textureView = depth.view};
+                entries[2] = {.nextInChain = &scene_entry.chain, .binding = 2};
+                entries[11] = {.binding = 11, .textureView = sky_guide.view};
+                entries[3] = {.binding = 3, .textureView = sky_raw.view};
+                entries[4] = {.binding = 4, .textureView = thrown_up.view};
+                entries[5] = {.binding = 5, .textureView = thrown_down.view};
+                entries[6] = {.binding = 6, .textureView = kept_light.view ? kept_light.view : kept_stand_in.view};
+                entries[7] = {.binding = 7, .textureView = rays_scene.masks()};
+                entries[8] = {.binding = 8, .buffer = rays_scene.uvs(), .size = WGPU_WHOLE_SIZE};
+                entries[9] = {.binding = 9, .buffer = rays_scene.table(), .size = WGPU_WHOLE_SIZE};
+                entries[10] = {.binding = 10, .buffer = rays_scene.owners(), .size = WGPU_WHOLE_SIZE};
+                const WGPUBindGroupDescriptor descriptor{.layout = sky_layout, .entryCount = entries.size(), .entries = entries.data()};
+                sky_group = wgpuDeviceCreateBindGroup(device, &descriptor);
+                std::array<WGPUBindGroupEntry, 9> blur_entries{};
+                blur_entries[0] = {.binding = 0, .buffer = uniform, .size = sizeof(EffectsUniform)};
+                blur_entries[1] = {.binding = 1, .textureView = depth.view};
+                blur_entries[2] = {.binding = 2, .textureView = sky_raw.view};
+                blur_entries[3] = {.binding = 3, .textureView = sky_fresh.view};
+                blur_entries[4] = {.binding = 4, .textureView = ao.view};
+                blur_entries[5] = {.binding = 5, .textureView = thrown_up.view};
+                blur_entries[6] = {.binding = 6, .textureView = thrown_down.view};
+                blur_entries[7] = {.binding = 7, .textureView = sky.on() ? sky.prefiltered : sky_cube_stand_in.view};
+                blur_entries[8] = {.binding = 8, .sampler = sky_sampler};
+                const WGPUBindGroupDescriptor blur_descriptor{.layout = sky_blur_layout, .entryCount = blur_entries.size(), .entries = blur_entries.data()};
+                sky_blur_group = wgpuDeviceCreateBindGroup(device, &blur_descriptor);
+                for (std::size_t turn = 0; turn < 2; ++turn) {
+                    std::array<WGPUBindGroupEntry, 5> keep_entries{};
+                    keep_entries[0] = {.binding = 0, .buffer = uniform, .size = sizeof(EffectsUniform)};
+                    keep_entries[1] = {.binding = 1, .textureView = depth.view};
+                    keep_entries[2] = {.binding = 2, .textureView = sky_fresh.view};
+                    keep_entries[3] = {.binding = 3, .textureView = sky_kept_frames[1 - turn].view};
+                    keep_entries[4] = {.binding = 4, .textureView = sky_kept_frames[turn].view};
+                    const WGPUBindGroupDescriptor keep_descriptor{.layout = sky_keep_layout, .entryCount = keep_entries.size(),
+                                                                  .entries = keep_entries.data()};
+                    sky_keep_groups[turn] = wgpuDeviceCreateBindGroup(device, &keep_descriptor);
+                }
+                const auto denoise_group = [&](const WGPUTextureView from, const WGPUTextureView to) {
+                    std::array<WGPUBindGroupEntry, 6> denoise_entries{};
+                    denoise_entries[0] = {.binding = 0, .buffer = uniform, .size = sizeof(EffectsUniform)};
+                    denoise_entries[1] = {.binding = 1, .textureView = depth.view};
+                    denoise_entries[2] = {.binding = 2, .textureView = from};
+                    denoise_entries[3] = {.binding = 3, .textureView = to};
+                    denoise_entries[4] = {.binding = 4, .textureView = sky_guide.view};
+                    denoise_entries[5] = {.binding = 5, .textureView = ao.view};
+                    const WGPUBindGroupDescriptor denoise_descriptor{.layout = sky_denoise_layout, .entryCount = denoise_entries.size(),
+                                                                     .entries = denoise_entries.data()};
+                    return wgpuDeviceCreateBindGroup(device, &denoise_descriptor);
+                };
+                for (std::size_t turn = 0; turn < 2; ++turn) sky_denoise_first[turn] = denoise_group(sky_kept_frames[turn].view, sky_filtered.view);
+                sky_denoise_there = denoise_group(sky_filtered.view, sky_fresh.view);
+                sky_denoise_back = denoise_group(sky_fresh.view, sky_filtered.view);
+                sky_denoise_last = denoise_group(sky_fresh.view, ao_sky.view);
+            }
+        }
+#endif
         {
             std::array<WGPUBindGroupEntry, 17> entries{};
             const std::uint32_t entry_count = 17;
@@ -934,7 +1143,8 @@ struct SceneEffects::Impl {
             entries[13] = {.binding = 13, .buffer = sky_on ? sky.irradiance : sky_buffer_stand_in, .size = sky_light_buffer_size};
             entries[7] = {.binding = 7, .textureView = lamp_shadow.view};
             entries[2] = {.binding = 2, .sampler = compare_sampler};
-            entries[3] = {.binding = 3, .textureView = ao.view};
+            // The occlusion, or with the sky seen by rays beside it.
+            entries[3] = {.binding = 3, .textureView = sky_ready() ? ao_sky.view : ao_array};
             entries[4] = {.binding = 4, .buffer = lights, .size = sizeof(detail::GpuLight) * max_lights};
             entries[5] = {.binding = 5, .buffer = counts, .size = sizeof(std::uint32_t) * cluster_count};
             entries[6] = {.binding = 6, .buffer = indices, .size = sizeof(std::uint32_t) * cluster_count * cluster_capacity};
@@ -1226,7 +1436,116 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
         const WGPUBindGroupLayoutDescriptor descriptor{.entryCount = entries.size(), .entries = entries.data()};
         impl.ray_layout = wgpuDeviceCreateBindGroupLayout(device, &descriptor);
         impl.ray_pipeline = make_compute(device, impl.ray_layout,
-                                         header + detail::shader_code("common/light_shapes") + detail::shader_code("effects/ray_shadow"), "ray_shadow");
+                                         header + detail::shader_code("common/light_shapes") + detail::shader_code("effects/ray_common") +
+                                             detail::shader_code("effects/ray_shadow"),
+                                         "ray_shadow");
+        // The sky seen by rays: the same scene's bindings (not the lamps'),
+        // its own output.
+        {
+            // 0-2 and 7-10 as the shadows'; 3-5 the sums written; 6 the
+            // frame's light kept; 11 the normals for the denoiser written.
+            std::array<WGPUBindGroupLayoutEntry, 12> sky_entries{};
+            for (std::size_t k = 0; k < 3; ++k) sky_entries[k] = entries[k];
+            for (std::uint32_t k = 3; k < 6; ++k) {
+                sky_entries[k] = entries[3];
+                sky_entries[k].binding = k;
+                sky_entries[k].storageTexture.format = ray_light_format;
+            }
+            sky_entries[6].binding = 6;
+            sky_entries[6].visibility = WGPUShaderStage_Compute;
+            sky_entries[6].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+            sky_entries[6].texture.viewDimension = WGPUTextureViewDimension_2D;
+            for (std::size_t k = 7; k < 11; ++k) sky_entries[k] = entries[k];
+            sky_entries[11] = entries[3];
+            sky_entries[11].binding = 11;
+            sky_entries[11].storageTexture.format = sky_guide_format;
+            const WGPUBindGroupLayoutDescriptor sky_descriptor{.entryCount = sky_entries.size(), .entries = sky_entries.data()};
+            impl.sky_layout = wgpuDeviceCreateBindGroupLayout(device, &sky_descriptor);
+            impl.sky_pipeline = make_compute(device, impl.sky_layout,
+                                             header + detail::shader_code("effects/ray_common") + detail::shader_code("effects/ray_sky"), "ray_sky");
+            // Its blur: the sums read (2, 5, 6), the two layers written (3),
+            // the occlusion read (4), the sky's probe and its sampler (7, 8).
+            std::array<WGPUBindGroupLayoutEntry, 9> blur_entries{};
+            blur_entries[0] = entries[0];
+            blur_entries[1] = entries[1];
+            for (const std::uint32_t k : {2u, 4u, 5u, 6u}) {
+                blur_entries[k].binding = k;
+                blur_entries[k].visibility = WGPUShaderStage_Compute;
+                blur_entries[k].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+                blur_entries[k].texture.viewDimension = WGPUTextureViewDimension_2D;
+            }
+            blur_entries[3] = entries[3];
+            blur_entries[3].storageTexture.format = ray_light_format;
+            blur_entries[3].storageTexture.viewDimension = WGPUTextureViewDimension_2DArray;
+            blur_entries[7].binding = 7;
+            blur_entries[7].visibility = WGPUShaderStage_Compute;
+            blur_entries[7].texture.sampleType = WGPUTextureSampleType_Float;
+            blur_entries[7].texture.viewDimension = WGPUTextureViewDimension_Cube;
+            blur_entries[8].binding = 8;
+            blur_entries[8].visibility = WGPUShaderStage_Compute;
+            blur_entries[8].sampler.type = WGPUSamplerBindingType_Filtering;
+            const WGPUBindGroupLayoutDescriptor sky_blur_descriptor{.entryCount = blur_entries.size(), .entries = blur_entries.data()};
+            impl.sky_blur_layout = wgpuDeviceCreateBindGroupLayout(device, &sky_blur_descriptor);
+            impl.sky_blur = make_compute(device, impl.sky_blur_layout, header + detail::shader_code("effects/ray_sky_blur"), "ray_sky_blur");
+            // Over the frames: the uniform, the depth (0, 1), the blur's and
+            // the last frame's (2, 3), the two layers written (4).
+            std::array<WGPUBindGroupLayoutEntry, 5> sky_keep_entries{};
+            sky_keep_entries[0] = entries[0];
+            sky_keep_entries[1] = entries[1];
+            for (const std::uint32_t k : {2u, 3u}) {
+                sky_keep_entries[k].binding = k;
+                sky_keep_entries[k].visibility = WGPUShaderStage_Compute;
+                sky_keep_entries[k].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+                sky_keep_entries[k].texture.viewDimension = WGPUTextureViewDimension_2DArray;
+            }
+            sky_keep_entries[4] = blur_entries[3];
+            sky_keep_entries[4].binding = 4;
+            const WGPUBindGroupLayoutDescriptor sky_keep_descriptor{.entryCount = sky_keep_entries.size(), .entries = sky_keep_entries.data()};
+            impl.sky_keep_layout = wgpuDeviceCreateBindGroupLayout(device, &sky_keep_descriptor);
+            impl.sky_keep = make_compute(device, impl.sky_keep_layout, header + detail::shader_code("effects/ray_sky_keep"), "ray_sky_keep");
+            // The denoiser's filter: the uniform, the depth (0, 1), what it
+            // filters (2), the two layers written (3), the normals (4), the
+            // occlusion (5, the last pass's). Its five passes as constants:
+            // how far apart, the first (the moments in), the last.
+            std::array<WGPUBindGroupLayoutEntry, 6> denoise_entries{};
+            denoise_entries[0] = entries[0];
+            denoise_entries[1] = entries[1];
+            denoise_entries[2] = sky_keep_entries[2];
+            denoise_entries[3] = sky_keep_entries[4];
+            denoise_entries[3].binding = 3;
+            for (const std::uint32_t k : {4u, 5u}) {
+                denoise_entries[k].binding = k;
+                denoise_entries[k].visibility = WGPUShaderStage_Compute;
+                denoise_entries[k].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+                denoise_entries[k].texture.viewDimension = WGPUTextureViewDimension_2D;
+            }
+            const WGPUBindGroupLayoutDescriptor denoise_descriptor{.entryCount = denoise_entries.size(), .entries = denoise_entries.data()};
+            impl.sky_denoise_layout = wgpuDeviceCreateBindGroupLayout(device, &denoise_descriptor);
+            const auto denoise_code = header + detail::shader_code("effects/ray_sky_denoise");
+            for (std::size_t k = 0; k < impl.sky_denoise.size(); ++k) {
+                const std::vector<WGPUConstantEntry> constants{
+                    {.key = name("spacing"), .value = static_cast<double>(1u << k)},
+                    {.key = name("first"), .value = k == 0 ? 1.0 : 0.0},
+                    {.key = name("last"), .value = k + 1 == impl.sky_denoise.size() ? 1.0 : 0.0},
+                };
+                impl.sky_denoise[k] = make_compute(device, impl.sky_denoise_layout, denoise_code, "ray_sky_denoise", constants);
+            }
+            // The frame's light kept (effects/radiance_keep): the uniform (0),
+            // the pre-pass depth (1), the frame drawn (2), the light kept (3).
+            std::array<WGPUBindGroupLayoutEntry, 4> keep_entries{};
+            keep_entries[0] = entries[0];
+            keep_entries[1] = entries[1];
+            keep_entries[2].binding = 2;
+            keep_entries[2].visibility = WGPUShaderStage_Compute;
+            keep_entries[2].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
+            keep_entries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+            keep_entries[3] = entries[3];
+            keep_entries[3].storageTexture.format = ray_light_format;
+            const WGPUBindGroupLayoutDescriptor keep_descriptor{.entryCount = keep_entries.size(), .entries = keep_entries.data()};
+            impl.keep_layout = wgpuDeviceCreateBindGroupLayout(device, &keep_descriptor);
+            impl.keep_pipeline = make_compute(device, impl.keep_layout, header + detail::shader_code("effects/radiance_keep"), "radiance_keep");
+            impl.kept_stand_in = make_texture(device, ray_light_format, WGPUTextureUsage_TextureBinding, 1, 1, 1, WGPUTextureViewDimension_2D);
+        }
         // The blur's: the raw mask read, the mask written.
         entries[2] = {};
         entries[2].binding = 2;
@@ -1423,10 +1742,13 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
         return value && value[0] == '0';
     }();
     const bool rays = active && s.shadows && s.ray_shadows && ray_queries() && impl.ray_pipeline && !rays_refused;
+    const bool sky_rays = active && s.ray_sky > 0 && ray_queries() && impl.sky_pipeline && impl.sky_blur;
     impl.ensure_untraced(rays);
     ray_shadows_wanted() = rays;
-    impl.ensure_ao(active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays), (std::max)(view.width, 1u), (std::max)(view.height, 1u),
-                   s.occlusion_low);
+    ray_scene_wanted() = rays || sky_rays;
+    impl.ensure_ao(active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays), (std::max)(view.width, 1u),
+                   (std::max)(view.height, 1u), s.occlusion_low);
+    impl.ensure_sky(sky_rays);
     impl.ensure_groups();
 
     const auto inverse_view = glm::inverse(view.view);
@@ -1504,7 +1826,7 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
     frame.flags[0] = active && s.clustered_lights ? 1u : 0u;
     frame.flags[1] = active && s.ambient_occlusion && impl.ao_is_real ? (s.show_occlusion ? 2u : 1u) : 0u;
     impl.camera_depth_wanted =
-        active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays) && impl.ao_is_real && impl.depth.view;
+        active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays) && impl.ao_is_real && impl.depth.view;
     impl.moving_wanted = impl.camera_depth_wanted && s.temporal_aa && impl.moving_depth.view;
     frame.flags[2] = active && s.aerial_perspective ? 1u : 0u;
     frame.flags[3] = impl.light_count;
@@ -1557,10 +1879,55 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
     frame.views = glm::vec4{static_cast<float>(std::clamp(s.material_view, 0, 9)), s.parallax ? std::clamp(s.parallax_distance, 0.0f, 200.0f) : 0.0f,
                             static_cast<float>(std::clamp(s.parallax_steps, 8, 64)), 0.0f};
     impl.rays_this_frame = ray_shadows_wanted() && impl.camera_depth_wanted && impl.ray_mask.view;
-    frame.views.w = impl.rays_this_frame ? 1.0f + static_cast<float>(impl.frame_index % 1024u) : 0.0f;
+    const auto turn_index = ++impl.frames_begun;
+    frame.views.w = impl.rays_this_frame ? 1.0f + static_cast<float>(turn_index % 1024u) : 0.0f;
     // The frames averaged (the TAA, DLAA through it): the sun's points turned
     // each frame; else still (turning, they would shimmer).
-    frame.rays = glm::vec4{s.temporal_aa ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+    // y, z: the sky seen by rays, its rays a pixel (0 off) and their reach;
+    // w: its directions' turn, each frame by the golden ratio: it averages
+    // the frames itself (effects/ray_sky_keep), the radius offset too.
+    impl.sky_this_frame = sky_rays && impl.camera_depth_wanted && impl.sky_ready();
+    const auto sky_rays_a_pixel = std::clamp(s.ray_sky, 1u, 4u);
+    frame.rays = glm::vec4{s.temporal_aa ? 1.0f : 0.0f, impl.sky_this_frame ? static_cast<float>(sky_rays_a_pixel) : 0.0f,
+                           std::clamp(s.ray_sky_reach, 10.0f, 400.0f), std::fmod(static_cast<float>(turn_index % 4096u) * 0.618034f, 1.0f)};
+    // Over the frames: 25 ways a block a ray, so more frames with fewer rays
+    // (32 with one, 24 with two, 16 with four); the last frame's only if it
+    // was drawn with them (sky_kept: since the textures were made; reset by
+    // a frame without them).
+    // Those frames are the least: as long a time as they take at 64 fps
+    // (half a second with one ray), more frames at a higher rate, up to 128.
+    // Counted in frames, at 240 fps the averaged noise's blotches came and
+    // went four times as fast as at 60 and stood out more (testers
+    // 2026-12-02: the lower the fps, the less the noise shimmers); in a time
+    // they change as slowly, and with more frames in it are smaller. The
+    // lag, in seconds, as at 64 fps (and the anti-lag, ray_sky_keep, as it
+    // was).
+    const auto sky_now = std::chrono::steady_clock::now();
+    if (impl.sky_clock) {
+        const float dt = std::clamp(std::chrono::duration<float>(sky_now - *impl.sky_clock).count(), 0.001f, 0.1f);
+        impl.sky_frame_seconds += (dt - impl.sky_frame_seconds) * 0.05f;
+    }
+    impl.sky_clock = sky_now;
+    const float sky_least_frames = sky_rays_a_pixel >= 4u ? 16.0f : sky_rays_a_pixel >= 2u ? 24.0f : 32.0f;
+    const float sky_most_frames = std::clamp(sky_least_frames / 64.0f / impl.sky_frame_seconds, sky_least_frames, 128.0f);
+    const bool sky_history = impl.sky_this_frame && impl.sky_kept;
+    if (!impl.sky_this_frame) impl.sky_kept = false;
+    frame.sky_history = glm::vec4{sky_history ? 1.0f : 0.0f, sky_most_frames,
+                                  std::fmod(0.5f + static_cast<float>(turn_index % 4096u) * 0.7548777f, 1.0f),
+                                  s.ray_sky_denoise ? 1.0f : 0.0f};
+    // The light thrown back by the same rays: where the last frame's light
+    // was kept (keep_frame; not in VR, not the first frame). A point of the
+    // car the eye rides in: where it was then by the car's move.
+    impl.bounce_wanted = impl.sky_this_frame && s.ray_bounce && impl.keep_pipeline;
+    const bool bounce = impl.bounce_wanted && impl.frame_kept && impl.kept_light.view;
+    impl.frame_kept = false;
+    frame.previous_clip = impl.last_clip;
+    frame.previous_eye = glm::vec4{impl.last_eye, 0.0f};
+    frame.previous_riding = view.riding && impl.last_riding ? *impl.last_riding * glm::inverse(*view.riding) : glm::mat4{1.0f};
+    frame.light = glm::vec4{bounce ? 1.0f : 0.0f, 0.0f, std::clamp(s.ray_bounce_strength, 0.0f, 2.0f), 0.0f};
+    impl.last_clip = view.projection * view.view;
+    impl.last_eye = view.eye;
+    impl.last_riding = view.riding;
 
     const auto queue = wgpuDeviceGetQueue(impl.device);
     wgpuQueueWriteBuffer(queue, impl.uniform, 0, &frame, sizeof(frame));
@@ -2182,12 +2549,75 @@ void SceneEffects::Impl::record_camera(const WGPUCommandEncoder encoder, const D
         wgpuComputePassEncoderEnd(compute);
         wgpuComputePassEncoderRelease(compute);
     }
+    // The sky seen by rays, its blur and its frames averaged beside the
+    // occlusion (GTAO's done above): one pass, its time theirs; then the
+    // denoiser's filter.
+    if (sky_this_frame) {
+        const auto writes = compute_pass_timestamps(GpuPass::ray_sky);
+        const WGPUComputePassDescriptor compute_descriptor{.timestampWrites = writes ? &*writes : nullptr};
+        const auto compute = wgpuCommandEncoderBeginComputePass(encoder, &compute_descriptor);
+        wgpuComputePassEncoderSetPipeline(compute, sky_pipeline);
+        wgpuComputePassEncoderSetBindGroup(compute, 0, sky_group, 0, nullptr);
+        wgpuComputePassEncoderDispatchWorkgroups(compute, (ao_sky.width + 7) / 8, (ao_sky.height + 7) / 8, 1);
+        wgpuComputePassEncoderSetPipeline(compute, sky_blur);
+        wgpuComputePassEncoderSetBindGroup(compute, 0, sky_blur_group, 0, nullptr);
+        wgpuComputePassEncoderDispatchWorkgroups(compute, (ao_sky.width + 7) / 8, (ao_sky.height + 7) / 8, 1);
+        wgpuComputePassEncoderSetPipeline(compute, sky_keep);
+        wgpuComputePassEncoderSetBindGroup(compute, 0, sky_keep_groups[sky_turn], 0, nullptr);
+        wgpuComputePassEncoderDispatchWorkgroups(compute, (ao_sky.width + 7) / 8, (ao_sky.height + 7) / 8, 1);
+        wgpuComputePassEncoderEnd(compute);
+        wgpuComputePassEncoderRelease(compute);
+        // The denoiser's five passes (a pass of their own, their own time):
+        // the frames' average (kept for the next frame as it is) into
+        // sky_filtered, by turns, the last into ao_sky.
+        const auto filter_writes = compute_pass_timestamps(GpuPass::ray_sky_denoise);
+        const WGPUComputePassDescriptor filter_descriptor{.timestampWrites = filter_writes ? &*filter_writes : nullptr};
+        const auto filter = wgpuCommandEncoderBeginComputePass(encoder, &filter_descriptor);
+        const std::array<WGPUBindGroup, 5> denoise_groups{sky_denoise_first[sky_turn], sky_denoise_there, sky_denoise_back, sky_denoise_there,
+                                                          sky_denoise_last};
+        for (std::size_t k = 0; k < denoise_groups.size(); ++k) {
+            wgpuComputePassEncoderSetPipeline(filter, sky_denoise[k]);
+            wgpuComputePassEncoderSetBindGroup(filter, 0, denoise_groups[k], 0, nullptr);
+            wgpuComputePassEncoderDispatchWorkgroups(filter, (ao_sky.width + 7) / 8, (ao_sky.height + 7) / 8, 1);
+        }
+        wgpuComputePassEncoderEnd(filter);
+        wgpuComputePassEncoderRelease(filter);
+        sky_turn = 1 - sky_turn;
+        sky_kept = true;
+    }
 }
 
 std::uint32_t SceneEffects::depth_slot_owner(const std::uint32_t slot) const noexcept {
     const auto& impl = *impl_;
     if (slot < Impl::lamp_slot || slot >= Impl::lamp_slot + impl.lamp_shadow_count) return 0;
     return impl.lamp_owners[slot - Impl::lamp_slot];
+}
+
+void SceneEffects::keep_frame(const WGPUCommandEncoder encoder, const WGPUTextureView hdr) {
+    auto& impl = *impl_;
+    if (!impl.bounce_wanted || !hdr || !impl.keep_pipeline || !impl.depth.view || !impl.ao_is_real) return;
+    const std::uint32_t width = (impl.depth.width + 1) / 2, height = (impl.depth.height + 1) / 2;
+    // Made with the sky's (ensure_sky), never here: the camera's passes may
+    // still be recorded on another thread (record_parallel).
+    if (!impl.kept_light.view || impl.kept_light.width != width || impl.kept_light.height != height) return;
+    std::array<WGPUBindGroupEntry, 4> entries{};
+    entries[0] = {.binding = 0, .buffer = impl.uniform, .size = sizeof(EffectsUniform)};
+    entries[1] = {.binding = 1, .textureView = impl.depth.view};
+    entries[2] = {.binding = 2, .textureView = hdr};
+    entries[3] = {.binding = 3, .textureView = impl.kept_light.view};
+    const WGPUBindGroupDescriptor descriptor{.layout = impl.keep_layout, .entryCount = entries.size(), .entries = entries.data()};
+    const auto group = wgpuDeviceCreateBindGroup(impl.device, &descriptor);
+    if (!group) return;
+    const auto writes = compute_pass_timestamps(GpuPass::light_kept);
+    const WGPUComputePassDescriptor compute_descriptor{.timestampWrites = writes ? &*writes : nullptr};
+    const auto compute = wgpuCommandEncoderBeginComputePass(encoder, &compute_descriptor);
+    wgpuComputePassEncoderSetPipeline(compute, impl.keep_pipeline);
+    wgpuComputePassEncoderSetBindGroup(compute, 0, group, 0, nullptr);
+    wgpuComputePassEncoderDispatchWorkgroups(compute, (width + 7) / 8, (height + 7) / 8, 1);
+    wgpuComputePassEncoderEnd(compute);
+    wgpuComputePassEncoderRelease(compute);
+    wgpuBindGroupRelease(group);
+    impl.frame_kept = true;
 }
 
 void SceneEffects::record(const WGPUCommandEncoder encoder, const DepthDraw& draw) {
@@ -2304,6 +2734,8 @@ float SceneEffects::shadow_range() const noexcept {
         sun = (std::max)(sun, impl_->settings.shadow_distance);
         lamps = 80.0f;
     }
+    // The sky seen by rays: what its rays may meet round the eye.
+    if (impl_->sky_this_frame) lamps = (std::max)(lamps, std::clamp(impl_->settings.ray_sky_reach, 10.0f, 400.0f));
     return (std::max)(sun, lamps);
 }
 

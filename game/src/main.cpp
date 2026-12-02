@@ -48,14 +48,16 @@ int main(int argc, char* argv[]) {
     const auto folder = executable_folder(argv[0]);
     openrts::game::Launcher menu(folder);
     const std::vector<std::string_view> args(argv + 1, argv + argc);
-    // --check-update: the latest release against this build, printed;
-    // --install-latest <folder>: that release laid over <folder> the way the
-    // menu's window does it (no window either way).
+    // --check-update [version]: the latest release against this build (or
+    // against `version`, as if this were it), printed with what changed
+    // since; --install-latest <folder>: that release laid over <folder> the
+    // way the menu's window does it (no window either way).
     if (!args.empty() && (args[0] == "--check-update" || args[0] == "--install-latest")) {
         namespace update = openrts::update;
         using namespace std::chrono_literals;
         update::Updater updater;
-        updater.check(std::string(openrts::core::version()));
+        const bool as_version = args[0] == "--check-update" && args.size() > 1;
+        updater.check(as_version ? std::string(args[1]) : std::string(openrts::core::version()));
         while (updater.busy()) std::this_thread::sleep_for(100ms);
         auto status = updater.status();
         if (!status.release) {
@@ -68,6 +70,11 @@ int main(int argc, char* argv[]) {
                   << "); this build " << openrts::core::version()
                   << (status.stage == update::Updater::Stage::available ? ": newer, offered" : ": not newer") << '\n'
                   << "summary: " << release.summary << '\n';
+        for (const auto& version : release.changes) {
+            std::cout << "changes " << version.tag << " - " << version.title << ": " << version.lines.size() << " lines\n";
+            for (const auto& line : version.lines)
+                std::cout << "  " << static_cast<int>(line.kind) << ' ' << line.text.substr(0, 100) << '\n';
+        }
         if (args[0] == "--check-update") return 0;
         if (args.size() < 2) {
             std::cout << "--install-latest <folder>\n";
@@ -105,11 +112,14 @@ int main(int argc, char* argv[]) {
     options.msaa = 1;
     // --tab single|network|settings|controls opens that tab; --capture <file> draws
     // the menu into a file after a second and exits (a smoke test, no check
-    // for a new version); --no-update-check; --updated <version>: started
-    // again by an update from that version.
+    // for a new version, no "What's new" of its own); --no-update-check;
+    // --updated <version>: started again by an update from that version;
+    // --whats-new: "What's new" with every version open at the start.
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--no-update-check") {
             menu.set_update_check(false);
+        } else if (args[i] == "--whats-new") {
+            menu.show_whats_new();
         } else if (i + 1 >= args.size()) {
             break;
         } else if (args[i] == "--tab") {
@@ -119,6 +129,7 @@ int main(int argc, char* argv[]) {
             options.capture_at = 1.0f;
             options.capture_ui = true; // the menu is all interface
             menu.set_update_check(false);
+            menu.set_whats_new_at_start(false);
         } else if (args[i] == "--updated") {
             menu.set_updated_from(std::string(args[++i]));
         }

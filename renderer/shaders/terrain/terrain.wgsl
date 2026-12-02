@@ -347,7 +347,7 @@ fn shade_experimental(input: VertexOut, texel: vec4<f32>, bent: vec3<f32>, orm: 
     // The sun's shadow and the ambient occlusion (SceneEffects).
     let shadow = effects_shadow(input.world.xyz, n, input.clip) * effects_ray_sun_tint(input.clip);
     let ambient = sky_colour * (1.0 - 0.65 * sun_strength) * mix(0.55, 1.0, n.y * 0.5 + 0.5)
-        * mix(1.0, frame.shading.x, 1.0 - sun_strength) * effects_ao(input.clip) * occluded;
+        * mix(1.0, frame.shading.x, 1.0 - sun_strength) * effects_sky_occlusion(input.clip) * occluded;
     // Physically based light (frame.shading.w, frame_pbr(); PBR stage 1):
     // the sun and the lamps by the BRDF (shaders/common/pbr.wgsl), the ground as
     // frame.surface makes it (terrain_surface_material: as yet Lambert
@@ -400,19 +400,24 @@ fn shade_experimental(input: VertexOut, texel: vec4<f32>, bent: vec3<f32>, orm: 
     }
     lamps = lamps * (1.0 - effects.lamps.x); // weaker by day
     lamps_out = lamps_out * (1.0 - effects.lamps.x);
-    var colour = base * (ambient + sun_colour * facing * shadow + lamps);
+    // The light thrown back by rays (effects/ray_sky, effects_bounce): the
+    // lamps', the sun's and the sky's light on what the rays meet; below the
+    // sky's where the ground they meet is darker than its probe's, never
+    // below none.
+    let ray_thrown = effects_bounce(input.clip);
+    var colour = base * (max(ambient + ray_thrown, vec3<f32>(0.0)) + sun_colour * facing * shadow + lamps);
     if (pbr) {
         var sky_ambient = ambient;
         var sky = PbrSkyReflection(vec3<f32>(0.0), vec3<f32>(0.0));
         if (sky_light) {
-            let occlusion = effects_ao(input.clip) * occluded;
+            let occlusion = effects_sky_occlusion_facing(input.clip, n) * occluded;
             sky_ambient = max(effects_sky_light(n), night_light * mix(0.55, 1.0, n.y * 0.5 + 0.5)) * openness * occlusion;
             if (reflects) {
-                sky = pbr_sky_reflection(surface, occlusion, night_light);
+                sky = pbr_sky_reflection(surface, effects_sky_occlusion(input.clip) * occluded, night_light);
                 sky.light = sky.light * openness;
             }
         }
-        colour = surface.diffuse * sky_ambient * (vec3<f32>(1.0) - sky.taken) + sky.light
+        colour = surface.diffuse * max(sky_ambient + ray_thrown, vec3<f32>(0.0)) * (vec3<f32>(1.0) - sky.taken) + sky.light
             + pbr_lit(surface, to_sun, sun_colour * facing * shadow, reflects) + lamps_out;
     }
     if (effects.flags.z != 0u) {
@@ -420,7 +425,7 @@ fn shade_experimental(input: VertexOut, texel: vec4<f32>, bent: vec3<f32>, orm: 
     }
     if (effects.flags.y == 2u) {
         // The occlusion itself (--effects show-ao), shown alike in either encoding.
-        let ao = vec3<f32>(effects_ao(input.clip));
+        let ao = vec3<f32>(effects_sky_occlusion(input.clip));
         return vec4<f32>(select(ao, pow(ao, vec3<f32>(2.2)), frame.shading.z > 0.5), texel.w);
     }
     // The linear HDR frame (frame_encoding()): the light as computed.

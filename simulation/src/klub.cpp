@@ -75,11 +75,24 @@ void alsn(KlubState& s, const KlubInputs& in) {
                         s.signal.aspect[0] = 2;
                         s.signal.speed_limit = white_limit;
                         s.signal.flags |= 0x20;
+                    } else if (klub_kzh_until_passed() && s.kzh_distance >= 0.0f && g.distance <= s.kzh_distance + 5.0f) {
+                        // The signal that gave КЖ, not passed yet (as near
+                        // as it was, give or take a roll back), opened
+                        // without codes: a shunting signal. Its section
+                        // still gives КЖ; К once the train is past it, the
+                        // codes gone (Brakes.dll showed К at once, as the
+                        // old RTS).
+                        s.signal.aspect[0] = 1;
+                        s.kzh_distance = g.distance;
+                    } else {
+                        s.kzh_distance = -1.0f;
                     }
                 } else if (s.signal.aspect[0] == 1) {
                     s.device |= d::after_kzh;
+                    s.kzh_distance = g.distance;
                 } else {
                     s.device &= ~d::after_kzh;
+                    s.kzh_distance = -1.0f;
                 }
             }
             if (!s.alsen_table || s.alsen_table >= 5) break;

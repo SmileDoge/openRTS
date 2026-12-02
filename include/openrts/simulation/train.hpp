@@ -373,6 +373,12 @@ struct CarState {
     // step: the 418's ДТЦ and ДДР (cab_brakes.hpp).
     float distributor_channel{};
     bool distributor_discharge = false;
+    // Realistic air, an engine's 254 let its train brake off in I (Крылов
+    // p. 115): its piston 16 stays up, cut off from the distributor, and the
+    // cylinder is held at what I left (a whole or a step release) until the
+    // distributor lets its air out (a release by the driver's valve). -1:
+    // the 254 follows the distributor.
+    float release_hold = -1.0f;
     // Bogie positions from the car centre towards the train front / rear, m
     // (RTS takes them from the shape's BOGIE nodes); 0: 35 % of the length.
     float bogie_ahead{};

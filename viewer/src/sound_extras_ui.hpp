@@ -19,6 +19,7 @@ inline void draw_sound_extras() {
     changed |= ImGui::Checkbox(tr("Doppler effect: a passing train's sound higher coming, lower going"), &extras.doppler);
     changed |= ImGui::Checkbox(tr("Echo in tunnels, cuttings and under platform roofs"), &extras.echo);
     changed |= ImGui::Checkbox(tr("Brake shoes squealing as the train slows to a stop"), &extras.brake_squeal);
+    changed |= ImGui::Checkbox(tr("Pantograph arcs crackling and buzzing (the sparks stay seen without it)"), &extras.pantograph_arcs);
     if (changed) set_sound_extras(extras);
 }
 

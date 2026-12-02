@@ -565,6 +565,7 @@ Their recordings (the approach to a signal, К282) are not posted yet.
 | The +3 km/h depends on the depot; without it the speed blinks from 97, sounds from 98, whistles over 100 | the same with round limits (the routes' +3 taken off by the game's option) |
 | The ALSN's frequency: no codes off the section's | "50ГЦ" / "25ГЦ" shown by the line's current (DC / AC); no frequency logic |
 | The shunting mode: the signal ahead keeps giving КЖ (the testers' wish) | the shunting mode (МП on Б) shows Б at 60, whatever the codes |
+| К on the cab signal only once the train passes the signal (even on a white shunting aspect), or on the КЛУБ at a change of the codes' frequency | К as soon as the signal that gave КЖ opens without codes (a shunting aspect), before the train passes it. openRTS's since 2026-12-02 (`KlubState::kzh_distance`): that signal keeps giving КЖ until the train is past it (`klub_kzh_until_passed()`, off in the shadow against Brakes.dll); no frequency logic |
 | К282 | not in Brakes.dll |
 | К799: on white only once the speed on white is entered and confirmed | on white at once, at the speed before, while the speed is entered |
 

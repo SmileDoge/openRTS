@@ -449,6 +449,11 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.klub_ep2k COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP2K-025 mdd_EP2k-025 --start on --seconds 66
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/klub_ep2k.script" --klub shadow)
+    # A DLL's own lamp colours (the ЭП2К's "Тускло / Ярко"): InternalLight
+    # filled from the .sd and its changes taken back.
+    add_test(NAME openrts.content.ep2k_lamp_dim COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_EP2K-025 mdd_EP2k-025 --start on --seconds 8
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2k_lamp_dim.script")
     # The САВПЭ's stops on Novokuznetsk (Prokopyevsk p.3 pass.): 14
     # platforms, each voiced from line 33 of Usavp.sms.
     add_test(NAME openrts.content.savpe_novokuznetsk COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Novokuznetsk x "#30" --savpe)
@@ -508,6 +513,10 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.d1_second_diesel COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll tsrDMU_D1-770_RTS D1-770-1-rts D1-770-2-rts D1-770-4-rts D1-770-3-rts --start on --seconds 45
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/d1_second_diesel.script")
+    # The ВЛ82М's armrest: its DLL reads the cab's windows (testers 2026-12-01).
+    add_test(NAME openrts.content.vl82m_armrest COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll ev_VL82m-032 vl82m-032a vl82m-032b --start on --seconds 8
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/vl82m_armrest.script")
     add_test(NAME openrts.content.recorder_vl10_own COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_vl10-127 mdd_VL10-127A mdd_VL10-127B --start on --seconds 680
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/vl10_recorder.script" --klub openrts --brakes openrts)

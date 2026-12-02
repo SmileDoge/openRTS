@@ -148,7 +148,8 @@ jobs:
           Copy-Item sdk/materials/* "$out/sdk/materials" -Recurse
           Copy-Item docs/ru/pbr-materials.md "$out/sdk/materials"
           Copy-Item docs/pbr-materials.md "$out/sdk/materials/pbr-materials_en.md"
-          Copy-Item README.md, README_EN.md, INSTALL.md, INSTALL_EN.md, LICENSE, LICENSE-EXCEPTIONS.md $out
+          # CHANGELOG.md: the menu's "What's new" reads it.
+          Copy-Item README.md, README_EN.md, INSTALL.md, INSTALL_EN.md, CHANGELOG.md, LICENSE, LICENSE-EXCEPTIONS.md $out
           # DXC's terms beside its two DLLs.
           New-Item -ItemType Directory -Force "$out/licenses/dxc" | Out-Null
           Copy-Item dxc/LICENSE-MS.txt, dxc/LICENSE-LLVM.txt, dxc/LICENCE-MIT.txt "$out/licenses/dxc"

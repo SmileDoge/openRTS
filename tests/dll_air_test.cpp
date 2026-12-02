@@ -353,6 +353,13 @@ EngExtended ( NumAxles ( 4 ) NumEngines ( 2 EngineAxles ( 2 0 1 ) EngineAxles ( 
         check(words.size() == 7 && words[0] == 0 && words[1] == 1 && words[2] == 2 && words[3] == 3 && words[4] == 4 && words[5] == 5 &&
                   words[6] == 6,
               "states by words: " + got);
+        // The ЧС2's: its VЭ "[электрическое торможение]" (was taken for V).
+        control.state_hints = {"[экстренное]", "[торможение]", "[электрическое торможение]", "[перекрыша с питанием]",
+                               "[перекрыша без питания]", "[поездное]", "[отпуск]"};
+        const auto chs2 = trainplugin::valve_states(control);
+        check(chs2.size() == 7 && chs2[0] == 6 && chs2[1] == 5 && chs2[2] == 4 && chs2[3] == 3 && chs2[4] == 2 && chs2[5] == 1 &&
+                  chs2[6] == 0,
+              "the ЧС2's 395: its VЭ by \"электрическое торможение\"");
         control.state_hints.clear();
         check(trainplugin::valve_states(control).size() == 7 && trainplugin::valve_states(control)[3] == 3, "no hints: I..VI");
         // MaDaDev's cabs as they name them (each list: the positions it must give).

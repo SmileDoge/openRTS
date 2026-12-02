@@ -804,3 +804,6 @@ panel's General tab), all on by default (`viewer_state.hpp`,
     go if the train runs on;
   - a quiet squeak from about 3 km/h to the stop (`stop_squeak.wav`, the
     same way).
+- **Pantograph arcs** (2026-12-02 its checkbox; docs/electrification.md):
+  the snap as an arc strikes and its buzz while it burns. Off: no arc is
+  heard, those burning are cut off at once; the arcs are still seen.

@@ -1474,6 +1474,16 @@ public:
 
     void set_precipitation_late(const bool late) override { precipitation_late_ = late; }
 
+    void set_screens_late(const bool late) override { screens_late_ = late; }
+
+    bool draw_screens_late(const WGPURenderPassEncoder pass, const FrameView& frame, const bool last = true) override {
+        if (!screens_late_ || !screens_ || !train_ || train_->screen_batches().empty()) return false;
+        if (!screens_set_) set_screens();
+        screens_->render(pass, frame.projection * frame.view, frame.eye, true);
+        if (last) screens_set_ = false;
+        return true;
+    }
+
     bool draw_precipitation_late(const WGPURenderPassEncoder pass, const FrameView& frame) override {
         if (!precipitation_late_ || !precipitation_ || !precipitation_->own_particles()) return false;
         precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height, true);
@@ -1819,6 +1829,8 @@ public:
     // cover screens drawn before it.
     void draw_foreground(const WGPURenderPassEncoder pass, const FrameView& frame) override {
         draw_post_digits(pass, frame);
+        // Over DLAA's or the temporal AA's output instead (draw_screens_late).
+        if (screens_late_) return;
         if (screens_ && train_ && !train_->screen_batches().empty()) {
             // Not laid out before the pass (no before_main_pass this frame):
             // straight onto the panel.
@@ -2178,6 +2190,7 @@ public:
     [[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> cab_switch_state(const std::uint32_t id) const override {
         return train_ ? train_->cab_switch_state(id) : std::nullopt;
     }
+    [[nodiscard]] std::string air_report() const override { return train_ ? train_->air_report() : std::string{}; }
     void set_cab_switch(const std::uint32_t id, const std::uint32_t state) override {
         if (train_) train_->set_cab_switch(id, state);
     }
@@ -3471,6 +3484,7 @@ private:
     std::unique_ptr<RoadTraffic> roads_;
     std::unique_ptr<PrecipitationView> precipitation_;
     bool precipitation_late_ = false; // set_precipitation_late: drawn over DLAA's output
+    bool screens_late_ = false;       // set_screens_late: the cab screens over DLAA's or the TAA's output
     std::unique_ptr<SmokeView> smoke_;
     std::unique_ptr<SmokeView> snow_dust_; // the snow from under the wheels
     std::unique_ptr<audio::SoundBank> weather_bank_;

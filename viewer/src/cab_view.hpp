@@ -255,6 +255,10 @@ public:
     [[nodiscard]] std::optional<std::size_t> find_window(std::string_view name) const;
     [[nodiscard]] bool window_open(std::size_t window) const noexcept;
     void toggle_window(std::size_t window);
+    // Its DLL has taken CanBeOpened away (the ВЛ82М's while an armrest is up).
+    [[nodiscard]] bool window_locked(std::size_t window) const noexcept {
+        return window < windows_locked_.size() && windows_locked_[window] != 0;
+    }
     // Where a window is going: open or shut (its node may still be moving).
     [[nodiscard]] bool window_wanted(std::size_t window) const noexcept {
         return window < windows_.size() && window_state(window).target;
@@ -296,6 +300,9 @@ private:
     struct Bound {
         std::int32_t node = -1;
         float last_frame{};
+        float first_frame{}; // its keys from here (RTS draws over their span)
+        // The frame at `t` (0..1) of its keys' span.
+        [[nodiscard]] float at(const float t) const noexcept { return first_frame + t * (last_frame - first_frame); }
     };
     struct Geometry {
         CabCollision collision;
@@ -303,6 +310,7 @@ private:
         std::vector<glm::vec3> origins; // every node's origin in shape coordinates
         std::map<std::string, std::int32_t> nodes; // lower-case name -> matrix
         std::vector<float> last_frames;            // every node's last key frame
+        std::vector<float> first_frames;           // and its first
         std::uint32_t frame_rate = 30;             // the shape's animation, frames a second
         // Matrices, hierarchy and animations, to pose the controls' nodes for picking.
         std::shared_ptr<const formats::ShapeModel> rig;
@@ -311,6 +319,8 @@ private:
     struct Door {
         std::int32_t node = -1;
         float last_frame{};
+        float first_frame{};
+        [[nodiscard]] float at(const float t) const noexcept { return first_frame + t * (last_frame - first_frame); }
         std::vector<std::int32_t> nodes; // the door's node and its children
     };
     // The state this view draws: the car's (bind_state), else its own.
@@ -387,6 +397,7 @@ private:
     };
     std::vector<FreeAnim> free_anims_;
     mutable std::vector<std::uint8_t> free_anim_running_; // as the DLL left them (adjustments)
+    mutable std::vector<std::uint8_t> windows_locked_;    // CanBeOpened taken away by the DLL (adjustments)
 };
 
 } // namespace openrts::viewer

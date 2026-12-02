@@ -137,9 +137,9 @@ end of its `Run`, so they last one step):
 
 | Bit | Set by | Meaning |
 |---|---|---|
-| `0x4` | nearly all, from their own switches (the ВЛ80Т: cab switches 30, 31 = 2 and 83); `updateKLUB` also, from `KLUB_PIT` | PROBABLE: the safety devices powered |
+| `0x4` | nearly all, from their own switches (the ВЛ80Т: cab switches 30, 31 = 2 and 83); `updateKLUB` also, from `KLUB_PIT` | the КОН or УКБМ switched on (CONFIRMED: the BTO's own description, V5.0.0, in MRC-Inc/rts-docs) |
 | `0x10`, `0x20` | ЭД2Т, ЭД4М(new), ЭД9М, ЭП2Д, ЭР9П, ЭР9Т | ЭПТ hold, apply: the EP pressure built in `var + 40`, up to 4.3 atm at the rates `var + 236` / `var + 232` (CONFIRMED) |
-| `0x40` | the same, ЧС7, 2ЭС6 | UNKNOWN (ЭПТ) |
+| `0x40` | the same, ЧС7, 2ЭС6 | forced emergency, set each step it is wanted (CONFIRMED: the BTO's description); Brakes.dll's TrainPipeRate −1.2 and EPTValue −1; openRTS's brakes take it as an emergency (2026-12-02) |
 | `0x100` | 2ТЭ10, 2ТЭ10Л, 2ТЭ10У | its triggers to the locomotive's sounds (§1) |
 | `0x200`, `0x400` | ВЛ10, ЭП2К, ВЛ85, 2ЭС6; `0x400` also ЭП1М, 2ЭС4К | UNKNOWN |
 | `0x1000`, `0x2000` | ВЛ85 | UNKNOWN |
@@ -151,7 +151,7 @@ traction: "bits 1, 2 or 8", the 2ТЭ10's also "bit 4 off"):
 | Bit | Set by | Meaning (CONFIRMED where traced) |
 |---|---|---|
 | `0x1` | `_Run` | the ЭПК has tripped: vigilance unanswered, the pipe vented (`TrainPipeRate` −1.2) |
-| `0x2` | `_Run` | the 418 (`BR_418PID` on): the pipe falling faster than 0.0125 atm/s for over 0.5 s without the ЭПТ; cleared once the car's cylinder is over 0.3 atm or the 418 is off |
+| `0x2` | `_Run` | the 418 (powered: its `BR_418PID` switch at state 1 or 3 alone, a KEY reverser's "Назад" and "Вперёд", not its "0"): the pipe falling faster than 0.0125 atm/s for over 0.5 s without the ЭПТ; cleared once the car's cylinder is over 0.3 atm or the 418 is unpowered (the reverser at "0", the control circuits off) |
 | `0x8` | САУТ (`0x4033D0`) | САУТ's braking |
 | `0x4` | `updateKLUB` | see above |
 

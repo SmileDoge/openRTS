@@ -314,6 +314,20 @@ void test_kzh_then_white_is_red() {
     check(kzh.state.flags & f::permit_20, "the ВК standing on КЖ: 20 km/h");
     check(near(kzh.state.permitted, 20.0), "permitted 20");
     check(kzh.state.flags & f::stood_at_kzh, "stood within 200 m of it");
+    // Stood at the red on КЖ, the signal opened on shunting (no codes): КЖ
+    // until the train is past it, К then (not К at once, as the old RTS).
+    Rig shunt;
+    shunt.signals = {KlubSignal{.distance = 20.0f, .aspect = {1, 0, 0, 0}, .flags = 1},
+                     KlubSignal{.distance = 900.0f, .aspect = {0, 0, 0, 0}, .flags = 1}};
+    shunt.run(6.0f);
+    shunt.signals.front().aspect[0] = 0;
+    shunt.run(6.0f);
+    check(shunt.state.signal.aspect[0] == 1, "the red opened on shunting: still КЖ before it");
+    shunt.speed = 5.0f;
+    shunt.run(6.0f);
+    shunt.speed = 0.0f;
+    shunt.run(6.0f);
+    check(shunt.signals.size() == 1 && shunt.state.signal.aspect[0] == 0, "past it, no codes: К");
 }
 
 void test_rising_limit_waits() {

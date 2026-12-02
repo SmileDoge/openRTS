@@ -2709,19 +2709,38 @@ void GameServer::send_own_cabs() {
                 copy.aux_sound[k].triggers = k < aux.size() ? std::exchange(aux[k], {}) : std::vector<std::uint16_t>{};
                 aux_any = aux_any || !copy.aux_sound[k].triggers.empty();
             }
+            // Not sent (too large, not packed): its triggers wait for the
+            // next package, or a loop they would stop sounded on for good
+            // (testers 2026-12-01: the ЭД4М's release now and then went on).
+            const auto keep_triggers = [&] {
+                auto& cab = t.cab_triggers[car];
+                cab.insert(cab.begin(), copy.sound_cab.begin(), copy.sound_cab.end());
+                if (aux.size() < copy.aux_sound.size()) aux.resize(copy.aux_sound.size());
+                for (std::size_t k = 0; k < copy.aux_sound.size(); ++k)
+                    aux[k].insert(aux[k].begin(), copy.aux_sound[k].triggers.begin(), copy.aux_sound[k].triggers.end());
+            };
             dllhost::Writer w(buffer.data(), static_cast<std::uint32_t>(buffer.size()));
             dllhost::write(w, copy);
-            if (w.overflow()) continue;
+            if (w.overflow()) {
+                keep_triggers();
+                continue;
+            }
             net::Bytes packed(4 + compressBound(w.size()));
             const std::uint32_t size = w.size();
             std::memcpy(packed.data(), &size, 4);
             uLongf length = static_cast<uLongf>(packed.size() - 4);
-            if (compress2(packed.data() + 4, &length, buffer.data(), size, Z_BEST_SPEED) != Z_OK) continue;
+            if (compress2(packed.data() + 4, &length, buffer.data(), size, Z_BEST_SPEED) != Z_OK) {
+                keep_triggers();
+                continue;
+            }
             packed.resize(4 + length);
             auto& sent = t.cab_sent[car];
             if (sent.packed == packed && impl.now - sent.at < 1.0 && copy.sound_cab.empty() && !aux_any) continue;
             // The server takes packages up to 0x3C00 bytes.
-            if (packed.size() > 0x3B00) continue;
+            if (packed.size() > 0x3B00) {
+                keep_triggers();
+                continue;
+            }
             sent = {packed, impl.now};
             const auto bytes = framed(P(Package::helper_cab), net::encode_helper_cab({.train = id, .car = static_cast<std::uint32_t>(car), .packed = std::move(packed)}));
             for (const auto* user : helpers) transport_.send(user->connection, bytes);

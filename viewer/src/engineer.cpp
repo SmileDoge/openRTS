@@ -330,7 +330,7 @@ std::optional<std::size_t> Engineer::chair_window(const CabView& cab) const {
     }
     if (!name || name->empty()) return std::nullopt;
     const auto window = cab.find_window(*name);
-    if (!window || !cab.description().windows[*window].can_open) return std::nullopt;
+    if (!window || !cab.description().windows[*window].can_open || cab.window_locked(*window)) return std::nullopt;
     return window;
 }
 
@@ -683,7 +683,7 @@ Engineer::Choice Engineer::choose(const CabView& cab, const glm::mat4& car) cons
         };
         for (std::size_t i = 0; i < sd.seats.size(); ++i) consider(vec(sd.seats[i].position), sd.seats[i].radius, Target::seat, i);
         for (std::size_t i = 0; i < sd.windows.size(); ++i)
-            if (sd.windows[i].has_position && sd.windows[i].can_open && sd.windows[i].radius > 0.0f)
+            if (sd.windows[i].has_position && sd.windows[i].can_open && !cab.window_locked(i) && sd.windows[i].radius > 0.0f)
                 consider(vec(sd.windows[i].position), sd.windows[i].radius, Target::window, i);
         for (std::size_t i = 0; i < sd.chairs.size(); ++i) {
             const float d = distance_xz(feet_, vec(sd.chairs[i].position));

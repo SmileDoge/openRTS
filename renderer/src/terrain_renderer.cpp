@@ -1263,7 +1263,7 @@ TerrainRenderer::TerrainRenderer(const WGPUDevice device,
     // The ground's tiles in each build of the ray scene, as they are then.
     if (ray_queries()) {
         detail::RayScene::get().set_adder(impl_.get(), [impl = impl_.get()](detail::RayScene& scene) {
-            if (!ray_shadows_wanted()) return;
+            if (!ray_scene_wanted()) return;
             constexpr double size = formats::route_tile_size;
             for (const auto& [key, tile] : impl->tiles) {
                 if (!tile.blas) continue;

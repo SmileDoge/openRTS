@@ -398,6 +398,20 @@ int main() {
         check(cab.chairs.size() == 1 && cab.chairs[0].seated[2] > 6.0f, "its chair after the } is read");
     }
 
+    // Quotes inside quotes on one line (the 2ТЭ10У's Hint ( "Пожар "СБРОС"
+    // - отсутствует " )): one string, as RTS reads it; the switches and the
+    // displays after it stay. MSTS's "a" + "b" is not merged.
+    {
+        const auto cab = parse_cab_description(utf16_file(
+            "SIMISA@@@@@@@@@@JINX0t1t______\nShape ( cab.s\n ESD_Interior ( Switches ( 2\n"
+            " Switch ( ID ( 0 ) Name ( fire ) Hint ( \"Fire \"RESET\" - none \" ) States ( 2 0 ) )\n"
+            " Switch ( ID ( 1 ) Name ( next ) Hint ( \"a\" + \"b\" ) States ( 2 0 ) ) )\n"
+            " Displays ( 1 Display ( ID ( 0 ) Name ( lamp ) DisplayType ( LAMP ) ) ) ) )"));
+        check(cab.ok() && cab.switches.size() == 2 && cab.displays.size() == 1, "a hint with quotes inside quotes keeps the cab's controls");
+        check(cab.switches.size() == 2 && cab.switches[0].hint == "Fire \"RESET\" - none ", "the quoted word stays in the hint");
+        check(cab.switches.size() == 2 && cab.switches[1].name == "next", "the next switch reads on");
+    }
+
     // CopySubObjects (the ЭП20's second cab, RTS 0x529F00): a screen takes
     // another's objects, all of them with NumObjects 0, or a slice before
     // its own; parents move with the objects.
@@ -420,6 +434,33 @@ int main() {
             const auto& part = cab.displays[2].screen.objects;
             check(part.size() == 3 && part[0].hint == "b" && part[1].hint == "c" && part[2].hint == "own" && part[1].parent == 0,
                   "a slice inserted before the screen's own, its parent moved with it");
+        }
+    }
+
+    // SubObjects ( n ) makes n objects, those not given empty (RTS); with
+    // SubIDs ascending with gaps (the 3ЭС4К's MPSU, its ЭПТ's taken out)
+    // each takes its SubID's place; SubIDs that are not (missing, out of
+    // order) leave the file's order, as RTS.
+    {
+        const auto cab = parse_cab_description(utf16_file(
+            "SIMISA@@@@@@@@@@JINX0t1t______\nShape ( cab.s\n ESD_Interior ( Displays ( 3\n"
+            " Display ( ID ( 1 ) DisplayType ( SCREEN ) DisplayScreen ( TopLeft ( 0 1 0 ) TopRight ( 1 1 0 ) BottomRight ( 1 0 0 )\n"
+            "  SubObjects ( 6 SubObject ( SubID ( 0 ) Type ( FRAME ) Hint ( a ) ) SubObject ( SubID ( 1 ) Type ( FRAME ) Hint ( b ) )\n"
+            "  SubObject ( SubID ( 4 ) Type ( FRAME ) Hint ( e ) ) SubObject ( SubID ( 5 ) Type ( FRAME ) Hint ( f ) ParentSub ( 4 ) ) ) ) )\n"
+            " Display ( ID ( 2 ) DisplayType ( SCREEN ) DisplayScreen ( TopLeft ( 0 1 0 ) TopRight ( 1 1 0 ) BottomRight ( 1 0 0 )\n"
+            "  SubObjects ( 4 SubObject ( Type ( FRAME ) Hint ( a ) ) SubObject ( Type ( FRAME ) Hint ( b ) ) ) ) )\n"
+            " Display ( ID ( 3 ) DisplayType ( SCREEN ) DisplayScreen ( TopLeft ( 0 1 0 ) TopRight ( 1 1 0 ) BottomRight ( 1 0 0 )\n"
+            "  SubObjects ( 3 SubObject ( SubID ( 2 ) Type ( FRAME ) Hint ( a ) ) SubObject ( SubID ( 0 ) Type ( FRAME ) Hint ( b ) ) ) ) ) ) )"));
+        check(cab.ok() && cab.displays.size() == 3, "three screens");
+        if (cab.displays.size() == 3) {
+            const auto& gaps = cab.displays[0].screen.objects;
+            check(gaps.size() == 6 && gaps[0].hint == "a" && gaps[1].hint == "b" && gaps[2].hint.empty() && gaps[3].textures.empty() &&
+                      gaps[4].hint == "e" && gaps[5].hint == "f" && gaps[5].parent == 4,
+                  "SubIDs with gaps: each at its SubID, the gaps empty");
+            const auto& padded = cab.displays[1].screen.objects;
+            check(padded.size() == 4 && padded[1].hint == "b" && padded[3].hint.empty(), "no SubIDs: the file's order, made up to SubObjects");
+            const auto& order = cab.displays[2].screen.objects;
+            check(order.size() == 3 && order[0].hint == "a" && order[1].hint == "b", "SubIDs out of order: the file's order");
         }
     }
 

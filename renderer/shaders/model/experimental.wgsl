@@ -316,7 +316,25 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
         // The material's occlusion map with it, the darker of the two (not
         // both: the same corners darkened twice); indirect light only.
         let occlusion = min(select(effects_ao(input.clip), 1.0, blended), material_ao);
-        ambient = ambient * occlusion;
+        // The sky seen by rays (effects/ray_sky) hides the sky's own light
+        // and its reflection, not the light indoors and the ground's below
+        // (they stand for the light the walls and the ground throw back).
+        // Not on the cut-outs (alpha_test): a tree's crossed planes hid the
+        // sky from each other, its crown near black, more so past the masks'
+        // reach (solid there); foliage's light goes through it.
+        let sky_occlusion = min(occlusion, select(effects_sky_seen_facing(input.clip, n), 1.0, blended || alpha_test));
+        // The reflection: the sky's and the ground's in it hidden alike (a
+        // cab's walls reflect the cab, neither of them).
+        let reflection_occlusion = min(occlusion, select(effects_sky_seen(input.clip), 1.0, blended || alpha_test));
+        ambient = ambient * sky_occlusion;
+        // The light thrown back by rays (effects/ray_sky, effects_bounce):
+        // the lamps', the sun's and the sky's light on what the rays meet,
+        // on the surfaces the sky by rays takes, the material's occlusion
+        // map on it. It takes the place of the ground's bounce below, which
+        // stood for it; the room's light (the cab's daylight setting) stays,
+        // a cab's walls lit by its windows alone being darker than liked.
+        let thrown_on = effects.light.x > 0.5;
+        let ray_thrown = select(effects_bounce(input.clip), vec3<f32>(0.0), blended || alpha_test) * material_ao;
         // Indoors (the cab or salon the eye is in): the sun come in through
         // the windows and the sky's light, thrown about the room
         // (SceneEffectSettings::indoor_light, effects.lamps.w); the shadows
@@ -341,6 +359,11 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
             * (0.5 - 0.5 * n.y) * occlusion;
         if (sky_light) {
             bounce = vec3<f32>(0.0);
+        }
+        // Below the sky's light where the ground the rays meet is darker
+        // than its probe's: never below none.
+        if (thrown_on) {
+            bounce = max(ray_thrown, -ambient);
         }
         var strength = 0.04;
         var sharpness = 16.0;
@@ -438,7 +461,7 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
             // the sky's reflection there a third (about the windows' share).
             var sky = PbrSkyReflection(vec3<f32>(0.0), vec3<f32>(0.0));
             if (sky_light && reflects) {
-                sky = pbr_sky_reflection(surface, occlusion, night_light);
+                sky = pbr_sky_reflection(surface, reflection_occlusion, night_light);
                 sky.light = sky.light * openness * select(1.0, effects.sky_tune.z, in_room);
             }
             colour = surface.diffuse * (ambient + bounce) * (vec3<f32>(1.0) - sky.taken) + sky.light
@@ -468,8 +491,9 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
         colour = effects_aerial(colour, input.world.xyz);
     }
     if (effects.flags.y == 2u) {
-        // The occlusion itself (--effects show-ao), shown alike in either encoding.
-        let ao = vec3<f32>(effects_ao(input.clip));
+        // The occlusion itself (--effects show-ao), shown alike in either
+        // encoding; with the sky seen by rays where it is taken.
+        let ao = vec3<f32>(min(effects_ao(input.clip), select(effects_sky_seen(input.clip), 1.0, alpha_test)));
         return vec4<f32>(select(ao, pow(ao, vec3<f32>(2.2)), frame.shading.z > 0.5), coverage);
     }
     // The linear HDR frame (frame_encoding()): the light as computed, RTS's

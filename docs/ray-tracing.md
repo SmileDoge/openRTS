@@ -1,4 +1,4 @@
-# Ray tracing: the sun's shadows by rays
+# Ray tracing: the sun's shadows, the sky's light and the light thrown back by rays
 
 Status: in the game from v0.50.0 (2026-11-27), the experimental (PBR) path,
 Direct3D 12 and Vulkan.
@@ -130,6 +130,17 @@ fragment (`var<private>`).
   came from the pixel itself as its own neighbour (the nearest of all): no
   normal, their light wrong; the neighbour inside the frame now, in the
   blur's slope too.
+- **Close surfaces (2026-12-02):** the normal is the cross product of the
+  steps to the neighbours, and under a fixed least (its square 1e-12) it was
+  taken as up and turned to face the eye. A surface a metre or so away
+  (the cab's walls, a car's side close by) has steps of a millimetre, the
+  product's square about 1e-12: such a surface faced down above the eye's
+  height (no ray to the sun: the maps' shadow, without what the rays cast)
+  and up below it. A line along the eye's height split the shadows and
+  the sky's light by rays, lower as the driver sat down, further as the
+  view zoomed in (testers 2026-12-02). The steps are made unit before the
+  product now; with no normal at all the eye's way (`surface_normal`,
+  `effects/ray_common.wgsl`, shared by the shadows and the sky's rays).
 
 Until the mask (the first version) each lit fragment traced four rays
 itself: every overdrawn fragment paid, and the heavier shader ran slower;
@@ -175,8 +186,13 @@ ribs and gaps, ladders, fences and leaves cast what they are drawn. Glass, a
 lamp's shade or a shadow drawn under a car (a texture never 0.9 opaque) is
 not in the ray scene at all (`shadow_mode` auto), nor a surface a material
 gives `shadow_mode: "none"`. The nearest distance level is traced always.
-With the array or buffers full a cut-out falls back to: solid when nine
-tenths of its triangles are over its cut-off.
+A cut-out whose texture is over its cut-off all over its triangles (at the
+middle of each and towards its corners and its edges' middles) goes in as
+solid. The middles alone took a tree's crossed cards for solid (their
+middles in the leaves), and its shadow by rays was the cards' squares
+(testers 2026-12-02). With the array or buffers full a cut-out falls back
+to: solid when nine tenths of its triangles are over its cut-off at their
+middles.
 
 Past 60 m from the eye the rays read no texture: a mask solid, a
 transmission all of its colour (a shadow's holes there a pixel or so).
@@ -253,7 +269,12 @@ measurements before them were partly at 30 fps, an unfocused window's).
 ## Settings
 
 "Shadows by rays" (Graphics, the launcher's graphics settings;
-`shadow_rays`, off by default), greyed where the GPU has none.
+`shadow_rays`, off by default), greyed where the GPU has none. "The sky's
+light by rays" (`sky_rays`: 0 off, 1, 2 or 4 rays a pixel; `sky_rays_reach`
+in metres), off by default. "Denoise the rays (SVGF)" (`sky_denoise`, 0 or
+1, on by default with the sky's light by rays). "Light thrown back by rays"
+(`sky_bounce`, 0 or 1, with the sky's light by rays only;
+`sky_bounce_strength` 0..2, 1 by default), off by default.
 `OPENRTS_RAY_SHADOWS=0`: off for one run (a check beside the maps).
 
 Checked on 2026-11-27 (RTX 4070 Ti SUPER, Direct3D 12, 1280 x 720): on
@@ -264,9 +285,190 @@ maps lost or blurred; on the yard with 600 cars (a debug view and the
 10.2 ms against 10.9 with the maps alone (the cascades lighter); no WebGPU
 error.
 
+## The sky's light by rays (2026-12-02)
+
+The first step of the light by rays (RTGI): how much of the sky a surface
+sees. `effects/ray_sky.wgsl`, after GTAO and the shadows' rays, from the
+same pre-pass depth, the same TLAS and cut-outs (the shared part:
+`effects/ray_common.wgsl`: the bindings, `world_at`, `surface_normal`,
+`light_through`).
+
+- Rays a pixel: 1, 2 or 4 (`sky_rays`), cosine-weighted over the
+  hemisphere around the surface's normal (from the depth). Each pixel of a
+  5 x 5 block takes other directions of a golden-angle spiral (25 a block
+  per ray), turned each frame and moved along its radius, and turned and
+  moved again by the pixel itself (interleaved gradient noise, Jimenez
+  2014): turned alike over the frame, the rays missed alike, a small
+  bright thing's light thrown back came in spokes, a thin thing's shade in
+  stripes; now what one frame's rays miss is noise from pixel to pixel,
+  which the denoiser (below) takes away.
+- Over the frames (`effects/ray_sky_keep.wgsl`, after the blur): the first
+  part of the denoiser, below. The turn counts every frame begun
+  (`frames_begun`): it counted the frames with the sun's shadow maps, at
+  night it stood still, the rays went the same ways each frame and the
+  frames averaged one picture (testers 2026-12-02: a cab screen's light
+  thrown back in sharp spokes, a post's in dots).
+- Only the rays going up count: the sky is above. A ray down meets the
+  ground, whose light the sky's lower half and the ground's bounce have
+  already; counting them, a wall or a post in the open saw half the sky and
+  was dark.
+- What a ray meets within `sky_rays_reach` (100 m; 10..400) hides it;
+  glass lets its colour by (`light_through`, as the shadows). Past 300 m
+  from the eye the result fades to 1, past 400 m no rays.
+- A thin thing (both neighbours on an axis well behind it: a wire, a
+  post far off) takes the eye's direction as its normal; its rays went
+  along its own tube and the wires were dark.
+- `effects/ray_sky_blur.wgsl`: a 5 x 5 box over the same surface (as the
+  shadows' blur: a block's 25 ways in each box). Then the denoiser (below);
+  its last pass writes, beside GTAO's occlusion, a two-layer RGBA16Float
+  array (layer 0: r the occlusion, g the sky seen; layer 1: the light
+  thrown back, below) that the main pass reads in place of the occlusion.
+- With the rays the sky's openness round the eye (`sky_light.z`: a
+  tunnel's, a cab's by its windows) is not taken: the rays see the tunnel's
+  walls and the cab's roof themselves (taken twice, the cab went dark).
+- The models (`model/experimental.wgsl`) and the ground
+  (`terrain/terrain.wgsl`): the sky's light times the darker of the
+  occlusion and the sky seen as it faces the surface
+  (`effects_sky_seen_facing`): the sky seen hides the sky's part of the
+  probe's light alone (the sky's from above on a white surface facing up,
+  (1 + n.y) / 2 of it, over all of it), the ground's below stays (2026-12-02;
+  it hid all of it: a ceiling's few rays going up decided its light, none
+  all of it, one none, and a cab's curved ceiling went in steps). The
+  reflection: times the sky seen itself (a cab's walls reflect the cab,
+  neither the sky nor the ground). Not the light indoors
+  (`indoor_light`) and the ground's bounce: they stand for the light the
+  walls and the ground throw back, the next step's. Not the cut-outs
+  (`alpha_test`) and glass: a tree's crossed planes hid the sky from each
+  other (and past the masks' 60 m they are solid), its crown near black.
+- `--effects ...,sky2` (sky1, sky2, sky4); `--effects ...,show-ao` shows
+  the occlusion with the sky seen.
+
+Cost (2026-12-02, RTX 4070 Ti SUPER, 1280 x 720, 2 rays a pixel): 0.5 to
+0.8 ms with the blur ("sky by rays" in the GPU timings and the frame log's
+`ray_sky_ms`), about four times that at 2560 x 1440. Off by default; on in
+the "Watt-burning" preset.
+
+What it shows: the ground under the cars and between the bogies, the
+foot of a wall or a fence, the ground under a grass strip and by a tree
+line, a platform under its roof go darker; a wall or a post in the open
+keeps its light.
+
+## The denoiser (2026-12-02)
+
+1 or 2 rays a pixel are noise; the blur's box and the frames averaged
+alone left grain, blotches that shimmered from frame to frame and a
+staircase on a cab's curved ceiling (testers 2026-12-02: "everything is
+somehow pixelated"). The denoiser follows SVGF (Schied et al. 2017,
+"Spatiotemporal Variance-Guided Filtering"), the published method later
+real-time denoisers (NVIDIA's ReLAX among them) build on, written here from
+the paper (no engine's code); its anti-lag after ReBLUR's idea.
+
+1. The frames averaged (`effects/ray_sky_keep.wgsl`). A pixel takes what
+   the last frame had where it saw the same point (the last frame's clip,
+   four pixels between; a point of the car the eye rides in where the car
+   was; the point's distance from the eye kept to tell the same surface),
+   up to 32 frames with 1 ray a pixel, 24 with 2, 16 with 4: so long a time
+   as they take at 64 fps (half a second with 1 ray), more frames at a
+   higher rate, up to 128 (2026-12-02; counted in frames, at 240 fps the
+   noise's blotches came and went four times as fast as at 60 and stood out
+   more: testers saw less shimmer the lower the fps). Beside the
+   sky seen and the light thrown back it keeps their squares averaged
+   alike (the moments): how much the value still wavers. Two textures take
+   turns (`sky_kept_frames`: the last frame's read, this one's written),
+   no copy.
+2. Anti-lag: what the last frame had is held within this frame's spread
+   round the pixel (the mean of 3 x 3 boxes 5 pixels apart, give or take
+   1.5 times their deviation), and the further it had to be moved, the
+   fewer frames it counts for. A lamp turned on, a tunnel's mouth, a shade
+   come in show in a few frames; a still scene keeps all its frames.
+3. The filter (`effects/ray_sky_denoise.wgsl`): five passes of SVGF's
+   edge-aware à-trous wavelet (Dammertz et al. 2010), a 3 x 3 kernel
+   (1/4, 1/2, 1/4 a side) 1, 2, 4, 8 and 16 pixels apart, some 60 pixels
+   across in all, by turns between two textures (`sky_filtered`,
+   `sky_fresh`), the last into the main pass's. A neighbour counts as much
+   as
+   - it lies on the pixel's plane (its distance from it against the way
+     between them on the screen): a step, a post before a wall, the edge
+     of a desk none;
+   - its normal is the pixel's (`pow(n·n', 32)`; the normals from the
+     depth, written by `effects/ray_sky` into an RGBA8 snorm guide);
+   - its value is the pixel's within 4 deviations: where the frames have
+     settled, a shade's edge stays sharp; where they have not, it is
+     blurred wide. The variance from the moments, a 3 x 3 Gaussian of it,
+     filtered on with the squares of the weights each pass; a pixel with
+     fewer than 4 frames (just come into view) takes it from its
+     neighbours on its surface instead.
+   The sky seen and the light thrown back's brightness each weigh their
+   own value.
+4. The kept frame (`effects/radiance_keep`) and the next frame's rays see
+   the filtered light, so the bounces settle too.
+
+`sky_denoise` 0 (or `--effects ...,nodenoise`): the frames averaged alone
+(the five passes copy). Checked 2026-12-02 (1280 x 720): on the ЭП2К's
+night cab and a cab's ceiling by day 1 ray a pixel denoised looks as 4
+did without (high-frequency detail 0.85 against 1.09 without, 0.83 with 4
+rays), the curved ceiling without steps, the night pole without spokes or
+dots; frame to frame the still picture changes three times less (0.27
+against 0.78). Cost: "rays' denoiser" in the GPU timings, the frame log's
+`ray_sky_denoise_ms`: at 1280 x 720 from 0.27 ms (the GPU at full clocks)
+to 1.3 ms (at 30 fps, its clocks down), as much as the rays at 1 or 2 a
+pixel or less; about four times that at 2560 x 1440.
+
+## The light thrown back by rays (2026-12-02)
+
+The second step: the same rays bring back the light of what they meet.
+At night a platform under its lamps lights the posts, the kiosks and the
+cars' sides beside it; by day the sunlit ballast lights a car's side, a
+lit floor a cab's desk; the light takes the colour of what it came from.
+
+- `effects/radiance_keep.wgsl` (`SceneEffects::keep_frame`, after the
+  scene is drawn, before the tone curve and the temporal AA, not in VR):
+  the frame's HDR light kept at half the size, each texel the average of
+  its 2 x 2 pixels on the same surface and the distance from the eye
+  (a pixel's light capped at 32: a bulb or the sun on chrome flickered);
+  0.01 to 0.04 ms.
+- The kept light is made with the sky's textures as the frame begins:
+  made by `keep_frame` after the main pass, it took the groups away from
+  the camera's passes still being recorded on another thread
+  (`record_parallel`), and the first frame with the light thrown back
+  could stop with a WebGPU validation error (a dispatch without its group).
+- In `effects/ray_sky.wgsl` a ray that meets something takes that point's
+  light as the last frame drew it: the point projected by the last frame's
+  world -> clip, taken only where the kept distance is the point's (3% and
+  8 cm), so what was hidden or off the screen is not taken. A point of
+  the car the eye rides in: where it was by the car's own move
+  (`SceneEffectView::riding`, `previous_riding`). The rays look for the
+  nearest thing (not the first found, as the shadows): its light is
+  the one seen.
+- Rays up: the light of those that met something, in place of the sky's
+  there (the sky seen has them hidden already); those that met what the
+  last frame did not see are as bright as those it saw.
+- Rays down (traced only with this on): their light less the ground's the
+  sky's light has for them (the probe straight down, times the sky seen,
+  as the main pass takes it), so a platform under its lamps lights a car's
+  side, the ground in a car's shade lights it less than the probe's
+  ground; never below none in the main pass.
+- The light of the kept frame has the last frame's light thrown back in
+  it: the bounces add up frame by frame (many bounces, one ray each).
+- The main pass adds it to the sky's light (times the material's
+  occlusion map; not the cut-outs and glass, as the sky seen). It takes
+  the place of the ground's bounce (`ground_bounce`); the cab's daylight
+  (`indoor_light`) stays: a cab's walls lit by its windows alone are darker
+  than liked.
+- `--effects ...,sky2,gi`. A view of it alone is not given: such a frame
+  would be kept as the scene's light, and the light thrown back faded out
+  in a few frames.
+
+Cost (2026-12-02, RTX 4070 Ti SUPER, 1280 x 720, 2 rays a pixel, with the
+sky): the rays and the blur 0.8 to 1.8 ms (the rays down and the nearest
+hit; about four times that at 2560 x 1440), the light kept 0.01 to 0.04
+ms. Off by default; on in the "Watt-burning" preset.
+
 ## Next
 
-- The cut-outs in the rays (an any-hit test of the texture's alpha in the
-  ray query's candidate loop).
-- Ambient occlusion and the sky's light by rays; reflections; a denoiser
-  (NVIDIA's DLSS Ray Reconstruction where there is one).
+- Reflections by rays (on water, glass, wet and metal surfaces) or
+  screen-space reflections first.
+- NVIDIA's DLSS Ray Reconstruction where there is one, in place of the
+  denoiser.
+- A world-space cache of the light (what is off the screen or hidden
+  throws no light now: the kept frame is the screen's).

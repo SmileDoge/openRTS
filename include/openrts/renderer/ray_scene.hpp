@@ -38,6 +38,13 @@ inline bool& ray_shadows_wanted() {
     return on;
 }
 
+// The ray scene is built this frame: for the shadows by rays or the sky seen
+// by rays (SceneEffectSettings::ray_sky), taken by SceneEffects::begin_frame.
+inline bool& ray_scene_wanted() {
+    static bool on = false;
+    return on;
+}
+
 namespace detail {
 
 // A cut-out's alpha at `size` a side for the rays, as 0 (light by) or 255

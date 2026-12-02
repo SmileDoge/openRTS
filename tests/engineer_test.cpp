@@ -803,6 +803,45 @@ int main(int argc, char** argv) {
         std::printf("no ER9P-373 here: its ALSN lights not checked\n");
     }
 
+    // The ЭП2К's gauge dials (mdd_EP2K-Alias cab1): node manom_1 is LAMP
+    // display 18, which its DLL leaves at 0, and the StateNode of DISPLAY 26
+    // (LGT_MANOM_A), which it sets 1 with the gauges' light. RTS goes through
+    // the displays in order (0x525DB0): the later shows the dials. Before
+    // 2026-12-02 the LAMP hid them (testers: only the needles glowed).
+    if (const auto ep2k = formats::load_wagon(vfs, "mdd_EP2K-025", "mdd_EP2k-025", true); ep2k.ok()) {
+        auto cab7 = viewer::CabView::create(vfs, ep2k, formats::wagon_path("mdd_EP2K-025", "mdd_EP2k-025", true));
+        const auto shape = core::VirtualPath::parse("TRAINS/TRAINSET/mdd_EP2K-Alias/cab/cab1.s");
+        const auto bytes = shape ? vfs.read(*shape) : std::nullopt;
+        const auto body = formats::load_binary_shape_body(std::string_view(bytes ? *bytes : std::string()));
+        if (cab7 && bytes && body.ok()) {
+            const auto rig = formats::parse_binary_shape_model(*body.body);
+            cab7->bind(rig);
+            std::int32_t dials = -1;
+            for (std::size_t m = 0; m < rig.matrices.size(); ++m) {
+                std::string name = rig.matrices[m].name;
+                for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (name == "manom_1") dials = static_cast<std::int32_t>(m);
+            }
+            check(dials >= 0, "EP2K: the gauge dials' node manom_1 in the cab shape");
+            dllhost::CarOutput state;
+            state.displays.resize(600);
+            const auto hidden = [&](const std::vector<renderer::NodeAdjustment>& out) {
+                return std::any_of(out.begin(), out.end(), [&](const renderer::NodeAdjustment& a) { return a.matrix == dials && a.hidden; });
+            };
+            std::vector<renderer::NodeAdjustment> out;
+            cab7->adjustments(&state, out);
+            check(hidden(out), "EP2K: the gauge dials dark with their light off");
+            state.displays[26].state = 1;
+            out.clear();
+            cab7->adjustments(&state, out);
+            check(!hidden(out), "EP2K: the gauge dials lit with their light on, though LAMP 18 is at 0");
+        } else {
+            check(false, "EP2K: its cab and shape load");
+        }
+    } else {
+        std::printf("no EP2K-025 here: its gauge dials not checked\n");
+    }
+
     // The ED9M's salon (mdd_ED4M-Alias motor9.sd): 700 InteriorSeats. Looking
     // at a seat Enter sits him down at its Pos2 (the eye Height1 above, RTS
     // 0x4372B8), Num0 opens its window (HeadOutWindow WIN1), Num1 puts his

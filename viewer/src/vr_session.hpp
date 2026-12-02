@@ -29,6 +29,14 @@ public:
     // Null with `error`.
     [[nodiscard]] static std::unique_ptr<VrSession> start(WGPUInstance instance, WGPUDevice device, WGPUTextureFormat colour_format,
                                                           float scale, std::string& error);
+    // A headset of its own, no OpenXR (--vr-fake, docs/vr.md): two eyes of
+    // `width` x `height` with a Quest 3's fields, the head still; the
+    // first `idle_frames` frames not drawn (a runtime that is not showing
+    // us yet). The game's whole VR path but the runtime's part, without a
+    // headset: for checks and the automated runs.
+    [[nodiscard]] static std::unique_ptr<VrSession> start_fake(WGPUDevice device, WGPUTextureFormat colour_format, std::uint32_t width,
+                                                               std::uint32_t height, std::uint32_t idle_frames);
+    [[nodiscard]] bool fake() const noexcept;
     ~VrSession();
     VrSession(const VrSession&) = delete;
     VrSession& operator=(const VrSession&) = delete;

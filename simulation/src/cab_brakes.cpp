@@ -277,7 +277,10 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
             out.ep_amps = released ? 0.0f : lap(p) ? n.ept_amps_lap : n.ept_amps_brake;
         }
     } else {
-        s.valve.ep_target = 0.0f;
+        // Its power off: the ЭПТ's valves let go, the cylinders release as
+        // at its release (its sound below; testers 2026-12-01: the ЭД9М's
+        // brakes released without a sound, in RTS with one).
+        s.valve.ep_target = (std::max)(s.valve.ep_target - n.ep_release * dt, 0.0f);
     }
 
     // The independent brake (§10, "The independent brake"): the higher of
@@ -409,12 +412,12 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     // The ЭПТ: its release with air in it, its apply under 4.3 atm. In an
     // emergency openRTS's ЭПТ does nothing (Brakes.dll's applies in VI once
     // the pipe is under 0.1: its 134 then).
-    if (c.ep_on) {
+    {
         const float level = s.valve.ep_target;
-        const bool applying = out.ep_command == EpCommand::apply;
-        const bool holding = applying || out.ep_command == EpCommand::hold;
+        const bool applying = c.ep_on && out.ep_command == EpCommand::apply;
+        const bool holding = c.ep_on && (applying || out.ep_command == EpCommand::hold);
         sound(0x400, !out.emergency && !holding && level > 0.05f, 122, c.sounds_130);
-        sound(0x100, !out.emergency && applying && level < 4.3f, 134, c.sounds_130);
+        if (c.ep_on) sound(0x100, !out.emergency && applying && level < 4.3f, 134, c.sounds_130);
     }
     return out;
 }

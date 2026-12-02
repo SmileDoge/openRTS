@@ -18,6 +18,8 @@
 //                             # reverse, panto, main_switch, speed (km/h),
 //                             # pipe, mr, ur, alive)
 //   20   screen 180 24 043    # a cab screen's label text (or shown / hidden)
+//   6    lamp 0 3 on          # a cab lamp's State (on / off), or its Colour
+//   6    lamp 0 3 #FF504C2E   # as the DLL left it (#AARRGGBB)
 //   5    press 404 416 408    # momentary keys, one a step (1, then 0)
 //   40   expect var140 == 60  # BRAKES' variable stack at byte 140, a float;
 //   40   expect bits8 & 8     # bitsN its bits: & any set, !& none set
@@ -129,10 +131,20 @@ double field(const std::string& name, const trainplugin::LegacyConsist& consist,
     const auto* out = consist.output(car);
     const auto& state = train.cars()[car];
     if (name == "alive") return consist.alive() ? 1.0 : 0.0;
+    // lamp418: openRTS's 418 ("Обрыв ТМ", the traction cut) on this car.
+    if (name == "lamp418") {
+        const auto* asked = train.demands_of(car);
+        return asked && asked->cab_brakes ? (asked->cab_brakes->lamp_pipe ? 1.0 : 0.0) : std::nan("");
+    }
     if (name == "speed") return std::abs(train.speed()) * 3.6;
     if (name == "pipe") return state.pipe;
     if (name == "mr") return state.main_reservoir;
     if (!out) return std::nan("");
+    // switch<id>: that switch's State.
+    if (name.size() > 6 && name.rfind("switch", 0) == 0 && std::isdigit(static_cast<unsigned char>(name[6]))) {
+        const auto id = static_cast<std::size_t>(std::atoi(name.c_str() + 6));
+        return id < out->switches.size() ? static_cast<double>(out->switches[id].state) : std::nan("");
+    }
     const auto& e = out->engine;
     if (name == "force") return e.force;
     if (name == "throttle") return e.throttle;
@@ -573,6 +585,9 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
     trainplugin::KlubParameters klub;
     trainplugin::RecorderParameters recorder;
     if (klub_shadow) {
+        // Set against Brakes.dll's own rules: openRTS's КЖ kept before a
+        // signal opened without codes is not Brakes.dll's.
+        simulation::klub_kzh_until_passed() = false;
         if (const auto* d = train.cars()[player].definition; d && d->engine) klub = trainplugin::klub_parameters(*d->engine);
         if (!klub.present) {
             std::fprintf(stderr, "--klub shadow: the player's engine has no Brakes.dll\n");
@@ -1154,6 +1169,14 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
                 }
             }
             c.done = true;
+            // window <n> <0|1>: the player's cab's InteriorWindow n shut or open.
+            if (c.verb == "window" && c.args.size() >= 2) {
+                const auto n = static_cast<std::size_t>(std::atoi(c.args[0].c_str()));
+                if (world.cab_windows.size() <= n) world.cab_windows.resize(n + 1, 0);
+                world.cab_windows[n] = std::atoi(c.args[1].c_str()) != 0 ? 1 : 0;
+                std::printf("%6.1f window %zu %s\n", time, n, world.cab_windows[n] ? "open" : "shut");
+                continue;
+            }
             if (c.verb == "switch" && c.args.size() >= 2) {
                 std::uint32_t id = 0;
                 if (!c.args[0].empty() && std::isdigit(static_cast<unsigned char>(c.args[0][0]))) {
@@ -1238,9 +1261,25 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
                 // lamp <car> <index> on | off: a cab or salon lamp's State
                 const auto car_index = static_cast<std::size_t>(std::atoi(c.args[0].c_str()));
                 const auto lamp = static_cast<std::size_t>(std::atoi(c.args[1].c_str()));
+                // (lamp <car> <index> #AARRGGBB: its Colour as the DLL left it)
+                // (lamp <car> <index> spec: prints it all, State, place, colour)
                 std::string got = "(none)";
-                if (const auto* out = consist->output(car_index); out && lamp < out->internal_lights.size())
+                const bool colour = c.args[2].size() > 1 && c.args[2][0] == '#';
+                if (const auto* out = consist->output(car_index); out && c.args[2] == "spec") {
+                    if (lamp < out->internal_light_specs.size() && lamp < out->internal_lights.size()) {
+                        const auto& s = out->internal_light_specs[lamp];
+                        std::printf("%6.1f lamp %zu/%zu: state %u at %.3f %.3f %.3f to %.3f %.3f %.3f radius %.2f %.2f spot %.2f colour #%08X\n", time,
+                                    car_index, lamp, out->internal_lights[lamp], s.position[0], s.position[1], s.position[2], s.points_to[0],
+                                    s.points_to[1], s.points_to[2], s.radius[0], s.radius[1], s.spot_exponent, s.colour);
+                    }
+                    continue;
+                } else if (out && colour && lamp < out->internal_light_specs.size()) {
+                    char hex[16];
+                    std::snprintf(hex, sizeof(hex), "#%08X", out->internal_light_specs[lamp].colour);
+                    got = hex;
+                } else if (out && !colour && lamp < out->internal_lights.size()) {
                     got = out->internal_lights[lamp] != 0 ? "on" : "off";
+                }
                 const bool ok = got == c.args[2];
                 std::printf("%6.1f lamp %zu/%zu: %s %s\n", time, car_index, lamp, got.c_str(), ok ? "ok" : "FAILED");
                 if (!ok) ++failures;
@@ -1321,6 +1360,10 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
                 // the engines it (EngineInputs::line_voltage: the compressor
                 // stands under a line its engine does not work on).
                 for (std::size_t k = 0; k < train.cars().size(); ++k) train.set_line_supply(k, world.line_voltage, world.line_frequency);
+            } else if (c.verb == "night" && !c.args.empty()) {
+                // night 1 | 0: the world's night for the DLLs (RTSGetInteger's)
+                world.night = std::atoi(c.args[0].c_str()) != 0;
+                std::printf("%6.1f night %s\n", time, world.night ? "on" : "off");
             } else if (c.verb == "cut" && !c.args.empty() && !cut_train) {
                 // cut <index>: uncouple behind car index - 1 (the car menu's way: cocks closed)
                 const auto index = static_cast<std::size_t>(std::atoi(c.args[0].c_str()));

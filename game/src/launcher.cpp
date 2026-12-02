@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <string>
@@ -326,6 +327,33 @@ struct Launcher::State {
     void poll_update();
     void draw_update_popup();
     void draw_update_settings(float label_width);
+
+    // "What's new" (update::parse_changelog): the CHANGELOG.md beside the
+    // program (a build of the sources: the sources'). Shown once for a
+    // version (remembered as "whats_new_seen"): after an update, what changed
+    // since the version before it; never at a player's first start (no RTS
+    // folder chosen yet). The Information tab shows every version, folded.
+    std::vector<update::VersionChanges> whats_new;
+    bool whats_new_all = false;      // every version, folded (the Information tab's)
+    bool whats_new_popup = false;    // opens on the next frame
+    bool whats_new_at_start = true;  // off for --capture
+    bool whats_new_checked = false;
+    std::optional<std::string> updated_from; // --updated <version>
+    std::string whats_new_error;     // no CHANGELOG.md found
+    [[nodiscard]] std::string changelog_text() const {
+        std::error_code error;
+        auto folder = exe_dir;
+        for (int up = 0; up < 5 && !folder.empty(); ++up, folder = folder.parent_path()) {
+            const auto file = folder / "CHANGELOG.md";
+            if (!fs::is_regular_file(file, error)) continue;
+            std::ifstream in(file, std::ios::binary);
+            return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        }
+        return {};
+    }
+    void check_whats_new();
+    void open_whats_new_all();
+    void draw_whats_new_popup();
 
     // openrts-ace (tools/ace): beside the game in a release's tools\, in a
     // build's tools\ace\Release\; empty when neither is there.
@@ -1720,7 +1748,17 @@ void Launcher::State::draw_graphics(const float height) {
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.20f, 0.62f, 0.36f, 1.0f});
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.14f, 0.45f, 0.26f, 1.0f});
             }
-            if (ImGui::Button(tr(viewer::graphics_preset_name(which)), {140.0f, 0.0f})) viewer::apply_graphics_preset(g, which);
+            // The last, everything at its most: its name bold and red.
+            const bool warns = viewer::graphics_preset_warns(which);
+            if (warns) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1.0f, 0.22f, 0.18f, 1.0f});
+                if (viewer::bold_font()) ImGui::PushFont(viewer::bold_font());
+            }
+            if (ImGui::Button(tr(viewer::graphics_preset_name(which)), {warns ? 160.0f : 140.0f, 0.0f})) viewer::apply_graphics_preset(g, which);
+            if (warns) {
+                if (viewer::bold_font()) ImGui::PopFont();
+                ImGui::PopStyleColor();
+            }
             if (chosen) ImGui::PopStyleColor(3);
             ImGui::SameLine();
         }
@@ -1915,6 +1953,30 @@ void Launcher::State::draw_graphics(const float height) {
             ImGui::SameLine();
             if (ImGui::RadioButton(tr("high##occlusion"), !e.occlusion_low)) e.occlusion_low = false;
             ImGui::EndDisabled();
+            // The sky seen by rays (effects/ray_sky): rays a pixel, their reach.
+            group_row(tr("The sky's light by rays"), Load::none, e.ray_sky >= 2 ? Load::extreme : e.ray_sky == 1 ? Load::high : Load::none);
+            for (const std::uint32_t count : {0u, 1u, 2u, 4u}) {
+                if (count > 0) ImGui::SameLine();
+                const char* names[] = {"off##sky_rays", "1 ray a pixel", "2 rays a pixel", "", "4 rays a pixel"};
+                if (ImGui::RadioButton(tr(names[count]), e.ray_sky == count)) e.ray_sky = count;
+            }
+            row_note(tr("Rays from every surface into the sky above it: what they meet hides the sky's light and its reflection. A cab is lit by its windows, the ground under a car and a platform under its roof go dark. Only graphics cards with ray tracing (GeForce RTX, Radeon RX 6000 and later, Arc)."));
+            ImGui::BeginDisabled(e.ray_sky == 0);
+            group_row(tr("Sky rays' reach, m"), Load::none, Load::none);
+            viewer::slider_with_input("##sky_rays_reach", &e.ray_sky_reach, 10.0f, 400.0f, "%.0f", "%.0f");
+            row_note(tr("How far a ray looks for what hides the sky: farther finds a hill or a building across the street, and costs more."));
+            group_row(tr("Denoise the rays (SVGF): even light without grain and blotches"), Load::negligible,
+                      e.ray_sky > 0 && e.ray_sky_denoise ? Load::medium : Load::none);
+            ImGui::Checkbox("##sky_denoise", &e.ray_sky_denoise);
+            row_note(tr("Five passes of an edge-aware filter over the rays' light, after its frames are averaged: a wall's corner and a shade's edge stay sharp, the grain between goes. Off: the frames' average alone."));
+            group_row(tr("Light thrown back by rays (lamps, sun, sky)"), Load::negligible, e.ray_bounce ? Load::high : Load::none);
+            ImGui::Checkbox("##sky_bounce", &e.ray_bounce);
+            row_note(tr("The same rays: where one meets a wall, a platform or a desk, their light (the lamps', the cab's, the sun's, as the last frame drew them) lights the surface. A station under its lamps lights the cars at night, the sun on the floor lights the cab. Needs the sky's light by rays."));
+            ImGui::BeginDisabled(!e.ray_bounce);
+            group_row(tr("Light thrown back's strength"), Load::none, Load::none);
+            viewer::slider_with_input("##sky_bounce_strength", &e.ray_bounce_strength, 0.0f, 2.0f, "%.2f", "%.2f");
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
             ImGui::EndTable();
         }
 
@@ -2087,6 +2149,11 @@ void open_page(const std::string& url);
 void Launcher::State::draw_info(const float height) {
     if (ImGui::BeginChild("##info", {0.0f, height}, panel_flags)) {
         ImGui::TextUnformatted(core::version_text().c_str());
+        if (ImGui::Button(tr("What's new: the list of changes"))) open_whats_new_all();
+        if (!whats_new_error.empty()) {
+            ImGui::SameLine();
+            disabled_note(whats_new_error.c_str());
+        }
         ImGui::TextWrapped("%s", tr("Questions, discussion and bug reports: our Discord. The releases, the source and the documentation: GitHub."));
         if (ImGui::Button(tr("Discord: join the server"))) open_page(discord_invite);
         ImGui::SameLine();
@@ -2175,6 +2242,7 @@ void Launcher::State::poll_update() {
     }
     if (now.stage == Stage::installed) restart = true;
     update_seen = now.stage;
+    check_whats_new();
 }
 
 #ifdef OPENRTS_HAS_IMGUI
@@ -2198,19 +2266,24 @@ void open_page(const std::string& url) {
     return text;
 }
 
+void draw_changes(const std::vector<update::VersionChanges>& versions, float height, bool folded);
+
 } // namespace
 
 // The offer: what is new, then update / the release's page / later / skip;
 // the download's progress; a failure.
 void Launcher::State::draw_update_popup() {
     using Stage = update::Updater::Stage;
-    if (update_popup) {
+    // Not over "What's new": one after the other.
+    if (update_popup && !ImGui::IsPopupOpen("##whats_new")) {
         ImGui::OpenPopup("##update");
         update_popup = false;
     }
     const auto& io = ImGui::GetIO();
+    const auto offered = updater.status();
+    const bool with_changes = offered.release && !offered.release->changes.empty();
     ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f}, ImGuiCond_Always, {0.5f, 0.5f});
-    ImGui::SetNextWindowSize({(std::min)(620.0f, io.DisplaySize.x - 40.0f), 0.0f});
+    ImGui::SetNextWindowSize({(std::min)(with_changes ? 820.0f : 620.0f, io.DisplaySize.x - 40.0f), 0.0f});
     if (!ImGui::BeginPopupModal("##update", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
         return;
     const auto now = updater.status();
@@ -2225,7 +2298,12 @@ void Launcher::State::draw_update_popup() {
     ImGui::TextUnformatted(tr("A new version of openRTS"));
     if (viewer::large_font()) ImGui::PopFont();
     ImGui::TextUnformatted(trf("%s is out; you have %s.", release.tag.c_str(), std::string(core::version()).c_str()).c_str());
-    if (!release.summary.empty()) {
+    if (!release.changes.empty()) {
+        // Its CHANGELOG: every version since this one.
+        ImGui::Spacing();
+        ImGui::TextUnformatted(tr("What changed since your version:"));
+        draw_changes(release.changes, (std::min)(420.0f, io.DisplaySize.y * 0.5f), false);
+    } else if (!release.summary.empty()) {
         ImGui::Spacing();
         ImGui::TextWrapped("%s", release.summary.c_str());
     }
@@ -2335,9 +2413,219 @@ void Launcher::State::draw_update_settings(const float label_width) {
     ImGui::EndDisabled();
     hint(tr("The menu asks GitHub for the latest release (not the nightly build). An update downloads its archive, checks it and replaces the game's files; the settings stay."));
 }
+
+namespace {
+
+// A line of the list of changes, wrapped at the region's edge word by word:
+// **...** in the label's colour, `...` in the code's; a bullet before an
+// item, its wrapped lines under its text.
+void rich_text(const std::string_view text, const float indent, const bool bullet) {
+    constexpr ImU32 label_colour = IM_COL32(255, 212, 140, 255);
+    constexpr ImU32 code_colour = IM_COL32(140, 200, 255, 255);
+    const ImU32 text_colour = ImGui::GetColorU32(ImGuiCol_Text);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float bullet_width = bullet ? ImGui::CalcTextSize("• ").x : 0.0f;
+    const float left = origin.x + indent + bullet_width;
+    const float right = origin.x + width;
+    const float space = ImGui::CalcTextSize(" ").x;
+    const float step = ImGui::GetTextLineHeightWithSpacing();
+    auto* draw = ImGui::GetWindowDrawList();
+    if (bullet) draw->AddText({origin.x + indent, origin.y}, text_colour, "•");
+
+    // The words: their pieces (a style each) with no space between.
+    struct Piece {
+        std::string_view text;
+        ImU32 colour;
+    };
+    std::vector<Piece> word;
+    float x = left, y = origin.y;
+    bool bold = false, code = false;
+    const auto put_word = [&] {
+        if (word.empty()) return;
+        float word_width = 0.0f;
+        for (const auto& piece : word)
+            word_width += ImGui::CalcTextSize(piece.text.data(), piece.text.data() + piece.text.size()).x;
+        if (x > left) {
+            if (x + space + word_width > right) {
+                x = left;
+                y += step;
+            } else {
+                x += space;
+            }
+        }
+        for (const auto& piece : word) {
+            draw->AddText({x, y}, piece.colour, piece.text.data(), piece.text.data() + piece.text.size());
+            x += ImGui::CalcTextSize(piece.text.data(), piece.text.data() + piece.text.size()).x;
+        }
+        word.clear();
+    };
+    std::size_t start = 0;
+    const auto cut = [&](const std::size_t end) {
+        if (end > start) word.push_back({text.substr(start, end - start), code ? code_colour : bold ? label_colour : text_colour});
+    };
+    for (std::size_t i = 0; i < text.size();) {
+        if (text[i] == ' ') {
+            cut(i);
+            put_word();
+            start = ++i;
+        } else if (text[i] == '`') {
+            cut(i);
+            code = !code;
+            start = ++i;
+        } else if (!code && text.compare(i, 2, "**") == 0) {
+            cut(i);
+            bold = !bold;
+            i += 2;
+            start = i;
+        } else {
+            ++i;
+        }
+    }
+    cut(text.size());
+    put_word();
+    ImGui::Dummy({width, y - origin.y + ImGui::GetTextLineHeight()});
+}
+
+// An item's short label ("3ЭС4К: заработал МСУД", up to 40 letters before
+// its first colon, outside quotes and code) marked as **...**, as the
+// release's Discord message shows it (discord_announce.py); an item with
+// marks of its own or a sentence before any colon as it is.
+[[nodiscard]] std::string labelled(const std::string& text) {
+    if (text.find("**") != std::string::npos) return text;
+    int quotes = 0, letters = 0;
+    bool straight = false, code = false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if ((c & 0xC0) != 0x80) ++letters;
+        if (c == '`') {
+            code = !code;
+        } else if (code) {
+            continue;
+        } else if (text.compare(i, 2, "«") == 0) {
+            ++quotes;
+        } else if (text.compare(i, 2, "»") == 0) {
+            quotes = (std::max)(quotes - 1, 0);
+        } else if (c == '"') {
+            straight = !straight;
+        } else if (quotes == 0 && !straight && (c == ':' || c == '.' || c == ';') && i + 1 < text.size() && text[i + 1] == ' ') {
+            if (c != ':' || letters > 41 || i == 0) return text;
+            return "**" + text.substr(0, i) + "**" + text.substr(i);
+        }
+    }
+    return text;
+}
+
+// The versions' changes in a scrolled region of `height`: each version's
+// tag and title, its headings and items. Folded: each version under a
+// header of its own, the first open.
+void draw_changes(const std::vector<update::VersionChanges>& versions, const float height, const bool folded) {
+    if (!ImGui::BeginChild("##changes", {0.0f, height}, viewer::menu::panel_flags)) {
+        ImGui::EndChild();
+        return;
+    }
+    const float indent = ImGui::CalcTextSize("• ").x;
+    for (std::size_t i = 0; i < versions.size(); ++i) {
+        const auto& version = versions[i];
+        std::string title = version.tag;
+        if (!version.title.empty()) title += " — " + version.title;
+        if (!version.released) title += std::string(" (") + tr("not released yet") + ")";
+        if (folded) {
+            ImGui::PushID(static_cast<int>(i));
+            const bool open = ImGui::CollapsingHeader(title.c_str(), i == 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+            ImGui::PopID();
+            if (!open) continue;
+        } else {
+            if (i > 0) ImGui::Spacing();
+            if (auto* large = viewer::large_font()) ImGui::PushFont(large);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextUnformatted(title.c_str());
+            ImGui::PopTextWrapPos();
+            if (viewer::large_font()) ImGui::PopFont();
+        }
+        for (const auto& line : version.lines) {
+            switch (line.kind) {
+            case update::ChangeLine::Kind::heading:
+                ImGui::Spacing();
+                ImGui::SeparatorText(line.text.c_str());
+                break;
+            case update::ChangeLine::Kind::item: rich_text(labelled(line.text), 0.0f, true); break;
+            case update::ChangeLine::Kind::subitem: rich_text(labelled(line.text), indent, true); break;
+            case update::ChangeLine::Kind::paragraph: rich_text(line.text, 0.0f, false); break;
+            }
+        }
+        ImGui::Spacing();
+    }
+    ImGui::EndChild();
+}
+
+} // namespace
+
+// Once a version: after an update, what changed since the version before.
+void Launcher::State::check_whats_new() {
+    if (whats_new_checked || !whats_new_at_start) return;
+    whats_new_checked = true;
+    const auto mine = update::parse_version(core::version());
+    if (!mine) return;
+    const auto seen_text = remembered("whats_new_seen");
+    auto after = seen_text ? update::parse_version(*seen_text) : std::nullopt;
+    if (after && !(*mine > *after)) return; // this one seen (or a newer one: an older build here)
+    if (!after && updated_from) after = update::parse_version(*updated_from);
+    // A player's first start (no RTS folder chosen): nothing to compare with.
+    const bool first_start = !after && !remembered("root");
+    remember("whats_new_seen", std::string(core::version()));
+    if (first_start) return;
+    auto changes = update::changes_between(update::parse_changelog(changelog_text()), after, mine);
+    // Without the version before: this one's alone.
+    if (!after && changes.size() > 1) changes.resize(1);
+    if (changes.empty()) return;
+    whats_new = std::move(changes);
+    whats_new_all = false;
+    whats_new_popup = true;
+}
+
+// The Information tab's: every version, folded.
+void Launcher::State::open_whats_new_all() {
+    whats_new = update::parse_changelog(changelog_text());
+    whats_new_error = whats_new.empty() ? tr("No list of changes: CHANGELOG.md is not beside the game.") : "";
+    whats_new_all = true;
+    whats_new_popup = !whats_new.empty();
+}
+
+void Launcher::State::draw_whats_new_popup() {
+    // Not over the update's offer: one after the other.
+    if (whats_new_popup && !ImGui::IsPopupOpen("##update")) {
+        ImGui::OpenPopup("##whats_new");
+        whats_new_popup = false;
+    }
+    const auto& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f}, ImGuiCond_Always, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({(std::min)(820.0f, io.DisplaySize.x - 40.0f), 0.0f});
+    if (!ImGui::BeginPopupModal("##whats_new", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+        return;
+    if (auto* large = viewer::large_font()) ImGui::PushFont(large);
+    ImGui::TextUnformatted(tr("What's new in openRTS"));
+    if (viewer::large_font()) ImGui::PopFont();
+    if (!whats_new_all) ImGui::TextUnformatted(trf("Your version: %s.", std::string(core::version()).c_str()).c_str());
+    ImGui::Spacing();
+    draw_changes(whats_new, (std::min)(520.0f, io.DisplaySize.y * 0.62f), whats_new_all);
+    ImGui::Spacing();
+    const float button_height = ImGui::GetFrameHeight() * 1.3f;
+    if (ImGui::Button(tr("Close"), {0.0f, button_height}) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    const auto newest = std::find_if(whats_new.begin(), whats_new.end(), [](const auto& version) { return version.released; });
+    if (newest != whats_new.end()) {
+        ImGui::SameLine();
+        if (ImGui::Button(trf("%s on GitHub: the whole list and the archive", newest->tag.c_str()).c_str(), {0.0f, button_height}))
+            open_page("https://github.com/SmileDoge/openRTS/releases/tag/" + newest->tag);
+    }
+    ImGui::EndPopup();
+}
 #else
 void Launcher::State::draw_update_popup() {}
 void Launcher::State::draw_update_settings(float) {}
+void Launcher::State::check_whats_new() {}
+void Launcher::State::open_whats_new_all() {}
+void Launcher::State::draw_whats_new_popup() {}
 #endif
 
 Launcher::Launcher(std::filesystem::path exe_dir) : state_(std::make_unique<State>()) {
@@ -2382,7 +2670,12 @@ void Launcher::set_update_check(const bool on) { state_->update_check = on && st
 
 void Launcher::set_updated_from(std::string version) {
     state_->status = trf("openRTS is updated: %s -> %s.", version.c_str(), std::string(core::version()).c_str());
+    state_->updated_from = std::move(version);
 }
+
+void Launcher::set_whats_new_at_start(const bool on) { state_->whats_new_at_start = on; }
+
+void Launcher::show_whats_new() { state_->open_whats_new_all(); }
 
 bool Launcher::wants_close() const { return state_->restart; }
 
@@ -2447,6 +2740,7 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
     ImGui::EndDisabled();
 
     s.draw_update_popup();
+    s.draw_whats_new_popup();
 
     ImGui::Separator();
     if (game_tab) s.draw_bar(button_width, button_height, status_height);

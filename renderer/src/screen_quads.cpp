@@ -166,6 +166,11 @@ struct ScreenQuadRenderer::Impl {
     WGPUBindGroupLayout layout = nullptr;
     WGPURenderPipeline blend = nullptr;
     WGPURenderPipeline opaque = nullptr;
+    // One sample: over an upscaler's or the temporal AA's output (render's
+    // single_sample), the camera's depth pre-pass.
+    WGPURenderPipeline blend_single = nullptr;
+    WGPURenderPipeline opaque_single = nullptr;
+    WGPURenderPipeline composite_single = nullptr;
     WGPUBuffer uniform = nullptr;
     WGPUSampler sampler = nullptr;
     // The supersampled path.
@@ -204,14 +209,14 @@ struct ScreenQuadRenderer::Impl {
         for (auto* s : {sampler, source_sampler, down_sampler, image_sampler})
             if (s) wgpuSamplerRelease(s);
         if (frame_group) wgpuBindGroupRelease(frame_group);
-        for (auto* p : {blend, opaque, content_blend, content_opaque, down, composite})
+        for (auto* p : {blend, opaque, blend_single, opaque_single, content_blend, content_opaque, down, composite, composite_single})
             if (p) wgpuRenderPipelineRelease(p);
         for (auto* l : {layout, area_layout, texture_layout, frame_layout})
             if (l) wgpuBindGroupLayoutRelease(l);
     }
 
     WGPURenderPipeline make_pipeline(const WGPUShaderModule shader, const WGPUPipelineLayout pipeline_layout,
-                                     const WGPUTextureFormat format, const bool blended) const {
+                                     const WGPUTextureFormat format, const bool blended, const bool single = false) const {
         const std::array<WGPUVertexAttribute, 3> attributes{{
             {.format = WGPUVertexFormat_Float32x3, .offset = offsetof(ScreenQuadVertex, position), .shaderLocation = 0},
             {.format = WGPUVertexFormat_Float32x2, .offset = offsetof(ScreenQuadVertex, uv), .shaderLocation = 1},
@@ -235,7 +240,7 @@ struct ScreenQuadRenderer::Impl {
             .vertex = {.module = shader, .entryPoint = wgsl_name("vs_main"), .bufferCount = 1, .buffers = &vertex_layout},
             .primitive = {.topology = WGPUPrimitiveTopology_TriangleList},
             .depthStencil = &depth,
-            .multisample = scene_multisample(),
+            .multisample = single ? WGPUMultisampleState{.count = 1, .mask = ~0u, .alphaToCoverageEnabled = false} : scene_multisample(),
             .fragment = &fragment,
         };
         return wgpuDeviceCreateRenderPipeline(device, &descriptor);
@@ -413,6 +418,8 @@ ScreenQuadRenderer::ScreenQuadRenderer(const WGPUDevice device, const WGPUTextur
     const auto pipeline_layout = wgpuDeviceCreatePipelineLayout(device, &pipeline_layout_descriptor);
     impl.blend = impl.make_pipeline(shader, pipeline_layout, target_format, true);
     impl.opaque = impl.make_pipeline(shader, pipeline_layout, target_format, false);
+    impl.blend_single = impl.make_pipeline(shader, pipeline_layout, target_format, true, true);
+    impl.opaque_single = impl.make_pipeline(shader, pipeline_layout, target_format, false, true);
     wgpuPipelineLayoutRelease(pipeline_layout);
     wgpuShaderModuleRelease(shader);
 
@@ -504,6 +511,9 @@ ScreenQuadRenderer::ScreenQuadRenderer(const WGPUDevice device, const WGPUTextur
             .fragment = &fragment,
         };
         impl.composite = wgpuDeviceCreateRenderPipeline(device, &pipeline);
+        WGPURenderPipelineDescriptor single = pipeline;
+        single.multisample = {.count = 1, .mask = ~0u, .alphaToCoverageEnabled = false};
+        impl.composite_single = wgpuDeviceCreateRenderPipeline(device, &single);
         wgpuPipelineLayoutRelease(composite_layout);
         wgpuShaderModuleRelease(composite);
     }
@@ -681,9 +691,11 @@ void ScreenQuadRenderer::prepare(const WGPUCommandEncoder encoder) {
     impl.prepared = true;
 }
 
-void ScreenQuadRenderer::render(const WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::vec3& eye) {
+void ScreenQuadRenderer::render(const WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::vec3& eye,
+                                const bool single_sample) {
     auto& impl = *impl_;
     if (!ready() || impl.draws.empty() || !impl.vertices) return;
+    if (single_sample && (!impl.blend_single || !impl.opaque_single || !impl.composite_single)) return;
     const FrameUniform frame{.view_projection = view_projection, .eye = glm::vec4{eye, frame_linear() ? 1.0f : 0.0f}};
     const auto queue = wgpuDeviceGetQueue(impl.device);
     if (!queue) return;
@@ -714,7 +726,7 @@ void ScreenQuadRenderer::render(const WGPURenderPassEncoder pass, const glm::mat
                 impl.composite_vertices = wgpuDeviceCreateBuffer(impl.device, &descriptor);
             }
             wgpuQueueWriteBuffer(queue, impl.composite_vertices, 0, quads.data(), bytes);
-            wgpuRenderPassEncoderSetPipeline(pass, impl.composite);
+            wgpuRenderPassEncoderSetPipeline(pass, single_sample ? impl.composite_single : impl.composite);
             wgpuRenderPassEncoderSetVertexBuffer(pass, 0, impl.composite_vertices, 0, WGPU_WHOLE_SIZE);
             wgpuRenderPassEncoderSetBindGroup(pass, 0, impl.frame_group, 0, nullptr);
             for (std::size_t i = 0; i < shown.size(); ++i) {
@@ -729,7 +741,7 @@ void ScreenQuadRenderer::render(const WGPURenderPassEncoder pass, const glm::mat
     wgpuRenderPassEncoderSetVertexBuffer(pass, 0, impl.vertices, 0, WGPU_WHOLE_SIZE);
     WGPURenderPipeline current = nullptr;
     for (const auto& draw : impl.draws) {
-        const auto pipeline = draw.blend ? impl.blend : impl.opaque;
+        const auto pipeline = single_sample ? (draw.blend ? impl.blend_single : impl.opaque_single) : (draw.blend ? impl.blend : impl.opaque);
         if (pipeline != current) {
             wgpuRenderPassEncoderSetPipeline(pass, pipeline);
             current = pipeline;

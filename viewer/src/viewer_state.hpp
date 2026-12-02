@@ -45,12 +45,15 @@ void set_developer_mode(bool on, bool keep = true);
 
 // openRTS's own sounds, beyond RTS (2026-11-22, testers): each on by
 // default, remembered ("sound_rain_inside", "sound_doppler", "sound_echo",
-// "sound_brake_squeal").
+// "sound_brake_squeal", "sound_pantograph_arcs").
 struct SoundExtras {
     bool rain_inside = true;  // rain_in / snow_in in the train's cab or salon
     bool doppler = true;      // a sound moving to or from the listener
     bool echo = true;         // tunnels, cuttings, platforms' roofs
     bool brake_squeal = true; // the shoes on the wheels, slowing to a stop (train_extra_sounds.hpp)
+    // The pantographs' arcs' snap and buzz (pantograph_arcs.hpp; the arcs
+    // still seen without them, testers 2026-12-02).
+    bool pantograph_arcs = true;
 };
 [[nodiscard]] const SoundExtras& sound_extras();
 void set_sound_extras(const SoundExtras& extras);

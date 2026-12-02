@@ -157,6 +157,19 @@ struct ActDoor : Activator {
 };
 static_assert(sizeof(ActDoor) == 120);
 
+// An InteriorWindow (ts.h ActWindow): State 1 open, 0 shut.
+struct ActWindow : Activator {
+    float* planes;
+    u32 num_planes;
+    bool can_be_opened;
+    float head_out_pos[3];
+    float anim_time;
+    void* out_node;
+    void* in;
+    short sms_trigger[2];
+};
+static_assert(sizeof(ActWindow) == 92);
+
 struct ActSwitch : Activator {
     u32 num_states, initial_state, num_hints, fixed_state;
     u32 flags;

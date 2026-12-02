@@ -94,7 +94,10 @@ rail lasts the engine's length of travel after it stops. A DLL sands with
   bit j of the State, or with `DISPLAY_SEQUENCE` for the State j + 1.
   `DisplayFade ( fade blink )`: with a blink a lamp or display is shown
   `blink` s and hidden `blink` s. Not done: the fade itself (RTS fades the
-  node in and out; openRTS switches it).
+  node in and out; openRTS switches it). The displays go in their order,
+  each showing or hiding its own nodes: of two on one node the later
+  decides (the ЭП2К's gauge dials, a LAMP left out and a later DISPLAY's
+  StateNode).
 - **Lamps** (`LightSources`) without a DLL follow their `.sd` Flags as RTS
   runs a shape's lamps (`0x4B0284`): `RUNNING` burns, `NIGHT_AUTO` while
   the world is at most `AutoWhenWorldLit` lit (0: at night), `NIGHT_ONLY`

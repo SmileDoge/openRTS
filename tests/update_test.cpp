@@ -109,6 +109,47 @@ void releases() {
     check(release_summary("no such section") .empty(), "a text without What's new has no summary");
 }
 
+// CHANGELOG.md's sections for "What's new": "Коротко" alone when there is
+// one, else the subsections; a version "в работе" is not released.
+void changelog() {
+    const std::string text = "# Изменения openRTS\n\nКак выпустить версию: ...\n\n"
+                             "## v0.54.3 — в работе\n\n### Коротко\n\n**В игре**\n- **3ЭС4К**: заработал МСУД.\n\n"
+                             "## v0.54.2 — кабины\r\n\r\nВступление\r\nв две строки.\r\n\r\n### Коротко\r\n\r\n**В игре**\r\n"
+                             "- **ВЛ82М**: подлокотник\r\n  больше не выключает DLL.\r\n- `--vr-fake` для проверок.\r\n\r\n"
+                             "**Технически**:\r\n- Хост DLL.\r\n\r\n### Исправлено\r\n\r\n- Не в анонсе.\r\n\r\n"
+                             "## v0.54.1\n\n### Исправлено\n\n- Первое:\n  - вложенное;\n- Второе.\n\n```\nкод\n```\n\n"
+                             "## vNext — не версия\n\n## v0.54.0 — старое\n\n- Пункт.\n";
+    const auto all = parse_changelog(text);
+    check(all.size() == 4, "four versions (vNext is none)");
+    if (all.size() != 4) return;
+    check(all[0].tag == "v0.54.3" && !all[0].released && all[0].title.empty(), "\"в работе\": not released, no title");
+    check(all[1].tag == "v0.54.2" && all[1].released && all[1].title == "кабины", "the title after the dash");
+    const auto& brief = all[1].lines;
+    check(brief.size() == 6, "the opening, then Коротко: two headings, three items, nothing of Исправлено");
+    if (brief.size() == 6) {
+        using Kind = ChangeLine::Kind;
+        check(brief[0].kind == Kind::paragraph && brief[0].text == "Вступление в две строки.", "the opening paragraph, one line");
+        check(brief[1].kind == Kind::heading && brief[1].text == "В игре", "a bold line is a heading");
+        check(brief[2].kind == Kind::item && brief[2].text == "**ВЛ82М**: подлокотник больше не выключает DLL.",
+              "a wrapped item is one line, its marks kept, no CR");
+        check(brief[3].text == "`--vr-fake` для проверок.", "code marks kept");
+        check(brief[4].kind == Kind::heading && brief[4].text == "Технически", "a bold heading with a colon");
+    }
+    const auto& full = all[2].lines;
+    check(full.size() == 4, "without Коротко: the heading and the items, not the code");
+    if (full.size() == 4) {
+        check(full[0].kind == ChangeLine::Kind::heading && full[0].text == "Исправлено", "a subsection's heading");
+        check(full[2].kind == ChangeLine::Kind::subitem && full[2].text == "вложенное;", "a nested item");
+    }
+    check(all[3].lines.size() == 1 && all[3].lines[0].text == "Пункт.", "an item with no subsection");
+
+    const auto since = changes_between(all, parse_version("0.54.0"), parse_version("v0.54.3"));
+    check(since.size() == 2 && since[0].tag == "v0.54.2" && since[1].tag == "v0.54.1",
+          "after 0.54.0 up to 0.54.3: the released ones, newest first");
+    check(changes_between(all, std::nullopt, parse_version("0.54.1")).size() == 2, "no lower bound: from the first");
+    check(changelog_url("v0.54.2") == "https://raw.githubusercontent.com/SmileDoge/openRTS/v0.54.2/CHANGELOG.md", "the raw file at the tag");
+}
+
 void installing(const fs::path& work) {
     const auto folder = work / "game";
     const auto old_list = work / "data" / "old_files.txt";
@@ -213,6 +254,7 @@ int main() {
     fs::create_directories(work);
     versions();
     releases();
+    changelog();
     installing(work);
     own_packs(work);
     folders(work);

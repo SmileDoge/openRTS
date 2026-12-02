@@ -579,7 +579,18 @@ std::vector<std::string> utf8_arguments(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-    const auto args = utf8_arguments(argc, argv);
+    auto args = utf8_arguments(argc, argv);
+    // --mount <folder>: a content folder over the installation, as the
+    // viewer's (a copy to change without touching the installation).
+    std::vector<std::filesystem::path> mounts;
+    for (std::size_t i = 1; i + 1 < args.size();) {
+        if (args[i] == "--mount") {
+            mounts.emplace_back(std::u8string(args[i + 1].begin(), args[i + 1].end()));
+            args.erase(args.begin() + static_cast<std::ptrdiff_t>(i), args.begin() + static_cast<std::ptrdiff_t>(i) + 2);
+        } else {
+            ++i;
+        }
+    }
     std::vector<char*> pointers;
     for (const auto& a : args) pointers.push_back(const_cast<char*>(a.c_str()));
     argc = static_cast<int>(pointers.size());
@@ -594,6 +605,11 @@ int main(int argc, char** argv) {
     const std::filesystem::path root = std::filesystem::path(std::u8string(args[1].begin(), args[1].end()));
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
+    if (!mounts.empty()) {
+        int order = 1000;
+        for (const auto& extra : mounts) vfs.mount_directory(extra, {.layer = core::VfsLayer::mod, .priority = order++});
+        vfs.build_index();
+    }
 
     std::vector<core::VirtualPath> consists;
     for (const char* top : {"TRAINS/CONSISTS_RTS", "TRAINS/CONSISTS"}) {

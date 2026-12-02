@@ -87,6 +87,11 @@ struct WindowOptions {
     bool vr = false;
     // --vr-scale: the eyes' resolution over the headset's recommended one.
     float vr_scale = 1.5f;
+    // --vr-fake [WxH]: VR with a headset of openRTS's own, no OpenXR (eyes
+    // of WxH, by default a Quest 3's recommended size times --vr-scale):
+    // the VR path checked without a headset; captures too.
+    bool vr_fake = false;
+    std::uint32_t vr_fake_width = 0, vr_fake_height = 0;
     float fly_turn = 0.0f;
     // The window: in a window, borderless or full screen (--window-mode;
     // else the remembered "window_mode"; window_mode.hpp). A capture and the
@@ -153,6 +158,17 @@ struct WindowOptions {
     // repeatable): from half of capture_at on, half a second apart and in
     // order, so the DLL has the time to act.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> capture_switches;
+    // Cab switches at their own times, seconds after the capture's start
+    // (--capture-switch-at <s> <id> <state>, repeatable): a brake handle
+    // held in a position for a while, then moved on.
+    struct TimedSwitch {
+        double at = 0.0;
+        std::uint32_t id = 0, state = 0;
+    };
+    std::vector<TimedSwitch> capture_timed_switches;
+    // --capture-air: every second the driven train's air (each engine's
+    // pipe, УР, cylinder, ЭПТ), for checks of the brakes in the window.
+    bool capture_air = false;
     // The engineer in the cab's seat for the capture (--capture-cab), at
     // half of capture_at with the switches.
     bool capture_cab = false;

@@ -498,6 +498,12 @@ types 1, 2 and 4).** For each locomotive with a bound DLL (`LocoFlags &
   that kind instead (a switch with two states, a display ranging 0..1) and
   logs it once: a DLL reading the answer unchecked crashed there in a
   network game (2026-12-01).
+  The cab's InteriorWindows are mirrored as `Cabin::Windows` (2026-12-02;
+  ts.h's `ActWindow`, 92 bytes a window): `State` 1 open as the game has
+  it, `CanBeOpened` from the .sd, and the game keeps a window as it is
+  while a DLL has taken `CanBeOpened` away. A DLL that reads them
+  unchecked (an armrest that opens only by an open window) crashed on the
+  NULL array before.
 - **`_RTSGetNamedInteger(sms, 5, name)`** looks the name up in the SMS's
   named triggers; **`_RTSIsSMSTriggerOn`** answers −3 without an SMS, −2
   without its stream table, −4 for an unknown trigger (`0x439548`).

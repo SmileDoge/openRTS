@@ -301,6 +301,9 @@ private:
         double next_keep = 0.0;        // the next dated copy
         bool offered = false;          // its kept states offered once (the window)
         std::vector<std::uint8_t> doors_sent; // 0x45FC, the doors as last sent
+        // The cars of another client's train it took in here: not ours to
+        // hand over (their state here is only his train as drawn).
+        std::set<std::uint32_t> taken_uids;
     };
     // Puts an own train on the track at record.pos; `drive`: the player
     // takes it (its DLLs start in the server's state).
@@ -354,6 +357,11 @@ private:
     std::map<std::uint32_t, std::vector<net::Bytes>> handover_parts_;
     std::map<std::uint32_t, std::string> handover_pending_;
     std::uint32_t handover_seat_ = 0;
+    // Another client's trains our train took in here (by server id), as
+    // they were: both clients see the meeting and tell the server; the one
+    // it took second hears the other's coupling of a train he no longer
+    // has (testers 2026-12-01: his cab lost, the train gone from view).
+    std::map<std::uint32_t, net::SnapshotTrain> taken_remotes_;
     bool help_retry_ = false;
     void hand_over(const net::HandoverAsk& ask, TrainView& trains);
     void handover_part(const net::HandoverPart& part, TrainView& trains);

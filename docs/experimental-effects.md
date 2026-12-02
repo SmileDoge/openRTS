@@ -619,7 +619,7 @@ remembered in `viewer_state.ini` (`effect_shadows`, `effect_clusters`,
 `--effects shadows,clusters,ao,aerial,shafts | none` sets them for one run; `show-ao` shows the occlusion itself as the colour.
 
 The start menu's Graphics tab shows every one of them too, grouped, with
-its load on the CPU and the GPU, and four presets (2026-11-09,
+its load on the CPU and the GPU, and five presets (2026-11-09,
 `viewer/src/graphics_settings`; the game reads the same keys through it).
 A preset sets the sun shadows (on; distance, map size, cascades, the cab's
 map), the ambient occlusion and its quality, the lamp shadows and the cloud
@@ -627,15 +627,22 @@ shadows; the rest is left, anti-aliasing too (since 2026-11-14 a choice of
 its own: off, 2x, 4x, 8x; 2x and 8x where the video card takes them, else
 4x, `renderer::supported_sample_count`):
 
-| | Low | Medium | High (the defaults) | Ultra |
-|---|---|---|---|---|
-| shadow distance | 150 m | 250 m | 250 m | 500 m |
-| shadow map | 1024 | 2048 | 2048 | 4096 |
-| cascades | 2 | 3 | 3 | 4 |
-| cab shadow map | off | on | on | on |
-| ambient occlusion | off | low | high | high |
-| lamp shadows | 0 | 1 | 3 | 8 |
-| cloud shadows | off | on | on | on |
+| | Low | Medium | High (the defaults) | Ultra | Watt-burning |
+|---|---|---|---|---|---|
+| shadow distance | 150 m | 250 m | 250 m | 500 m | 1000 m |
+| shadow map | 1024 | 2048 | 2048 | 4096 | 4096 |
+| cascades | 2 | 3 | 3 | 4 | 4 |
+| cab shadow map | off | on | on | on | on |
+| ambient occlusion | off | low | high | high | high |
+| lamp shadows | 0 | 1 | 3 | 8 | 8 |
+| cloud shadows | off | on | on | on | on |
+| shadows by rays | as chosen | as chosen | as chosen | as chosen | on |
+| the sky's light by rays | off | off | off | off | 2 rays a pixel, 100 m |
+| the light thrown back by rays | off | off | off | off | on |
+
+"Watt-burning" (2026-12-02, its name bold and red in the menu and the
+panel): everything at its most, for the strongest video cards; the rays
+where the card has ray tracing (docs/ray-tracing.md).
 
 A setting is saved only when it changes (a default not touched stays a
 default, and follows a later version's).
@@ -1151,6 +1158,20 @@ by default. The experimental path's HDR frame, not in VR.
   one sample, against the pre-pass, without the jitter
   (`ViewerScene::draw_precipitation_late`). DLSS's upscaling modes (the
   pre-pass smaller than the output) keep them in the main pass.
+- The cab screens (КЛУБ, САУТ, МСУД ...; 2026-12-02): their text was
+  smeared by the jitter and the history. Under DLAA, and under the TAA at
+  the window's size (not TAAU), they are left out of the main pass and
+  drawn over the output in the same way, one sample, against the camera's
+  pre-pass, without the jitter (`ViewerScene::draw_screens_late`,
+  `ScreenQuadRenderer::render(..., single_sample)`). Then once more into
+  the frame the AA has read, so the bloom, the auto exposure and the light
+  kept for the rays' light thrown back see their glow: drawn over the
+  output alone, the screens had lost their bloom, and the cab its green
+  light from them (testers 2026-12-02). The bloom, the light shafts, the
+  auto exposure and the kept light come after the AA for it (DLSS: in the
+  encoder after it, the queue waiting for it on the GPU). Where the AA did
+  not run that frame, the screens are seen from that second draw. DLSS's
+  upscaling modes and TAAU keep them in the main pass.
 
 ### NVIDIA DLSS: DLAA and upscaling (2026-11-25)
 

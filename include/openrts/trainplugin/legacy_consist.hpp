@@ -264,6 +264,8 @@ struct LegacyWorld {
     // each end (one shape, two desks: the ЧС4т): the train is driven from
     // that end (RTS train +4 bit 0x40, RTS_TRAINDIR) as from a turned cab.
     bool rear_desk = false;
+    // The player's cab's InteriorWindows (1 open), in .sd order.
+    std::vector<std::uint8_t> cab_windows;
     float air_temperature = 20.0f;   // °C
     // V and Hz at the pantographs for cars whose CarState carries no line
     // (the route's electrification not modelled).

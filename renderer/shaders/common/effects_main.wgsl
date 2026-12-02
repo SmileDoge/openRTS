@@ -2,7 +2,9 @@
 @group(2) @binding(0) var<uniform> effects: Effects;
 @group(2) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(2) @binding(2) var shadow_sampler: sampler_comparison;
-@group(2) @binding(3) var ao_texture: texture_2d<f32>;
+// Layer 0: r the occlusion, g the sky seen by rays; layer 1 (with the light
+// thrown back by rays): its rgb.
+@group(2) @binding(3) var ao_texture: texture_2d_array<f32>;
 @group(2) @binding(4) var<storage, read> scene_lights: array<Light>;
 @group(2) @binding(5) var<storage, read> cluster_counts: array<u32>;
 @group(2) @binding(6) var<storage, read> cluster_lights: array<u32>;
@@ -46,7 +48,11 @@ fn effects_split_sum(n_dot_v: f32, roughness: f32) -> vec2<f32> {
 // How much of the sky's light reaches `world`: near the eye, as open as the
 // sky is round it (a tunnel: little; the scene's sky probe), from 150 m on
 // all of it (the land beyond a tunnel's mouth keeps its light).
+// With the sky seen by rays (effects.rays.y) all of it: the rays see a
+// tunnel's walls and a cab's roof themselves (taken twice, a cab lit by its
+// windows went dark).
 fn effects_sky_openness(world: vec3<f32>) -> f32 {
+    if (effects.rays.y > 0.5) { return 1.0; }
     let near = 1.0 - smoothstep(150.0, 400.0, distance(world, effects.eye.xyz));
     return mix(1.0, effects.sky_light.z, near);
 }
@@ -221,7 +227,60 @@ fn effects_ao(frag: vec4<f32>) -> f32 {
     if (effects.flags.y == 0u) { return 1.0; }
     let size = vec2<i32>(textureDimensions(ao_texture));
     let p = clamp(vec2<i32>(frag.xy), vec2<i32>(0), size - vec2<i32>(1));
-    return textureLoad(ao_texture, p, 0).r;
+    return textureLoad(ao_texture, p, 0, 0).r;
+}
+
+// The share of the sky a fragment's surface sees, by rays (effects/ray_sky,
+// beside the occlusion in ao_texture's g); 1 without them.
+fn effects_sky_seen(frag: vec4<f32>) -> f32 {
+    if (effects.rays.y < 0.5) { return 1.0; }
+    let size = vec2<i32>(textureDimensions(ao_texture));
+    let p = clamp(vec2<i32>(frag.xy), vec2<i32>(0), size - vec2<i32>(1));
+    return textureLoad(ao_texture, p, 0, 0).g;
+}
+
+// The sky seen by rays (effects_sky_seen: the share of the rays going up
+// that see it) as it hides the light of the sky's probe on a surface facing
+// `n`: the sky's part of that light alone (the sky's light from above on a
+// white surface facing up, (1 + n.y) / 2 of it, over all of it); the
+// ground's below stays, standing for what the rays down meet (where they
+// met something effects_bounce takes its place). The share hid all of it
+// before: a ceiling's few rays going up decided its light, none all of it,
+// one none, stepped with its slope (testers 2026-12-02: a cab's ceiling in
+// steps).
+fn effects_sky_seen_facing(frag: vec4<f32>, n: vec3<f32>) -> f32 {
+    let seen = effects_sky_seen(frag);
+    if (seen >= 1.0) { return 1.0; }
+    var share = clamp(0.5 + 0.5 * n.y, 0.0, 1.0);
+    if (effects.sky_light.x > 0.5) {
+        let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+        let all = dot(effects_sky_light(n), luma);
+        if (all > 1e-6) { share = clamp(dot(effects_sky_up(), luma) * share / all, 0.0, 1.0); }
+    }
+    return mix(1.0, seen, share);
+}
+
+// The light the scene throws back onto a fragment's surface, by rays
+// (effects/ray_sky: the lamps', the sun's and the sky's light on what they
+// meet, from the last frame), to be taken as the albedo takes the sky's;
+// below 0 where the ground the sky's light has under it is darker. None
+// without them.
+fn effects_bounce(frag: vec4<f32>) -> vec3<f32> {
+    if (effects.light.x < 0.5) { return vec3<f32>(0.0); }
+    let size = vec2<i32>(textureDimensions(ao_texture));
+    let p = clamp(vec2<i32>(frag.xy), vec2<i32>(0), size - vec2<i32>(1));
+    return textureLoad(ao_texture, p, 1, 0).rgb;
+}
+
+// What hides the sky's light at a fragment: the occlusion, and the sky it
+// does not see by rays, the darker of the two.
+fn effects_sky_occlusion(frag: vec4<f32>) -> f32 {
+    return min(effects_ao(frag), effects_sky_seen(frag));
+}
+
+// The same on a surface facing `n` (effects_sky_seen_facing).
+fn effects_sky_occlusion_facing(frag: vec4<f32>, n: vec3<f32>) -> f32 {
+    return min(effects_ao(frag), effects_sky_seen_facing(frag, n));
 }
 
 // The light cluster of a fragment.

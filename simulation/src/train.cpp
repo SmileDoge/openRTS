@@ -1627,13 +1627,36 @@ void Train::step() {
             i = j + 1;
         }
         for (auto& car : cars_) car.distributor_discharge = false; // this air step's
-        impl.air.step(cars_, air, dt);
-        // An engine releasing its own train brake (EngineFlags 1: the 254 in
-        // I) vents its cylinder, as in the RTS model.
+        // An engine's 254 held off its distributor (release_hold): the
+        // distributor sees its own side as it left it, filled (it takes no
+        // more of its ЗР for a cylinder held lower), the cylinder stays.
+        std::vector<float> held(n, -1.0f);
         for (std::size_t i = 0; i < n; ++i) {
             auto& car = cars_[i];
-            if (car.definition->engine && impl.controllers[i] && impl.demands[i].release_train_brake) {
-                car.cylinder = (std::max)(car.cylinder - car.definition->brakes.max_release_rate * dt, 0.0f);
+            if (car.release_hold < 0.0f) continue;
+            held[i] = car.release_hold;
+            car.cylinder = (std::max)(car.cylinder, car.distributor_channel);
+        }
+        impl.air.step(cars_, air, dt);
+        // An engine releasing its own train brake (EngineFlags 1: the 254 in
+        // I) vents its cylinder, as in the RTS model; under the realistic air
+        // it stays let off after I until the distributor releases (Крылов
+        // p. 115; testers 2026-12-01: the engine braked again once the 254
+        // sprang back from I).
+        for (std::size_t i = 0; i < n; ++i) {
+            auto& car = cars_[i];
+            const bool releasing = car.definition->engine && impl.controllers[i] && impl.demands[i].release_train_brake;
+            if (releasing) {
+                const float from = held[i] >= 0.0f ? held[i] : car.cylinder;
+                car.cylinder = (std::max)(from - car.definition->brakes.max_release_rate * dt, 0.0f);
+                car.release_hold = car.cylinder;
+            } else if (held[i] >= 0.0f) {
+                if (car.distributor_channel < 0.05f) {
+                    car.release_hold = -1.0f; // the distributor let its air out: the 254 follows it again
+                    car.cylinder = (std::min)(car.cylinder, held[i]);
+                } else {
+                    car.cylinder = held[i];
+                }
             }
         }
         // The valves a hand opened, as in the RTS model.

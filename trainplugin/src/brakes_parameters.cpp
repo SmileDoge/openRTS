@@ -204,8 +204,11 @@ simulation::CabBrakeControls cab_brake_controls(const BrakesParameters& p, const
     // The pipe opens at the ЭПК's own trip (var + 8 0x01000000, its whistle's
     // 12 s; Brakes.dll's TrainPipeRate -1.2), not at var + 32 bit 1, which
     // only cuts the train DLL's traction and has more sources than the ЭПК.
+    // And at the train's DLL's forced emergency (var + 32 bit 0x40, set
+    // each step it wants it: Brakes.dll's TrainPipeRate -1.2 and EPTValue
+    // -1; the BTO's own description, V5.0.0, names it so).
     c.emergency = valve.combined == 2 || on(ids.emergency) || (exchange.flags & 0x01000000u) != 0 ||
-                  std::any_of(p.stop_valves.begin(), p.stop_valves.end(), on);
+                  (exchange.before & 0x40u) != 0 || std::any_of(p.stop_valves.begin(), p.stop_valves.end(), on);
     c.keep_equalising = (exchange.before & 0x4000u) != 0;
     const auto independent = [&](const std::int32_t id, const std::int32_t cock) -> std::optional<simulation::IndependentPosition> {
         if (id < 0 || (cock >= 0 && state(cock) == 0)) return std::nullopt;
@@ -230,7 +233,15 @@ simulation::CabBrakeControls cab_brake_controls(const BrakesParameters& p, const
         else if (position >= 2) c.ep_hold_asked = true;
     }
     c.multiple_unit = p.multiple_unit;
-    c.sensor418 = on(ids.sensor418);
+    // The 418 powered as Brakes.dll has it: its switch (BR_418PID) at 1 or
+    // 3 alone, the KEY reverser's "Назад" and "Вперёд" (the ВЛ82М's, the
+    // 2ТЭ10М's: 0 the key out, 2 its "0"). Taken as any state over 0, the
+    // reverser at "0" left it on, and "Обрыв ТМ" with its traction cut stayed
+    // (testers 2026-12-01).
+    {
+        const int s418 = state(ids.sensor418);
+        c.sensor418 = s418 == 1 || s418 == 3;
+    }
     c.sounds_130 = p.sounds_130;
     c.sounds_224 = p.sounds_224;
     c.independent_sounds = !p.cabs.empty() && p.cabs.front().independent >= 0;

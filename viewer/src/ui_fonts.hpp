@@ -5,6 +5,7 @@
 
 namespace openrts::viewer {
 
+using ui::bold_font;
 using ui::large_font;
 using ui::map_label_font;
 using ui::title_font;

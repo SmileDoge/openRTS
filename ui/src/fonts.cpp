@@ -35,6 +35,13 @@ void load_fonts() {
         }
     }
     if (!loaded) io.Fonts->AddFontDefault();
+    for (const char* file : {"C:/Windows/Fonts/consolab.ttf", "C:/Windows/Fonts/courbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"}) {
+        if (!loaded || !std::filesystem::is_regular_file(file)) continue;
+        if (auto* font = io.Fonts->AddFontFromFileTTF(file, 15.0f, nullptr, ranges)) {
+            bold_font() = font;
+            break;
+        }
+    }
     // Map labels (Track control station names; RTS: Arial 16, here a little
     // larger for today's screens).
     for (const char* file : {"C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}) {

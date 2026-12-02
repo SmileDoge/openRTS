@@ -1448,8 +1448,10 @@ void NetSession::hand_over(const net::HandoverAsk& ask, TrainView& trains) {
     }
     const auto state = trains.own_state(own.train);
     if (state.empty()) return;
+    // Cars of another's train ours took in here go as 0: his own state of
+    // them is his, not our drawing of them.
     std::string text = "cars=";
-    for (const auto& car : own.record.cars) text += std::to_string(car.uid) + ' ';
+    for (const auto& car : own.record.cars) text += std::to_string(own.taken_uids.contains(car.uid) ? 0u : car.uid) + ' ';
     text += '\n';
     text += state;
     std::uint32_t seat = 0;
@@ -1652,25 +1654,37 @@ void NetSession::helper_streams(TrainView& trains, const double t) {
         }
         dllhost::Writer w(buffer.data(), static_cast<std::uint32_t>(buffer.size()));
         dllhost::write(w, *out);
-        if (w.overflow()) continue;
+        if (w.overflow()) {
+            trains.helper_keep_triggers(car, *out);
+            continue;
+        }
         net::Bytes packed(4 + compressBound(w.size()));
         const std::uint32_t size = w.size();
         std::memcpy(packed.data(), &size, 4);
         uLongf length = static_cast<uLongf>(packed.size() - 4);
-        if (compress2(packed.data() + 4, &length, buffer.data(), size, Z_BEST_SPEED) != Z_OK) continue;
+        if (compress2(packed.data() + 4, &length, buffer.data(), size, Z_BEST_SPEED) != Z_OK) {
+            trains.helper_keep_triggers(car, *out);
+            continue;
+        }
         packed.resize(4 + length);
         auto& sent = cab_sent_[car];
-        if (sent.packed == packed && t - sent.at < 1.0 && out->sound_cab.empty()) continue;
+        bool aux_triggers = false;
+        for (const auto& aux : out->aux_sound) aux_triggers = aux_triggers || !aux.triggers.empty();
+        if (sent.packed == packed && t - sent.at < 1.0 && out->sound_cab.empty() && !aux_triggers) continue;
         // The server takes packages up to 0x3C00 bytes.
         if (packed.size() > 0x3B00) {
             std::cout << "net: the cab of car " << car + 1 << " is too big for a package (" << packed.size() << " bytes)" << std::endl;
+            trains.helper_keep_triggers(car, *out);
             continue;
         }
         sent = {packed, t};
         // The whole cab each time: a newer one takes a queued one's place
-        // (on a choked link they piled up, up to 20 a second).
+        // (on a choked link they piled up, up to 20 a second); not one with
+        // sound triggers, which would be lost (a loop its stop never reached
+        // sounded on, testers 2026-12-01).
+        const bool triggers = !out->sound_cab.empty() || aux_triggers;
         connection_->send(net::id(net::Package::helper_cab), net::encode_helper_cab({.train = driven, .car = car, .packed = std::move(packed)}),
-                          std::uint64_t{car} + 1);
+                          triggers ? 0 : std::uint64_t{car} + 1);
     }
 }
 
@@ -1731,6 +1745,9 @@ void NetSession::send_couplings(TrainView& trains) {
                 if (it->second.train != c.absorbed) continue;
                 b = it->first;
                 other = it->second.record;
+                for (const auto& car : other.cars) own->taken_uids.insert(car.uid);
+                taken_remotes_[b] = other;
+                if (taken_remotes_.size() > 8) taken_remotes_.erase(taken_remotes_.begin());
                 remotes_.erase(it);
                 break;
             }
@@ -1749,7 +1766,9 @@ void NetSession::send_couplings(TrainView& trains) {
         out.end_b = c.absorbed_ahead ? (c.absorbed_turned ? 1 : 0) : (c.absorbed_turned ? 0 : 1);
         own->record.cars = net::coupled_cars(own->record.cars, other.cars, out.end_a, out.end_b);
         own->announced = false;
-        if (connection_) connection_->send(net::id(net::Package::couple), net::encode_couple(out));
+        // OPENRTS_NET_HOLD_COUPLE (automated runs): our couplings not told,
+        // as when the other client's reaches the server first.
+        if (connection_ && !std::getenv("OPENRTS_NET_HOLD_COUPLE")) connection_->send(net::id(net::Package::couple), net::encode_couple(out));
         std::cout << "net: our train " << a << " took train " << b << " in: " << own->record.cars.size() << " cars" << std::endl;
     }
 }
@@ -1802,8 +1821,20 @@ void NetSession::coupled(const net::Coupling& c, simulation::TrackNetwork& netwo
         return;
     }
     // Another client coupled: A took B in. A's next position has every car.
-    const auto a = remotes_.find(c.a);
-    if (a == remotes_.end()) return;
+    auto a = remotes_.find(c.a);
+    if (a == remotes_.end()) {
+        // B ours (or ours till now), and A taken into it here first: the
+        // server took his coupling, A is his train again with B in it.
+        const auto taken = taken_remotes_.find(c.a);
+        if (taken == taken_remotes_.end()) return;
+        auto& again = remotes_[c.a];
+        again = {};
+        again.record = taken->second;
+        again.record.pos.reset();
+        taken_remotes_.erase(taken);
+        a = remotes_.find(c.a);
+        std::cout << "net: train " << c.a << ", taken into ours here, took ours in on the server: his again" << std::endl;
+    }
     std::vector<net::TrainCar> b_cars;
     if (const auto b = remotes_.find(c.b); b != remotes_.end()) {
         b_cars = b->second.record.cars;
@@ -1817,6 +1848,10 @@ void NetSession::coupled(const net::Coupling& c, simulation::TrackNetwork& netwo
         return;
     }
     auto& remote = a->second;
+    // B's cars as ours were here may hold A's taken in: those are A's.
+    std::erase_if(b_cars, [&](const net::TrainCar& car) {
+        return std::any_of(remote.record.cars.begin(), remote.record.cars.end(), [&](const net::TrainCar& x) { return x.uid == car.uid; });
+    });
     remote.record.cars = net::coupled_cars(remote.record.cars, b_cars, c.end_a, c.end_b);
     if (remote.train != 0) trains.remove_train(remote.train);
     remote.train = 0;
@@ -2684,7 +2719,7 @@ HandoverMerge merge_handover(const std::string& ours, const std::string& theirs,
         std::istringstream list(line.substr(5));
         std::size_t i = 0;
         for (std::uint32_t uid{}; list >> uid; ++i)
-            for (std::size_t j = 0; j < uids.size(); ++j)
+            for (std::size_t j = 0; uid != 0 && j < uids.size(); ++j)
                 if (uids[j] == uid) to[i] = j;
         break;
     }

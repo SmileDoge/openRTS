@@ -112,6 +112,7 @@ struct CarMirror {
     std::vector<abi::InternalLight> internal_lights;
     std::vector<abi::TexChange> tex_changes;
     std::vector<abi::ActDoor> cab_doors;
+    std::vector<abi::ActWindow> cab_windows;
     std::vector<abi::FreeAnimation> cab_anims;
 
     std::vector<abi::LightObj> lights;

@@ -1032,6 +1032,9 @@ struct RenderModel::Impl {
         // RTS's alpha-test reference), a share: a cut-out as good as solid
         // (a car's body, a wheel's disc) is in the ray scene as one.
         float opaque_share = 1.0f;
+        // Its texture opaque all over its triangles (not only at their
+        // middles): a cut-out the rays take as solid.
+        bool opaque_all_over = false;
         // A cut-out's own (the ray scene reads its texture's alpha): its
         // triangles' UVs (u, v of each corner) and its texture's mask layer.
         std::vector<float> ray_uvs;
@@ -2092,9 +2095,24 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
         if (draw.image < asset.textures.size() && asset.textures[draw.image].image && asset.textures[draw.image].image->width > 0) {
             const auto& image = *asset.textures[draw.image].image;
             std::uint32_t triangles = 0, opaque = 0;
+            // Opaque all over: every triangle at its middle and towards its
+            // corners and edges' middles. Its middle alone took a tree's
+            // crossed cards for solid (their middles in the leaves): its
+            // shadow by rays was the cards' squares (testers 2026-12-02).
+            bool all_opaque = true;
+            const auto opaque_at = [&](float u, float v) {
+                // Over its cut-off (a shadow drawn under a car is no caster
+                // at all: shadow_caster).
+                u -= std::floor(u);
+                v -= std::floor(v);
+                const auto x = (std::min)(static_cast<std::uint32_t>(u * static_cast<float>(image.width)), image.width - 1);
+                const auto y = (std::min)(static_cast<std::uint32_t>(v * static_cast<float>(image.height)), image.height - 1);
+                const auto at = (static_cast<std::size_t>(y) * image.width + x) * 4 + 3;
+                return at < image.pixels.size() && formats::alpha_passes(image.pixels[at], draw.ray_cutoff);
+            };
             const auto last = (std::min)(range.first_index + range.index_count, static_cast<std::uint32_t>(model.indices.size()));
             for (auto t = range.first_index; t + 2 < last; t += 3) {
-                float u = 0.0f, v = 0.0f;
+                glm::vec2 corner[3];
                 bool ok = true;
                 for (std::uint32_t k = 0; k < 3; ++k) {
                     const auto vertex = model.indices[t + k];
@@ -2102,24 +2120,26 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
                         ok = false;
                         break;
                     }
-                    u += model.vertices[vertex].uv[0] / 3.0f;
-                    v += model.vertices[vertex].uv[1] / 3.0f;
+                    corner[k] = {model.vertices[vertex].uv[0], model.vertices[vertex].uv[1]};
                 }
                 if (!ok) continue;
-                u -= std::floor(u);
-                v -= std::floor(v);
-                const auto x = (std::min)(static_cast<std::uint32_t>(u * static_cast<float>(image.width)), image.width - 1);
-                const auto y = (std::min)(static_cast<std::uint32_t>(v * static_cast<float>(image.height)), image.height - 1);
-                const auto at = (static_cast<std::size_t>(y) * image.width + x) * 4 + 3;
+                const glm::vec2 middle = (corner[0] + corner[1] + corner[2]) / 3.0f;
                 ++triangles;
-                // Opaque: over its cut-off (a shadow drawn under a car is no
-                // caster at all: shadow_caster).
-                if (at < image.pixels.size() && formats::alpha_passes(image.pixels[at], draw.ray_cutoff)) ++opaque;
+                if (opaque_at(middle.x, middle.y)) ++opaque;
+                else all_opaque = false;
+                // A little inside them: an atlas's opaque piece's edge texel
+                // next to a clear one is no hole.
+                for (std::uint32_t k = 0; k < 3 && all_opaque; ++k) {
+                    const glm::vec2 towards_corner = middle + 0.85f * (corner[k] - middle);
+                    const glm::vec2 towards_edge = middle + 0.85f * ((corner[k] + corner[(k + 1) % 3]) * 0.5f - middle);
+                    all_opaque = opaque_at(towards_corner.x, towards_corner.y) && opaque_at(towards_edge.x, towards_edge.y);
+                }
             }
             if (triangles > 0) draw.opaque_share = static_cast<float>(opaque) / static_cast<float>(triangles);
+            draw.opaque_all_over = triangles > 0 && all_opaque;
 #ifdef OPENRTS_HAS_RAY_QUERY
             // A cut-out (not all opaque): the rays read its alpha.
-            if (draw.ray_kind == formats::ShadowCaster::Kind::mask && draw.opaque_share >= 0.999f) draw.ray_kind = formats::ShadowCaster::Kind::solid;
+            if (draw.ray_kind == formats::ShadowCaster::Kind::mask && draw.opaque_all_over) draw.ray_kind = formats::ShadowCaster::Kind::solid;
             const bool transmits = draw.ray_kind == formats::ShadowCaster::Kind::transmission;
             if (ray_queries() && (draw.material.depth_write || transmits)
                 && (draw.ray_kind == formats::ShadowCaster::Kind::mask || transmits) && asset.textures[draw.image].source_path) {
@@ -2433,6 +2453,40 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         rig->matrices = model.matrices;
         rig->hierarchy = model.hierarchy;
         rig->animations = model.animations;
+        // The pantographs' own geometry (the nearest level's primitives on a
+        // PANTOGRAPH* node or under one): where each one's head is when up,
+        // for its arcs (the viewer's fit_shapes).
+        {
+            const auto pantograph = [&](std::int32_t node) {
+                for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.matrices.size() && guard <= model.matrices.size();
+                     ++guard) {
+                    const auto& name = model.matrices[static_cast<std::size_t>(node)].name;
+                    if (name.size() >= 10) {
+                        std::string head = name.substr(0, 10);
+                        for (auto& c : head) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                        if (head == "PANTOGRAPH") return true;
+                    }
+                    node = static_cast<std::size_t>(node) < model.hierarchy.size() ? model.hierarchy[static_cast<std::size_t>(node)] : -1;
+                }
+                return false;
+            };
+            std::unordered_map<std::uint32_t, std::uint32_t> kept;
+            for (const auto& draw : model.draws) {
+                if (draw.level != 0 || draw.matrix_index < 0 || !pantograph(draw.matrix_index)) continue;
+                formats::ShapeDrawRange range = draw;
+                range.first_index = static_cast<std::uint32_t>(rig->indices.size());
+                range.index_count = 0;
+                for (std::uint32_t k = 0; k < draw.index_count && draw.first_index + k < model.indices.size(); ++k) {
+                    const auto index = model.indices[draw.first_index + k];
+                    if (index >= model.vertices.size()) continue;
+                    const auto [it, added] = kept.try_emplace(index, static_cast<std::uint32_t>(rig->vertices.size()));
+                    if (added) rig->vertices.push_back(model.vertices[index]);
+                    rig->indices.push_back(it->second);
+                    ++range.index_count;
+                }
+                rig->draws.push_back(range);
+            }
+        }
         gpu->rig = std::move(rig);
         // The WHEELS* nodes' drawn height (wheel_extent), from the nearest
         // level's vertices through the node chain (MSTS row vectors).
@@ -3447,7 +3501,7 @@ void ModelRenderer::build_ray_scene() {
         return model.ray_omm[index];
     };
     const auto queue_handle = wgpuDeviceGetQueue(impl_->device);
-    if (ray_shadows_wanted()) {
+    if (ray_scene_wanted()) {
         for (const auto& queued : impl_->queue) {
             auto& model = *queued.model;
             if (!model.geometry) continue;

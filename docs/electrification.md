@@ -108,7 +108,10 @@ it; a snap as it strikes and, while it burns, a hissing buzz (pulsing at
   mid-body disconnector; testers 2026-11-30: sparks in the middle of the
   body).
 - The sounds: a mod's SOUND/OPENRTS/PANTOGRAPH/arc_snap.wav and
-  arc_buzz.wav (looped), else ones made by openRTS.
+  arc_buzz.wav (looped), else ones made by openRTS. Their checkbox in the
+  sound settings (openRTS's own sounds: "Pantograph arcs crackling and
+  buzzing", `sound_pantograph_arcs`, on by default) turns them off; the
+  arcs stay seen.
 
 ## Not done
 

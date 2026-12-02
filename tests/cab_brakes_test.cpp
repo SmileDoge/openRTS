@@ -434,6 +434,28 @@ void sounds() {
     // II, the pipe at the charge: 132 once.
     run(1.0f);
     check(heard(all, 132) == 1 && heard(all, 133) == 0, "II at the charge: 132 once");
+    {
+        // An ЭПТ step, then its power off: the release sounds (122, then
+        // 123 once let out; testers 2026-12-01: the ЭД9М's was silent).
+        Rig ep(5.0f);
+        ep.controls.ep_on = true;
+        ep.controls.ep_apply_button = true;
+        std::vector<std::uint16_t> heard_ep;
+        const auto ep_run = [&](const float seconds) {
+            for (float t = 0.0f; t < seconds - 1e-4f; t += dt) {
+                ep.out = step_cab_brakes(ep.state, ep.controls, ep.air, ep.numbers, dt);
+                heard_ep.insert(heard_ep.end(), ep.out.sounds.begin(), ep.out.sounds.end());
+            }
+        };
+        ep_run(2.0f);
+        ep.controls.ep_apply_button = false;
+        ep.controls.valve = ValvePosition::lap_feed;
+        ep_run(0.5f);
+        heard_ep.clear();
+        ep.controls.ep_on = false;
+        ep_run(10.0f);
+        check(heard(heard_ep, 122) == 1 && heard(heard_ep, 123) == 1, "ЭПТ power off after a step: its release sounds, then stops");
+    }
     // II feeding a steady pipe at the charge (making up the train's leaks):
     // no loud feed, the quiet 132 alone.
     rig.air.valve_feed = 0.3f;

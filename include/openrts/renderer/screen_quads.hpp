@@ -66,7 +66,9 @@ public:
     void set(std::vector<ScreenQuadVertex> vertices, std::vector<ScreenQuadDraw> draws, std::vector<ScreenSurface> surfaces);
     // Supersampled: draws each screen into its image (before the main pass).
     void prepare(WGPUCommandEncoder encoder);
-    void render(WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::vec3& eye);
+    // `single_sample`: over an upscaler's or the temporal AA's output (one
+    // sample, the camera's depth pre-pass), after them: the text sharp.
+    void render(WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::vec3& eye, bool single_sample = false);
 
 private:
     struct Impl;

@@ -2492,13 +2492,17 @@ private:
 bool draw_form(StartForm& form) {
     const auto& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(560.0f, 0.0f));
+    // Wide enough for its labels, the notes wrapped (testers 2026-12-01:
+    // at 560 px half the labels were cut off on the right).
+    ImGui::SetNextWindowSize(ImVec2((std::min)(900.0f, (std::max)(560.0f, io.DisplaySize.x - 40.0f)), 0.0f));
     ImGui::Begin(tr("openRTS server###start"), nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
     if (form.loading > 0) {
         ImGui::TextUnformatted(tr("Loading the route..."));
         ImGui::End();
         return ++form.loading > 2;
     }
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
     ImGui::TextUnformatted(tr("The RTS installation"));
     ImGui::SetNextItemWidth(-90.0f);
     ImGui::InputText("##root", form.root, sizeof form.root);
@@ -2551,6 +2555,8 @@ bool draw_form(StartForm& form) {
     ImGui::BeginDisabled(form.route < 0);
     if (ImGui::Button(tr("Start"), ImVec2(120.0f, 0.0f))) start = true;
     ImGui::EndDisabled();
+    ImGui::PopItemWidth();
+    ImGui::PopTextWrapPos();
     ImGui::End();
     if (start) {
         if (!parse_time_of_day(form.time)) {

@@ -1507,11 +1507,11 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             // middle of the body).
             car.pantograph_wire = 0;
             car.pantograph_head_z = car.pantograph_z;
+            std::array<float, 4> node_head_z = car.pantograph_z; // its highest node's (the probe)
             if (!rig.animations.empty() && car.pantograph_frames >= 2) {
                 const auto down = formats::animate_matrices(rig, 0, 0.0f);
                 const auto up = formats::animate_matrices(rig, 0, static_cast<float>(car.pantograph_frames - 1u));
-                const auto point = [&](const std::vector<formats::ShapeMatrix>& local, std::size_t m) {
-                    glm::vec3 p{0.0f};
+                const auto point = [&](const std::vector<formats::ShapeMatrix>& local, std::size_t m, glm::vec3 p = glm::vec3{0.0f}) {
                     for (std::size_t guard = 0; m < local.size() && guard <= local.size(); ++guard) {
                         const auto& v = local[m].values;
                         p = {p.x * v[0] + p.y * v[3] + p.z * v[6] + v[9], p.x * v[1] + p.y * v[4] + p.z * v[7] + v[10],
@@ -1532,7 +1532,7 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                     const auto head = point(up, m);
                     if (head.y > top_up[n]) {
                         top_up[n] = head.y;
-                        car.pantograph_head_z[n] = head.z;
+                        car.pantograph_head_z[n] = node_head_z[n] = head.z;
                     }
                 }
                 // Up, its highest node stands 0.3 m over the highest of it
@@ -1541,12 +1541,55 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                 // the ВЛ80С's switch stays inside the body and drops.
                 for (std::size_t n = 0; n < 4; ++n)
                     if (top_up[n] > -1e8f && top_up[n] - top_down[n] >= 0.3f) car.pantograph_wire |= static_cast<std::uint8_t>(1u << n);
+                // The head's place along the car from the pantograph's own
+                // geometry up: its highest points (within 5 cm of the top),
+                // their middle. Its highest node can be a joint (testers
+                // 2026-12-01: the ЭП1М's front arc at its knee, under the
+                // wire's height there).
+                std::array<float, 4> top_y, z_sum{};
+                std::array<int, 4> z_count{};
+                top_y.fill(-1e9f);
+                const auto number_of = [&](std::size_t m) -> int {
+                    for (std::size_t guard = 0; m < rig.hierarchy.size() && guard <= rig.hierarchy.size(); ++guard) {
+                        for (const auto& [matrix, number] : car.pantograph_nodes)
+                            if (static_cast<std::size_t>(matrix) == m) return number;
+                        const auto parent = rig.hierarchy[m];
+                        if (parent < 0) break;
+                        m = static_cast<std::size_t>(parent);
+                    }
+                    return 0;
+                };
+                std::vector<std::pair<int, glm::vec3>> points;
+                std::vector<int> numbers(rig.matrices.size(), -1);
+                for (const auto& draw : rig.draws) {
+                    if (draw.level != 0 || draw.matrix_index < 0 || static_cast<std::size_t>(draw.matrix_index) >= numbers.size()) continue;
+                    auto& number = numbers[static_cast<std::size_t>(draw.matrix_index)];
+                    if (number < 0) number = number_of(static_cast<std::size_t>(draw.matrix_index));
+                    if (number <= 0 || number > 4) continue;
+                    for (std::uint32_t k = draw.first_index; k < draw.first_index + draw.index_count && k < rig.indices.size(); ++k) {
+                        const auto index = rig.indices[k];
+                        if (index >= rig.vertices.size()) continue;
+                        const auto& v = rig.vertices[index].position;
+                        const auto at = point(up, static_cast<std::size_t>(draw.matrix_index), glm::vec3{v[0], v[1], v[2]});
+                        points.emplace_back(number, at);
+                        top_y[static_cast<std::size_t>(number - 1)] = (std::max)(top_y[static_cast<std::size_t>(number - 1)], at.y);
+                    }
+                }
+                for (const auto& [number, at] : points) {
+                    const auto n = static_cast<std::size_t>(number - 1);
+                    if (at.y < top_y[n] - 0.05f) continue;
+                    z_sum[n] += at.z;
+                    ++z_count[n];
+                }
+                for (std::size_t n = 0; n < 4; ++n)
+                    if (z_count[n] > 0) car.pantograph_head_z[n] = z_sum[n] / static_cast<float>(z_count[n]);
             } else {
                 car.pantograph_wire = 0x0F;
             }
             if (static const bool probe = std::getenv("OPENRTS_PANTO_PROBE") != nullptr; probe) {
                 std::cout << "panto heads " << car.shape.str() << ": reach the wire 0x" << std::hex << int(car.pantograph_wire) << std::dec;
-                for (std::size_t n = 0; n < 4; ++n) std::cout << " z" << (n + 1) << " " << car.pantograph_head_z[n];
+                for (std::size_t n = 0; n < 4; ++n)
+                    std::cout << " z" << (n + 1) << " " << car.pantograph_head_z[n] << " (its highest node " << node_head_z[n] << ")";
                 std::cout << std::endl;
             }
         }
@@ -2353,6 +2396,15 @@ std::optional<dllhost::CarOutput> TrainView::helper_output(const std::size_t car
     copy.light_flags.clear();
     copy.sound_cab = std::exchange(helper_triggers_[car], {});
     return copy;
+}
+
+void TrainView::helper_keep_triggers(const std::size_t car, const dllhost::CarOutput& unsent) {
+    auto& cab = helper_triggers_[car];
+    cab.insert(cab.begin(), unsent.sound_cab.begin(), unsent.sound_cab.end());
+    auto& aux = helper_aux_triggers_[car];
+    if (aux.size() < unsent.aux_sound.size()) aux.resize(unsent.aux_sound.size());
+    for (std::size_t k = 0; k < unsent.aux_sound.size(); ++k)
+        aux[k].insert(aux[k].begin(), unsent.aux_sound[k].triggers.begin(), unsent.aux_sound[k].triggers.end());
 }
 
 void TrainView::change_cab(const std::size_t car) {
@@ -9113,6 +9165,48 @@ std::string TrainView::car_menu_report() const {
     return text;
 }
 
+std::string TrainView::air_report() const {
+    std::string text;
+    char line[320];
+    const auto kind_text = [](const simulation::DistributorKind kind) {
+        return kind == simulation::DistributorKind::vr483 ? "483" : kind == simulation::DistributorKind::vr292 ? "292" : "305";
+    };
+    for (const auto& unit : units_) {
+        if (unit.role != Role::driven) continue;
+        const auto& states = unit.train->cars();
+        for (std::size_t i = 0; i < unit.cars.size() && i < states.size(); ++i) {
+            const auto& c = states[i];
+            if (!c.definition) continue;
+            if (!c.definition->engine) {
+                // A wagon: the first and the last.
+                if (i + 1 != states.size() && (i == 0 || !states[i - 1].definition->engine)) continue;
+                std::snprintf(line, sizeof line, "%scar %zu (%s) pipe %.2f aux %.2f cyl %.2f ep %.2f/%d", text.empty() ? "" : ", ", i + 1,
+                              kind_text(simulation::distributor_kind(*c.definition)), c.pipe, c.auxiliary, c.cylinder, c.ep,
+                              static_cast<int>(c.ep_command));
+                text += line;
+                continue;
+            }
+            const auto* asked = unit.train->demands_of(i);
+            const auto* out = legacy_ ? legacy_->output(i) : nullptr;
+            std::snprintf(line, sizeof line,
+                          "%scar %zu (%s) pipe %.2f aux %.2f cyl %.2f ind %.2f mr %.2f ep %.2f/%d; asks UR %.2f ep %.2f/%d systems %u; dll systems %u",
+                          text.empty() ? "" : ", ", i + 1, kind_text(simulation::distributor_kind(*c.definition)), c.pipe,
+                          c.auxiliary, c.cylinder, c.independent, c.main_reservoir, c.ep,
+                          static_cast<int>(c.ep_command), asked ? asked->equalising : -9.0f, asked ? asked->ep_value : -9.0f,
+                          asked ? static_cast<int>(asked->ep_command) : -9, asked ? static_cast<unsigned>(asked->systems) : 0u,
+                          out && out->has_engine ? static_cast<unsigned>(out->engine.systems) : 0u);
+            text += line;
+            if (asked && asked->cab_brakes) {
+                const auto& r = *asked->cab_brakes;
+                std::snprintf(line, sizeof line, " (cab: lamps %d%d%d, %.0f V %.1f A)", r.lamp_ep_on ? 1 : 0, r.lamp_ep_hold ? 1 : 0,
+                              r.lamp_ep_brake ? 1 : 0, r.ep_volts, r.ep_amps);
+                text += line;
+            }
+        }
+    }
+    return text;
+}
+
 std::string TrainView::systems_report() const {
     std::string text = std::to_string(light_glows_.size()) + " light glows, " + std::to_string(light_beams_.size()) + " beams, "
         + std::to_string(interior_lights_.size()) + " cab lamps, " + std::to_string(cab_texture_changes_) + " cab texture changes";
@@ -10733,6 +10827,9 @@ void TrainView::feed_world(const Unit& unit) {
     world.night = night_;
     world.keyboard = keyboard_;
     world.rear_desk = at_rear_desk();
+    world.cab_windows.clear();
+    if (cab_ && engineer_car_ == cab_car_)
+        for (std::size_t j = 0; j < cab_->description().windows.size(); ++j) world.cab_windows.push_back(cab_->window_wanted(j) ? 1 : 0);
     world.limits_without_tolerance = limits_without_tolerance_;
     world.klub_objects = klub_objects_;
     // The SMS objects' trigger pairs (RTSIsSMSTriggerOn): the exterior and
@@ -11168,8 +11265,17 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
             const float goal = on ? 1.0f : 0.0f;
             level = time <= 0.0f ? goal : goal > level ? (std::min)(goal, level + elapsed / time) : (std::max)(goal, level - elapsed / time);
             if (level <= 0.0f || interior_lights_.size() >= lamp_limit) continue;
-            const glm::vec3 from{lamp.position[0], lamp.position[1], lamp.position[2]};
-            glm::vec3 to{lamp.points_to[0], lamp.points_to[1], lamp.points_to[2]};
+            // The lamp as the DLL left it (its InternalLight: the ЭП2К's
+            // switches and rheostats dim it by its colour, radius and cone
+            // and move it); the .sd's without a DLL.
+            const auto* spec = out && k < out->internal_light_specs.size() ? &out->internal_light_specs[k] : nullptr;
+            const auto position = spec ? std::array<float, 3>{spec->position[0], spec->position[1], spec->position[2]} : lamp.position;
+            const auto points_to = spec ? std::array<float, 3>{spec->points_to[0], spec->points_to[1], spec->points_to[2]} : lamp.points_to;
+            const auto radius = spec ? std::array<float, 2>{spec->radius[0], spec->radius[1]} : lamp.radius;
+            const float spot_exponent = spec ? spec->spot_exponent : lamp.spot_exponent;
+            const std::uint32_t colour = spec ? spec->colour : lamp.colour;
+            const glm::vec3 from{position[0], position[1], position[2]};
+            glm::vec3 to{points_to[0], points_to[1], points_to[2]};
             if (glm::distance(from, to) < 1e-3f) to = from - glm::vec3{0.0f, 1.0f, 0.0f};
             const float reach = glm::distance(from, to);
             // Light space: z towards PointsTo, x along the car's x, y the third.
@@ -11196,13 +11302,13 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
             const bool cone = flags.find("light_cone") != std::string::npos;
             const float kind = cone ? 4.0f : flags.find("light_sphere") != std::string::npos ? 2.0f : 3.0f;
             light.kind = kind + (flags.find("positional") != std::string::npos ? 32.0f : 0.0f);
-            const float rx = (std::max)(lamp.radius[0], 0.01f), rz = (std::max)(lamp.radius[1] > 0.0f ? lamp.radius[1] : lamp.radius[0], 0.01f);
+            const float rx = (std::max)(radius[0], 0.01f), rz = (std::max)(radius[1] > 0.0f ? radius[1] : radius[0], 0.01f);
             light.size = cone ? glm::vec4{rx / reach, rz / reach, reach, lamp.source_radius} : glm::vec4{rx, rz, reach, lamp.source_radius};
             light.to_light = glm::inverse(world);
             light.direction = glm::normalize(glm::vec3{world[2]});
-            light.spot_exponent = std::clamp(lamp.spot_exponent, 0.0f, 1.0f) * 128.0f;
+            light.spot_exponent = std::clamp(spot_exponent, 0.0f, 1.0f) * 128.0f;
             light.attenuation = glm::vec4{lamp.attenuation[0], lamp.attenuation[1], lamp.attenuation[2], 0.0f};
-            const std::uint32_t c = lamp.colour;
+            const std::uint32_t c = colour;
             light.diffuse = glm::vec4{static_cast<float>((c >> 16) & 0xFFu) / 255.0f * level, static_cast<float>((c >> 8) & 0xFFu) / 255.0f * level,
                                       static_cast<float>(c & 0xFFu) / 255.0f * level, 1.0f};
             interior_lights_.push_back(light);
@@ -11455,8 +11561,16 @@ void TrainView::update_arcs(const float elapsed, const glm::vec3& eye, std::vect
 // The arcs' sounds: a snap as each strikes, and while it burns (longer than
 // a spark) its buzz looping at it, cut off as it goes out. The content's
 // SOUND/OPENRTS/PANTOGRAPH/arc_snap.wav and arc_buzz.wav (a mod's) when
-// there, else made here; the pitch a little different each time.
+// there, else made here; the pitch a little different each time. Off in
+// the sound settings (SoundExtras::pantograph_arcs): none, the burning
+// ones' buzz cut off at once.
 void TrainView::play_arcs(audio::AudioEngine& sound) {
+    if (!sound_extras().pantograph_arcs) {
+        for (const auto& [id, voice] : arc_voices_) sound.stop(voice);
+        arc_voices_.clear();
+        arc_sounds_.clear();
+        return;
+    }
     if (!arc_clip_tried_) {
         arc_clip_tried_ = true;
         const auto content = [&](const char* file) -> std::shared_ptr<const audio::AudioClip> {

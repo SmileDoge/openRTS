@@ -428,6 +428,14 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             const auto id = static_cast<std::uint32_t>(std::atoi(std::string(flags[++i]).c_str()));
             const auto state = static_cast<std::uint32_t>(std::atoi(std::string(flags[++i]).c_str()));
             options.capture_switches.emplace_back(id, state);
+        } else if (flags[i] == "--capture-switch-at" && i + 3 < flags.size()) {
+            openrts::viewer::WindowOptions::TimedSwitch s;
+            s.at = std::atof(std::string(flags[++i]).c_str());
+            s.id = static_cast<std::uint32_t>(std::atoi(std::string(flags[++i]).c_str()));
+            s.state = static_cast<std::uint32_t>(std::atoi(std::string(flags[++i]).c_str()));
+            options.capture_timed_switches.push_back(s);
+        } else if (flags[i] == "--capture-air") {
+            options.capture_air = true;
         } else if (flags[i] == "--capture-menu" && has_value) {
             const int item = std::atoi(std::string(flags[++i]).c_str());
             if (options.capture_menu) {
@@ -463,6 +471,14 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.capture_passage = static_cast<std::size_t>(std::atoi(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--vr") {
             options.vr = true;
+        } else if (flags[i] == "--vr-fake") {
+            options.vr = options.vr_fake = true;
+            unsigned w = 0, h = 0;
+            if (has_value && std::sscanf(std::string(flags[i + 1]).c_str(), "%ux%u", &w, &h) == 2) {
+                options.vr_fake_width = w;
+                options.vr_fake_height = h;
+                ++i;
+            }
         } else if (flags[i] == "--vr-scale" && has_value) {
             options.vr_scale = static_cast<float>(std::atof(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--fps-background") {

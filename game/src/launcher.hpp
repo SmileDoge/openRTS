@@ -47,8 +47,13 @@ public:
     void show_tab(std::string_view key);
     // No check for a new version at the start (--capture, --no-update-check).
     void set_update_check(bool on);
-    // Started again by an update from `version`: said in the status line.
+    // Started again by an update from `version`: said in the status line,
+    // and "What's new" shows what changed since it.
     void set_updated_from(std::string version);
+    // "What's new" once after an update (off for --capture).
+    void set_whats_new_at_start(bool on);
+    // Opens "What's new" with every version, folded (--whats-new).
+    void show_whats_new();
     // An update is installed: the window closes and the menu is started again.
     [[nodiscard]] bool wants_close() const override;
     // The Discord profile: "in the menu"; nothing while the game runs (the

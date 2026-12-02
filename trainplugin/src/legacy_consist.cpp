@@ -370,8 +370,14 @@ public:
         // The switch only on a DLL that ever sets it (some never do).
         const bool electric = engine_definition && engine_definition->kind == formats::EngineKind::electric;
         if (electric && out.engine.main_switch != 0) main_switch_seen_ = true;
-        const bool unfed = electric && ((inputs.line_voltage >= 0.0f && inputs.line_voltage < 1.0f) ||
-                                        (main_switch_seen_ && out.engine.main_switch == 0));
+        bool unfed = electric && ((inputs.line_voltage >= 0.0f && inputs.line_voltage < 1.0f) ||
+                                  (main_switch_seen_ && out.engine.main_switch == 0));
+        // A multiple unit's (a motor car with seats) compressors start some
+        // 5 s after its main switch (ВУ on DC, ВВ on AC) comes on (testers
+        // 2026-12-01).
+        if (unfed) fed_time_ = 0.0f;
+        else fed_time_ += static_cast<float>(dt);
+        if (electric && main_switch_seen_ && inputs.definition && inputs.definition->passenger_capacity > 0.0f && fed_time_ < 5.0f) unfed = true;
         if (outputs->cold || wrong_line || unfed) {
             demands.main_reservoir_rate = 0.0f;
             if (wrong_line || unfed) compressor_ = false;
@@ -697,6 +703,7 @@ private:
     bool compressor_ = false;
     bool dll_compressor_ = false; // its DLL's compressor sound on (12, not yet 13)
     bool main_switch_seen_ = false; // its DLL has set its main switch on (ElectricEngine::MainSwitch)
+    float fed_time_ = 0.0f;         // s its main switch and line have fed it
     float air_trace_time_ = 0.0f;  // OPENRTS_AIR_TRACE: since the last line
     LegacyConsist::CompressorCodes compressor_codes_; // its scripts' compressor loop codes
     float last_dll_ur_{};      // the DLL's УР at the last step
@@ -1077,11 +1084,25 @@ BuiltCar build_spec(const core::Vfs& vfs, const std::filesystem::path& cache_roo
                             c.door_names.push_back(u16(door.name));
                             c.door_groups.push_back(door.global_id);
                         }
+                        for (const auto& window : cab.windows) {
+                            c.window_names.push_back(u16(window.name));
+                            c.window_can_open.push_back(window.can_open ? 1 : 0);
+                        }
                         c.signal_lights = static_cast<std::uint32_t>(cab.signalization.lights.size());
                         c.signal_aspects = static_cast<std::uint32_t>(cab.signalization.aspects.size());
                         c.signal_scripted = cab.signalization.scripted;
                         c.switch_count = cab.switch_count;
-                        for (const auto& lamp : cab.lights) c.internal_light_groups.push_back(lamp.global_id);
+                        for (const auto& lamp : cab.lights) {
+                            c.internal_light_groups.push_back(lamp.global_id);
+                            dllhost::LampSpec spec{.colour = lamp.colour, .spot_exponent = lamp.spot_exponent};
+                            for (std::size_t a = 0; a < 3; ++a) {
+                                spec.position[a] = lamp.position[a];
+                                spec.points_to[a] = lamp.points_to[a];
+                            }
+                            spec.radius[0] = lamp.radius[0];
+                            spec.radius[1] = lamp.radius[1];
+                            c.internal_light_specs.push_back(spec);
+                        }
                         for (const auto& change : cab.texture_changes) {
                             c.tex_change_images.push_back(change.texture);
                             c.tex_change_groups.push_back(change.values[1]);
@@ -1440,6 +1461,10 @@ bool LegacyConsist::step(double dt, const std::vector<const simulation::Train*>&
     request.air_temperature = world.air_temperature;
     request.night = world.night ? 1 : 0;
     request.keyboard = world.keyboard ? 1 : 0;
+    if (!world.cab_windows.empty() && player_ < cars_.size()) {
+        request.cab_windows_car = static_cast<std::uint32_t>(player_);
+        request.cab_windows = world.cab_windows;
+    }
     // RTS's train direction (train +4 bit 0x40): the way the player's cab
     // faces, its car turned or its Cabin ( x 1 ) turned in it. The leading
     // cab gets the signal (Cabin::Signal), and DLLs read it (RTS_TRAINDIR,
@@ -1843,6 +1868,9 @@ std::vector<std::int8_t> valve_states(const formats::CabSwitch& control) {
         if (has("\xd1\x8d\xd0\xba\xd1\x81\xd1\x82\xd1\x80")) return 6;                       // экстр
         if (has("\xd0\xb7\xd0\xb0\xd0\xbc\xd0\xb5\xd0\xb4\xd0\xbb")) return 4;               // замедл: Va
         if (braking && has("\xd1\x8d\xd0\xbf\xd1\x82")) return 4;                            // торможение ЭПТ: VЭ
+        // "[электрическое торможение]" (the ЧС2's VЭ): its step was taken
+        // for V, the pipe vented under the ЭПТ (testers 2026-12-01).
+        if (braking && has("\xd1\x8d\xd0\xbb\xd0\xb5\xd0\xba\xd1\x82\xd1\x80")) return 4; // электр(опневматическое) торможение: VЭ
         if (has("\xd0\xbf\xd0\xbe\xd0\xb5\xd0\xb7\xd0\xb4")) return 1;                       // поезд
         if (has("\xd0\xbf\xd0\xb5\xd1\x80\xd0\xb5\xd0\xba\xd1\x80")) {                     // перекр
             return has("\xd0\xb1\xd0\xb5\xd0\xb7") ? 2 : 3;                                       // без питания: III
@@ -2328,6 +2356,14 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         // vigilance, still loaded; openRTS's
         // САУТ puts it there before Run and only sets it.
         if ((p.settings.setup & 1) && !(var_bits(88) & 0x20000u)) car.state.saut_flags &= ~0x20000u;
+        // The way the train runs as the player's cab faces (RTS train +4
+        // bit 0x40: the car's turn, its Cabin ( x 1 ), a rear desk): the
+        // КЛУБ's "reversed" (var + 4 0x800), by which its screen and САУТ
+        // take the items ahead or behind (testers 2026-12-01: from the
+        // 2ЭС4К's "b" section, its cab turned in a car that is not, САУТ
+        // named crossings and platforms once past them).
+        if (request.train_direction) car.state.device &= ~simulation::klub_device::reversed;
+        else car.state.device |= simulation::klub_device::reversed;
         // openRTS's САУТ (PB_SETUP 1) in the КЛУБ's step: what it reads.
         std::vector<simulation::SautInputs::Cab> saut_cabs;
         if (p.settings.setup & 1) {
@@ -2347,7 +2383,10 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             u.milepost = out.engine.milepost; // Engine::CurrentMilepost (simulation/milepost.hpp)
             u.signal_name = signal_name; // Cabin::Signal's (+136) RTSSignalData name
             u.items = items;
-            u.flipped = (input.flags & 1u) != 0;
+            // The items are the train's (ahead of its front, behind its
+            // rear): the way the player's cab faces picks them, through the
+            // КЛУБ's "reversed" below, not the car's turn again.
+            u.flipped = false;
             u.keys = car.saut_keys;
             for (std::size_t c = 0; c < p.cabs.size(); ++c)
                 saut_cabs.push_back({.working = static_cast<int>(c) == working,

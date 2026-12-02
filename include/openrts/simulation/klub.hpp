@@ -232,6 +232,10 @@ struct KlubState {
     float redraw{}, blink{}, powered_time{}; // + 284, + 300, + 304
     float yellow_run{};                   // + 332, m
     float own_limit{};                    // + 336, km/h
+    // openRTS's: how far the signal that gave КЖ was at the last step (-1
+    // none). Opened without codes (a shunting signal) it keeps giving КЖ
+    // until the train passes it; К only past it (the testers, 2026-12-02).
+    float kzh_distance = -1.0f;
     // _Run's: the ALSN delay, the aspect before, the ЭПК part's last aspect
     // and АЛС-ЕН count, КОН.
     std::uint32_t accepted_aspect = 7, accepted_count{}; // + 72, + 248
@@ -337,6 +341,15 @@ enum class KlubWhy : std::uint8_t {
 // tests: the game has no setting for it since 2026-11-29 (testers: the
 // САУТ always brakes). Read each step.
 inline bool& saut_service_braking() {
+    static bool on = true;
+    return on;
+}
+
+// The signal that gave КЖ opened without codes (a shunting signal) keeps
+// giving КЖ until the train passes it; К only past it (testers 2026-12-02:
+// the real track's coding). False: К at once, as Brakes.dll and the old RTS
+// (the shadow against Brakes.dll's golden runs). Read each step.
+inline bool& klub_kzh_until_passed() {
     static bool on = true;
     return on;
 }
