@@ -176,11 +176,22 @@ struct State {
 
     void load() {
         std::string why;
-        install = find_zds(why);
-        if (!install) {
-            install_problem = why;
-        } else {
-            routes = zds_routes(*install);
+        std::cout << "zds: looking for ZDSimulator" << std::endl;
+        // A failure here (a Steam library that cannot be read, a name the
+        // file system refuses) leaves the window without ZDS, with the why,
+        // not a crash (testers 2026-12-02: 0xE06D7363 before the first line).
+        try {
+            install = find_zds(why);
+            if (!install) {
+                install_problem = why;
+            } else {
+                std::cout << "zds: ZDSimulator in " << utf8(install->game) << ", reading its routes" << std::endl;
+                routes = zds_routes(*install);
+            }
+        } catch (const std::exception& e) {
+            install_problem = std::string("could not read it: ") + e.what();
+            install.reset();
+            routes.clear();
         }
         std::cout << "zds: ZDSimulator " << (install ? utf8(install->game) : "not found: " + install_problem) << ", " << routes.size() << " routes"
                   << std::endl;

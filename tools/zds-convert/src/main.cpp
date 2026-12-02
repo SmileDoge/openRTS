@@ -30,6 +30,7 @@
 // Exit code 0: done; 1: the route could not be read; 2: no ZDSimulator from
 // Steam or the route is not one of it.
 
+#include <exception>
 #include <algorithm>
 #include <cstdint>
 #include <cctype>
@@ -142,6 +143,19 @@ void start_log() {
     GetLocalTime(&now);
     std::printf("openrts-zds-convert %04u-%02u-%02u %02u:%02u:%02u\n", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
     SetUnhandledExceptionFilter(log_crash);
+    // A C++ exception nobody caught: its text, not only 0xE06D7363.
+    std::set_terminate([] {
+        try {
+            if (const auto e = std::current_exception()) std::rethrow_exception(e);
+            std::fputs("CRASH: terminate without an exception\n", stdout);
+        } catch (const std::exception& e) {
+            std::fprintf(stdout, "CRASH: exception: %s\n", e.what());
+        } catch (...) {
+            std::fputs("CRASH: an unknown exception\n", stdout);
+        }
+        std::fflush(stdout);
+        std::abort();
+    });
 }
 #endif
 
