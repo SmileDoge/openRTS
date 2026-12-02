@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <ctime>
 #include <future>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -293,13 +294,12 @@ struct GameShell::State {
         const std::string_view text = state.stage ? state.stage : "";
         if (text.find("cab") != std::string_view::npos) return 3;
         if (text.find("train") != std::string_view::npos) return 2;
-        if (text.find("route") != std::string_view::npos) return 1;
-        const auto value = build_progress.load();
-        if (value < 0.15f) return 0;
-        if (value < 0.55f) return 1;
-        if (value < 0.78f) return 2;
-        if (value < 0.92f) return 3;
-        return 4;
+        // The viewer streams the world last, so its "Loading the route" is
+        // the tail of the load, not the route reading the CPU part did.
+        // Take the stage from the very progress the bar shows: mapping the
+        // stage text kept the counter at 02 / 05 for that whole tail.
+        const auto value = loading_progress();
+        return std::clamp(static_cast<int>(value * static_cast<float>(stage_count)), 1, stage_count - 1);
     }
 
     [[nodiscard]] float loading_progress() const {
@@ -327,7 +327,16 @@ struct GameShell::State {
         if (audio) audio->set_volume(next.volume);
         clock_pending = true;
         load_started = std::chrono::steady_clock::now();
-        loading_tip = static_cast<std::size_t>(load_started.time_since_epoch().count()) % std::size(launch_facts);
+        // The steady clock's ticks are multiples of fifty here, so its
+        // count modulo the facts' number was always zero: the same fact on
+        // every launch. Draw from random_device and never repeat the last.
+        std::random_device random;
+        std::uniform_int_distribution<std::size_t> pick(0, std::size(launch_facts) - 1);
+        const auto previous_tip = loading_tip;
+        loading_tip = pick(random);
+        if (loading_tip == previous_tip && std::size(launch_facts) > 1) {
+            loading_tip = (loading_tip + 1) % std::size(launch_facts);
+        }
         paused = false;
         pause_settings = false;
         pause_full_settings = false;
