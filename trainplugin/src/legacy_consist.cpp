@@ -635,22 +635,14 @@ private:
                 sounds->push_back(static_cast<std::uint16_t>(brakes_.sounds_224 ? 3121 : 121));
             }
         }
-        const bool sensor418_by_483 = inputs.definition && simulation::sensor418_fitted(*inputs.definition);
-        const bool sensor418_off = inputs.definition && inputs.definition->brakes.sensor418 == false;
         const simulation::CabBrakeAir air{
             .pipe = inputs.train_pipe,
             .main_reservoir = inputs.main_reservoir,
             .cylinder = inputs.cylinder,
             .independent = inputs.independent,
             .valve_feed = inputs.valve_feed,
-            // The distributor's channels decide the 418 only on a 483 (or
-            // none where the .eng says ORTSBrakeSensor418 ( 0 )); another
-            // locomotive whose Brakes.dll has a 418 switch (the 2ТЭ10's,
-            // the ВЛ80's: a 292 inferred, no 483 given) takes the pipe's
-            // fall, as Brakes.dll: its lamp never lit with the realistic air
-            // (testers 2026-12-02).
-            .distributor_known = (inputs.realistic_air && sensor418_by_483) || sensor418_off,
-            .sensor418_fitted = sensor418_by_483,
+            .distributor_known = inputs.realistic_air,
+            .sensor418_fitted = inputs.definition && simulation::sensor418_fitted(*inputs.definition),
             .distributor_channel = inputs.distributor_channel,
             .distributor_discharge = inputs.distributor_discharge,
         };
