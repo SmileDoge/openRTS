@@ -10,7 +10,9 @@
 #include <string>
 #include <utility>
 
+#include <openrts/formats/rolling_stock.hpp>
 #include <openrts/script/luau.hpp>
+#include <openrts/simulation/auto_mode.hpp>
 #include <openrts/simulation/distributor.hpp>
 
 #ifndef OPENRTS_SOURCE_DIR
@@ -42,6 +44,173 @@ openrts::simulation::DistributorCar car_of(const openrts::simulation::Distributo
     car.mass = 70000.0f;
     car.full_cylinder = 3.8f;
     return car;
+}
+
+// The freight cars' auto mode 265А-1 (simulation/auto_mode.hpp), after the
+// testers' specification of 2026-12-03: the ТЦ at full service by the load,
+// the masses, the damper, and the relay behind a ВР 483 on its medium mode
+// with the pipe held to a program (lap with a leak, release, the mountain
+// mode's steps, a jump of the load).
+void auto_mode_checks() {
+    using namespace openrts::simulation;
+    constexpr float mpa = 0.0980665f; // a kgf/cm² in MPa
+    const auto in_mpa = [&](const float atm) { return atm * mpa; };
+    const auto text = [](const float value) { return std::to_string(value); };
+
+    // 1-3: the ТЦ at full service by the load.
+    check(std::abs(in_mpa(auto_mode_full_cylinder(0.0f, 24000.0f)) - 0.135f) < 0.001f, "auto mode: empty, 0.135 MPa");
+    check(std::abs(in_mpa(auto_mode_full_cylinder(1.0f, 24000.0f)) - 0.32f) < 0.001f, "auto mode: loaded, 0.32 MPa");
+    check(std::abs(in_mpa(auto_mode_full_cylinder(0.5f, 24000.0f)) - 0.29f) < 0.001f, "auto mode: half, 0.29 MPa");
+    check(std::abs(in_mpa(auto_mode_full_cylinder(0.6f, 24000.0f)) - 0.32f) < 0.001f, "auto mode: 60 %, the plateau's 0.32 MPa");
+    check(std::abs(auto_mode_control_full * mpa - 0.32f) < 1e-4f, "auto mode: the 483's medium mode gives its line 0.32 MPa");
+    float last = 0.0f;
+    bool rising = true;
+    for (int k = 0; k <= 100; ++k) {
+        const float p = auto_mode_full_cylinder(static_cast<float>(k) / 100.0f, 24000.0f);
+        rising = rising && p >= last - 1e-6f;
+        last = p;
+    }
+    check(rising, "auto mode: the ТЦ never falls as the load grows");
+    // The empty car's by its tare (732-ЦВ-ЦЛ, table 10).
+    check(std::abs(in_mpa(auto_mode_full_cylinder(0.0f, 30000.0f)) - 0.16f) < 0.001f, "auto mode: tare 27-32 t, 0.15-0.17 MPa");
+    check(std::abs(in_mpa(auto_mode_full_cylinder(0.0f, 34000.0f)) - 0.19f) < 0.001f, "auto mode: tare 32-36 t, 0.18-0.20 MPa");
+    check(std::abs(in_mpa(auto_mode_full_cylinder(0.0f, 40000.0f)) - 0.22f) < 0.001f, "auto mode: tare 36-45 t, 0.21-0.23 MPa");
+
+    // The masses: Open Rails's keys, else by the axles; the load is the
+    // freight's share of what the car carries, not the mass over the gross.
+    const auto wagon = [](const std::string& body) {
+        return openrts::formats::parse_wagon("Wagon ( w\n Type ( Freight )\n Size ( 3m 4m 14m )\n BrakeSystemType ( \"Air_single_pipe\" )\n" + body +
+                                             ")");
+    };
+    const auto keyed = wagon(" Mass ( 50t )\n NumWheels ( 8 )\n ORTSFreightAnims ( WagonEmptyWeight ( 22t ) FreightWeightWhenFull ( 70t ) )\n");
+    const auto keyed_masses = auto_mode_masses(keyed);
+    check(std::abs(keyed_masses.tare - 22000.0f) < 1.0f && std::abs(keyed_masses.gross - 92000.0f) < 1.0f,
+          "auto mode: WagonEmptyWeight and FreightWeightWhenFull give the tare and the gross (" + text(keyed_masses.tare) + ", " +
+              text(keyed_masses.gross) + ")");
+    const auto empty = wagon(" Mass ( 24t )\n NumWheels ( 8 )\n");
+    const auto empty_masses = auto_mode_masses(empty);
+    check(std::abs(empty_masses.tare - 24000.0f) < 1.0f && std::abs(empty_masses.gross - 94000.0f) < 1.0f &&
+              auto_mode_load(empty.mass, empty_masses) == 0.0f,
+          "auto mode: an empty car's file gives its tare, the load 0");
+    const auto half = wagon(" Mass ( 60t )\n NumWheels ( 8 )\n");
+    const auto half_masses = auto_mode_masses(half);
+    check(std::abs(half_masses.tare - 26000.0f) < 1.0f && std::abs(auto_mode_load(half.mass, half_masses) - 0.5f) < 1e-4f,
+          "auto mode: a four-axle car of 60 t, tare 26 t and gross 94 t: half loaded");
+    const auto six = wagon(" Mass ( 141t )\n NumWheels ( 12 )\n");
+    check(std::abs(auto_mode_masses(six).gross - 141000.0f) < 1.0f && auto_mode_load(six.mass, auto_mode_masses(six)) == 1.0f,
+          "auto mode: a six-axle car of 141 t, loaded");
+    check(auto_mode_fitted(empty), "auto mode: a freight car with the 483 has it");
+    check(!auto_mode_fitted(openrts::formats::parse_wagon("Wagon ( w\n Type ( Carriage )\n Mass ( 50t )\n)")), "auto mode: not a coach");
+
+    // The damper: the whole travel in 30 s at a steady pace, no overshoot;
+    // none set yet: the load at once.
+    check(step_auto_mode_damper(-1.0f, 0.7f, 0.01f) == 0.7f, "auto mode: the damper starts at the load");
+    float set = 0.0f, highest = 0.0f;
+    for (int k = 0; k < 1500; ++k) {
+        set = step_auto_mode_damper(set, 1.0f, 0.01f);
+        highest = (std::max)(highest, set);
+    }
+    check(std::abs(set - 0.5f) < 0.01f, "auto mode: the damper half way in 15 s (" + text(set) + ")");
+    for (int k = 0; k < 2000; ++k) {
+        set = step_auto_mode_damper(set, 1.0f, 0.01f);
+        highest = (std::max)(highest, set);
+    }
+    check(set == 1.0f && highest <= 1.0f, "auto mode: the damper there in 30 s, no further");
+
+    // The 483 on medium and the relay, the pipe held to a program.
+    constexpr float h = 1.0f / 600.0f;
+    struct Rig {
+        DistributorState s{};
+        float cylinder = 0.0f;
+        float load = -1.0f;
+    };
+    const auto device = [](const bool mountain) {
+        DistributorCar car;
+        car.kind = DistributorKind::vr483;
+        car.full_cylinder = auto_mode_control_full;
+        car.auxiliary_volume = distributor_auxiliary_volume(DistributorKind::vr483);
+        car.cylinder_volume = auto_mode_control_volume;
+        car.load = DistributorLoad::medium;
+        car.mountain = mountain;
+        return car;
+    };
+    const auto run = [&](Rig& r, const DistributorCar& car, const float pipe, const float u, const float seconds, const float leak = 0.0f,
+                         float* lowest = nullptr, float* top = nullptr) {
+        for (int k = 0; k < static_cast<int>(seconds / h); ++k) {
+            r.s.pipe = pipe;
+            step_distributor(r.s, car, 0.0f, -1.0f, h);
+            r.load = step_auto_mode_damper(r.load, u, h);
+            step_auto_mode_relay(r.cylinder, r.s.auxiliary, auto_mode_target(r.s.cylinder, auto_mode_full_cylinder(r.load, 24000.0f)),
+                                 car.auxiliary_volume, distributor_cylinder_volume, h);
+            r.cylinder = (std::max)(r.cylinder - leak / 60.0f * h, 0.0f);
+            if (lowest) *lowest = (std::min)(*lowest, r.cylinder);
+            if (top) *top = (std::max)(*top, r.cylinder);
+        }
+    };
+    const auto charged = [&](const bool mountain) {
+        Rig r;
+        r.s.pipe = r.s.auxiliary = r.s.reference = 5.0f;
+        run(r, device(mountain), 5.0f, 0.0f, 120.0f);
+        return r;
+    };
+    for (const float u : {0.0f, 0.5f, 1.0f}) {
+        Rig r = charged(false);
+        r.load = u;
+        run(r, device(false), 3.5f, u, 60.0f);
+        const float want = auto_mode_full_cylinder(u, 24000.0f);
+        check(std::abs(r.cylinder - want) < 0.03f,
+              "auto mode: full service at " + text(u * 100.0f) + " % fills the ТЦ to " + text(in_mpa(r.cylinder)) + " MPa (" + text(in_mpa(want)) + ")");
+    }
+    {
+        // 4: lap with a leak of 0.6 atm a minute: the relay fills it again
+        // from the ЗР while the 483 holds its line.
+        Rig r = charged(false);
+        r.load = 1.0f;
+        run(r, device(false), 3.5f, 1.0f, 60.0f);
+        const float zr = r.s.auxiliary;
+        float lowest = 99.0f;
+        run(r, device(false), 3.5f, 1.0f, 120.0f, 0.6f, &lowest);
+        check(lowest > auto_mode_control_full - 0.05f, "auto mode: lap holds the ТЦ against a leak (" + text(lowest) + ")");
+        check(r.s.auxiliary < zr - 0.1f, "auto mode: the leak's air comes from the ЗР (" + text(zr) + " -> " + text(r.s.auxiliary) + ")");
+        // 5: released by the pipe back at 5, and stays released.
+        run(r, device(false), 5.0f, 1.0f, 60.0f);
+        check(r.cylinder < 0.05f, "auto mode: the 483 releasing lets the ТЦ out (" + text(r.cylinder) + ")");
+        float top = 0.0f;
+        run(r, device(false), 5.0f, 1.0f, 120.0f, 0.0f, nullptr, &top);
+        check(top < 0.01f, "auto mode: released, the ТЦ is not filled again (" + text(top) + ")");
+    }
+    {
+        // The mountain mode's graduated release: the pipe up from 3.5 to
+        // 4.2 brings the ТЦ down part of the way, and it holds there.
+        Rig r = charged(true);
+        r.load = 1.0f;
+        run(r, device(true), 3.5f, 1.0f, 60.0f);
+        run(r, device(true), 4.2f, 1.0f, 40.0f);
+        const float part = r.cylinder;
+        float lowest = 99.0f, top = 0.0f;
+        run(r, device(true), 4.2f, 1.0f, 30.0f, 0.0f, &lowest, &top);
+        check(part > 0.3f * auto_mode_control_full && part < 0.75f * auto_mode_control_full && top - lowest < 0.05f,
+              "auto mode: a release step in mountain mode lets the ТЦ part of the way down and holds it (" + text(part) + ")");
+        run(r, device(true), 5.0f, 1.0f, 90.0f);
+        check(r.cylinder < 0.05f, "auto mode: mountain mode, released fully at the РК (" + text(r.cylinder) + ")");
+    }
+    {
+        // 6: the load jumps from empty to loaded while braked: the ТЦ climbs
+        // with the damper, steadily, without overshooting.
+        Rig r = charged(false);
+        r.load = 0.0f;
+        run(r, device(false), 3.5f, 0.0f, 60.0f);
+        const float from = r.cylinder;
+        float previous = r.cylinder, worst_fall = 0.0f, top = 0.0f;
+        for (int k = 0; k < 50; ++k) {
+            run(r, device(false), 3.5f, 1.0f, 1.0f, 0.0f, nullptr, &top);
+            worst_fall = (std::max)(worst_fall, previous - r.cylinder);
+            previous = r.cylinder;
+            if (k == 4) check(r.cylinder < from + 0.3f * (auto_mode_control_full - from), "auto mode: a load's jump reaches the ТЦ slowly");
+        }
+        check(std::abs(r.cylinder - auto_mode_control_full) < 0.03f && worst_fall < 1e-4f && top < auto_mode_control_full + 0.03f,
+              "auto mode: after the damper's travel the loaded ТЦ, never falling back, no overshoot (" + text(r.cylinder) + ")");
+    }
 }
 
 } // namespace
@@ -386,6 +555,7 @@ int main() {
         }
         check(slow_discharges == 0, name + ": an overcharge going makes no additional discharge");
     }
+    auto_mode_checks();
     if (failures == 0) std::cout << "distributor: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

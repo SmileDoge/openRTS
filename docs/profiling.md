@@ -193,6 +193,13 @@ by day, 2026-11-23, was that). For GPU times: `--fps-limit 0 --no-vsync
 front), several runs, the median. Shader variants without a build:
 `--shader-dir` (docs/shaders.md).
 
+**What changes from frame to frame** (flicker, a smear in motion):
+`--capture-series <count>` takes that many frames in a row from
+`--capture-at` on, kept in memory and written at the end as
+`<name>-000.ppm` on (the log gives each one's time after the last); at
+30 and 120 fps (`--fps-background`) the same second shows how the frame
+rate changes it.
+
 ### The night (2026-11-23)
 
 Testers' reports of 2026-11-16 (a night scenario on ultra with many

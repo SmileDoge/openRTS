@@ -8,6 +8,7 @@
 
 #include <openrts/simulation/track_geometry.hpp>
 #include <openrts/simulation/track_traveller.hpp>
+#include <openrts/ui/text.hpp>
 
 namespace openrts::server {
 namespace {
@@ -242,9 +243,8 @@ StationRoutes StationRoutes::build(const simulation::TrackNetwork& network, cons
             if (first && at) out.starts_by_point_[*first].push_back({r, reverse, *at});
         }
     }
-    out.summary_ = std::to_string(out.points_.size()) + " route points (" + std::to_string(placed) + " on the track), " +
-                   std::to_string(out.routes_.size()) + " station routes, " + std::to_string(out.paths_.size()) + " paths (" +
-                   std::to_string(laid) + " laid)";
+    out.summary_ = ui::trf("%zu route points (%zu on the track), %zu station routes, %zu paths (%zu laid)", out.points_.size(), placed,
+                           out.routes_.size(), out.paths_.size(), laid);
     return out;
 }
 

@@ -48,7 +48,11 @@ fn ray_sky_blur(@builtin(global_invocation_id) id: vec3<u32>) {
     var pixels = 0.0;
     for (var y = -2; y <= 2; y = y + 1) {
         for (var x = -2; x <= 2; x = x + 1) {
-            let q = clamp(p + vec2<i32>(x, y), vec2<i32>(0), dims - 1);
+            let q = p + vec2<i32>(x, y);
+            // Off the frame: none (the edge's pixel taken again in their
+            // place counted its rays three times: one that met a lit screen
+            // a bright dot along the frame's edge, testers 2026-12-03).
+            if (any(q < vec2<i32>(0)) || any(q >= dims)) { continue; }
             let depth = view_depth_of(textureLoad(scene_depth, q, 0));
             // Within 1% (and 2 cm) of where the plane has it: the same surface.
             let expected = centre + dot(slope, vec2<f32>(f32(q.x - p.x), f32(q.y - p.y)));

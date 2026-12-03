@@ -9,6 +9,8 @@
 
 #include <openrts/formats/ace_file.hpp>
 
+#include "ui_text.hpp"
+
 namespace openrts::viewer {
 namespace {
 
@@ -28,7 +30,7 @@ constexpr float drop_size = 4.0f;
 [[nodiscard]] std::uint32_t upload(renderer::GlowSpriteRenderer& sprites, const core::Vfs& vfs, const core::VirtualPath& path) {
     const auto decoded = formats::decode_ace_rgba(vfs, path);
     if (!decoded.ok()) {
-        std::cout << "effect texture " << path.str() << ": " << decoded.error << '\n';
+        std::cout << trf("effect texture %s: %s", path.str().c_str(), decoded.error.c_str()) << '\n';
         return 0;
     }
     const auto& image = *decoded.image;

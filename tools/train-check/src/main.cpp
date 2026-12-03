@@ -38,6 +38,8 @@ int brakes_survey(const core::Vfs& vfs);
 int cab_check(const core::Vfs& vfs, const std::vector<std::string>& args);
 int shape_check(const core::Vfs& vfs, const std::vector<std::string>& args);
 int prim_flags_check(const core::Vfs& vfs, const std::vector<std::string>& args);
+int wheel_survey(const core::Vfs& vfs, const std::vector<std::string>& args);
+int wheel_profile(const core::Vfs& vfs, const std::vector<std::string>& args);
 }
 
 namespace {
@@ -104,7 +106,7 @@ int brake_ratio(const core::Vfs& vfs, const std::vector<std::string>& folders) {
     return 0;
 }
 
-// --charge <wagons> <folder/eng>[!] ... <folder/wag> [--realistic]: the
+// --charge <wagons> <folder/eng>[!] ... <folder/wag> [--realistic] [--auto-mode]: the
 // engines (the first is the master, keyboard driven, no DLL) and `wagons`
 // of the wagon, standing; how long the air takes (docs/train.md): from
 // empty, and released after VI with the pipe empty. The cars' times: the
@@ -114,6 +116,10 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     const auto realistic_flag = std::find(args.begin(), args.end(), "--realistic");
     const bool realistic = realistic_flag != args.end();
     if (realistic) args.erase(realistic_flag);
+    // --auto-mode: the freight cars' auto mode 265А-1 (TrainSettings::freight_auto_mode).
+    const auto auto_flag = std::find(args.begin(), args.end(), "--auto-mode");
+    const bool auto_mode = auto_flag != args.end();
+    if (auto_mode) args.erase(auto_flag);
     // --condition <1..10>: the brakes' condition (seed 1); at the end the
     // pipe's fall in III and IV.
     int condition = 0;
@@ -122,7 +128,7 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         args.erase(flag, flag + 2);
     }
     if (args.size() < 3) {
-        std::fprintf(stderr, "--charge <wagons> <folder/eng>[!] ... <folder/wag> [--realistic] [--condition <1..10>]\n");
+        std::fprintf(stderr, "--charge <wagons> <folder/eng>[!] ... <folder/wag> [--realistic] [--auto-mode] [--condition <1..10>]\n");
         return 2;
     }
     const auto count = static_cast<std::size_t>(std::atoi(args[0].c_str()));
@@ -161,6 +167,7 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     auto network = simulation::straight_test_track(length + 2000.0);
     simulation::Train train(cars);
     if (realistic) train.set_brake_model(simulation::BrakeModel::realistic);
+    train.set_freight_auto_mode(auto_mode);
     if (condition > 0) train.set_brake_condition(condition, 1u);
     std::string error;
     if (!network || !train.place(*network, 1, length + 100.0, true, &error)) {
@@ -172,8 +179,8 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         std::fprintf(stderr, "no engine to drive\n");
         return 2;
     }
-    std::printf("train: %zu cars (%zu wagons), %.0f t, %.0f m; %s air\n", cars.size(), count, mass / 1000.0, train.length(),
-                realistic ? "realistic" : "RTS");
+    std::printf("train: %zu cars (%zu wagons), %.0f t, %.0f m; %s air%s\n", cars.size(), count, mass / 1000.0, train.length(),
+                realistic ? "realistic" : "RTS", auto_mode ? ", the freight cars' auto mode" : "");
     const auto n = train.cars().size();
     // The run: until every figure came or 30 min; a line every 30 s.
     const auto run = [&](const char* what) {
@@ -645,6 +652,8 @@ int main(int argc, char** argv) {
         return cab_check(vfs, std::vector<std::string>(argv + 3, argv + argc));
     }
     if (argc > 2 && std::string(argv[2]) == "--brakes-survey") return brakes_survey(vfs);
+    if (argc > 2 && std::string(argv[2]) == "--wheels") return wheel_survey(vfs, std::vector<std::string>(argv + 3, argv + argc));
+    if (argc > 2 && std::string(argv[2]) == "--wheel-profile") return wheel_profile(vfs, std::vector<std::string>(argv + 3, argv + argc));
     if (argc > 2 && std::string(argv[2]) == "--dll") {
         return dll_check(vfs, root, std::vector<std::string>(argv + 3, argv + argc));
     }

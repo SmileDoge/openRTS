@@ -191,6 +191,13 @@ void components() {
     check(std::abs(pantos.rise[0] - 0.75f) < 1e-6f && std::abs(pantos.rise[1] - 0.25f) < 1e-6f, "one going down as the other goes up");
     pantos.step(1.0f, 0.0f);
     check(pantos.rise[0] == 0.0f && pantos.rise[1] == 1.0f, "a raise time of 0 counts as 0.1 s");
+    // Up to 8 (RTS's PantoNum 1..8; testers 2026-12-03: 5 rose with 7).
+    pantos.wanted = 0b0001'0000;
+    pantos.step(1.0f, 0.0f);
+    check(pantos.rise[4] == 1.0f && pantos.rise[6] == 0.0f && pantos.rise[1] == 0.0f, "pantograph 5 alone, not 7");
+    pantos.wanted = 0b1000'0000;
+    pantos.step(1.0f, 0.0f);
+    check(pantos.rise[7] == 1.0f && pantos.rise[5] == 0.0f && pantos.rise[4] == 0.0f, "pantograph 8 alone, not 6");
     cars.release(a);
     check(!cars.find_components(a), "released: its components gone with it");
     bool thrown = false;

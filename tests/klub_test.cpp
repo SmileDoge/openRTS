@@ -40,6 +40,8 @@ struct Rig {
     float limit = 120.0f * kmh;
     float next_limit = -1.0f, next_distance = -1.0f;
     bool epk_key = true, powered = true;
+    bool rb_held = false, rbs_held = false;
+    float alsn_frequency = 0.0f; // the route's ALSN frequency, Hz (0 unknown)
     KlubInputs::ElectronicMap ek; // openRTS's map's answer (not given: Brakes.dll's way)
     std::vector<std::uint16_t> sounds;
     // One step; the signals and the next post come closer as it runs.
@@ -56,6 +58,9 @@ struct Rig {
         in.epk_key = epk_key;
         in.keys = keys;
         in.rb = rb;
+        in.rb_held = rb_held;
+        in.rbs_held = rbs_held;
+        in.alsn_frequency = alsn_frequency;
         in.ek = ek;
         step_klub(state, settings, in, out);
         sounds.insert(sounds.end(), out.sounds.begin(), out.sounds.end());
@@ -328,6 +333,79 @@ void test_kzh_then_white_is_red() {
     shunt.speed = 0.0f;
     shunt.run(6.0f);
     check(shunt.signals.size() == 1 && shunt.state.signal.aspect[0] == 0, "past it, no codes: К");
+    // The ВК standing on К with the РБ or the РБС held: Б (the real КЛУБ-У
+    // takes the РБС too; testers 2026-12-03).
+    for (const bool rbs : {false, true}) {
+        Rig red;
+        red.signals.front().aspect[0] = 1;
+        red.run(6.0f);
+        red.signals = {};
+        red.run(6.0f);
+        (rbs ? red.rbs_held : red.rb_held) = true;
+        red.press(KlubKey::vk);
+        red.run(0.6f);
+        check(red.state.signal.aspect[0] == 2 && red.state.permitted > 0.0f && red.state.permitted <= 43.5f,
+              std::string("the ВК on К with the ") + (rbs ? "РБС" : "РБ") + " held: Б (aspect " +
+                  std::to_string(red.state.signal.aspect[0]) + ", permitted " + std::to_string(red.state.permitted) + ")");
+    }
+}
+
+// The ALSN's frequency (openRTS's; testers 2026-12-03): the route's at the
+// start and in the ЭК mode, the F key's without the ЭК (25, 50, 75 in turn);
+// another than the route's for 6 s, no codes: Б after З or Ж, К after КЖ.
+void test_frequency() {
+    Rig rig;
+    rig.alsn_frequency = 25.0f;
+    rig.run(6.0f);
+    check(rig.state.frequency == 25 && rig.state.signal.aspect[0] == 7, "the route's 25 Hz from the start: З");
+    rig.sounds.clear();
+    rig.press(KlubKey::frequency);
+    check(rig.state.frequency == 50 && rig.heard(3197) && rig.heard(3199), "F without the ЭК: 50 Hz, the key's sounds");
+    rig.run(5.5f);
+    check(!klub_codes_lost(rig.state) && rig.state.signal.aspect[0] == 7, "another frequency: the codes still taken for 6 s");
+    rig.run(1.0f);
+    check(klub_codes_lost(rig.state), "past 6 s: the codes lost");
+    rig.run(6.0f); // ALSN_DELAY 5 s
+    check(rig.state.signal.aspect[0] == 2 && rig.state.permitted > 0.0f && rig.state.permitted <= 43.5f,
+          "no codes after З: Б (aspect " + std::to_string(rig.state.signal.aspect[0]) + ", permitted " + std::to_string(rig.state.permitted) + ")");
+    {
+        KlubScreen screen;
+        auto state = rig.state;
+        state.redraw = 0.0f;        // a redraw's step
+        state.powered_time = 30.0f; // its start screen gone
+        draw_klub(state, rig.settings, {}, screen);
+        check(screen.bil[16].text == u"50ГЦ", "the screen shows the frequency chosen");
+    }
+    rig.press(KlubKey::frequency);
+    check(rig.state.frequency == 75, "F: 75 Hz");
+    rig.press(KlubKey::frequency);
+    check(rig.state.frequency == 25 && !klub_codes_lost(rig.state), "F: 25 Hz again, the route's: the codes back");
+    rig.run(6.0f);
+    check(rig.state.signal.aspect[0] == 7, "З again");
+    // КЖ, the frequency changed: К.
+    Rig kzh;
+    kzh.alsn_frequency = 50.0f;
+    kzh.signals.front().aspect[0] = 1;
+    kzh.run(6.0f);
+    check(kzh.state.signal.aspect[0] == 1, "КЖ");
+    kzh.press(KlubKey::frequency);
+    kzh.run(12.5f);
+    check((kzh.state.signal.aspect[0] == 0 || kzh.state.signal.aspect[0] == 8) && kzh.state.permitted == 0.0f,
+          "no codes after КЖ: К, 0 km/h");
+    // The ЭК mode: the route's, F changes nothing.
+    Rig ek;
+    ek.alsn_frequency = 25.0f;
+    ek.track(1);
+    ek.press(KlubKey::frequency);
+    check(klub_ek(ek.state) && ek.state.frequency == 25, "the ЭК: F keeps the route's frequency");
+    ek.alsn_frequency = 50.0f;
+    ek.run(0.1f);
+    check(ek.state.frequency == 50, "the ЭК: the route's frequency as it changes");
+    // Not known (Brakes.dll's golden runs): no check.
+    Rig unknown;
+    unknown.press(KlubKey::frequency);
+    unknown.run(12.0f);
+    check(!klub_codes_lost(unknown.state) && unknown.state.signal.aspect[0] == 7, "the route's frequency unknown: codes always");
 }
 
 void test_rising_limit_waits() {
@@ -402,6 +480,7 @@ int main() {
     test_saut_service_braking();
     test_own_limit_clears();
     test_kzh_then_white_is_red();
+    test_frequency();
     test_rising_limit_waits();
     test_kon();
     test_unpowered();

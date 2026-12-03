@@ -16,8 +16,13 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/signal_script.hpp>
 #include <openrts/net/wire.hpp>
+#include <openrts/ui/text.hpp>
 
 namespace openrts::server {
+
+// The notes and results in the interface language (ui/src/text_console.cpp).
+using ui::tr;
+using ui::trf;
 
 namespace {
 
@@ -117,7 +122,7 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     }
     const auto path = core::VirtualPath::parse("ROUTES/" + folder);
     if (!path || !r.vfs_.is_directory(*path)) {
-        error = "no route " + route + " under " + root.string() + "/ROUTES";
+        error = trf("no route %s under %s/ROUTES", route.c_str(), root.string().c_str());
         return nullptr;
     }
     r.route_ = *path;
@@ -129,7 +134,7 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     std::string network_error;
     r.network_ = simulation::TrackNetwork::load(r.vfs_, r.route_, &network_error);
     if (!r.network_) {
-        error = "track database: " + network_error;
+        error = trf("track database: %s", network_error.c_str());
         return nullptr;
     }
     const auto& database = r.network_->database();
@@ -138,7 +143,7 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     const auto electrification = formats::load_route_electrification(r.vfs_, r.route_);
     if (electrification.has_types) r.counts_.substations = static_cast<std::uint32_t>(electrification.types.substations.size());
     if (electrification.has_database) r.counts_.sections = static_cast<std::uint32_t>(electrification.database.sections.size());
-    if (!electrification.error.empty()) r.notes_.push_back("electrification: " + electrification.error);
+    if (!electrification.error.empty()) r.notes_.push_back(trf("electrification: %s", electrification.error.c_str()));
     if (electrification.has_types && electrification.has_database)
         r.electrification_ = std::make_unique<simulation::Electrification>(electrification, *r.network_);
 
@@ -148,14 +153,14 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     if (config.ok()) {
         auto scripts = formats::load_signal_scripts(r.vfs_, r.route_, config);
         for (const auto& script : scripts.scripts) {
-            if (!script.ok()) r.notes_.push_back("signal script " + script.name + " did not compile");
+            if (!script.ok()) r.notes_.push_back(trf("signal script %s did not compile", script.name.c_str()));
         }
         r.signal_config_ = std::make_shared<formats::SignalConfig>(config);
         r.signal_scripts_ = std::make_shared<formats::SignalScriptFile>(std::move(scripts));
         r.signals_ = std::make_unique<simulation::SignalSystem>(*r.network_, r.signal_config_, r.signal_scripts_,
                                                                 world_signals(r.vfs_, r.route_));
     } else {
-        r.notes_.push_back("sigcfg: " + config.error + "; the server runs without signals");
+        r.notes_.push_back(trf("sigcfg: %s; the server runs without signals", config.error.c_str()));
     }
 
     for (auto& p : formats::load_train_paths(r.vfs_, r.route_)) {
@@ -172,15 +177,15 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
             std::ifstream input(saved, std::ios::binary);
             const std::string bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
             r.route_database_ = formats::parse_route_database(bytes);
-            r.notes_.push_back("the route database saved by the server: " + saved.string());
+            r.notes_.push_back(trf("the route database saved by the server: %s", saved.string().c_str()));
         } else {
             r.route_database_ = formats::load_route_database(r.vfs_, r.route_);
         }
-        if (!r.route_database_.ok()) r.notes_.push_back("route database: " + r.route_database_.error);
+        if (!r.route_database_.ok()) r.notes_.push_back(trf("route database: %s", r.route_database_.error.c_str()));
     }
     const auto& route_database = r.route_database_;
     r.station_routes_ = StationRoutes::build(*r.network_, route_database);
-    if (!route_database.routes.empty()) r.notes_.push_back("station routes: " + r.station_routes_.summary());
+    if (!route_database.routes.empty()) r.notes_.push_back(trf("station routes: %s", r.station_routes_.summary().c_str()));
     // The signals' names from the route database, on their TDB items as
     // the game shows them (Ctrl+F7: RTS's match, else the nearest item).
     for (const auto& [item, unit] : formats::match_signal_units(database_of(*r.network_), route_database)) {
@@ -250,10 +255,8 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
             signals.restore_defaults(u);
             ++by_mode[static_cast<int>(value.mode)];
         }
-        r.signal_modes_ = std::to_string(signals.unit_count()) + " signal units: " + std::to_string(by_mode[2]) + " automatic block, " +
-                          std::to_string(by_mode[1]) + " open, " + std::to_string(by_mode[0]) + " manual from the route database (" +
-                          std::to_string(route_database.signal_units.size()) + " SignalUnits); " + std::to_string(without) +
-                          " without one (manual, at what their script gives with no train)";
+        r.signal_modes_ = trf("%zu signal units: %zu automatic block, %zu open, %zu manual from the route database (%zu SignalUnits); %zu without one (manual, at what their script gives with no train)",
+                              signals.unit_count(), by_mode[2], by_mode[1], by_mode[0], route_database.signal_units.size(), without);
     }
     return result;
 }
@@ -268,11 +271,11 @@ std::filesystem::path ServerRoute::placements_folder() const {
 
 bool ServerRoute::save_signal_defaults(std::string& result) {
     if (!signals_ || !signals_->dispatched()) {
-        result = "the route's signals did not load";
+        result = tr("the route's signals did not load");
         return false;
     }
     if (data_.empty()) {
-        result = "the server has no data folder (--data)";
+        result = tr("the server has no data folder (--data)");
         return false;
     }
     const auto& signals = *signals_;
@@ -324,7 +327,7 @@ bool ServerRoute::save_signal_defaults(std::string& result) {
     std::string error;
     const auto bytes = formats::write_route_database(original, out, error);
     if (bytes.empty()) {
-        result = "the route database could not be written: " + error;
+        result = trf("the route database could not be written: %s", error.c_str());
         return false;
     }
     std::filesystem::create_directories(path.parent_path(), fs_error);
@@ -337,11 +340,11 @@ bool ServerRoute::save_signal_defaults(std::string& result) {
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     if (!output) {
-        result = "could not write " + path.string();
+        result = trf("could not write %s", path.string().c_str());
         return false;
     }
-    result = std::to_string(out.signal_units.size()) + " signal units and " + std::to_string(out.shown_as_normal.size()) +
-             " types shown as normal saved to " + path.string();
+    result = trf("%zu signal units and %zu types shown as normal saved to %s", out.signal_units.size(), out.shown_as_normal.size(),
+                 path.string().c_str());
     return true;
 }
 
@@ -404,11 +407,11 @@ ConsistTrain ServerRoute::consist(const std::string_view name, const std::uint32
     const auto consist = formats::load_consist(vfs_, name);
     if (!consist.ok()) {
         ConsistTrain out;
-        out.error = "consist " + std::string(name) + ": " + consist.error;
+        out.error = trf("consist %s: %s", std::string(name).c_str(), consist.error.c_str());
         return out;
     }
     auto out = cars(consist.entries, consist.max_velocity, number);
-    if (out.cars.empty() && out.error.empty()) out.error = "consist " + std::string(name) + " has no cars";
+    if (out.cars.empty() && out.error.empty()) out.error = trf("consist %s has no cars", std::string(name).c_str());
     return out;
 }
 
@@ -419,7 +422,7 @@ ConsistTrain ServerRoute::consist_of(const std::vector<std::string>& names, cons
         const auto consist = formats::load_consist(vfs_, name);
         if (!consist.ok()) {
             ConsistTrain out;
-            out.error = "consist " + name + ": " + consist.error;
+            out.error = trf("consist %s: %s", name.c_str(), consist.error.c_str());
             return out;
         }
         entries.insert(entries.end(), consist.entries.begin(), consist.entries.end());
@@ -471,7 +474,7 @@ ConsistTrain ServerRoute::cars(const std::vector<formats::ConsistEntry>& entries
         if (out.top_speed <= 0.0f && definition->engine && definition->engine->max_velocity > 0.0f) out.top_speed = definition->engine->max_velocity;
     }
     if (max_velocity > 0.0f) out.top_speed = max_velocity;
-    if (out.cars.empty() && out.error.empty()) out.error = "no cars";
+    if (out.cars.empty() && out.error.empty()) out.error = tr("no cars");
     return out;
 }
 

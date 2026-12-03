@@ -1,4 +1,5 @@
 #include "viewer_state.hpp"
+#include "ui_text.hpp"
 
 #include <openrts/core/installation.hpp>
 #include <openrts/core/user_data.hpp>
@@ -54,7 +55,7 @@ void move_in_older_files(const fs::path& to) {
             if (fs::is_directory(from / folder, error))
                 fs::copy(from / folder, to / folder, fs::copy_options::recursive | fs::copy_options::skip_existing, error);
         }
-        std::cout << "settings: copied from " << from.string() << " to " << to.string() << std::endl;
+        std::cout << trf("settings: copied from %s to %s", from.string().c_str(), to.string().c_str()) << std::endl;
         return;
     }
 }

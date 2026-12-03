@@ -865,6 +865,12 @@ void ConsolePanel::dispatching(NetSession& net, TrainView& trains, TrackControl*
             ImGui::SameLine();
             if (ImGui::Button(tr("Set the route")) && signal_[0]) net.send_command("route " + id + " " + std::string(signal_));
             ImGui::SameLine();
+            // The same as a shunting order (onto cars there, 5 m short of
+            // them) or a reception by the invitation signal (2026-12-03).
+            if (ImGui::Button(tr("Shunting order")) && signal_[0]) net.send_command("route " + id + " shunt " + std::string(signal_));
+            ImGui::SameLine();
+            if (ImGui::Button(tr("By the invitation signal")) && signal_[0]) net.send_command("route " + id + " invite " + std::string(signal_));
+            ImGui::SameLine();
             const auto* waiting = net.console_waiting(chosen->id);
             ImGui::BeginDisabled(chosen->route_junctions == 0 && !waiting);
             if (ImGui::Button(tr("Cancel the route"))) net.send_command("route " + id + " cancel");
@@ -877,11 +883,51 @@ void ConsolePanel::dispatching(NetSession& net, TrainView& trains, TrackControl*
                 ImGui::SameLine();
                 if (ImGui::SmallButton(tr("Do not wait"))) net.send_command("route " + id + " cancel");
             }
+            // A route given up as the train approached: its junctions held
+            // a while more (on the map in red).
+            if (const auto* releasing = net.console_releasing(chosen->id)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s",
+                                   trf("Route given up as the train approached: junctions %s held %d:%02d more",
+                                       net::to_utf8(releasing->why).c_str(), static_cast<int>(releasing->waited / 60),
+                                       static_cast<int>(releasing->waited % 60))
+                                       .c_str());
+            }
             ImGui::TextDisabled("%s", tr("Several signal names in turn give a route through them. The junctions stay set until the train's rear has passed them."));
         }
         ImGui::EndTable();
     }
     if (ImGui::CollapsingHeader(tr("Every train's queue"))) all_queues(net, *state);
+    // Routes without a train (2026-12-03): from a signal to a signal by
+    // their names; the first train onto one takes it. Listed, cancelled.
+    if (net.free_routes_server() && ImGui::CollapsingHeader(tr("Routes without a train"))) {
+        ImGui::SetNextItemWidth(120.0f);
+        ImGui::InputTextWithHint("##free_from", tr("from signal"), free_from_, sizeof free_from_);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(200.0f);
+        ImGui::InputTextWithHint("##free_to", tr("to signal (several: through them)"), free_to_, sizeof free_to_);
+        ImGui::BeginDisabled(!free_from_[0] || !free_to_[0]);
+        const auto set = [&](const char* label, const char* word, const char* id) {
+            if (ImGui::Button((std::string(label) + id).c_str()))
+                net.send_command(std::string("route from ") + word + free_from_ + " " + free_to_);
+        };
+        set(tr("Train order"), "", "##free_train");
+        ImGui::SameLine();
+        set(tr("Shunting order"), "shunt ", "##free_shunt");
+        ImGui::SameLine();
+        set(tr("By the invitation signal"), "invite ", "##free_invite");
+        ImGui::EndDisabled();
+        const auto& routes = net.console_free_routes();
+        if (routes.empty()) ImGui::TextDisabled("%s", tr("none"));
+        for (const auto& f : routes) {
+            const char* kind = f.kind == 1 ? tr("shunting order") : f.kind == 2 ? tr("by the invitation signal") : tr("train order");
+            const auto label = net::to_utf8(f.label);
+            const auto who = f.train ? trf("taken by train %u", net.train_number(f.train) ? net.train_number(f.train) : f.train) : std::string(tr("no train yet"));
+            ImGui::TextUnformatted(trf("%s, %s, %s", label.c_str(), kind, who.c_str()).c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton((std::string(tr("Cancel")) + "##free" + std::to_string(f.number)).c_str()))
+                net.send_command("route free " + std::to_string(f.number) + " cancel");
+        }
+    }
 }
 
 void ConsolePanel::route_setting(NetSession& net, const net::ConsoleState& state) {

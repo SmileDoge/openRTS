@@ -6,9 +6,18 @@
 // the car the eye rides in moved with it, effects.previous_riding), up to
 // effects.sky_history.y frames.
 //
+// Which of the two a pixel is: a train's (its point in the trains' own
+// depth, `moving_depth`) is looked for where its car took it first, the
+// rest where it stood. Tried still first, a cab's desk or wall along the way
+// it runs passed for the same surface a little further on, and the light
+// kept slid along it each frame: at 90 fps blotches dragged behind, at 30
+// the step was too long to pass and the car's move was taken (testers
+// 2026-12-03).
+//
 // Lag: what the last frame had is held within the spread of this frame's
 // round the pixel (its mean, give or take 1.5 times its deviation, taken 5
-// pixels apart: each a box of its own, effects/ray_sky_blur's), and the
+// pixels apart: each a box of its own, effects/ray_sky_blur's; or the
+// pixel's own deviation over the frames, if more), and the
 // further it had to be moved, the fewer frames it counts for (as ReBLUR's
 // anti-lag): a lamp turned on, a tunnel's mouth comes through in a few
 // frames, a still scene keeps them all.
@@ -26,12 +35,17 @@
 @group(0) @binding(2) var fresh: texture_2d_array<f32>;
 @group(0) @binding(3) var history: texture_2d_array<f32>;
 @group(0) @binding(4) var kept_out: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(5) var moving_depth: texture_depth_2d;
 
 const luma = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 // The world point (the effects' space) of pixel `p` (effects/ray_common's).
 fn keep_world_at(p: vec2<i32>, size: vec2<f32>) -> vec3<f32> {
-    let d = textureLoad(scene_depth, p, 0);
+    return keep_world_of(p, size, textureLoad(scene_depth, p, 0));
+}
+
+// The world point of pixel `p` at depth `d`.
+fn keep_world_of(p: vec2<i32>, size: vec2<f32>, d: f32) -> vec3<f32> {
     let uv = (vec2<f32>(p) + vec2<f32>(0.5)) / size;
     let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     let v = effects.inv_projection * ndc;
@@ -107,10 +121,20 @@ fn ray_sky_keep(@builtin(global_invocation_id) id: vec3<u32>) {
     let far = distance(world, effects.eye.xyz);
     var kept = Kept(0.0, 0.0, 0.0, vec3<f32>(0.0), 0.0, 0.0);
     if (effects.sky_history.x > 0.5) {
-        kept = kept_from(world);
-        // Not there: a point of the car the eye rides in, where the car was.
-        if (kept.weight < 0.25) {
+        // A train's point: the trains' depth has it there too.
+        let md = textureLoad(moving_depth, p, 0);
+        var train = false;
+        if (md != 0.0 && md != 1.0) {
+            let train_far = distance(keep_world_of(p, vec2<f32>(dims), md), effects.eye.xyz);
+            train = abs(train_far - far) <= 0.005 * far + 0.01;
+        }
+        if (train) {
+            // Where the car the eye rides in took it (another train's: as
+            // good a guess as any), else where it stood.
             kept = kept_from((effects.previous_riding * vec4<f32>(world, 1.0)).xyz);
+            if (kept.weight < 0.25) { kept = kept_from(world); }
+        } else {
+            kept = kept_from(world);
         }
     }
     let light_now = dot(thrown_now, luma);
@@ -138,7 +162,17 @@ fn ray_sky_keep(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         mean = mean / max(boxes, 1.0);
         let deviation = sqrt(max(square / max(boxes, 1.0) - mean * mean, vec4<f32>(0.0)));
-        let reach = deviation * 1.5 + vec4<f32>(vec3<f32>(0.002 + 0.02 * abs(mean.rgb)), 0.01);
+        // Nor nearer than the pixel's own spread over the frames (its
+        // moments): a few rays now and then meeting a small bright thing (a
+        // lit screen, a gauge), all of this frame's boxes round it may have
+        // met nothing; held to them, the glow's fringe went out every few
+        // frames, the nearer the fewer rays a pixel (testers 2026-12-03).
+        let light_was_kept = dot(kept.thrown, luma);
+        let over_frames = sqrt(max(vec2<f32>(kept.seen_square - kept.seen * kept.seen,
+                                             kept.light_square - light_was_kept * light_was_kept), vec2<f32>(0.0)));
+        let thrown_spread = over_frames.y * kept.thrown / max(light_was_kept, 1e-5);
+        let reach = max(deviation * 1.5, vec4<f32>(thrown_spread, over_frames.x) * 1.5)
+                    + vec4<f32>(vec3<f32>(0.002 + 0.02 * abs(mean.rgb)), 0.01);
         let held_seen = clamp(kept.seen, mean.a - reach.a, mean.a + reach.a);
         let held_thrown = clamp(kept.thrown, mean.rgb - reach.rgb, mean.rgb + reach.rgb);
         // How far it was moved, in deviations: so many fewer frames.

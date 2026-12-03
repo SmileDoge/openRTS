@@ -1,6 +1,7 @@
 #include <openrts/renderer/terrain_renderer.hpp>
 
 #include <openrts/core/profile.hpp>
+#include <openrts/ui/text.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -688,8 +689,9 @@ struct TerrainRenderer::Impl {
             }
             if (!texture.view) {
                 texture.failed = true;
-                std::cout << "terrain texture '" << path->str() << "': "
-                          << (decoded.ok() ? std::string("upload failed") : decoded.error) << '\n';
+                std::cout << ui::trf("terrain texture '%s': %s", path->str().c_str(),
+                                     decoded.ok() ? ui::tr("upload failed") : decoded.error.c_str())
+                          << '\n';
             }
         }
         if (texture.view) return texture.view;

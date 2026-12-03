@@ -2,6 +2,9 @@
 
 #include <openrts/core/virtual_path.hpp>
 
+#include "text_tables.hpp"
+
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <string_view>
@@ -11,10 +14,11 @@
 namespace openrts::ui {
 namespace {
 
-UiLanguage current = UiLanguage::russian;
+// Read by every thread that writes the log.
+std::atomic<UiLanguage> current{UiLanguage::russian};
 
 const std::unordered_map<std::string_view, const char*>& russian() {
-    static const std::unordered_map<std::string_view, const char*> table{
+    static std::unordered_map<std::string_view, const char*> table{
         {"Track control (Ctrl+Alt+F7)", "Трек-контроль (Ctrl+Alt+F7)"},
         {"A train here may have several owners: a coupling or the dispatcher makes a player one; each sits in his own cab.",
          "Здесь у поезда может быть несколько владельцев: совладельцем делает сцепка или диспетчер; каждый сидит в своей кабине."},
@@ -290,8 +294,27 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Take branch %u", "Вести по ветви %u"},
         {"Any branch (the shortest way)", "Любая ветвь (кратчайший путь)"},
         {"Remove the last point to pass", "Убрать последнюю точку прохода"},
-        {"Confirm and set: train order", "Подтвердить и задать: поездной порядок"},
-        {"Confirm and set: shunting order", "Подтвердить и задать: маневровый порядок"},
+        {"By the invitation signal", "По пригласительному"},
+        {"Set the train order", "Задать поездной маршрут"},
+        {"Set the shunting order", "Задать маневровый маршрут"},
+        {"Set the reception by the invitation signal", "Задать приём по пригласительному"},
+        {"shunting order", "маневровый"},
+        {"by the invitation signal", "по пригласительному"},
+        {"train order", "поездной"},
+        {"signal %u", "светофор %u"},
+        {"Route %s (%s), taken by train %u", "Маршрут %s (%s), его взял поезд %u"},
+        {"Route %s (%s), no train yet", "Маршрут %s (%s), поезда пока нет"},
+        {"Setting a route from signal %s (no train: the first train onto it takes it)", "Задание маршрута от светофора %s (без поезда: его возьмёт первый поезд, вошедший на него)"},
+        {"Route from signal %s (no train)", "Маршрут от светофора %s (без поезда)"},
+        {"Route from this signal (no train)", "Маршрут от этого светофора (без поезда)"},
+        {"Cancel route %s", "Отменить маршрут %s"},
+        {"Route %s, taken by train %u", "Маршрут %s, его взял поезд %u"},
+        {"Route %s, no train yet", "Маршрут %s, поезда пока нет"},
+        {"Routes without a train", "Маршруты без поезда"},
+        {"from signal", "от светофора"},
+        {"to signal (several: through them)", "до светофора (несколько — через них)"},
+        {"taken by train %u", "его взял поезд %u"},
+        {"no train yet", "поезда пока нет"},
         {"Cancel setting the route", "Отменить задание маршрута"},
         {"Set a route", "Задать маршрут"},
         {"Edit the route", "Изменить маршрут"},
@@ -464,6 +487,12 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Brake condition", "Состояние тормозов"},
         {"as the files give it", "как в файлах"},
         {"Shoe pressing", "Нажатие колодок"},
+        {"Freight cars", "Грузовые вагоны"},
+        {"auto mode 265А-1, composite shoes", "авторежим 265А-1, композиционные колодки"},
+        {"ВР 483 on medium; ТЦ by the car's load: 0.135 MPa empty, 0.29 at half, 0.32 loaded.",
+         "ВР 483 на среднем режиме; ТЦ по загрузке вагона: порожний 0,135 МПа, наполовину 0,29, гружёный 0,32."},
+        {"Off: the ВР 483's mode as set at the car (by the car's mass until then), the shoes as the files give them.",
+         "Выключено: режим ВР 483 как переключён на вагоне (до того по массе вагона), колодки как в файлах."},
         {"Distributors", "Воздухораспределители"},
         {"a slow pipe fall does not brake", "медленное снижение давления в ТМ не тормозит"},
         {"Rails", "Рельсы"},
@@ -1371,6 +1400,9 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"car %zu: distributor in medium mode", "вагон %zu: ВР в среднем режиме"},
         {"car %zu: distributor in loaded mode", "вагон %zu: ВР в гружёном режиме"},
         {"car %zu: distributor in flat mode", "вагон %zu: ВР в равнинном режиме"},
+        {"Distributor: medium mode, auto mode 265А-1 (show the load)", "ВР: средний режим, авторежим 265А-1 (показать загрузку)"},
+        {"car %zu: auto mode 265А-1: load %.0f %% (%.1f t, tare %.1f t, gross %.1f t), ТЦ at full service %.3f MPa",
+         "вагон %zu: авторежим 265А-1: загрузка %.0f %% (%.1f т, тара %.1f т, брутто %.1f т), ТЦ при полном служебном %.3f МПа"},
         {"car %zu: distributor in mountain mode", "вагон %zu: ВР в горном режиме"},
         {"car %zu: distributor plug at К (short train)", "вагон %zu: пробка ВР на К (короткий поезд)"},
         {"car %zu: distributor plug at Д (long train)", "вагон %zu: пробка ВР на Д (длинный поезд)"},
@@ -2311,6 +2343,9 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {" [shoes burnt away]", " [колодки сгорели]"},
         {"Brake shoes: disc brakes (switch to cast iron)", "Колодки: дисковый тормоз (сменить на чугунные)"},
         {"Brake shoes: cast iron (switch to composite)", "Колодки: чугунные (сменить на композиционные)"},
+        {"Brake shoes: composite, the freight cars' auto mode", "Колодки: композиционные, авторежим грузовых вагонов"},
+        {"car %zu: composite shoes on every freight car while the auto mode 265А-1 is on (brake settings)",
+         "вагон %zu: у грузовых вагонов композиционные колодки, пока включён авторежим 265А-1 (настройки тормозов)"},
         {"car %zu: composite brake shoes on this bogie", "вагон %zu: на этой тележке композиционные колодки"},
         {"car %zu: cast-iron brake shoes on this bogie", "вагон %zu: на этой тележке чугунные колодки"},
         {"native plugin %s: not found", "нативный плагин %s не найден"},
@@ -2697,6 +2732,10 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"The server tells no head and way (a server before 0.53).", "Сервер не сообщает голову и направление (сервер до 0.53)."},
         {"Head: %s%s", "Голова: %s%s"},
         {"Its route waits (%u s): %s", "Маршрут ждёт (%u с): %s"},
+        {"Route given up as the train approached: junctions %s held %d:%02d more",
+         "Маршрут отменён при подходе поезда: стрелки %s замкнуты ещё %d:%02d"},
+        {"train %u's route cancelled, its signals closed; the train approaches: junctions %s held %.0f s more",
+         "маршрут поезда %u отменён, светофоры закрыты; поезд на подходе: стрелки %s замкнуты ещё %.0f с"},
         {"Do not wait", "Не ждать"},
         {"waits", "ждёт"},
         {"Its route waits: %s", "Маршрут ждёт: %s"},
@@ -2823,7 +2862,21 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"placing the objects", "расставляю объекты"},
         {"the track database and the world files", "база пути и файлы мира"},
         {"done", "готово"},
+        // Found missing by the test's scan of viewer/src (2026-12-03).
+        {"car %zu", "вагон %zu"},
+        {"block_state %d, route_set %d%s", "block_state %d, route_set %d%s"},
+        {"XYZ: %.1f, %.1f, %.1f", "XYZ: %.1f, %.1f, %.1f"},
+        {"Enter", "Enter"},
+        {"Esc", "Esc"},
     };
+    // The server's messages and log (text_server.cpp, text_console.cpp) and
+    // the game's log (text_log_*.cpp), once.
+    static const bool merged = [] {
+        for (const auto texts : {server_texts(), console_texts(), log_train_texts(), log_net_texts(), log_window_texts(), log_scene_texts()})
+            for (const auto& [english, russian] : texts) table.emplace(english, russian);
+        return true;
+    }();
+    (void)merged;
     return table;
 }
 
@@ -2854,12 +2907,33 @@ const char* tr(const char* english) {
 }
 
 std::string trf(const char* english, ...) {
+    const char* format = tr(english);
     char buffer[512];
     va_list arguments;
     va_start(arguments, english);
-    std::vsnprintf(buffer, sizeof buffer, tr(english), arguments);
+    va_list again;
+    va_copy(again, arguments);
+    const int length = std::vsnprintf(buffer, sizeof buffer, format, arguments);
     va_end(arguments);
-    return buffer;
+    std::string out;
+    if (length < 0) {
+        out = format;
+    } else if (static_cast<std::size_t>(length) < sizeof buffer) {
+        out.assign(buffer, static_cast<std::size_t>(length));
+    } else {
+        // A long line (a log line with a list in it): formatted again in full.
+        out.resize(static_cast<std::size_t>(length) + 1);
+        std::vsnprintf(out.data(), out.size(), format, again);
+        out.resize(static_cast<std::size_t>(length));
+    }
+    va_end(again);
+    return out;
+}
+
+std::vector<std::pair<std::string_view, std::string_view>> russian_texts() {
+    std::vector<std::pair<std::string_view, std::string_view>> out;
+    for (const auto& [english, russian] : russian()) out.emplace_back(english, russian);
+    return out;
 }
 
 std::string search_form(const std::string_view text) {

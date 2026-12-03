@@ -26,6 +26,7 @@ constexpr std::pair<std::string_view, KlubPress> key_names[] = {
     {"klub_bsbid", {KlubKey::reset}},   {"klub_bkid", {KlubKey::command}},  {"klub_bvvid", {KlubKey::enter}},
     {"klub_bpid", {KlubKey::track}},    {"klub_blid", {KlubKey::data}},     {"klub_bvkid", {KlubKey::vk}},
     {"klub_bmpid", {KlubKey::mp}},      {"klub_bpsid", {KlubKey::backlight}}, {"klub_biid", {KlubKey::info}},
+    {"klub_bfid", {KlubKey::frequency}},
 };
 
 // A name and its cab: "klub_dbil2" is ("klub_dbil", 2); 0 when it ends in no digit.

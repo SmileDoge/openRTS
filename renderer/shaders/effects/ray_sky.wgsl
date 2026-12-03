@@ -66,7 +66,8 @@ fn gradient_noise(p: vec2<f32>) -> f32 {
 }
 
 // The last frame's light at `point` (as it was then) where it saw it
-// there: rgb, a 1 seen.
+// there: rgb, a 1 seen on a train (effects/radiance_keep), 2 seen elsewhere,
+// 0 not seen.
 fn kept_where(point: vec3<f32>) -> vec4<f32> {
     let clip = effects.previous_clip * vec4<f32>(point, 1.0);
     if (clip.w <= 0.0) { return vec4<f32>(0.0); }
@@ -76,16 +77,23 @@ fn kept_where(point: vec3<f32>) -> vec4<f32> {
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let texel = textureLoad(kept_light, clamp(vec2<i32>(uv * vec2<f32>(size)), vec2<i32>(0), size - 1), 0);
     let far = distance(point, effects.previous_eye.xyz);
-    if (texel.a < 0.0 || abs(texel.a - far) > 0.03 * far + 0.08) { return vec4<f32>(0.0); }
-    return vec4<f32>(texel.rgb, 1.0);
+    if (texel.a == 0.0 || abs(abs(texel.a) - far) > 0.03 * far + 0.08) { return vec4<f32>(0.0); }
+    return vec4<f32>(texel.rgb, select(2.0, 1.0, texel.a < 0.0));
 }
 
-// The last frame's light at `point`: where it was if it stood still, else
-// where it was if it rides with the eye (the cab, its car).
+// The last frame's light at `point`: rgb, a 1 seen. Where it was if it rides
+// with the eye (the cab, its car) when a train's was there, else where it
+// was if it stood still. Tried still first, a point of the cab passed for
+// still while the step a frame was short (its desk and walls along the way:
+// the same surface, a little further on): at 120 fps the light was read off
+// the wrong place, a screen's glow on the desk patchy, a panel lit by its
+// own gauges; at 30 the step was too long to pass (testers 2026-12-03).
 fn kept_at(point: vec3<f32>) -> vec4<f32> {
+    let riding = kept_where((effects.previous_riding * vec4<f32>(point, 1.0)).xyz);
+    if (riding.a > 0.5 && riding.a < 1.5) { return vec4<f32>(riding.rgb, 1.0); }
     let still = kept_where(point);
-    if (still.a > 0.5) { return still; }
-    return kept_where((effects.previous_riding * vec4<f32>(point, 1.0)).xyz);
+    if (still.a > 0.5) { return vec4<f32>(still.rgb, 1.0); }
+    return vec4<f32>(riding.rgb, select(0.0, 1.0, riding.a > 0.5));
 }
 
 @compute @workgroup_size(8, 8)

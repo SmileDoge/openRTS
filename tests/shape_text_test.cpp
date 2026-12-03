@@ -1,5 +1,7 @@
 // Text shapes are transcoded into the binary token stream and parsed by the
 // binary reader (formats/src/shape_text.cpp).
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -135,7 +137,7 @@ shape (
 )
 )";
 
-bool near(const double a, const double b) { return std::abs(a - b) < 1e-5; }
+bool near(const double a, const double b, const double within = 1e-5) { return std::abs(a - b) < within; }
 
 // Two distance levels, 600 and 1100 m (as Kuban's g2wide2.S): one triangle
 // each.
@@ -313,10 +315,94 @@ void light_array_checks() {
     check(result.value->lights[1].array_count == 0, "a lamp without LightArray is one lamp");
 }
 
+// A wheel set's tread (shape_wheels, rail_radius): a 14-gon with its corners
+// 12.9° either side of the vertical, so its lowest point hangs 2.5 % short
+// of its radius (the 2ТЭ10Ут's 0.512 m against 0.525), rings for the
+// flange (0.58 m, inside), the tread's cone (0.540 .. 0.525 m) and the
+// axle's end (0.12 m, outside), both sides; a square plane with a wheel's
+// picture on it; and a circle drawn 2 cm above its axle (the ЧС7's rear
+// wheels: 0.605 m below the axle, 0.645 above, rolling about 0.625).
+void wheel_checks() {
+    using namespace openrts::formats;
+    ShapeModel model;
+    const auto node = [&](const char* name, const float y, const float z) {
+        ShapeMatrix m;
+        m.name = name;
+        const float values[12]{1, 0, 0, 0, 1, 0, 0, 0, 1, 0, y, z};
+        std::copy(std::begin(values), std::end(values), std::begin(m.values));
+        model.matrices.push_back(m);
+        model.hierarchy.push_back(-1);
+    };
+    node("MAIN", 0.0f, 0.0f);
+    node("WHEELS11", 0.6f, 3.0f);
+    node("Wheels12", 0.6f, -3.0f);
+    node("WHEELS13", 0.7f, -6.0f);
+    const auto draw = [&](const std::int32_t matrix, const std::vector<std::array<float, 3>>& points) {
+        ShapeDrawRange range;
+        range.first_index = static_cast<std::uint32_t>(model.indices.size());
+        range.matrix_index = matrix;
+        for (std::size_t i = 0; i + 2 < points.size(); i += 3) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                ShapeMeshVertex v;
+                std::copy(points[i + k].begin(), points[i + k].end(), v.position);
+                model.indices.push_back(static_cast<std::uint32_t>(model.vertices.size()));
+                model.vertices.push_back(v);
+            }
+        }
+        range.index_count = static_cast<std::uint32_t>(model.indices.size()) - range.first_index;
+        model.draws.push_back(range);
+    };
+    // Rings as triangle fans from the axle (their corners all that counts).
+    std::vector<std::array<float, 3>> wheel;
+    const auto ring = [&](const float x, const float radius, const float above = 0.0f) {
+        constexpr float pi = 3.14159265f;
+        for (int side = -1; side <= 1; side += 2) {
+            for (int i = 0; i < 14; ++i) {
+                const float a = pi / 14.0f + 2.0f * pi * static_cast<float>(i) / 14.0f;
+                const float b = a + 2.0f * pi / 14.0f;
+                wheel.push_back({side * x, above, 0.0f});
+                wheel.push_back({side * x, above - radius * std::cos(a), radius * std::sin(a)});
+                wheel.push_back({side * x, above - radius * std::cos(b), radius * std::sin(b)});
+            }
+        }
+    };
+    ring(0.70f, 0.58f);  // the flange
+    ring(0.743f, 0.540f);
+    ring(0.865f, 0.525f); // the tread's outer edge
+    ring(1.05f, 0.12f);   // the axle's end
+    draw(1, wheel);
+    draw(2, {{0.8f, -0.5f, -0.5f}, {0.8f, 0.5f, -0.5f}, {0.8f, 0.5f, 0.5f}, {0.8f, -0.5f, -0.5f}, {0.8f, 0.5f, 0.5f},
+             {0.8f, -0.5f, 0.5f}});
+    wheel.clear();
+    ring(0.8f, 0.625f, 0.02f);
+    draw(3, wheel);
+    const auto wheels = shape_wheels(model);
+    check(wheels.size() == 4 && !wheels[0].drawn(), "a wheel per node; MAIN's none");
+    if (wheels.size() != 4) return;
+    check(wheels[1].drawn() && near(wheels[1].axle, 0.6) && near(wheels[1].low, 0.6 - 0.58 * std::cos(3.14159265 / 14.0), 1e-3),
+          "the wheel's axle and lowest point in the shape");
+    check(near(wheels[1].tread, 0.525, 1e-3), "the tread: the outermost ring's radius, not the flange, the end or the depth");
+    check(near(wheels[3].tread, 0.625, 2e-3), "a circle off its axle: the mean of its four sides");
+    check(wheels[2].drawn() && wheels[2].tread == 0.0f && near(wheels[2].high - wheels[2].low, 1.0),
+          "a plane with a wheel's picture has no tread");
+    const auto taken = rail_radius(wheels[1], 0.625f);
+    check(taken.drawn && near(taken.radius, 0.525, 1e-3), "WheelRadius 10 cm off the tread: the tread");
+    const auto kept = rail_radius(wheels[1], 0.535f);
+    check(!kept.drawn && near(kept.radius, 0.535), "within the margin: WheelRadius");
+    const auto sunk = rail_radius(wheels[1], 0.505f);
+    check(sunk.drawn && near(sunk.radius, 0.525, 1e-3), "a WheelRadius 2 cm short of the tread: the tread");
+    check(rail_radius(wheels[1], 0.0f).drawn, "no WheelRadius: the tread");
+    const auto plane = rail_radius(wheels[2], 0.625f);
+    check(plane.drawn && near(plane.radius, 0.5), "a plane: its half height when WheelRadius is over 5 cm larger");
+    check(!rail_radius(wheels[2], 0.52f).drawn, "a plane: WheelRadius within 5 cm kept");
+    check(!rail_radius(wheels[0], 0.5f).drawn, "no wheel: WheelRadius");
+}
+
 int main() {
     override_checks();
     light_array_checks();
     level_checks();
+    wheel_checks();
     using namespace openrts::formats;
     const auto bytes = utf16_file(quad_shape);
     const std::string_view file = bytes;

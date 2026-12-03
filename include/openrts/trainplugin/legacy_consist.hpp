@@ -271,6 +271,10 @@ struct LegacyWorld {
     // (the route's electrification not modelled).
     float line_voltage = 3000.0f;
     float line_frequency = 0.0f;
+    // The ALSN's code frequency on the track under the player's train's
+    // front, Hz (25 under an AC line, else 50; 0 unknown): openRTS's КЛУБ
+    // takes no codes on another (simulation::KlubInputs::alsn_frequency).
+    float alsn_frequency = 0.0f;
     dllhost::SpeedLimitInput route, signal, event; // m/s, m
     std::vector<dllhost::SignalInput> signals_ahead; // the next obeyed signal (Cabin::Signal)
     // ALSN's arrays (dllhost::StepRequest) and the next speed post.

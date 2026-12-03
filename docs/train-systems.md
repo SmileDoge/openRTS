@@ -48,7 +48,9 @@ takes each part's own z, so a middle arm with a z of its own (the ED9M's
 `MIDDLE1A`, −1.05 on the `_M`) gets the other number; openRTS lets the
 pantograph's base (`BOTTOM`) decide for all its parts. Before 2026-11-06
 openRTS took the last character of the name, so the ED9M's front motor
-cars never raised theirs.
+cars never raised theirs. Numbers 3 to 8 keep their names. Until
+2026-12-03 openRTS knew only 1 to 4 and took 5 to 8 as 1, then as 1 or 2
+by where they stand, so pantograph 5 went up with 7 and 6 with 8 (testers).
 
 The raised pose is the last key frame of the pantograph's own nodes, not
 the shape animation's frame count: the ChS4z's keys run 0..1 in an

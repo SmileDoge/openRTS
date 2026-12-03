@@ -56,15 +56,52 @@ void valve() {
                                                               std::to_string(rig.out.equalising));
     }
     {
-        // At most 0.25 atm/s on the way (Brakes.dll's after a full service),
-        // the books' 0.1.
+        // At most 0.25 atm/s on the way (Brakes.dll's after a full service);
+        // the books' through the 1.6 mm hole from the space over the
+        // equalising piston, (space - УР) / 15 s.
         Rig rig(0.0f);
         rig.run(5.0f);
-        check(rig.out.equalising <= 1.26f && rig.out.equalising > 1.2f, "II: the УР up 0.25 atm/s: " + std::to_string(rig.out.equalising));
+        check(rig.out.equalising_kept <= 1.26f && rig.out.equalising_kept > 1.2f,
+              "II: the УР up 0.25 atm/s: " + std::to_string(rig.out.equalising_kept));
         Rig books(0.0f);
         books.numbers = CabBrakeNumbers::openrts();
         books.run(5.0f);
-        check(books.out.equalising <= 0.51f && books.out.equalising > 0.45f, "II (books): the УР up 0.1 atm/s: " + std::to_string(books.out.equalising));
+        check(books.out.equalising_kept <= 2.1f && books.out.equalising_kept > 1.85f,
+              "II (books): the УР through the hole: " + std::to_string(books.out.equalising_kept));
+        // Meanwhile the relay goes by the space over the equalising piston,
+        // at the charging pressure: the pipe charged from empty runs ahead of
+        // the УР (Крылов, p. 100; Brakes.dll's pipe to max(УР, T); testers
+        // 2026-12-03). The УР's gauge shows the УР.
+        check(near(rig.out.equalising, 4.9f, 0.01f) && near(rig.out.gauge_equalising, rig.out.equalising_kept, 0.001f),
+              "II from empty: the relay at the charge, the gauge at the УР: " + std::to_string(rig.out.equalising) + ", " +
+                  std::to_string(rig.out.gauge_equalising));
+        // The books': the 394's peak, the space over the charge while the
+        // reducer feeds it faster than the hole passes the air on (testers
+        // 2026-12-03, Крылов 1980 p. 77).
+        check(books.out.equalising > 6.6f && books.out.equalising < 7.1f && near(books.out.gauge_equalising, books.out.equalising_kept, 0.001f),
+              "II (books) from empty: the relay over the charge: " + std::to_string(books.out.equalising));
+        books.run(55.0f);
+        check(near(books.out.equalising, 5.0f, 0.005f) && near(books.out.equalising_kept, 5.0f, 0.005f),
+              "II (books) from empty: the relay and the УР at the charge in 60 s: " + std::to_string(books.out.equalising) + ", " +
+                  std::to_string(books.out.equalising_kept));
+        books.run(300.0f);
+        check(near(books.out.equalising, 5.0f, 0.002f) && near(books.out.equalising_kept, 5.0f, 0.002f),
+              "II (books): the УР held at the charge against the stabiliser: " + std::to_string(books.out.equalising_kept));
+    }
+    {
+        // The peak by where the УР starts: from empty the most, let off after
+        // a step the least, after a full service between; none at the
+        // charge (the УР there, II set again).
+        const auto peak = [](const float from) {
+            Rig rig(from);
+            rig.numbers = CabBrakeNumbers::openrts();
+            rig.run(dt);
+            return rig.out.equalising - 5.0f;
+        };
+        const float empty = peak(0.0f), step = peak(4.5f), full = peak(3.5f), charged = peak(5.0f);
+        check(empty > 1.8f && step > 0.6f && step < 1.0f && full > step && full < empty && near(charged, 0.0f, 0.001f),
+              "II (books): the peak from empty, after a step, after a full service, at the charge: " + std::to_string(empty) + ", " +
+                  std::to_string(step) + ", " + std::to_string(full) + ", " + std::to_string(charged));
     }
     {
         // The stabiliser takes an overcharge off at 0.002 atm/s.
@@ -349,6 +386,18 @@ void gauges() {
             rig.air.distributor_discharge = true;
             rig.run(dt);
             check(!rig.out.lamp_pipe, "418: none without a 483 on the locomotive");
+        }
+        {
+            // The ЭПТ switched on (RTS's; testers 2026-12-03, a ВЛ10 with the
+            // ЭПТ): no lamp; switched off, the 418 works again.
+            Rig rig = rig418();
+            rig.controls.ep_on = true;
+            rig.air.distributor_discharge = true;
+            rig.run(dt);
+            check(!rig.out.lamp_pipe, "418: no lamp with the ЭПТ switched on");
+            rig.controls.ep_on = false;
+            rig.run(dt);
+            check(rig.out.lamp_pipe, "418: the ЭПТ switched off, the ДДР lights it again");
         }
         {
             // A service application: a flash.

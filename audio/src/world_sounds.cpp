@@ -5,6 +5,8 @@
 
 #include <glm/geometric.hpp>
 
+#include <openrts/ui/text.hpp>
+
 namespace openrts::audio {
 namespace {
 
@@ -40,14 +42,14 @@ std::shared_ptr<const formats::SoundScript> WorldSounds::script(const std::strin
         if (!vfs_->exists(*path)) continue;
         auto parsed = std::make_shared<formats::SoundScript>(formats::load_sound_script(*vfs_, *path));
         if (!parsed->ok()) {
-            std::cout << "sound script '" << path->str() << "': " << parsed->error << '\n';
+            std::cout << ui::trf("sound script '%s': %s", path->str().c_str(), parsed->error.c_str()) << '\n';
             break;
         }
         location = *path;
         result = std::move(parsed);
         break;
     }
-    if (!result) std::cout << "sound script '" << file << "' not found\n";
+    if (!result) std::cout << ui::trf("sound script '%s' not found", file.c_str()) << '\n';
     scripts_.emplace(key, std::pair{result, location});
     return result;
 }
@@ -58,7 +60,7 @@ void WorldSounds::load_tile(const TileKey& key) {
     if (file == files_.end()) return;
     const auto tile = formats::load_world_sounds(*vfs_, file->second);
     if (!tile.ok()) {
-        std::cout << "world sounds '" << file->second.str() << "': " << tile.error << '\n';
+        std::cout << ui::trf("world sounds '%s': %s", file->second.str().c_str(), tile.error.c_str()) << '\n';
         return;
     }
     for (const auto& source : tile.sources) {
@@ -77,7 +79,7 @@ void WorldSounds::load_tile(const TileKey& key) {
             const auto file = find_sound_file(*vfs_, location, name);
             if (file) return bank_.get(*file);
             if (missing_.insert(core::fold_case(location.parent().str() + "/" + name)).second) {
-                std::cout << "sound '" << name << "' of '" << location.str() << "' not found" << std::endl;
+                std::cout << ui::trf("sound '%s' of '%s' not found", name.c_str(), location.str().c_str()) << std::endl;
             }
             return nullptr;
         };

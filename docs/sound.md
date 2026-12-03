@@ -97,9 +97,19 @@ what the DLLs post play in the viewer (the sections below).
 - **Other blocks** inside `Triggers` (`Dist_Travelled_Trigger`, …) keep
   their place in the list and do nothing. `EnableTrigger ( n )` /
   `DisableTrigger ( n )` count them; `Skip` blocks are not counted, being
-  removed. Files count from 1 (an index equal to the triggers' number)
-  or from 0 (an index 0), never both in one stream (the installed content:
-  45 and 79 streams): a stream that names trigger 0 counts from 0.
+  removed.
+- **CONFIRMED `EnableTrigger ( n )` / `DisableTrigger ( n )` count from 0**
+  (`0x4DF894` reads n as it is, action 8 / 7 at `+20`, n at `+22`;
+  `0x4A8C00` runs it: with n below the stream's number of triggers
+  (`+24`) it clears / sets the flag 2 of trigger n, which `0x4A8C00` then
+  skips; n at or past the number does nothing). The installed content
+  numbers both ways (2026-12-03: 79 streams name trigger 0, 131 an index
+  equal to the number of triggers, which RTS ignores, 610 either); RTS's
+  count is the one that plays. Before 2026-12-03 openRTS counted from 1
+  unless a stream named trigger 0: the VL10's radio (its cab `.sms`, six
+  triggers, the `Random_Trigger` the sixth, `DisableTrigger ( 5 )` at the
+  start, `EnableTrigger ( 5 )` on 261) talked with the battery off
+  (testers). Test: `test_radio_switch` in `tests/sound_test.cpp`.
 - **Variable names**, exact: `speed`, `variable1`…`variable8`, `distance`,
   `distance_travelled`, `acceleration`, `radius`, plus `_dec_past` /
   `_inc_past`. Curve controllers: `speedcontrolled`,
@@ -425,8 +435,8 @@ car's sound is made.
   action works there: a `PlayOneShot` (a cock crowing at dawn),
   `EnableTrigger` / `DisableTrigger` (a `Random_Trigger` of dogs barking
   only at night). Test: `test_day_night` in `tests/sound_test.cpp`.
-- **Indices:** `EnableTrigger` / `DisableTrigger` count from 1, as
-  `ingame.sms` numbers them.
+- **Indices:** `EnableTrigger` / `DisableTrigger` count from 0, as every
+  stream's (Triggers above).
 - **CONFIRMED the cab's doors and windows** (`0x438708`, `0x46AF1C`): an
   `InteriorDoor`'s or `InteriorWindow`'s `SMSTriggers ( open shut )` (door
   `+0x74` / `+0x76`, window `+0x60` / `+0x62`; 0 none) is posted when it

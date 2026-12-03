@@ -498,12 +498,17 @@ types 1, 2 and 4).** For each locomotive with a bound DLL (`LocoFlags &
   that kind instead (a switch with two states, a display ranging 0..1) and
   logs it once: a DLL reading the answer unchecked crashed there in a
   network game (2026-12-01).
-  The cab's InteriorWindows are mirrored as `Cabin::Windows` (2026-12-02;
-  ts.h's `ActWindow`, 92 bytes a window): `State` 1 open as the game has
-  it, `CanBeOpened` from the .sd, and the game keeps a window as it is
-  while a DLL has taken `CanBeOpened` away. A DLL that reads them
-  unchecked (an armrest that opens only by an open window) crashed on the
-  NULL array before.
+  The cab's InteriorWindows are mirrored as `Cabin::Windows` (2026-12-02):
+  `State` 1 open as the game has it, `CanBeOpened` from the .sd, and the
+  game keeps a window as it is while a DLL has taken `CanBeOpened` away. A
+  DLL that reads them unchecked (an armrest that opens only by an open
+  window) crashed on the NULL array before. A window is 100 bytes as RTS
+  has it (section 13: `CanBeOpened` +60, `SMSTriggers` +96), not ts.h's
+  92-byte `ActWindow` (triggers at +88), and DLLs step through the array by
+  100: with 92 (2026-12-02) the VL10's second window was read 8 bytes off
+  and the driver's armrest never went up, the open window or not (testers
+  2026-12-03). The armrest goes up only with its side window open, and the
+  window stays open while it is up: RTS the same.
 - **`_RTSGetNamedInteger(sms, 5, name)`** looks the name up in the SMS's
   named triggers; **`_RTSIsSMSTriggerOn`** answers −3 without an SMS, −2
   without its stream table, −4 for an unknown trigger (`0x439548`).
@@ -831,7 +836,19 @@ without compliance and RTS refuses it too.
   projected `Position` lies within 25 px of the cursor, the nearest first,
   and never over a node hit (`0x529124`). The node is drawn as it is posed,
   so a lowered curtain is grabbed low. openRTS: `CabView::pick` tests the
-  nodes of switches drawn away from their rest pose where they are drawn.
+  nodes of switches drawn away from their rest pose where they are drawn,
+  under their parents as drawn too (`CabView::switch_pose`; the VL10's sun
+  visor `STORM2` hangs on `STORM1`: before 2026-12-03 it was tried under
+  `STORM1` at rest, and a visor let down answered only where it had hung
+  at the start; testers). The ray passes through what is not drawn (a
+  lamp out), and a display's surfaces lying on a switch's do not take its
+  click: the VL10's clock winder key `klzavod` wears its backlight
+  `klzavodL`, the same surfaces, a LAMP out by day, and every click went
+  to the backlight (testers 2026-12-03). Automated runs:
+  `OPENRTS_TEST_CAB_PICK=<name>[:<dy>]@<s>,...` clicks a control from the
+  camera's eye at its middle as drawn (a handle dragged `dy` pixels) and
+  logs what was picked and the switch's state; `window/<name>` opens or
+  shuts that InteriorWindow.
 - **CONFIRMED** hints (`0x4121BC`, drawn `0x40FC06`): only while Alt is held
   in the cab, for the control under the cursor: its `StateHints` entry for
   the state (a `KEY` switch's key-out state: the `Hint`), else its `Hint`

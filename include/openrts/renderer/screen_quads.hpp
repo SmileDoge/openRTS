@@ -48,8 +48,9 @@ inline bool& cab_screens_supersampled() {
 
 // Cab screens (RTS SCREEN displays): textured triangles on the panels, tested
 // against the depth without writing it, as RTS draws them (0x46B668). They
-// sit a millimetre towards the eye so the panel under them does not show
-// through.
+// sit 0.05 mm towards the eye so a panel in their own plane does not show
+// through, and a face drawn just over them (the ЭП20's keyboard, 0.36 mm)
+// stays over them.
 class ScreenQuadRenderer {
 public:
     ScreenQuadRenderer(WGPUDevice device, WGPUTextureFormat target_format);

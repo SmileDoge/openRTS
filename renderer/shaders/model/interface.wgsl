@@ -393,9 +393,17 @@ fn stochastic_keep(coverage: f32, pixel: vec2<f32>) -> bool {
     return coverage > noise;
 }
 
+// Raised only near the cut-off (from 0.6 of it): a texture's background is
+// not always 0 (Kuban's borshevik.ace: 31 of 255), and raised in the far
+// mips it passed the cut-off, the plants' grey background showed past
+// 100 m, nearer at a lower resolution or a wider view (testers 2026-12-03).
 fn coverage_alpha(alpha: f32, cutoff: f32, width: f32, mip: f32) -> f32 {
-    let kept = alpha * (1.0 + max(mip, 0.0) * 0.25);
-    return clamp((kept - cutoff) / max(width, 0.0001) + 0.5, 0.0, 1.0);
+    let raised = smoothstep(0.6 * cutoff, cutoff, alpha);
+    let kept = alpha * (1.0 + max(mip, 0.0) * 0.25 * raised);
+    // The edge over at most half the cut-off either way: far off the alpha
+    // changes a lot from pixel to pixel, and so wide an edge gave that
+    // background a share of the coverage too.
+    return clamp((kept - cutoff) / clamp(width, 0.0001, 0.5 * cutoff) + 0.5, 0.0, 1.0);
 }
 
 @group(0) @binding(0) var source_texture: texture_2d<f32>;

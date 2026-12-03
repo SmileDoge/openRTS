@@ -136,6 +136,11 @@ constexpr std::uint16_t openrts_feature_handover = 16;
 // asks the engineer. A player and a server with it say so in their hello;
 // without it on either side he is a helper as before.
 constexpr std::uint16_t openrts_feature_owners = 32;
+// Routes without a train (2026-12-03, the ДСП console's step 4а): the
+// server's hello says it takes console_route's start signal (ConsoleRouteAsk
+// `from`) and sends openrts_console_free_routes; a console offers them only
+// then (an older server would take the ask as broken and say nothing).
+constexpr std::uint16_t openrts_feature_free_routes = 64;
 
 // 0x45E4 openrts_handover_ask: server -> a train's owner: hand its cars
 // over. u32 train (his, whose cars go), u32 into (the train they go into, or
@@ -580,15 +585,24 @@ struct ConsoleRouteSpot {
     std::uint32_t node{};
     double offset{};
 };
+// A route without a train's start: its signal's place, facing the way it
+// protects (flag 16, after the branches, 2026-12-03).
+struct ConsoleRouteStart {
+    std::uint32_t node{};
+    double offset{};
+    bool forward = true;
+};
 struct ConsoleRouteAsk {
     enum class Kind : std::uint8_t { preview = 0, set = 1, fetch = 2 };
     Kind kind = Kind::preview;
     std::uint32_t train{};
     bool rear_first = false;
     bool shunting = false;
+    bool invitation = false; // a reception by the invitation signal (flag 8, 2026-12-03)
     std::optional<ConsoleRouteSpot> end;
     std::vector<ConsoleRouteSpot> via;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> branches; // junction node, branch
+    std::optional<ConsoleRouteStart> from; // a route without a train (`train` 0)
 };
 [[nodiscard]] Bytes encode_console_route_ask(const ConsoleRouteAsk& ask);
 [[nodiscard]] std::optional<ConsoleRouteAsk> decode_console_route_ask(ByteView body);
@@ -624,6 +638,21 @@ struct ConsoleWaitingRoute {
 };
 [[nodiscard]] Bytes encode_console_waiting(const std::vector<ConsoleWaitingRoute>& routes);
 [[nodiscard]] std::optional<std::vector<ConsoleWaitingRoute>> decode_console_waiting(ByteView body);
+// 0x45E1 openrts_console_free_routes, server -> consoles with each
+// console_state: the routes without a train. u32 count, then per route u32
+// number (the console's `route free <n>`), text_u32 label, u32 the train
+// that took it (0 none yet), u8 kind (0 train, 1 shunting, 2 by the
+// invitation signal), u32 spans and per span u32 node, u8 forward, f64
+// from, f64 to: the stretch still held. An empty list clears them.
+struct ConsoleFreeRoute {
+    std::uint32_t number{};
+    std::u16string label;
+    std::uint32_t train{};
+    std::uint8_t kind{};
+    std::vector<ConsoleRouteSpan> spans;
+};
+[[nodiscard]] Bytes encode_console_free_routes(const std::vector<ConsoleFreeRoute>& routes);
+[[nodiscard]] std::optional<std::vector<ConsoleFreeRoute>> decode_console_free_routes(ByteView body);
 
 // 0x462D player_pos as the server relays it in play: the sender's id in
 // front, the 40 bytes after its first field, its name after (rts_server.exe

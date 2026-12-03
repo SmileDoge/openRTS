@@ -254,6 +254,10 @@ weather now and when the next one begins to come.
 **Saved games** keep its clock and seed (`weather_cycle=` in the header,
 docs/saves.md): it goes on as it was.
 
+**A run's cover** (`--cloud-cover <0..100>`): the clouds held at that cover
+for the run, the weather's cover off; what the panel saved is left as it
+was (render checks: overcast at 100 %, the stars hidden behind it).
+
 Checked: `tests/weather_cycle_test.cpp` (the same seed and time, the same
 weather; a summer week a second at a time changes at most 0.2 % a second,
 rains 30 % of the time, storms 10 %, never snows; winter snows, never

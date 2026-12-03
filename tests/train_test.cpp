@@ -346,8 +346,9 @@ void test_sway(const Stock& stock) {
 // A saved game (Train::save_state / restore_state): a train saved while it
 // runs and brakes, put back into a new one placed elsewhere, goes on exactly
 // as the first: the same place, speed, pipe and cylinders, step by step.
-void test_save_restore(const Stock& stock, const simulation::BrakeModel model) {
+void test_save_restore(const Stock& stock, const simulation::BrakeModel model, const bool auto_mode = false) {
     simulation::TrainSettings settings;
+    settings.freight_auto_mode = auto_mode; // the 265А-1's line and damper saved too
     Run a(stock, settings, 1500.0);
     a.train.set_brake_model(model);
     a.driver->reverser = 1;
@@ -384,7 +385,7 @@ void test_save_restore(const Stock& stock, const simulation::BrakeModel model) {
                                     std::abs(a.train.cars()[k].cylinder - b.train.cars()[k].cylinder)});
         }
     }
-    const char* name = model == simulation::BrakeModel::realistic ? "realistic air" : "RTS air";
+    const char* name = model == simulation::BrakeModel::realistic ? (auto_mode ? "realistic air, auto mode" : "realistic air") : "RTS air";
     std::cerr << "  save and restore (" << name << "): front apart at most " << worst * 1000.0 << " mm, air " << worst_air << " atm"
               << std::endl;
     check(worst < 1e-3, std::string("restored (") + name + "): it runs on as the saved one, within a millimetre");
@@ -1545,6 +1546,68 @@ void test_realistic_air(const Stock& stock) {
     }
 }
 
+// The freight cars' auto mode 265А-1 (auto_mode.hpp) in a train: full
+// service fills each wagon's ТЦ by its load whatever load mode a hand set,
+// the train releases, the wagons brake on composite shoes, and the content's
+// force at full service (the brake pressing) stays as without it.
+void test_auto_mode() {
+    using Handle = simulation::DriverHandles::BrakeHandle;
+    struct Result {
+        float least = 99.0f, most = 0.0f, released = 99.0f;
+        double pressing = 0.0;
+        bool composite = true;
+    };
+    const auto full_service = [](const std::string& mass, const bool on, const bool hand_empty) {
+        Stock stock;
+        stock.wagon = formats::parse_wagon("Wagon ( car\n Type ( Freight )\n Mass ( " + mass + " )\n" + common +
+                                           " ORTSBrakeShoeType ( Cast_Iron )\n)");
+        simulation::TrainSettings settings;
+        settings.brake_model = simulation::BrakeModel::realistic;
+        settings.freight_auto_mode = on;
+        Run r(stock, settings, 1000.0);
+        if (hand_empty) {
+            for (std::size_t k = 1; k < r.train.cars().size(); ++k) r.train.set_distributor_modes(k, {.load = simulation::DistributorLoad::empty});
+        }
+        r.run(120.0);
+        const float charged = r.driver->equalising;
+        r.driver->brake = Handle::service;
+        for (int k = 0; k < 400 && r.driver->equalising > charged - 1.7f; ++k) r.run(0.05);
+        r.driver->brake = Handle::lap;
+        r.run(60.0);
+        Result out;
+        for (std::size_t k = 1; k < r.train.cars().size(); ++k) {
+            out.least = (std::min)(out.least, r.train.cars()[k].cylinder);
+            out.most = (std::max)(out.most, r.train.cars()[k].cylinder);
+            out.composite = out.composite && r.train.brake_shoe(k, 0) == formats::BrakeShoe::composite &&
+                            r.train.brake_shoe(k, 1) == formats::BrakeShoe::composite;
+        }
+        out.pressing = r.train.brake_pressing();
+        r.driver->brake = Handle::running;
+        r.run(120.0);
+        out.released = 0.0f;
+        for (const auto& car : r.train.cars()) out.released = (std::max)(out.released, car.cylinder);
+        return out;
+    };
+    constexpr float mpa = 0.0980665f;
+    const auto mpa_text = [&](const Result& r) { return std::to_string(r.least * mpa) + ".." + std::to_string(r.most * mpa) + " MPa"; };
+    // Four axles: tare at most 26 t, gross 94 t.
+    const auto empty = full_service("24t", true, false);
+    check(empty.least * mpa > 0.125f && empty.most * mpa < 0.145f, "auto mode: empty wagons, full service 0.135 MPa (" + mpa_text(empty) + ")");
+    const auto half = full_service("60t", true, false);
+    check(half.least * mpa > 0.28f && half.most * mpa < 0.30f, "auto mode: half loaded, 0.29 MPa (" + mpa_text(half) + ")");
+    const auto loaded = full_service("80t", true, true);
+    check(loaded.least * mpa > 0.31f && loaded.most * mpa < 0.33f,
+          "auto mode: loaded wagons with their ВР set to empty by hand, 0.32 MPa (" + mpa_text(loaded) + ")");
+    check(loaded.released < 0.05f && empty.released < 0.05f, "auto mode: II releases the train");
+    check(loaded.composite, "auto mode: composite shoes on the freight cars, the files' cast iron aside");
+    const auto plain = full_service("80t", false, false);
+    std::cerr << "  auto mode, full service: empty " << mpa_text(empty) << ", half " << mpa_text(half) << ", loaded " << mpa_text(loaded)
+              << "; without it loaded " << mpa_text(plain) << std::endl;
+    check(plain.least > 3.6f && !plain.composite, "without the auto mode: the 483 loaded by the mass, the files' cast iron");
+    check(std::abs(loaded.pressing - plain.pressing) < 0.01 * plain.pressing,
+          "auto mode: the brake pressing as without it (" + std::to_string(loaded.pressing) + " / " + std::to_string(plain.pressing) + ")");
+}
+
 // What a hand at the track does (RTS's car menu, 0x463F84): brake shoes,
 // the release valve, the emergency valve, parted hoses, the EP cable, and
 // the train standing at a free end.
@@ -1970,6 +2033,13 @@ Train ( TrainCfg ( "c"
         std::ofstream(set / "mdd_VL10-0001" / "mdd_VL10-0001A.eng.openrts", std::ios::binary)
             << formats::set_override_sensor418("", false);
         std::ofstream(set / "RTS_2TE10Ut-0001" / "RTS_2te10ut-0001a.eng", std::ios::binary) << eng;
+        // A ВЛ80с's section with an .rtseng: its Wagon block (merged first)
+        // has lights with a Type of theirs (testers, 2026-12-03: no 418 on
+        // the ВЛ80с/т, the 2ТЭ116).
+        std::filesystem::create_directories(set / "mdd_VL80s-0001");
+        std::ofstream(set / "mdd_VL80s-0001" / "vl80s-0001a.eng", std::ios::binary) << eng;
+        std::ofstream(set / "mdd_VL80s-0001" / "vl80s-0001a.rtseng", std::ios::binary)
+            << "Wagon (\n Lights ( 1\n  Light (\n   Type ( 1.0 )\n   Conditions ( Headlight ( 2 ) )\n  )\n )\n)\n";
         for (const char* script : {"multiple_units.luau", "freight_locomotives.luau"}) {
             std::filesystem::copy_file(std::filesystem::path(OPENRTS_SOURCE_DIR) / "packs" / "stock" / script,
                                        work / "TRAINS" / "OPENRTS" / "STOCK" / script);
@@ -1999,6 +2069,11 @@ Train ( TrainCfg ( "c"
                   loco.engine && near(loco.engine->main_reservoir_max, 8.85, 0.01) && loco.engine->compressor_capacity == 0.0f,
               "the rules: a ВЛ80 (EP flag and all) gets the 483, its governor as its file gives it");
         check(simulation::sensor418_fitted(loco), "a ВЛ80 with the 483 has the 418");
+        const auto vl80s = formats::load_wagon(vfs, "mdd_VL80s-0001", "vl80s-0001a", true, rules->hook());
+        check(vl80s.ok() && vl80s.kind == formats::WagonKind::engine && !vl80s.lights.empty(),
+              "a section whose .rtseng lights have a Type is still an engine (" + vl80s.error + ")");
+        check(vl80s.brakes.distributor == formats::BrakeDistributor::vr483 && simulation::sensor418_fitted(vl80s),
+              "a ВЛ80с's section with an .rtseng: the 483 and the 418");
         const auto vl10 = formats::load_wagon(vfs, "mdd_VL10-0001", "mdd_VL10-0001A", true, rules->hook());
         check(vl10.brakes.distributor == formats::BrakeDistributor::vr483 && vl10.brakes.sensor418 == std::optional<bool>(false) &&
                   !simulation::sensor418_fitted(vl10),
@@ -2124,6 +2199,7 @@ int main() {
     test_travel_after_stop(stock);
     test_save_restore(stock, simulation::BrakeModel::rts);
     test_save_restore(stock, simulation::BrakeModel::realistic);
+    test_save_restore(stock, simulation::BrakeModel::realistic, true);
     test_module_blocks(stock);
     test_rail_joints(stock);
     test_slide_off(stock);
@@ -2138,6 +2214,7 @@ int main() {
     test_car_ids(stock);
     test_ept();
     test_realistic_air(stock);
+    test_auto_mode();
     test_brake_condition(stock);
     test_distributor_stability(stock);
     test_car_menu(stock);

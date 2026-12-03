@@ -416,7 +416,7 @@ public:
                 bool offered = false;
                 for (std::size_t i = 0; i < capabilities.formatCount; ++i) offered = offered || capabilities.formats[i] == WGPUTextureFormat_RGBA16Float;
                 if (!offered) {
-                    std::cout << "HDR output: the surface offers no RGBA16Float, SDR output" << std::endl;
+                    std::cout << tr("HDR output: the surface offers no RGBA16Float, SDR output") << std::endl;
                     renderer::hdr_output() = false;
                 }
             }
@@ -1505,7 +1505,9 @@ public:
                 ImGui::SameLine();
                 if (ImGui::Button(tr("Clear the cache"))) {
                     const auto removed = renderer::clear_texture_cache(renderer::texture_cache_directory());
-                    std::cout << "texture cache: removed " << removed.files << " files, " << removed.bytes / 1048576 << " MB" << std::endl;
+                    std::cout << trf("texture cache: removed %llu files, %llu MB", static_cast<unsigned long long>(removed.files),
+                                     static_cast<unsigned long long>(removed.bytes / 1048576))
+                              << std::endl;
                     counted_at = -100.0;
                 }
                 disabled_note(tr("(the textures already loaded stay; the next loads compress theirs again)"));
@@ -2937,7 +2939,7 @@ void apply_view(const DebugView& view, const std::optional<formats::RoutePositio
     } else if (!save_debug_view(directory / "last.view", view, error) || !save_debug_view(copy, view, error)) {
         return error;
     }
-    std::cout << "debug view saved: " << copy.string() << std::endl;
+    std::cout << trf("debug view saved: %s", copy.string().c_str()) << std::endl;
     return "saved " + copy.filename().string() + " (and last.view)";
 }
 
@@ -2952,7 +2954,7 @@ void report_adapter(const WGPUAdapter adapter) {
         : info.backendType == WGPUBackendType_Metal                   ? "Metal"
         : info.backendType == WGPUBackendType_OpenGL                  ? "OpenGL"
                                                                       : "other";
-    std::cout << "GPU: " << text(info.device) << " (" << backend << ", " << text(info.description) << ")\n";
+    std::cout << trf("GPU: %s (%s, %s)", text(info.device).c_str(), backend, text(info.description).c_str()) << '\n';
     wgpuAdapterInfoFreeMembers(info);
     const auto has = [&](const WGPUFeatureName feature) { return wgpuAdapterHasFeature(adapter, feature) ? "yes" : "no"; };
     std::cout << "  compute shaders: " << (backend[0] == 'O' ? "GLES 3.1+ only" : "yes")
@@ -3074,9 +3076,9 @@ struct FrameCapture {
     return shot;
 }
 
-// Waits for the copy and writes a binary PPM.
-[[nodiscard]] bool finish_capture(const renderer::WgpuDeviceContext& context, const FrameCapture& shot, const WGPUTextureFormat format,
-                                  const std::string& path) {
+// Waits for the copy: the frame as a binary PPM's bytes, none if not mapped.
+[[nodiscard]] std::vector<char> capture_ppm(const renderer::WgpuDeviceContext& context, const FrameCapture& shot, const WGPUTextureFormat format) {
+    std::vector<char> ppm;
     bool mapped = false;
     bool done = false;
     struct State {
@@ -3097,30 +3099,50 @@ struct FrameCapture {
         wgpuDevicePoll(context.device(), true, nullptr);
         wgpuInstanceProcessEvents(context.instance());
     }
-    bool written = false;
     if (mapped) {
         const auto* bytes = static_cast<const std::uint8_t*>(
             wgpuBufferGetConstMappedRange(shot.buffer, 0, static_cast<std::size_t>(shot.row_bytes) * shot.height));
-        std::ofstream out(path, std::ios::binary);
-        if (bytes && out) {
-            out << "P6\n" << shot.width << ' ' << shot.height << "\n255\n";
+        if (bytes) {
+            const auto header = "P6\n" + std::to_string(shot.width) + ' ' + std::to_string(shot.height) + "\n255\n";
+            ppm.reserve(header.size() + static_cast<std::size_t>(shot.width) * shot.height * 3);
+            ppm.insert(ppm.end(), header.begin(), header.end());
             const bool bgra = format == WGPUTextureFormat_BGRA8Unorm || format == WGPUTextureFormat_BGRA8UnormSrgb;
-            std::vector<char> row(static_cast<std::size_t>(shot.width) * 3);
             for (std::uint32_t y = 0; y < shot.height; ++y) {
                 const auto* line = bytes + static_cast<std::size_t>(y) * shot.row_bytes;
                 for (std::uint32_t x = 0; x < shot.width; ++x) {
-                    row[x * 3 + 0] = static_cast<char>(line[x * 4 + (bgra ? 2 : 0)]);
-                    row[x * 3 + 1] = static_cast<char>(line[x * 4 + 1]);
-                    row[x * 3 + 2] = static_cast<char>(line[x * 4 + (bgra ? 0 : 2)]);
+                    ppm.push_back(static_cast<char>(line[x * 4 + (bgra ? 2 : 0)]));
+                    ppm.push_back(static_cast<char>(line[x * 4 + 1]));
+                    ppm.push_back(static_cast<char>(line[x * 4 + (bgra ? 0 : 2)]));
                 }
-                out.write(row.data(), static_cast<std::streamsize>(row.size()));
             }
-            written = static_cast<bool>(out);
         }
         wgpuBufferUnmap(shot.buffer);
     }
     wgpuBufferRelease(shot.buffer);
-    return written;
+    return ppm;
+}
+
+[[nodiscard]] bool write_ppm(const std::vector<char>& ppm, const std::string& path) {
+    if (ppm.empty()) return false;
+    std::ofstream out(path, std::ios::binary);
+    out.write(ppm.data(), static_cast<std::streamsize>(ppm.size()));
+    return static_cast<bool>(out);
+}
+
+// Waits for the copy and writes a binary PPM.
+[[nodiscard]] bool finish_capture(const renderer::WgpuDeviceContext& context, const FrameCapture& shot, const WGPUTextureFormat format,
+                                  const std::string& path) {
+    return write_ppm(capture_ppm(context, shot, format), path);
+}
+
+// --capture-series: frame `index`'s path, -000... before the extension.
+[[nodiscard]] std::string series_path(const std::string& path, const std::uint32_t index) {
+    char number[16];
+    std::snprintf(number, sizeof(number), "-%03u", index);
+    const auto dot = path.find_last_of('.');
+    const auto slash = path.find_last_of("/\\");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return path + number;
+    return path.substr(0, dot) + number + path.substr(dot);
 }
 
 // The light shafts' image of a captured frame (RGBA16Float, scene-linear):
@@ -3320,6 +3342,9 @@ void report_reshade_depth(const renderer::WgpuDeviceContext& context, const Fram
 }
 
 int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
+    // The interface language chosen last time (Russian by default), before
+    // the log's first line: the log is in it too.
+    set_ui_language(remembered("language").value_or("ru") == "en" ? UiLanguage::english : UiLanguage::russian);
     // The graphics API: --backend for this run, else the remembered choice.
     auto backend = options.backend;
     if (!backend) {
@@ -3329,7 +3354,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     if (options.vr) backend = renderer::GraphicsBackend::vulkan;
     auto context = renderer::create_wgpu_device(backend.value_or(renderer::GraphicsBackend::automatic));
     if (!context.ok()) {
-        std::cerr << "WebGPU device failed: " << context.error << '\n';
+        std::cerr << trf("WebGPU device failed: %s", context.error.c_str()) << '\n';
         return exit_code::device_failed;
     }
     const auto device = context.context.device();
@@ -3349,7 +3374,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
 
     const GlfwSession glfw;
     if (!glfw.ok()) {
-        std::cerr << "GLFW initialization failed.\n";
+        std::cerr << tr("GLFW initialization failed.") << '\n';
         return exit_code::platform_failed;
     }
     const bool capture = !options.capture_path.empty();
@@ -3386,11 +3411,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     renderer::render_sample_count() = renderer::supported_sample_count(context.context, options.msaa);
     renderer::scene_hdr() = options.hdr && !options.menu;
     if (options.hdr_linear) renderer::linear_hdr() = *options.hdr_linear;
-    if (renderer::scene_hdr()) std::cout << "HDR frame: Rgba16Float, tone curve (AgX in the experimental path)" << std::endl;
-    const auto samples = renderer::render_sample_count();
-    std::cout << "antialiasing: " << (samples > 1 ? std::to_string(samples) + "x MSAA, alpha-to-coverage" : "off");
-    if (samples != options.msaa) std::cout << " (" << options.msaa << "x asked: not offered by this device)";
-    std::cout << ", anisotropy " << renderer::max_anisotropy << "x" << std::endl;
+    if (renderer::scene_hdr()) std::cout << tr("HDR frame: Rgba16Float, tone curve (AgX in the experimental path)") << std::endl;
+    const std::uint32_t samples = renderer::render_sample_count();
+    if (samples > 1)
+        std::cout << trf("antialiasing: %ux MSAA, alpha-to-coverage", samples);
+    else
+        std::cout << tr("antialiasing: off");
+    if (samples != options.msaa) std::cout << trf(" (%ux asked: not offered by this device)", options.msaa);
+    std::cout << trf(", anisotropy %ux", static_cast<unsigned>(renderer::max_anisotropy)) << std::endl;
     // HDR output (renderer/hdr_output.hpp): with the HDR frame, on DirectX 12
     // (scRGB), not in VR, the menu or a capture.
     renderer::hdr_output() = options.hdr_output && options.hdr && !options.menu && !capture && !options.vr;
@@ -3401,7 +3429,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         const bool d3d12 = info.backendType == WGPUBackendType_D3D12;
         wgpuAdapterInfoFreeMembers(info);
         if (!d3d12) {
-            std::cout << "HDR output: DirectX 12 only (the graphics API in the launcher), SDR output" << std::endl;
+            std::cout << tr("HDR output: DirectX 12 only (the graphics API in the launcher), SDR output") << std::endl;
             renderer::hdr_output() = false;
         }
     }
@@ -3409,7 +3437,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     if (options.hdr_peak) renderer::hdr_peak() = std::clamp(*options.hdr_peak, 200.0f, 10000.0f);
     PresentationSurface surface(context.context, window.get(), capture);
     if (renderer::hdr_output())
-        std::cout << "HDR output: scRGB, paper white " << renderer::hdr_paper_white() << " nits, peak " << renderer::hdr_peak() << " nits" << std::endl;
+        std::cout << trf("HDR output: scRGB, paper white %g nits, peak %g nits", static_cast<double>(renderer::hdr_paper_white()),
+                         static_cast<double>(renderer::hdr_peak()))
+                  << std::endl;
     std::unique_ptr<renderer::UiCompositor> ui_compositor;
     std::unique_ptr<renderer::HdrCalibration> hdr_calibration;
     if (renderer::hdr_output()) {
@@ -3429,15 +3459,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         } else {
             vr = VrSession::start(context.context.instance(), device, surface.format(), options.vr_scale, error);
         }
-        if (!vr) std::cerr << "VR off: " << error << std::endl;
+        if (!vr) std::cerr << trf("VR off: %s", error.c_str()) << std::endl;
     }
     bool vr_recenter_down = false;
 #else
-    if (options.vr) std::cerr << "VR off: this build has no OpenXR (openRTS's wgpu-native, docs/vr.md)" << std::endl;
+    if (options.vr) std::cerr << tr("VR off: this build has no OpenXR (openRTS's wgpu-native, docs/vr.md)") << std::endl;
 #endif
 
-    // The interface language chosen last time (Russian by default).
-    set_ui_language(remembered("language").value_or("ru") == "en" ? UiLanguage::english : UiLanguage::russian);
 #ifdef OPENRTS_HAS_IMGUI
 #ifdef OPENRTS_HAS_XR
     const bool overlay_own_pass = renderer::scene_hdr() || vr != nullptr;
@@ -3447,7 +3475,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     const DebugOverlay overlay(window.get(), device, renderer::hdr_output() ? renderer::hdr_ui_format : surface.format(), options.menu,
                                overlay_own_pass);
     if (!overlay.ok()) {
-        std::cerr << "ImGui initialization failed.\n";
+        std::cerr << tr("ImGui initialization failed.") << '\n';
         return exit_code::renderer_failed;
     }
     // The loading screen while the viewer starts (the renderer's pipelines,
@@ -3535,7 +3563,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
     };
     renderer::ModelRenderer renderer(device, surface.scene_format());
-    std::cout << "graphics: the models' shaders ready in " << seconds_since(shaders_started) << " s" << std::endl;
+    std::cout << trf("graphics: the models' shaders ready in %.2f s", seconds_since(shaders_started)) << std::endl;
     std::unique_ptr<renderer::ToneMapper> tone;
     std::unique_ptr<renderer::TemporalAA> temporal_aa;
     std::unique_ptr<renderer::MotionVectors> motion_vectors; // the jitter and the screen's motion (TAA, the upscalers)
@@ -3550,7 +3578,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::unique_ptr<renderer::LightShaftRenderer> shafts;
     std::unique_ptr<renderer::DepthExport> depth_export;
     if (!renderer.ready()) {
-        std::cerr << "Model renderer initialization failed.\n";
+        std::cerr << tr("Model renderer initialization failed.") << '\n';
         return exit_code::renderer_failed;
     }
     renderer.set_shading_path(experimental_supported ? options.shading : renderer::ShadingPath::rts_compatible);
@@ -3561,13 +3589,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     effects.set_shadow_cache_check(options.shadow_cache_check);
     // The sky's light from its probe (PBR stage 2).
     renderer::SkyLight sky_light(device);
-    if (!sky_light.ready()) std::cerr << "The sky's light could not be made: the physically based light keeps the old sky light.\n";
+    if (!sky_light.ready())
+        std::cerr << tr("The sky's light could not be made: the physically based light keeps the old sky light.") << '\n';
     // Workers for the parallel recording: a cascade or the pre-pass each.
     renderer::TaskPool recording_pool((std::min)((std::max)(std::thread::hardware_concurrency(), 2u) - 1u, 5u));
     renderer.set_task_pool(&recording_pool);
-    std::cout << "graphics: the effects' shaders ready, " << seconds_since(shaders_started) << " s from the start of the graphics" << std::endl;
+    std::cout << trf("graphics: the effects' shaders ready, %.2f s from the start of the graphics", seconds_since(shaders_started)) << std::endl;
     if (!effects.ready()) {
-        std::cerr << "Scene effects initialization failed.\n";
+        std::cerr << tr("Scene effects initialization failed.") << '\n';
         return exit_code::renderer_failed;
     }
 
@@ -3610,7 +3639,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     if (options.sound) {
         sound = std::make_unique<audio::AudioEngine>(audio::AudioEngineOptions{.device = !options.sound_offline});
         if (!sound->ok()) {
-            std::cout << "sound: " << sound->error() << ", running silent\n";
+            std::cout << trf("sound: %s, running silent", sound->error().c_str()) << '\n';
             sound.reset();
         } else {
             sound->set_volume(options.sound_volume);
@@ -3654,6 +3683,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     bool capture_coupled = false;
     int capture_inspect_step = 0; // --capture-inspect: 1 opened, 2 clicked
     bool capture_driven = false;
+    // --capture-series: the frames taken (kept, written at the end) and when.
+    std::uint32_t capture_series_taken = 0;
+    std::vector<std::vector<char>> capture_series_frames;
+    double capture_series_last = 0.0;
     bool capture_taped = false;
     bool capture_profiled = false;
     bool capture_boarded = false;
@@ -3697,8 +3730,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // Models made on loading threads; not on OpenGL (one context under a lock).
     renderer::models_made_off_thread() = experimental_supported;
     if (!panel.experimental_supported)
-        std::cout << "OpenGL: the experimental renderer and the depth copy for ReShade are not available "
-                     "(wgpu cannot read depth textures with textureLoad in GLSL); the RTS path only." << std::endl;
+        std::cout << tr("OpenGL: the experimental renderer and the depth copy for ReShade are not available "
+                        "(wgpu cannot read depth textures with textureLoad in GLSL); the RTS path only.")
+                  << std::endl;
     if (const auto key = remembered("backend"))
         panel.backend_choice = static_cast<int>(renderer::parse_graphics_backend(*key).value_or(renderer::GraphicsBackend::automatic));
     // The graphics settings as the start menu keeps them, its defaults
@@ -3722,6 +3756,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     if (options.pbr) panel.pbr = *options.pbr;
     if (options.sky_light) renderer::sky_light_from_probe() = *options.sky_light;
     if (options.native_sky) panel.native_sky = *options.native_sky;
+    if (options.cloud_cover) {
+        panel.cloud_cover_weather = false;
+        panel.cloud_cover = std::clamp(*options.cloud_cover, 0.0f, 100.0f);
+    }
     renderer::set_forest_clearance_distance(panel.forest_clearance ? panel.forest_clearance_distance : 0.0f);
     if (options.light_range) panel.light_range = std::clamp(*options.light_range, 0.0f, 3000.0f);
     if (options.headlight_reach) panel.headlight_reach = std::clamp(*options.headlight_reach, 1.0f, 5.0f);
@@ -3841,8 +3879,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // the game ends here with its own code, the menu says why, instead
         // of wgpu-native aborting at the surface's next call.
         if (renderer::device_lost()) {
-            std::cerr << "openRTS: the graphics device was lost (" << renderer::device_lost_reason()
-                      << "); the game ends. DirectX 12 may hold where Vulkan lost it." << std::endl;
+            std::cerr << trf("openRTS: the graphics device was lost (%s); the game ends. DirectX 12 may hold where Vulkan lost it.",
+                             renderer::device_lost_reason().c_str())
+                      << std::endl;
             lost = true;
             break;
         }
@@ -4327,6 +4366,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         surface.resize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
 
         const bool capture_now = capture && glfwGetTime() - capture_start >= options.capture_at;
+        // The series' last frame (or the only one): the reports and the end.
+        const bool capture_last = capture_now && capture_series_taken + 1 >= (std::max)(options.capture_series, 1u);
         // Not on OpenGL: no copy there, and a kept, sampled multisampled
         // depth makes wgpu's GL frame several times slower.
         const bool reshade_depth = panel.reshade_depth && panel.experimental_supported;
@@ -4414,7 +4455,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (experimental_frame && panel.dlss_mode != 0 && !dlss) {
             dlss = std::make_unique<DlssUpscaler>(device, context.context.adapter());
             panel.dlss_error = dlss->available() ? std::string() : dlss->error();
-            std::cout << "DLSS: " << (dlss->available() ? std::string("available") : dlss->error()) << std::endl;
+            if (dlss->available())
+                std::cout << tr("DLSS: available") << std::endl;
+            else
+                std::cout << "DLSS: " << dlss->error() << std::endl;
         }
         const int output_width = width, output_height = height;
         bool dlss_frame = experimental_frame && panel.dlss_mode != 0 && dlss && dlss->available()
@@ -4896,15 +4940,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         depth_shot = {};
         // A VR frame: the window's shot after the mirror (below), none of an eye.
         if (capture_now && !vr_frame) shot = begin_capture(device, encoder, frame_texture, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
-        if (capture_now && !vr_frame && depth_copy && depth_export->texture())
+        if (capture_last && !vr_frame && depth_copy && depth_export->texture())
             depth_shot = begin_capture(device, encoder, depth_export->texture(), static_cast<std::uint32_t>(width),
                                        static_cast<std::uint32_t>(height));
         hdr_shot = {};
         hdr_linear = renderer::frame_linear();
-        if (capture_now && !vr_frame && hdr && surface.hdr_texture())
+        if (capture_last && !vr_frame && hdr && surface.hdr_texture())
             hdr_shot = begin_capture(device, encoder, surface.hdr_texture(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 8);
         shafts_shot = {};
-        if (capture_now && !vr_frame && shafts && shafts->texture() && panel.effects.light_shafts)
+        if (capture_last && !vr_frame && shafts && shafts->texture() && panel.effects.light_shafts)
             shafts_shot = begin_capture(device, encoder, shafts->texture(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 8);
         stage_clock.mark(FrameStage::post, stages);
 #ifdef OPENRTS_HAS_XR
@@ -4969,9 +5013,28 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (pass) wgpuRenderPassEncoderRelease(pass);
         wgpuCommandEncoderRelease(encoder);
         wgpuTextureViewRelease(frame_view);
+        if (shot.buffer && !capture_last) {
+            // A series' frame: kept in memory (no file written between frames).
+            const double at = glfwGetTime();
+            std::cout << "series frame " << capture_series_taken << ": "
+                      << (capture_series_taken == 0 ? 0.0 : (at - capture_series_last) * 1000.0) << " ms after the last" << std::endl;
+            capture_series_last = at;
+            capture_series_frames.push_back(capture_ppm(context.context, shot, surface.format()));
+            ++capture_series_taken;
+            shot = {};
+        }
         if (shot.buffer) {
-            const bool written = finish_capture(context.context, shot, surface.format(), options.capture_path);
-            std::cout << (written ? "captured: " : "capture failed: ") << options.capture_path << std::endl;
+            bool written = true;
+            if (options.capture_series > 1) {
+                capture_series_frames.push_back(capture_ppm(context.context, shot, surface.format()));
+                for (std::uint32_t i = 0; i < capture_series_frames.size(); ++i)
+                    written = write_ppm(capture_series_frames[i], series_path(options.capture_path, i)) && written;
+                std::cout << (written ? "captured: " : "capture failed: ") << capture_series_frames.size() << " frames, "
+                          << series_path(options.capture_path, 0) << " on" << std::endl;
+            } else {
+                written = finish_capture(context.context, shot, surface.format(), options.capture_path);
+                std::cout << (written ? "captured: " : "capture failed: ") << options.capture_path << std::endl;
+            }
             // The frame times before it, for comparing settings (--no-vsync).
             std::cout << "frame times: " << panel.stats.average_ms() << " ms avg, " << panel.stats.worst_ms() << " ms worst" << std::endl;
             std::cout << renderer.draw_report(25) << std::flush;
@@ -5102,10 +5165,10 @@ namespace openrts::viewer {
 int run_window_viewer(ViewerScene&, const WindowOptions&) {
     auto context = renderer::create_headless_wgpu_device();
     if (!context.ok()) {
-        std::cerr << "WebGPU device failed: " << context.error << '\n';
+        std::cerr << trf("WebGPU device failed: %s", context.error.c_str()) << '\n';
         return exit_code::device_failed;
     }
-    std::cerr << "Windowed viewer requires GLFW on Windows.\n";
+    std::cerr << tr("Windowed viewer requires GLFW on Windows.") << '\n';
     return exit_code::platform_failed;
 }
 

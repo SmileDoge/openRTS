@@ -143,7 +143,11 @@ lighter still.
   stopping the server.
   Under it what was last done, for 5 s (an error 10 s).
 
-The log also goes to the console behind the window. Not in the window yet:
+The log also goes to the console behind the window. The log, the answers
+to the commands and requests and the routes' reasons are in the
+interface's language, Russian by default (2026-12-03; `tr`/`trf`, the
+server's texts in `ui/src/text_server.cpp` and `ui/src/text_console.cpp`,
+the library `openrts_text` without ImGui). Not in the window yet:
 starting and stopping a train on its own (the server drives no train
 before step 7, TRAFFIC).
 
@@ -231,11 +235,14 @@ openRTS itself is the console (the user's choice, 2026-11-09):
   "Set a route" (or "Edit the route" for one the map set) turns the map
   into a route mode, the panel greyed under what is asked: a right click on
   the track sets the end, then points to pass in order (or moves the end);
-  on a junction, the branch to take (or any); anywhere, "Turn the
-  direction" (from the rear), "Confirm and set: train order" or "...:
-  shunting order", or cancel (Esc too). The way it would take is drawn as
-  it is asked (blue; white for shunting): the shortest way through the
-  points by the chosen branches, never onto another train's track
+  on a junction, the branch to take (or any); anywhere, the order ("Train
+  order", "Shunting order", "By the invitation signal", since 2026-12-03
+  chosen first: the way shown is the order's), "Turn the direction" (from
+  the rear), "Set the train order" (the shunting order, the reception by
+  the invitation signal), or cancel (Esc too). The way it would take is
+  drawn as it is asked (blue; white for shunting, pale blue by the
+  invitation signal): the shortest way through the points by the chosen
+  branches, never through another train's track
   (`GameServer::preview_route`), nothing set until confirmed. Confirmed
   (`set_requested_route`), its junctions are thrown and held till the rear
   passes them; a train order opens its manual signals facing the train; a
@@ -243,6 +250,121 @@ openRTS itself is the console (the user's choice, 2026-11-09):
   it), each back to STOP as the head passes it, and sets the train's signal
   mode SHUNT (an activity's SetSignalMode) till the route ends. The map's
   "Route for train N to here" goes round other trains too.
+- **The way and why (2026-12-03, ideas from TME's console):**
+  - no way: the preview says why, as plainly as it can: which trains
+    stand on the way (the way found when they are not avoided), the end
+    behind the train ("Turn the direction"), the chosen branches not
+    leading there, no track at all;
+  - a way that setting would refuse now (a junction locked, on another
+    train's route, under a train; another train's route coming the other
+    way over its track) is drawn with the reason in amber: the preview runs
+    the setting's checks (`Impl::leg_blocked`);
+  - the way confirmed is the way shown: the window passes the way it
+    shows, the server keeps the way each console was last shown for its
+    request (`shown_ways`); another way now (a train moved between the look
+    and the click, the shortest way went elsewhere) is refused, nothing set
+    ("the way changed").
+  - Every route (the map's, to a signal, a station route's segment) is
+    refused while another train's route runs the other way over any stretch
+    of its way ahead of that train's rear (`Impl::oncoming_route`): routes
+    to the entry signals from both ends of a single-track stretch shared no
+    junction and were both set. A route to a signal waits for it, as for a
+    busy junction.
+- **Approach locking (2026-12-03, as an ЭЦ's):** a cancel dropped a route
+  at once, a train at speed in front of its signal, the signal red, its
+  junctions free to throw under the train. Now a route given up while its
+  train is on its approach (`Impl::approaching`: the train's leading end
+  on the way within 1500 m of the first junction or signal the route holds
+  ahead, 200 m for a shunting route, plus the train's braking way at its
+  speed at 0.4 m/s², or already past one of them) closes its signals at
+  once and keeps its junctions 3 minutes more (a shunting route 1 minute:
+  the usual МРЦ / БМРЦ delays of the artificial release, from the
+  textbooks, not checked against a standard here). Meanwhile:
+  - the junctions behind the train's rear are freed one by one, as a
+    route's are; once it has passed them all, the rest of the time goes;
+  - another train's way may not pass them (its route to a signal waits),
+    nor a route come the other way over the stretch; the dispatcher, the
+    players and the server's own trains cannot throw them;
+  - the train's own route laid again may run over them where they stand
+    as it wants them, and holds those then (a cancel by mistake, set
+    again; a route edited); one wanting them thrown is refused;
+  - a route given up by a new one for the same train (an edit, a station
+    route's next segment, the Legacy console's route by length) keeps the
+    junctions the new one does not run over the same way;
+  - a route the train approaches cannot have a junction thrown under it
+    by a new one at all: "cancel the route" first.
+  
+  Without a train placed on the server's track, or far from its route, a
+  cancel frees everything at once as before. The delay runs while the game
+  runs (not paused), in real seconds. A removed train's junctions are free
+  at once. The window's train menu, the console and the server's answer
+  say what is held and for how long; both maps draw the stretch still held
+  in red (`GameServer::releasing_routes`, `openrts_console_releasing`
+  `0x45E2`).
+- **Occupied tracks, by the track sections (2026-12-03, as an ЭЦ's):** the
+  way search stepped round other trains everywhere but the node a route
+  ended on, and never looked at the node it started on: a train route could
+  be laid onto cars standing on the track it received the train on, or
+  through a train ahead on its own track. Now each way found is checked
+  against the other trains' cars along it (`Impl::fit_to_occupancy`), cut
+  into sections at the signals on it, either direction (where an ЭЦ's
+  insulated joints part its track circuits); the section it ends in runs on
+  past its end to the next signal or the end of that vector node:
+  - a train route: no cars on the way nor in the rest of the section it
+    ends in, else refused ("stands on the track it ends on: a shunting
+    order, or a reception by the invitation signal");
+  - a shunting order: cars only in the section it ends in; the way is cut
+    5 m short of the first car (its signals RESTRICTING as before);
+  - a reception by the invitation signal, its own order: the same way as a
+    shunting order, its signals held at STOP_AND_PROCEED (RTS content's
+    white invitation, `docs/reverse/multiplayer-protocol.md`), the train's
+    signal mode left normal, each closed as the head passes it; its
+    approach locking is a train route's (3 minutes);
+  - cars in an earlier section: refused whatever the order ("train N stands
+    on the way, M m ahead").
+
+  A route to a signal (the console's `route`) takes the order as a word:
+  `route <train> shunt <signal>...`, `route <train> invite <signal>...`;
+  refused for cars, it waits for them to go, as for a busy junction. The
+  in-game console's route line has the same three buttons. Over the wire
+  the order is the flags of `console_route`'s request: 2 shunting, 8 by
+  the invitation signal (an older server does not know it: a train order
+  there). Without placed signals (the tests' track) the
+  whole way is one section.
+- **Routes without a train (2026-12-03, the ДСП console's step 4а, as an
+  ЭЦ's):** every route was a train's, set from its head: a reception route
+  could not be set before the train was near, nor one for a train the
+  server does not know as a player's. Now a route may start at a signal:
+  the window's map and the console's, a signal's menu, "Route from this
+  signal (no train)", then the end, the points and branches, the order as
+  a train's route; the console's `route from [shunt|invite] <start>
+  <signal>...` by names (the shortest way from the places the start's name
+  has); the in-game console's "Routes without a train" by names too.
+  - Its way, junctions, signals and the other trains on it are a train
+    route's (`GameServer::set_free_route`): its junctions thrown and held,
+    its manual signals opened (a shunting one's RESTRICTING, by the
+    invitation signal STOP_AND_PROCEED), cars on it by its order. A train
+    standing over its start signal by up to 3 m takes it, not blocks it.
+  - It is held under an id of its own (`free_route_base` + its number)
+    with the trains' routes, so every check of theirs (junctions on a
+    route, a route the other way, junction throws refused) holds it too;
+    messages name it "route No. 1 (Н → 3) (no train)".
+  - The first train whose cars come onto its way takes it (its end farther
+    along leading): from then it runs as that train's route, the junctions
+    freed behind its other end, a shunting one setting its signal mode
+    SHUNT. It ends when the train has run through it, at once when the
+    train is removed.
+  - Cancelled (the map's track menu over it, "Cancel route No. N", or
+    `route free <n> cancel`): taken, its train approaching it holds its
+    junctions as a train route's; not taken yet, the train on its approach
+    is found going back from its start signal along the junctions as they
+    stand (`Impl::approaching_free`, within 1500 m, 200 m for a shunting
+    one, plus its braking way), and its junctions stay held for that train
+    3 minutes (1 a shunting one) or till it has passed them.
+  - Both maps draw them by their order (green, white, pale blue) with their
+    number at the start of what is still held; `route free` lists them.
+    Over the wire: `openrts_console_free_routes` `0x45E1` and the start in
+    `console_route`'s flag 16 (`docs/net.md`).
 - **The same on the console's map (2026-11-27):** a train's menu, "Set a
   route" (or "Edit the route" for a route it holds), the same route mode
   on the console's map: the request goes to the server, which answers with

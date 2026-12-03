@@ -25,6 +25,7 @@
 #include <openrts/simulation/speed_limits.hpp>
 #include <openrts/formats/shape_binary.hpp>
 #include <openrts/formats/shape_file.hpp>
+#include <openrts/ui/text.hpp>
 
 namespace openrts::trainplugin {
 
@@ -131,6 +132,9 @@ struct LegacyConsist::KlubCar {
     // The permitted speed's reason last logged (KlubState::why, its speed).
     std::uint8_t logged_why = 0xFF;
     int logged_why_speed = -1;
+    // The log: the ALSN frequency and whether its codes are lost, last said.
+    std::uint32_t logged_frequency = 0;
+    bool logged_codes_lost = false;
 };
 
 namespace {
@@ -1179,11 +1183,10 @@ std::unique_ptr<LegacyConsist> LegacyConsist::create(const core::Vfs& vfs, const
         auto built = build_spec(vfs, cache_root, cars[i], route, tables, problems, without_brakes_dll_next);
         if (cars[i].key) consist->compressor_codes_[cars[i].key] = built.compressor;
         if (!built.compressor.on.empty()) {
-            std::cout << "legacy: car " << i + 1 << ": its compressor's sound codes, on";
-            for (const auto c : built.compressor.on) std::cout << ' ' << c;
-            std::cout << ", off";
-            for (const auto c : built.compressor.off) std::cout << ' ' << c;
-            std::cout << std::endl;
+            std::string on, off;
+            for (const auto c : built.compressor.on) on += ' ' + std::to_string(c);
+            for (const auto c : built.compressor.off) off += ' ' + std::to_string(c);
+            std::cout << ui::trf("legacy: car %zu: its compressor's sound codes, on%s, off%s", i + 1, on.c_str(), off.c_str()) << std::endl;
         }
         consist->cabs_[i] = std::move(built.cab);
         consist->dll_[i] = built.dll;
@@ -2180,10 +2183,22 @@ void LegacyConsist::sections_after() {
     const auto taken = [&](const std::size_t k) { return cars[k].has_engine && (cars[k].loco_flags & 0x11u) == 0x10u; };
     for (std::size_t t = 0; t + 1 < train_first_.size(); ++t) {
         const std::size_t first = train_first_[t], end = (std::min)(train_first_[t + 1], cars.size());
+        // Each taken car goes to the nearest driven car along its run of
+        // taken cars: two locomotives coupled cab to cab (their taken
+        // sections side by side) each keep their own (testers 2026-12-02:
+        // the rear engine's 254 braked the front one's second section,
+        // the front one's only its cab's).
+        std::vector<std::size_t> distance(end - first, static_cast<std::size_t>(-1));
         for (std::size_t i = first; i < end; ++i) {
             if (!cars[i].has_engine || !(cars[i].loco_flags & 1u)) continue;
-            for (std::size_t k = i + 1; k < end && taken(k); ++k) master[k] = static_cast<std::int32_t>(i);
-            for (std::size_t k = i; k-- > first && taken(k);) master[k] = static_cast<std::int32_t>(i);
+            const auto claim = [&](const std::size_t k, const std::size_t d) {
+                if (d < distance[k - first]) {
+                    distance[k - first] = d;
+                    master[k] = static_cast<std::int32_t>(i);
+                }
+            };
+            for (std::size_t k = i + 1; k < end && taken(k); ++k) claim(k, k - i);
+            for (std::size_t k = i; k-- > first && taken(k);) claim(k, i - k);
         }
     }
 }
@@ -2334,6 +2349,7 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         in.rb_held = false;
         for (const auto& c : p.cabs) {
             in.rb_held = in.rb_held || on(c.rb);
+            in.rbs_held = in.rbs_held || on(c.rbs);
             in.rb = in.rb || moved(c.rb);
             in.rbs = in.rbs || moved(c.rbs);
             if (moved(c.epk_key)) {
@@ -2403,6 +2419,7 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         in.day_time = request.day_time;
         in.cassette = on(wc.cassette);
         in.keys = car.keys;
+        in.alsn_frequency = world.alsn_frequency;
         // openRTS's map in the leading cab: the entered track's target.
         std::u16string target_name = signal_name;
         if (world.electronic_map && i == leading) {
@@ -2459,11 +2476,11 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             const std::uint32_t object = target.has_target ? target.object : ~0u;
             if (track && (track != car.ek_logged_track || mode != car.ek_logged_mode || (mode && object != car.ek_logged_object))) {
                 const std::string name = utf16_to_utf8(target_name);
-                std::cout << "КЛУБ ЭК, track " << track << ": "
-                          << (!target.matched     ? std::string("без ЭК")
-                              : target.has_target ? "target " + (name.empty() ? std::string("signal ") + std::to_string(object) : name) + " in "
-                                                        + std::to_string(static_cast<int>(target.distance)) + " m"
-                                                  : std::string("no signal ahead"))
+                const int metres = static_cast<int>(target.distance);
+                std::cout << (!target.matched     ? ui::trf("КЛУБ ЭК, track %u: без ЭК", track)
+                              : !target.has_target ? ui::trf("КЛУБ ЭК, track %u: no signal ahead", track)
+                              : name.empty()       ? ui::trf("КЛУБ ЭК, track %u: target signal %u in %d m", track, object, metres)
+                                                   : ui::trf("КЛУБ ЭК, track %u: target %s in %d m", track, name.c_str(), metres))
                           << std::endl;
             }
             car.ek_logged_track = track;
@@ -2485,6 +2502,18 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         // The log: why the permitted speed is what it is, when that changes
         // (the kind and its speed; a curve's metres run down every step).
         if (i == leading && in.powered) {
+            // The frequency the F key chose, and the codes lost or back.
+            const auto hz = car.state.frequency;
+            if (car.logged_frequency && hz != car.logged_frequency && in.alsn_frequency > 0.0f)
+                std::cout << ui::trf("КЛУБ: ALSN frequency %u Hz (the track's %.0f Hz)", hz, static_cast<double>(in.alsn_frequency)) << std::endl;
+            car.logged_frequency = hz;
+            const bool lost = simulation::klub_codes_lost(car.state);
+            if (lost != car.logged_codes_lost) {
+                car.logged_codes_lost = lost;
+                std::cout << (lost ? ui::trf("КЛУБ: no codes: the ALSN frequency %u Hz is not the track's %.0f Hz", hz, static_cast<double>(in.alsn_frequency))
+                                   : ui::trf("КЛУБ: the codes are back (%u Hz)", hz))
+                          << std::endl;
+            }
             const int why_speed = static_cast<int>(std::lround(car.state.why_speed));
             if (car.state.why != car.logged_why || why_speed != car.logged_why_speed) {
                 car.logged_why = car.state.why;

@@ -136,6 +136,9 @@ struct WindowOptions {
     // --native-sky on|off: openRTS's sky or RTS's dome for this run (else
     // the remembered choice).
     std::optional<bool> native_sky;
+    // --cloud-cover <0..100>: the native sky's cover for this run (%), not the
+    // weather's, the setting kept as it was.
+    std::optional<float> cloud_cover;
     // --capture-switch-path: with --capture, the rendering path switched at
     // a third of capture_at and back at two thirds (a check that nothing of
     // the other path's frames is left).
@@ -152,6 +155,10 @@ struct WindowOptions {
     // `capture_car`'s shape space (x right, y up, z forward).
     std::string capture_path;
     float capture_at = 10.0f;
+    // --capture-series <count>: so many frames in a row from capture_at on,
+    // each to the path with -000, -001... before its extension (the last
+    // with the reports); for what changes from frame to frame.
+    std::uint32_t capture_series = 0;
     std::optional<std::array<float, 6>> capture_camera;
     std::size_t capture_car = 0;
     // Cab switches set before the capture (--capture-switch <id> <state>,

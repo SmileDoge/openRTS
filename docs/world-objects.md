@@ -25,6 +25,14 @@ Across the installed routes:
 | Pavlovsk | 0 | 66 | 141 | 0 | 3546 |
 | Uspensk | 8 | 30 | 121 | 39 | 2790 |
 
+**Animated statics (2026-12-03):** an object whose `StaticFlags` has
+`Animate` (`00080000`, MSTS's flag; Open Rails loops such a shape too)
+plays its shape's first animation over and over at the shape's frame rate,
+by the game's clock (it stops when the clock stands). The crossings'
+flashing lights on Kuban, Chernyshevsk, ДЖД and Kievskij hod
+(`R-rrcros_lighters.s`: 40 frames at 30 fps, placed as `Static`) stood
+dark before (testers 2026-12-03). openRTS: `viewer/src/viewer_scene.cpp`.
+
 ## Forests
 
 `Forest ( TreeTexture Area ScaleRange Population TreeSize )` (`0x41B6D0`):

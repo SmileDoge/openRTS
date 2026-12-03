@@ -4,7 +4,9 @@
 #include <array>
 #include <bit>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -1040,6 +1042,123 @@ ShapeModel parse_binary_shape_model(const std::string_view body) {
     }
     if (!model.ok()) model.error = "First shape distance level has no indexed triangle lists.";
     return model;
+}
+
+namespace {
+
+bool wheels_node(const std::string& name) {
+    static constexpr std::string_view wheels = "wheels";
+    if (name.size() < wheels.size()) return false;
+    for (std::size_t i = 0; i < wheels.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>(name[i])) != wheels[i]) return false;
+    return true;
+}
+
+// A point of `node`'s space in the shape's (MSTS row vectors up the chain).
+std::array<float, 3> in_shape(const ShapeModel& model, std::int32_t node, std::array<float, 3> p) {
+    for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.matrices.size() && guard <= model.matrices.size(); ++guard) {
+        const auto& v = model.matrices[static_cast<std::size_t>(node)].values;
+        p = {p[0] * v[0] + p[1] * v[3] + p[2] * v[6] + v[9], p[0] * v[1] + p[1] * v[4] + p[2] * v[7] + v[10],
+             p[0] * v[2] + p[1] * v[5] + p[2] * v[8] + v[11]};
+        node = static_cast<std::size_t>(node) < model.hierarchy.size() ? model.hierarchy[static_cast<std::size_t>(node)] : -1;
+    }
+    return p;
+}
+
+} // namespace
+
+std::vector<ShapeWheel> shape_wheels(const ShapeModel& model) {
+    std::vector<ShapeWheel> wheels;
+    const bool any = std::any_of(model.matrices.begin(), model.matrices.end(), [](const ShapeMatrix& m) { return wheels_node(m.name); });
+    if (!any) return wheels;
+    wheels.assign(model.matrices.size(), {});
+    std::vector<std::array<float, 3>> axles(model.matrices.size());
+    for (std::size_t m = 0; m < wheels.size(); ++m) {
+        if (!wheels_node(model.matrices[m].name)) continue;
+        axles[m] = in_shape(model, static_cast<std::int32_t>(m), {0.0f, 0.0f, 0.0f});
+        wheels[m].axle = axles[m][1];
+    }
+    // The nearest level's draws of each WHEELS* node, in the node's space.
+    const auto each_vertex = [&](const auto& visit) {
+        for (const auto& draw : model.draws) {
+            if (draw.level != 0 || draw.matrix_index < 0 || static_cast<std::size_t>(draw.matrix_index) >= model.matrices.size()) continue;
+            if (!wheels_node(model.matrices[static_cast<std::size_t>(draw.matrix_index)].name)) continue;
+            for (std::uint32_t k = 0; k < draw.index_count; ++k) {
+                if (draw.first_index + k >= model.indices.size()) break;
+                const auto index = model.indices[draw.first_index + k];
+                if (index >= model.vertices.size()) continue;
+                const auto& position = model.vertices[index].position;
+                visit(static_cast<std::size_t>(draw.matrix_index), std::array<float, 3>{position[0], position[1], position[2]});
+            }
+        }
+    };
+    // Its height in the shape's space.
+    each_vertex([&](const std::size_t node, const std::array<float, 3>& p) {
+        auto& wheel = wheels[node];
+        const float y = in_shape(model, static_cast<std::int32_t>(node), p)[1];
+        wheel.low = (std::min)(wheel.low, y);
+        wheel.high = (std::max)(wheel.high, y);
+    });
+    // The distance from the axle of the points near its vertical below it
+    // and above, and near its horizontal ahead and behind (within 0.4 of
+    // their own either side: not the corners of square planes with a
+    // wheel's picture), by their distance from the car's centre line (1 cm
+    // bands). In the node's own space, x along the axle: a rest pose may be
+    // turned (the ТЭП70БС's wheel sets lie along the car) and its animation
+    // turns it back. Their distance, not their depth: a wheel drawn as a
+    // polygon has its corners on its circle, and how deep the lowest hangs
+    // depends on how the wheel is turned (a 14-gon's by up to 2.5 %: the
+    // 2ТЭ10Ут's 0.512 m against its 0.525). The four sides' mean: a circle
+    // drawn off the axle rolls about its mean (the ЧС7's rear wheels, 0.605
+    // m below the axle and 0.644 above it, about their 0.625).
+    std::vector<std::map<int, std::array<float, 4>>> reach(model.matrices.size());
+    each_vertex([&](const std::size_t node, const std::array<float, 3>& p) {
+        const float radius = std::hypot(p[1], p[2]);
+        int side = -1;
+        if (std::abs(p[2]) < 0.4f * radius) side = p[1] < 0.0f ? 0 : 1;
+        else if (std::abs(p[1]) < 0.4f * radius) side = p[2] < 0.0f ? 2 : 3;
+        if (side < 0) return;
+        auto& band = reach[node][static_cast<int>(std::lround(std::abs(axles[node][0] + p[0]) * 100.0f))];
+        band[static_cast<std::size_t>(side)] = (std::max)(band[static_cast<std::size_t>(side)], radius);
+    });
+    std::vector<std::map<int, float>> rings(model.matrices.size());
+    for (std::size_t m = 0; m < reach.size(); ++m) {
+        for (const auto& [band, sides] : reach[m]) {
+            float sum = 0.0f;
+            int count = 0;
+            for (const float radius : sides) {
+                if (radius <= 0.0f) continue;
+                sum += radius;
+                ++count;
+            }
+            // Below the axle at least: the tread is what meets the rail.
+            if (sides[0] > 0.0f) rings[m][band] = sum / static_cast<float>(count);
+        }
+    }
+    // The tread: the outermost band at 0.8 of the farthest or more (past it
+    // only an axle's end, a box); the flange, larger, is further in.
+    for (std::size_t m = 0; m < wheels.size(); ++m) {
+        float farthest = 0.0f;
+        for (const auto& [band, radius] : rings[m]) farthest = (std::max)(farthest, radius);
+        for (auto it = rings[m].rbegin(); it != rings[m].rend(); ++it) {
+            if (it->second >= 0.8f * farthest) {
+                wheels[m].tread = it->second;
+                break;
+            }
+        }
+    }
+    return wheels;
+}
+
+RailRadius rail_radius(const ShapeWheel& wheel, const float given, const float margin) noexcept {
+    if (!wheel.drawn()) return {given, false};
+    if (wheel.tread > 0.15f && wheel.tread < 1.0f) {
+        if (given <= 0.05f || std::abs(given - wheel.tread) > margin) return {wheel.tread, true};
+        return {given, false};
+    }
+    const float height = wheel.high - wheel.low;
+    if (height > 0.3f && height < 2.0f && (given <= 0.05f || given - 0.5f * height > 0.05f)) return {0.5f * height, true};
+    return {given, false};
 }
 
 } // namespace openrts::formats

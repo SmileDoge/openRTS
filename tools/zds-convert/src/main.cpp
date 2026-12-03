@@ -293,7 +293,8 @@ int main(int argc, char** argv) {
         for (const auto& b : route.branches[static_cast<std::size_t>(t)]) shunting += b.shunting.size();
     std::cout << "\n  shunting signals of side tracks (sh_sig): " << shunting;
     std::cout << "\n  stations: " << route.stations.size() << "\n";
-    for (const auto& s : route.stations) std::cout << "    " << s.name << " (track 1 element " << s.forward + 1 << ")\n";
+    for (const auto& s : route.stations)
+        std::cout << "    " << s.name << " (track 1 element " << s.forward + 1 << (s.stop ? ", stopping point" : "") << ")\n";
     int wrong_line = 0;
     for (const auto& b : layout.branches) wrong_line += b.over_other_main ? 1 : 0;
     std::cout << "  side tracks over the other main track (wrong-line runs, crossovers): " << wrong_line << "\n";

@@ -78,6 +78,6 @@ Ryzen 9800X3D и минуты на машине с Radeon RX 570 (стартов
 копирует их к программам), их условия — в `licenses/dxc`, дополнительное
 разрешение к GPL — в `LICENSE-EXCEPTIONS.md`. Журнал пишет, какой
 компилятор: `graphics: Direct3D 12's shaders by DXC` (или FXC), затем
-`graphics: the models' shaders ready in N s`.
+`графика: шейдеры моделей готовы за N с`.
 
 Кэша конвейеров на Direct3D 12 у wgpu нет; с DXC он и не нужен.

@@ -21,6 +21,7 @@ add_library(openrts_formats STATIC
     src/activity.cpp
     src/route_database.cpp
     src/route_world.cpp
+    src/world_binary.cpp
     src/environment.cpp
     src/route_grass.cpp
     src/terrain.cpp

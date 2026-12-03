@@ -14,6 +14,7 @@
 #include <openrts/simulation/track_geometry.hpp>
 
 #include "crossing_view.hpp"
+#include "ui_text.hpp"
 
 namespace openrts::viewer {
 namespace {
@@ -93,7 +94,7 @@ RoadTraffic::RoadTraffic(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath
     auto database = formats::parse_track_database(*bytes);
     auto sections = formats::load_track_sections(*vfs_, route_);
     if (!database.ok() || !sections.ok()) {
-        std::cout << "road traffic: " << (database.ok() ? sections.error : database.error) << std::endl;
+        std::cout << trf("road traffic: %s", (database.ok() ? sections.error : database.error).c_str()) << std::endl;
         return;
     }
     network_ = std::make_unique<simulation::TrackNetwork>(std::move(database), std::move(sections));
@@ -219,7 +220,7 @@ void RoadTraffic::request_model(const std::size_t type, renderer::ModelLibrary& 
         if (asset.ok()) {
             library.add(std::move(asset));
         } else {
-            std::cout << "car shape '" << model.shape->str() << "': " << asset.error << '\n';
+            std::cout << trf("car shape '%s': %s", model.shape->str().c_str(), asset.error.c_str()) << '\n';
         }
     }
 }

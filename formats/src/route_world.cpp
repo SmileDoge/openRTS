@@ -7,6 +7,7 @@
 #include <iterator>
 
 #include "text_tokenizer.hpp"
+#include "world_binary.hpp"
 
 namespace openrts::formats {
 namespace {
@@ -467,7 +468,13 @@ WorldTile parse_world_tile(const std::string_view bytes, const std::string_view 
     result.tile_z = coordinate->second;
 
     std::string error;
-    const auto text = detail::decode_text(bytes, error);
+    // MSTS routes' binary (often packed) world files: as text first.
+    const auto from_binary = detail::world_text_from_binary(bytes, error);
+    if (!from_binary && !error.empty()) {
+        result.error = error;
+        return result;
+    }
+    const auto text = detail::decode_text(from_binary ? std::string_view(*from_binary) : bytes, error);
     if (!text) {
         result.error = error;
         return result;

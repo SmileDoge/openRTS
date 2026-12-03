@@ -1,5 +1,7 @@
 #include "realistic_air.hpp"
 
+#include <openrts/simulation/auto_mode.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -101,6 +103,7 @@ void RealisticAir::save(StateWriter& out) const {
         const auto& a = air_[i];
         out.put("a" + std::to_string(i) + ".state", a.braking, a.emergency, a.reference, a.last_pipe, a.wave, a.accelerator, a.ep_chamber,
                 a.ep_side, a.pipe_low);
+        if (a.auto_control >= 0.0f) out.put("a" + std::to_string(i) + ".auto", a.auto_control, a.auto_load);
     }
     out.put_list("air.links", link_flow_);
 }
@@ -110,6 +113,7 @@ void RealisticAir::restore(const StateReader& in) {
         auto& a = air_[i];
         in.get("a" + std::to_string(i) + ".state", a.braking, a.emergency, a.reference, a.last_pipe, a.wave, a.accelerator, a.ep_chamber,
                a.ep_side, a.pipe_low);
+        if (!in.get("a" + std::to_string(i) + ".auto", a.auto_control, a.auto_load)) a.auto_control = a.auto_load = -1.0f;
     }
     std::vector<float> links;
     if (in.get_list("air.links", links) && links.size() == link_flow_.size()) {
@@ -278,14 +282,29 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 if (kind == DistributorKind::vr483) a.reference = (std::min)(a.reference, p);
                 else car.auxiliary = (std::max)(car.auxiliary - 0.5f * h, 0.0f);
             }
-            const auto load = load_of(car);
+            // The 265А-1 auto mode: the 483 on its medium mode fills the
+            // relay's control line; the relay fills the ТЦ by the load its
+            // damper has set (auto_mode.hpp).
+            const bool auto_mode = inputs.auto_mode && auto_mode_fitted(*car.definition);
+            float auto_full = 0.0f; // the full service ТЦ for that load
+            if (auto_mode) {
+                const auto masses = auto_mode_masses(*car.definition);
+                a.auto_load = step_auto_mode_damper(a.auto_load, auto_mode_load(car.definition->mass, masses), h);
+                auto_full = auto_mode_full_cylinder(a.auto_load, masses.tare);
+                // Put under it with its cylinder braked: the line as it would stand.
+                if (a.auto_control < 0.0f) a.auto_control = (std::min)(car.cylinder * auto_mode_control_full / auto_full, auto_mode_control_full);
+            } else {
+                a.auto_control = -1.0f;
+                a.auto_load = -1.0f;
+            }
+            const auto load = auto_mode ? DistributorLoad::medium : load_of(car);
             const DistributorCar device{
                 .kind = kind,
-                .full_cylinder = distributor_full_cylinder(kind, load),
+                .full_cylinder = auto_mode ? auto_mode_control_full : distributor_full_cylinder(kind, load),
                 .ratio = car.definition->brakes.triple_valve_ratio,
                 .pipe_volume = volume[i],
                 .auxiliary_volume = distributor_auxiliary_volume(kind),
-                .cylinder_volume = distributor_cylinder_volume,
+                .cylinder_volume = auto_mode ? auto_mode_control_volume : distributor_cylinder_volume,
                 .mass = car.definition->mass,
                 .ep = (car.definition->brakes.system & 2) != 0,
                 .ep_fill = car.ep_fill,
@@ -295,7 +314,8 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 .pace = car.wear.pace,
                 .sensitivity = car.wear.sensitivity,
             };
-            DistributorState state{car.pipe, car.auxiliary, car.cylinder, a.reference, a.braking, a.emergency, a.ep_chamber, a.ep_side, a.pipe_low, a.channel};
+            DistributorState state{car.pipe, car.auxiliary, auto_mode ? a.auto_control : car.cylinder, a.reference, a.braking, a.emergency,
+                                   a.ep_chamber, a.ep_side, a.pipe_low, a.channel};
             bool stepped = false;
             // A built-in one named (the car menu, a mod) stands in for a script.
             if (a.script && car.definition->brakes.distributor == formats::BrakeDistributor::inferred) {
@@ -309,7 +329,16 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             if (!stepped) step_distributor(state, device, rate, car.ep, h, car.ep_command);
             car.pipe = state.pipe;
             car.auxiliary = state.auxiliary;
-            car.cylinder = state.cylinder;
+            if (auto_mode) {
+                // The relay: the ТЦ to the control line's share of the full
+                // service by the load, from the ЗР; in lap it fills a leak
+                // again while the 483 holds the line; out as the line falls.
+                a.auto_control = state.cylinder;
+                step_auto_mode_relay(car.cylinder, car.auxiliary, auto_mode_target(a.auto_control, auto_full), distributor_auxiliary_volume(kind),
+                                     distributor_cylinder_volume, h);
+            } else {
+                car.cylinder = state.cylinder;
+            }
             a.reference = state.reference;
             a.braking = state.braking;
             a.ep_chamber = state.ep_chamber;

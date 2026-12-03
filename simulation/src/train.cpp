@@ -6,6 +6,8 @@
 
 #include "realistic_air.hpp"
 
+#include <openrts/simulation/auto_mode.hpp>
+
 #include <openrts/simulation/brake_shoes.hpp>
 
 #include <algorithm>
@@ -53,6 +55,24 @@ using formats::WagonDefinition;
     return (std::max)(car.definition->mass, 1.0f);
 }
 
+// The shoes under a car's bogie: its own; with the freight cars' auto mode
+// (TrainSettings::freight_auto_mode) composite on every freight car.
+[[nodiscard]] formats::BrakeShoe shoe_in_use(const CarState& car, const std::size_t bogie, const TrainSettings& settings) {
+    if (settings.freight_auto_mode && car.definition && car.definition->kind == formats::WagonKind::freight) return formats::BrakeShoe::composite;
+    return car.shoes[bogie];
+}
+
+// Whether the realistic air runs car `car`'s 483 with the auto mode.
+[[nodiscard]] bool under_auto_mode(const CarState& car, const TrainSettings& settings) {
+    return settings.freight_auto_mode && car.definition && auto_mode_fitted(*car.definition);
+}
+
+// The cylinder pressure at which the realistic air gives the car its full
+// brake force (distributor.hpp, brake_force_pressure; auto_mode.hpp).
+[[nodiscard]] float force_pressure(const CarState& car, const TrainSettings& settings) {
+    return under_auto_mode(car, settings) ? auto_mode_force_pressure(*car.definition) : brake_force_pressure(*car.definition);
+}
+
 // Under the realistic air, one bogie's full brake force at 40 km/h: half the
 // car's (its ORTSBrakeForce, else MaxBrakeForce), with the limit at most
 // what real stock with its shoes gives (not for ORTSBrakeForce: the
@@ -62,7 +82,7 @@ using formats::WagonDefinition;
     const auto& brakes = car.definition->brakes;
     const bool own = brakes.realistic_brake_force > 0.0f;
     float full = 0.5f * (own ? brakes.realistic_brake_force : brakes.max_brake_force);
-    if (settings.limit_brake_force && !own) full = (std::min)(full, shoe_force_limit(car.shoes[bogie]) * 0.5f * mass_of(car) * gravity);
+    if (settings.limit_brake_force && !own) full = (std::min)(full, shoe_force_limit(shoe_in_use(car, bogie, settings)) * 0.5f * mass_of(car) * gravity);
     return full * car.wear.rigging * settings.brake_force_factor;
 }
 
@@ -703,6 +723,11 @@ void Train::set_distributor_modes(const std::size_t car, const DistributorModes&
     asleep_ = false;
 }
 
+formats::BrakeShoe Train::brake_shoe(const std::size_t car, const std::size_t bogie) const noexcept {
+    if (car >= cars_.size() || bogie > 1) return formats::BrakeShoe::unknown;
+    return shoe_in_use(cars_[car], bogie, settings_);
+}
+
 void Train::set_brake_shoes(const std::size_t car, const std::array<formats::BrakeShoe, 2>& shoes) {
     if (car >= cars_.size()) return;
     for (std::size_t b = 0; b < 2; ++b) {
@@ -1200,10 +1225,14 @@ double Train::brake_pressing() const {
         if (!car.definition) continue;
         weight += mass_of(car) * gravity;
         if (!(car.definition->brakes.system & 5)) continue;
-        const float reference = brake_force_pressure(*car.definition);
+        const float reference = force_pressure(car, settings_);
         if (reference <= 0.0f) continue;
         const auto kind = distributor_kind(*car.definition);
-        const float full_cylinder = distributor_full_cylinder(kind, effective_load(car.distributor.load, car.definition->mass));
+        float full_cylinder = distributor_full_cylinder(kind, effective_load(car.distributor.load, car.definition->mass));
+        if (under_auto_mode(car, settings_)) {
+            const auto masses = auto_mode_masses(*car.definition);
+            full_cylinder = auto_mode_full_cylinder(auto_mode_load(car.definition->mass, masses), masses.tare);
+        }
         for (std::size_t b = 0; b < 2; ++b) pressing += bogie_full_force(car, b, settings_) * (full_cylinder / reference) / cast_iron_40;
     }
     return weight > 0.0 ? 100.0 * pressing / weight : 0.0;
@@ -1512,7 +1541,7 @@ void Train::step() {
         const float cylinder = (std::max)(car.cylinder, car.independent);
         // The realistic air: a 483 car's content force at its load mode's
         // full cylinder (distributor.hpp, brake_force_pressure).
-        const float reference = realistic_air ? brake_force_pressure(*car.definition) : brakes.cylinder_pressure_for_max_force;
+        const float reference = realistic_air ? force_pressure(car, settings_) : brakes.cylinder_pressure_for_max_force;
         const float share = reference > 0.0f ? cylinder / reference : 0.0f;
         if (realistic_air) {
             // Each bogie: half the force on its shoes, wet and warm as they
@@ -1523,7 +1552,7 @@ void Train::step() {
             const float rails = (std::min)(rail_factor(settings_.rails) * (sand ? 1.25f : 1.0f), 1.15f);
             float force = 0.0f;
             for (std::size_t b = 0; b < 2; ++b) {
-                const auto shoe = car.shoes[b];
+                const auto shoe = shoe_in_use(car, b, settings_);
                 const float full = bogie_full_force(car, b, settings_);
                 const auto pressed = [&](const float speed) {
                     return share * full * shoe_factor(shoe, speed, share) +
@@ -1591,6 +1620,7 @@ void Train::step() {
         for (std::size_t i = 0; i < n; ++i) has[i] = impl.controllers[i] != nullptr;
         air.has_controller = &has;
         air.joined.resize(n > 0 ? n - 1 : 0);
+        air.auto_mode = settings_.freight_auto_mode;
         for (std::size_t i = 0; i + 1 < n; ++i) {
             air.joined[i] = !(cars_[i].pipe_ends & (pipe_hose_rear | pipe_cock_rear))
                 && !(cars_[i + 1].pipe_ends & (pipe_hose_front | pipe_cock_front));

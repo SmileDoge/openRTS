@@ -159,6 +159,13 @@ enum class Package : std::uint16_t {
     // their state in parts (net::HandoverPart). 2026-11-30.
     openrts_handover_ask = 0x45E4,
     openrts_handover = 0x45E3,
+    // server -> consoles: the routes given up with their train approaching,
+    // their junctions still held (approach locking; net::ConsoleWaitingRoute's
+    // layout: `why` the junctions held, `waited` the seconds left). 2026-12-03.
+    openrts_console_releasing = 0x45E2,
+    // server -> consoles: the routes without a train (the ДСП console's
+    // step 4а, net::ConsoleFreeRoute). 2026-12-03.
+    openrts_console_free_routes = 0x45E1,
     // Between openRTS's server and openRTS players (docs/net.md, "Players
     // and helpers"); a player sends them only after the server's hello.
     openrts_hello = 0x45F4,   // player -> server after the snapshot, the server's answer back: both are openRTS

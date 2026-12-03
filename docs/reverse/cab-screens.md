@@ -122,7 +122,12 @@ rts1.exe; findings from the decompiled code, on a copy of the database.
   sends states, values, areas and label texts (`CarOutput::screens`).
 - `viewer/src/cab_screens` lays the objects out as above;
   `renderer::ScreenQuadRenderer` draws them before the translucent pass (the
-  cab glass covers them), a millimetre towards the eye.
+  cab glass covers them), 0.05 mm towards the eye: a panel in the screen's
+  own plane stays under it, a face drawn over it stays over it. Until
+  2026-12-03 a millimetre: the ЭП20's БЛОК keyboard and МСУД buttons (and
+  the ЭП1М's) are lit by solid screen frames 0.4 .. 1.7 mm under the
+  panel's face, whose symbols are cut out (alpha 0) to show them; lifted 1
+  mm, the frames came out over the face as solid patches (testers).
 - Fixed 2026-11-11 (the EP2D's screens): an `Alphabet` with brackets was
   read as a nested block and lost, so most labels drew nothing (the
   speedometer's "0.00", the clock, the kilometre post); arrows turned in the

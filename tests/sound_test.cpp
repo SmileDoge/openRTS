@@ -132,11 +132,11 @@ Tr_SMS (
         DiscreteTriggerPairs ( Pair ( On ( 1 45 ) Off ( 1 46 ) ) )
         Streams ( 2
             Stream ( Triggers ( 4
-                Skip( 01 ) Initial_Trigger ( DisableTrigger ( 2 ) )
+                Skip( 01 ) Initial_Trigger ( DisableTrigger ( 1 ) )
                 Skip( 02 ) Random_Trigger ( Delay_Min_Max ( 1 1 ) Volume_Min_Max ( 0.5 0.5 )
                     PlayOneShot ( 2 File ( "a.wav" -1 ) File ( "b.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
-                Variable_Trigger ( Variable1_Inc_Past 10 EnableTrigger ( 2 ) )
-                VARIABLE_TRIGGER ( Variable1_Dec_Past 5 TriggerActions ( 2 DisableTrigger ( 2 ) SetStreamVolume ( 0.25 ) ) )
+                Variable_Trigger ( Variable1_Inc_Past 10 EnableTrigger ( 1 ) )
+                VARIABLE_TRIGGER ( Variable1_Dec_Past 5 TriggerActions ( 2 DisableTrigger ( 1 ) SetStreamVolume ( 0.25 ) ) )
             ) )
             Stream ( Triggers ( 2
                 Discrete_Trigger ( 45 PlayOneShot ( 1 File ( "on.wav" -1 ) SelectionMethod ( RandomSelection ) ) )
@@ -236,27 +236,40 @@ Tr_SMS ( ScalabiltyGroup ( 0
               nested_actions.at(1).files.size() == 1 && nested_actions.at(1).files.at(0).name == "tifon.wav",
           "a StartLoopRelease inside a StartLoopRelease plays the inner one's file");
 
-    // DisableTrigger ( 0 ): a stream that counts its triggers from 0 (the
-    // ЧС4т's radio); another one's ( 2 ) from 1, as before.
+    // EnableTrigger / DisableTrigger count the stream's triggers from 0
+    // (RTS 0x4A8C00): DisableTrigger ( 0 ) is the first (the ЧС4т's radio),
+    // ( 5 ) of six the sixth (the VL10's radio, its Random_Trigger), ( 2 ) of
+    // two none (kept as 3: past the last, it does nothing).
     const auto counted = formats::parse_sound_script(R"(SIMISA@@@@@@@@@@JINX0x1t______
 Tr_SMS ( ScalabiltyGroup ( 0
-    Streams ( 2
+    Streams ( 3
         Stream ( Triggers ( 3
             Random_Trigger ( Delay_Min_Max ( 75 275 ) PlayOneShot ( 1 File ( "r.wav" -1 ) ) )
             Initial_Trigger ( DisableTrigger ( 0 ) )
             Discrete_Trigger ( 136 EnableTrigger ( 0 ) )
         ) )
+        Stream ( Triggers ( 6
+            Initial_Trigger ( DisableTrigger ( 5 ) )
+            Discrete_Trigger ( 261 EnableTrigger ( 5 ) )
+            Discrete_Trigger ( 261 SetStreamVolume ( 1.0 ) )
+            Discrete_Trigger ( 262 DisableTrigger ( 5 ) )
+            Discrete_Trigger ( 262 SetStreamVolume ( 0.0 ) )
+            Random_Trigger ( Delay_Min_Max ( 30 90 ) PlayOneShot ( 1 File ( "r.wav" -1 ) ) )
+        ) )
         Stream ( Triggers ( 2
             Random_Trigger ( Delay_Min_Max ( 1 2 ) PlayOneShot ( 1 File ( "r.wav" -1 ) ) )
-            Initial_Trigger ( DisableTrigger ( 1 ) )
+            Initial_Trigger ( DisableTrigger ( 2 ) )
         ) )
     ) ) )
 )");
-    const auto& from_zero = counted.groups.at(0).streams.at(0).triggers;
-    const auto& from_one = counted.groups.at(0).streams.at(1).triggers;
-    check(from_zero.at(1).actions.at(0).index == 1 && from_zero.at(2).actions.at(0).index == 1,
+    const auto& first = counted.groups.at(0).streams.at(0).triggers;
+    const auto& radio = counted.groups.at(0).streams.at(1).triggers;
+    const auto& past = counted.groups.at(0).streams.at(2).triggers;
+    check(first.at(1).actions.at(0).index == 1 && first.at(2).actions.at(0).index == 1,
           "DisableTrigger ( 0 ) / EnableTrigger ( 0 ): the stream's first trigger");
-    check(from_one.at(1).actions.at(0).index == 1, "DisableTrigger ( 1 ) elsewhere: the first trigger as before");
+    check(radio.at(0).actions.at(0).index == 6 && radio.at(1).actions.at(0).index == 6 && radio.at(3).actions.at(0).index == 6,
+          "DisableTrigger ( 5 ) of six: the sixth, the Random_Trigger (the VL10's radio)");
+    check(past.at(1).actions.at(0).index == 3, "DisableTrigger ( 2 ) of two: past the last");
 
     const auto world = formats::parse_world_sounds(
         "SIMISA@@@@@@@@@@JINX0W0t______\nTr_Worldsoundfile ( Soundsource ( Position ( 1199.5 1 485.5 ) "
@@ -1137,6 +1150,47 @@ void test_ambient_runner() {
     check(sink.voices.size() == 6, "'off' re-arms the pair");
 }
 
+// The VL10's radio (its cab .sms): the Random_Trigger, the sixth of six, is
+// disabled at the start by DisableTrigger ( 5 ) (counted from 0, RTS
+// 0x4A8C00), enabled by the DLL's 261 (the radio switched on) and disabled
+// again by 262. It talked with the battery off before 2026-12-03 (testers).
+void test_radio_switch() {
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(SIMISA@@@@@@@@@@JINX0x1t______
+Tr_SMS ( ScalabiltyGroup ( 0
+    Streams ( 1
+        Stream ( Triggers ( 6
+            Initial_Trigger ( DisableTrigger ( 5 ) )
+            Discrete_Trigger ( 261 EnableTrigger ( 5 ) )
+            Discrete_Trigger ( 261 SetStreamVolume ( 1.0 ) )
+            Discrete_Trigger ( 262 DisableTrigger ( 5 ) )
+            Discrete_Trigger ( 262 SetStreamVolume ( 0.0 ) )
+            Random_Trigger ( Delay_Min_Max ( 1 1 ) Volume_Min_Max ( 1 1 ) PlayOneShot ( 1 File ( "radio.wav" -1 ) ) )
+        ) )
+    ) ) )
+)"));
+    std::map<std::string, std::shared_ptr<const audio::AudioClip>> clips{{"radio.wav", test_clip()}};
+    audio::SoundInstance sound(script, script->groups.at(0), formats::SoundOwner::environment,
+                               [&](const std::string& name) { return clips[name]; }, 3);
+    RecordingSink sink;
+    audio::SoundInputs inputs;
+    const auto tick = [&] {
+        sound.update(0.1f, inputs, sink);
+        sink.advance();
+        inputs.discrete = {};
+    };
+    for (int i = 0; i < 30; ++i) tick();
+    check(sink.voices.empty(), "the radio is silent until it is switched on");
+    const std::uint32_t on[] = {261};
+    inputs.discrete = on;
+    for (int i = 0; i < 25; ++i) tick();
+    check(!sink.voices.empty(), "switched on (261): the radio talks");
+    const auto talked = sink.voices.size();
+    const std::uint32_t off[] = {262};
+    inputs.discrete = off;
+    for (int i = 0; i < 30; ++i) tick();
+    check(sink.voices.size() == talked, "switched off (262): silent again");
+}
+
 // Minimal PCM16 WAV with an optional smpl loop or cue points.
 std::string wav(const std::uint32_t frames, const int loop_start, const int loop_end, const bool use_cue) {
     std::string data(frames * 2, '\0');
@@ -1529,6 +1583,7 @@ int main(int argc, char** argv) {
     test_parsing();
     test_station_runner();
     test_ambient_runner();
+    test_radio_switch();
     test_default_distances();
     test_crossed_distances();
     test_loop_phase();

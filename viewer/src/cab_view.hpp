@@ -251,6 +251,9 @@ public:
     // there (its Alt hint is a line in the middle of the screen, 0x40FC06).
     [[nodiscard]] std::optional<glm::vec3> control_label_point(std::size_t switch_index) const;
     [[nodiscard]] std::optional<glm::vec3> display_label_point(std::size_t display_index) const;
+    // The middle of the control's surfaces where they are drawn now (its node
+    // and its parents' at their frames), in cab coordinates.
+    [[nodiscard]] std::optional<glm::vec3> control_drawn_point(std::size_t switch_index) const;
     // InteriorWindows: they open by their node's animation.
     [[nodiscard]] std::optional<std::size_t> find_window(std::string_view name) const;
     [[nodiscard]] bool window_open(std::size_t window) const noexcept;
@@ -365,6 +368,14 @@ private:
     // switch; < 0: at rest. Picking uses it: RTS finds a control by drawing
     // its node as it is (0x5290C8), so a lowered curtain is grabbed low.
     mutable std::vector<float> switch_frames_;
+    // The nodes not drawn now (adjustments(): a lamp out, a display's state
+    // node off), by node; picking passes through them.
+    mutable std::vector<std::uint8_t> hidden_nodes_;
+    // switch_frames_ by node (-1: at rest).
+    [[nodiscard]] std::vector<float> switch_node_frames() const;
+    // What takes switch `index`'s rest-pose surfaces to where they are drawn,
+    // its parents posed too (`node_frames`: switch_node_frames()).
+    [[nodiscard]] glm::mat4 switch_pose(std::size_t index, const std::vector<float>& node_frames) const;
     // Each ARROW display's needle (0..1 of its range) on a spring: it swings
     // to what the DLL says, a little past, and bounces off its stops (the
     // ВЛ10's line kilovoltmeter jumped at once; testers 2026-12-02).

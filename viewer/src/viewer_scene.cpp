@@ -38,6 +38,7 @@
 #include <openrts/renderer/grass_blockers.hpp>
 #include <openrts/renderer/occlusion_probe.hpp>
 #include <openrts/renderer/frustum.hpp>
+#include <openrts/renderer/rts_material.hpp>
 #include <openrts/renderer/model_assets.hpp>
 #include <openrts/renderer/model_library.hpp>
 #include <openrts/renderer/route_space.hpp>
@@ -84,12 +85,10 @@ namespace {
 using renderer::ModelRenderer;
 using renderer::RenderModel;
 
-void report_snapshot(const char* what, const net::WorldApplied& applied) {
-    std::cout << "snapshot: " << applied.applied << ' ' << what;
-    if (!applied.problems.empty()) {
-        std::cout << ", " << applied.problems.size() << " do not fit (" << applied.problems.front() << ")";
-    }
-    std::cout << std::endl;
+// `line`: what was set (its count said in it), then the ones that did not fit.
+void report_snapshot(std::string line, const net::WorldApplied& applied) {
+    if (!applied.problems.empty()) line += trf(", %zu do not fit (%s)", applied.problems.size(), applied.problems.front().c_str());
+    std::cout << line << std::endl;
 }
 
 // An RTS startup snapshot (--mp-snapshot, docs/net.md): the junctions as it
@@ -97,7 +96,8 @@ void report_snapshot(const char* what, const net::WorldApplied& applied) {
 // client's own train (assigned "mine") is driven; the rest stand. The
 // heads' aspects follow once the signals have loaded (the scene's update).
 void apply_snapshot(const net::Snapshot& snapshot, simulation::TrackNetwork& network, TrainView& trains) {
-    report_snapshot("junctions set", net::apply_junctions(network, snapshot));
+    const auto junctions = net::apply_junctions(network, snapshot);
+    report_snapshot(trf("snapshot: %zu junctions set", junctions.applied), junctions);
     std::vector<TrainView::PlacedTrain> placed;
     bool driven = false;
     for (const auto& train : snapshot.trains) {
@@ -106,7 +106,7 @@ void apply_snapshot(const net::Snapshot& snapshot, simulation::TrackNetwork& net
         std::string why;
         p.front = net::train_front(network, train, &why);
         if (!p.front) {
-            std::cout << "snapshot: train " << train.id << ": " << why << '\n';
+            std::cout << trf("snapshot: train %u: %s", train.id, why.c_str()) << '\n';
             continue;
         }
         if (train.mine() && !driven) {
@@ -127,7 +127,7 @@ void apply_snapshot(const net::Snapshot& snapshot, simulation::TrackNetwork& net
         }
         placed.push_back(std::move(p));
     }
-    std::cout << "snapshot: " << placed.size() << " of " << snapshot.trains.size() << " trains to put on the track" << std::endl;
+    std::cout << trf("snapshot: %zu of %zu trains to put on the track", placed.size(), snapshot.trains.size()) << std::endl;
     if (!placed.empty()) trains.request_trains(std::move(placed), "snapshot");
 }
 
@@ -342,7 +342,7 @@ public:
             library_->update();
         }
         if (!library_->find(path_)) return "GPU shape model creation failed.";
-        std::cout << "shape: " << path_.str() << " ready" << std::endl;
+        std::cout << trf("shape: %s ready", path_.str().c_str()) << std::endl;
         return {};
     }
 
@@ -425,9 +425,8 @@ public:
         {
             const auto started = std::chrono::steady_clock::now();
             auto axes = route_way_axes(*content_.vfs(), route_, track_ ? &track_->network() : nullptr);
-            std::cout << "forest clearance: " << axes->size() << " pieces of track and road, "
-                      << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms"
-                      << std::endl;
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+            std::cout << trf("forest clearance: %zu pieces of track and road, %lld ms", axes->size(), static_cast<long long>(ms)) << std::endl;
             renderer::set_forest_clearance_axes(std::move(axes));
             forest_distance_ = renderer::forest_clearance_distance();
         }
@@ -660,8 +659,9 @@ public:
                                 if (const auto id = net->server_train(train)) net->send_route(id, -1.0f, false);
                             },
                             .console_route = [net = net_.get()](const std::uint64_t train, net::ConsoleRouteAsk ask) {
-                                const auto id = net->server_train(train);
-                                if (!id) return false;
+                                // A route without a train (its start signal in `ask.from`): train 0.
+                                const auto id = train == 0 ? std::uint32_t{0} : net->server_train(train);
+                                if (train != 0 && !id) return false;
                                 ask.train = id;
                                 net->send_console_route(ask);
                                 return true;
@@ -686,6 +686,16 @@ public:
                                 std::vector<std::vector<net::ConsoleRouteSpan>> out;
                                 for (const auto& w : net->console_waiting()) out.push_back(w.spans);
                                 return out;
+                            },
+                            .releasing_routes = [net = net_.get()] {
+                                std::vector<std::vector<net::ConsoleRouteSpan>> out;
+                                for (const auto& r : net->console_releasing()) out.push_back(r.spans);
+                                return out;
+                            },
+                            .free_routes_available = [net = net_.get()] { return net->free_routes_server(); },
+                            .free_routes = [net = net_.get()] { return net->console_free_routes(); },
+                            .cancel_free_route = [net = net_.get()](const std::uint32_t number) {
+                                net->send_command("route free " + std::to_string(number) + " cancel");
                             },
                             .train_names = [net = net_.get()](const std::uint64_t train) -> std::pair<std::string, std::string> {
                                 const auto id = net->server_train(train);
@@ -746,16 +756,16 @@ public:
                 train_->request_activity(activity, content_.activity_folder());
             } else if (!content_.consist().empty()) {
                 if (const auto error = train_->load(content_.consist()); !error.empty()) {
-                    std::cout << "train: " << error << '\n';
+                    std::cout << trf("train: %s", error.c_str()) << '\n';
                 } else if (const auto* path = train_->find_path(content_.path())) {
                     train_->select_path(*path);
                 } else {
-                    std::cout << "train: no path '" << content_.path() << "' on the route\n";
+                    std::cout << trf("train: no path '%s' on the route", content_.path().c_str()) << '\n';
                 }
             }
         }
-        std::cout << "route streaming: 3x3 tiles, async world/shape/ACE jobs\n";
-        std::cout << "flycam: RMB look, WASD move, Q/E vertical, Shift boost, F toggle" << std::endl;
+        std::cout << tr("route streaming: 3x3 tiles, async world/shape/ACE jobs") << '\n';
+        std::cout << tr("flycam: RMB look, WASD move, Q/E vertical, Shift boost, F toggle") << std::endl;
         // The loading screen till the world around the start is in; time
         // stands for a start in the cab (its DLLs start when it is shown).
         loading_ = {};
@@ -986,7 +996,7 @@ public:
                 && (!activity_ || train_->activity_started())) {
                 start_game_loaded_ = true;
                 if (const auto error = load_game(content_.load_game()); !error.empty())
-                    std::cout << "saved game: " << content_.load_game().string() << ": " << error << std::endl;
+                    std::cout << trf("saved game: %s: %s", content_.load_game().string().c_str(), error.c_str()) << std::endl;
             }
             if (activity_) {
                 // The start's events once the trains stand and the loading
@@ -1000,9 +1010,54 @@ public:
             const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};
             OPENRTS_ZONE("signals");
             signals_->update(clock.elapsed, train_ ? train_->train() : nullptr, trains, camera.eye());
+            // OPENRTS_TEST_HELD_SIGNALS (automated runs): every 5 s the heads
+            // a scenario holds (SignalOverride), as they show.
+            if (static const bool trace = std::getenv("OPENRTS_TEST_HELD_SIGNALS") != nullptr; trace && signals_->system()) {
+                static double since = 0.0;
+                since += clock.elapsed;
+                if (since >= 5.0) {
+                    since = 0.0;
+                    const auto& system = *signals_->system();
+                    const auto& heads = system.heads();
+                    if (const auto* player = train_ ? train_->train() : nullptr) {
+                        const auto ahead = system.ahead(*player);
+                        if (const auto* p = train_->dispatcher().progress(player->id())) {
+                            std::cout << std::fixed << std::setprecision(1) << "player's way: on route " << p->on_route << ", leg " << p->leg << ", head "
+                                      << p->head << ", reserved to " << p->authority << ", stopped at junction "
+                                      << (p->blocked_at ? static_cast<std::int64_t>(*p->blocked_at) : -1) << " by " << p->blocked_by
+                                      << ", block point " << (p->blocked_point ? static_cast<std::int64_t>(*p->blocked_point) : -1) << '\n';
+                            if (p->blocked_by) std::cout << "  held by " << train_->describe_train(p->blocked_by) << '\n';
+                            if (const auto* blocks = train_->dispatcher().blocks(player->id()))
+                                for (const auto& b : *blocks)
+                                    std::cout << "  block " << b.key << " leg " << b.leg << " at " << b.distance << (train_->dispatcher().block_enabled(b.key) ? " on" : " off") << '\n';
+                        } else {
+                            std::cout << "player's way: none\n";
+                        }
+                        std::cout << "player's next signal: ";
+                        if (ahead.valid) {
+                            const auto& at = system.objects()[ahead.object].placement.position;
+                            std::cout << "object " << ahead.object << " (" << at.tile_x << ' ' << at.tile_z << ' ' << at.x << ' ' << at.z << ") in "
+                                      << ahead.distance << " m, aspect " << static_cast<int>(ahead.aspect);
+                            for (const auto h : system.objects()[ahead.object].heads)
+                                std::cout << " [" << heads[h].track_item << ' ' << (heads[h].type ? heads[h].type->name : std::string("?"))
+                                          << ' ' << heads[h].state << ']';
+                        } else {
+                            std::cout << "none";
+                        }
+                        std::cout << '\n';
+                    }
+                    for (std::uint32_t h = 0; h < heads.size(); ++h) {
+                        if (!system.override_of(h)) continue;
+                        const auto& head = heads[h];
+                        std::cout << "held signal: item " << head.track_item << ' ' << (head.type ? head.type->name : std::string("?"))
+                                  << ": aspect " << head.state << ", draw state " << head.draw_state << ", mode " << head.mode << '\n';
+                    }
+                }
+            }
             if (snapshot_signals_ && signals_->system() && content_.snapshot()) {
                 snapshot_signals_ = false;
-                report_snapshot("signal heads set", net::apply_signals(*signals_->system(), *content_.snapshot()));
+                const auto heads = net::apply_signals(*signals_->system(), *content_.snapshot());
+                report_snapshot(trf("snapshot: %zu signal heads set", heads.applied), heads);
             }
         }
         const auto camera_position = renderer::route_position(camera.eye(), origin_);
@@ -1228,25 +1283,29 @@ public:
         }
         loading_quiet_ = train.settled && pending == 0 ? loading_quiet_ + 1 : 0;
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - loading_since_).count();
+        const std::size_t models_waiting = streamed.pending_model_assets + streamed.ready_model_assets;
+        const std::size_t ground_waiting = terrain_ ? terrain_->pending_jobs() + terrain_->pending_textures() : std::size_t{0};
+        const char* settled_word = train.settled ? tr("yes") : tr("no");
         if (seconds >= loading_report_ + 5.0) {
             // What the start still waits for, every 5 s (a slow start's log).
             loading_report_ = seconds;
-            std::cout << "loading: " << static_cast<int>(seconds) << " s, train settled " << train.settled << ", " << train.pending
-                      << " of its shapes; tiles " << streamed.waiting_tiles << ", models "
-                      << streamed.pending_model_assets + streamed.ready_model_assets << ", uploads " << library.queued_uploads
-                      << ", terrain " << (terrain_ ? terrain_->pending_jobs() + terrain_->pending_textures() : 0) << std::endl;
+            std::cout << trf("loading: %d s, train settled %s, %zu of its shapes; tiles %zu, models %zu, uploads %zu, terrain %zu",
+                             static_cast<int>(seconds), settled_word, train.pending, streamed.waiting_tiles, models_waiting,
+                             library.queued_uploads, ground_waiting)
+                      << std::endl;
         }
         if (loading_quiet_ < 5 && seconds < loading_limit) return;
         loading_.done = true;
         loading_.hold_time = false;
         loading_.progress = 1.0f;
         if (loading_quiet_ >= 5) {
-            std::cout << "loading: done in " << seconds << " s" << std::endl;
+            std::cout << trf("loading: done in %.1f s", seconds) << std::endl;
         } else {
-            std::cout << "loading: given up after " << seconds << " s, " << pending << " still loading (train settled "
-                      << train.settled << ", " << train.pending << " of its shapes; tiles " << streamed.waiting_tiles << ", models "
-                      << streamed.pending_model_assets + streamed.ready_model_assets << ", uploads " << library.queued_uploads
-                      << ", terrain " << (terrain_ ? terrain_->pending_jobs() + terrain_->pending_textures() : 0) << ")" << std::endl;
+            std::cout << trf("loading: given up after %g s, %zu still loading (train settled %s, %zu of its shapes; tiles %zu, models %zu, "
+                             "uploads %zu, terrain %zu)",
+                             seconds, pending, settled_word, train.pending, streamed.waiting_tiles, models_waiting, library.queued_uploads,
+                             ground_waiting)
+                      << std::endl;
         }
     }
 
@@ -1440,6 +1499,17 @@ public:
                                                     : std::vector<renderer::NodeAdjustment>{};
                        !hidden.empty()) {
                 renderer.submit(*model, instance.transform, hidden);
+            } else if (const auto looped = (instance.static_flags & renderer::rts::static_flag_animate) != 0 ? model->animation()
+                                                                                                         : renderer::ModelAnimationInfo{};
+                       looped.frame_count > 0) {
+                // The Animate flag: its animation looped by the game's clock
+                // (stopped with it), at its frame rate. The crossings' lights
+                // stood dark (testers 2026-12-03).
+                const double rate = static_cast<double>((std::max)(looped.frame_rate, 1u));
+                const auto at = static_cast<float>(std::fmod(last_clock_.time_of_day_exact * rate, static_cast<double>(looped.frame_count)));
+                renderer.set_moving(true);
+                renderer.submit(*model, instance.transform, at);
+                renderer.set_moving(false);
             } else {
                 renderer.submit(*model, instance.transform);
             }
@@ -1712,7 +1782,7 @@ public:
             strike.seed = static_cast<std::uint32_t>(test_strikes_made_ * 2654435761ull);
             strike.strength = 1.0f;
             test_strikes_.push_back(strike);
-            std::cout << "lightning: a test strike " << static_cast<int>(*test) << " m ahead" << std::endl;
+            std::cout << trf("lightning: a test strike %d m ahead", static_cast<int>(*test)) << std::endl;
         }
         std::erase_if(test_strikes_, [&clock](const renderer::LightningStrike& s) {
             const double age = clock.time_of_day_exact - s.start;
@@ -1873,7 +1943,7 @@ public:
             const auto& image = *decoded.image;
             id = post_digits_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips});
         } else {
-            std::cout << "speed post digits " << path.str() << ": " << decoded.error << '\n';
+            std::cout << trf("speed post digits %s: %s", path.str().c_str(), decoded.error.c_str()) << '\n';
         }
         post_textures_.emplace(path.key(), id);
         return id;
@@ -2031,7 +2101,7 @@ public:
         std::ofstream output(file, std::ios::binary | std::ios::trunc);
         output << out.str();
         if (!output) return tr("the save could not be written");
-        std::cout << "saved game: " << file.string() << std::endl;
+        std::cout << trf("saved game: %s", file.string().c_str()) << std::endl;
         return {};
     }
     [[nodiscard]] std::string load_game(const std::filesystem::path& file) override {
@@ -2091,7 +2161,7 @@ public:
                                   .season = std::atoi(header["season"].c_str()),
                                   .weather = std::atoi(header["weather"].c_str()),
                                   .storm = header["storm"] == "1"};
-        std::cout << "saved game: " << file.string() << " put back (" << thrown << " junctions thrown)" << std::endl;
+        std::cout << trf("saved game: %s put back (%zu junctions thrown)", file.string().c_str(), thrown) << std::endl;
         return {};
     }
     [[nodiscard]] std::optional<SavedClock> take_saved_clock() override { return std::exchange(saved_clock_, std::nullopt); }
@@ -2103,7 +2173,7 @@ public:
         const auto* menu = activity_->activity().menu(activity_->main_menu());
         if (!menu || menu->items.empty() || reported_.contains(menu->id)) return;
         reported_.insert(menu->id);
-        std::cout << "activity: reported " << menu->name << ": " << menu->items.front().label << std::endl;
+        std::cout << trf("activity: reported %s: %s", menu->name.c_str(), menu->items.front().label.c_str()) << std::endl;
         activity_->choose(menu->id, menu->items.front().id);
     }
     // A server's pause; a scenario's modal message, till its OK.
@@ -2550,7 +2620,7 @@ private:
         auto [it, inserted] = loaded_environments_.try_emplace(entry->file);
         if (inserted) {
             it->second = formats::load_environment(*content_.vfs(), child(envfiles, entry->file));
-            if (!it->second.ok()) std::cout << "environment '" << entry->file << "' not loaded: " << it->second.error << '\n';
+            if (!it->second.ok()) std::cout << trf("environment '%s' not loaded: %s", entry->file.c_str(), it->second.error.c_str()) << '\n';
         }
         if (!it->second.ok()) return;
 
@@ -3015,8 +3085,9 @@ private:
         }
         world_models_let_go_ += let_go;
         if (let_go > 0)
-            std::cout << "world: " << let_go << " models of tiles left behind let go (" << world_models_let_go_ << " in all; the route keeps "
-                      << streamer_->held_models() << ", the library " << library_->stats().models << ")" << std::endl;
+            std::cout << trf("world: %zu models of tiles left behind let go (%zu in all; the route keeps %zu, the library %zu)", let_go,
+                             world_models_let_go_, streamer_->held_models(), library_->stats().models)
+                      << std::endl;
     }
     bool experimental_ = false; // the renderer's shading path, from the last frame
     float max_light_distance_ = 0.0f; // RTS config MaxLightDistance, m (0: none)
@@ -3050,7 +3121,7 @@ private:
             id = screens_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips},
                                        premultiplied);
         } else {
-            std::cout << "cab screen texture " << path.str() << ": " << decoded.error << '\n';
+            std::cout << trf("cab screen texture %s: %s", path.str().c_str(), decoded.error.c_str()) << '\n';
         }
         screen_textures_.emplace(key, id);
         return id;
@@ -3597,7 +3668,7 @@ private:
 
 SceneLoadResult load_shape_scene(SceneContent content, const core::VirtualPath& shape) {
     // Said as it goes: a big shape's textures take seconds (2026-11-22).
-    std::cout << "shape: loading " << shape.str() << " and its textures" << std::endl;
+    std::cout << trf("shape: loading %s and its textures", shape.str().c_str()) << std::endl;
     auto asset = renderer::load_model_asset(*content.vfs, shape, {});
     if (!asset.ok()) return {.error = "Shape load failed: " + asset.error};
     return {.scene = std::make_unique<ShapeScene>(std::move(content), std::move(asset))};
@@ -3611,7 +3682,7 @@ SceneLoadResult load_route_scene(SceneContent content, const core::VirtualPath& 
     }
     std::string track_error;
     auto network = simulation::TrackNetwork::load(*content.vfs, route, &track_error);
-    if (!network) std::cout << "track network not loaded: " << track_error << '\n';
+    if (!network) std::cout << trf("track network not loaded: %s", track_error.c_str()) << '\n';
     return {.scene = std::make_unique<RouteScene>(std::move(content), route, *definition.start, definition.environments,
                                                   std::move(network))};
 }

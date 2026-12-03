@@ -161,7 +161,7 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
     if (!system_ && loading_.valid() && loading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         loaded_ = loading_.get();
         if (!loaded_->error.empty()) {
-            status_ = "signals: " + loaded_->error;
+            status_ = trf("signals: %s", loaded_->error.c_str());
             std::cout << status_ << '\n';
             return;
         }
@@ -196,8 +196,8 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
             const auto& placement = system_->objects()[i].placement;
             by_world_object[{placement.position.tile_x, placement.position.tile_z, placement.uid}] = i;
         }
-        status_ = "signals: " + std::to_string(system_->objects().size()) + " objects, "
-            + std::to_string(system_->heads().size()) + " heads, " + std::to_string(loaded_->scripts->scripts.size()) + " scripts";
+        status_ = trf("signals: %zu objects, %zu heads, %zu scripts", system_->objects().size(), system_->heads().size(),
+                      loaded_->scripts->scripts.size());
         std::cout << status_ << '\n';
         for (const auto& message : loaded_->scripts->messages) std::cout << "  " << message << '\n';
         std::cout.flush();
@@ -225,7 +225,7 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
             if (pass.at_danger()) ++passes_at_danger_;
             last_pass_ = std::string(formats::to_string(pass.aspect)) + (pass.at_danger() ? " (passed at danger)" : "");
             if (pass.at_danger()) {
-                std::cout << "train passed a signal at " << formats::to_string(pass.aspect) << '\n';
+                std::cout << trf("train passed a signal at %s", formats::to_string(pass.aspect)) << '\n';
                 std::uint32_t item = 0xFFFFFFFFu;
                 if (pass.object < system_->objects().size()) {
                     const auto& heads = system_->objects()[pass.object].heads;
@@ -465,8 +465,9 @@ float SignalView::lens_front(const core::VirtualPath& shape, const std::string& 
         if (ahead > 0.0f && ahead <= 0.15f && (z - front) * toward > 0.0f) front = z;
     }
     if (front != at.z) {
-        std::cout << "signal light " << type << " " << light << " (" << shape.filename() << "): " << std::lround(std::fabs(front - at.z) * 1000.0f)
-                  << " mm behind its lens's glass, drawn in front of it" << std::endl;
+        std::cout << trf("signal light %s %u (%s): %ld mm behind its lens's glass, drawn in front of it", type.c_str(), light,
+                         std::string(shape.filename()).c_str(), std::lround(std::fabs(front - at.z) * 1000.0f))
+                  << std::endl;
     }
     front += 0.01f * toward;
     lens_fronts_.emplace(key, front);
@@ -555,7 +556,7 @@ void SignalView::draw_overlay() {
         ImGui::Text(tr("Signals: %zu objects, %zu heads, %zu scripts"), system_->objects().size(), system_->heads().size(),
                     loaded_->scripts->scripts.size());
     } else {
-        ImGui::TextUnformatted(status_.c_str()); // loading, or the error (English, as in the log)
+        ImGui::TextUnformatted(status_.c_str()); // loading, or the error (as in the log)
     }
     if (!system_) return;
     const auto& stats = system_->stats();

@@ -98,6 +98,9 @@ enum class KlubKey : std::uint8_t {
     mp,        // BMP (МП)
     backlight, // BPS
     info,      // BI
+    // BF (F): the ALSN's frequency without the ЭК, 25, 50, 75 Hz in turn
+    // (openRTS's; Brakes.dll does nothing with it).
+    frequency,
 };
 struct KlubPress {
     KlubKey key{};
@@ -145,6 +148,15 @@ struct KlubInputs {
     bool powered = true;   // every KLUB_PIT on
     bool epk_key = true;   // the ЭПК key (Engine::ALSNOn)
     bool rb_held = false;  // the РБ down (ВК, МП)
+    // The РБС down: ВК with it standing on К gives Б as with the РБ (the
+    // real КЛУБ-У's, testers 2026-12-03; Brakes.dll's takes the РБ only).
+    bool rbs_held = false;
+    // The ALSN's code frequency on the track here, Hz: 25 on an AC line, 50
+    // else (75 none of the routes gives yet); 0 unknown (no check). The
+    // КЛУБ's own (KlubState::frequency) is the route's in the ЭК mode; the F
+    // key's without the ЭК, and another than the route's for 6 s, the codes
+    // are lost (no codes: Б after З or Ж, К after КЖ; testers 2026-12-03).
+    float alsn_frequency{};
     bool tskbm = false;    // ТСКБМ switched on (TSKBM_SW of any cab): no periodic vigilance
     bool saut = false;     // САУТ switched on (SAUT_SWID; PB_SETUP 1)
     float saut_permitted{}; // its permitted speed, km/h
@@ -273,6 +285,11 @@ struct KlubState {
     // The map gives nothing for the entered track ("без ЭК" with a number
     // entered: none of the map's, 99, off its way; KlubInputs::ek).
     bool ek_off = false;
+    // The ALSN frequency it receives, Hz (25, 50, 75; 0 before its first
+    // step), and how long it has not been the route's (s;
+    // KlubInputs::alsn_frequency). openRTS's own.
+    std::uint32_t frequency{};
+    float frequency_off{};
     // ТСКБМ (PB_SETUP 4; docs/brakes-dll-replacement.md "The rest", 2):
     // its timer (s; 90 at the start and on any switch, 60 in the
     // developer's mode) and the timer as this step's screens show it
@@ -366,6 +383,11 @@ inline bool& ek_switch_limits() {
 
 // The ЭК mode: a track entered and the map (when there is one) has it.
 [[nodiscard]] inline bool klub_ek(const KlubState& s) noexcept { return (s.track & 0x7F) != 0 && !s.ek_off; }
+
+// The КЛУБ's frequency has not been the route's for over 6 s: it takes no
+// codes.
+inline constexpr float klub_frequency_loss_time = 6.0f;
+[[nodiscard]] inline bool klub_codes_lost(const KlubState& s) noexcept { return s.frequency_off > klub_frequency_loss_time; }
 
 struct KlubOutput {
     bool vent = false;            // the ЭПК or КОН vents the pipe (TrainPipeRate -1.2, EPTValue -1)

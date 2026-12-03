@@ -105,6 +105,8 @@ public:
     // `frames_per_state`: CabView::switch_frames_per_state (0: no animated node).
     bool grab(std::uint32_t id, float frames_per_state, std::size_t car = SIZE_MAX);
     [[nodiscard]] bool dragging() const noexcept { return drag_.has_value(); }
+    // The DLLs' messages kept for the cab's log window (the last 40).
+    [[nodiscard]] const std::deque<std::string>& log_lines() const noexcept { return log_; }
     // The switch the mouse holds, if any.
     [[nodiscard]] std::optional<std::uint32_t> dragged_switch() const noexcept {
         return drag_ ? std::optional<std::uint32_t>{drag_->id} : std::nullopt;

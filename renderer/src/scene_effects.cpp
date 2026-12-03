@@ -1097,12 +1097,13 @@ struct SceneEffects::Impl {
                 const WGPUBindGroupDescriptor blur_descriptor{.layout = sky_blur_layout, .entryCount = blur_entries.size(), .entries = blur_entries.data()};
                 sky_blur_group = wgpuDeviceCreateBindGroup(device, &blur_descriptor);
                 for (std::size_t turn = 0; turn < 2; ++turn) {
-                    std::array<WGPUBindGroupEntry, 5> keep_entries{};
+                    std::array<WGPUBindGroupEntry, 6> keep_entries{};
                     keep_entries[0] = {.binding = 0, .buffer = uniform, .size = sizeof(EffectsUniform)};
                     keep_entries[1] = {.binding = 1, .textureView = depth.view};
                     keep_entries[2] = {.binding = 2, .textureView = sky_fresh.view};
                     keep_entries[3] = {.binding = 3, .textureView = sky_kept_frames[1 - turn].view};
                     keep_entries[4] = {.binding = 4, .textureView = sky_kept_frames[turn].view};
+                    keep_entries[5] = {.binding = 5, .textureView = moving_depth.view ? moving_depth.view : depth.view};
                     const WGPUBindGroupDescriptor keep_descriptor{.layout = sky_keep_layout, .entryCount = keep_entries.size(),
                                                                   .entries = keep_entries.data()};
                     sky_keep_groups[turn] = wgpuDeviceCreateBindGroup(device, &keep_descriptor);
@@ -1488,8 +1489,9 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
             impl.sky_blur_layout = wgpuDeviceCreateBindGroupLayout(device, &sky_blur_descriptor);
             impl.sky_blur = make_compute(device, impl.sky_blur_layout, header + detail::shader_code("effects/ray_sky_blur"), "ray_sky_blur");
             // Over the frames: the uniform, the depth (0, 1), the blur's and
-            // the last frame's (2, 3), the two layers written (4).
-            std::array<WGPUBindGroupLayoutEntry, 5> sky_keep_entries{};
+            // the last frame's (2, 3), the two layers written (4), the
+            // trains' depth (5).
+            std::array<WGPUBindGroupLayoutEntry, 6> sky_keep_entries{};
             sky_keep_entries[0] = entries[0];
             sky_keep_entries[1] = entries[1];
             for (const std::uint32_t k : {2u, 3u}) {
@@ -1500,6 +1502,8 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
             }
             sky_keep_entries[4] = blur_entries[3];
             sky_keep_entries[4].binding = 4;
+            sky_keep_entries[5] = entries[1];
+            sky_keep_entries[5].binding = 5;
             const WGPUBindGroupLayoutDescriptor sky_keep_descriptor{.entryCount = sky_keep_entries.size(), .entries = sky_keep_entries.data()};
             impl.sky_keep_layout = wgpuDeviceCreateBindGroupLayout(device, &sky_keep_descriptor);
             impl.sky_keep = make_compute(device, impl.sky_keep_layout, header + detail::shader_code("effects/ray_sky_keep"), "ray_sky_keep");
@@ -1531,8 +1535,9 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
                 impl.sky_denoise[k] = make_compute(device, impl.sky_denoise_layout, denoise_code, "ray_sky_denoise", constants);
             }
             // The frame's light kept (effects/radiance_keep): the uniform (0),
-            // the pre-pass depth (1), the frame drawn (2), the light kept (3).
-            std::array<WGPUBindGroupLayoutEntry, 4> keep_entries{};
+            // the pre-pass depth (1), the frame drawn (2), the light kept (3),
+            // the trains' own depth (4: which texels a train's).
+            std::array<WGPUBindGroupLayoutEntry, 5> keep_entries{};
             keep_entries[0] = entries[0];
             keep_entries[1] = entries[1];
             keep_entries[2].binding = 2;
@@ -1541,6 +1546,8 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
             keep_entries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
             keep_entries[3] = entries[3];
             keep_entries[3].storageTexture.format = ray_light_format;
+            keep_entries[4] = entries[1];
+            keep_entries[4].binding = 4;
             const WGPUBindGroupLayoutDescriptor keep_descriptor{.entryCount = keep_entries.size(), .entries = keep_entries.data()};
             impl.keep_layout = wgpuDeviceCreateBindGroupLayout(device, &keep_descriptor);
             impl.keep_pipeline = make_compute(device, impl.keep_layout, header + detail::shader_code("effects/radiance_keep"), "radiance_keep");
@@ -1827,7 +1834,10 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
     frame.flags[1] = active && s.ambient_occlusion && impl.ao_is_real ? (s.show_occlusion ? 2u : 1u) : 0u;
     impl.camera_depth_wanted =
         active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays) && impl.ao_is_real && impl.depth.view;
-    impl.moving_wanted = impl.camera_depth_wanted && s.temporal_aa && impl.moving_depth.view;
+    // The trains' own depth: the temporal AA's motion, and which pixels of
+    // the sky's rays kept over the frames move with the eye's car
+    // (effects/ray_sky_keep).
+    impl.moving_wanted = impl.camera_depth_wanted && (s.temporal_aa || sky_rays) && impl.moving_depth.view;
     frame.flags[2] = active && s.aerial_perspective ? 1u : 0u;
     frame.flags[3] = impl.light_count;
     impl.lamp_shadows_wanted = active && s.lamp_shadows > 0 && !impl.packed_lights.empty() && impl.lamp_layers[0];
@@ -2600,11 +2610,12 @@ void SceneEffects::keep_frame(const WGPUCommandEncoder encoder, const WGPUTextur
     // Made with the sky's (ensure_sky), never here: the camera's passes may
     // still be recorded on another thread (record_parallel).
     if (!impl.kept_light.view || impl.kept_light.width != width || impl.kept_light.height != height) return;
-    std::array<WGPUBindGroupEntry, 4> entries{};
+    std::array<WGPUBindGroupEntry, 5> entries{};
     entries[0] = {.binding = 0, .buffer = impl.uniform, .size = sizeof(EffectsUniform)};
     entries[1] = {.binding = 1, .textureView = impl.depth.view};
     entries[2] = {.binding = 2, .textureView = hdr};
     entries[3] = {.binding = 3, .textureView = impl.kept_light.view};
+    entries[4] = {.binding = 4, .textureView = impl.moving_wanted && impl.moving_depth.view ? impl.moving_depth.view : impl.depth.view};
     const WGPUBindGroupDescriptor descriptor{.layout = impl.keep_layout, .entryCount = entries.size(), .entries = entries.data()};
     const auto group = wgpuDeviceCreateBindGroup(impl.device, &descriptor);
     if (!group) return;

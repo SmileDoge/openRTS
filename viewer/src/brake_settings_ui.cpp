@@ -34,6 +34,7 @@ constexpr BrakeSettings rts_brakes{.realistic = false, .dll_air = 0, .gauges = f
     a.klub_map = b.klub_map;
     a.ek_switches = b.ek_switches;
     a.overcharge_seconds = b.overcharge_seconds;
+    a.freight_auto_mode = b.freight_auto_mode;
     return a == b;
 }
 
@@ -139,6 +140,7 @@ BrakeSettings brake_preset(const BrakePreset preset, const BrakeSettings& now) {
     out.klub_map = now.klub_map;
     out.ek_switches = now.ek_switches;
     out.overcharge_seconds = now.overcharge_seconds;
+    out.freight_auto_mode = now.freight_auto_mode;
     return out;
 }
 
@@ -177,6 +179,9 @@ BrakeSettings load_brake_settings() {
     s.klub_map = remembered_int("klub_map", 1) != 0;
     s.ek_switches = remembered_int("ek_switches", 1) != 0;
     s.overcharge_seconds = std::clamp(remembered_int("overcharge_removal", 100), 50, 200);
+    // On unless turned off (2026-12-03, the developer and testers: players
+    // who run into trouble turn it off).
+    s.freight_auto_mode = remembered_int("freight_auto_mode", 1) != 0;
     return s;
 }
 
@@ -198,6 +203,7 @@ void remember_brake_settings(const BrakeSettings& s) {
     remember("klub_map", flag(s.klub_map));
     remember("ek_switches", flag(s.ek_switches));
     remember("overcharge_removal", std::to_string(s.overcharge_seconds));
+    remember("freight_auto_mode", flag(s.freight_auto_mode));
     if (brake_preset_of(s) == BrakePreset::own) remember("brakes_custom", custom_code(s));
 }
 
@@ -289,6 +295,11 @@ bool draw_brake_settings(BrakeSettings& s, const BrakeSettingsStatus* status, co
                 row(tr("Shoe pressing"));
                 ImGui::SliderInt("##brake_pressing", &s.pressing, 50, 150, "%d %%");
                 note(now.pressing);
+                // The freight cars' auto mode 265А-1 (simulation/auto_mode.hpp).
+                row(tr("Freight cars"));
+                ImGui::Checkbox(tr("auto mode 265А-1, composite shoes"), &s.freight_auto_mode);
+                note(tr(s.freight_auto_mode ? "ВР 483 on medium; ТЦ by the car's load: 0.135 MPa empty, 0.29 at half, 0.32 loaded."
+                                            : "Off: the ВР 483's mode as set at the car (by the car's mass until then), the shoes as the files give them."));
             } else if (developer_mode()) {
                 // RTS's distributors' stability: for developers (F12).
                 row(tr("Distributors"));

@@ -60,6 +60,11 @@ struct TrainSettings {
     // a slow pipe fall applies nothing (docs/train.md). Off: as RTS, which
     // applies on any fall below the reservoir, the stabiliser's too.
     bool distributor_stability = false;
+    // openRTS, the realistic air: the freight cars' auto mode 265А-1
+    // (auto_mode.hpp): every freight car's ВР 483 on its medium mode behind
+    // an auto mode that sets the ТЦ by the car's load, and composite shoes
+    // on every freight car. Off: the 483's load mode by hand or by the mass.
+    bool freight_auto_mode = false;
 };
 
 struct CarSetup {
@@ -687,6 +692,11 @@ public:
     // the pipe not charged again yet); 0 with RTS's air.
     [[nodiscard]] std::size_t emergency_cars() const noexcept;
     void set_distributor_stability(bool on) noexcept { settings_.distributor_stability = on; }
+    // TrainSettings::freight_auto_mode.
+    void set_freight_auto_mode(bool on) noexcept { settings_.freight_auto_mode = on; }
+    // The shoes car `car`'s bogie `bogie` brakes with: CarState::shoes, or
+    // composite under the freight cars' auto mode.
+    [[nodiscard]] formats::BrakeShoe brake_shoe(std::size_t car, std::size_t bogie) const noexcept;
     // The rails' state (TrainSettings::rails).
     void set_rails(RailCondition rails) noexcept { settings_.rails = rails; }
     // TrainSettings::limit_brake_force.

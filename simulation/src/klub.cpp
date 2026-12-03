@@ -56,6 +56,9 @@ void alsn(KlubState& s, const KlubInputs& in) {
     if (s.own_limit > 0.0f) s.limit = s.own_limit;
     s.device &= ~d::distance_white;
     bool found = false, distance_white = false;
+    // Its frequency not the route's (KlubInputs::alsn_frequency): no codes
+    // from any signal, Б, or К after КЖ.
+    const bool lost = klub_codes_lost(s);
     if (!in.signals.empty()) {
         for (const auto& g : in.signals) {
             if ((g.flags & 2) && !found && g.aspect[1] == 2) {
@@ -65,7 +68,7 @@ void alsn(KlubState& s, const KlubInputs& in) {
             if (!(g.flags & 1)) continue;
             if (!found) {
                 found = true;
-                const bool none = (g.flags & 0x10) || in.cars_ahead;
+                const bool none = (g.flags & 0x10) || in.cars_ahead || lost;
                 s.signal.aspect[0] = none ? 8 : g.aspect[0];
                 s.signal.distance = g.distance;
                 s.signal.speed_limit = none ? 0.0f : g.speed_limit;
@@ -75,7 +78,7 @@ void alsn(KlubState& s, const KlubInputs& in) {
                         s.signal.aspect[0] = 2;
                         s.signal.speed_limit = white_limit;
                         s.signal.flags |= 0x20;
-                    } else if (klub_kzh_until_passed() && s.kzh_distance >= 0.0f && g.distance <= s.kzh_distance + 5.0f) {
+                    } else if (!lost && klub_kzh_until_passed() && s.kzh_distance >= 0.0f && g.distance <= s.kzh_distance + 5.0f) {
                         // The signal that gave КЖ, not passed yet (as near
                         // as it was, give or take a roll back), opened
                         // without codes: a shunting signal. Its section
@@ -108,6 +111,18 @@ void alsn(KlubState& s, const KlubInputs& in) {
     } else if (!(s.device & d::after_kzh)) {
         s.signal.aspect[0] = 2;
         s.signal.speed_limit = white_limit;
+    }
+    if (lost && !found) {
+        // No signal's codes taken: none, whatever RTS's Cabin::Signal says.
+        if (!(s.device & d::after_kzh)) {
+            s.signal.aspect[0] = 2;
+            s.signal.speed_limit = white_limit;
+            s.signal.flags |= 0x20;
+        } else {
+            s.signal.aspect[0] = 8;
+            s.signal.speed_limit = 0.0f;
+            s.kzh_distance = -1.0f;
+        }
     }
     // openRTS's map: the target where the map has it, the aspect as the
     // codes give it. САУТ keeps the signal actually ahead.
@@ -676,8 +691,17 @@ void key(KlubState& s, const KlubSettings& k, const KlubInputs& in, const KlubPr
         sound.add(3197);
         if (s.flags & f::permit_20) s.flags &= ~f::permit_20;
         if (standing && s.signal.aspect[0] == 1) s.flags |= f::permit_20;
-        if (standing && in.rb_held && no_codes(s.signal.aspect[0])) s.flags |= f::white_permit;
+        if (standing && (in.rb_held || in.rbs_held) && no_codes(s.signal.aspect[0])) s.flags |= f::white_permit;
         done();
+        return;
+    case KlubKey::frequency:
+        // The ALSN's frequency in turn, 25, 50, 75; in the ЭК mode the
+        // route's, kept (the key does nothing).
+        sound.add(3197);
+        if (!klub_ek(s)) {
+            s.frequency = s.frequency == 25 ? 50 : s.frequency == 50 ? 75 : 25;
+            done();
+        }
         return;
     case KlubKey::mp:
         sound.add(3197);
@@ -919,6 +943,10 @@ void step_klub(KlubState& s, const KlubSettings& k, const KlubInputs& in, KlubOu
     }
     // The map's answer for the track entered (the last step's number).
     s.ek_off = in.ek.given && !in.ek.matched;
+    // The ALSN's frequency (openRTS's, testers 2026-12-03): the route's in
+    // the ЭК mode, else the F key's (the route's at the start).
+    const auto route_hz = static_cast<std::uint32_t>(std::lround(in.alsn_frequency));
+    if (route_hz && (s.frequency == 0 || klub_ek(s))) s.frequency = route_hz;
     if (in.tskbm) s.device |= d::tskbm_on;
     else s.device &= ~d::tskbm_on;
     // САУТ's "on": openRTS's САУТ sets it, else Brakes.dll's.
@@ -930,6 +958,9 @@ void step_klub(KlubState& s, const KlubSettings& k, const KlubInputs& in, KlubOu
     // The keys before the step (CanSwitch).
     if ((k.setup & 2) && in.powered)
         for (const auto& press : in.keys) key(s, k, in, press, sound);
+    // Another frequency than the route's: no codes after 6 s.
+    if ((k.setup & 2) && in.powered && route_hz && s.frequency && s.frequency != route_hz) s.frequency_off += in.dt;
+    else s.frequency_off = 0.0f;
     const bool saut_here = in.saut_in.own && (k.setup & 1);
     if (saut_here) saut::keys(s, k, in, out);
     if (in.alsn) alsn(s, in);

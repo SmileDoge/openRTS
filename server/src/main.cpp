@@ -21,6 +21,7 @@
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/session.hpp>
 #include <openrts/server/transport.hpp>
+#include <openrts/ui/text.hpp>
 #ifdef OPENRTS_SERVER_WINDOW
 #include "server_window.hpp"
 #endif
@@ -40,6 +41,9 @@ namespace {
 
 namespace fs = std::filesystem;
 using namespace openrts;
+// The console's lines in the interface language (ui/src/text_console.cpp).
+using ui::tr;
+using ui::trf;
 
 std::atomic<bool> stop_requested = false;
 
@@ -244,16 +248,17 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    std::cout << "openRTS server " << core::version_text() << ": loading " << route_name << " from " << root.string() << std::endl;
+    std::cout << trf("openRTS server %s: loading %s from %s", core::version_text().c_str(), route_name.c_str(), root.string().c_str())
+              << std::endl;
     std::string error;
     std::vector<std::string> lines;
     auto session = server::ServerSession::start(settings, error, lines);
     for (const auto& line : lines) std::cout << line << std::endl;
     if (!session) {
-        std::cerr << "error: " << error << std::endl;
+        std::cerr << tr("error: ") << error << std::endl;
         return 1;
     }
-    std::cout << "type \"help\" for the dispatcher's commands" << std::endl;
+    std::cout << tr("type \"help\" for the dispatcher's commands") << std::endl;
 
     std::signal(SIGINT, on_signal);
     std::mutex lines_mutex;
@@ -286,6 +291,6 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     session.reset();
-    std::cout << "server stopped" << std::endl;
+    std::cout << tr("server stopped") << std::endl;
     return 0;
 }

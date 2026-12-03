@@ -7,6 +7,8 @@
 
 #include <openrts/core/virtual_path.hpp>
 
+#include "ui_text.hpp"
+
 namespace openrts::viewer {
 namespace {
 
@@ -87,15 +89,15 @@ void ThunderView::load() {
             const auto bytes = vfs_->read(file, &error);
             auto clip = bytes ? audio::decode_clip(*bytes, &error) : nullptr;
             if (!clip) {
-                std::cout << "thunder: " << file.str() << ": " << error << std::endl;
+                std::cout << trf("thunder: %s: %s", file.str().c_str(), error.c_str()) << std::endl;
                 continue;
             }
             clips_[kind].push_back(std::move(clip));
             names_[kind].emplace_back(file.filename());
         }
     }
-    std::cout << "thunder: " << clips_[0].size() << " near, " << clips_[1].size() << " middle, " << clips_[2].size() << " far claps"
-              << (clips_[0].empty() && clips_[1].empty() && clips_[2].empty() ? " (no SOUND/OPENRTS/THUNDER: the openrts-thunder pack is missing)" : "")
+    std::cout << trf("thunder: %zu near, %zu middle, %zu far claps", clips_[0].size(), clips_[1].size(), clips_[2].size())
+              << (clips_[0].empty() && clips_[1].empty() && clips_[2].empty() ? tr(" (no SOUND/OPENRTS/THUNDER: the openrts-thunder pack is missing)") : "")
               << std::endl;
 }
 

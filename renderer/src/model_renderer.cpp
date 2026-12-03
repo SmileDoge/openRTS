@@ -8,6 +8,7 @@
 #ifdef OPENRTS_HAS_WGPU
 #include <openrts/renderer/depth.hpp>
 #include <openrts/renderer/pbr.hpp>
+#include <openrts/ui/text.hpp>
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -1082,8 +1083,8 @@ struct RenderModel::Impl {
     // Matrices, hierarchy and animations, kept when the shape is animated so
     // instances can be drawn at their own frame.
     std::shared_ptr<const formats::ShapeModel> rig;
-    // RenderModel::wheel_extent: per node, the lowest and highest y (lo > hi: none).
-    std::vector<std::pair<float, float>> wheel_extents;
+    // RenderModel::wheel: per node (formats::shape_wheels).
+    std::vector<formats::ShapeWheel> wheels;
     std::shared_ptr<const GpuGeometry> geometry;
     std::vector<std::shared_ptr<const GpuTexture>> textures; // by shape image index
     std::vector<TextureAvailability> availability;
@@ -1184,11 +1185,9 @@ const formats::ShapeModel* RenderModel::rig() const noexcept {
     return impl_ ? impl_->rig.get() : nullptr;
 }
 
-std::optional<std::pair<float, float>> RenderModel::wheel_extent(const std::size_t node) const noexcept {
-    if (!impl_ || node >= impl_->wheel_extents.size()) return std::nullopt;
-    const auto extent = impl_->wheel_extents[node];
-    if (extent.first > extent.second) return std::nullopt;
-    return extent;
+std::optional<formats::ShapeWheel> RenderModel::wheel(const std::size_t node) const noexcept {
+    if (!impl_ || node >= impl_->wheels.size() || !impl_->wheels[node].drawn()) return std::nullopt;
+    return impl_->wheels[node];
 }
 
 std::uint32_t RenderModel::alternative_texture() const noexcept { return impl_ ? impl_->alternative_texture : 0u; }
@@ -1765,8 +1764,9 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         if (texture->texture.ok()) {
             for (const auto& level : image.blocks) texture->bytes += level.size();
         } else {
-            std::cout << "texture '" << path.str() << "': " << formats::block_format_name(format) << ": " << texture->texture.error
-                      << "; decoded\n";
+            std::cout << ui::trf("texture '%s': %s: %s; decoded", path.str().c_str(), std::string(formats::block_format_name(format)).c_str(),
+                                 texture->texture.error.c_str())
+                      << '\n';
         }
     }
     // A train's DXT1 without its blocks' squares, kept in BC7 (renderer/bc7.hpp;
@@ -1778,12 +1778,13 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         if (const auto levels = smoothed_bc7_levels(image.width, image.height, image.pixels, image.bc1.front())) {
             static std::atomic<int> told{0};
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-            if (told++ < 3 || ms > 1500.0) std::cout << "texture '" << path.str() << "': smoothed BC7 in " << static_cast<int>(ms) << " ms\n";
+            if (told++ < 3 || ms > 1500.0)
+                std::cout << ui::trf("texture '%s': smoothed BC7 in %d ms", path.str().c_str(), static_cast<int>(ms)) << '\n';
             texture->texture = upload_bc7_texture(device, image.width, image.height, *levels, std::string(path.filename()));
             if (texture->texture.ok()) {
                 for (const auto& level : *levels) texture->bytes += level.size();
             } else {
-                std::cout << "texture '" << path.str() << "': as BC7: " << texture->texture.error << "; as BC1\n";
+                std::cout << ui::trf("texture '%s': as BC7: %s; as BC1", path.str().c_str(), texture->texture.error.c_str()) << '\n';
             }
         }
     }
@@ -1793,7 +1794,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         if (texture->texture.ok()) {
             for (const auto& level : image.bc1) texture->bytes += level.size();
         } else {
-            std::cout << "texture '" << path.str() << "': as BC1: " << texture->texture.error << "; as RGBA8\n";
+            std::cout << ui::trf("texture '%s': as BC1: %s; as RGBA8", path.str().c_str(), texture->texture.error.c_str()) << '\n';
         }
     }
     // An uncompressed one (a raw ACE, a material's map) in BC7, a normal map
@@ -1810,8 +1811,10 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
             static std::atomic<int> told{0};
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
             if (told++ < 3 || ms > 1500.0)
-                std::cout << "texture '" << path.str() << "': " << image.width << "x" << image.height << " " << formats::block_format_name(format)
-                          << " in " << static_cast<int>(ms) << " ms\n";
+                std::cout << ui::trf("texture '%s': %ux%u %s in %d ms", path.str().c_str(), static_cast<unsigned>(image.width),
+                                     static_cast<unsigned>(image.height), std::string(formats::block_format_name(format)).c_str(),
+                                     static_cast<int>(ms))
+                          << '\n';
             const WGPUTextureFormat gpu = format == BlockFormat::bc5 ? WGPUTextureFormat_BC5RGUnorm
                                           : format == BlockFormat::bc4 ? WGPUTextureFormat_BC4RUnorm
                                                                        : WGPUTextureFormat_BC7RGBAUnorm;
@@ -1820,7 +1823,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
             if (texture->texture.ok()) {
                 for (const auto& level : *levels) texture->bytes += level.size();
             } else {
-                std::cout << "texture '" << path.str() << "': compressed: " << texture->texture.error << "; as RGBA8\n";
+                std::cout << ui::trf("texture '%s': compressed: %s; as RGBA8", path.str().c_str(), texture->texture.error.c_str()) << '\n';
             }
         }
     }
@@ -1834,7 +1837,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         texture->rgba8 = true;
     }
     if (!texture->texture.ok()) {
-        std::cout << "texture '" << path.str() << "': upload failed (" << texture->texture.error << ")\n";
+        std::cout << ui::trf("texture '%s': upload failed (%s)", path.str().c_str(), texture->texture.error.c_str()) << '\n';
         return nullptr;
     }
     texture->view = wgpuTextureCreateView(texture->texture.texture.get(), nullptr);
@@ -1854,7 +1857,7 @@ TextureAvailability ModelRenderer::Impl::texture_for(const StreamedTextureAsset&
         }
     }
     if (!asset.image) {
-        std::cout << "texture '" << asset.source_path->str() << "': " << asset.error << '\n';
+        std::cout << ui::trf("texture '%s': %s", asset.source_path->str().c_str(), asset.error.c_str()) << '\n';
         return TextureAvailability::unsupported;
     }
     // Uploaded without the lock (a loading thread's model may take a while);
@@ -2488,31 +2491,8 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
             }
         }
         gpu->rig = std::move(rig);
-        // The WHEELS* nodes' drawn height (wheel_extent), from the nearest
-        // level's vertices through the node chain (MSTS row vectors).
-        for (const auto& draw : model.draws) {
-            if (draw.level != 0 || draw.matrix_index < 0 || static_cast<std::size_t>(draw.matrix_index) >= model.matrices.size()) continue;
-            const auto& name = model.matrices[static_cast<std::size_t>(draw.matrix_index)].name;
-            if (name.size() < 6 || (name[0] | 0x20) != 'w' || (name[1] | 0x20) != 'h' || (name[2] | 0x20) != 'e' || (name[3] | 0x20) != 'e'
-                || (name[4] | 0x20) != 'l' || (name[5] | 0x20) != 's')
-                continue;
-            if (gpu->wheel_extents.empty()) gpu->wheel_extents.assign(model.matrices.size(), {1e9f, -1e9f});
-            auto& extent = gpu->wheel_extents[static_cast<std::size_t>(draw.matrix_index)];
-            for (std::uint32_t k = 0; k < draw.index_count; ++k) {
-                if (draw.first_index + k >= model.indices.size()) break;
-                const auto index = model.indices[draw.first_index + k];
-                if (index >= model.vertices.size()) continue;
-                glm::vec3 p{model.vertices[index].position[0], model.vertices[index].position[1], model.vertices[index].position[2]};
-                std::int32_t node = draw.matrix_index;
-                for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.matrices.size() && guard <= model.matrices.size(); ++guard) {
-                    const auto& v = model.matrices[static_cast<std::size_t>(node)].values;
-                    p = {p.x * v[0] + p.y * v[3] + p.z * v[6] + v[9], p.x * v[1] + p.y * v[4] + p.z * v[7] + v[10], p.x * v[2] + p.y * v[5] + p.z * v[8] + v[11]};
-                    node = static_cast<std::size_t>(node) < model.hierarchy.size() ? model.hierarchy[static_cast<std::size_t>(node)] : -1;
-                }
-                extent.first = (std::min)(extent.first, p.y);
-                extent.second = (std::max)(extent.second, p.y);
-            }
-        }
+        // The WHEELS* nodes' drawn wheels (RenderModel::wheel).
+        gpu->wheels = formats::shape_wheels(model);
     }
 
     std::vector<GpuVertex> vertices;

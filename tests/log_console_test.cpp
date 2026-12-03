@@ -58,6 +58,11 @@ int main() {
     check(log_lines_from(0).first == 804 && log_lines_from(0).lines.size() == 1, "a new line numbered on");
     check(classify_log_line("Ошибка чтения") == LogLevel::error && classify_log_line("shape 'x.s': Not found: x.s") == LogLevel::warning,
           "Russian error words and 'not found'");
+    // The log in Russian (2026-12-03): its words, capitals too.
+    check(classify_log_line("сеть: Не удалось подключиться к 1.2.3.4") == LogLevel::error, "\"Не удалось\" is an error");
+    check(classify_log_line("модель «x.s»: ФАЙЛ НЕ НАЙДЕН") == LogLevel::warning, "\"НЕ НАЙДЕН\" (capitals) is a warning");
+    check(classify_log_line("сценарий: загружен, ошибок 0") == LogLevel::info, "\"ошибок 0\" is no error");
+    check(classify_log_line("Ёлка: неизвестный ключ") == LogLevel::warning, "Ё and \"неизвестн\"");
     if (failures == 0) std::cerr << "log console: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

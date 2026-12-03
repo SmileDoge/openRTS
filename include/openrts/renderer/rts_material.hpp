@@ -104,6 +104,10 @@ inline constexpr int last_pass = 3;
 // then Terrain (0x40000) -1, then Global (0x200000) 0.
 inline constexpr std::uint32_t static_flag_terrain = 0x40000;
 inline constexpr std::uint32_t static_flag_global = 0x200000;
+// Animate (0x80000, MSTS's flag; Open Rails' StaticFlag.Animate): a static
+// object's animation looped at its own frame rate (a crossing's lights
+// blinking, R-rrcros_lighters.s).
+inline constexpr std::uint32_t static_flag_animate = 0x80000;
 [[nodiscard]] int object_pass(std::uint16_t model_flags, std::uint32_t static_flags) noexcept;
 
 // Whether pass `pass` visits an object of pass `object_pass` (0x408574):

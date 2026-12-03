@@ -71,12 +71,28 @@ Extend `docs/reverse/runtime-overview.md`, or a new `docs/reverse/train.md`:
   - the height on the rails (openRTS's own rule, `TrainView::fit_shapes`):
     the tread (the first WHEELS* node of each name's axle height less the
     wheel's radius) on the rail head, 0.1..0.5 m; the radius is
-    WheelRadius unless the drawn wheel (`RenderModel::wheel_extent`, half
-    its node's height) is smaller by over 5 cm (2026-11-30: the Д1-770's
-    0.615 against 0.475 lifted it 0.14 m; a WHEELS node often draws more
-    than the wheel, the ВЛ80С's 0.688 against 0.625, so a larger drawn
-    one keeps WheelRadius). The log names a car held at the range's end,
-    one without WHEELS nodes, and one put on its drawn wheel.
+    WheelRadius unless the drawn wheel's tread (`formats::shape_wheels`,
+    `RenderModel::wheel`) is off it by over 1.5 cm either way. The drawn
+    tread, in the node's own space: the points near the vertical through
+    the axle and near the horizontal, in 1 cm bands across the wheel; of
+    the bands at 0.8 of the largest or more, the outermost (the flange,
+    larger, is inside it; an axle's end outside is smaller); its four
+    sides' mean (a circle drawn off its axle rolls about it: the ЧС7's
+    rear wheels, 0.605 m below the axle and 0.644 above). Too large a
+    WheelRadius lifted cars (2026-11-30: the Д1-770's 0.615 against 0.475,
+    0.14 m above the rails); too small a one sank them (2026-12-03: the
+    ЭР9М's motor cars, 0.425 against a 0.488 m tread, 6 cm into the
+    rails, its trailers 3.4 cm). The tread puts the drawn wheels on the
+    rails and the cars of one author level with each other (the ЭР9М's
+    trailers with its motor cars). A wheel drawn with planes only has no
+    tread: half the node's height then, when WheelRadius is over 5 cm
+    larger (the rule until 2026-12-03 for every car; a WHEELS node often
+    draws more than the wheel, the ВЛ80С's 0.688 m half height against its
+    0.625 wheel). The log names a car held at the range's end, one without
+    WHEELS nodes, and one put on its drawn wheel; `openrts-train-check
+    <root> --wheels [all] [margin]` lists every car's lift by the rule
+    before and now, `--wheel-profile <.s> [verts [node]]` a shape's wheels
+    across.
 - **Leftovers:**
   - the coupler damping step `0x504648`;
   - the rebasing of offsets;
@@ -683,6 +699,63 @@ built, against the proposal below:
     PROBABLE); УВ — as Д, and the car's accelerator does not vent the pipe
     (the front still passes on). A Luau distributor gets them as `c.load`,
     `c.mountain`, `c.plug` (`docs/scripting.md`).
+- **Freight cars' auto mode 265А-1** (2026-12-03, testers' specification
+  after 732-ЦВ-ЦЛ, the 2023 edition, and Асадченко, 2006, § 6.2;
+  `simulation/auto_mode.hpp`, `TrainSettings::freight_auto_mode`). One
+  brake setting, "Freight cars: auto mode 265А-1, composite shoes", with
+  the realistic air only; on unless turned off (since 2026-12-03, asked
+  by the developer and testers: a player who runs into trouble with it
+  turns it off; the server's trains run without it). With it on:
+  - every freight car with the built-in 483 (not one in Luau) has it on
+    its medium mode behind an auto mode; the car menu's load mode item
+    becomes "Distributor: medium mode, auto mode 265А-1 (show the load)",
+    which tells the car's load, tare, gross and its ТЦ at full service;
+  - every freight car brakes on composite shoes, whatever its
+    `ORTSBrakeShoeType` or the consist gives (`Train::brake_shoe`; the car
+    menu's shoe item says so); with the setting off its own are back;
+  - the load u = (mass − tare) / (gross − tare), within 0..1 (not mass /
+    gross: an empty car's tare is no load). The tare and the gross: Open
+    Rails's `WagonEmptyWeight` and `FreightWeightWhenFull` (gross = tare +
+    it) where a file gives them; else the tare is the file's mass, at most
+    6.5 t an axle, and the gross 23.5 t an axle or the mass if heavier (RTS
+    content has an empty car and a loaded one each a file of its own: the
+    empty one's mass is its tare, the loaded one's its gross). Axles:
+    NumWheels / 2 from 8, NumWheels below 8 (files that count the axles: a
+    95 t car with 4), 4 without it. None of the MaDaDev install's 6161
+    freight cars has the Open Rails keys;
+  - the ТЦ at full service by the load: 0.135 MPa empty (0.12–0.16 with a
+    tare up to 27 t; 27–32 t 0.16, 32–36 t 0.19, 36–45 t 0.22, the middle of
+    732-ЦВ-ЦЛ's ranges), 0.29 at 50 %, 0.32 from 60 % (0.30–0.34 with the
+    483's 295М chamber), linear between. The 50 and 60 % points are the
+    specification's calibration points, not norms;
+  - the 483 fills the auto mode's control line (1.5 l) as it would its
+    cylinder, to 0.32 MPa at full service. The auto mode's relay fills the
+    ТЦ from the ЗР to the line's share of the load's pressure, its valves
+    open the wider the further the ТЦ is from that (at most 1 atm/s, ahead
+    of the 483) and shut at it: lap, where a leak is filled again while the
+    483 holds the line. As the 483 releases, the relay lets the ТЦ out,
+    step by step in the mountain mode. Not a factor on the 483's pressure:
+    a regulator with the ТЦ's pressure as its feedback. A band to stand in
+    lap within (0.02 atm, as the 483's own) left the ТЦ that much short and
+    as much in a released car;
+  - the damper: the load the relay is set to follows the car's at a steady
+    pace, the whole way in 30 s (20–40 s through its 0.4 mm orifice), so a
+    change of the load reaches the ТЦ slowly and without overshoot; a train
+    put down starts at its load. The spring's first jump of the ТЦ is not
+    modelled (the sources give no figure);
+  - the brake force: the content's `MaxBrakeForce` is taken at the full
+    service ТЦ of the load its file's mass gives, as `brake_force_pressure`
+    does for the load modes, so every service step brakes a car with the
+    force it had without the auto mode (the brake pressing stays);
+    `ORTSBrakeForce` stays the force at the content's full cylinder;
+  - measured (`train_test`): full service fills empty wagons' ТЦ to 0.134
+    MPa, half loaded ones' to 0.288, loaded ones' to 0.318 (the 483's lap
+    0.02 atm short of 0.32); without it loaded ones' 0.371. The ВЛ10к with
+    60 MaDaDev gondolas (`openrts-train-check <root> --charge 60 ...
+    --realistic --auto-mode`): loaded (93.1 t) full service 0.315 MPa
+    (0.367 without), to 90 % in 18.7 s at the head and 22.4 s at the tail
+    (18.6 and 22.2 without), released by II in 32–37 s; empty (23.3 t)
+    0.133 MPa, released in 26–31 s.
 - **Choosing a car's distributor** (2026-11-16). RTS and MSTS content says
   nothing of it: a multiple unit's cars are `Type ( Engine )` like a
   locomotive's, the trailer cars often `.eng` too, and freight locomotives
@@ -1028,8 +1101,8 @@ about 6.6, the tail's stayed near 5). F5 shows the РК of each 483 under
 the realistic air.
 
 Charging the same 60 loaded gondolas behind a two-section ВЛ80С
-(`openrts-train-check <root> --charge 60 <engine>... <wagon> [--realistic]`,
-the valve in II, 5.0 atm):
+(`openrts-train-check <root> --charge 60 <engine>... <wagon> [--realistic]`;
+`--auto-mode` gives the freight cars the auto mode 265А-1; the valve in II, 5.0 atm):
 
 | | RTS's model | realistic |
 |---|---|---|

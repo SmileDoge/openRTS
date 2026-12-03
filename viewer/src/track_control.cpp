@@ -557,6 +557,26 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
             for (const auto& s : spans)
                 map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = IM_COL32(255, 140, 0, 210), .width = 5.0f, .over = true});
     }
+    // The routes given up as their train approached, junctions still held (red).
+    if (network_actions_.releasing_routes) {
+        for (const auto& spans : network_actions_.releasing_routes())
+            for (const auto& s : spans)
+                map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = IM_COL32(230, 60, 50, 220), .width = 5.0f, .over = true});
+    }
+    // The routes without a train (2026-12-03): green as a train's, white a
+    // shunting one, pale blue by the invitation signal; their number at the
+    // start of what is still held.
+    if (network_actions_.free_routes) {
+        for (const auto& f : network_actions_.free_routes()) {
+            const ImU32 colour = f.kind == 1 ? IM_COL32(230, 230, 230, 220) : f.kind == 2 ? IM_COL32(170, 190, 255, 220) : IM_COL32(0, 190, 0, 200);
+            for (const auto& s : f.spans)
+                map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = colour, .width = 5.0f, .over = true});
+            if (f.spans.empty()) continue;
+            if (const auto p = network_->point(f.spans.front().node, f.spans.front().from))
+                map_.marks.push_back({.at = *p, .colour = colour, .letter = std::to_string(f.number), .letter_colour = IM_COL32(0, 0, 0, 255),
+                                      .radius = 8.0f});
+        }
+    }
     // RTS's hand route: the picked train's way from its head along the
     // junctions as they stand (and from its rear, fainter); the dispatcher
     // throws them, then sets the end on this line.
@@ -601,7 +621,8 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
     // Over it all: the edited path's start, the consist being placed, the player.
     // A route being set: the server's way for it, its end and points.
     if (routing_.active && routing_.preview && routing_.preview->ok) {
-        const ImU32 colour = routing_.ask.shunting ? IM_COL32(230, 230, 230, 230) : IM_COL32(0, 120, 255, 220);
+        const ImU32 colour = routing_.ask.shunting ? IM_COL32(230, 230, 230, 230) : routing_.ask.invitation ? IM_COL32(170, 190, 255, 230)
+                                                                                                         : IM_COL32(0, 120, 255, 220);
         for (const auto& s : routing_.preview->spans)
             map_.lines.push_back({.points = map_.along(s.node, s.from, s.to), .colour = colour, .width = 6.0f, .over = true});
     }
@@ -980,6 +1001,10 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
         // A network game: the server's signals. The dispatcher's console
         // holds a head at an aspect there, or gives it back to its script.
         if (network_actions_.throw_junction) {
+            if (network_actions_.set_signal && signals && network_actions_.free_routes_available && network_actions_.free_routes_available()) {
+                ImGui::Separator();
+                if (ImGui::MenuItem(tr("Route from this signal (no train)"))) start_free_routing(*signals, menu_.signal);
+            }
             if (network_actions_.set_signal && signals && menu_.signal < signals->objects().size()) {
                 ImGui::Separator();
                 for (const auto h : signals->objects()[menu_.signal].heads) {
@@ -1082,6 +1107,21 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
         break;
     case PickKind::track:
         ImGui::TextDisabled(tr("Track node %u, %.0f m"), menu_.location.node, menu_.location.offset);
+        // A route without a train over this track: who took it, cancel.
+        if (network_actions_.free_routes && network_actions_.cancel_free_route) {
+            for (const auto& f : network_actions_.free_routes()) {
+                const bool here = std::any_of(f.spans.begin(), f.spans.end(), [&](const net::ConsoleRouteSpan& s) {
+                    return s.node == menu_.location.node && menu_.location.offset >= (std::min)(s.from, s.to) - 0.5 &&
+                           menu_.location.offset <= (std::max)(s.from, s.to) + 0.5;
+                });
+                if (!here) continue;
+                const auto label = net::to_utf8(f.label);
+                ImGui::TextDisabled("%s", (f.train ? trf("Route %s, taken by train %u", label.c_str(), f.train)
+                                                   : trf("Route %s, no train yet", label.c_str()))
+                                              .c_str());
+                if (ImGui::MenuItem(trf("Cancel route %s", label.c_str()).c_str())) network_actions_.cancel_free_route(f.number);
+            }
+        }
         if (placement_.active && ImGui::MenuItem(tr("Move the consist being placed here"))) move_placement(trains, menu_.location);
         if (network_actions_.route_length && selected_ != 0) {
             // RTS's way: the end on the line the junctions make now.
@@ -1647,11 +1687,28 @@ void TrackControl::start_routing(const std::uint64_t train, const bool edit) {
     if (edit) send_routing(net::ConsoleRouteAsk::Kind::fetch);
 }
 
+// A route without a train from a signal (2026-12-03): its first placed
+// head, facing the way it protects.
+void TrackControl::start_free_routing(simulation::SignalSystem& signals, const std::uint32_t object) {
+    if (object >= signals.objects().size()) return;
+    for (const auto h : signals.objects()[object].heads) {
+        const auto& head = signals.heads()[h];
+        if (!head.placed) continue;
+        routing_ = {};
+        routing_.active = true;
+        routing_.free = true;
+        const auto name = map_.signal_name ? map_.signal_name(object) : std::string();
+        routing_.from_name = name.empty() ? trf("signal %u", head.track_item) : name;
+        routing_.ask.from = net::ConsoleRouteStart{head.node, head.offset, head.forward};
+        return;
+    }
+}
+
 void TrackControl::send_routing(const net::ConsoleRouteAsk::Kind kind) {
     if (!network_actions_.console_route) return;
     auto ask = routing_.ask;
     ask.kind = kind;
-    network_actions_.console_route(routing_.train, ask);
+    network_actions_.console_route(routing_.free ? 0 : routing_.train, ask);
     routing_.dirty = false;
 #ifdef OPENRTS_HAS_IMGUI
     routing_.asked_at = ImGui::GetTime();
@@ -1689,35 +1746,52 @@ void TrackControl::poll_routing() {
 void TrackControl::routing_banner() {
 #ifdef OPENRTS_HAS_IMGUI
     auto& r = routing_;
-    const auto names = network_actions_.train_names ? network_actions_.train_names(r.train) : std::pair<std::string, std::string>{};
-    ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.1f, 1.0f), "%s", trf("Setting a route for train %s", names.first.c_str()).c_str());
+    const auto names = network_actions_.train_names && !r.free ? network_actions_.train_names(r.train) : std::pair<std::string, std::string>{};
+    ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.1f, 1.0f), "%s",
+                       (r.free ? trf("Setting a route from signal %s (no train: the first train onto it takes it)", r.from_name.c_str())
+                               : trf("Setting a route for train %s", names.first.c_str()))
+                           .c_str());
     ImGui::TextWrapped("%s", tr("Right-click the track: the end, then points to pass; a junction: the branch to take; anywhere: confirm."));
     ImGui::TextWrapped("%s", trf("End: %s, points to pass: %zu, junctions chosen: %zu, from: %s", r.ask.end ? tr("set") : tr("none"), r.ask.via.size(),
-                                 r.ask.branches.size(), r.ask.rear_first ? tr("the rear") : tr("the head"))
+                                 r.ask.branches.size(), r.free ? r.from_name.c_str() : r.ask.rear_first ? tr("the rear") : tr("the head"))
                                  .c_str());
     const bool ok = r.preview && r.preview->ok && r.ask.end;
     if (ok) {
         double length = 0.0;
         for (const auto& s : r.preview->spans) length += s.forward ? s.to - s.from : s.from - s.to;
         ImGui::TextUnformatted(trf("The way: %.0f m, %u junctions", length, r.preview->junctions).c_str());
+        // What would stop it being set now (a junction on another route,
+        // a route coming the other way): the server says it with the way.
+        if (!r.preview->message.empty()) ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.1f, 1.0f), "%s", net::to_utf8(r.preview->message).c_str());
     } else if (r.ask.end && r.preview) {
         ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s", net::to_utf8(r.preview->message).c_str());
     }
-    if (ImGui::Button(tr("Turn the direction"))) {
-        r.ask.rear_first = !r.ask.rear_first;
-        r.dirty = true;
-    }
+    // Its kind first: the way shown is the kind's (2026-12-03: a train
+    // route is refused onto an occupied track, a shunting order or a
+    // reception by the invitation signal stops 5 m short of the cars).
+    const auto kind = [&](const char* label, const bool shunting, const bool invitation) {
+        if (ImGui::RadioButton(label, r.ask.shunting == shunting && r.ask.invitation == invitation)) {
+            r.ask.shunting = shunting;
+            r.ask.invitation = invitation;
+            r.dirty = true;
+        }
+    };
+    kind(tr("Train order"), false, false);
     ImGui::SameLine();
+    kind(tr("Shunting order"), true, false);
+    ImGui::SameLine();
+    kind(tr("By the invitation signal"), false, true);
+    if (!r.free) {
+        if (ImGui::Button(tr("Turn the direction"))) {
+            r.ask.rear_first = !r.ask.rear_first;
+            r.dirty = true;
+        }
+        ImGui::SameLine();
+    }
     ImGui::BeginDisabled(!ok);
-    if (ImGui::Button(tr("Train order"))) {
-        r.ask.shunting = false;
+    if (ImGui::Button(r.ask.shunting ? tr("Set the shunting order") : r.ask.invitation ? tr("Set the reception by the invitation signal")
+                                                                                    : tr("Set the train order")))
         send_routing(net::ConsoleRouteAsk::Kind::set);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Shunting order"))) {
-        r.ask.shunting = true;
-        send_routing(net::ConsoleRouteAsk::Kind::set);
-    }
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button(tr("Cancel"))) r.active = false;
@@ -1767,19 +1841,26 @@ void TrackControl::routing_menu() {
         r.ask.via.pop_back();
         r.dirty = true;
     }
-    if (ImGui::MenuItem(tr("Turn the direction"))) {
+    if (!r.free && ImGui::MenuItem(tr("Turn the direction"))) {
         r.ask.rear_first = !r.ask.rear_first;
         r.dirty = true;
     }
+    // Its kind (the way shown is the kind's), then confirm.
+    const auto kind = [&](const char* label, const bool shunting, const bool invitation) {
+        if (ImGui::MenuItem(label, nullptr, r.ask.shunting == shunting && r.ask.invitation == invitation)) {
+            r.ask.shunting = shunting;
+            r.ask.invitation = invitation;
+            r.dirty = true;
+        }
+    };
+    kind(tr("Train order"), false, false);
+    kind(tr("Shunting order"), true, false);
+    kind(tr("By the invitation signal"), false, true);
     const bool ok = r.preview && r.preview->ok && r.ask.end;
-    if (ImGui::MenuItem(tr("Confirm and set: train order"), nullptr, false, ok)) {
-        r.ask.shunting = false;
+    if (ImGui::MenuItem(r.ask.shunting ? tr("Set the shunting order") : r.ask.invitation ? tr("Set the reception by the invitation signal")
+                                                                                       : tr("Set the train order"),
+                        nullptr, false, ok))
         send_routing(net::ConsoleRouteAsk::Kind::set);
-    }
-    if (ImGui::MenuItem(tr("Confirm and set: shunting order"), nullptr, false, ok)) {
-        r.ask.shunting = true;
-        send_routing(net::ConsoleRouteAsk::Kind::set);
-    }
     if (ImGui::MenuItem(tr("Cancel setting the route"))) r.active = false;
 #endif
 }

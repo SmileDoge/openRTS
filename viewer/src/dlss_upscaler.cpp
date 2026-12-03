@@ -1,4 +1,5 @@
 #include "dlss_upscaler.hpp"
+#include "ui_text.hpp"
 
 #if defined(OPENRTS_HAS_DLSS) && defined(_WIN32)
 #ifndef NOMINMAX
@@ -377,7 +378,7 @@ DlssUpscaler::DlssUpscaler(const WGPUDevice device, const WGPUAdapter adapter) :
         if (factory2) factory2->Release();
         if (dxgi_adapter) dxgi_adapter->Release();
         if (dxgi_device) dxgi_device->Release();
-        if (!s.swapchain) std::cout << "DLSS: no presenting swapchain (Streamline's bookkeeping may grow)" << std::endl;
+        if (!s.swapchain) std::cout << tr("DLSS: no presenting swapchain (Streamline's bookkeeping may grow)") << std::endl;
     }
     const D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
     s.d3d->CreateQuery(&query, &s.done);
@@ -392,7 +393,8 @@ DlssUpscaler::DlssUpscaler(const WGPUDevice device, const WGPUAdapter adapter) :
             s.fence12 = wgpuDeviceOpenSharedFence(device, s.fence_handle);
         }
         if (device5) device5->Release();
-        std::cout << "DLSS: " << (s.fence12 ? "in step with wgpu on the GPU (a shared fence)" : "no shared fence: the CPU waits") << std::endl;
+        std::cout << (s.fence12 ? tr("DLSS: in step with wgpu on the GPU (a shared fence)") : tr("DLSS: no shared fence: the CPU waits"))
+                  << std::endl;
     }
     s.available = s.done && s.depth_pipeline;
     if (!s.available) s.error = "the D3D11 query or the depth copy could not be made";
@@ -568,13 +570,13 @@ WGPUTextureView DlssUpscaler::evaluate(const DlssFrame& frame, const WGPUQueue q
     };
     if (const auto result = s.sl_set_tags(*token, viewport, tags, 4, reinterpret_cast<sl::CommandBuffer*>(s.context));
         result != sl::Result::eOk) {
-        std::cout << "DLSS: slSetTagForFrame failed (" << static_cast<int>(result) << ")" << std::endl;
+        std::cout << trf("DLSS: slSetTagForFrame failed (%d)", static_cast<int>(result)) << std::endl;
         return nullptr;
     }
     const sl::BaseStructure* inputs[] = {&viewport};
     if (const auto result = s.sl_evaluate(sl::kFeatureDLSS, *token, inputs, 1, reinterpret_cast<sl::CommandBuffer*>(s.context));
         result != sl::Result::eOk) {
-        std::cout << "DLSS: slEvaluateFeature failed (" << static_cast<int>(result) << ")" << std::endl;
+        std::cout << trf("DLSS: slEvaluateFeature failed (%d)", static_cast<int>(result)) << std::endl;
         return nullptr;
     }
     // Done on the GPU before wgpu reads the output: wgpu's queue waits for

@@ -67,6 +67,8 @@ private:
     std::uint64_t map_selected_ = 0;   // the map's pick last followed
     std::uint32_t selected_user_ = 0;
     char signal_[64]{};
+    char free_from_[64]{}; // a route without a train: its start signal
+    char free_to_[128]{};  // and the signals it runs to
     char message_[256]{};
     char command_[256]{};
     char time_[16]{};

@@ -150,6 +150,12 @@ struct BrakeEquipment {
     // with the 483 has it, testers 2026-11-20). Only a locomotive with the
     // 483 has one: 1 adds none to a 292 (simulation::sensor418_fitted).
     std::optional<bool> sensor418;
+    // Open Rails's ORTSFreightAnims ( WagonEmptyWeight ( 22t ) ...
+    // FreightWeightWhenFull ( 70t ) ), kg, 0: not given: the car's tare and
+    // its freight's mass when full (the 265А-1 auto mode's load,
+    // simulation/auto_mode.hpp).
+    float empty_mass{};
+    float freight_full_mass{};
     std::string distributor_script;
     std::string distributor_source;
     std::string distributor_error;

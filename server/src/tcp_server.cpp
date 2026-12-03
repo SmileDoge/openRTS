@@ -1,6 +1,7 @@
 #include <openrts/server/transport.hpp>
 
 #include <openrts/net/datagram.hpp>
+#include <openrts/ui/text.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -29,6 +30,10 @@
 #endif
 
 namespace openrts::server {
+
+// The errors in the interface language (ui/src/text_console.cpp).
+using ui::tr;
+using ui::trf;
 
 namespace {
 
@@ -309,7 +314,7 @@ TcpServer::~TcpServer() { stop(); }
 
 bool TcpServer::listen(const std::uint16_t port, std::string& error, const bool local) {
     if (!network_ready()) {
-        error = "the network could not start";
+        error = tr("the network could not start");
         return false;
     }
     auto& impl = *impl_;
@@ -331,7 +336,7 @@ bool TcpServer::listen(const std::uint16_t port, std::string& error, const bool 
     if (!six) {
         s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == no_socket) {
-            error = "no socket";
+            error = tr("no socket");
             return false;
         }
         sockaddr_in address{};
@@ -340,13 +345,13 @@ bool TcpServer::listen(const std::uint16_t port, std::string& error, const bool 
         address.sin_port = htons(port);
         if (::bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0) {
             close_socket(s);
-            error = "port " + std::to_string(port) + " is taken";
+            error = trf("port %u is taken", static_cast<unsigned>(port));
             return false;
         }
     }
     if (::listen(s, 16) != 0) {
         close_socket(s);
-        error = "cannot listen";
+        error = tr("cannot listen");
         return false;
     }
     sockaddr_storage bound{};

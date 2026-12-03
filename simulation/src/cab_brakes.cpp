@@ -70,6 +70,21 @@ CabBrakeNumbers CabBrakeNumbers::openrts() {
     // charge 2 x the gap).
     n.running_ur_rate = 0.1f;
     n.running_ur_gain = 2.0f;
+    // ... but as the valve does it: the УР through its 1.6 mm hole from the
+    // space over the equalising piston, the space, and the pipe of a short
+    // train, over the charge until the УР is there (the 394's peak; testers
+    // 2026-12-03, from the diagrams of the 394 and the 395-3, Крылов 1980
+    // p. 77: a short train charged from empty 0.15-0.20 MPa over the
+    // charge, let off after a step 0.08-0.13, after a full service
+    // 0.05-0.10, back at the charge in 30-40 s; a locomotive alone up to the
+    // main reservoir's). Brakes.dll has none. The reducer's opening 1.0 /
+    // atm of the УР's shortfall and the hole's 15 s: with MR 8.7 and the
+    // charge 5.1 a locomotive alone 2.0 atm over the charge from empty, 0.8
+    // after a step of 0.5, 1.5 after a full service, 5 wagons 1.7, 0.7,
+    // 1.3, back at the charge in about 35, 15 and 25 s; the УР from empty
+    // at 5.0 in about 30 s.
+    n.running_peak = 1.0f;
+    n.running_hole = 15.0f;
     // The reducer holds the УР at the pressure it is set to, within 0.005
     // MPa (§24, p. 100); Brakes.dll holds it 0.1 atm below the one named.
     n.charging_drop = 0.0f;
@@ -146,6 +161,9 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     const float ur_before = ur;
     const float charging = (std::max)(c.charging - n.charging_drop, 0.0f);
     bool emergency = false;
+    // The space over the equalising piston where it is ahead of the УР
+    // (II charging); < 0: the УР's own pressure.
+    float piston_space = -1.0f;
     // The 334 (§10, "The 334") as the 395's position its lamps, the ЭПТ's
     // commands and the sounds go by: 0 VI; 1 V, or VЭ with the ЭПТ on (the
     // pipe held, no venting); 2 III; 3, 4 II (3 holding the ЭПТ); 5 I.
@@ -204,9 +222,32 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
             ur = (std::min)(ur, mr);
             break;
         case ValvePosition::running: {
+            // The reducer's air goes into the space over the equalising
+            // piston first, and from there into the УР through its 1.6 mm
+            // hole (Крылов, p. 100): the relay, and the pipe after it, go
+            // by that space while the УР fills behind it, so the pipe
+            // charged from empty or let off from a braking runs ahead of the
+            // УР (testers 2026-12-03: the pipe's needle followed the УР's).
+            // The reducer, set by the УР, opens the wider the further the
+            // УР is short of its charge and feeds the space faster than the
+            // hole passes the air on: the space, and the pipe of a short
+            // train, over the charging pressure until the УР is there (the
+            // 394's peak; Brakes.dll's pipe goes to max(УР, T) only).
             const float top = (std::min)(charging, mr);
-            if (ur < top) ur = (std::min)(ur + (std::min)(n.running_ur_gain * (top - ur), n.running_ur_rate) * dt, top);
-            ur = (std::max)(ur - n.stabiliser * dt, 0.0f);
+            const bool hole = n.running_peak > 0.0f && n.running_hole > 0.0f;
+            if (ur < top && hole) {
+                const float k = n.running_peak * (top - ur);
+                piston_space = (std::max)(ur + (mr - ur) * k / (1.0f + k), top);
+                ur = (std::min)(ur + (piston_space - ur) / n.running_hole * dt, top);
+            } else if (ur < top) {
+                ur = (std::min)(ur + (std::min)(n.running_ur_gain * (top - ur), n.running_ur_rate) * dt, top);
+                piston_space = top;
+            }
+            // The stabiliser takes an overcharge off; under the charge the
+            // reducer makes up what it takes (with the hole the УР would
+            // stand short of the charge and the space, and the pipe, over it).
+            if (!hole) ur = (std::max)(ur - n.stabiliser * dt, 0.0f);
+            else if (ur > top) ur = (std::max)(ur - n.stabiliser * dt, top);
             break;
         }
         case ValvePosition::lap:
@@ -235,10 +276,12 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     }
     if (c.keep_equalising) ur = ur_before;
     if (c.unfed) ur = (std::min)(ur, ur_before);
+    // Kept or not fed, the reducer charges nothing: the space is the УР's.
+    if (c.keep_equalising || c.unfed) piston_space = -1.0f;
     const bool connected = valve.has_value() && !c.cut_off;
     out.direct = connected && *valve == ValvePosition::charge && !c.valve334;
     out.equalising_kept = ur;
-    out.equalising = connected ? ur : -1.0f;
+    out.equalising = connected ? (std::max)(ur, piston_space) : -1.0f;
     out.emergency = (connected && emergency) || c.emergency;
 
     // The ЭПТ (§10, "The ЭПТ"): the handle's commands while it works the
@@ -339,15 +382,20 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
 
     // The 418: by the distributor's channels where the air has them (a
     // locomotive's 483 only), else the pipe falling without the ЭПТ until
-    // the engine's brake answers.
+    // the engine's brake answers. Neither lights it with the ЭПТ switched on
+    // (RTS's, testers 2026-12-03: a ВЛ10 with the ЭПТ, its lamp out while
+    // the ЭПТ's switch is on, working again once it is off).
     if (c.sensor418 && air.distributor_known) {
         const bool dtc_closed = air.distributor_channel < n.sensor418_dtc;
-        if (air.sensor418_fitted && air.distributor_discharge && dtc_closed) s.sensor418 = true;
-        if (!air.sensor418_fitted || !dtc_closed) s.sensor418 = false;
+        if (air.sensor418_fitted && air.distributor_discharge && dtc_closed && !c.ep_on) s.sensor418 = true;
+        if (!air.sensor418_fitted || !dtc_closed || c.ep_on) s.sensor418 = false;
         s.sensor418_time = 0.0f;
     } else if (c.sensor418 && dt > 0.0f) {
         const float falling = (s.last_pipe - air.pipe) / dt;
-        s.sensor418_time = !c.ep_on && falling > n.sensor418_rate ? s.sensor418_time + dt : 0.0f;
+        // In II while the УР charges the pipe comes down from its peak with
+        // the space over the piston: no break unless it falls under it.
+        const bool peak_falling = piston_space > ur && air.pipe > out.equalising - 0.1f;
+        s.sensor418_time = !c.ep_on && !peak_falling && falling > n.sensor418_rate ? s.sensor418_time + dt : 0.0f;
         if (s.sensor418_time > n.sensor418_time) s.sensor418 = true;
         if ((std::max)(air.cylinder, air.independent) > n.sensor418_cylinder) s.sensor418 = false;
     } else if (!c.sensor418) {
@@ -386,8 +434,20 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
         sound(0x2, gap > 0.05f, 120, c.sounds_224);
         sound(0x4, gap < -0.05f, 122, c.sounds_224);
     }
-    // The pipe gauge's needle 0.2 atm over the pipe (falling behind it).
-    sound(0x800, out.gauge_pipe > air.pipe + 0.2f, 136, c.sounds_130);
+    // The overcharge let out (136, "ликвидация"): Brakes.dll's by its pipe
+    // gauge's needle 0.2 atm over the pipe, falling behind it at its rate;
+    // and while II lets the pipe's overcharge out through the relay's
+    // exhaust, the pipe over what the valve holds (on 0.1 atm over, off
+    // under 0.02: one sound through the fall). With the needle showing the
+    // pipe as it is (the books' numbers) the needle's alone came and went
+    // with the pipe's own steps as it fell (testers 2026-12-03, the ВЛ80с
+    // from I to II: the sound broken into pieces).
+    {
+        const float over = (s.sounds & 0x800u) ? 0.02f : 0.1f;
+        const bool letting_out = connected && at(ValvePosition::running) && out.equalising >= 0.0f && air.pipe > out.equalising + over;
+        const bool needle_over = n.pipe_needle_fall > 0.0f && out.gauge_pipe > air.pipe + 0.2f;
+        sound(0x800, needle_over || letting_out, 136, c.sounds_130);
+    }
     // The valve's, while it works the pipe: I and II feeding it, V venting
     // it, II with the pipe up at the charge (0.4 under the pressure named:
     // Brakes.dll's (charge × 10 − 1 − 3) / 10).

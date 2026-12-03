@@ -33,6 +33,11 @@ struct AirCar {
     bool ep_side = false;
     float pipe_low{}; // 483: the pipe's lowest while braking
     float channel{};  // its ТЦ channel (DistributorState::channel)
+    // The 265А-1 auto mode (auto_mode.hpp): the control line its 483 fills
+    // (atm; < 0: the car not under the auto mode now) and the load its
+    // damper has set (< 0: none yet).
+    float auto_control = -1.0f;
+    float auto_load = -1.0f;
     // ORTSBrakeDistributor: the car's own distributor in Luau (null: the
     // built-in one; also after a script error, reported once).
     std::shared_ptr<ScriptDistributor> script;
@@ -44,6 +49,8 @@ struct AirInputs {
     const std::vector<bool>* has_controller = nullptr;
     // Car i and i + 1 are joined by connected hoses and open cocks.
     std::vector<bool> joined;
+    // TrainSettings::freight_auto_mode.
+    bool auto_mode = false;
 };
 
 // An engine's main reservoir, m³ (AirBrakesMainResVolume: litres above 50,

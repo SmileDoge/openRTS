@@ -26,6 +26,8 @@
 
 #include <openrts/renderer/depth.hpp>
 
+#include "ui_text.hpp"
+
 namespace openrts::viewer {
 namespace {
 
@@ -63,7 +65,7 @@ bool ok(const XrResult r, const char* what, std::string* error = nullptr) {
     if (XR_SUCCEEDED(r)) return true;
     const auto text = std::string(what) + " failed (" + std::to_string(static_cast<int>(r)) + ")";
     if (error) *error = text;
-    std::cerr << "VR: " << text << std::endl;
+    std::cerr << trf("VR: %s failed (%d)", what, static_cast<int>(r)) << std::endl;
     return false;
 }
 
@@ -351,8 +353,9 @@ std::unique_ptr<VrSession> VrSession::start(const WGPUInstance wgpu_instance, co
         e.eye.colour = wgpuTextureCreateView(e.eye.colour_texture, nullptr);
     }
     s.make_targets();
-    std::cout << "VR: " << s.runtime << ", " << count << " eyes of " << (count ? s.eyes[0].eye.width : 0) << " x "
-              << (count ? s.eyes[0].eye.height : 0) << std::endl;
+    std::cout << trf("VR: %s, %u eyes of %u x %u", s.runtime.c_str(), count, count ? s.eyes[0].eye.width : 0u,
+                     count ? s.eyes[0].eye.height : 0u)
+              << std::endl;
     return made;
 }
 

@@ -142,4 +142,46 @@ struct ShapeModel {
 // matrices and primitive state texture/vertex-state relationships.
 [[nodiscard]] ShapeModel parse_binary_shape_model(std::string_view body);
 
+// A WHEELS* node's wheel as drawn (the nearest level's geometry of that
+// node). `axle` is the node's origin, `low` and `high` its geometry's lowest
+// and highest point, all heights in the shape's space (through the node
+// chain, MSTS row vectors). `tread` is the drawn wheel's radius where it
+// meets the rail: in the node's own space, of the points near the vertical
+// through the axle and near the horizontal (within 0.4 of their distance
+// from the axle either side, so the corners of square planes with a
+// wheel's picture do not count), by the distance from the car's centre
+// line (1 cm bands, with points below the axle), the outermost band whose
+// four sides' farthest points are on average 0.8 of the largest such mean
+// or more: that mean (a circle drawn off the axle rolls about it). Not the
+// largest: that is the flange, on the inside (the ВЛ10К's 0.708 m against
+// its 0.657 m tread, the ЧМЭ3's 0.556 against 0.527); the ЭР9М's motor
+// car's tread is 0.487 m (planes 0.523 m high). 0: none (planes only).
+struct ShapeWheel {
+    float axle{};
+    float low = 1e9f, high = -1e9f;
+    float tread{};
+    [[nodiscard]] bool drawn() const noexcept { return low <= high; }
+};
+
+// Every node's (by matrix index; `axle` for every WHEELS* node, not drawn
+// for other nodes or one with no geometry at the nearest level); empty when
+// the shape has no WHEELS* node.
+[[nodiscard]] std::vector<ShapeWheel> shape_wheels(const ShapeModel& model);
+
+// The radius a car is put on the rails with (its tread on the rail head):
+// the file's WheelRadius (`given`) unless the drawn wheel's tread is off it
+// by over `margin` either way, or WheelRadius is none: then the tread. A
+// wheel drawn with planes only (no tread): half its height when WheelRadius
+// is larger by over 5 cm (the rule before the tread). `drawn`: the drawn
+// wheel's taken. The margin, 1.5 cm, is what the measure may be off by (a
+// tread's cone: its outer edge against where it meets the rail); 4 cm on
+// 2026-12-03 left the ЭР9М's trailers 3.4 cm in the rails under motor
+// cars put on theirs, and 2.5 cm of air under the most common gondolas.
+struct RailRadius {
+    float radius{};
+    bool drawn = false;
+};
+inline constexpr float rail_radius_margin = 0.015f;
+[[nodiscard]] RailRadius rail_radius(const ShapeWheel& wheel, float given, float margin = rail_radius_margin) noexcept;
+
 } // namespace openrts::formats

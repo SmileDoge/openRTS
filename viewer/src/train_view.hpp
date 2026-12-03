@@ -137,6 +137,8 @@ public:
     // The engine the player drives: its Name as written (the file's name without one);
     // empty while no train is driven (for the Discord profile).
     [[nodiscard]] std::string driven_name() const;
+    // A train by its id for the logs: its name, scenario ID, cars, speed.
+    [[nodiscard]] std::string describe_train(std::uint64_t id) const;
 
     void update(const SceneInput& input, ViewerCamera& camera, float elapsed, renderer::ModelLibrary& library,
                 audio::AudioEngine* sound);
@@ -151,8 +153,9 @@ public:
         float shadow_range = 0.0f;
     };
     void submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary& library, const SubmitView& view = {});
-    // The engineer into the driving cab's seat (--capture-cab).
-    void enter_cab() { set_engineer(true); }
+    // The engineer into the driving cab's seat (--capture-cab); with
+    // OPENRTS_CAB_LOOK_ADD=<yaw>,<pitch> (radians) his head turned so much.
+    void enter_cab();
     // The id of the train put on the track last (OPENRTS_SPAWN_CHECK).
     [[nodiscard]] std::uint64_t last_train_id() const;
     // Where a train `length` m long stands with its rear `gap` m ahead of
@@ -1372,6 +1375,10 @@ private:
     bool start_chocks_ = false;
     simulation::LineSupply line_;   // the driven train's, last step
     bool line_engines_ = false;     // the driven train has electric engines
+    // The ALSN's frequency on the track under the player's cab (Hz, 0
+    // unknown): the last live line's (25 AC, 50 DC), kept over a wire
+    // without voltage (a neutral section) or none; 50 off electrified routes.
+    float alsn_frequency_ = 0.0f;
     const simulation::SignalSystem* signals_ = nullptr;
     std::uint64_t follow_id_ = 0;
     std::size_t spawned_ = 0;
@@ -1871,6 +1878,10 @@ private:
     bool rails_loaded_ = false;
     // TrainSettings::limit_brake_force, remembered as limit_brake_force.
     bool limit_brake_force_ = false;
+    // TrainSettings::freight_auto_mode, remembered as freight_auto_mode
+    // (load_brake_choices), on unless turned off (2026-12-03); applied with
+    // the realistic air only.
+    bool freight_auto_mode_ = true;
     // The speed posts' limits without the routes' +3 km/h
     // (SpeedLimits::set_without_tolerance), remembered as
     // limits_without_tolerance.

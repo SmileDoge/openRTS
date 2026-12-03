@@ -34,6 +34,7 @@
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/session.hpp>
 #include <openrts/server/station_routes.hpp>
+#include <openrts/ui/text.hpp>
 #include <openrts/server/transport.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
@@ -1307,6 +1308,120 @@ void hand_route() {
     check(cancelled && game.route_junctions(1).empty(), "cancelled: -1, the junction free");
 }
 
+// Routes set on the map (2026-12-03): why a way is not found, said plainly;
+// the way shown is the way set or nothing; a route coming the other way
+// over the track refused even with no junction between (a single-track
+// stretch).
+void map_routes() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    game.tick(0.0);
+    // A on node 1 heading for the junction (its head at 45 m, rear at 13 m).
+    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u, "train A: " + error);
+    // B on node 2 facing back towards the junction (its head at 60 m).
+    auto b = new_train(car, 2, 60.0, 102);
+    b.forward = false;
+    check(game.add_train(std::move(b), error) == 2u, "train B: " + error);
+    game.tick(0.05);
+
+    server::GameServer::RouteRequest behind;
+    behind.end = simulation::TrackLocation{1, 5.0, true};
+    const auto back = game.preview_route(1, behind);
+    check(!back.ok && back.error.find("behind the train") != std::string::npos, "an end behind the train is said so: " + back.error);
+    ui::set_ui_language(ui::UiLanguage::russian);
+    const auto back_ru = game.preview_route(1, behind);
+    check(back_ru.error.rfind("конец маршрута позади поезда", 0) == 0, "and in Russian: " + back_ru.error);
+    ui::set_ui_language(ui::UiLanguage::english);
+
+    server::GameServer::RouteRequest wrong_branch;
+    wrong_branch.end = simulation::TrackLocation{3, 50.0, true};
+    wrong_branch.branches[20] = 0;
+    const auto branch = game.preview_route(1, wrong_branch);
+    check(!branch.ok && branch.error.find("branches chosen") != std::string::npos, "a branch that does not lead there: " + branch.error);
+
+    // The track sections (2026-12-03): B stands on node 2 (60-92 m), no
+    // signal on it. A train route onto it is refused; a shunting order and a
+    // reception by the invitation signal end 5 m short of B's cars.
+    server::GameServer::RouteRequest ahead;
+    ahead.end = simulation::TrackLocation{2, 50.0, true};
+    const auto occupied = game.preview_route(1, ahead);
+    check(!occupied.ok && occupied.error.find("stands on the track it ends on") != std::string::npos,
+          "a train route onto B's track refused: " + occupied.error);
+    {
+        std::string why;
+        check(!game.set_requested_route(1, ahead, why) && game.route_junctions(1).empty(), "and not set: " + why);
+    }
+    server::GameServer::RouteRequest onto = ahead;
+    onto.end = simulation::TrackLocation{2, 80.0, true};
+    onto.shunting = true;
+    const auto shunt = game.preview_route(1, onto);
+    const auto shunt_end = shunt.leg.spans.empty() ? simulation::RouteSpan{} : shunt.leg.spans.back();
+    check(shunt.ok && shunt_end.node == 2 && std::abs(shunt_end.to - 55.0) < 0.5, "a shunting order onto B: to 55 m (" + shunt.error + ")");
+    onto.shunting = false;
+    onto.invitation = true;
+    const auto invited = game.preview_route(1, onto);
+    const auto invited_end = invited.leg.spans.empty() ? simulation::RouteSpan{} : invited.leg.spans.back();
+    check(invited.ok && invited_end.node == 2 && std::abs(invited_end.to - 55.0) < 0.5, "by the invitation signal: to 55 m too");
+    // The rest by the invitation signal, short of B.
+    ahead.invitation = true;
+    const auto shown = game.preview_route(1, ahead);
+    check(shown.ok && shown.warning.empty() && shown.leg.junctions.size() == 1, "A's way to node 2: " + shown.error);
+    if (shown.ok && !shown.leg.junctions.empty()) {
+        auto other = shown.leg;
+        other.junctions[0].branch = 1;
+        std::string result;
+        check(!game.set_requested_route(1, ahead, result, &other) && result.find("the way changed") != std::string::npos &&
+                  game.route_junctions(1).empty(),
+              "another way than the one shown: nothing set (" + result + ")");
+        check(game.set_requested_route(1, ahead, result, &shown.leg) && result.find("invitation") != std::string::npos,
+              "the way shown is set: " + result);
+        check(game.route_request(1) && game.route_request(1)->invitation, "kept as a reception by the invitation signal");
+    }
+    // B towards the junction over the stretch of node 2 A's route runs on
+    // the other way: no junction shared, still refused.
+    server::GameServer::RouteRequest towards;
+    towards.end = simulation::TrackLocation{2, 10.0, false};
+    const auto oncoming = game.preview_route(2, towards);
+    check(oncoming.ok && oncoming.warning.find("the other way") != std::string::npos, "B's way shown with why it cannot be set: " + oncoming.warning);
+    std::string result;
+    check(!game.set_requested_route(2, towards, result) && result.find("the other way") != std::string::npos && game.route_junctions(2).empty(),
+          "B's route against A's refused: " + result);
+    // A's route cancelled with A just short of its junction (approach
+    // locking, 2026-12-03): its signals closed, its junction held 3 minutes
+    // more, its way kept against B's; A's own route laid again over it as
+    // it stands takes it back.
+    check(game.cancel_route(1, error) && game.route_junctions(1).empty(), "A's route cancelled: " + error);
+    auto held = game.releasing_routes();
+    check(held.size() == 1 && held[0].train == 1 && held[0].junctions == std::vector<std::uint32_t>{20} && held[0].left > 170.0 &&
+              held[0].to > held[0].from,
+          "A approaches: its junction held 3 minutes more");
+    check(server::route_cancelled_text(game, 1).find("held 180 s more") != std::string::npos,
+          "the console says so: " + server::route_cancelled_text(game, 1));
+    check(!game.set_requested_route(2, towards, result) && game.route_junctions(2).empty(), "B still refused: " + result);
+    const auto branch_now = network->junction(20)->selected;
+    check(!game.set_junction(20, 1 - branch_now, std::nullopt, error) && error.find("held") != std::string::npos &&
+              network->junction(20)->selected == branch_now,
+          "the dispatcher cannot throw it: " + error);
+    server::GameServer::RouteRequest aside;
+    aside.end = simulation::TrackLocation{3, 50.0, true};
+    check(!game.set_requested_route(1, aside, result) && result.find("held") != std::string::npos, "nor A's route the other branch: " + result);
+    check(game.set_requested_route(1, ahead, result) && game.releasing_routes().empty() && !game.route_junctions(1).empty(),
+          "A's route again over it as it stands: its own again (" + result + ")");
+    check(game.cancel_route(1, error) && game.releasing_routes().size() == 1, "cancelled again: held again");
+    double clock = 0.05;
+    for (int i = 0; i < 300; ++i) game.tick(clock += 0.5);
+    held = game.releasing_routes();
+    check(held.size() == 1 && held[0].left < 31.0, "2.5 minutes on: still held");
+    for (int i = 0; i < 70; ++i) game.tick(clock += 0.5);
+    check(game.releasing_routes().empty(), "3 minutes on: free");
+    check(game.set_requested_route(2, towards, result), "then B's route is set: " + result);
+}
+
 // Over TCP with openRTS's own client: the reply, the assignment, the world.
 void over_tcp() {
     auto network = switch_track();
@@ -1966,6 +2081,23 @@ void content(const std::filesystem::path& root) {
                     std::cout << "server content: the second train moved onto the first's way: " << moved << std::endl;
                 }
             }
+            // The track sections (2026-12-03): the first's way to its end now
+            // has the second's cars on it. A train route there is refused; a
+            // shunting order ends 5 m short of them when they stand in the
+            // section it ends in, else it is refused too.
+            if (const auto way = game.route_leg(*id); behind && second_id != 0 && way && !way->spans.empty()) {
+                const auto& last = way->spans.back();
+                server::GameServer::RouteRequest req;
+                req.end = simulation::TrackLocation{last.node, last.to, last.forward};
+                const auto train_way = game.preview_route(*id, req);
+                req.shunting = true;
+                const auto shunt_way = game.preview_route(*id, req);
+                std::cout << "server content: the first's way with the second on it: train route "
+                          << (train_way.ok ? "shown" : train_way.error) << "; shunting "
+                          << (shunt_way.ok ? std::to_string(shunt_way.leg.length()) + " m" : shunt_way.error) << std::endl;
+                check(!train_way.ok, "a train route onto the second's cars refused");
+                check(!shunt_way.ok || shunt_way.leg.length() < 280.0, "a shunting order short of them or refused");
+            }
             if (behind && second_id != 0) {
                 const auto behind_id = second_id;
                 const auto* const behind = &behind_id;
@@ -2031,14 +2163,80 @@ void content(const std::filesystem::path& root) {
             }
             request.shunting = true;
             std::string result;
-            check(game.set_requested_route(*id, request, result) && result.find("shunting order") != std::string::npos,
-                  "set as a shunting order: " + result);
+            const bool shunting_set = game.set_requested_route(*id, request, result);
+            check(shunting_set && result.find("shunting order") != std::string::npos, "set as a shunting order: " + result);
             check(game.route_request(*id).has_value() && game.route_request(*id)->shunting, "its request kept for editing");
             const auto sim_train = game.train_sim_id(*id);
             check(sim_train && signals->train_settings(*sim_train).mode == simulation::SignalMode::shunt, "the train's signal mode SHUNT");
             check(game.cancel_route(*id, error), "the shunting order freed");
             check(!sim_train || signals->train_settings(*sim_train).mode == simulation::SignalMode::normal, "back to NORMAL");
+            // The train at its start: its junctions held a minute more
+            // (approach locking, a shunting route's delay), then free.
+            bool minute = false;
+            for (const auto& r : game.releasing_routes()) minute = minute || (r.train == *id && r.shunting && r.left > 50.0 && r.left <= 60.0);
+            check(minute, "the shunting order's junctions held a minute more");
+            for (int i = 0; i < 130 && !game.releasing_routes().empty(); ++i) game.tick(now += 0.5);
+            check(game.releasing_routes().empty(), "free a minute on");
             take(rec, 1);
+            // A route without a train (2026-12-03, the ДСП console's step
+            // 4а): from the first main signal on the ED9M's way ahead of it
+            // to that way's end. Cancelled with the ED9M on its approach, its
+            // junctions stay held for it; set again, a train put onto its
+            // way takes it, and its going frees it.
+            std::optional<simulation::TrackLocation> start;
+            double start_at = 0.0;
+            for (const auto& head : signals->heads()) {
+                if (!head.placed || !head.type || head.type->function != formats::SignalFunction::normal) continue;
+                std::size_t span = 0;
+                const auto at = old_leg->locate(head.node, head.offset, 0, &span);
+                if (!at || *at < 30.0 || *at > old_leg->length() - 50.0 || old_leg->spans[span].forward != head.forward) continue;
+                if (!start || *at < start_at) {
+                    start = simulation::TrackLocation{head.node, head.offset, head.forward};
+                    start_at = *at;
+                }
+            }
+            check(start.has_value(), "a main signal on the ED9M's way ahead of it");
+            if (start) {
+                server::GameServer::RouteRequest free;
+                free.from = start;
+                free.end = request.end;
+                const auto shown = game.preview_route(0, free);
+                check(shown.ok && shown.leg.length() > 10.0, "a route without a train shown from the signal: " + shown.error);
+                std::string said;
+                const auto number = game.set_free_route(free, said, shown.ok ? &shown.leg : nullptr);
+                std::cout << "server content: route without a train from " << static_cast<int>(start_at) << " m on the ED9M's way: " << said << std::endl;
+                check(number.has_value() && said.find("no train") != std::string::npos, "set: " + said);
+                auto list = game.free_routes();
+                check(list.size() == 1 && list[0].train == 0 && list[0].label.rfind("No. ", 0) == 0, "listed, no train yet");
+                // Another way through its junctions the other way: refused.
+                if (number) {
+                    check(game.cancel_free_route(*number, said) && said.find("approaches") != std::string::npos,
+                          "cancelled with the ED9M on its approach: " + said);
+                    const auto held = game.releasing_routes();
+                    check(held.size() == 1 && held[0].train == *id && held[0].left > 170.0, "its junctions held 3 minutes for the ED9M");
+                    for (int i = 0; i < 380 && !game.releasing_routes().empty(); ++i) game.tick(now += 0.5);
+                    check(game.releasing_routes().empty() && game.free_routes().empty(), "free 3 minutes on");
+                }
+                const auto again = game.set_free_route(free, said);
+                check(again.has_value(), "set again: " + said);
+                // A train put onto its way, its head 120 m past the signal,
+                // its cars behind: it takes it.
+                auto other = server::train_on_path(*route, "ED9M-0032 8 vag", "Краснодар-1 п.10 (груз) - Староминская п.6 (груз)", 103, error);
+                const auto added = other ? game.add_train(std::move(*other), error) : std::nullopt;
+                std::uint32_t taker = added.value_or(0);
+                if (added && shown.ok) {
+                    if (const auto at = shown.leg.at((std::min)(120.0, shown.leg.length() - 1.0)))
+                        std::cout << "server content: a train put onto the route: " << server::replace_train(game, *route, *added, *at, std::nullopt, &taker)
+                                  << std::endl;
+                }
+                game.tick(now += 0.05);
+                list = game.free_routes();
+                check(list.size() == 1 && taker != 0 && list[0].train == taker, "the train put onto its way takes it");
+                if (taker) check(game.remove_train(taker, error), "that train removed: " + error);
+                game.tick(now += 0.05);
+                check(game.free_routes().empty(), "its train gone: the route freed");
+                take(rec, 1);
+            }
         }
     }
     // Station routes (RoutePoints, TrainRoutes, TrainPaths) and the
@@ -2757,6 +2955,36 @@ void handover() {
     rec.out[1].clear();
     game.received(1, P(Package::couple), net::encode_couple({.a = 1, .b = c, .end_a = 0, .end_b = 1}));
     check(ids(take(rec, 3)).front() == P(Package::train_assign), "Carl: not asked, not his");
+
+    // Alice, running at 3 m/s, comes up to Bob's part, standing: her client
+    // tells the coupling first, yet his standing train takes hers in, and
+    // she hears of the coupling too (testers 2026-12-02).
+    {
+        const auto send_pos = [&](const std::uint32_t uid, const std::uint32_t train, const float speed) {
+            std::size_t cars = 0;
+            for (const auto& t : game.trains())
+                if (t.id == train) cars = t.cars;
+            net::TrainPos pos;
+            pos.node = 1;
+            pos.offset = 18.0f;
+            pos.speed = speed;
+            for (std::size_t i = 0; i < cars; ++i) pos.cars.push_back({8.0 + 16.0 * static_cast<double>(cars - 1 - i), speed, 0.0f});
+            game.received(uid, P(Package::train_pos), net::encode_train_pos(train, pos));
+        };
+        send_pos(1, 1, 3.0f);
+        send_pos(2, part, 0.0f);
+        rec.out[1].clear();
+        rec.out[2].clear();
+        game.received(1, P(Package::couple), net::encode_couple({.a = 1, .b = part, .end_a = 1, .end_b = 0}));
+        const auto alice_got = ids(take(rec, 1));
+        check(!alice_got.empty() && alice_got.front() == P(Package::openrts_handover_ask),
+              "the standing one takes in: Alice, who came up, hands her cars over");
+        check(std::find(alice_got.begin(), alice_got.end(), P(Package::couple)) != alice_got.end(), "Alice hears of the coupling");
+        const auto trains = game.trains();
+        check(trains.size() == 1 && trains[0].id == part && trains[0].owner == "Bob", "one train, Bob's part, his");
+        take(rec, 2);
+    }
+
 }
 
 // A train's owners (docs/train-owners.md, 2026-11-30): Bob, taken in,
@@ -2901,6 +3129,9 @@ void owners() {
 }
 
 int main(int argc, char** argv) {
+    // The checks read the server's messages in English (they are Russian by
+    // default, 2026-12-03).
+    ui::set_ui_language(ui::UiLanguage::english);
     if (argc > 1) {
         content(argv[1]);
         session(argv[1]);
@@ -2917,6 +3148,7 @@ int main(int argc, char** argv) {
     car_identity();
     station_segments();
     hand_route();
+    map_routes();
     over_tcp();
     over_udp();
     if (failures == 0) std::cout << "server: all checks passed\n";

@@ -218,6 +218,20 @@ public:
         double waited{}; // s
     };
     [[nodiscard]] std::vector<WaitingSummary> waiting_routes() const;
+    // Routes given up while their train approached them (ЭЦ's approach
+    // locking, 2026-12-03): their signals closed, their junctions held
+    // `left` s more (3 min a train route, 1 min a shunting one), freed
+    // behind the train's rear meanwhile. `from`..`to`: the stretch of `leg`
+    // still held (from the train's rear to past its last junction held).
+    struct ReleasingSummary {
+        std::uint32_t train{};
+        std::vector<std::uint32_t> junctions;
+        simulation::RouteLeg leg;
+        double from{}, to{};
+        double left{}; // s
+        bool shunting = false;
+    };
+    [[nodiscard]] std::vector<ReleasingSummary> releasing_routes() const;
     bool remove_train(std::uint32_t train, std::string& error);
     // The console's train form (testers, 2026-11-21): its number (0x4605 to
     // everyone, as rts_server.exe sends it when the console changes it: RTS
@@ -376,7 +390,17 @@ public:
     // manual signals facing the train open (0x40918C; not those whose aspect
     // the dispatcher picked) and close again as the train passes each, or
     // when the route is cancelled or ends. `result`: what was set, or why not.
-    bool set_route(std::uint32_t train, const std::vector<std::vector<std::uint32_t>>& stops, std::string& result);
+    //
+    // Its kind (2026-12-03, by the ЭЦ's track sections, cut at the signals
+    // on the way): a train route needs its way and the whole section it ends
+    // in free of other trains; a shunting order (its signals white,
+    // RESTRICTING) and a reception by the invitation signal (a train route
+    // onto an occupied track, its signals at STOP_AND_PROCEED, the white
+    // invitation) may end in a section other cars stand in, stopping 5 m
+    // short of them; neither passes cars in an earlier section.
+    enum class RouteKind : std::uint8_t { train, shunting, invitation };
+    bool set_route(std::uint32_t train, const std::vector<std::vector<std::uint32_t>>& stops, std::string& result,
+                   RouteKind kind = RouteKind::train);
     bool cancel_route(std::uint32_t train, std::string& error);
     // RTS's hand route (the console's "Задать маршрут", 0x4619): `length` m
     // from the train's head along the junctions as they stand (from its rear
@@ -394,27 +418,62 @@ public:
     // A route the console's map asks for (its "Задать маршрут" mode): from
     // the train's head (its rear, `rear_first`: the other way) through the
     // `via` points in order to `end`, by the chosen branches of junctions
-    // (else the shortest way), never onto another train's track. As a train
-    // order (its signals opened) or a shunting order (theirs RESTRICTING,
-    // the white, each closed as the head passes it).
+    // (else the shortest way), never through another train's track. As a
+    // train order (its signals opened), a shunting order (theirs
+    // RESTRICTING, the white, each closed as the head passes it) or a
+    // reception by the invitation signal (theirs STOP_AND_PROCEED); the
+    // other trains on it as set_route's kinds take them (RouteKind).
     struct RouteRequest {
         bool rear_first = false;
         std::vector<simulation::TrackLocation> via;
         std::optional<simulation::TrackLocation> end;
         std::map<std::uint32_t, std::uint32_t> branches; // junction node -> branch
         bool shunting = false;
+        bool invitation = false; // a reception by the invitation signal (RouteKind)
+        // A route without a train (set_free_route): its start signal's
+        // place, facing the way it protects.
+        std::optional<simulation::TrackLocation> from;
     };
     struct RoutePreview {
         bool ok = false;
         simulation::RouteLeg leg;
-        std::string error;
+        std::string error;   // no way: why, as plainly as it can be told
+        std::string warning; // a way, but setting it now would be refused: why
     };
     // The way such a request would take, nothing set.
     [[nodiscard]] RoutePreview preview_route(std::uint32_t train, const RouteRequest& request) const;
     // Sets it (the old route of the train freed first); kept for editing.
-    bool set_requested_route(std::uint32_t train, const RouteRequest& request, std::string& result);
+    // `shown`: the way the dispatcher was shown; another way now is refused
+    // ("the way changed", nothing set).
+    bool set_requested_route(std::uint32_t train, const RouteRequest& request, std::string& result,
+                             const simulation::RouteLeg* shown = nullptr);
     // The request the train's route was set by, if the map set it.
     [[nodiscard]] std::optional<RouteRequest> route_request(std::uint32_t train) const;
+    // A route without a train (2026-12-03, the ДСП console's step 4а, as an
+    // ЭЦ's): from a signal (`request.from`) to the end through the points by
+    // the branches, of the request's kind; preview_route with train 0 shows
+    // its way. Its junctions are thrown and held, its signals opened, the
+    // other trains on it taken by its kind, as a train's route; the first
+    // train whose cars come onto its way takes it (its end farther along
+    // leading) and it runs as that train's route from there. Cancelled with
+    // a train on its approach (going back from its start signal along the
+    // junctions as they stand), its junctions stay held as a train route's.
+    // Its number (the console's), or none: `result` says why.
+    std::optional<std::uint32_t> set_free_route(const RouteRequest& request, std::string& result, const simulation::RouteLeg* shown = nullptr);
+    // The same from a signal by its TDB items (the console's `route from`),
+    // to each stop's in turn as set_route's.
+    std::optional<std::uint32_t> set_free_route(const std::vector<std::uint32_t>& start, const std::vector<std::vector<std::uint32_t>>& stops,
+                                                RouteKind kind, std::string& result);
+    struct FreeRouteSummary {
+        std::uint32_t number{};
+        std::string label;     // its number, start signal and end, as messages name it
+        std::uint32_t train{}; // the train that took it, 0 none yet
+        RouteKind kind = RouteKind::train;
+        simulation::RouteLeg leg;
+        double from{}; // where along its way it is still held from (the train's trailing end)
+    };
+    [[nodiscard]] std::vector<FreeRouteSummary> free_routes() const;
+    bool cancel_free_route(std::uint32_t number, std::string& result);
     // The train's simulation id (its signals' settings are kept by it).
     [[nodiscard]] std::optional<std::uint64_t> train_sim_id(std::uint32_t train) const;
     // The junctions a train's route holds (TDB nodes), in its order.
@@ -510,7 +569,10 @@ public:
 private:
     // A route's leg held for `train`: its junctions free and thrown as it
     // needs, held until its rear has passed them, the signals along opened.
-    bool hold_leg(std::uint32_t train, const simulation::RouteLeg& leg, bool from_rear, std::string& result, bool shunting = false);
+    bool hold_leg(std::uint32_t train, const simulation::RouteLeg& leg, bool from_rear, std::string& result, bool shunting = false,
+                  bool invitation = false);
+    // A route without a train held on its way: its number.
+    std::optional<std::uint32_t> hold_free_leg(const simulation::RouteLeg& leg, RouteKind kind, std::string& result);
     struct User;
     struct Train;
     struct Impl;

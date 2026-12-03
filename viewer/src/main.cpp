@@ -18,6 +18,7 @@
 #include "log_console.hpp"
 #include "exit_codes.hpp"
 #include "frame_limiter.hpp"
+#include "ui_text.hpp"
 
 #ifdef OPENRTS_HAS_WGPU
 #include <openrts/core/core.hpp>
@@ -91,6 +92,8 @@ int run_ace_upload_check(const std::string_view file) {
 
 namespace fs = std::filesystem;
 using openrts::core::VirtualPath;
+using openrts::viewer::tr;
+using openrts::viewer::trf;
 
 // The installation and the content path a command-line path refers to:
 // an existing file or folder inside an installation, or (with --root) a
@@ -152,20 +155,20 @@ std::optional<openrts::net::LoginReply> login_server(openrts::net::RtsConnection
     report_status("connecting " + address);
     const auto login = connection.connect(address, net::from_utf8(nick), 10000, console, net::from_utf8(password));
     if (!login.ok()) {
-        std::cerr << "Server " << address << ": " << login.error;
+        std::cerr << trf("Server %s: %s", address.c_str(), login.error.c_str());
         std::string why = "unreachable";
         switch (login.refused) {
         case 0: break;
-        case 0x4701: std::cerr << " (the nickname is in use)"; why = "refused nick"; break;
+        case 0x4701: std::cerr << tr(" (the nickname is in use)"); why = "refused nick"; break;
         case 0x4702:
-            std::cerr << (console ? " (a dispatcher from another computer: the server has no dispatcher password, or not this nick)"
-                                  : " (the server takes no new players)");
+            std::cerr << (console ? tr(" (a dispatcher from another computer: the server has no dispatcher password, or not this nick)")
+                                  : tr(" (the server takes no new players)"));
             why = console ? "refused console" : "refused full";
             break;
-        case 0x4707: std::cerr << " (a wrong dispatcher password)"; why = "refused password"; break;
-        case 0x4705: std::cerr << " (not protocol 101)"; why = "refused version"; break;
+        case 0x4707: std::cerr << tr(" (a wrong dispatcher password)"); why = "refused password"; break;
+        case 0x4705: std::cerr << tr(" (not protocol 101)"); why = "refused version"; break;
         default: {
-            std::cerr << " (code 0x" << std::hex << login.refused << std::dec << ")";
+            std::cerr << trf(" (code 0x%x)", static_cast<unsigned>(login.refused));
             char code[16];
             std::snprintf(code, sizeof code, "0x%04X", static_cast<unsigned>(login.refused));
             why = std::string("refused ") + code;
@@ -178,8 +181,9 @@ std::optional<openrts::net::LoginReply> login_server(openrts::net::RtsConnection
         return std::nullopt;
     }
     const auto& reply = *login.reply;
-    std::cout << "net: logged in to " << address << " as " << nick << "; route " << net::to_utf8(reply.route) << "; season "
-              << int(reply.season) << ", weather " << int(reply.weather) << "; " << net::to_utf8(reply.description) << std::endl;
+    std::cout << trf("net: logged in to %s as %s; route %s; season %d, weather %d; %s", address.c_str(), nick.c_str(),
+                     net::to_utf8(reply.route).c_str(), int(reply.season), int(reply.weather), net::to_utf8(reply.description).c_str())
+              << std::endl;
     return reply;
 }
 
@@ -195,12 +199,12 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
     bool asked = false;
     if (console) {
         // The dispatcher's console needs no train: the world at once.
-        std::cout << "net: the dispatcher's console; asking for the world" << std::endl;
+        std::cout << tr("net: the dispatcher's console; asking for the world") << std::endl;
         report_status("loading");
         connection.send(net::id(net::Package::snapshot), {});
         asked = true;
     } else {
-        std::cout << "net: waiting for a train: assign one to " << nick << " on the dispatcher console" << std::endl;
+        std::cout << trf("net: waiting for a train: assign one to %s on the dispatcher console", nick.c_str()) << std::endl;
         report_status("waiting " + route);
         // An openRTS server answers it and lets an openRTS player in without
         // a train (docs/net.md, "Players and helpers"); rts_server.exe leaves it.
@@ -218,7 +222,7 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
                 continue;
             }
             if (package.id == net::id(net::Package::server_down)) {
-                std::cerr << "Server " << address << " closed the connection" << std::endl;
+                std::cerr << trf("Server %s closed the connection", address.c_str()) << std::endl;
                 report_status("closed");
                 return std::nullopt;
             }
@@ -226,7 +230,7 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
             // only when asked (--mp-no-train): as RTS, the player waits for
             // the dispatcher's train (testers 2026-11-21).
             if (!asked && without_train && package.id == net::id(net::Package::openrts_hello)) {
-                std::cout << "net: an openRTS server: into the world without a train (the dispatcher may give one, a player may take you as his helper)"
+                std::cout << tr("net: an openRTS server: into the world without a train (the dispatcher may give one, a player may take you as his helper)")
                           << std::endl;
                 report_status("loading");
                 connection.send(net::id(net::Package::snapshot), {});
@@ -238,7 +242,7 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
                                         ? net::decode_train_assign(package.body)
                                         : std::nullopt;
                 if (assign && assign->assign.mine) {
-                    std::cout << "net: train " << assign->train << " assigned; asking for the world" << std::endl;
+                    std::cout << trf("net: train %u assigned; asking for the world", assign->train) << std::endl;
                     report_status("loading");
                     connection.send(net::id(net::Package::snapshot), {});
                     asked = true;
@@ -254,10 +258,10 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
                         (note->value == static_cast<std::uint8_t>(net::HelperState::helping) ||
                          note->value == static_cast<std::uint8_t>(net::HelperState::owner) ||
                          note->value == static_cast<std::uint8_t>(net::HelperState::owner_away))) {
-                        std::cout << "net: train " << note->train << (note->value == static_cast<std::uint8_t>(net::HelperState::helping)
-                                                                          ? " given to us, run by the server"
-                                                                          : " is ours with others")
-                                  << "; asking for the world" << std::endl;
+                        std::cout << (note->value == static_cast<std::uint8_t>(net::HelperState::helping)
+                                          ? trf("net: train %u given to us, run by the server; asking for the world", note->train)
+                                          : trf("net: train %u is ours with others; asking for the world", note->train))
+                                  << std::endl;
                         report_status("loading");
                         connection.send(net::id(net::Package::snapshot), {});
                         asked = true;
@@ -267,7 +271,7 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
                 continue;
             }
             if (package.id == net::id(net::Package::snapshot_again)) {
-                std::cerr << "Server " << address << " will not send the world (0x4703)" << std::endl;
+                std::cerr << trf("Server %s will not send the world (0x4703)", address.c_str()) << std::endl;
                 report_status("no-world");
                 return std::nullopt;
             }
@@ -278,7 +282,7 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
         }
         if (done) break;
         if (std::chrono::steady_clock::now() - started > std::chrono::minutes(30)) {
-            std::cerr << "Server " << address << ": no train assigned in 30 minutes" << std::endl;
+            std::cerr << trf("Server %s: no train assigned in 30 minutes", address.c_str()) << std::endl;
             report_status("timeout");
             return std::nullopt;
         }
@@ -289,6 +293,10 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
 
 int run_window(std::string_view mode, std::string_view path, const std::vector<std::string_view>& flags) {
     openrts::viewer::apply_settings_defaults();
+    // The interface language chosen last time (Russian by default): the
+    // log's lines from here on are in it.
+    openrts::viewer::set_ui_language(openrts::viewer::remembered("language").value_or("ru") == "en" ? openrts::viewer::UiLanguage::english
+                                                                                                     : openrts::viewer::UiLanguage::russian);
     openrts::viewer::WindowOptions options;
     // The volume last set (viewer panel or the start menu); --volume overrides it.
     if (const auto volume = openrts::viewer::remembered("volume")) {
@@ -308,10 +316,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         const auto file = openrts::viewer::resolve_debug_view(std::string(flags[i + 1]));
         auto view = openrts::viewer::load_debug_view(file, error);
         if (!view) {
-            std::cerr << "Debug view: " << error << '\n';
+            std::cerr << trf("Debug view: %s", error.c_str()) << '\n';
             return exit_code::content_failed;
         }
-        std::cout << "debug view: " << file.string() << '\n';
+        std::cout << trf("debug view: %s", file.string().c_str()) << '\n';
         options.time_of_day = view->time_of_day;
         options.time_speed = 0.0f;
         options.season = static_cast<openrts::renderer::rts::Season>(view->season);
@@ -424,6 +432,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.capture_path = std::string(flags[++i]);
         } else if (flags[i] == "--capture-at" && has_value) {
             options.capture_at = static_cast<float>(std::atof(std::string(flags[++i]).c_str()));
+        } else if (flags[i] == "--cloud-cover" && has_value) {
+            options.cloud_cover = static_cast<float>(std::atof(std::string(flags[++i]).c_str()));
+        } else if (flags[i] == "--capture-series" && has_value) {
+            options.capture_series = static_cast<std::uint32_t>(std::max(std::atoi(std::string(flags[++i]).c_str()), 0));
         } else if (flags[i] == "--capture-switch" && i + 2 < flags.size()) {
             const auto id = static_cast<std::uint32_t>(std::atoi(std::string(flags[++i]).c_str()));
             const auto state = static_cast<std::uint32_t>(std::atoi(std::string(flags[++i]).c_str()));
@@ -524,14 +536,14 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         } else if (flags[i] == "--hdr-encoding" && has_value) {
             const auto value = flags[++i];
             if (value != "linear" && value != "gamma") {
-                std::cerr << "Unknown HDR encoding: " << value << " (linear or gamma)\n";
+                std::cerr << trf("Unknown HDR encoding: %s (linear or gamma)", std::string(value).c_str()) << '\n';
                 return exit_code::content_failed;
             }
             options.hdr_linear = value == "linear";
         } else if (flags[i] == "--pbr" && has_value) {
             const auto value = flags[++i];
             if (value != "on" && value != "off") {
-                std::cerr << "Unknown --pbr value: " << value << " (on or off)\n";
+                std::cerr << trf("Unknown --pbr value: %s (on or off)", std::string(value).c_str()) << '\n';
                 return exit_code::content_failed;
             }
             options.pbr = value == "on";
@@ -545,14 +557,14 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         } else if (flags[i] == "--native-sky" && has_value) {
             const auto value = flags[++i];
             if (value != "on" && value != "off") {
-                std::cerr << "Unknown --native-sky value: " << value << " (on or off)" << std::endl;
+                std::cerr << trf("Unknown --native-sky value: %s (on or off)", std::string(value).c_str()) << std::endl;
                 return exit_code::content_failed;
             }
             options.native_sky = value == "on";
         } else if (flags[i] == "--sky-light" && has_value) {
             const auto value = flags[++i];
             if (value != "on" && value != "off") {
-                std::cerr << "Unknown --sky-light value: " << value << " (on or off)" << std::endl;
+                std::cerr << trf("Unknown --sky-light value: %s (on or off)", std::string(value).c_str()) << std::endl;
                 return exit_code::content_failed;
             }
             options.sky_light = value == "on";
@@ -563,7 +575,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         } else if (flags[i] == "--backend" && has_value) {
             const auto value = std::string(flags[++i]);
             options.backend = openrts::renderer::parse_graphics_backend(value);
-            if (!options.backend) std::cerr << "Unknown --backend " << value << " (auto, vulkan, dx12, opengl)." << std::endl;
+            if (!options.backend) std::cerr << trf("Unknown --backend %s (auto, vulkan, dx12, opengl).", value.c_str()) << std::endl;
         } else if (flags[i] == "--volume" && has_value) {
             options.sound_volume = std::clamp(std::stof(std::string(flags[++i])), 0.0f, 1.0f);
         } else if (flags[i] == "--msaa" && has_value) {
@@ -593,7 +605,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         } else if (flags[i] == "--window-mode" && has_value) {
             const auto value = std::string(flags[++i]);
             options.window_mode = openrts::viewer::parse_window_mode(value);
-            if (!options.window_mode) std::cerr << "Unknown --window-mode " << value << " (windowed, borderless, fullscreen)." << std::endl;
+            if (!options.window_mode)
+                std::cerr << trf("Unknown --window-mode %s (windowed, borderless, fullscreen).", value.c_str()) << std::endl;
         } else if (flags[i] == "--parallel-recording" && has_value) {
             options.parallel_recording = std::string(flags[++i]) != "off";
         } else if (flags[i] == "--paused") {
@@ -644,7 +657,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             constexpr std::string_view seasons[] = {"spring", "summer", "autumn", "winter"};
             const auto it = std::find(std::begin(seasons), std::end(seasons), value);
             if (it == std::end(seasons)) {
-                std::cerr << "Unknown season: " << value << '\n';
+                std::cerr << trf("Unknown season: %s", std::string(value).c_str()) << '\n';
                 return exit_code::content_failed;
             }
             options.season = static_cast<openrts::renderer::rts::Season>(it - std::begin(seasons));
@@ -655,7 +668,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             constexpr std::string_view weathers[] = {"clear", "snow", "rain", "storm"};
             const auto it = std::find(std::begin(weathers), std::end(weathers), value);
             if (it == std::end(weathers)) {
-                std::cerr << "Unknown weather: " << value << '\n';
+                std::cerr << trf("Unknown weather: %s", std::string(value).c_str()) << '\n';
                 return exit_code::content_failed;
             }
             const auto index = it - std::begin(weathers);
@@ -663,7 +676,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.weather = options.storm ? openrts::renderer::rts::Weather::rain : static_cast<openrts::renderer::rts::Weather>(index);
             weather_given = true;
         } else {
-            std::cerr << "Unknown viewer option: " << flags[i] << '\n';
+            std::cerr << trf("Unknown viewer option: %s", std::string(flags[i]).c_str()) << '\n';
             return exit_code::content_failed;
         }
     }
@@ -694,8 +707,9 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         if (path.empty()) {
             mode = "--route";
         } else if (openrts::core::fold_case(std::string(given.begin(), given.end())) != openrts::core::fold_case(server_route)) {
-            std::cout << "net: the server plays route " << server_route << ", not " << path << ": " << server_route
-                      << " is opened" << std::endl;
+            std::cout << trf("net: the server plays route %s, not %s: %s is opened", server_route.c_str(), std::string(path).c_str(),
+                             server_route.c_str())
+                      << std::endl;
         }
         path = server_route;
     }
@@ -708,7 +722,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     if (!load_game.empty()) {
         std::ifstream save(load_game, std::ios::binary);
         if (!save) {
-            std::cerr << "Cannot read the saved game " << load_game.string() << '\n';
+            std::cerr << trf("Cannot read the saved game %s", load_game.string().c_str()) << '\n';
             return exit_code::content_failed;
         }
         std::map<std::string, std::string> header;
@@ -719,7 +733,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         }
         if (mode == "--route" && !path.empty() && openrts::core::fold_case(fs::path(std::u8string(path.begin(), path.end())).filename().string())
                                                        != openrts::core::fold_case(header["route"])) {
-            std::cerr << "The saved game is from route " << header["route"] << ", not " << path << '\n';
+            std::cerr << trf("The saved game is from route %s, not %s", header["route"].c_str(), std::string(path).c_str()) << '\n';
             return exit_code::content_failed;
         }
         if (activity_name.empty()) activity_name = header["activity_file"];
@@ -736,8 +750,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.storm = header["storm"] == "1";
             weather_given = true;
         }
-        std::cout << "saved game: " << load_game.string() << " (route " << header["route"]
-                  << (activity_name.empty() ? std::string() : ", scenario " + activity_name) << ")" << std::endl;
+        std::cout << (activity_name.empty() ? trf("saved game: %s (route %s)", load_game.string().c_str(), header["route"].c_str())
+                                            : trf("saved game: %s (route %s, scenario %s)", load_game.string().c_str(), header["route"].c_str(),
+                                                  activity_name.c_str()))
+                  << std::endl;
     }
 
     if (!fps_given) {
@@ -752,7 +768,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     if (!root && options.view && !options.view->root.empty()) root = fs::path(std::u8string(options.view->root.begin(), options.view->root.end()));
     auto target = locate(path, root, mode == "--route" ? "ROUTES" : "GLOBAL/SHAPES");
     if (!target) {
-        std::cerr << "Cannot locate " << path << " (give an existing path, or --root with a route name).\n";
+        std::cerr << trf("Cannot locate %s (give an existing path, or --root with a route name).", std::string(path).c_str()) << '\n';
         return exit_code::content_failed;
     }
 
@@ -793,7 +809,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
                 try {
                     const auto definition = openrts::formats::load_route_definition(*vfs, entry.path);
                     if (!definition.route_id.empty() && openrts::core::fold_case(definition.route_id) == openrts::core::fold_case(server_route)) {
-                        std::cout << "net: route " << server_route << " is the RouteID of " << entry.path.str() << std::endl;
+                        std::cout << trf("net: route %s is the RouteID of %s", server_route.c_str(), entry.path.str().c_str()) << std::endl;
                         target->path = entry.path;
                         found = true;
                     }
@@ -807,15 +823,28 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     // converted ZDS route's ZDS_General) shows under its own folders.
     if (mode == "--route") {
         for (const auto& mount : openrts::formats::mount_route_paths(*vfs, target->path))
-            std::cout << "content: ROUTES/" << mount.name << " mounted onto " << target->path.str()
-                      << (mount.error.empty() ? std::string() : " failed: " + mount.error) << '\n';
+            std::cout << (mount.error.empty()
+                              ? trf("content: ROUTES/%s mounted onto %s", mount.name.c_str(), target->path.str().c_str())
+                              : trf("content: ROUTES/%s mounted onto %s failed: %s", mount.name.c_str(), target->path.str().c_str(),
+                                    mount.error.c_str()))
+                      << '\n';
     }
     const auto stats = vfs->stats();
-    std::cout << "content: " << target->root.string() << " -> " << target->path.str() << " (" << stats.sources
-              << " sources, " << stats.files << " files)\n";
+    std::cout << trf("content: %s -> %s (%zu sources, %zu files)", target->root.string().c_str(), target->path.str().c_str(), stats.sources,
+                     stats.files)
+              << '\n';
     for (const auto& source : vfs->sources()) {
-        std::cout << "  " << openrts::core::to_string(source.layer) << ": " << source.name << " (" << source.files
-                  << " files)" << (source.error.empty() ? "" : " error: " + source.error) << '\n';
+        // The layer's name as the log's language has it.
+        const char* layer = openrts::core::to_string(source.layer);
+        switch (source.layer) {
+        case openrts::core::VfsLayer::base_pack: layer = tr("base"); break;
+        case openrts::core::VfsLayer::folder: layer = tr("folder"); break;
+        case openrts::core::VfsLayer::patch_pack: layer = tr("patch"); break;
+        case openrts::core::VfsLayer::mod: layer = tr("mod"); break;
+        }
+        std::cout << (source.error.empty() ? trf("  %s: %s (%zu files)", layer, source.name.c_str(), source.files)
+                                           : trf("  %s: %s (%zu files) error: %s", layer, source.name.c_str(), source.files, source.error.c_str()))
+                  << '\n';
     }
 
     const bool watching = hot_reload && config.hot_reload.value_or(true);
@@ -832,7 +861,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     std::string snapshot_source;
     if (connection) {
         if (!vfs->is_directory(target->path)) {
-            std::cerr << "The server plays route " << server_route << ": it is not in " << target->root.string() << std::endl;
+            std::cerr << trf("The server plays route %s: it is not in %s", server_route.c_str(), target->root.string().c_str()) << std::endl;
             report_status("no-route " + server_route);
             return exit_code::content_failed;
         }
@@ -847,12 +876,12 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             if (file.empty()) continue;
             std::ofstream(file, std::ios::binary)
                 .write(reinterpret_cast<const char*>(snapshot_bytes->data()), static_cast<std::streamsize>(snapshot_bytes->size()));
-            std::cout << "net: snapshot saved to " << file.string() << std::endl;
+            std::cout << trf("net: snapshot saved to %s", file.string().c_str()) << std::endl;
         }
     } else if (!mp_snapshot.empty()) {
         std::ifstream in(mp_snapshot, std::ios::binary);
         if (!in) {
-            std::cerr << "Cannot read " << mp_snapshot.string() << '\n';
+            std::cerr << trf("Cannot read %s", mp_snapshot.string().c_str()) << '\n';
             return exit_code::content_failed;
         }
         snapshot_bytes = openrts::net::Bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -860,14 +889,15 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     }
     if (snapshot_bytes) {
         auto read = openrts::net::read_snapshot(*snapshot_bytes);
-        for (const auto& problem : read.problems) std::cout << "snapshot: " << problem << '\n';
-        std::cout << "snapshot: " << snapshot_source << ": " << read.snapshot.junctions.size() << " junctions, "
-                  << read.snapshot.signals.size() << " signal heads, " << read.snapshot.trains.size() << " trains"
+        for (const auto& problem : read.problems) std::cout << trf("snapshot: %s", problem.c_str()) << '\n';
+        std::cout << trf("snapshot: %s: %zu junctions, %zu signal heads, %zu trains", snapshot_source.c_str(), read.snapshot.junctions.size(),
+                         read.snapshot.signals.size(), read.snapshot.trains.size())
                   << std::endl;
         if (read.snapshot.time && !time_given) {
             options.time_of_day = static_cast<std::int32_t>(*read.snapshot.time);
-            std::cout << "snapshot: time of day " << options.time_of_day / 3600 << ':' << options.time_of_day / 60 % 60 / 10
-                      << options.time_of_day / 60 % 10 << std::endl;
+            std::cout << trf("snapshot: time of day %d:%d%d", static_cast<int>(options.time_of_day / 3600),
+                             static_cast<int>(options.time_of_day / 60 % 60 / 10), static_cast<int>(options.time_of_day / 60 % 10))
+                      << std::endl;
         }
         snapshot = std::make_shared<const openrts::net::Snapshot>(std::move(read.snapshot));
     }
@@ -878,12 +908,12 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     openrts::core::VirtualPath activity_folder;
     if (!activity_name.empty()) {
         if (mode != "--route") {
-            std::cerr << "--activity needs a route\n";
+            std::cerr << tr("--activity needs a route") << '\n';
             return exit_code::content_failed;
         }
         auto file = openrts::formats::load_activity(*vfs, target->path, activity_name);
         if (!file) {
-            std::cerr << "No scenario " << activity_name << " in " << target->path.str() << "/RTS_ACT\n";
+            std::cerr << trf("No scenario %s in %s/RTS_ACT", activity_name.c_str(), target->path.str().c_str()) << '\n';
             return exit_code::content_failed;
         }
         if (!file->activity.ok()) {
@@ -891,9 +921,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             return exit_code::content_failed;
         }
         const auto& a = file->activity;
-        std::cout << "activity: " << file->path.str() << ": \"" << a.name << "\", " << a.services.size() << " services, "
-                  << a.event_count() << " events, starts " << a.start_time / 3600 << ':' << a.start_time / 60 % 60 / 10
-                  << a.start_time / 60 % 10 << std::endl;
+        std::cout << trf("activity: %s: \"%s\", %zu services, %zu events, starts %d:%d%d", file->path.str().c_str(), a.name.c_str(),
+                         a.services.size(), a.event_count(), static_cast<int>(a.start_time / 3600), static_cast<int>(a.start_time / 60 % 60 / 10),
+                         static_cast<int>(a.start_time / 60 % 10))
+                  << std::endl;
         if (!time_given) options.time_of_day = a.start_time;
         if (!season_given) options.season = static_cast<openrts::renderer::rts::Season>(a.season);
         if (!weather_given) options.weather = static_cast<openrts::renderer::rts::Weather>(a.weather);

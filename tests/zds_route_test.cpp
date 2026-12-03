@@ -65,6 +65,9 @@ int main() {
     write(folder / "start_kilometers_Russian.dat", "Станция А 12 11\n");
     // An older route's file in cp1251: "Аб" (0xC0 0xE1).
     write(folder / "start_kilometers.dat", std::string("\xC0\xE1 3 2\n"));
+    // The electric trains' list: the station again and a stopping point
+    // before it (only there).
+    write(folder / "start_kilometers_EMU_Russian.dat", "з.п.Платформа_5_км 6 5\nСтанция А 12 11\n");
 
     const auto route = openrts::formats::load_zds_route(folder, "Russian");
     check(route.ok(), "the route reads: " + route.error);
@@ -89,8 +92,11 @@ int main() {
     check(!route.branches[0].empty() && route.branches[0][0].shunting.size() == 1 && route.branches[0][0].shunting[0].element == 14 &&
               route.branches[0][0].shunting[0].liter == "М7",
           "a side track's shunting signal (sh_sig)");
-    check(route.stations.size() == 1 && route.stations[0].name == "Станция А" && route.stations[0].forward == 11 && route.stations[0].backward == 10,
+    check(route.stations.size() == 2 && route.stations[1].name == "Станция А" && route.stations[1].forward == 11 && route.stations[1].backward == 10 &&
+              !route.stations[1].stop,
           "the Russian station list, a name with a space");
+    check(route.stations.size() == 2 && route.stations[0].name == "з.п.Платформа_5_км" && route.stations[0].forward == 5 && route.stations[0].stop,
+          "a stopping point from the EMU list, in its place before the station");
     check(openrts::formats::zds_text("\xC0\xE1") == "Аб", "cp1251 text as UTF-8");
     check(openrts::formats::zds_text("Аб") == "Аб", "UTF-8 text as it is");
 

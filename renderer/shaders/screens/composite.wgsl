@@ -17,7 +17,11 @@ struct VertexOut {
 fn vs_composite(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>) -> VertexOut {
     let to_eye = frame.eye.xyz - position;
     let length_to_eye = max(length(to_eye), 0.001);
-    let lifted = position + to_eye / length_to_eye * 0.001;
+    // 0.05 mm towards the eye: a panel in the screen's own plane stays
+    // under it, a face 0.36 mm over it (the ЭП20's keyboard, its symbols cut
+    // out to show the lit screen under them) over it (testers 2026-12-03:
+    // 1 mm drew the keyboard's backlight as one patch).
+    let lifted = position + to_eye / length_to_eye * 0.00005;
     var out: VertexOut;
     out.position = frame.view_projection * vec4<f32>(lifted, 1.0);
     out.uv = uv;

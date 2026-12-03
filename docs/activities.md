@@ -291,7 +291,14 @@ that way: Novokuznetsk's "Скорый поезд 77" after the shunting, Kuban'
 - Player tasks, saves, weather changes, `FailActivityOn...`, static
   objects other than sounds.
 - With the sound off (`--no-sound`) no sound plays, so `SMSStream` stays 0
-  and Kuban's scenario waits at its first call.
+  and Kuban's scenario waits at its first call. An automated run makes the
+  call with `--volume 0` and `OPENRTS_TEST_CAB_TRIGGER=<code>@<s>[,...]`:
+  the code goes to the cab sound of the car driven from at that time after
+  the train is placed, as its DLL would send it (the ЧС7's call to the
+  station's ДСП is 157: its cab's stream 3, `SMSStream 0 3`).
+  `OPENRTS_TEST_HELD_SIGNALS` logs every 5 s the heads a scenario holds
+  (`SignalOverride`), how far the player's way is reserved, what stops it
+  (a block point, a junction and the train holding it), and the next signal.
 
 ## Novokuznetsk's "Скорый поезд 77" (2026-11-10)
 
