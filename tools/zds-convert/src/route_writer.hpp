@@ -104,6 +104,9 @@ struct RouteWriteOptions {
     const SignalSet* signals = nullptr;
     bool speed_posts = true;
     bool platforms = true;
+    // The electrification from ZDS's current (electrification.hpp): false
+    // where the route's folder has the player's own (RTS's editor's).
+    bool electrification = true;
 };
 
 struct WrittenRoute {
@@ -115,6 +118,10 @@ struct WrittenRoute {
     // theirs), speed posts, platforms (a pair of items each).
     std::size_t signals{}, signals_at_models{}, speed_posts{}, platforms{};
     std::size_t closed_signals{}; // the scenery's signal models lit closed
+    // The electrification written: substations (an electrosection each),
+    // track nodes with a wire, the kinds of current.
+    std::size_t substations{}, electrified_nodes{};
+    bool ac = false, dc = false;
     std::vector<std::string> notes;
     std::string error;
 };

@@ -394,25 +394,37 @@ public:
                                                                      .off + 1.0f)) {
             compressor_ = true;
             demands.main_reservoir_rate = simulation::compressor_delivery(inputs);
-        } else if (!compressor_codes_.on.empty()) {
-            // A DLL whose sound scripts start and stop a compressor's loop
-            // by codes of their own (the ЭП1's and the ЭП1М's 101 / 102)
-            // runs its compressor itself, behind its main switch and its
-            // compressor switch: openRTS's charges the main reservoir only
-            // while that sound is on. Until 2026-12-04 the .eng's governor
-            // ran it otherwise (testers: the ЭП1's main reservoir filled
-            // with the pantograph up and the main switch off; started cold,
-            // its DLL had not set its main switch yet, so it was not seen).
-            compressor_ = false;
-            demands.main_reservoir_rate = 0.0f;
-        } else if (dll_pumps_seen_) {
-            // A DLL without such codes that has charged its main reservoir
-            // itself (MainResRate > 0: RTS adds MainResRate · dt and runs no
-            // compressor of its own; the ЧС2's) runs its compressor: openRTS's
-            // charges only while the DLL's does, not by the .eng's governor
-            // (testers 2026-12-04: the compressor charged without its switch
-            // or converter on).
-            compressor_ = dll_pumps && inputs.main_reservoir < (std::min)(10.0f, simulation::compressor_range(inputs.definition && inputs.definition->engine
+        } else if (!compressor_codes_.on.empty() || compressor_codes_.elsewhere || dll_pumps_seen_) {
+            // A DLL runs its compressor itself, behind its main switch and
+            // its compressor switch, when
+            // - its sound scripts start and stop a compressor's loop by codes
+            //   (12 / 13, the ЭП1's and the ЭП1М's 101 / 102): testers
+            //   2026-12-04, the ЭП1's main reservoir filled with the
+            //   pantograph up and the main switch off;
+            // - another car of its train with the same DLL sounds the
+            //   compressor (`elsewhere`: a multiple unit's motor car, its
+            //   compressors on the head and trailer cars): testers
+            //   2026-12-04, the ЭР2Р's, ЭР2Т's, ЭД2Т's, ЭД4М's motor cars
+            //   charged as soon as the pantograph rose, their ВУ off, the
+            //   compressor silent;
+            // - it has charged its main reservoir itself (MainResRate > 0:
+            //   RTS adds MainResRate · dt and runs no compressor of its own;
+            //   the ЧС2's): testers 2026-12-04, the compressor charged without
+            //   its switch or converter on.
+            // openRTS's compressor then charges only while the DLL's does
+            // (its MainResRate; or its sound, above), not by the .eng's
+            // governor: the ЭД4М's DLL charges by MainResRate in its cab car
+            // with the ВУ on, its 12 never sounding. A multiple unit's
+            // compressor cars (a car with seats whose scripts sound one) run
+            // together, as its governor's train wire has them: while the DLL
+            // of any car of its train charges (the ЭД4М's head and trailer
+            // cars with its cab car's; as fast as its motor cars' stand-ins
+            // charged before).
+            bool peer_pumps = false;
+            if (!compressor_codes_.on.empty() && inputs.definition && inputs.definition->passenger_capacity > 0.0f)
+                for (const auto k : compressor_codes_.peers)
+                    if (k < outputs->cars.size() && outputs->cars[k].has_engine && outputs->cars[k].engine.main_reservoir_rate > 0.01f) peer_pumps = true;
+            compressor_ = (dll_pumps || peer_pumps) && inputs.main_reservoir < (std::min)(10.0f, simulation::compressor_range(inputs.definition && inputs.definition->engine
                                                                                                                    ? &*inputs.definition->engine
                                                                                                                    : nullptr)
                                                                                          .off + 1.0f);
@@ -1855,6 +1867,23 @@ std::unique_ptr<simulation::CarModule> LegacyConsist::controller(std::size_t tra
     CompressorCodes compressor;
     if (at < cars_.size() && cars_[at].key)
         if (const auto it = compressor_codes_.find(cars_[at].key); it != compressor_codes_.end()) compressor = it->second;
+    // Its scripts sound no compressor: does another car of its train with
+    // the same DLL (by file name) sound one?
+    const auto dll_name = [this](const std::size_t k) {
+        if (k >= cars_.size() || !cars_[k].definition || !cars_[k].definition->engine) return std::string{};
+        auto name = cars_[k].definition->engine->library_module;
+        if (const auto slash = name.find_last_of("/\\"); slash != std::string::npos) name.erase(0, slash + 1);
+        return core::fold_case(name);
+    };
+    if (train + 1 < train_first_.size())
+        if (const auto own = dll_name(at); !own.empty())
+            for (std::size_t k = train_first_[train]; k < train_first_[train + 1] && k < cars_.size(); ++k) {
+                if (k == at || dll_name(k) != own) continue;
+                compressor.peers.push_back(k);
+                if (!compressor.on.empty() || !cars_[k].key) continue;
+                const auto it = compressor_codes_.find(cars_[k].key);
+                if (it != compressor_codes_.end() && !it->second.on.empty()) compressor.elsewhere = true;
+            }
     return std::make_unique<LegacyController>(outputs_, at, air_, std::move(cab), std::move(brakes), aux_library(at, "BRAKES"), wagons,
                                               std::move(compressor));
 }

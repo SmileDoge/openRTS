@@ -77,10 +77,14 @@ struct ZdsSpeed {
 // and track 2 (0-based). The electric trains' list,
 // start_kilometers_EMU_<language>.dat, has the stopping points too (з.п.,
 // о.п.; the EMU scenarios' [timetable] stops at them): those are `stop`.
+// A point the scenarios' trains stop at that no list has (their
+// [timetable]s, scenaries/<language>/*.sc1 and *.sc2; most of the Steam
+// routes have no EMU list) is a stopping point too, `timetable`.
 struct ZdsStation {
     std::string name;
     std::int32_t forward{}, backward{};
     bool stop = false;
+    bool timetable = false;
 };
 
 struct ZdsRoute {
@@ -98,7 +102,9 @@ struct ZdsRoute {
 // Reads the route in `folder` (its route1.trk and the files beside it).
 // Station names in `language` when the route has them per language
 // (start_kilometers_Russian.dat), else start_kilometers.dat; the stopping
-// points from the EMU list in the same way, sorted in among them.
+// points from the EMU list in the same way and then from the scenarios'
+// timetables (the language's folder, else Russian, Ukrainian, English,
+// any), sorted in among them.
 [[nodiscard]] ZdsRoute load_zds_route(const std::filesystem::path& folder, std::string_view language = "Russian");
 
 // A ZDS text file's bytes as UTF-8: the Steam release writes UTF-8, the

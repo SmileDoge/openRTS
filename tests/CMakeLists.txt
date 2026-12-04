@@ -630,7 +630,7 @@ add_executable(openrts_zds_rts_route_test zds_rts_route_test.cpp ${CMAKE_SOURCE_
                ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/convert.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/msts_text.cpp
                ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/textures.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/shape_writer.cpp
                ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/scenery.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/lamps.cpp
-               ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/signal_set.cpp)
+               ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/signal_set.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/electrification.cpp)
 openrts_configure_target(openrts_zds_rts_route_test)
 target_link_libraries(openrts_zds_rts_route_test PRIVATE openrts_simulation openrts_formats openrts_core glm::glm ZLIB::ZLIB)
 add_test(NAME openrts.zds_rts_route COMMAND openrts_zds_rts_route_test)

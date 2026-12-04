@@ -7,8 +7,16 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace openrts::zds {
+
+// The files the converter has written since the last take_written() (each
+// of its writes notes its file, from any thread): a conversion keeps the
+// list of its route's files in the route's folder, and made again removes
+// only its own old files, the player's stay (convert.cpp).
+void note_written(const std::filesystem::path& file);
+[[nodiscard]] std::vector<std::filesystem::path> take_written();
 
 void append_utf16(std::string& out, std::string_view text);
 // The text (UTF-8) as an MSTS file; false when it could not be written.

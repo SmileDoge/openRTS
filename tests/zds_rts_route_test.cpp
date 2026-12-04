@@ -4,6 +4,7 @@
 // with the simulation's evaluate_section. A made-up route (no ZDS content in
 // the repository).
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -16,6 +17,7 @@
 #include <glm/vec2.hpp>
 
 #include <openrts/formats/bmp_tga.hpp>
+#include <openrts/formats/electrification.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/shape_binary.hpp>
@@ -27,6 +29,7 @@
 #include <openrts/formats/train_path.hpp>
 #include <openrts/formats/zds_route.hpp>
 #include <openrts/formats/zds_scenery.hpp>
+#include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/speed_limits.hpp>
 #include <openrts/simulation/track_geometry.hpp>
 #include <openrts/simulation/track_network.hpp>
@@ -35,6 +38,7 @@
 #include "../tools/zds-convert/src/lamps.hpp"
 #include "../tools/zds-convert/src/layout.hpp"
 #include "../tools/zds-convert/src/convert.hpp"
+#include "../tools/zds-convert/src/electrification.hpp"
 #include "../tools/zds-convert/src/location.hpp"
 #include "../tools/zds-convert/src/route_writer.hpp"
 #include "../tools/zds-convert/src/shape_writer.hpp"
@@ -206,8 +210,54 @@ int main() {
 
     const auto database = formats::parse_track_database(read(folder / "ZDS-Test.tdb"));
     check(database.ok(), "the track database reads: " + database.error);
+    // The electrification from ZDS's current (3 kV all along): a substation
+    // and its section, a wire over both tracks' nodes.
+    {
+        const auto types = formats::parse_electric_types(read(folder / "ZDS-Test.electrotype"));
+        const auto electro = formats::parse_electro_database(read(folder / "ZDS-Test.electrodb"));
+        check(types.ok() && electro.ok(), "the electrification reads: " + types.error + electro.error);
+        check(types.supply_types.size() == 1 && types.supply_types[0].voltage == 3300.0f && types.supply_types[0].frequency == 0.0f, "3.3 kV DC");
+        check(types.substations.size() == 1 && electro.sections.size() == 1 && electro.sections[0].sources.size() == 1 &&
+                  electro.sections[0].sources[0].substation == types.substations[0].id,
+              "a substation and its section");
+        std::size_t wired = 0;
+        for (const auto& node : electro.nodes) {
+            wired += node.catenary.size() == 1 && node.catenary[0].start <= 0.0f && node.catenary[0].length < 0.0f ? 1 : 0;
+            check(node.electricity.size() == 1 && !electro.sections.empty() && node.electricity[0].section == electro.sections[0].id,
+                  "node " + std::to_string(node.node) + " in the section");
+        }
+        check(wired == 2, "a wire over both tracks' nodes: " + std::to_string(wired));
+        check(written.substations == 1 && written.dc && !written.ac, "the counts");
+    }
     auto library = formats::parse_track_sections(read(folder / "tsection.dat"));
     check(library.error.empty() && !library.sections.empty(), "the route's tsection.dat reads: " + library.error);
+    // The line the game gives an engine there (simulation::Electrification):
+    // live, 3.3 kV DC less the drop from the substation, on both tracks.
+    {
+        formats::RouteElectrification files;
+        files.electrified = true;
+        files.types = formats::parse_electric_types(read(folder / "ZDS-Test.electrotype"));
+        files.database = formats::parse_electro_database(read(folder / "ZDS-Test.electrodb"));
+        files.has_types = files.types.ok();
+        files.has_database = files.database.ok();
+        const simulation::TrackNetwork network(database, library);
+        const simulation::Electrification overhead(std::move(files), network);
+        std::size_t live = 0;
+        std::string seen;
+        for (std::uint32_t n = 1; n < network.node_count(); ++n) {
+            const auto* node = network.node(n);
+            if (!node || node->kind != formats::TrackNodeKind::vector) continue;
+            const auto where = network.point(n, node->length * 0.5);
+            if (!where) continue;
+            const auto at = overhead.at(n, node->length * 0.5, *where, nullptr);
+            seen += " " + std::to_string(static_cast<int>(at.state)) + "/" + std::to_string(at.supply.voltage);
+            live += at.state == simulation::LineState::live && at.supply.voltage > 3000.0f && at.supply.voltage <= 3300.0f &&
+                            at.supply.frequency == 0.0f
+                        ? 1
+                        : 0;
+        }
+        check(overhead.mode() == simulation::Electrification::Mode::sections && live == 2, "the game's line live, 3.3 kV DC, on both tracks:" + seen);
+    }
     check(database.nodes.size() == 7, "two lines of an end, a vector, an end node: " + std::to_string(database.nodes.size()) + " entries");
     for (std::size_t n = 1; n < database.nodes.size(); ++n) {
         const auto& node = database.nodes[n];
@@ -748,6 +798,152 @@ end of file
               "the closed kind lights the red lens");
         check(scripts.scripts.size() == 5 && scripts.messages.empty(),
               "the scripts compile: " + std::to_string(scripts.scripts.size()) + (scripts.messages.empty() ? "" : ", " + scripts.messages.front()));
+    }
+
+    // The electrification on its own: track 1 300 elements of 100 m, no
+    // wire on its first three, 25 kV, a neutral section of three, 25 kV, no
+    // wire on its last five; track 2 25 kV all along.
+    {
+        zds::ElectrificationInput input;
+        for (std::size_t t = 0; t < 2; ++t) {
+            zds::NodeElements node{.node = static_cast<std::uint32_t>(t + 1), .track = t, .length = 30000.0};
+            for (int e = 0; e < 300; ++e) {
+                const bool dead = t == 0 && (e < 3 || (e >= 150 && e < 153) || e >= 295);
+                input.voltage[t].push_back(dead ? 0 : 25);
+                input.along[t].push_back(e * 100.0);
+                input.at[t].push_back({t == 0 ? 3.75 : -3.75, 0.0, e * 100.0});
+                input.ordinate[t].push_back(100000 + e * 100);
+                node.elements.push_back({.index = static_cast<std::size_t>(e), .offset = e * 100.0, .length = 100.0});
+            }
+            input.along[t].push_back(30000.0);
+            input.nodes.push_back(node);
+        }
+        input.stations.push_back({"Середина", {75, 75}});
+        const auto made = zds::make_electrification(input);
+        const auto types = formats::parse_electric_types(made.types);
+        const auto electro = formats::parse_electro_database(made.database);
+        check(types.ok() && electro.ok() && made.ac && !made.dc, "AC: it reads: " + types.error + electro.error);
+        check(made.sections == 2 && electro.sections.size() == 2 && types.substations.size() == 2,
+              "two sections either side of the neutral one: " + std::to_string(made.sections));
+        if (types.substations.size() == 2)
+            check(types.substations[0].name == "ТП Середина" && types.substations[1].name == "ТП 122 км" && types.substations[0].voltage == 27500.0f,
+                  "substations at the station near the middle, else by the picket: " + types.substations[0].name + ", " + types.substations[1].name);
+        const formats::NodeElectrification* one = nullptr;
+        const formats::NodeElectrification* two = nullptr;
+        for (const auto& node : electro.nodes) (node.node == 1 ? one : two) = &node;
+        const auto piece = [](const formats::NodeElectrification* node, const std::size_t i, const std::uint32_t section, const double start) {
+            return node && i < node->electricity.size() && node->electricity[i].section == section && near(node->electricity[i].start, start, 0.01);
+        };
+        check(one && one->electricity.size() == 5 && piece(one, 0, 0, 0.0) && piece(one, 1, 1, 300.0) && piece(one, 2, 0, 15000.0) &&
+                  piece(one, 3, 2, 15300.0) && piece(one, 4, 0, 29500.0),
+              "track 1: no wire, section 1, the neutral section, section 2, no wire");
+        check(one && one->catenary.size() == 1 && near(one->catenary[0].start, 300.0, 0.01) && near(one->catenary[0].length, 29200.0, 0.01),
+              "track 1's wire from 300 m to 29.5 km, over the neutral section");
+        check(two && two->electricity.size() == 2 && piece(two, 0, 1, 0.0) && piece(two, 1, 2, 15200.0),
+              "track 2 in track 1's sections, cut by the neutral section");
+        check(two && two->catenary.size() == 1 && two->catenary[0].start <= 0.0f && two->catenary[0].length < 0.0f, "track 2's wire over the whole node");
+    }
+    // A docking line: 10 km of 25 kV, then 50 km of 3 kV in three sections.
+    {
+        zds::ElectrificationInput input;
+        zds::NodeElements node{.node = 1, .track = 0, .length = 60000.0};
+        for (int e = 0; e < 600; ++e) {
+            input.voltage[0].push_back(e < 100 ? 25 : -3);
+            input.along[0].push_back(e * 100.0);
+            input.at[0].push_back({0.0, 0.0, e * 100.0});
+            input.ordinate[0].push_back(e * 100);
+            node.elements.push_back({.index = static_cast<std::size_t>(e), .offset = e * 100.0, .length = 100.0});
+        }
+        input.along[0].push_back(60000.0);
+        input.nodes.push_back(node);
+        const auto made = zds::make_electrification(input);
+        const auto types = formats::parse_electric_types(made.types);
+        const auto electro = formats::parse_electro_database(made.database);
+        check(types.ok() && electro.ok() && made.ac && made.dc && types.supply_types.size() == 2 && types.catenary_types.size() == 2,
+              "AC and DC: both kinds");
+        check(made.sections == 4 && types.substations.size() == 4 && types.substations[0].electro_type == 1 && types.substations[1].electro_type == 2 &&
+                  types.substations[1].voltage == 3300.0f,
+              "an AC section, the DC in three: " + std::to_string(made.sections));
+        check(electro.nodes.size() == 1 && electro.nodes[0].catenary.size() == 2 && electro.nodes[0].catenary[0].type == 1 &&
+                  electro.nodes[0].catenary[1].type == 2 && near(electro.nodes[0].catenary[1].start, 10000.0, 0.01) &&
+                  near(electro.nodes[0].catenary[1].length, 50000.0, 0.01),
+              "the AC wire, then the DC one");
+    }
+    // Made again: the converter's old files it no longer makes removed, the
+    // player's kept (his path, his electrification as he left it).
+    {
+        const auto base = fs::temp_directory_path() / "openrts_zds_rts_route_test" / "again";
+        const auto zds_folder = base / "zds" / "Again";
+        fs::create_directories(zds_folder);
+        const auto write = [](const fs::path& file, const std::string& text) {
+            std::ofstream out(file, std::ios::binary);
+            out << text;
+        };
+        for (int t = 0; t < 2; ++t) {
+            std::string text;
+            char element[160];
+            const double x = t == 0 ? 3.75 : -3.75;
+            for (int i = 0; i < 30; ++i) {
+                std::snprintf(element, sizeof element, "%.2f,%d,0,%.2f,%d,0,%d,%d,0,25,%d;\n", x, i * 100, x, (i + 1) * 100, i == 0 ? -1 : i,
+                              i == 29 ? -2 : i + 2, 100000 + i * 100);
+                text += element;
+            }
+            write(zds_folder / (t == 0 ? "route1.trk" : "route2.trk"), text);
+        }
+        write(zds_folder / "start_kilometers_Russian.dat", "Станция 15 15\n");
+        zds::ConvertRequest request;
+        request.source = {.name = "Again", .folder = zds_folder};
+        request.routes_folder = base / "ROUTES";
+        fs::create_directories(request.routes_folder);
+        request.route_id = "ZDS-Again";
+        request.name = "Again (ZDS)";
+        request.steam_build = "1";
+        request.scenery = false;
+        request.signals = false;
+        request.shared_library = false;
+        const auto route_folder = request.routes_folder / "ZDS-Again";
+        const auto made = zds::convert(request);
+        check(made.ok() && !made.replaced, "made: " + made.error);
+        check(fs::exists(route_folder / zds::files_list) && fs::exists(route_folder / "ZDS-Again.electrodb") && made.substations == 1 && made.ac,
+              "its list of files and its electrification");
+        write(route_folder / "PATHS" / "mine.pat", "the player's");
+        {
+            std::ofstream out(route_folder / "ZDS-Again.electrodb", std::ios::binary | std::ios::app);
+            out << " ";
+        }
+        write(route_folder / "WORLD" / "w+000000+000000.w", "an old place's");
+        {
+            std::ofstream list(route_folder / zds::files_list, std::ios::binary | std::ios::app);
+            list << "WORLD/w+000000+000000.w\n";
+        }
+        const auto edited = read(route_folder / "ZDS-Again.electrodb");
+        const auto second = zds::convert(request);
+        check(second.ok() && second.replaced, "made again: " + second.error);
+        check(fs::exists(route_folder / "PATHS" / "mine.pat") &&
+                  std::find(second.kept_files.begin(), second.kept_files.end(), "PATHS/mine.pat") != second.kept_files.end(),
+              "the player's path kept");
+        check(!fs::exists(route_folder / "WORLD" / "w+000000+000000.w") && second.removed_files == 1,
+              "the old world file of its list removed: " + std::to_string(second.removed_files));
+        check(second.own_electrification && second.substations == 0 && read(route_folder / "ZDS-Again.electrodb") == edited &&
+                  fs::exists(route_folder / "ZDS-Again.electrotype"),
+              "the electrification the player changed kept as it is, its pair too, none made");
+        check(fs::exists(route_folder / "ZDS-Again.tdb") && fs::exists(route_folder / "ZDS-Again.trk"), "the route's own files there");
+        check(!second.own_electrification_moved, "the same track database: the player's electrification still on its track");
+        // A route made before the list: its world files all the converter's,
+        // an electrification there the player's; its track database another
+        // (laid otherwise then): told.
+        fs::remove(route_folder / zds::files_list);
+        write(route_folder / "WORLD" / "w+000001+000001.w", "an older place's");
+        {
+            std::ofstream out(route_folder / "ZDS-Again.tdb", std::ios::binary | std::ios::app);
+            out << " ";
+        }
+        const auto third = zds::convert(request);
+        check(third.ok() && !fs::exists(route_folder / "WORLD" / "w+000001+000001.w") && fs::exists(route_folder / "PATHS" / "mine.pat") &&
+                  third.own_electrification,
+              "without the list: an old world file removed, the player's files kept");
+        check(third.own_electrification_moved, "another track database under the player's electrification: told");
+        fs::remove_all(base, ec);
     }
 
     if (failures) {

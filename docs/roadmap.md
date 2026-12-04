@@ -21,8 +21,8 @@ on screen. Reverse notes live in `docs/reverse/`.
 | reverse notes | rendering, sky, terrain, train physics (forces, coupler solver, traveller), cab/DLL ABI, signals and sigscr VM |
 
 Steps 1 and 2 are done: a consist from the content can be driven over a
-route with the keyboard. Not done from them: Dyntrack rendering, consist
-changes are done since (see the leftovers below). Step 3 (signals) is done as `docs/signals.md` describes:
+route with the keyboard. What was left of them is done since: Dyntrack
+rendering (`v0.53.5`) and consist changes. Step 3 (signals) is done as `docs/signals.md` describes:
 scripts compiled exactly as RTS does, evaluated on the train step, lit on
 screen. Next: step 4, paths and interlocking, starting with the train's
 path and junction reservation (how RTS reserves and sets junctions along a
@@ -39,7 +39,8 @@ Leftovers from earlier steps (2026-11-01):
   replaced by a simpler folding rule);
 - `z_bias`: RTS parses it and never uses it in drawing
   (`reverse/shape-rendering.md`), so the RTS path is right as it is;
-- Dyntrack: deferred, no installed route has any to check against;
+- Dyntrack: done (2026-11-30, `v0.53.5`), drawn as RTS draws it
+  (`reverse/track.md`);
 - done (2026-11-04, `v0.2.0`): the world objects RTS builds or runs itself
   (`world-objects.md`): forests, level crossings with their gates, bells and
   the trains marking them, pickups (drawn, not animated), road traffic,
@@ -69,7 +70,7 @@ same step can be done in parallel.
   `0x4F5B34`.
 - Viewer: draw the TDB as lines, pick a node, run a traveller along the track.
 - Dynamic track (`Dyntrack`) rendering, which also needs the traveller's
-  geometry.
+  geometry (done, `v0.53.5`).
 
 ### 2. Rolling stock and a moving train
 
@@ -522,16 +523,28 @@ What the openRTS tier means:
   editor, keeping `.w` and the TDB in step, goes away: an openRTS route
   editor (on the inspector, `docs/inspector.md`) is far simpler than a
   clone of the MSTS one. Train and cab editors build on the same base.
+  The design (2026-12-04): objects and components, scenes in JSON5, the
+  map editor in the game, an RTS → openRTS route converter
+  (`docs/scene.md`); assets and their hot reload (`docs/assets.md`).
+  The plan (2026-12-05, `docs/editor.md`): the game docked among the
+  editor's windows with Edit and Play tabs; imported formats (`.s`,
+  glTF, ACE, PNG) turned into one representation of openRTS's own; a
+  project of sources built into a route, never converted back; terrain
+  with layers and brushes; track laid with a magnet; MCP for AI clients.
 - **Hybrid on the way:** an RTS route plus an openRTS layer in a mod
   (grass masks, PBR maps beside its textures, replaced models, the
   inspector's `.openrts` overrides): existing routes improve step by step
   without being rebuilt. Step 8's PBR is this layer for models.
 - **Multiplayer:** openRTS-tier content is for openRTS clients only, the
   server's Legacy-off mode (`net.md`).
-- **Order, when it starts:** the glTF + PBR model pipeline in the
-  experimental renderer first (stock, scenery and infrastructure all need
-  it); GPU grass at any time (it needs no new content); then the openRTS
-  track and infrastructure on splines with the route editor.
+- **Order (the user, 2026-12-05; `docs/editor.md`):** the editor's shell
+  (docking, the game in a window of its own, Edit and Play); the
+  representation of its own, projects, building and the RTS → openRTS
+  converter; then terrain together with editing objects on the map (glTF
+  import comes there); then track; then the objects on the track. Signals
+  keep RTS's logic (`sigcfg.dat`, `sigscr.dat`); signals of openRTS's own
+  come later, as an experiment. GPU grass at any time (it needs no new
+  content).
 
 ## Left to do outside multiplayer (2026-11-04)
 
@@ -562,8 +575,8 @@ None of it blocks multiplayer.
   (`openrts-train-check`), promised in step 5;
 - how RTS connects the hoses when trains couple (not traced);
 - RTS's solver for derailed trains (a simpler folding rule stands in);
-- Dyntrack, deer (`Hazard`), the pickup animation, car sounds, drawing the
-  wires from the catenary types.
+- deer (`Hazard`), the pickup animation, car sounds, drawing the wires
+  from the catenary types.
 
 **Later, planned:** Lua plugins and replaceable train systems, cars as
 entities (both below), full AI traffic (step 7), PBR (step 8).

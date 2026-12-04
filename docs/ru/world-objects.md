@@ -14,8 +14,9 @@
 0, `Gantry` 1, `Speedpost` 2, `LevelCr` 3, `Signal` 4, `Pickup` 5, `Telepole`
 6, `TrackObj` 8, `Platform` 9, `Siding` 10, `Hazard` 11, `CarSpawner` 12,
 `Forest` 13, `Dyntrack` 14, `CollideObject`, `Transfer`. Кроме прежних,
-openRTS читает `Forest`, `LevelCr`, `Pickup` и `CarSpawner`
-(`formats::WorldObjectKind`); `Hazard` (олени) и `Dyntrack` не сделаны.
+openRTS читает `Forest`, `LevelCr`, `Pickup`, `CarSpawner` и `Dyntrack`
+(рисуется с `v0.53.5`, `reverse/track.md`)
+(`formats::WorldObjectKind`); `Hazard` (олени) не сделан.
 
 На установленных маршрутах:
 

@@ -7,6 +7,9 @@
 #include <iterator>
 #include <optional>
 #include <sstream>
+#include <string_view>
+#include <tuple>
+#include <utility>
 
 #include "cp1251.hpp"
 
@@ -33,6 +36,12 @@ namespace {
         out.push_back(std::move(line));
     }
     return out;
+}
+
+// A file's name, UTF-8 (path::string() throws on a name the code page lacks).
+[[nodiscard]] std::string file_name(const std::filesystem::path& path) {
+    const auto text = path.filename().u8string();
+    return {text.begin(), text.end()};
 }
 
 // Tokens split at tabs and spaces (the .dat files' columns).
@@ -275,7 +284,7 @@ void read_speeds(const std::filesystem::path& path, const std::size_t elements, 
     if (std::filesystem::exists(plain, ec)) return plain;
     std::optional<std::filesystem::path> any;
     for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
-        const auto name = entry.path().filename().string();
+        const auto name = file_name(entry.path());
         const bool is_emu = name.find("_EMU") != std::string::npos;
         if (name.starts_with(base + "_") && name.ends_with(".dat") && is_emu == emu) {
             if (!any || name < any->filename().string()) any = entry.path();
@@ -307,6 +316,289 @@ void read_stations(const std::filesystem::path& path, const ZdsRoute& route, std
         };
         out.push_back({.name = std::move(name), .forward = clamp(*forward, route.tracks[0].size()), .backward = clamp(*backward, route.tracks[1].size())});
     }
+}
+
+// --- the stopping points of the scenarios' timetables -------------------------
+
+[[nodiscard]] std::string ascii_lower(std::string text) {
+    for (auto& c : text)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return text;
+}
+
+[[nodiscard]] std::u32string code_points(const std::string_view text) {
+    std::u32string out;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        char32_t code = c;
+        std::size_t extra = 0;
+        if (c >= 0xF0) {
+            code = c & 0x07u;
+            extra = 3;
+        } else if (c >= 0xE0) {
+            code = c & 0x0Fu;
+            extra = 2;
+        } else if (c >= 0xC0) {
+            code = c & 0x1Fu;
+            extra = 1;
+        }
+        for (std::size_t k = 1; k <= extra && i + k < text.size(); ++k) code = (code << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3Fu);
+        i += 1 + extra;
+        out.push_back(code);
+    }
+    return out;
+}
+
+[[nodiscard]] char32_t lower_letter(const char32_t c) {
+    if (c >= U'A' && c <= U'Z') return c + 32;
+    if (c >= 0x0410 && c <= 0x042F) return c + 0x20; // А..Я
+    if (c >= 0x0400 && c <= 0x040F) return c + 0x50; // Ё, Є, І, Ї ...
+    if (c == 0x0490) return 0x0491;                  // Ґ
+    return c;
+}
+
+// A stopping point's prefix in a timetable (з.п.Черкес, оп_Сальницкий).
+[[nodiscard]] std::u32string without_stop_prefix(std::u32string name) {
+    for (const std::u32string_view prefix : {U"з.п.", U"о.п.", U"ост.п.", U"оп ", U"зп ", U"о.п ", U"з.п "}) {
+        if (name.starts_with(prefix)) return name.substr(prefix.size());
+    }
+    return name;
+}
+
+// A name's consonants and digits, one case, a letter repeated once: the
+// spellings of one place alike ("Вили" and "Вылы", "Сестриновка" and
+// "Сестреновка", "з.п.Черкес" and "Черкес").
+[[nodiscard]] std::u32string skeleton(const std::string_view name) {
+    static constexpr std::u32string_view vowels = U"aeiouyаеёиіїйоуыэюяєьъ";
+    std::u32string lowered;
+    for (const auto c : code_points(name)) lowered.push_back(c == U'_' ? U' ' : lower_letter(c));
+    std::u32string out;
+    for (const auto c : without_stop_prefix(lowered)) {
+        const bool letter = (c >= U'a' && c <= U'z') || (c >= 0x0430 && c <= 0x045F) || c == 0x0491;
+        const bool digit = c >= U'0' && c <= U'9';
+        if (!(letter || digit) || vowels.find(c) != std::u32string_view::npos) continue;
+        if (out.empty() || out.back() != c) out.push_back(c);
+    }
+    return out;
+}
+
+// One place's names: their skeletons begin alike (four letters, three of a short one).
+[[nodiscard]] bool same_place(const std::u32string& a, const std::u32string& b) {
+    if (a.size() < 3 || b.size() < 3) return false;
+    const auto n = (std::min)({std::size_t{4}, a.size(), b.size()});
+    return a.compare(0, n, b, 0, n) == 0;
+}
+
+// A name with a stopping point's prefix (о.п. Береговая).
+[[nodiscard]] bool stop_prefixed(const std::string_view name) {
+    std::u32string lowered;
+    for (const auto c : code_points(name)) lowered.push_back(c == U'_' ? U' ' : lower_letter(c));
+    return without_stop_prefix(lowered) != lowered;
+}
+
+// A block post (бл.п., Б.П.200 км): trains stop there by a signal, no platform.
+[[nodiscard]] bool block_post(const std::string_view name) {
+    std::u32string lowered;
+    for (const auto c : code_points(name)) lowered.push_back(lower_letter(c));
+    for (const std::u32string_view prefix : {U"бл.п", U"бл. п", U"б.п", U"б. п", U"блокпост", U"блок-пост", U"блок пост", U"пост "})
+        if (lowered.starts_with(prefix)) return true;
+    return false;
+}
+
+[[nodiscard]] bool has_cyrillic(const std::string_view name) {
+    const auto points = code_points(name);
+    return std::any_of(points.begin(), points.end(), [](const char32_t c) { return c >= 0x0400 && c <= 0x04FF; });
+}
+
+// The scenarios: scenaries/<language>/*.sc1 and *.sc2, else of Russian,
+// Ukrainian, English, the first folder, else the scenaries folder's own.
+[[nodiscard]] std::vector<std::filesystem::path> scenario_files(const std::filesystem::path& folder, const std::string_view language) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path root;
+    for (const auto& entry : fs::directory_iterator(folder, ec))
+        if (entry.is_directory(ec) && ascii_lower(file_name(entry.path())) == "scenaries") root = entry.path();
+    if (root.empty()) return {};
+    std::vector<fs::path> folders;
+    for (const auto& entry : fs::directory_iterator(root, ec))
+        if (entry.is_directory(ec)) folders.push_back(entry.path());
+    std::sort(folders.begin(), folders.end());
+    fs::path chosen;
+    for (const auto& wanted : {std::string(language), std::string("Russian"), std::string("Ukrainian"), std::string("English")}) {
+        for (const auto& f : folders)
+            if (chosen.empty() && ascii_lower(file_name(f)) == ascii_lower(wanted)) chosen = f;
+    }
+    if (chosen.empty() && !folders.empty()) chosen = folders.front();
+    std::vector<fs::path> out;
+    for (const auto& dir : {chosen, root}) {
+        if (dir.empty() || !out.empty()) continue;
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            const auto name = ascii_lower(file_name(entry.path()));
+            if (entry.is_regular_file(ec) && (name.ends_with(".sc1") || name.ends_with(".sc2"))) out.push_back(entry.path());
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// The element of track `to` nearest element `e` of track `from` (by place).
+[[nodiscard]] std::int32_t nearest_element(const ZdsRoute& route, const std::size_t from, const std::int32_t e, const std::size_t to) {
+    const auto& a = route.tracks[from];
+    const auto& b = route.tracks[to];
+    if (a.empty() || b.empty()) return 0;
+    const auto& p = a[static_cast<std::size_t>(std::clamp<std::int32_t>(e, 0, static_cast<std::int32_t>(a.size()) - 1))].begin;
+    const auto distance = [&](const std::size_t k) { return (b[k].begin.x - p.x) * (b[k].begin.x - p.x) + (b[k].begin.y - p.y) * (b[k].begin.y - p.y); };
+    const auto search = [&](const std::size_t first, const std::size_t last) {
+        std::size_t best = first;
+        for (auto k = first; k <= last; ++k)
+            if (distance(k) < distance(best)) best = k;
+        return best;
+    };
+    // The numbers run side by side: near the same number first.
+    constexpr std::size_t window = 400;
+    const auto centre = static_cast<std::size_t>((std::max)(e, 0));
+    auto best = search(centre > window ? centre - window : 0, (std::min)(b.size() - 1, centre + window));
+    if (distance(best) > 300.0 * 300.0) best = search(0, b.size() - 1);
+    return static_cast<std::int32_t>(best);
+}
+
+// Where the scenarios' trains stop and no list has a station or stopping
+// point: their timetables' lines ("element<TAB>name<TAB>arrival<TAB>departure",
+// .sc1 in track 1's numbering, .sc2 in track 2's), apart from those within
+// 8 elements of a listed one (40 by a like name), passing ones (one time
+// twice) and block posts. The scenarios' points of a place come together
+// (within 6 elements, 25 by a like name; a scenario's own two points never),
+// the most scenarios' first, at their middle element, by their most usual
+// name (a Cyrillic one first, then one without о.п.); a track 1 point and a track 2 point of a
+// place make one, a point of one track only takes the other's nearest
+// element.
+[[nodiscard]] std::vector<ZdsStation> timetable_stops(const std::filesystem::path& folder, const std::string_view language, const ZdsRoute& route) {
+    struct Entry {
+        std::size_t track{};
+        std::int32_t element{};
+        std::string name;
+        std::u32string skeleton;
+    };
+    const auto files = scenario_files(folder, language);
+    std::vector<std::vector<Entry>> scenarios(files.size());
+    std::vector<std::u32string> listed;
+    for (const auto& s : route.stations) listed.push_back(skeleton(s.name));
+    for (std::size_t k = 0; k < files.size(); ++k) {
+        const auto text = read_text(files[k]);
+        if (!text) continue;
+        const std::size_t t = ascii_lower(file_name(files[k])).ends_with(".sc1") ? 0 : 1;
+        bool timetable = false;
+        for (auto line : lines_of(*text)) {
+            while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) line.pop_back();
+            if (!line.empty() && line.front() == '[') {
+                timetable = ascii_lower(line) == "[timetable]";
+                continue;
+            }
+            if (!timetable || line.empty() || line.front() == ';') continue;
+            const auto fields = tab_columns(line);
+            if (fields.size() < 3) continue;
+            const auto element = integer(fields[0]);
+            if (!element || *element < 1 || static_cast<std::size_t>(*element) > route.tracks[t].size()) continue;
+            const std::string arrival = fields[2], departure = fields.size() > 3 ? fields[3] : std::string();
+            // Passing: the same time twice (or none).
+            if (arrival == departure) continue;
+            std::string name = fields[1];
+            std::replace(name.begin(), name.end(), '_', ' ');
+            if (name.empty() || block_post(name)) continue;
+            Entry entry{.track = t, .element = static_cast<std::int32_t>(*element - 1), .name = name, .skeleton = skeleton(name)};
+            bool near_listed = false;
+            for (std::size_t i = 0; i < route.stations.size() && !near_listed; ++i) {
+                const auto at = t == 0 ? route.stations[i].forward : route.stations[i].backward;
+                const auto d = std::abs(entry.element - at);
+                near_listed = d <= 8 || (d <= 40 && same_place(entry.skeleton, listed[i]));
+            }
+            if (!near_listed) scenarios[k].push_back(std::move(entry));
+        }
+    }
+    struct Cluster {
+        std::size_t track{};
+        std::vector<std::int32_t> elements;
+        std::vector<std::pair<std::string, int>> names;
+        std::vector<std::u32string> skeletons;
+        std::vector<std::size_t> scenarios;
+        [[nodiscard]] std::int32_t middle() const {
+            auto sorted = elements;
+            std::sort(sorted.begin(), sorted.end());
+            return sorted[sorted.size() / 2];
+        }
+        [[nodiscard]] std::string name() const {
+            const auto* best = &names.front();
+            for (const auto& n : names) {
+                const auto rank = [](const std::pair<std::string, int>& x) {
+                    return std::tuple{has_cyrillic(x.first), x.second, !stop_prefixed(x.first)};
+                };
+                if (rank(n) > rank(*best)) best = &n;
+            }
+            return best->first;
+        }
+        [[nodiscard]] bool like(const std::u32string& s) const {
+            return std::any_of(skeletons.begin(), skeletons.end(), [&](const std::u32string& x) { return same_place(s, x); });
+        }
+    };
+    std::vector<std::size_t> order(files.size());
+    for (std::size_t k = 0; k < order.size(); ++k) order[k] = k;
+    std::stable_sort(order.begin(), order.end(), [&](const std::size_t a, const std::size_t b) { return scenarios[a].size() > scenarios[b].size(); });
+    std::vector<Cluster> clusters;
+    for (const auto k : order) {
+        for (const auto& entry : scenarios[k]) {
+            Cluster* best = nullptr;
+            std::int32_t best_distance = 0;
+            for (auto& c : clusters) {
+                if (c.track != entry.track || std::find(c.scenarios.begin(), c.scenarios.end(), k) != c.scenarios.end()) continue;
+                const auto d = std::abs(c.middle() - entry.element);
+                if (d <= (c.like(entry.skeleton) ? 25 : 6) && (!best || d < best_distance)) {
+                    best = &c;
+                    best_distance = d;
+                }
+            }
+            if (!best) {
+                clusters.push_back({.track = entry.track});
+                best = &clusters.back();
+            }
+            best->elements.push_back(entry.element);
+            best->skeletons.push_back(entry.skeleton);
+            best->scenarios.push_back(k);
+            const auto known = std::find_if(best->names.begin(), best->names.end(), [&](const auto& n) { return n.first == entry.name; });
+            if (known != best->names.end()) ++known->second;
+            else best->names.emplace_back(entry.name, 1);
+        }
+    }
+    std::vector<ZdsStation> out;
+    std::vector<bool> paired(clusters.size(), false);
+    const bool stops = !route.stations.empty();
+    for (const auto& a : clusters) {
+        if (a.track != 0) continue;
+        const auto forward = a.middle();
+        auto backward = nearest_element(route, 0, forward, 1);
+        std::optional<std::size_t> partner;
+        std::int32_t partner_distance = 0;
+        for (std::size_t j = 0; j < clusters.size(); ++j) {
+            const auto& b = clusters[j];
+            if (b.track != 1 || paired[j]) continue;
+            const auto d = std::abs(b.middle() - backward);
+            const bool like = std::any_of(a.skeletons.begin(), a.skeletons.end(), [&](const std::u32string& s) { return b.like(s); });
+            if (d <= (like ? 25 : 6) && (!partner || d < partner_distance)) {
+                partner = j;
+                partner_distance = d;
+            }
+        }
+        if (partner) {
+            paired[*partner] = true;
+            backward = clusters[*partner].middle();
+        }
+        out.push_back({.name = a.name(), .forward = forward, .backward = backward, .stop = stops, .timetable = true});
+    }
+    for (std::size_t j = 0; j < clusters.size(); ++j) {
+        const auto& b = clusters[j];
+        if (b.track != 1 || paired[j]) continue;
+        out.push_back({.name = b.name(), .forward = nearest_element(route, 1, b.middle(), 0), .backward = b.middle(), .stop = stops, .timetable = true});
+    }
+    return out;
 }
 
 } // namespace
@@ -345,9 +637,12 @@ ZdsRoute load_zds_route(const std::filesystem::path& folder, const std::string_v
             point.stop = had;
             route.stations.push_back(std::move(point));
         }
-        std::stable_sort(route.stations.begin(), route.stations.end(),
-                         [](const ZdsStation& a, const ZdsStation& b) { return a.forward < b.forward; });
     }
+    // The stopping points no list has: where the scenarios' trains stop
+    // (testers 2026-12-05: the Steam routes, without the EMU list, got only
+    // the stations' platforms).
+    for (auto& point : timetable_stops(folder, language, route)) route.stations.push_back(std::move(point));
+    std::stable_sort(route.stations.begin(), route.stations.end(), [](const ZdsStation& a, const ZdsStation& b) { return a.forward < b.forward; });
     return route;
 }
 

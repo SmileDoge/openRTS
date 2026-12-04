@@ -493,6 +493,10 @@ DLL RTS.
 - [план](docs/ru/roadmap.md) — план и текущее состояние;
 - [архитектура вагона и состава](docs/ru/car-architecture.md) — проект:
   вагоны как сущности, компоненты, модули, стандартные классы;
+- [редактор карт](docs/ru/editor.md) — план: игра во вкладках Edit и Play,
+  проект, собираемый в маршрут, конвертер RTS → openRTS, земля, путь,
+  объекты на путях, MCP; его основа — [сцены](docs/ru/scene.md) (объекты и
+  компоненты) и [ассеты](docs/ru/assets.md) (импорт, горячая перезагрузка);
 - [поезд](docs/ru/train.md), [путевая сеть](docs/ru/track.md),
   [сигналы](docs/ru/signals.md), [маршруты](docs/ru/paths.md),
   [сценарии](docs/ru/activities.md), [трафик](docs/ru/traffic.md),

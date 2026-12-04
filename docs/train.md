@@ -1160,8 +1160,19 @@ The other two choices take the air after the valve from the model:
   (12 / 13, the ЭП1's 101 / 102) charges only while its DLL's code says so,
   and one without such codes that has charged its main reservoir itself
   (MainResRate > 0, RTS's only compressor; the ЧС2's) only while it does.
-  The governor is left for DLLs that show neither (open: the ЭД9М's motor
-  cars, without such codes, still charge by it). An engine releasing its own brake (EngineFlags
+  A car with such codes charges also while its DLL's MainResRate is above
+  0 (the ЭД4М's `ed4m.dll` charges by it in its cab car with the ВУ on, its
+  12 never sounding). A multiple unit's car without such codes whose train
+  has a car with the same DLL that has them (the motor cars of the ЭР2Р,
+  ЭР2Т, ЭД2Т, ЭД4М, ЭД9М: their compressors are on the head and trailer
+  cars, the motor cars' .eng compressor a stand-in) charges only while its
+  own DLL does: since 2026-12-04 (testers: the ЭР2Р's, ЭР2Т's, ЭД2Т's,
+  ЭД4М's main reservoir charged as soon as the pantograph rose, the ВУ off
+  and the compressor silent; `ed4m.dll` sets no main switch). A multiple
+  unit's compressor cars (seats and such codes) run together while the
+  DLL of any car of their train with the same DLL charges, as its
+  governor's train wire has them. The governor is left for DLLs that show
+  none of this. An engine releasing its own brake (EngineFlags
   1, the 254 in I) vents its cylinder as in the RTS model, and, as RTS
   (`0x5031D8`), the bit is cleared once the cylinder is empty (bit 2 with
   the independent brake's): the ВЛ80Т's master sets its second section's

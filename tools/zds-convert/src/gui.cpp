@@ -83,7 +83,7 @@ struct RouteInfo {
     std::string error;
     std::array<std::size_t, 2> elements{};
     std::array<double, 2> length{};
-    std::size_t stations{};
+    std::size_t stations{}, stops{}, timetable_stops{};
     std::string first_station, last_station;
     std::size_t single_track{}; // stretches where track 2 is track 1's
     std::size_t side_tracks{}, signals{}, warnings{};
@@ -104,6 +104,10 @@ struct RouteInfo {
         info.signals += route.signals[t].size();
     }
     info.stations = route.stations.size();
+    for (const auto& station : route.stations) {
+        info.stops += station.stop ? 1 : 0;
+        info.timetable_stops += station.timetable ? 1 : 0;
+    }
     if (!route.stations.empty()) {
         info.first_station = route.stations.front().name;
         info.last_station = route.stations.back().name;
@@ -418,9 +422,12 @@ void State::draw_routes(const float height) {
                                          .c_str());
             if (info.stations > 0)
                 ImGui::TextWrapped("%s", trf("Stations: %zu, from %s to %s", info.stations, info.first_station.c_str(), info.last_station.c_str()).c_str());
+            if (info.stops > 0)
+                ImGui::TextWrapped("%s", trf("Stopping points among them: %zu (found in the scenarios' timetables: %zu)", info.stops, info.timetable_stops).c_str());
             ImGui::TextWrapped("%s", trf("Single-track stretches (track 2 runs on track 1, joined by turnouts): %zu", info.single_track).c_str());
-            hint(trf("Converted now: the main tracks (drivable) and all of route1.map's scenery. Later stages: %zu side tracks, %zu signals.",
-                     info.side_tracks, info.signals)
+            hint(trf("Converted now: the main tracks (drivable), all of route1.map's scenery, their %zu signals, the speed limits, the platforms "
+                     "and the electrification. Later stages: %zu side tracks.",
+                     info.signals, info.side_tracks)
                      .c_str());
         }
     }
@@ -546,7 +553,7 @@ void State::draw_settings(const float height) {
         ImGui::TableNextColumn();
         const auto target = routes_folder() / from_utf8(route_id.data());
         hint(utf8(target).c_str());
-        if (route_id[0] != '\0' && existing_route(target) == Existing::converted) hint(tr("A route made before is there: it is made again."));
+        if (route_id[0] != '\0' && existing_route(target) == Existing::converted) hint(tr("A route made before is there: it is made again; the files the converter did not make stay."));
         ImGui::EndTable();
     }
     ImGui::Spacing();
@@ -621,7 +628,23 @@ void State::draw_bottom() {
         if (result->shared_objects > 0)
             hint(trf("Objects from the game's content: %zu (ROUTES/ZDS_General, mounted by the route).", result->shared_objects).c_str());
         if (result->left_out > 0) hint(trf("Objects of types neither the route nor ZDS's library names, left out: %zu.", result->left_out).c_str());
-        if (result->replaced) hint(tr("The route made before was replaced."));
+        if (result->platforms > 0) hint(trf("Platforms: %zu (stopping points among the stations: %zu).", result->platforms, result->stops).c_str());
+        if (result->own_electrification) {
+            hint(tr("The route's own electrification (made in RTS's editor) was kept: none made from ZDS."));
+            if (result->own_electrification_moved)
+                hint(tr("The route's track is not the one its own electrification was made on (the converter lays it otherwise now, or the route "
+                        "has another place): check the electrification in RTS's route extensions editor."));
+        } else if (result->substations > 0) {
+            const char* current = result->ac && result->dc ? tr("25 kV AC and 3 kV DC") : result->ac ? tr("25 kV AC") : tr("3 kV DC");
+            hint(trf("Electrification from ZDS's current (%s): %zu substations, an electrosection each.", current, result->substations).c_str());
+        }
+        if (result->replaced) hint(trf("The route made before was made again: %zu of its old files it no longer makes removed.", result->removed_files).c_str());
+        if (!result->kept_files.empty()) {
+            std::string names;
+            for (std::size_t i = 0; i < result->kept_files.size() && i < 4; ++i) names += (i ? ", " : "") + result->kept_files[i];
+            if (result->kept_files.size() > 4) names += ", ...";
+            hint(trf("Files the converter did not make, kept: %zu (%s).", result->kept_files.size(), names.c_str()).c_str());
+        }
         if (result->skipped_lines > 0) hint(trf("Lines of the ZDS files skipped: %zu.", result->skipped_lines).c_str());
 #ifdef _WIN32
         if (ImGui::Button(tr("Open the folder"))) {
@@ -629,7 +652,7 @@ void State::draw_bottom() {
         }
 #endif
     } else {
-        hint(tr("The main tracks and the scenery are converted: the route can be driven. Side tracks and signals come in the next stages."));
+        hint(tr("The main tracks with their signals and the scenery are converted: the route can be driven. Side tracks come in the next stages."));
     }
     ImGui::EndGroup();
 }

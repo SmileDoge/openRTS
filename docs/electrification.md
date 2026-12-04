@@ -15,6 +15,10 @@ Both UTF-16 text in the route folder, named after the `RouteID`:
 
 Read by `formats::load_route_electrification` (`openrts/formats/electrification.hpp`).
 The `.trk`'s `Electrified ( 1 )` is `RouteDefinition::electrified`.
+`SectionElectrification ( n` opens with the number of its `Section`
+entries (Pavlovsk 1125, Kuban 644, Novokuznetsk 1342; Chernyshevsk and
+Stepy Priazovya declare one more than they hold); openRTS reads the
+entries, not the number.
 
 ## The line under an engine
 

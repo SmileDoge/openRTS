@@ -126,6 +126,38 @@ int main() {
         for (const auto& p : b.points) on_track1 = on_track1 || (std::abs(p.y - 1600.0) < 5.0 && std::abs(p.x - 3.72) < 0.02);
         check(on_track1, "it runs on track 1 in between");
     }
+    // The stopping points no list has: where the scenarios' trains stop
+    // (their [timetable]s), the Russian folder's; passing points, block
+    // posts and the listed stations' own lines left out; one place of two
+    // scenarios (о.п. Береговая, Береговая) and of both tracks one point.
+    {
+        const auto other = folder.parent_path() / "Test-Timetable";
+        fs::create_directories(other / "scenaries" / "Russian");
+        fs::create_directories(other / "scenaries" / "English");
+        write(other / "route1.trk", track(3.75));
+        write(other / "route2.trk", track(-3.75));
+        write(other / "start_kilometers_Russian.dat", "Начало 1 1\nКонец 30 30\n");
+        write(other / "scenaries" / "Russian" / "1.sc1",
+              "[common]\nname=1\n[timetable]\n1\tНачало\t08.00\t08.05\n10\tПлатформа 1 км\t08.10\t08.11\n20\tо.п. Береговая\t08.20\t08.21\n"
+              "24\tБл.п. 2 км\t08.25\t08.26\n26\tПроезд\t08.30\t08.30\n30\tКонец\t08.40\t\n[end]\n");
+        write(other / "scenaries" / "Russian" / "2.sc2", "[timetable]\n30\tКонец\t09.00\t09.05\n21\tБереговая\t09.10\t09.11\n11\tПлатформа 1км\t09.20\t09.21\n");
+        write(other / "scenaries" / "Russian" / "3.sc1", "[timetable]\n21\tБереговая\t10.00\t10.01\n");
+        write(other / "scenaries" / "English" / "1.sc1", "[timetable]\n15\tBeregovaya\t08.20\t08.21\n");
+        const auto timetable = openrts::formats::load_zds_route(other, "Russian");
+        check(timetable.ok(), "the timetable route reads: " + timetable.error);
+        std::string names;
+        for (const auto& s : timetable.stations) names += s.name + " " + std::to_string(s.forward) + "/" + std::to_string(s.backward) + "; ";
+        check(timetable.stations.size() == 4, "two stations and two stopping points from the timetables: " + names);
+        if (timetable.stations.size() == 4) {
+            const auto& first = timetable.stations[1];
+            const auto& second = timetable.stations[2];
+            check(first.name == "Платформа 1 км" && first.forward == 9 && first.backward == 10 && first.stop && first.timetable,
+                  "a stopping point of both tracks' timetables: " + names);
+            check(second.name == "Береговая" && second.forward == 20 && second.backward == 20 && second.stop && second.timetable,
+                  "two scenarios' point at their middle, the name without о.п.: " + names);
+            check(!timetable.stations[0].timetable && !timetable.stations[3].timetable, "the listed stations stay as listed");
+        }
+    }
     fs::remove_all(folder.parent_path(), ec);
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

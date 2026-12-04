@@ -63,6 +63,7 @@ bool copy_file(const fs::path& from, const fs::path& to, std::vector<std::string
     std::error_code error;
     fs::create_directories(to.parent_path(), error);
     fs::copy_file(from, to, fs::copy_options::overwrite_existing, error);
+    if (!error) note_written(to);
     if (error) notes.push_back("signals: " + utf8(from) + " not copied: " + error.message());
     return !error;
 }
@@ -554,6 +555,7 @@ bool copy_signal_set(const SignalSet& set, const fs::path& route_folder, std::ve
         bool ok = write_unicode(route_folder / "sigcfg.dat", set.sigcfg);
         if (!set.light_texture.empty()) ok = copy_file(set.light_texture, route_folder / "TEXTURES" / "T_SignalLight.ace", notes) && ok;
         std::ofstream out(route_folder / "sigscr.dat", std::ios::binary);
+        note_written(route_folder / "sigscr.dat");
         out << set.sigscr;
         ok = static_cast<bool>(out) && ok;
         if (!ok) notes.push_back("signals: sigcfg.dat or sigscr.dat not written");

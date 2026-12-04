@@ -3,16 +3,20 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
+#include <utility>
 
 #include <openrts/core/core.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/zds_route.hpp>
 
 #include "layout.hpp"
+#include "msts_text.hpp"
 #include "route_writer.hpp"
 #include "signal_set.hpp"
 
@@ -41,6 +45,134 @@ namespace fs = std::filesystem;
         if (entry.is_directory(error) && lower(utf8(entry.path().filename())) == lower(name)) return entry.path();
     }
     return std::nullopt;
+}
+
+// --- the route's own files (files_list) ---------------------------------------
+
+struct ListedFile {
+    std::string path; // relative to the route's folder, '/' between folders
+    bool stamped = false;
+    std::uintmax_t size{};
+    long long time{}; // last write time's ticks
+};
+
+[[nodiscard]] std::string relative_text(const fs::path& path) {
+    const auto text = path.generic_u8string();
+    return {text.begin(), text.end()};
+}
+
+[[nodiscard]] std::optional<std::pair<std::uintmax_t, long long>> stamp(const fs::path& file) {
+    std::error_code error;
+    const auto size = fs::file_size(file, error);
+    if (error) return std::nullopt;
+    const auto time = fs::last_write_time(file, error);
+    if (error) return std::nullopt;
+    return std::pair{size, static_cast<long long>(time.time_since_epoch().count())};
+}
+
+// Changed since the converter wrote it (by the player).
+[[nodiscard]] bool changed(const fs::path& folder, const ListedFile& file) {
+    if (!file.stamped) return false;
+    const auto now = stamp(folder / from_utf8(file.path));
+    return now && (now->first != file.size || now->second != file.time);
+}
+
+[[nodiscard]] bool electrification_file(const std::string& key) { return key.ends_with(".electrotype") || key.ends_with(".electrodb"); }
+
+// The converter's files of the route made before, by their lower-case paths.
+[[nodiscard]] std::map<std::string, ListedFile> previous_files(const fs::path& folder, const std::string& route_id) {
+    std::map<std::string, ListedFile> out;
+    if (std::ifstream in(folder / files_list, std::ios::binary); in) {
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty() || line.front() == '#') continue;
+            ListedFile file;
+            const auto a = line.find('\t');
+            const auto b = a == std::string::npos ? std::string::npos : line.find('\t', a + 1);
+            file.path = line.substr(0, a);
+            if (b != std::string::npos) {
+                file.stamped = true;
+                file.size = std::strtoull(line.substr(a + 1, b - a - 1).c_str(), nullptr, 10);
+                file.time = std::strtoll(line.substr(b + 1).c_str(), nullptr, 10);
+            }
+            if (!file.path.empty()) out[lower(file.path)] = std::move(file);
+        }
+        return out;
+    }
+    // Made before the list: what the converter always made (its scenery's
+    // models and images are only written over).
+    for (const auto& name : {route_id + ".tdb", route_id + ".trk", route_id + ".rtsdb", std::string("tsection.dat"), std::string("sigcfg.dat"),
+                             std::string("sigscr.dat"), "PATHS/" + route_id + "_1.pat", "PATHS/" + route_id + "_2.pat"})
+        out[lower(name)] = {.path = name};
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(folder / "WORLD", error)) {
+        const auto name = utf8(entry.path().filename());
+        if (lower(name).ends_with(".w")) out[lower("WORLD/" + name)] = {.path = "WORLD/" + name};
+    }
+    return out;
+}
+
+// After a conversion: the converter's old files it did not make again and
+// nobody changed removed (when it went through), the files it did not make
+// listed as kept, the list of its files written.
+void list_files(const fs::path& folder, const std::map<std::string, ListedFile>& previous, const bool own_electrification, ConvertResult& result) {
+    std::map<std::string, ListedFile> made;
+    for (const auto& file : take_written()) {
+        const auto relative = file.lexically_relative(folder);
+        if (relative.empty() || *relative.begin() == "..") continue; // ZDS_General's and the like
+        ListedFile entry{.path = relative_text(relative)};
+        made.emplace(lower(entry.path), std::move(entry));
+    }
+    for (auto& [key, entry] : made) {
+        if (const auto now = stamp(folder / from_utf8(entry.path))) {
+            entry.stamped = true;
+            entry.size = now->first;
+            entry.time = now->second;
+        }
+    }
+    if (result.ok()) {
+        std::set<fs::path> emptied;
+        for (const auto& [key, entry] : previous) {
+            if (made.contains(key)) continue;
+            // The player's now: changed since, or beside his own electrification.
+            if (changed(folder, entry) || (own_electrification && electrification_file(key))) continue;
+            std::error_code error;
+            const auto path = folder / from_utf8(entry.path);
+            if (fs::remove(path, error)) {
+                ++result.removed_files;
+                emptied.insert(path.parent_path());
+            }
+        }
+        // Folders those left empty (not the route's own).
+        for (auto it = emptied.rbegin(); it != emptied.rend(); ++it) {
+            for (auto f = *it; f != folder && f.native().size() > folder.native().size(); f = f.parent_path()) {
+                std::error_code error;
+                if (!fs::is_empty(f, error) || error || !fs::remove(f, error)) break;
+            }
+        }
+        std::error_code error;
+        for (auto it = fs::recursive_directory_iterator(folder, error); !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
+            if (!it->is_regular_file(error)) continue;
+            const auto relative = relative_text(it->path().lexically_relative(folder));
+            const auto key = lower(relative);
+            if (!made.contains(key) && key != files_list) result.kept_files.push_back(relative);
+        }
+        std::sort(result.kept_files.begin(), result.kept_files.end());
+    } else {
+        // Not made through: its old files stay listed with the new ones.
+        for (const auto& [key, entry] : previous) made.try_emplace(key, entry);
+    }
+    std::error_code error;
+    if (!fs::is_directory(folder, error)) return;
+    std::ofstream out(folder / files_list, std::ios::binary);
+    out << "# openrts-zds-convert: the files it made in this folder (size, time). Converting the route again, it removes\n"
+           "# those of them it no longer makes and nobody changed; every other file stays.\n";
+    for (const auto& [key, entry] : made) {
+        out << entry.path;
+        if (entry.stamped) out << '\t' << entry.size << '\t' << entry.time;
+        out << '\n';
+    }
 }
 
 } // namespace
@@ -137,8 +269,16 @@ std::string default_route_id(const std::string& zds_name) {
     return id;
 }
 
+namespace {
+
+// The conversion itself: the files written into `folder`.
+void make_route(const ConvertRequest& request, const formats::ZdsRoute& route, const Layout& layout, const fs::path& folder, ConvertResult& result);
+
+} // namespace
+
 ConvertResult convert(const ConvertRequest& request) {
     ConvertResult result;
+    (void)take_written(); // what was written before this conversion
     const auto route = formats::load_zds_route(request.source.folder, request.language);
     if (!route.ok()) {
         result.error = utf8(request.source.folder) + ": " + route.error;
@@ -158,24 +298,62 @@ ConvertResult convert(const ConvertRequest& request) {
     switch (existing_route(folder)) {
     case Existing::none:
         break;
-    case Existing::converted: {
-        // The converter's own route: made again from scratch (an old place's
-        // world files would stay otherwise).
-        std::error_code error;
-        fs::remove_all(folder, error);
-        if (error) {
-            result.error = "cannot remove the old " + utf8(folder) + ": " + error.message();
-            return result;
-        }
-        result.lines.push_back("the route made before was replaced");
+    case Existing::converted:
+        // The converter's own route: made again over it; its old files it
+        // no longer makes are removed afterwards (an old place's world
+        // files), the player's stay (testers 2026-12-05: the folder was
+        // emptied first, the electrification made in RTS's editor lost).
         result.replaced = true;
         break;
-    }
     case Existing::other:
         result.error = utf8(folder) + " is there and is not a route the converter made: give another folder name";
         return result;
     }
+    const auto previous = result.replaced ? previous_files(folder, request.route_id) : std::map<std::string, ListedFile>{};
+    // The player's own electrification (an .electrotype or .electrodb the
+    // converter did not make, or changed since): kept, none made.
+    {
+        std::error_code error;
+        for (const auto& entry : fs::directory_iterator(folder, error)) {
+            const auto name = lower(utf8(entry.path().filename()));
+            if (!electrification_file(name) || !entry.is_regular_file(error)) continue;
+            const auto it = previous.find(name);
+            if (it == previous.end() || changed(folder, it->second)) result.own_electrification = true;
+        }
+    }
+    // The track database it was made on: told when the new one is another
+    // (its nodes, its places may be others now).
+    const auto tdb = folder / from_utf8(request.route_id + ".tdb");
+    const auto read_tdb = [&tdb] {
+        std::string bytes;
+        std::ifstream in(tdb, std::ios::binary);
+        if (in) bytes.assign(std::istreambuf_iterator<char>(in), {});
+        return bytes;
+    };
+    const auto tdb_before = result.own_electrification ? read_tdb() : std::string{};
+    make_route(request, route, layout, folder, result);
+    list_files(folder, previous, result.own_electrification, result);
+    if (result.ok() && !tdb_before.empty() && read_tdb() != tdb_before) {
+        result.own_electrification_moved = true;
+        result.lines.push_back("the track database is not the one the route's own electrification was made on (the converter lays the track "
+                               "otherwise now, or the route has another place): check it in RTS's route extensions editor");
+    }
+    if (result.replaced) {
+        result.lines.push_back("the route made before was made again: " + std::to_string(result.removed_files) +
+                               " of its old files it no longer makes removed");
+    }
+    if (!result.kept_files.empty()) {
+        std::string names;
+        for (std::size_t i = 0; i < result.kept_files.size() && i < 6; ++i) names += (i ? ", " : "") + result.kept_files[i];
+        if (result.kept_files.size() > 6) names += ", ...";
+        result.lines.push_back(std::to_string(result.kept_files.size()) + " files the converter did not make kept: " + names);
+    }
+    return result;
+}
 
+namespace {
+
+void make_route(const ConvertRequest& request, const formats::ZdsRoute& route, const Layout& layout, const fs::path& folder, ConvertResult& result) {
     // The game's library once for every route (ZDS_General beside them):
     // made first when it is not there or is of another ZDS build.
     GeneralContent library;
@@ -193,7 +371,7 @@ ConvertResult convert(const ConvertRequest& request) {
                                                            }});
             if (!made.ok()) {
                 result.error = "the game's content: " + made.error;
-                return result;
+                return;
             }
             result.library_converted = true;
             result.library_shapes = made.shapes;
@@ -221,7 +399,7 @@ ConvertResult convert(const ConvertRequest& request) {
                                    .progress = request.progress});
         if (!scenery.ok()) {
             result.error = "the scenery: " + scenery.error;
-            return result;
+            return;
         }
     }
     if (request.progress) request.progress("the track database and the world files", 0.995);
@@ -258,11 +436,23 @@ ConvertResult convert(const ConvertRequest& request) {
         if (signals.ok()) options.signals = &signals;
         else result.lines.push_back("no signals: " + signals.error);
     }
+    options.electrification = !result.own_electrification;
     const auto written = write_route(route, layout, options);
     if (!written.error.empty()) {
         result.error = written.error;
-        return result;
+        return;
     }
+    result.substations = written.substations;
+    result.ac = written.ac;
+    result.dc = written.dc;
+    if (result.own_electrification) result.lines.push_back("the route's own electrification (made in RTS's editor) kept: none made from ZDS's current");
+    for (const auto& station : route.stations) {
+        result.stops += station.stop ? 1 : 0;
+        result.timetable_stops += station.timetable ? 1 : 0;
+    }
+    if (result.stops > 0)
+        result.lines.push_back(std::to_string(result.stops) + " stopping points among the stations (" + std::to_string(result.timetable_stops) +
+                               " of them found in the scenarios' timetables only)");
     if (options.signals) {
         std::vector<std::string> notes;
         if (!copy_signal_set(signals, folder, notes)) notes.push_back("the signal set was not copied whole");
@@ -300,6 +490,7 @@ ConvertResult convert(const ConvertRequest& request) {
     // the same ZDS build for the same place.
     {
         std::ofstream file(folder / source_file, std::ios::binary);
+        note_written(folder / source_file);
         file << "route " << route.name << "\nsteam-app " << zds_app_id << "\nsteam-build " << request.steam_build << "\n";
         if (!request.source.workshop_item.empty()) file << "workshop-item " << request.source.workshop_item << "\n";
         file << "place " << request.place << "\ntile " << request.origin.x << " " << request.origin.z << "\n";
@@ -322,7 +513,8 @@ ConvertResult convert(const ConvertRequest& request) {
     result.junctions = written.junctions;
     result.skipped_lines = route.warnings.size();
     if (!route.warnings.empty()) result.lines.push_back(std::to_string(route.warnings.size()) + " lines of the ZDS files skipped");
-    return result;
 }
+
+} // namespace
 
 } // namespace openrts::zds
