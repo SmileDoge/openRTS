@@ -119,6 +119,10 @@ BuildResult build_session(const SessionRequest& request, std::atomic<int>& stage
         auto vfs = std::make_shared<core::Vfs>();
         const auto config = core::load_installation_config(request.root);
         core::mount_installation(*vfs, request.root, config);
+        int mount_order = 1000;
+        for (const auto& extra : request.mounts) {
+            vfs->mount_directory(extra, {.layer = core::VfsLayer::mod, .priority = mount_order++});
+        }
         vfs->build_index();
         progress = 0.13f;
 

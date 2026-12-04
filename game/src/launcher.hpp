@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "viewer_scene.hpp"
 #include "brake_settings_ui.hpp"
@@ -33,6 +34,9 @@ namespace openrts::game {
 // window; the menu stays attached underneath.
 struct SessionRequest {
     std::filesystem::path root;
+    // Extra content folders over the installation, highest priority last (the
+    // scenario editor's playtest: its edited .act shadows the route's own).
+    std::vector<std::filesystem::path> mounts;
     std::string route;
     std::string consist;
     std::string path;

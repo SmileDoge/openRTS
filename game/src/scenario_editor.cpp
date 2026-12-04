@@ -321,6 +321,8 @@ struct ScenarioEditor::Impl {
     bool active = false;
     bool back_requested = false;
     bool play_requested = false;
+    std::filesystem::path play_overlay;
+    std::string play_activity;
 
     std::vector<std::string> routes;
     std::vector<std::string> consists;
@@ -714,6 +716,47 @@ struct ScenarioEditor::Impl {
         touch();
         status = "Копия создана: сохраните её под своим именем.";
         status_error = false;
+    }
+
+    bool start_playtest() {
+        if (!has_document || route_index < 0) {
+            status = "Сначала выберите сценарий.";
+            status_error = true;
+            return false;
+        }
+        if (!event_names_ok()) {
+            status = "В событиях есть пустые имена — проверка не запущена.";
+            status_error = true;
+            return false;
+        }
+        const std::string stem = exists && !file_stem.empty() ? file_stem : unique_stem(document.name);
+        std::error_code error;
+        const auto base = std::filesystem::temp_directory_path(error) / "openrts_playtest";
+        if (error) {
+            status = "Не удалось получить папку для проверки.";
+            status_error = true;
+            return false;
+        }
+        const auto dir =
+            base / "ROUTES" / routes[static_cast<std::size_t>(route_index)] / "RTS_ACT";
+        std::filesystem::create_directories(dir, error);
+        if (error) {
+            status = "Не удалось создать папку для проверки.";
+            status_error = true;
+            return false;
+        }
+        std::string message;
+        if (!formats::save_activity(dir / (stem + ".act"), document, message)) {
+            status = message.empty() ? "Не удалось записать копию для проверки." : message;
+            status_error = true;
+            return false;
+        }
+        play_overlay = base;
+        play_activity = stem;
+        play_requested = true;
+        status = "Пробный запуск на временной копии: маршрут не изменяется.";
+        status_error = false;
+        return true;
     }
 
     bool save_document() {
@@ -1646,13 +1689,7 @@ struct ScenarioEditor::Impl {
         if (place("Новый", 86.0f, false, true)) request_new(0);
         if (place("Дублировать", 116.0f, false, has_document)) request(Pending::duplicate);
         if (place("Удалить", 88.0f, false, has_document && exists)) open_delete = true;
-        if (place("Проверить", 96.0f, false, has_document)) {
-            if (save_document()) {
-                play_requested = true;
-                status = "Сценарий сохранён. Запускаю проверку...";
-                status_error = false;
-            }
-        }
+        if (place("Проверить", 96.0f, false, has_document)) start_playtest();
     }
 
     void draw_left(const ImVec2 display, const float top, const float height) {
@@ -4563,13 +4600,20 @@ bool ScenarioEditor::take_back_request() {
     return true;
 }
 
-bool ScenarioEditor::take_play_request(std::string& route, std::string& activity) {
-    if (!impl_->play_requested) return false;
+std::optional<ScenarioEditor::PlayRequest> ScenarioEditor::take_play_request() {
+    if (!impl_->play_requested) return std::nullopt;
     impl_->play_requested = false;
-    if (impl_->route_index < 0 || impl_->file_stem.empty()) return false;
-    route = impl_->routes[static_cast<std::size_t>(impl_->route_index)];
-    activity = impl_->file_stem;
-    return true;
+    if (impl_->route_index < 0 || impl_->play_activity.empty()) return std::nullopt;
+    PlayRequest request;
+    request.route = impl_->routes[static_cast<std::size_t>(impl_->route_index)];
+    request.activity = impl_->play_activity;
+    request.overlay = impl_->play_overlay;
+    request.minutes = std::clamp(impl_->document.start_time / 60, 0, 24 * 60 - 1);
+    request.season = std::clamp(impl_->document.season, 0, 3);
+    request.weather = std::clamp(impl_->document.weather, 0, 3);
+    impl_->play_overlay.clear();
+    impl_->play_activity.clear();
+    return request;
 }
 
 void ScenarioEditor::draw() { impl_->draw(); }

@@ -584,6 +584,9 @@ struct Launcher::State {
     std::string image_dir;
     enum class EditorPage { consist, scenario };
     EditorPage editor_page = EditorPage::consist;
+    // The session was started by the scenario editor's "Проверить": when it
+    // ends, the menu returns to that page instead of the home screen.
+    bool editor_session = false;
     ConsistEditor editor;
     ScenarioEditor scenario;
     float editor_switch_hover = 0.0f;
@@ -2941,7 +2944,12 @@ std::optional<SessionRequest> Launcher::take_session_request() {
 }
 
 void Launcher::session_finished(const std::string& note) {
-    state_->page = State::Page::home;
+    state_->page = state_->editor_session ? State::Page::editor : State::Page::home;
+    if (state_->editor_session) {
+        state_->editor_page = State::EditorPage::scenario;
+        state_->scenario.open();
+    }
+    state_->editor_session = false;
     state_->session_note = note;
     state_->status = note;
     state_->scan();
@@ -2951,7 +2959,12 @@ void Launcher::session_finished(const std::string& note) {
 }
 
 void Launcher::session_failed(const std::string& error) {
-    state_->page = State::Page::solo;
+    state_->page = state_->editor_session ? State::Page::editor : State::Page::solo;
+    if (state_->editor_session) {
+        state_->editor_page = State::EditorPage::scenario;
+        state_->scenario.open();
+    }
+    state_->editor_session = false;
     state_->status = error;
 }
 
@@ -3099,16 +3112,19 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
                 s.page = State::Page::home;
                 break;
             }
-            std::string play_route;
-            std::string play_activity;
-            if (s.scenario.take_play_request(play_route, play_activity)) {
+            if (auto play = s.scenario.take_play_request()) {
                 SessionRequest request;
                 request.root = s.root;
-                request.route = play_route;
-                request.activity = play_activity;
+                request.route = std::move(play->route);
+                request.activity = std::move(play->activity);
+                if (!play->overlay.empty()) request.mounts.push_back(std::move(play->overlay));
+                request.minutes = play->minutes;
+                request.season = play->season;
+                request.weather = play->weather;
                 request.start_view = 1;
-                request.title = play_activity;
+                request.title = request.activity;
                 s.pending_session = request;
+                s.editor_session = true;
             }
         }
         // The editor's other half: the consist editor and the scenario

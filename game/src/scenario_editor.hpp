@@ -8,6 +8,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace openrts {
@@ -34,9 +35,19 @@ public:
     // True once, when the back button or Esc was pressed.
     [[nodiscard]] bool take_back_request();
 
-    // True once after "Проверить": the scenario was saved and the launcher
-    // should start it. Returns the route and the .act file stem.
-    [[nodiscard]] bool take_play_request(std::string& route, std::string& activity);
+    // A scenario to test: its route and .act stem, plus an overlay folder that
+    // shadows the route's RTS_ACT with the edited copy, so the test never
+    // writes into the route itself.
+    struct PlayRequest {
+        std::string route;
+        std::string activity;
+        std::filesystem::path overlay;
+        int minutes = 12 * 60;
+        int season = 1;
+        int weather = 0;
+    };
+    // True once after "Проверить".
+    [[nodiscard]] std::optional<PlayRequest> take_play_request();
 
     // Full-screen ImGui overlay of the page, drawn in the launcher's window.
     void draw();
