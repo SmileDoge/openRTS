@@ -43,6 +43,13 @@ std::filesystem::path executable_folder(const char* argv0) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+#ifdef _WIN32
+    // The console takes the program's UTF-8 as such (chcp 65001), the
+    // game's (openrts_viewer, in this console) too: the Russian lines came
+    // out in the console's code page, 866 (testers, 2026-12-04).
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
     // The console's lines (F2) from the first one on.
     openrts::viewer::start_log_capture();
     const auto folder = executable_folder(argv[0]);

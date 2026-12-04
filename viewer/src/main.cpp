@@ -960,6 +960,14 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
 } // namespace
 
 int main(const int argc, char* argv[]) {
+#ifdef _WIN32
+    // The console takes the program's UTF-8 as such (chcp 65001): its
+    // Russian lines came out in the console's code page, 866 (testers,
+    // 2026-12-04). The game's menu sets it as well; a viewer started alone
+    // needs its own.
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
     // The console's lines (F2) from the first one on.
     openrts::viewer::start_log_capture();
     openrts::viewer::install_crash_report();
