@@ -185,7 +185,11 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     }
     const auto& route_database = r.route_database_;
     r.station_routes_ = StationRoutes::build(*r.network_, route_database);
-    if (!route_database.routes.empty()) r.notes_.push_back(trf("station routes: %s", r.station_routes_.summary().c_str()));
+    if (!route_database.routes.empty()) {
+        const auto& c = r.station_routes_.counts();
+        r.notes_.push_back(trf("station routes: %s", trf("%zu route points (%zu on the track), %zu station routes, %zu paths (%zu laid)", c.points,
+                                                         c.placed, c.routes, c.paths, c.laid).c_str()));
+    }
     // The signals' names from the route database, on their TDB items as
     // the game shows them (Ctrl+F7: RTS's match, else the nearest item).
     for (const auto& [item, unit] : formats::match_signal_units(database_of(*r.network_), route_database)) {

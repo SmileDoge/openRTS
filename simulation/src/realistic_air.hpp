@@ -28,6 +28,10 @@ struct AirCar {
     // car goes into emergency and closes after a few seconds; the car stays
     // in emergency (its distributor full on) until the pipe is charged again.
     float accelerator{};
+    // A 483's own discharge in emergency still to go, atm of its pipe (it
+    // has no accelerator that vents for seconds); not saved: a tenth of a
+    // second's.
+    float discharge{};
     // ЭВР 305: its РК and the switching valve's side (DistributorState).
     float ep_chamber{};
     bool ep_side = false;

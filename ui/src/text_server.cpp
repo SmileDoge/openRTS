@@ -251,8 +251,8 @@ constexpr TextPair texts[] = {
     {"a train the server runs is driven from openRTS", "поезд, который ведёт сервер, водят только из openRTS"},
     {"the server runs the trains it gives out: on", "сервер ведёт поезда, которые выдаёт: включено"},
     {"the server runs the trains it gives out: off", "сервер ведёт поезда, которые выдаёт: выключено"},
-    {"KLUB electronic map for the trains the server runs: %zu station tracks",
-     "электронная карта КЛУБ для поездов, которые ведёт сервер: станционных путей %zu"},
+    {"KLUB electronic map for the trains the server runs: %zu station tracks, %zu station route ways (the table's %zu routes)",
+     "электронная карта КЛУБ для поездов, которые ведёт сервер: станционных путей %zu, маршрутов станций проложено %zu (в таблице %zu)"},
     // The line.
     {"no substation %u", "нет подстанции %u"},
     {"the route has no electrosections", "у маршрута нет электросекций"},

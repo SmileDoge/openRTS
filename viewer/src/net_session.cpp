@@ -1431,6 +1431,18 @@ void NetSession::helper_note(const net::HelperNote& note, TrainView& trains) {
             default: line = trf("net: help on train %u (%s): ended", t, n); break;
             }
             std::cout << line << (note.seat != 0 ? trf(", seat %u", note.seat) : std::string()) << std::endl;
+            // A no on the screen, not only in the log and the Players
+            // window (testers 2026-12-04: aboard by a door or as an owner,
+            // "nothing happens").
+            switch (state) {
+            case HelperState::refused:
+                trains.say(owners_server_ ? std::string(tr("Its doors are shut: in when its passenger doors stand open, or with an owner's \"doors\" right."))
+                                          : trf("%s: not taken as the helper.", n));
+                break;
+            case HelperState::cannot: trains.say(trf("Train %u: nobody in the game drives it with openRTS, no way aboard.", t)); break;
+            case HelperState::owner_away: trains.say(trf("Train %u stands: its engineer's openRTS is not in the game.", t)); break;
+            default: break;
+            }
         }
         if (help_->at_controls()) {
             const auto view = view_train(note.train);
@@ -1444,6 +1456,7 @@ void NetSession::helper_note(const net::HelperNote& note, TrainView& trains) {
             helping_view_ = problem.empty();
             help_retry_ = !view && (handover_seat_ != 0 || note.seat != 0 || state == HelperState::owner);
             if (!problem.empty()) std::cout << trf("net: cannot help here: %s", problem.c_str()) << std::endl;
+            if (!problem.empty() && !help_retry_) trains.say(trf("Could not get aboard train %u: %s", note.train, tr(problem.c_str())));
         } else if (helping_view_) {
             helping_view_ = false;
             trains.stop_helping();

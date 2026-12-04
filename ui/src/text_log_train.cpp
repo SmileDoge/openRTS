@@ -41,7 +41,8 @@ constexpr TextPair texts[] = {
     {"brake log: cannot write %s", "журнал тормозов: нельзя записать %s"},
     {"brake log: %s", "журнал тормозов: %s"},
     {"stock rules: %zu scripts", "правила подвижного состава: скриптов: %zu"},
-    {"КЛУБ electronic map: %zu station tracks, %lld ms", "электронная карта КЛУБ: станционных путей: %zu, %lld мс"},
+    {"КЛУБ electronic map: %zu station tracks, %zu station route ways (the table's %zu routes), %lld ms",
+     "электронная карта КЛУБ: станционных путей: %zu, маршрутов станций проложено: %zu (в таблице %zu), %lld мс"},
     // The КЛУБ's electronic map in the log (trainplugin).
     {"КЛУБ ЭК, track %u: без ЭК", "КЛУБ ЭК, путь %u: без ЭК"},
     {"КЛУБ ЭК, track %u: no signal ahead", "КЛУБ ЭК, путь %u: впереди нет светофора"},

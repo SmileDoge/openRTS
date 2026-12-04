@@ -792,12 +792,36 @@ Brakes.dll's way above.
 - **ВК on К** (2026-12-03): standing on К, the ВК with the РБ held gives Б
   (Brakes.dll's), and with the РБС held as well (the real КЛУБ-У's, the
   testers).
+- **The station routes' table** (2026-12-04, the testers' plan: the ЭК's
+  way to the entered track to be its station's route to it, whatever way
+  the switches lie and wherever the train goes; first the table read, then
+  the testers' station schemes as rules, then the search rebuilt on it).
+  The map reads the route database's station routes (rts_server.exe's
+  «Маршруты поездов»: a route from one route point to another, its path
+  the switches in order with the branch each is set to) and lays each on
+  the track (`simulation::StationRoutes`, the server's dispatcher's until
+  then, now shared; the server hands its own laid table to its map).
+  Each way a route runs (`ElectronicMap::routes`, `MapRoute`): its ends
+  (a station track of the map, or an end onto a stretch), the train
+  signals facing its way in order, a track's exit signal up to 30 m past
+  its end included (a route to a track ends at the track's point, a few
+  metres short of it), and the switches it passes off the straight with
+  the ЭК's speeds; `routes_into` / `routes_out_of` a track. Kuban: 828
+  routes, all laid; Kievskij_hod: 3653 routes of 58 stations, all laid
+  (1495 from a line to a track, 1455 from a track to a line, 524 track to
+  track, 164 line to line); Албаши's "Н => НМ1 => 3 путь": Н, НМI, Н3, one
+  facing switch, 43 km/h. The ЭК's search does not take it yet. Routes
+  without a table (ZDS conversions, routes without a route database) have
+  none. `openrts-path-check <root> <route> x --station-routes <station|*>`
+  prints them ("@<file>" for a name in UTF-8); the log line of the map
+  says how many were laid.
 - Not yet: crossings, К280 / К282, manual tables for stations the database names
   otherwise. The log says each change (`КЛУБ ЭК, track 3: target НМ3 in
   1234 m`, `… без ЭК`).
 - Tests: `tests/electronic_map_test.cpp` (Kuban, content: Albashi's tracks
   entered from Староминская, driven through on track 1 to Деревянковка;
-  standing on its track 1 with each other track entered, both ways),
+  standing on its track 1 with each other track entered, both ways; the
+  station routes' table: every route laid, Албаши's route to track 3),
   `tests/klub_test.cpp` (`test_electronic_map`).
 
 ## Open

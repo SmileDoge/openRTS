@@ -338,29 +338,52 @@ built, against the proposal below:
 - **Pipe** (2026-11-17): per-car volumes (0.8 l per metre, a 32 mm bore),
   between two cars' centres a line with the air's inertia and the pipe's
   friction, `dq/dt = (Δp − R·q) / I`, `I = L / (c²·A)` (c = 330 m/s),
-  `R = 0.025 · L`; about 30 sub-steps per 0.05 s, open ends venting,
+  `R = 0.006 · L + 4.0 · L · |q| / p` (p absolute; 0.025 · L alone until
+  2026-12-04); about 30 sub-steps per 0.05 s, open ends venting,
   `TrainPipeLeakRate`. A change goes down the pipe no faster than sound (a
   closed end reflects it); the distributors' quick service carries the
   brake wave on. Until then the flow was `q = k · V · Δp` (k = 200 1/s)
   alone, with no front. The resistance is set by a 100-car loaded freight
   train with 483s (`openrts-train-check --charge`, now also measuring the
-  service brake wave, full service and its release):
+  service brake wave, full service and its release).
+  The turbulent part (2026-12-04, testers' note on an open end cock):
+  Darcy's `Δp = f · (L/D) · ρv²/2` with D 32 mm and the air's density by
+  its pressure, `k = 4.0` being f 0.014 (a smooth pipe at Re about 3·10⁵).
+  Small at a service application's or a release's flows, it chokes the
+  large ones: with R alone the pipe passed any flow, and an open end cock
+  emptied the whole train with the locomotive's pipe in a tenth of a
+  second ("Emergency" below).
+  The brake wave is Крылов's (§10, p. 23): the brake pipe's length over the
+  time from the handle put to braking to the air starting into the last
+  car's cylinder (0.05 atm in it). Until 2026-12-04 `--charge` gave the
+  speed from the first wagon to the last ("along the wagons", the head's
+  delay left out; still printed), which made the freight train's 296 m/s
+  look like 383 and the passenger train's release wave 55 m/s like 183.
 
-  | | before | now | Крылов |
+  | | 2026-11-17 | 2026-12-04 | Крылов |
   |---|---|---|---|
-  | 2ЭС6 + 100 loaded gondolas (1445 m): full service, 90 % of the cylinder at the first / last car | 19.1 / 55.8 s | 18.6 / 48.2 s | 18 / 48 s to 0.35 MPa (table 9) |
-  | its brake wave | 187 m/s | 382 m/s | 270 m/s |
-  | II after full service: the last car released (< 0.4) | not in 300 s | 41 s (the first 32 s) | 60 s to 0.04 MPa |
-  | its pipe charged from empty in II, 4.5 at the tail | 614 s | 524 s | — |
-  | a step of 0.3 (V 1.6 s) | the middle and the tail never braked | the whole train, 0.69–0.75 | — |
-  | ЧС7 + 15 coaches (342 m): brake wave | 1366 m/s | 569 m/s | 120 m/s |
-  | its release wave in II | 621 m/s | 273 m/s | 50–70 (teaching material) |
+  | ВЛ80С + 100 loaded gondolas (1407 m): full service, 90 % of the cylinder at the first / last car | 18.6 / 46.8 s | 19.1 / 44.9 s | 18 / 48 s to 0.35 MPa (table 9) |
+  | its brake wave | 299 m/s | 276 m/s | 270 m/s (table 9; 290–300 in the literature) |
+  | II after full service: the last car released (< 0.4) | 41 s (the first 32 s) | 42 s | 60 s to 0.04 MPa |
+  | its release wave | 123 m/s | 116 m/s | — |
+  | its pipe charged from empty in II, 4.5 at the tail | 516 s | 653 s | — |
+  | a step of 0.3 (V 1.6 s) | the whole train, 0.68–0.75 | the whole train, 0.74 | — |
+  | its emergency wave (VI) | 356 m/s | 352 m/s | 290 m/s (table 9) |
+  | ЧС7 + 15 coaches (416 m): brake wave, full service | 252 m/s | 149 m/s | 120 m/s (§31) |
+  | its release wave in II | 61 m/s | 55 m/s | 50–70 (teaching material) |
+  | its emergency wave (VI) | 438 m/s | 347 m/s | 190 m/s (§31) |
 
-  A passenger train stays too quick: over 342 m the pipe passes a change
-  in about a second and reflects it at the closed tail, and a stiffer pipe
-  that would slow it to 120 m/s leaves a 100-car freight train uncharged
-  for half an hour (r = 0.15: never in 30 min). Which part of the 292's
-  120 m/s is its slide valves' and which the pipe's is open.
+  Both columns measured on 2026-12-04 with the waves as Крылов's (the
+  2ЭС6 + 100 gondolas of 2026-11-17, then 18.6 / 48.2 s, 41 s, 524 s, is
+  not in the installation at hand). On 2026-11-01, before the pipe's
+  inertia, full service gave 19.1 / 55.8 s, the last car did not release
+  in 300 s, the pipe charged in 614 s, and a step of 0.3 never braked the
+  middle and the tail. The passenger train's brake wave came down with the
+  292's threshold (below); it stays above 120 m/s at full service, whose
+  fall at the head is steep, and is 100 m/s on a step of 0.3. The
+  emergency wave is still too quick: in VI the fall from the head reaches
+  the tail's distributors ahead of the accelerators' front (the ВЛ80С's
+  last car in 4.0 s, the ЧС7's in 1.2 s).
 - **Distributor types** inferred as proposed (EP equipment → 305-000 with
   the 292 behind it, `Type ( Freight )` → 483, the rest → 292), unless the
   car's file or a mod names one (`ORTSBrakeDistributor`, "Choosing a car's
@@ -373,7 +396,10 @@ built, against the proposal below:
   back within 0.06 of the РК, and its РК then lets its air into the pipe
   (charging again from there). Until 2026-11-17 only the pipe back by the
   РК released, and a 100-car train's tail did not release in II for
-  minutes. 292: its КДР a 1 l chamber the pipe empties into as it applies,
+  minutes. 292: applies at a fall of 0.25 below its ЗР (Крылов §31: its
+  piston moves at a fall of 0.03 MPa and more; a passenger train's first
+  step is 0.03–0.04 MPa; 0.10 until 2026-12-04, its brake wave then 250
+  m/s, Крылов 120); its КДР a 1 l chamber the pipe empties into as it applies,
   0.25 off a car's pipe at 5 atm (Крылов §31: 0.02–0.025 MPa; 0.06 until
   2026-11-17); the ЗР as the reference with its
   0.4 atm/min stability (Крылов §31: a fall from 0.5 to 0.45 MPa in 75 s
@@ -677,14 +703,70 @@ built, against the proposal below:
     loaded freight cars from 60 km/h in 432 m dry (401 m, both sections
     sliding 157 m), 498 m wet, nothing sliding.
 - **Emergency:** the front starts at the driver's valve in VI or at an open
-  pipe end and moves from car to car at 280 m/s (the accelerators); the
-  flow model alone would carry it faster than sound. Since 2026-11-13 a
-  car's accelerator vents its pipe for 3 s after the car goes into
-  emergency and only then carries the front on; the car stays in emergency
-  (its distributor full on) until its pipe is above 3.5 atm and rising.
-  Before, the accelerators vented until then and the front was sent again
-  from every car still in emergency, so after VI the pipe never charged
-  again (the driver's relay could not beat them).
+  pipe end where an emergency accelerator is (a 292's or a 305's, not
+  plugged off; since 2026-12-04, testers' note on Т07: a 483 has none, and
+  until then a 483 at an open end started it too, so a tail end cock
+  opened for the continuity check put the whole train into emergency) and
+  moves from car to car at the speed of the distributor it
+  reaches: 290 m/s to a 483, 190 m/s to a 292 or a 305 (Крылов, table 9
+  and §31; 280 m/s for every car until 2026-12-04); the flow model alone
+  would carry it faster than sound. Since 2026-11-13 a 292's accelerator
+  vents its pipe for 3 s after the car goes into emergency and only then
+  carries the front on; the car stays in emergency (its distributor full
+  on) until its pipe is above 3.5 atm and rising. Before, the accelerators
+  vented until then and the front was sent again from every car still in
+  emergency, so after VI the pipe never charged again (the driver's relay
+  could not beat them). A 483 has no accelerator: since 2026-12-04 it
+  takes 0.5 atm off its pipe at 5 atm/s (its additional discharge,
+  Асадченко 0.05 MPa) and carries the front on as the others.
+- **An open end cock** (2026-12-04, testers' note: a cock opened at the
+  trailing section of a 2-section locomotive emptied the leading one's
+  pipe with it in a tenth of a second): the 190's bore as an orifice, 33 mm
+  with a discharge coefficient of 0.7, choked while the pipe stands above
+  0.89 atm (0.74 m³·atm/s at 5.3 atm, 0.89 kg/s) and subcritical below,
+  instead of 60 1/s × the car's pipe volume × its pressure (five times as
+  much on a 15 m car). With the pipe's turbulent friction and the relay's
+  feed of 250 l·atm/s: the trailing section of an engine (a wagon behind
+  it in `tests/train_test.cpp`) falls to 1.2 in 0.8 s and holds 1.1, the
+  leading one stays at 2.8 (the testers: 0.15–1.5 in 0.3–0.8 s and
+  2.5–3.8 in 1.5–3.5 s); with 60 cars the fall comes on from the tail:
+  after a second the head is still at 5.0 and the tail below 1.
+- **Т07, the pipe's continuity check** (testers' note 2026-12-04;
+  Инструкция 808-2022 ПКБ ЦВ, приложение К): the train charged, the
+  driver's valve in II, the last car's end cock opened for 8–10 s and shut
+  (the Train window's button or the car menu, 7 s: the testers' 5–7 s,
+  what the check needs, the most so that it shows and the 418 lights). It is no emergency of
+  the whole train: the tail's pipe empties, the fall comes on towards the
+  head, and each 483 brakes by its own pipe, its additional discharge
+  carrying the brake wave as in a service application; the 394 keeps
+  feeding, so the head's gauge moves much less than the tail's. Measured
+  with `openrts-train-check --charge … --realistic` (ВЛ80с, gondolas, the
+  freight locomotives' 483 from the stock pack; the cock open 7 s):
+
+  | Wagons | Head's pipe falls | Wagons braked (ТЦ > 0.3) | Released after the cock is shut |
+  |---|---|---|---|
+  | 15 | 0.32 atm | 15 | 23 s |
+  | 30 | 0.23 atm | 30 | 31 s |
+  | 60 | 0.25 atm | 58 (not the first 2) | 40 s |
+  | 70 | 0.20 atm | 67 (not the first 3) | 41 s |
+  | 80 | 0.24 atm | 76 (not the first 4) | 42 s |
+  | 100 | 0.22 atm | 95 (not the first 5) | 50 s |
+
+  With 30 wagons and more the head's pipe is lowest when the wave of the
+  483s' additional discharges reaches the locomotive (1.2 s after the cock
+  opened with 30, 2.7 s with 70, 3.8 s with 100); the open cock's own
+  outflow hardly reaches the head in 7 s. That dip comes of the last few
+  discharges by the head, not of the train's length, so it goes 0.20–0.25
+  in no order of length. With 15 wagons the outflow itself reaches the
+  head, lowest as the cock shuts.
+
+  In each the locomotives' 418 lights: their 483 starts an application
+  with its additional discharge while its ДТЦ is shut (30 wagons too).
+
+  Until 2026-12-04 every wagon went into emergency, the head's pipe fell
+  by 1.4 atm and the train was not released in 5 minutes. Osipov's
+  0.01–0.02 MPa at the head is a guide, not a norm (the note); how many
+  wagons brake no norm gives, it comes of the pipe at each.
 - **Distributor switches** (2026-11-12), set per car in the car menu at a
   bogie (Num3 outside), only with the realistic air; the item's label says
   the position. `CarState::distributor`, `Train::set_distributor_modes`:
@@ -798,15 +880,20 @@ built, against the proposal below:
   A mod's companions can be shared as a mod: one for a route's multiple
   units, say.
 - **Driver's valve 395:** the pipe follows the УР through the relay
-  (20 l/(s·atm), 50 l·atm/s feed, 20 vent), fed from the main reservoir;
-  VI vents at 50 l/(s·atm). The keyboard controller drops RTS's forced
-  overcharge in II and its stabiliser removes an overcharge at 0.12 atm/min.
-  In I the main reservoir also feeds the pipe straight through the wide
-  channel, past the relay (80 l/(s·atm), at most 80 l·atm/s, till the two
-  stand equal), and the relay lets nothing out: the pipe at the engine runs
-  ahead of the УР, the faster the shorter the train (testers 2026-11-19: on
-  the ЭП1 and the ЭД4М it rose with the УР; v0.28.1's 600 / 500 made it
-  leap to the main reservoir even with 60 cars). Every valve: the keyboard's,
+  (400 l/(s·atm), 250 l·atm/s feed, 80 vent; 20 / 50 / 20 until
+  2026-11-13, the feed 150 until 2026-12-04: with the pipe's turbulent
+  friction it holds the leading section at 2.8 with the trailing one's end
+  cock open), fed from the main reservoir; VI vents at 50 l/(s·atm). The
+  keyboard controller drops RTS's forced overcharge in II and its
+  stabiliser removes an overcharge at 0.12 atm/min. In I the main
+  reservoir also feeds the pipe straight through the wide channel, past
+  the relay (130 l/(s·atm), at most 130 l·atm/s, till the two stand equal;
+  80 / 80 until 2026-11-26, 160 / 160 until 2026-12-04), and the relay
+  lets nothing out: the pipe at the engine runs ahead of the УР, the
+  faster the shorter the train (testers 2026-11-19: on the ЭП1 and the
+  ЭД4М it rose with the УР; v0.28.1's 600 / 500 made it leap to the main
+  reservoir even with 60 cars). After 2 s of I: 7 cars' pipe 1.8 atm over
+  the УР, 10 cars' 1.4, 60 cars' 1.4. Every valve: the keyboard's,
   openRTS's valve for a DLL and openRTS's cab brakes.
 - **Main reservoir:** the real volume (`AirBrakesMainResVolume` in litres
   when above 100, else cubic feet: the install has 1 .. 84 ft³ and 175 ..
@@ -1055,15 +1142,26 @@ The other two choices take the air after the valve from the model:
   2026-11-16 the whole train's ЗР started empty under the realistic air and
   charged for minutes, its cylinders filling no higher than it (the ЭП2Д
   from a running start: 0.43 in emergency, a V nothing; RTS's own air too).
+  A train with no engine (cars set out alone, a placement's wagons) starts
+  with its pipe, ЗР and РК empty since 2026-12-04 (testers: such cars had
+  them charged, as if a locomotive had stood at them); a train with an
+  engine at 5.0 / 4.8 as before (`simulation::Train`).
 - In both, the compressors are openRTS's (`compressor_rate`, the .eng's
   governor; after a cold start not before the train has power): the DLLs keep
-  RTS's main reservoir (its huge volume never drains; the ЭД9М's DLLs never
-  run a compressor and take their own air from it), and their
-  MainResRate is not taken. A DLL with a governor of its own tells it by
-  the sound codes 12 / 13 (MSTS's compressor on / off): from its 12 the
-  compressor runs on to its 13 past the .eng's cut-out, at most 1 atm over
-  it and 10 atm (2026-11-22: the ВЛ10's DLL posts 12 at 7.5 and 13 at 9.0
-  atm; by the .eng's 8.7 its КТ-6 sounded for good). An engine releasing its own brake (EngineFlags
+  RTS's main reservoir (its huge volume never drains), and their
+  MainResRate is not taken as the reservoir's. A DLL with a governor of its
+  own tells it by the sound codes 12 / 13 (MSTS's compressor on / off): from
+  its 12 the compressor runs on to its 13 past the .eng's cut-out, at most
+  1 atm over it and 10 atm (2026-11-22: the ВЛ10's DLL posts 12 at 7.5 and
+  13 at 9.0 atm; by the .eng's 8.7 its КТ-6 sounded for good). Since
+  2026-12-04 (testers: the compressor charged without its switch or
+  converter on) the .eng's governor runs no car whose DLL runs its own:
+  one whose sound scripts start a compressor's loop by discrete codes
+  (12 / 13, the ЭП1's 101 / 102) charges only while its DLL's code says so,
+  and one without such codes that has charged its main reservoir itself
+  (MainResRate > 0, RTS's only compressor; the ЧС2's) only while it does.
+  The governor is left for DLLs that show neither (open: the ЭД9М's motor
+  cars, without such codes, still charge by it). An engine releasing its own brake (EngineFlags
   1, the 254 in I) vents its cylinder as in the RTS model, and, as RTS
   (`0x5031D8`), the bit is cleared once the cylinder is empty (bit 2 with
   the independent brake's): the ВЛ80Т's master sets its second section's
@@ -1080,7 +1178,7 @@ The other two choices take the air after the valve from the model:
 
 Measured (`--brake 60 "1,5VL10k-1654+943b" rzd_poluvag17_96vag_7906t_1322m`,
 99 cars, 8182 t, 1372 m; on 2026-11-01, with the soft relay of then: since
-2026-11-13 the relay is stiff (0.4 m³/(s·atm), feed 150 l·atm/s, exhaust 80),
+2026-11-13 the relay is stiff (0.4 m³/(s·atm), feed 150 l·atm/s, 250 since 2026-12-04, exhaust 80),
 so the pipe at the engine follows the УР within seconds and these release
 times are no longer its figures; the consist is not in the installations at
 hand to measure again):
@@ -1102,7 +1200,15 @@ the realistic air.
 
 Charging the same 60 loaded gondolas behind a two-section ВЛ80С
 (`openrts-train-check <root> --charge 60 <engine>... <wagon> [--realistic]`;
-`--auto-mode` gives the freight cars the auto mode 265А-1; the valve in II, 5.0 atm):
+`--auto-mode` gives the freight cars the auto mode 265А-1; the valve in II, 5.0 atm;
+it also prints the emergency, service and release waves as Крылов measures
+them, §10: the train's length over the time from the handle to the last
+car's cylinder starting to fill, or to fall, and the speed along the
+wagons as before 2026-12-04; with `--realistic` also Т07, the last car's
+end cock open 7 s, every 2 s and after it is shut; the freight
+locomotives' 483 come from the stock pack, `--mount` a folder with
+`TRAINS/OPENRTS/STOCK/*.luau` from `packs/stock` when the tool runs
+outside the viewer's folder; the table below is of 2026-11-01's air):
 
 | | RTS's model | realistic |
 |---|---|---|
@@ -1360,7 +1466,8 @@ The train emits events for sound and, later, signals:
 - **Animation:**
   - wheel nodes rotate by distance / wheel radius;
   - bogie nodes turn to their traveller's heading relative to the car body;
-  - freight animation (`FreightAnim`) is shown static.
+  - freight animation (`FreightAnim`, the consist's and the car's own) is
+    shown static (`docs/train-systems.md`).
 - **Lights and pantographs** came with step 5: from the DLL, else by RTS's
   default logic from the `.eng` (`docs/train-systems.md`).
 

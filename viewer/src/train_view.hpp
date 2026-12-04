@@ -1733,6 +1733,23 @@ private:
         float left{};
     };
     std::optional<Repair> repair_;
+    // The pipe's continuity check (testers 2026-12-04; Инструкция 808-2022
+    // ПКБ ЦВ, приложение К gives 8-10 s, the testers 5-7 s): from the
+    // Train window or the car menu, the free end's cock shut again when the
+    // time is up.
+    struct EndCockTest {
+        std::uint64_t train{};
+        std::size_t car{};
+        bool front = true;
+        float left{};
+    };
+    static constexpr float end_cock_test_time = 7.0f; // s (the testers: 5-7, what the check needs, 7 for the 418 to light surely; the norm 8-10)
+    std::vector<EndCockTest> end_cock_tests_;
+    void step_end_cock_tests(float elapsed);
+    // The free end's cock opened for the continuity check (the car menu's item 18
+    // or the Train window's button), sent to the others in a network game.
+    void start_end_cock_test(std::uint64_t train, std::size_t car, bool front);
+    void draw_end_cock_test(const simulation::Train& train, std::size_t driven);
     // The car menu's "Cargo information" (RTS 0x502680: a message for 30 s).
     std::string cargo_text_;
     float cargo_time_{};

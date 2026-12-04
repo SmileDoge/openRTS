@@ -501,15 +501,19 @@ struct Train::Impl {
 Train::Train(std::vector<CarSetup> cars, const TrainSettings settings)
     : impl_(std::make_unique<Impl>()), settings_(settings), id_(next_train_id++) {
     settings_.coupler_substeps = std::clamp<std::uint32_t>(settings_.coupler_substeps, 1, 8);
+    // Cars put down without a locomotive start with no air: their pipe, ЗР
+    // and РК at 0 till an engine couples and charges them (testers
+    // 2026-12-04: "при спавне отдельных вагонов у них заряжены РК и ЗР").
+    const bool has_engine = std::any_of(cars.begin(), cars.end(), [](const CarSetup& s) { return s.definition && s.definition->engine; });
     for (const auto& setup : cars) {
         CarState car{.definition = setup.definition, .id = setup.id, .flipped = setup.flipped, .handbrake = setup.handbrake};
         for (std::size_t k = 0; k < 2; ++k) {
             car.shoes[k] = setup.shoes[k] != formats::BrakeShoe::unknown || !setup.definition ? setup.shoes[k] : shoe_of(*setup.definition);
         }
-        // Brakes start charged (RTS's initial state is not traced).
-        car.pipe = 5.0f;
-        car.auxiliary = 4.8f;
-        car.control = 4.8f;
+        // A train with an engine starts charged (RTS's initial state is not traced).
+        car.pipe = has_engine ? 5.0f : 0.0f;
+        car.auxiliary = has_engine ? 4.8f : 0.0f;
+        car.control = has_engine ? 4.8f : 0.0f;
         car.charging_pipe = 0.0f;
         if (setup.definition && setup.definition->engine) {
             // Charged to the governor's cut-out (a cold start empties it).

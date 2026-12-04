@@ -4,6 +4,7 @@
 // distance, a number no station has and 99 "без ЭК"; driven through the
 // station as the switches lie, a track entered that it does not take leaves
 // the ЭК at the other track's signal and comes back near a station with it.
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -239,6 +240,47 @@ int main(int argc, char* argv[]) {
     check(simulation::ElectronicMap::track_number("1БП") == 1 && simulation::ElectronicMap::track_number("21") == 21
               && simulation::ElectronicMap::track_number("Н Албаши") == 0 && simulation::ElectronicMap::track_number("99") == 0,
           "the track numbers of the names");
+
+    // The station routes' table (MapRoute, 2026-12-04): every route laid;
+    // Албаши's "Н => НМ1 => 3 путь" from the line to its track 3 through
+    // the entry Н, the route signal НМI and the track's exit Н3 (past the
+    // track's point), off the straight at one facing switch, 43 km/h.
+    {
+        check(map.table_routes() > 0 && map.routes().size() >= map.table_routes(),
+              "the station routes laid: " + std::to_string(map.routes().size()) + " ways of " + std::to_string(map.table_routes()) + " routes");
+        const auto table_units = formats::rts_signal_units(db, database);
+        const auto signal_name = [&](const std::uint32_t object) -> std::string {
+            if (object >= table_units.size() || table_units[object] < 0) return "?";
+            return database.signal_units[static_cast<std::size_t>(table_units[object])].name;
+        };
+        const simulation::MapRoute* into3 = nullptr;
+        for (const auto& r : map.routes())
+            if (r.station == "Албаши" && r.name == "Н => НМ1 => 3 путь" && !r.reverse) into3 = &r;
+        check(into3 != nullptr, "Албаши's route Н => НМ1 => 3 путь laid");
+        if (into3) {
+            // One name a signal: the test's signals are the TDB's heads
+            // (НМI's three, Н3's two), the game's one a signal (map_signals).
+            std::string names, last;
+            for (const auto& s : into3->signals) {
+                const auto name = signal_name(s.object);
+                if (name != last) names += (names.empty() ? "" : " ") + name;
+                last = name;
+            }
+            check(names == "Н НМI Н3", "its signals in order: " + names);
+            check(into3->from_line && into3->to_track && map.tracks()[*into3->to_track].name == "3"
+                      && map.tracks()[*into3->to_track].station == "Албаши",
+                  "from the line to Албаши's track 3");
+            check(into3->turns.size() == 1 && into3->turns[0].facing && std::abs(into3->turns[0].speed * 3.6f - 43.0f) < 0.5f,
+                  "one facing switch off the straight, 43 km/h: " + std::to_string(into3->turns.size()));
+            if (into3->to_track) {
+                const auto into = map.routes_into(*into3->to_track);
+                check(std::find(into.begin(), into.end(), into3) != into.end(), "among the routes into track 3");
+                bool out = false;
+                for (const auto* r : map.routes_out_of(*into3->to_track)) out = out || r->to_line;
+                check(out, "a route out of track 3 onto the line");
+            }
+        }
+    }
 
     // Albashi's entry from Староминская, the way into the station: the one
     // its track 1 is ahead on.

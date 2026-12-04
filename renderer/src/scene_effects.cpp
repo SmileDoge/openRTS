@@ -285,6 +285,24 @@ struct Texture {
     return {position, radius};
 }
 
+// What the clusters weigh a light by (effects/light_clusters): its light at
+// a distance as the shaders give it (light_shapes.wgsl). x the reference
+// distance (Size.z x Attenuation.y), y its reach, z its brightness, w the
+// fall-off: 0 RTS's (linear past the reference, display space), 1
+// physical (the inverse square from the reference), 2 photometric (the
+// inverse square from 1 m, linear).
+[[nodiscard]] glm::vec4 light_weight_params(const ModelExtraLight& light, const bool physical) {
+    const float reference = (std::max)(light.size.z * light.attenuation.y, 0.01f);
+    const float reach = (std::max)(light.size.z * (light.attenuation.y + light.attenuation.z), reference);
+    if (light.photometric.w > 0.5f)
+        return {reference, reach, (std::max)({light.photometric.x, light.photometric.y, light.photometric.z}), 2.0f};
+    if (physical) {
+        const auto lit = linear(light.diffuse);
+        return {reference, reach, (std::max)({lit.x, lit.y, lit.z}), 1.0f};
+    }
+    return {reference, reach, (std::max)({light.diffuse.x, light.diffuse.y, light.diffuse.z}), 0.0f};
+}
+
 } // namespace
 
 std::pair<glm::vec3, float> light_bounding_sphere(const ModelExtraLight& light) {
@@ -1210,7 +1228,7 @@ struct SceneEffects::Impl {
         {
             std::array<WGPUBindGroupEntry, 4> entries{};
             entries[0] = {.binding = 0, .buffer = uniform, .size = sizeof(EffectsUniform)};
-            entries[1] = {.binding = 1, .buffer = spheres, .size = sizeof(glm::vec4) * 3 * max_lights};
+            entries[1] = {.binding = 1, .buffer = spheres, .size = sizeof(glm::vec4) * 4 * max_lights};
             entries[2] = {.binding = 2, .buffer = counts, .size = sizeof(std::uint32_t) * cluster_count};
             entries[3] = {.binding = 3, .buffer = indices, .size = sizeof(std::uint32_t) * cluster_count * cluster_capacity};
             const WGPUBindGroupDescriptor descriptor{.layout = cluster_layout, .entryCount = entries.size(), .entries = entries.data()};
@@ -1619,7 +1637,7 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
 
     impl.uniform = make_buffer(device, WGPUBufferUsage_Uniform, sizeof(EffectsUniform));
     impl.lights = make_buffer(device, WGPUBufferUsage_Storage, sizeof(detail::GpuLight) * max_lights);
-    impl.spheres = make_buffer(device, WGPUBufferUsage_Storage, sizeof(glm::vec4) * 3 * max_lights);
+    impl.spheres = make_buffer(device, WGPUBufferUsage_Storage, sizeof(glm::vec4) * 4 * max_lights);
     impl.counts = make_buffer(device, WGPUBufferUsage_Storage, sizeof(std::uint32_t) * cluster_count);
     impl.indices = make_buffer(device, WGPUBufferUsage_Storage, sizeof(std::uint32_t) * cluster_count * cluster_capacity);
     const WGPUSamplerDescriptor sampler{
@@ -1786,7 +1804,7 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
     frame.clusters[0] = cluster_x;
     frame.clusters[1] = cluster_y;
     frame.clusters[2] = cluster_z;
-    frame.clusters[3] = cluster_capacity;
+    frame.clusters[3] = std::clamp(s.lamps_per_cluster, 4u, cluster_capacity);
     frame.cluster_params = glm::vec4{std::ceil(static_cast<float>(view.width) / cluster_x), std::ceil(static_cast<float>(view.height) / cluster_y),
                                      scale, -scale * std::log(cluster_near)};
     impl.light_count = 0;
@@ -1811,16 +1829,17 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
         std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
         const auto count = (std::min)(candidates.size(), static_cast<std::size_t>(max_lights));
         std::vector<detail::GpuLight> packed(count);
-        std::vector<glm::vec4> spheres(3 * count, glm::vec4{0.0f, 0.0f, 0.0f, -1.0f});
+        std::vector<glm::vec4> spheres(4 * count, glm::vec4{0.0f, 0.0f, 0.0f, -1.0f});
         impl.packed_lights.clear();
         for (std::size_t i = 0; i < count; ++i) {
             detail::pack_light(packed[i], *candidates[i].light);
             impl.packed_lights.push_back(*candidates[i].light);
-            spheres[3 * i] = glm::vec4{glm::vec3(view.view * glm::vec4{candidates[i].centre, 1.0f}), candidates[i].radius};
+            spheres[4 * i] = glm::vec4{glm::vec3(view.view * glm::vec4{candidates[i].centre, 1.0f}), candidates[i].radius};
             if (const auto cone = extra_light_cone(*candidates[i].light)) {
-                spheres[3 * i + 1] = glm::vec4{glm::vec3(view.view * glm::vec4{cone->apex, 1.0f}), cone->reach};
-                spheres[3 * i + 2] = glm::vec4{glm::normalize(glm::vec3(view.view * glm::vec4{cone->axis, 0.0f})), cone->tangent};
+                spheres[4 * i + 1] = glm::vec4{glm::vec3(view.view * glm::vec4{cone->apex, 1.0f}), cone->reach};
+                spheres[4 * i + 2] = glm::vec4{glm::normalize(glm::vec3(view.view * glm::vec4{cone->axis, 0.0f})), cone->tangent};
             }
+            spheres[4 * i + 3] = light_weight_params(*candidates[i].light, physical_light_falloff());
         }
         impl.light_count = s.clustered_lights ? static_cast<std::uint32_t>(count) : 0u;
         if (impl.light_count > 0) {

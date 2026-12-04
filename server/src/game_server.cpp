@@ -2892,8 +2892,21 @@ bool GameServer::regroup_dlls(Train& t, const DllStates& states, const bool fres
     } else {
         t.run.train->set_brake_model(simulation::BrakeModel::realistic);
         trainplugin::LegacyConsist::set_without_brakes_dll(true);
+        // A train just taken starts as its record says (0 cold, 1 on, else
+        // running), as a player's openRTS starts it (NetSession, TrainView):
+        // started running, its brakes came off and one put down on a grade
+        // rolled away (2026-12-04). Cold: its main reservoirs empty, as there.
+        const int start = !fresh ? -1 : t.record.state == 0 ? 0 : t.record.state == 1 ? 1 : -1;
+        if (start == 0) {
+            auto& train = *t.run.train;
+            for (std::size_t i = 0; i < train.cars().size(); ++i) {
+                const auto& c = train.cars()[i];
+                train.set_air(i, {.pipe = c.pipe, .charging_pipe = c.charging_pipe, .cylinder = c.cylinder, .auxiliary = c.auxiliary,
+                                  .control = c.control, .main_reservoir = 0.0f});
+            }
+        }
         std::string status;
-        t.dlls = trainplugin::LegacyDriver::attach(*impl.vfs, cars, *t.run.train, status, -1, &impl.route, fresh);
+        t.dlls = trainplugin::LegacyDriver::attach(*impl.vfs, cars, *t.run.train, status, start, &impl.route, fresh);
         if (!t.dlls) {
             impl.note(trf("train %s: its DLLs: %s", id.c_str(), status.c_str()));
             return false;
@@ -2945,22 +2958,12 @@ void GameServer::make_route_data() {
     if (!impl.route_database) return;
     impl.item_unit = formats::rts_signal_units(impl.network.database(), *impl.route_database);
     if (!impl.signals) return;
-    std::vector<simulation::MapSignal> signals;
-    std::set<std::uint32_t> taken;
-    for (const auto& head : impl.signals->heads()) {
-        if (!head.placed || !head.type || head.type->function != formats::SignalFunction::normal) continue;
-        // A shunting signal (М36) described as a train one: not the map's.
-        if (head.track_item < impl.item_unit.size()) {
-            const auto u = impl.item_unit[head.track_item];
-            if (u >= 0 && static_cast<std::size_t>(u) < impl.route_database->signal_units.size()
-                && simulation::shunting_signal_name(impl.route_database->signal_units[static_cast<std::size_t>(u)].name))
-                continue;
-        }
-        if (!taken.insert(head.object).second) continue;
-        signals.push_back({.object = head.object, .node = head.node, .offset = head.offset, .forward = head.forward});
-    }
-    impl.electronic_map = std::make_unique<simulation::ElectronicMap>(impl.network, *impl.route_database, std::move(signals));
-    impl.note(trf("KLUB electronic map for the trains the server runs: %zu station tracks", impl.electronic_map->tracks().size()));
+    auto signals = simulation::map_signals(*impl.signals, impl.item_unit, *impl.route_database);
+    // The station routes as the session laid them (the same database).
+    impl.electronic_map =
+        std::make_unique<simulation::ElectronicMap>(impl.network, *impl.route_database, std::move(signals), impl.station_routes);
+    impl.note(trf("KLUB electronic map for the trains the server runs: %zu station tracks, %zu station route ways (the table's %zu routes)",
+                  impl.electronic_map->tracks().size(), impl.electronic_map->routes().size(), impl.electronic_map->table_routes()));
 }
 
 bool GameServer::run_by_server(const std::uint32_t id, const bool server, std::string& error, const bool chosen) {

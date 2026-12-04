@@ -56,6 +56,11 @@ struct SceneEffectSettings {
     // à-trous after the frames averaged); off: the frames' average alone.
     bool ray_sky_denoise = true;
     bool clustered_lights = true;
+    // The lamps a cluster keeps at most (4..64), the brightest there
+    // (effects/light_clusters): each costs every pixel of it. A station lit
+    // by floodlights with a reach of 150-300 m put 64 on every pixel (testers
+    // 2026-12-04: 101 ms on an RX 580).
+    std::uint32_t lamps_per_cluster = 24;
     bool ambient_occlusion = true;
     // The occlusion's quality. High: two slices of six steps each way at the
     // frame's size, then a 5 x 5 blur. Low: a quarter of the pixels (half

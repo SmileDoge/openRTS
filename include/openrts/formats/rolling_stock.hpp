@@ -61,6 +61,10 @@ struct ConsistFreight {
     float volume{};                    // FreightAnimVolume, m³
     std::string cargo_type;            // FreightAnimCargoType
     std::int32_t cargo_id{};           // FreightAnimCargoID
+    // FreightAnimRemove ( ): not an object; takes the .wag's own FreightAnim
+    // off the car (RTS: "remove one of the standard FreightAnims written in
+    // the car's .wag"), the one of its shape, or any when it names none.
+    bool remove = false;
 };
 
 struct ConsistEntry {
@@ -372,7 +376,12 @@ struct WagonDefinition {
     std::string display_name;
     WagonKind kind = WagonKind::unknown;
     std::string shape;          // RTSWagonShape, else WagonShape
-    std::string freight_shape;  // FreightAnim
+    // FreightAnim ( shape Y1 Y2 ): a shape drawn with the car's, where the
+    // car's own is (its cargo, details, a shadow under it); its .rtswag's
+    // first. Y1 / Y2 (RTS: the shift empty and full) are not read: the
+    // content models the shape in place and writes "0 0", "1 1", "0.01 1",
+    // "3.25 3.25" alike.
+    std::string freight_shape;
     float width{}, height{}, length{}; // Size, m
     float mass{};               // kg (RTS reads tonnes)
     float wheel_radius{};       // m

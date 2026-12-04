@@ -749,7 +749,8 @@ draw it.
   same defaults.
 - The station routes: below.
 
-**Station routes** (`server::StationRoutes`, `GameServer::add_segment`;
+**Station routes** (`simulation::StationRoutes`, the server's until
+2026-12-04, now the КЛУБ's map's too; `GameServer::add_segment`;
 how RTS does it: `reverse/dispatcher.md`, "Station routes and segments"):
 - At the load the route database's route points are put on the track
   (within 3 m) and each station route's path is laid from its start point

@@ -1749,6 +1749,16 @@ public:
                 remember("effect_clusters", panel.effects.clustered_lights ? "1" : "0");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", tr("Every lamp and headlight near the camera lights the scene, not RTS's nine a ring."));
+            // The lamps a point takes at most, the brightest there (testers
+            // 2026-12-04: a station of floodlights, 101 ms on an RX 580).
+            if (panel.effects.clustered_lights) {
+                int lamps = static_cast<int>(panel.effects.lamps_per_cluster);
+                ImGui::SetNextItemWidth(200.0f);
+                if (ImGui::SliderInt(tr("Lamps a point takes, the brightest (fewer: faster)"), &lamps, 4, 64)) {
+                    panel.effects.lamps_per_cluster = static_cast<std::uint32_t>(lamps);
+                    remember("lamps_per_cluster", std::to_string(lamps));
+                }
+            }
             {
                 int lamp_shadows = static_cast<int>(panel.effects.lamp_shadows);
                 ImGui::SetNextItemWidth(200.0f);
@@ -2334,6 +2344,7 @@ struct CameraInput {
     std::array<bool, 14> train_keys_down{};
     std::vector<KeyEvent> key_events; // since the last scene_input()
     std::set<int> keys_held;          // pressed by the events, not yet released by them
+    std::set<int> window_keys;        // pressed with Ctrl over a window, not yet let go: the DLLs' keyboard is off
     bool keyboard_captured = false;   // the scene takes the keyboard (cab keys)
     bool on_foot = false;             // the engineer stands or walks (not in a chair): W A S D walk
     bool action_at_hand = false;      // on foot, something for Enter where he stands (E does it, key_layout.hpp)
@@ -2528,6 +2539,18 @@ void on_key([[maybe_unused]] GLFWwindow* window,
             [[maybe_unused]] const int mods) {
 #ifdef OPENRTS_HAS_IMGUI
     ImGui_ImplGlfw_KeyCallback(window, key, scancode, action, mods);
+    // A key pressed with Ctrl over a window is the window's (Track control's
+    // Ctrl+T teleport): the locomotives' DLLs, which read the keyboard
+    // themselves, do not see it till it is let go (testers 2026-12-04: a
+    // teleport by Ctrl+T switched the cab's T switch over unseen).
+    // Nor do the cab's keys (a cab's own Ctrl+T).
+    if (auto* input = camera_input(window)) {
+        if (action == GLFW_PRESS && (mods & GLFW_MOD_CONTROL) != 0 && ImGui::GetIO().WantCaptureMouse) {
+            input->window_keys.insert(key);
+            return;
+        }
+        if (action == GLFW_RELEASE) input->window_keys.erase(key);
+    }
     if (ImGui::GetIO().WantCaptureKeyboard) return;
 #endif
     if (action == GLFW_REPEAT) return;
@@ -3811,6 +3834,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         const auto has = [&](const char* name) { return list.find(name) != std::string::npos; };
         panel.effects.shadows = has("shadows");
         panel.effects.clustered_lights = has("clusters");
+        // lamps4..lamps64: the lamps a point takes at most.
+        if (const auto at = list.find("lamps"); at != std::string::npos)
+            panel.effects.lamps_per_cluster = static_cast<std::uint32_t>(std::clamp(std::atoi(list.c_str() + at + 5), 4, 64));
         panel.effects.ambient_occlusion = has("ao");
         panel.effects.aerial_perspective = has("aerial");
         panel.effects.show_occlusion = has("show-ao");
@@ -4080,8 +4106,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
         }
         if (const auto view_camera = capture_view()) frame_input.light_eye = view_camera->eye();
+        std::erase_if(input.window_keys, [&](const int key) { return glfwGetKey(window.get(), key) != GLFW_PRESS; });
         frame_input.keyboard = glfwGetWindowAttrib(window.get(), GLFW_FOCUSED) == GLFW_TRUE && glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) == GLFW_FALSE
-                               && !ImGui::GetIO().WantTextInput;
+                               && !ImGui::GetIO().WantTextInput && input.window_keys.empty();
         if (capture && !capture_switched && glfwGetTime() - capture_start >= options.capture_at * 0.5) {
             if (options.capture_cab) scene.enter_cab();
             if (options.capture_menu) frame_input.car_menu = true;

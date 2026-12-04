@@ -1046,6 +1046,7 @@ ConsistDefinition parse_consist(const std::string_view bytes) {
             if (auto volume = values(t, "freightanimvolume", anim); volume.found()) f.volume = static_cast<float>(volume.atof());
             f.cargo_type = values(t, "freightanimcargotype", anim).token();
             if (auto id = values(t, "freightanimcargoid", anim); id.found()) f.cargo_id = rts_atoi(id.here());
+            f.remove = rts_find(t, "freightanimremove", anim).has_value();
             entry.freight.push_back(std::move(f));
         }
         if (!entry.name.empty()) consist.entries.push_back(std::move(entry));

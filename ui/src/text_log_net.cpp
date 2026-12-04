@@ -102,6 +102,11 @@ constexpr TextPair texts[] = {
     {"net: help on train %u (%s): ended", "сеть: помощь в поезде %u (%s): закончена"},
     {", seat %u", ", место %u"},
     {"the train is not here", "поезда здесь нет"},
+    {"no such train of another player here", "здесь нет такого поезда другого игрока"},
+    {"%s: not taken as the helper.", "%s: в помощники не взяли."},
+    {"Train %u: nobody in the game drives it with openRTS, no way aboard.", "Поезд %u: его не ведёт никто из игроков openRTS, войти нельзя."},
+    {"Train %u stands: its engineer's openRTS is not in the game.", "Поезд %u стоит: openRTS его машиниста не в игре."},
+    {"Could not get aboard train %u: %s", "Не удалось войти в поезд %u: %s"},
     {"net: cannot help here: %s", "сеть: помогать здесь нельзя: %s"},
     // Cars handed over.
     {"net: handover of train %u: not a train of ours here", "сеть: передача поезда %u: наш поезд здесь не найден"},

@@ -23,21 +23,65 @@ constexpr float pipe_area = 0.0008f;
 // then the flow was q = k·V·Δp (k = 200 1/s) alone: no front, a 16-car
 // train's tail braked 0.25 s after its head (1366 m/s), a 100-car freight
 // train's tail never released in II.
-// r from a 100-car loaded freight train with ВР 483 (openrts-train-check
-// --charge, docs/train.md): full service fills the first car's cylinder to
-// 90 % in 18.6 s and the last's in about 48 s (Крылов, table 9: 18 and 48
-// s to 0.35 MPa); II releases the last in about 41 s (60 s); its pipe
-// charges from empty in II to 4.5 at the tail in about 525 s (614 before).
-// Its brake wave is about 385 m/s (Крылов: 270), a 16-car passenger train's
-// about 550 (120): over 342 m the pipe passes a change in about a second,
-// and a stiffer pipe that slowed it would leave a long freight train
-// uncharged for half an hour.
+// Since 2026-12-04 (the testers' note on an open end cock) the friction is
+// R·q plus a turbulent part (below); with it a 100-car loaded freight train
+// with ВР 483 (openrts-train-check --charge, docs/train.md): full service
+// fills the first car's cylinder to 90 % in 18.6 s and the last's in 45.0 s
+// (Крылов, table 9: 18 and 48 s to 0.35 MPa; 46.8 with r 0.025 alone); II
+// releases the last in 42.4 s (60 s; 40.9); its pipe charges from empty in
+// II to 4.5 at the tail in 653 s (614; 516). Its service brake wave is
+// about 385 m/s (Крылов: 270), a 16-car passenger train's about 550 (120):
+// a stiffer pipe that slowed it would leave a long freight train uncharged
+// for half an hour.
 constexpr float sound_speed = 330.0f;      // m/s
-constexpr float pipe_resistance = 0.025f;  // atm·s/m³ per metre of pipe
+constexpr float pipe_resistance = 0.006f;  // atm·s/m³ per metre of pipe (0.025 till 2026-12-04)
+// The pipe's turbulent friction (2026-12-04): Darcy's Δp = f·(L/D)·ρv²/2,
+// D 32 mm, the air's density by its pressure: Δp = k·L·q·|q| / p (q
+// m³·atm/s, p absolute atm); k 4.0 is f 0.014, a smooth pipe at the flows
+// here (Re about 3·10⁵). Small at a service application's or a release's
+// flows, it chokes the large ones: with the trailing section's end cock
+// open the leading section stays at 2.8 and the trailing one falls to 1.1
+// in 0.8 s (the testers: 2.5-3.8 and 0.15-1.5); with a long train's tail
+// cock open the pipe empties from the tail and the fall comes on to the
+// head over seconds. With R alone (0.025) the pipe passed any flow, and an
+// open end emptied the whole train with the locomotive's pipe.
+constexpr float pipe_turbulence = 4.0f;    // atm²·s²/m⁶ per metre of pipe
 constexpr float max_substep = 1.0f / 600.0f; // s
-constexpr float wave_speed = 280.0f;       // m/s, the emergency accelerators' front
-constexpr float open_end_rate = 60.0f;     // 1/s, an open pipe end with its cock open
+// The emergency front, m/s, by the distributor of the car it reaches: a
+// train of 483s 290, of 292s 190 (Крылов, table 9 and §31; the length over
+// the time from the handle in VI to the last car's cylinder filling, 300
+// and 200 in openrts-train-check). 280 for every car until 2026-12-04.
+float emergency_wave_speed(const DistributorKind kind) { return kind == DistributorKind::vr483 ? 290.0f : 190.0f; }
+// A 292's emergency accelerator: it vents its car's pipe as 60 1/s × the
+// pipe's volume × its pressure (until 2026-12-04 an open end cock too).
+constexpr float open_end_rate = 60.0f;     // 1/s
 constexpr float accelerator_time = 3.0f;    // s an emergency accelerator vents the pipe
+// A 483 in emergency (no accelerator of its own): its discharge of the pipe
+// beside it, 0.5 atm at 5 atm/s, the front carried on as by the others
+// (testers 2026-12-04: with the trailing section's end cock open the
+// leading section's pipe fell to nothing with the rest, its accelerator
+// venting it for 3 s; the 483's additional discharge is about 0.05 MPa,
+// Асадченко).
+constexpr float discharge_483 = 0.5f;      // atm
+constexpr float discharge_483_rate = 5.0f; // atm/s
+
+// An open end cock to the atmosphere (testers' note 2026-12-04): the 190's
+// bore, 33 mm, discharge coefficient 0.7 (Асадченко; the note's 0.6..1.0),
+// as an orifice: choked while the pipe stands above 0.89 atm (the critical
+// ratio 0.528 for air), the subcritical flow below. m³·atm/s, the air as the
+// volume it takes at 1 atm and 20 °C: 0.74 at 5.3 atm (0.89 kg/s). Until
+// then 60 1/s × the car's pipe volume × the pressure, five times as much on
+// a 15 m car and more on a longer one.
+float end_cock_flow(const float pipe) {
+    const float up = pipe + 1.0f; // absolute, atm
+    if (up <= 1.0f) return 0.0f;
+    const float r = 1.0f / up;
+    constexpr float critical = 0.5283f;
+    if (r <= critical) return 0.11892f * up;
+    // Cd·A·p_atm/ρ_atm · sqrt(2γ/((γ−1)RT)), γ 1.4, R 287.05, T 293.15 K.
+    const float f = std::pow(r, 1.0f / 0.7f) - std::pow(r, 1.2f / 0.7f);
+    return 0.45951f * up * std::sqrt((std::max)(f, 0.0f));
+}
 constexpr float emergency_rate = -2.5f;    // atm/s: only a pipe vented right there fires by itself; the rest wait for the front
 // The 395 relay at the locomotive: flow from the main reservoir (or to the
 // atmosphere) towards the equalising reservoir, l·atm/s, with its capacity.
@@ -47,7 +91,11 @@ constexpr float emergency_rate = -2.5f;    // atm/s: only a pipe vented right th
 // distributors' (2026-11-13: at 0.02 m³/(s·atm) the ЭД9М's pipe lagged its
 // УР by 2 atm while charging and took minutes).
 constexpr float relay_gain = 0.40f;        // m³/(s·atm)
-constexpr float relay_feed = 0.150f;       // m³·atm/s
+// Its feed at most (0.150 till 2026-12-04): what holds the leading section
+// at 2.8 with the trailing one's end cock open (the testers' 2.5-3.8; with
+// 0.150 it fell to 1.7). No universal curve of the 394's feed is known (the
+// testers' note): this is the one measure fitted.
+constexpr float relay_feed = 0.250f;       // m³·atm/s
 constexpr float relay_vent = 0.080f;
 // I: the 395's wide channel from the main reservoir straight into the pipe,
 // past the relay (Крылов, «Автоматические тормоза подвижного состава»,
@@ -62,8 +110,12 @@ constexpr float relay_vent = 0.080f;
 // (train_test, "I by the train's length").
 // 2026-11-26, twice that (testers: with the ЭП1 and 7 cars, the ЭД2Т's 8,
 // the pipe rose in I as a freight train's of 50-60 cars).
-constexpr float direct_gain = 0.16f;       // m³/(s·atm)
-constexpr float direct_feed = 0.16f;       // m³·atm/s
+// 2026-12-04, 130 / 130 with the pipe's turbulent friction (it holds the
+// air at the engine): after 2 s of I 7 cars' pipe runs 1.8 atm ahead of the
+// УР (2.1 before), 10 cars' 1.4 (1.5), 60 cars' 1.4 (1.1); at 160 the 60
+// cars' rose to 6.6, a little short of the main reservoir.
+constexpr float direct_gain = 0.13f;       // m³/(s·atm)
+constexpr float direct_feed = 0.13f;       // m³·atm/s
 constexpr float emergency_valve = 0.050f;  // VI: m³/(s·atm) to the atmosphere
 
 float car_length(const CarState& car) {
@@ -178,7 +230,8 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             }
             const float length = 0.5f * (car_length(cars[i]) + car_length(cars[i + 1]));
             const float inertia = length / (sound_speed * sound_speed * pipe_area);
-            const float resistance = pipe_resistance * length;
+            const float absolute = 0.5f * (cars[i].pipe + cars[i + 1].pipe) + 1.0f;
+            const float resistance = pipe_resistance * length + pipe_turbulence * length * std::abs(q) / absolute;
             q = (q + h * (cars[i].pipe - cars[i + 1].pipe) / inertia) / (1.0f + h * resistance / inertia);
             flow[i] -= q * h;
             flow[i + 1] += q * h;
@@ -188,7 +241,9 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             // Open ends vent; every car leaks a little.
             const bool front_open = (car.pipe_ends & pipe_hose_front) && !(car.pipe_ends & pipe_cock_front);
             const bool rear_open = (car.pipe_ends & pipe_hose_rear) && !(car.pipe_ends & pipe_cock_rear);
-            if (front_open || rear_open) flow[i] -= open_end_rate * volume[i] * car.pipe * h;
+            // Each open end through its cock's bore (two when parted with both open).
+            const int open_ends = (front_open ? 1 : 0) + (rear_open ? 1 : 0);
+            if (open_ends > 0) flow[i] -= (std::min)(static_cast<float>(open_ends) * end_cock_flow(car.pipe) * h, car.pipe * volume[i]);
             if (car.definition) flow[i] -= car.definition->brakes.train_pipe_leak_rate * volume[i] * h;
             // Its wear's own leak, as the pipe's pressure drives it.
             if (car.wear.pipe_leak > 0.0f) flow[i] -= car.wear.pipe_leak / 60.0f * (car.pipe / 5.0f) * volume[i] * h;
@@ -197,7 +252,14 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             const bool accelerator_off = air_[i].type != DistributorKind::vr483 &&
                                          car.distributor.plug == DistributorPlug::no_accelerator;
             if (air_[i].accelerator > 0.0f) {
-                if (!accelerator_off) flow[i] -= open_end_rate * volume[i] * car.pipe * h;
+                if (air_[i].type == DistributorKind::vr483) {
+                    // A 483: its own short discharge, not an accelerator's.
+                    const float drop = (std::min)(air_[i].discharge, discharge_483_rate * h);
+                    flow[i] -= drop * volume[i];
+                    air_[i].discharge -= drop;
+                } else if (!accelerator_off) {
+                    flow[i] -= open_end_rate * volume[i] * car.pipe * h;
+                }
                 air_[i].accelerator -= h;
             }
             // The driver's valve of a locomotive working the pipe (395 relay).
@@ -256,10 +318,18 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             // The front starts where the pipe is opened: an open end (a
             // parted train, an uncoupled hose) or the driver's valve in VI;
             // it reaches the other cars at the wave speed (the flow model
-            // alone would carry it faster than sound).
+            // alone would carry it faster than sound). At an open end only
+            // an emergency accelerator starts it, a 292's (a 305's) not
+            // plugged off: a 483 has none and brakes by its own pipe
+            // (testers' note 2026-12-04, Т07: the tail's end cock opened for
+            // 8-10 s is no emergency of the whole train; the wagons that
+            // brake come of the pipe at each. Until then a 483 at an open
+            // end started the front too, and every wagon went into
+            // emergency).
             const bool end_open = ((car.pipe_ends & pipe_hose_front) && !(car.pipe_ends & pipe_cock_front)) ||
                                   ((car.pipe_ends & pipe_hose_rear) && !(car.pipe_ends & pipe_cock_rear));
-            if (!a.emergency && end_open && rate <= emergency_rate) a.emergency = true;
+            const bool accelerator = a.type != DistributorKind::vr483 && car.distributor.plug != DistributorPlug::no_accelerator;
+            if (!a.emergency && accelerator && end_open && rate <= emergency_rate) a.emergency = true;
             // The driver's valve in VI starts the front at its own locomotive.
             if (!a.emergency && i < inputs.has_controller->size() && (*inputs.has_controller)[i] && demands[i].emergency)
                 a.emergency = true;
@@ -268,9 +338,11 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 // carried by the accelerators while they vent (a car still
                 // in emergency once its accelerator has closed sends no new
                 // front: a neighbour that charged again stays released).
-                const float delay = car_length(car) / wave_speed;
-                if (i > 0 && inputs.joined[i - 1] && !air_[i - 1].emergency && air_[i - 1].wave < 0.0f) air_[i - 1].wave = delay;
-                if (i + 1 < n && inputs.joined[i] && !air_[i + 1].emergency && air_[i + 1].wave < 0.0f) air_[i + 1].wave = delay;
+                const auto delay = [&](const std::size_t j) {
+                    return 0.5f * (car_length(car) + car_length(cars[j])) / emergency_wave_speed(air_[j].type);
+                };
+                if (i > 0 && inputs.joined[i - 1] && !air_[i - 1].emergency && air_[i - 1].wave < 0.0f) air_[i - 1].wave = delay(i - 1);
+                if (i + 1 < n && inputs.joined[i] && !air_[i + 1].emergency && air_[i + 1].wave < 0.0f) air_[i + 1].wave = delay(i + 1);
             }
             // The distributor: the car's script, else the built-in one.
             const auto kind = a.type;
@@ -349,7 +421,10 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             // A script may start the emergency front itself.
             if (state.emergency) a.emergency = true;
             // Gone into emergency: its accelerator opens for 3 s.
-            if (a.emergency && !was_emergency) a.accelerator = accelerator_time;
+            if (a.emergency && !was_emergency) {
+                a.accelerator = accelerator_time;
+                a.discharge = discharge_483;
+            }
             // Recovery: once the pipe is charged again the car leaves emergency.
             if (a.emergency && p > 3.5f && rate > 0.0f) a.emergency = false;
             // Its cylinder leaks (wear). A 483 keeps it filled from its ЗР,

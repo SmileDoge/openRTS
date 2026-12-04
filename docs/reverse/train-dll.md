@@ -933,6 +933,13 @@ without compliance and RTS refuses it too.
     like a controller (RTS clicks it every frame while held). Upward
     crossings fire `Switched` at once (RTS's check in `0x437E64` only sees
     downward ones; its cab update catches up the others).
+  - **Keys** (`0x437AA4`, `0x414340`, CONFIRMED): a key steps any switch
+    one position, `PRECISE` ones too, and a held key once per KeyDelay;
+    `PRECISE` and `SwitchPrecision` are the mouse's only
+    (`RTSFileReference`). openRTS from v0.48.3 to v0.56.0 dragged a
+    `PRECISE` switch by its keys, 1.5 positions a second: the ВЛ82м's
+    controller (`PRECISE CONTROLLERY`) took some eight presses a position,
+    stood between two and clicked every frame (testers 2026-12-04).
 - **`Switched` fires** from the cab update (`0x52586C`) when `State` differs
   from `SetState` and the switch's animation node has got there (at once
   without a shape); `State` := `SetState`, then `Switched(prev)`. A DLL

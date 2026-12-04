@@ -374,6 +374,8 @@ public:
         // The switch only on a DLL that ever sets it (some never do).
         const bool electric = engine_definition && engine_definition->kind == formats::EngineKind::electric;
         if (electric && out.engine.main_switch != 0) main_switch_seen_ = true;
+        const bool dll_pumps = out.engine.main_reservoir_rate > 0.01f;
+        if (dll_pumps) dll_pumps_seen_ = true;
         bool unfed = electric && ((inputs.line_voltage >= 0.0f && inputs.line_voltage < 1.0f) ||
                                   (main_switch_seen_ && out.engine.main_switch == 0));
         // A multiple unit's (a motor car with seats) compressors start some
@@ -392,6 +394,29 @@ public:
                                                                      .off + 1.0f)) {
             compressor_ = true;
             demands.main_reservoir_rate = simulation::compressor_delivery(inputs);
+        } else if (!compressor_codes_.on.empty()) {
+            // A DLL whose sound scripts start and stop a compressor's loop
+            // by codes of their own (the ЭП1's and the ЭП1М's 101 / 102)
+            // runs its compressor itself, behind its main switch and its
+            // compressor switch: openRTS's charges the main reservoir only
+            // while that sound is on. Until 2026-12-04 the .eng's governor
+            // ran it otherwise (testers: the ЭП1's main reservoir filled
+            // with the pantograph up and the main switch off; started cold,
+            // its DLL had not set its main switch yet, so it was not seen).
+            compressor_ = false;
+            demands.main_reservoir_rate = 0.0f;
+        } else if (dll_pumps_seen_) {
+            // A DLL without such codes that has charged its main reservoir
+            // itself (MainResRate > 0: RTS adds MainResRate · dt and runs no
+            // compressor of its own; the ЧС2's) runs its compressor: openRTS's
+            // charges only while the DLL's does, not by the .eng's governor
+            // (testers 2026-12-04: the compressor charged without its switch
+            // or converter on).
+            compressor_ = dll_pumps && inputs.main_reservoir < (std::min)(10.0f, simulation::compressor_range(inputs.definition && inputs.definition->engine
+                                                                                                                   ? &*inputs.definition->engine
+                                                                                                                   : nullptr)
+                                                                                         .off + 1.0f);
+            demands.main_reservoir_rate = compressor_ ? simulation::compressor_delivery(inputs) : 0.0f;
         } else {
             demands.main_reservoir_rate = simulation::compressor_rate(compressor_, inputs);
         }
@@ -404,7 +429,8 @@ public:
             if (!codes.empty() || air_trace_time_ >= 1.0f) {
                 air_trace_time_ = 0.0f;
                 std::cout << "air trace: MR " << inputs.main_reservoir << " compressor " << compressor_ << " dll's " << dll_compressor_
-                          << " dll MainResRate " << out.engine.main_reservoir_rate << " codes" << codes << std::endl;
+                          << " dll MainResRate " << out.engine.main_reservoir_rate << " panto " << static_cast<int>(out.engine.panto)
+                          << " main switch " << static_cast<int>(out.engine.main_switch) << " codes" << codes << std::endl;
             }
         }
         // The realistic air works the pipe. The DLL's TrainPipeRate counts
@@ -572,6 +598,9 @@ public:
     void save(simulation::StateWriter& out, const std::string_view prefix) const override {
         const std::string p(prefix);
         out.put(p + "valve", state_.equalising, state_.ep_target, valve_started_, compressor_, last_dll_ur_, dll_ur_known_);
+        // Its DLL's compressor sound and main switch as seen (a DLL put back
+        // with its compressor running sends no new code; since 2026-12-04).
+        out.put(p + "dll_compressor", dll_compressor_, main_switch_seen_, dll_pumps_seen_);
         const auto& b = brakes_state_;
         out.put(p + "cab_brakes", brakes_started_, b.valve.equalising, b.valve.ep_target, b.independent, b.cylinder_needle,
                 b.pipe_needle, b.sensor418_time, b.sensor418, b.last_pipe, b.started);
@@ -579,6 +608,7 @@ public:
     void restore(const simulation::StateReader& in, const std::string_view prefix) override {
         const std::string p(prefix);
         in.get(p + "valve", state_.equalising, state_.ep_target, valve_started_, compressor_, last_dll_ur_, dll_ur_known_);
+        in.get(p + "dll_compressor", dll_compressor_, main_switch_seen_, dll_pumps_seen_);
         auto& b = brakes_state_;
         in.get(p + "cab_brakes", brakes_started_, b.valve.equalising, b.valve.ep_target, b.independent, b.cylinder_needle,
                b.pipe_needle, b.sensor418_time, b.sensor418, b.last_pipe, b.started);
@@ -707,6 +737,7 @@ private:
     bool compressor_ = false;
     bool dll_compressor_ = false; // its DLL's compressor sound on (12, not yet 13)
     bool main_switch_seen_ = false; // its DLL has set its main switch on (ElectricEngine::MainSwitch)
+    bool dll_pumps_seen_ = false;   // its DLL has charged its main reservoir itself (MainResRate > 0)
     float fed_time_ = 0.0f;         // s its main switch and line have fed it
     float air_trace_time_ = 0.0f;  // OPENRTS_AIR_TRACE: since the last line
     LegacyConsist::CompressorCodes compressor_codes_; // its scripts' compressor loop codes
@@ -2536,6 +2567,9 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
                              clock, i, std::abs(in.speed) * 3.6, s.permitted, s.drawn_permitted, s.limit, s.target_speed,
                              s.target_distance, s.signal_metres, s.track & 0x7Fu, static_cast<unsigned>(in.cab_signal.aspect[0]),
                              in.ek.matched ? 1 : 0, s.saut_rules ? 1 : 0, static_cast<double>(out.engine.milepost));
+                std::string power;
+                for (const auto id : p.power) power += " " + std::to_string(id) + "=" + std::to_string(state_in(car.switches, id));
+                std::fprintf(stderr, "klub trace: powered %d, power switches%s\n", in.powered ? 1 : 0, power.c_str());
             }
         }
         car.keys.clear();

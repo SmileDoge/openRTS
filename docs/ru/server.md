@@ -750,7 +750,8 @@ RTS: `reverse/dispatcher.md`, «Режимы сигналов на сервер�
   умолчания.
 - Маршруты станций — ниже.
 
-**Маршруты станций** (`server::StationRoutes`, `GameServer::add_segment`;
+**Маршруты станций** (`simulation::StationRoutes`, до 2026-12-04 только
+сервера, теперь и карты КЛУБ; `GameServer::add_segment`;
 как это делает RTS: `reverse/dispatcher.md`, «Маршруты станций и
 отрезки»):
 - При загрузке точки маршрутов из базы ставятся на путь (в пределах 3 м),

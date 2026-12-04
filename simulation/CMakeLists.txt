@@ -16,6 +16,7 @@ add_library(openrts_simulation STATIC
     src/recorder.cpp
     src/milepost.cpp
     src/electronic_map.cpp
+    src/station_routes.cpp
     src/driver_valve.cpp
     src/track_profile.cpp
     src/track_traveller.cpp

@@ -1,16 +1,16 @@
-#include <openrts/server/station_routes.hpp>
+#include <openrts/simulation/station_routes.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <queue>
 #include <set>
 
 #include <openrts/simulation/track_geometry.hpp>
 #include <openrts/simulation/track_traveller.hpp>
-#include <openrts/ui/text.hpp>
 
-namespace openrts::server {
+namespace openrts::simulation {
 namespace {
 
 [[nodiscard]] simulation::TrackPoint track_point(const formats::RoutePosition& p) {
@@ -243,9 +243,15 @@ StationRoutes StationRoutes::build(const simulation::TrackNetwork& network, cons
             if (first && at) out.starts_by_point_[*first].push_back({r, reverse, *at});
         }
     }
-    out.summary_ = ui::trf("%zu route points (%zu on the track), %zu station routes, %zu paths (%zu laid)", out.points_.size(), placed,
-                           out.routes_.size(), out.paths_.size(), laid);
+    out.counts_ = {.points = out.points_.size(), .placed = placed, .routes = out.routes_.size(), .paths = out.paths_.size(), .laid = laid};
     return out;
+}
+
+std::string StationRoutes::summary() const {
+    char text[160];
+    std::snprintf(text, sizeof text, "%zu route points (%zu on the track), %zu station routes, %zu paths (%zu laid)", counts_.points,
+                  counts_.placed, counts_.routes, counts_.paths, counts_.laid);
+    return text;
 }
 
 const StationRoutes::Route* StationRoutes::route(const std::uint32_t id) const {
@@ -402,4 +408,4 @@ std::optional<std::size_t> StationRoutes::point_beyond(const simulation::TrackNe
     return std::nullopt;
 }
 
-} // namespace openrts::server
+} // namespace openrts::simulation

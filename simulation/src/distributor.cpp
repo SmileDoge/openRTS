@@ -17,7 +17,7 @@ constexpr float s483 = 0.3f / 60.0f;       // stability, atm/s
 // ЧИПС until 2026-11-17).
 constexpr float s292 = 0.4f / 60.0f;
 constexpr float apply_483 = 0.15f;         // РК − pipe that starts an application
-constexpr float apply_292 = 0.10f;
+constexpr float apply_292 = 0.25f;
 constexpr float quick_service = 0.12f;     // atm the 483's quick service takes locally
 // The 292's КДР: a 1 l chamber the pipe empties into as the application
 // starts, "дополнительная разрядка магистрали в эту камеру на величину

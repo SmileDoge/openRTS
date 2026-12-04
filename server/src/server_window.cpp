@@ -1344,9 +1344,20 @@ private:
                     for (const auto& user : game.users()) {
                         if (user.console || !user.connected || user.nick == it->owner) continue;
                         const bool owns = std::find(it->owners.begin(), it->owners.end(), user.nick) != it->owners.end();
-                        if (ImGui::MenuItem(user.nick.c_str(), nullptr, owns))
+                        // One driving a train of their own sits at these
+                        // controls only once off it (GameServer::
+                        // check_helpers): said by his name, not hidden
+                        // (players 2026-12-04: "nothing happens").
+                        const std::string label = user.trains.empty()
+                                                      ? user.nick
+                                                      : trf("%s (drives own train %u: at these controls once off it)", user.nick.c_str(),
+                                                            user.trains.front());
+                        if (ImGui::MenuItem(label.c_str(), nullptr, owns))
                             report(game.add_owner(id, user.nick, !owns, error),
-                                   owns ? trf("%s owns train %u no more", user.nick.c_str(), id) : trf("%s owns train %u too", user.nick.c_str(), id),
+                                   owns                  ? trf("%s owns train %u no more", user.nick.c_str(), id)
+                                   : user.trains.empty() ? trf("%s owns train %u too", user.nick.c_str(), id)
+                                                         : trf("%s owns train %u too; drives own train %u: at its controls once off that",
+                                                               user.nick.c_str(), id, user.trains.front()),
                                    error);
                     }
                     ImGui::TextDisabled("%s", tr("A tick: that player owns it too and sits at its controls."));

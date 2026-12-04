@@ -7,7 +7,6 @@ add_library(openrts_server STATIC
     src/game_server.cpp
     src/session.cpp
     src/server_route.cpp
-    src/station_routes.cpp
     src/tcp_server.cpp)
 openrts_configure_target(openrts_server)
 target_link_libraries(openrts_server PUBLIC openrts_net_world openrts_trainplugin openrts_simulation openrts_formats openrts_text openrts_core)

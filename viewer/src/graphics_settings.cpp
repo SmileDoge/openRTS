@@ -73,6 +73,7 @@ using Lookup = std::function<std::optional<std::string>(std::string_view)>;
         {"saturation", text(s.saturation)},
         {"effect_shadows", text(e.shadows)},
         {"effect_clusters", text(e.clustered_lights)},
+        {"lamps_per_cluster", text(e.lamps_per_cluster)},
         {"effect_ao", text(e.ambient_occlusion)},
         {"effect_ao_quality", e.occlusion_low ? "low" : "high"},
         {"effect_aerial", text(e.aerial_perspective)},
@@ -157,6 +158,7 @@ void read_settings(GraphicsSettings& s, const Lookup& value_of) {
     s.saturation = number(value_of, "saturation", s.saturation, 0.5f, 1.8f);
     e.shadows = flag_one(value_of, "effect_shadows", e.shadows);
     e.clustered_lights = flag_one(value_of, "effect_clusters", e.clustered_lights);
+    e.lamps_per_cluster = static_cast<std::uint32_t>(whole(value_of, "lamps_per_cluster", static_cast<int>(e.lamps_per_cluster), 4, 64));
     e.ambient_occlusion = flag_one(value_of, "effect_ao", e.ambient_occlusion);
     if (const auto quality = value_of("effect_ao_quality")) e.occlusion_low = *quality == "low";
     e.bloom = flag_not_zero(value_of, "effect_bloom", e.bloom);
@@ -452,6 +454,7 @@ void apply_graphics_preset(GraphicsSettings& s, const GraphicsPreset preset) {
         e.cab_shadows = false;
         e.ambient_occlusion = false;
         e.lamp_shadows = 0;
+        e.lamps_per_cluster = 8;
         s.cloud_shadows = false;
         break;
     case GraphicsPreset::medium:
@@ -462,6 +465,7 @@ void apply_graphics_preset(GraphicsSettings& s, const GraphicsPreset preset) {
         e.ambient_occlusion = true;
         e.occlusion_low = true;
         e.lamp_shadows = 1;
+        e.lamps_per_cluster = 16;
         s.cloud_shadows = true;
         break;
     case GraphicsPreset::high:
@@ -472,6 +476,7 @@ void apply_graphics_preset(GraphicsSettings& s, const GraphicsPreset preset) {
         e.ambient_occlusion = true;
         e.occlusion_low = false;
         e.lamp_shadows = 3;
+        e.lamps_per_cluster = 24;
         s.cloud_shadows = true;
         break;
     case GraphicsPreset::ultra:
@@ -482,6 +487,7 @@ void apply_graphics_preset(GraphicsSettings& s, const GraphicsPreset preset) {
         e.ambient_occlusion = true;
         e.occlusion_low = false;
         e.lamp_shadows = 8;
+        e.lamps_per_cluster = 32;
         s.cloud_shadows = true;
         break;
     case GraphicsPreset::watt_burning:
@@ -492,6 +498,7 @@ void apply_graphics_preset(GraphicsSettings& s, const GraphicsPreset preset) {
         e.ambient_occlusion = true;
         e.occlusion_low = false;
         e.lamp_shadows = renderer::SceneEffects::max_lamp_shadows;
+        e.lamps_per_cluster = 64;
         s.cloud_shadows = true;
         e.ray_shadows = true;
         e.ray_sky = 2;

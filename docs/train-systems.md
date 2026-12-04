@@ -134,6 +134,31 @@ offers:
   car's mass, shown for 30 s. The consist's `FreightAnim` shapes are drawn
   on the car at `FreightAnimPosition` (found in the car's folder,
   `TRAINS/OBJECTS` or `GLOBAL/SHAPES`) and their mass adds to the car's.
+- **The car's own `FreightAnim`** (`.wag` / `.eng`: `FreightAnim ( shape Y1
+  Y2 )`, its `.rtswag` / `.rtseng`'s first) is drawn with the car's shape,
+  where that is: a loaded car's cargo, an engine's details, a shadow under
+  the car. Its mass is the car's own (`Mass`). Y1 / Y2 (RTS: the shift
+  empty and full) are not read: the content models the shape in place and
+  writes `0 0`, `1 1`, `0.01 1`, `3.25 3.25` alike (a gondola's coal at
+  3.25–3.88 m, rails on a flat car at 1.63 m). A consist's `FreightAnim`
+  with `FreightAnimRemove ( )` takes it off (the one of its
+  `FreightAnimShape`, any when it names none). Not drawn before 2026-12-04
+  (testers: no cargo on loaded gondolas).
+- **The pipe's continuity check, Т07** (openRTS, testers 2026-12-04;
+  the testers: 5–7 s, what the check needs; Инструкция 808-2022 ПКБ ЦВ,
+  приложение К gives 8–10 s): from the cab, the Train window's Brakes section has "Pipe
+  continuity check (the car inspector): open the tail car's end cock for
+  7 s", the car inspector at the tail while the driver watches the
+  gauges (the tail is the end away from the cab driven); while it is open
+  the line says how many seconds are left, and with the tail's cock left
+  open it says so. At a train's free end the car menu has "Open end valve
+  for 7 s (pipe continuity check)" too. Either opens the cock and shuts
+  it again after 7 s, as "Close end valve" does, with its sound; while it
+  is open, "Close end valve" says it shuts by itself. In a network game it
+  goes to the others as the car menu's items, and each counts its own
+  seconds. What the train does: [train.md](train.md), "Т07". Only from the
+  car menu before 2026-12-04's second change (testers: "it is to be
+  started from the cab").
 - **Wheel chocks**: placed and removed per bogie; a car whose `.sd` has
   `WagonObjects` `DragA` / `DragB` (the MaDaDev cars' `BASH` nodes) shows
   its chock only while one lies at that end.

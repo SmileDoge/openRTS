@@ -1368,16 +1368,36 @@ void test_realistic_air(const Stock& stock) {
                   std::to_string(r.driver->equalising) + ")");
     }
     {
+        // A step of 0.15 brakes no 292: its piston moves at a fall of 0.03
+        // MPa and more (Крылов §31), its ЗР flows back into the pipe on a
+        // smaller one (0.10 until 2026-12-04, its brake wave 250 m/s by
+        // Крылов's measure; 120 his).
+        const Stock ep(true);
+        Run r(ep, settings, 1000.0);
+        r.run(400.0);
+        r.driver->brake = Handle::service;
+        while (r.driver->equalising > 5.0f - 0.15f) r.run(0.05);
+        r.driver->brake = Handle::lap;
+        r.run(20.0);
+        float most = 0.0f;
+        for (const auto& car : r.train.cars())
+            if (!car.definition->engine) most = (std::max)(most, car.cylinder);
+        check(most < 0.05f, "realistic: a step of 0.15 brakes no 292 (" + std::to_string(most) + ")");
+    }
+    {
         // Passenger cars (305 with a 292), charged to 5.2: a first step of
-        // about 0.3 brakes them (the 292 braked nothing above a pipe of 4.9
-        // until 2026-11-17); I then II releases and nothing brakes again
-        // while the overcharge goes (what that limit was there for).
+        // 0.32 (0.03-0.04 MPa, a passenger train's first step) brakes them
+        // (the 292 braked nothing above a pipe of 4.9 until 2026-11-17); I
+        // then II releases and nothing brakes again while the overcharge goes
+        // (what that limit was there for). V for 1.2 s, the step until
+        // 2026-12-04, is 0.23: since then too little for the 292 (Крылов §31:
+        // its piston moves at 0.03 MPa and more).
         const Stock ep(true);
         Run r(ep, settings, 1000.0);
         r.driver->charging_pressure = 5.2f;
         r.run(400.0);
         r.driver->brake = Handle::service;
-        r.run(1.2);
+        while (r.driver->equalising > 5.2f - 0.32f) r.run(0.05);
         r.driver->brake = Handle::lap;
         r.run(15.0);
         float least = 99.0f;
@@ -1961,6 +1981,38 @@ Train ( TrainCfg ( "c"
     check(consist.ok() && consist.entries.size() == 1 && consist.entries[0].freight.size() == 1, "FreightAnim in a consist");
     check(consist.ok() && consist.entries.size() == 1 && consist.entries[0].place_drag == 2, "PlaceDrag in a consist: a chock at the car's rear");
     {
+        const auto removing = formats::parse_consist(R"(SIMISA@@@@@@@@@@JINX0D0t______
+Train ( TrainCfg ( "c"
+    Wagon ( UiD ( 1 ) WagonData ( car folder )
+        FreightAnim ( FreightAnimShape ( "gruz70t-1.s" 0 ) FreightAnimRemove ( ) ) )
+) )
+)");
+        check(removing.ok() && removing.entries.size() == 1 && removing.entries[0].freight.size() == 1 &&
+                  removing.entries[0].freight[0].remove && removing.entries[0].freight[0].shape == "gruz70t-1.s",
+              "FreightAnimRemove: the consist takes the .wag's FreightAnim of its shape off");
+        check(consist.ok() && !consist.entries.empty() && !consist.entries[0].freight.empty() && !consist.entries[0].freight[0].remove,
+              "a FreightAnim without FreightAnimRemove is an object");
+        // A loaded gondola's .wag: its cargo as a FreightAnim (testers
+        // 2026-12-04: none drawn on loaded cars).
+        const auto loaded = formats::parse_wagon("Wagon ( g\n Type ( Freight )\n WagonShape ( g.s )\n FreightAnim ( Gruz70t-1.s 0.01 1.0 )\n"
+                                                 " Size ( 3.16m 3.8m 13.73m )\n Mass ( 92t )\n)");
+        check(loaded.freight_shape == "gruz70t-1.s" || loaded.freight_shape == "Gruz70t-1.s", "a .wag's FreightAnim: its shape");
+        const auto work = std::filesystem::temp_directory_path() / "openrts_wag_freight_test";
+        std::filesystem::remove_all(work);
+        std::filesystem::create_directories(work / "TRAINS" / "TRAINSET" / "gondola");
+        std::ofstream(work / "TRAINS" / "TRAINSET" / "gondola" / "g.wag", std::ios::binary)
+            << "SIMISA@@@@@@@@@@JINX0D0t______\r\n\r\nWagon ( g\n Type ( Freight )\n WagonShape ( g.s )\n FreightAnim ( Gruz70t-1.s 0.01 1.0 )\n"
+               " Size ( 3.16m 3.8m 13.73m )\n Mass ( 92t )\n)\n";
+        std::ofstream(work / "TRAINS" / "TRAINSET" / "gondola" / "g.rtswag", std::ios::binary)
+            << "SIMISA@@@@@@@@@@JINX0D0t______\r\n\r\nWagon (\nFreightAnim ( Gruz70t-3.s 0 0 )\n)\n";
+        core::Vfs vfs;
+        vfs.mount_directory(work);
+        vfs.build_index();
+        const auto merged = formats::load_wagon(vfs, "gondola", "g", false);
+        check(merged.freight_shape == "gruz70t-3.s", "the .rtswag's FreightAnim before the .wag's (" + merged.freight_shape + ")");
+        std::filesystem::remove_all(work);
+    }
+    {
         const auto own = formats::parse_wagon("Wagon ( w\n Type ( Freight )\n Mass ( 80t )\n MaxBrakeForce ( 100kN )\n ORTSBrakeForce ( 74kN )\n"
                                               " TripleValveRatio ( 2.5 )\n BrakeCylinderPressureForMaxBrakeBrakeForce ( 55 )\n)");
         check(near(own.brakes.realistic_brake_force, 74000.0, 1.0) && near(own.brakes.max_brake_force, 100000.0, 1.0),
@@ -2155,6 +2207,72 @@ Train ( TrainCfg ( "c"
     }
 }
 
+// The end cock opened at the tail (testers 2026-12-04, their note on the
+// open end cock): an orifice of 33 mm, the pipe's turbulent friction, the
+// 483's bounded discharge. With a wagon behind the engine the engine's pipe
+// stays at 2.5-3.8 in 1.5-3.5 s and the open car's falls to 0.15-1.5 in
+// 0.3-0.8 s (as the trailing section of a 2-section locomotive; before, both
+// fell to nothing in a tenth of a second); with 60 the fall comes on from
+// the tail and the head stays up for the first second.
+void test_end_cock(const Stock& base) {
+    using Flags = simulation::Train::CarFlags;
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    // A freight locomotive's 483 (the stock rules give the ВЛ80 one).
+    Stock stock = base;
+    stock.engine.brakes.distributor = formats::BrakeDistributor::vr483;
+    {
+        Run r(stock, settings, 2500.0, 1);
+        r.run(120.0);
+        r.train.set_car_flags(r.train.cars().size() - 1, Flags::pipe_ends, simulation::pipe_cock_rear, false);
+        r.run(0.8);
+        const float tail = r.train.cars().back().pipe;
+        r.run(2.2);
+        const float head = r.train.cars().front().pipe;
+        check(tail >= 0.15f && tail <= 1.5f, "realistic: the end cock opened, the open car's pipe 0.15..1.5 in 0.8 s (" + std::to_string(tail) + ")");
+        check(head >= 2.5f && head <= 3.8f, "realistic: the end cock opened behind, the engine's pipe 2.5..3.8 at 3 s (" + std::to_string(head) + ")");    }
+    {
+        Run r(stock, settings, 2500.0, 60);
+        r.run(600.0);
+        r.train.set_car_flags(r.train.cars().size() - 1, Flags::pipe_ends, simulation::pipe_cock_rear, false);
+        r.run(1.0);
+        const float head = r.train.cars().front().pipe, tail = r.train.cars().back().pipe;
+        check(head > 4.9f && tail < 1.0f,
+              "realistic, 60 wagons: the tail's end cock opened, the head still up after 1 s, the tail down (" + std::to_string(head) + " / " +
+                  std::to_string(tail) + ")");
+        // Т07 (testers' note 2026-12-04): open 10 s with the valve in II and
+        // shut; no emergency of the whole train: the head's pipe stays up,
+        // the wagons by the head brake late if at all, and the train
+        // releases once the pipe is charged again.
+        float head_low = head, first_wagon = 0.0f;
+        for (int k = 0; k < 180; ++k) {
+            r.run(0.05);
+            head_low = (std::min)(head_low, r.train.cars().front().pipe);
+            if (k == 19) first_wagon = r.train.cars()[1].cylinder; // 2 s after opening
+        }
+        check(head_low > 4.5f, "realistic, 60 wagons, Т07: the head's pipe stays above 4.5 (" + std::to_string(head_low) + ")");
+        check(first_wagon < 0.3f, "realistic, 60 wagons, Т07: the first wagon is not braked 2 s after the tail's cock opened (" +
+                                      std::to_string(first_wagon) + ")");
+        r.train.set_car_flags(r.train.cars().size() - 1, Flags::pipe_ends, simulation::pipe_cock_rear, true);
+        r.run(90.0);
+        float most = 0.0f;
+        for (const auto& car : r.train.cars()) most = (std::max)(most, car.cylinder);
+        check(most < 0.4f, "realistic, 60 wagons, Т07: released 90 s after the cock was shut (" + std::to_string(most) + ")");
+    }
+    {
+        // A 292's accelerator at an open end still starts the emergency
+        // front (a passenger train's wagons).
+        Stock passenger = base;
+        passenger.wagon.brakes.distributor = formats::BrakeDistributor::vr292;
+        Run r(passenger, settings, 2500.0, 10);
+        r.run(300.0);
+        r.train.set_car_flags(r.train.cars().size() - 1, Flags::pipe_ends, simulation::pipe_cock_rear, false);
+        r.run(3.0);
+        check(r.train.cars()[1].cylinder > 0.5f, "realistic, 292s: the tail's end cock opened, the emergency front brakes the first wagon in 3 s (" +
+                                                     std::to_string(r.train.cars()[1].cylinder) + ")");
+    }
+}
+
 // I by the train's length (testers 2026-11-19): the pipe at the engine
 // runs ahead of the УР, and the longer the train the slower it rises.
 void test_charge_by_length(const Stock& stock) {
@@ -2190,6 +2308,7 @@ int main() {
     test_units();
     const Stock stock;
     test_charge_by_length(stock);
+    test_end_cock(stock);
     test_parse(stock);
     test_brakes(stock);
     test_buffer_stop(stock);
