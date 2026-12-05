@@ -1,7 +1,8 @@
 # The map editor (plan)
 
 Status: a plan (2026-12-05); built: 2.1, the `scene` module (2026-12-05,
-with the reflection, step 1 of the common order in `roadmap.md` §9). The order in which openRTS's
+with the reflection, step 1 of the common order in `roadmap.md` §9), and
+stage 1, the shell (2026-12-05, "Built" under it). The order in which openRTS's
 map editor is built, on the design in `scene.md` (objects and components,
 scenes in JSON5) and `assets.md` (assets, importing, building). Each stage
 is coded when the user says so. `scene.md`, `assets.md`, `roadmap.md`,
@@ -89,6 +90,49 @@ day.
 **Goal:** `openrts_viewer --editor` opens any route with its windows
 docked and the game in the centre. MSTS, OR and RTS routes can only be
 looked at and given what the F12 inspector does.
+
+**Built (2026-12-05).** As below, with these settled while testing:
+- Start: `openrts_viewer --editor --route <name> [--root …]`, or the
+  launcher's "Map editor" button beside Start. `--mcp-port` and
+  `--mcp-token` turn MCP on for one run without changing its settings.
+- Pace: the editor's windows at the screen's refresh rate
+  (`--editor-fps` sets another), the game's picture in the Play tab at
+  the game's FPS limit. Between the game's frames only the windows are
+  drawn, over its last picture; the game's clicks and keys wait for its
+  next frame, and its time counts from its last frame. The Edit tab's
+  picture is drawn at the editor's rate. The status bar says the editor's
+  rate, the picture's corner the game's.
+- The editor always runs with the HDR frame. A material view chosen in
+  the old renderer turns the new one on (said in the log; F10 turns it
+  back); only on OpenGL it cannot, and the View menu says so.
+- The chosen lamp's gizmo is the Edit bar's: Moving (W) for its arrows,
+  Turning (E) for its rings, World/Local beside them; the F12 inspector's
+  small "Tools" window is not shown in the editor. The Play tab has none of
+  the editor's marks: no box round the chosen object, no lamps, no gizmo.
+- Esc in the Edit tab (or Edit → "Choose nothing") drops the choice; an
+  open menu or popup takes Esc first.
+- The game's own marks (the frame rate, labels) are drawn on the panel,
+  under the editor's menus and popups.
+- The game's own windows (the track control, the speed recorder tape, its
+  dialogs) stay inside its picture: never bigger than it, put back inside
+  when dragged out; the editor's windows dock as before.
+- A third tab beside Edit and Play, "Map": the route's track map as the
+  game has it (the trains, junctions, signals), a view only, to jump about
+  the route. A double click (or Ctrl+T) puts the Edit camera 30 m short of
+  the point and 25 m up, looking down at it, and shows the Edit tab. Both
+  cameras are on it, named: the Edit camera (blue) and the Play camera
+  (the player's figure), with buttons to centre the map on either. View →
+  "Map tab", or MCP's `switch_tab` with `map`.
+- While the Map tab is in front the game's windows, lines and gizmos are
+  not drawn and take no mouse; the editor's stay.
+- The Log's text is chosen with the mouse: a drag over it, a double click
+  for a line, Ctrl+A for all; Ctrl+C and the button copy the choice (the
+  button says which: the chosen text, or all the lines shown).
+- The Hierarchy shows the camera's tile in yellow.
+- The Inspector fits a narrow dock: its text and long checkbox labels
+  wrap, its button rows break, its wide materials table scrolls sideways.
+- Moving, Turning and Scaling objects wait for stage 3 (the routes are
+  read-only till then).
 
 1. **Docking.**
    - `GIT_TAG v1.91.9b-docking` (the build pins `v1.91.9b` from master
@@ -636,6 +680,14 @@ TEXTURES with the seasons and night, TERRTEX, ENVFILES, SOUND, MATERIALS.
 **Also:** a `Light` component of openRTS's own for the renderer's lamps;
 thumbnails in "Assets".
 
+**Lamps as objects of their own** (the user, 2026-12-05, as in Unity).
+A model's lamp becomes a child object of it: its own `Transform` and a
+`Light`. Chosen in the Hierarchy or by its mark, it has its own gizmo
+(moving and turning it), the model's own staying the model's: the lamp
+is moved without the object, the object carries its lamps. The converter
+(2.5) makes such children of the shapes' lamps (`.sd`, `.openrts`), the
+build writes them back as the shape's lamps where the model is MSTS's.
+
 **Tests:**
 - undo and redo through `Fields`;
 - editing several objects;
@@ -999,6 +1051,42 @@ and alignments. The lock on objects tied to the TDB is lifted.
 **Running calls.** The HTTP thread queues a call; the main thread runs it
 between frames. A capture waits for the next frame drawn.
 
+**Several clients at once** (the user, 2026-12-05: can several agents
+connect, say ten building one line?). They can now: the server keeps no
+sessions, each call is a request of its own, and the editor runs them one
+by one between frames, so no call sees another's half done. But they
+share one camera, one choice and one tab, and the status line names only
+the last client that said who it is. For agents working side by side,
+by stage 3 (when the tools edit):
+- **A token per agent.** The MCP window adds agents: a name, a token, an
+  area (a rectangle of tiles, or "everything") and read-only or not. A
+  call is the token's agent's; edits outside its area are refused. The
+  window lists them (the last call, the calls made), and one can be cut
+  off by taking its token back.
+- **A camera per agent.** `set_camera` moves the calling agent's own
+  camera, never the person's Edit camera; `snapshot` (and a capture with a
+  place, angle and size given in the call) draws from it into a target of
+  its own, the Edit picture untouched. The Edit picture shows the agents'
+  cameras as marks with their names.
+- **A choice per agent.** The tools that edit name the objects by their ids
+  (`select` gives them); an agent's choice is its own, the Inspector's
+  stays the person's.
+- **No lost edits.** Each object has a revision; an edit may say which
+  one it read and is refused, naming who changed it, when it changed since.
+  What the person holds (a gizmo being dragged, a brush stroke) is busy for
+  the agents till let go.
+- **Claimed areas.** An agent may claim tiles; the others see them as
+  taken (`editor_state` lists the claims), and a claim lapses when its
+  agent goes quiet. Splitting a line between agents is the orchestrating
+  client's work; the editor keeps them from editing the same place.
+- **Undo by author.** Each step remembers its author: Ctrl+Z undoes the
+  person's last, an agent's `undo` its own last, refused (with who) when a
+  later step of another touched the same objects.
+- **Throughput.** The HTTP side takes several connections at once (a few
+  threads; one waiting for a capture holds up no one), the main thread
+  runs calls up to a time budget a frame (about 4 ms), long work (building,
+  a heightmap, converting) as a job with its progress (`job_status`).
+
 **The same commands a person uses:**
 - one call is one undo step, "MCP: <command>";
 - components' fields are checked by the same `Fields` that reads files;
@@ -1007,7 +1095,11 @@ between frames. A capture waits for the next frame drawn.
 **Tools by stage:**
 - stage 1: the editor's state, the log (its tail, filtered), a capture of
   the Edit or Play tab (PNG), the camera and focus, the preview mode,
-  Play/Pause/Stop;
+  Play/Pause/Stop. Built: `editor_state`, `log_tail`, `snapshot`,
+  `set_camera`, `set_preview`, `play_control`, `switch_tab` (Edit, Play
+  or Map), `select` (a
+  Select click at a point of the Edit picture, or nothing chosen),
+  `set_tool`;
 - stage 2: finding assets, "where used", importing and importing again,
   building the route, converting;
 - stage 3:

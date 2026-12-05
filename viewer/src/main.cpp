@@ -426,6 +426,15 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.sound = false;
         } else if (flags[i] == "--no-discord") {
             options.discord = false;
+        } else if (flags[i] == "--editor") {
+            // The map editor round the game (docs/editor.md); no headset there.
+            options.editor = true;
+        } else if (flags[i] == "--mcp-port" && has_value) {
+            options.editor_mcp_port = static_cast<std::uint16_t>(std::clamp(std::atoi(std::string(flags[++i]).c_str()), 1024, 65535));
+        } else if (flags[i] == "--mcp-token" && has_value) {
+            options.editor_mcp_token = std::string(flags[++i]);
+        } else if (flags[i] == "--editor-fps" && has_value) {
+            options.editor_fps = openrts::viewer::clamp_fps_limit(std::atoi(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--sound-offline") {
             options.sound_offline = true;
         } else if (flags[i] == "--capture" && has_value) {
@@ -1013,6 +1022,28 @@ int main(const int argc, char* argv[]) {
     }
     if (args.size() >= 3 && args[0] == "--window") {
         return run_window(args[1], args[2], {args.begin() + 3, args.end()});
+    }
+    // `--editor [--route <name>] [flags]`: the map editor (docs/editor.md)
+    // on a route, by default the one it had last, else the start menu's.
+    if (!args.empty() && args[0] == "--editor") {
+        std::vector<std::string_view> rest(args.begin() + 1, args.end());
+        std::string route;
+        if (rest.size() >= 2 && rest[0] == "--route") {
+            route = std::string(rest[1]);
+            rest.erase(rest.begin(), rest.begin() + 2);
+        } else if (const auto last = openrts::viewer::remembered("editor_route")) {
+            route = *last;
+        } else if (const auto chosen = openrts::viewer::remembered("launcher_route")) {
+            route = *chosen;
+        }
+        if (route.empty()) {
+            std::cerr << tr("The map editor: which route? openrts_viewer --editor --route <name>") << '\n';
+            return exit_code::content_failed;
+        }
+        openrts::viewer::remember("editor_route", route);
+        rest.emplace_back("--editor");
+        // The strings live on in `route` and `args` till the window closes.
+        return run_window("--route", route, rest);
     }
 #else
     static_cast<void>(argc);

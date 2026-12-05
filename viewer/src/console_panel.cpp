@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include <openrts/formats/rolling_stock.hpp>
+#include <openrts/ui/game_view.hpp>
 
 namespace openrts::viewer {
 
@@ -391,6 +392,7 @@ void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, c
     ImGui::SetNextWindowSize(ImVec2(520.0f, 640.0f), ImGuiCond_FirstUseEver);
     // Room for the dispatching tab's two columns at the first opening.
     ImGui::SetNextWindowSize(ImVec2(900.0f, 620.0f), ImGuiCond_FirstUseEver);
+    ui::keep_in_game_view("###console_panel"); // in the map editor: inside the game's picture
     if (!ImGui::Begin(tr("Dispatcher's console###console_panel"))) {
         ImGui::End();
         return;

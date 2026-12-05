@@ -1,7 +1,9 @@
 #include "log_console.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <iostream>
@@ -11,6 +13,9 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <imgui_internal.h>
+#include <openrts/ui/game_view.hpp>
+#include <openrts/ui/layout.hpp>
 #endif
 
 #include "ui_text.hpp"
@@ -123,7 +128,10 @@ LogLines log_lines_from(const std::uint64_t from) {
     LogLines out;
     out.first = (std::max)(from, s.first);
     out.next = s.first + s.lines.size();
-    for (auto n = out.first; n < out.next; ++n) out.lines.push_back(s.lines[static_cast<std::size_t>(n - s.first)]);
+    for (auto n = out.first; n < out.next; ++n) {
+        out.lines.push_back(s.lines[static_cast<std::size_t>(n - s.first)]);
+        out.lines.back().number = n;
+    }
     return out;
 }
 
@@ -192,9 +200,39 @@ LogLevel classify_log_line(const std::string_view text) {
 }
 
 #ifdef OPENRTS_HAS_IMGUI
+namespace {
+
+// The bytes of the UTF-8 character starting with `lead`.
+std::size_t utf8_bytes(const char lead) {
+    const auto c = static_cast<unsigned char>(lead);
+    return c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+}
+
+// The chosen part of the lines shown, a line per line.
+std::string chosen_text(const LogConsole& console, const std::vector<const LogLine*>& rows) {
+    auto low = console.anchor, high = console.caret;
+    if (high < low) std::swap(low, high);
+    std::string out;
+    bool first = true;
+    for (const auto* line : rows) {
+        if (line->number < low.line || line->number > high.line) continue;
+        const std::size_t size = line->text.size();
+        const std::size_t from = line->number == low.line ? (std::min)(low.byte, size) : 0;
+        const std::size_t to = line->number == high.line ? (std::min)(high.byte, size) : size;
+        if (!first) out += '\n';
+        if (to > from) out.append(line->text, from, to - from);
+        first = false;
+    }
+    return out;
+}
+
+} // namespace
+
 void draw_log_console(LogConsole& console) {
     // Ctrl+F2 (F2 alone saves the game, as in RTS).
-    if (ImGui::IsKeyPressed(ImGuiKey_F2, false) && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().WantTextInput) {
+    if (console.editor) {
+        console.open = true;
+    } else if (ImGui::IsKeyPressed(ImGuiKey_F2, false) && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().WantTextInput) {
         console.open = !console.open;
         if (console.open) ImGui::SetNextWindowFocus();
     }
@@ -209,8 +247,9 @@ void draw_log_console(LogConsole& console) {
     }
     ImGui::SetNextWindowSize({860.0f, 420.0f}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos({40.0f, 60.0f}, ImGuiCond_FirstUseEver);
-    const std::string title = std::string(tr("Console (Ctrl+F2): the game's messages")) + "###console";
-    if (!ImGui::Begin(title.c_str(), &console.open)) {
+    if (console.editor) ui::dockable_next_window();
+    const std::string title = std::string(console.editor ? tr("Log") : tr("Console (Ctrl+F2): the game's messages")) + "###console";
+    if (!ImGui::Begin(title.c_str(), console.editor ? nullptr : &console.open)) {
         ImGui::End();
         return;
     }
@@ -224,16 +263,23 @@ void draw_log_console(LogConsole& console) {
     ImGui::SameLine();
     ImGui::Checkbox(tr("Follow the newest"), &console.follow);
     ImGui::SameLine();
-    const bool copy = ImGui::Button(tr("Copy"));
-    ImGui::SameLine();
+    // Its label says what it copies: the chosen text, else every line shown.
+    const bool some_chosen = console.chosen && !(console.anchor == console.caret);
+    const std::string copy_label = std::string(some_chosen ? tr("Copy the chosen (Ctrl+C)") : tr("Copy all shown")) + "###copy";
+    ui::same_line_for(copy_label.c_str());
+    const bool copy = ImGui::Button(copy_label.c_str());
+    ui::same_line_for(tr("Clear##log"));
     if (ImGui::Button(tr("Clear##log"))) {
         clear_log();
         console.lines.clear();
         console.next = log_lines_from(0).next;
+        console.chosen = console.choosing = false;
     }
     ImGui::TextDisabled(tr("%llu lines, of them %llu warnings and %llu errors since the start (also in openrts.log)"),
                         static_cast<unsigned long long>(counts.lines), static_cast<unsigned long long>(counts.warnings),
                         static_cast<unsigned long long>(counts.errors));
+    ImGui::TextDisabled("%s", tr("Drag over the text to choose it, a double click chooses a line, Ctrl+A all; Ctrl+C copies."));
+    const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     // The lines shown: by level and the words (any case).
     std::string filter(console.filter);
     for (auto& c : filter) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
@@ -249,21 +295,116 @@ void draw_log_console(LogConsole& console) {
         }
         rows.push_back(&line);
     }
-    if (copy) {
+    const auto& io = ImGui::GetIO();
+    const bool keys = focused && !io.WantTextInput;
+    if (keys && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false) && !rows.empty()) {
+        console.anchor = {rows.front()->number, 0};
+        console.caret = {rows.back()->number, rows.back()->text.size()};
+        console.chosen = true;
+        console.choosing = false;
+    }
+    if (copy || (keys && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false))) {
         std::string text;
-        for (const auto* line : rows) text += line->text + "\n";
-        ImGui::SetClipboardText(text.c_str());
+        if (some_chosen) {
+            text = chosen_text(console, rows);
+        } else if (copy) {
+            for (const auto* line : rows) text += line->text + "\n";
+        }
+        if (!text.empty()) ImGui::SetClipboardText(text.c_str());
     }
     ImGui::Separator();
     if (ImGui::BeginChild("##lines", {0.0f, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+        // Every line one row high, its text after the time at one place:
+        // a point on the screen gives the line and the byte under it.
+        const float row_height = ImGui::GetTextLineHeightWithSpacing();
+        const ImVec2 origin = ImGui::GetCursorScreenPos(); // the first row's top left, scrolled
+        float time_width = ImGui::CalcTextSize("00:00.0").x;
+        if (!rows.empty() && rows.back()->seconds >= 6000.0) time_width = ImGui::CalcTextSize("000:00.0").x;
+        const float text_offset = ImGui::GetCursorPosX() + time_width + ImGui::GetStyle().ItemSpacing.x;
+        const float text_x = origin.x + time_width + ImGui::GetStyle().ItemSpacing.x;
+        ImFont* font = ImGui::GetFont();
+        const float font_size = ImGui::GetFontSize();
+        const auto width = [&](const std::string& text, const std::size_t from, const std::size_t to) {
+            return to > from ? font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, text.data() + from, text.data() + to).x : 0.0f;
+        };
+        const auto mark_at = [&](const ImVec2 point) {
+            const auto count = static_cast<long long>(rows.size());
+            const auto row = static_cast<long long>(std::floor((point.y - origin.y) / row_height));
+            if (row < 0) return LogConsole::TextMark{rows.front()->number, 0};
+            if (row >= count) return LogConsole::TextMark{rows.back()->number, rows.back()->text.size()};
+            const auto& text = rows[static_cast<std::size_t>(row)]->text;
+            const float x = point.x - text_x;
+            std::size_t byte = 0;
+            float at = 0.0f;
+            while (byte < text.size()) {
+                const std::size_t next = (std::min)(byte + utf8_bytes(text[byte]), text.size());
+                const float w = width(text, byte, next);
+                if (x < at + w * 0.5f) break;
+                at += w;
+                byte = next;
+            }
+            return LogConsole::TextMark{rows[static_cast<std::size_t>(row)]->number, byte};
+        };
+        // The mouse: a press over the text begins a choice (Shift: extends
+        // it), a drag moves its end, past the edges scrolling that way.
+        const ImRect inner = ImGui::GetCurrentWindowRead()->InnerRect;
+        const ImGuiID choose_id = ImGui::GetID("##choose");
+        const bool over_text = ImGui::IsWindowHovered() && inner.Contains(io.MousePos) && !rows.empty();
+        if (over_text) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+        if (over_text && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const auto mark = mark_at(io.MousePos);
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                const auto line = std::find_if(rows.begin(), rows.end(), [&](const LogLine* l) { return l->number == mark.line; });
+                console.anchor = {mark.line, 0};
+                console.caret = {mark.line, line != rows.end() ? (*line)->text.size() : 0};
+                console.choosing = false;
+            } else {
+                if (!(io.KeyShift && console.chosen)) console.anchor = mark;
+                console.caret = mark;
+                console.choosing = true;
+            }
+            console.chosen = true;
+            // Held by the choice: the window does not move with the drag.
+            ImGui::SetActiveID(choose_id, ImGui::GetCurrentWindow());
+            ImGui::FocusWindow(ImGui::GetCurrentWindow());
+        }
+        if (console.choosing) {
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || rows.empty()) {
+                console.choosing = false;
+                if (ImGui::GetActiveID() == choose_id) ImGui::ClearActiveID();
+            } else {
+                ImGui::KeepAliveID(choose_id);
+                console.caret = mark_at(io.MousePos);
+                if (io.MousePos.y < inner.Min.y) ImGui::SetScrollY(ImGui::GetScrollY() - row_height);
+                if (io.MousePos.y > inner.Max.y) ImGui::SetScrollY(ImGui::GetScrollY() + row_height);
+                if (io.MousePos.x < inner.Min.x) ImGui::SetScrollX(ImGui::GetScrollX() - font_size);
+                if (io.MousePos.x > inner.Max.x) ImGui::SetScrollX(ImGui::GetScrollX() + font_size);
+            }
+        }
+        auto low = console.anchor, high = console.caret;
+        if (high < low) std::swap(low, high);
+        const bool show_choice = console.chosen && !(low == high);
+        const ImU32 choice_colour = ImGui::GetColorU32(ImGuiCol_TextSelectedBg);
         ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(rows.size()));
+        clipper.Begin(static_cast<int>(rows.size()), row_height);
         while (clipper.Step()) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
                 const auto& line = *rows[static_cast<std::size_t>(i)];
+                const float top = ImGui::GetCursorScreenPos().y;
+                // The chosen part of this line, under its text (a line
+                // chosen to its end and on: a space more, the line's break).
+                if (show_choice && line.number >= low.line && line.number <= high.line) {
+                    const std::size_t size = line.text.size();
+                    const std::size_t from = line.number == low.line ? (std::min)(low.byte, size) : 0;
+                    const std::size_t to = line.number == high.line ? (std::min)(high.byte, size) : size;
+                    const float x0 = text_x + width(line.text, 0, from);
+                    float x1 = text_x + width(line.text, 0, to);
+                    if (line.number != high.line) x1 += ImGui::CalcTextSize(" ").x;
+                    if (x1 > x0) ImGui::GetWindowDrawList()->AddRectFilled({x0, top}, {x1, top + row_height}, choice_colour);
+                }
                 const int minutes = static_cast<int>(line.seconds / 60.0);
                 ImGui::TextDisabled("%02d:%04.1f", minutes, line.seconds - minutes * 60.0);
-                ImGui::SameLine();
+                ImGui::SameLine(text_offset);
                 const ImVec4 colour = line.level == LogLevel::error     ? ImVec4{1.0f, 0.45f, 0.40f, 1.0f}
                                       : line.level == LogLevel::warning ? ImVec4{1.0f, 0.82f, 0.35f, 1.0f}
                                                                         : ImGui::GetStyleColorVec4(ImGuiCol_Text);
@@ -272,7 +413,8 @@ void draw_log_console(LogConsole& console) {
                 ImGui::PopStyleColor();
             }
         }
-        if (console.follow && ImGui::GetScrollY() < ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
+        // Following the newest lines, not while a choice is made.
+        if (console.follow && !console.choosing && ImGui::GetScrollY() < ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
     }
     ImGui::EndChild();
     ImGui::End();

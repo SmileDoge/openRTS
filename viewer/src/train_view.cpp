@@ -42,6 +42,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 #include "key_layout.hpp"
@@ -3772,7 +3773,7 @@ std::string TrainView::save_game() const {
     return out.str();
 }
 
-std::string TrainView::load_game(const std::string& text) {
+std::string TrainView::load_game(const std::string& text, const bool none_allowed) {
     std::vector<PlacedTrain> trains;
     std::vector<SavedTrain> extras;
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> dlls;
@@ -3923,7 +3924,15 @@ std::string TrainView::load_game(const std::string& text) {
     }
     std::erase_if(trains, [](const PlacedTrain& t) { return t.cars.empty(); });
     std::erase_if(extras, [](const SavedTrain& e) { return e.first_key == 0 && e.state.empty() && e.cargo.empty(); });
-    if (trains.empty()) return tr("the save has no trains");
+    if (trains.empty()) {
+        if (!none_allowed) return tr("the save has no trains");
+        // The map editor's Stop with no trains at Play: those put on since go.
+        std::vector<std::uint64_t> ids;
+        for (const auto& unit : units_)
+            if (unit.train && !unit.remote) ids.push_back(unit.train->id());
+        for (const auto id : ids) (void)drop(id);
+        return {};
+    }
     // The saved keys come back as this world's ids: the same when the world
     // has never given them out (a game loaded at the start), else new ones,
     // the trains' state and the DLLs' following them (the keys are never
@@ -6343,7 +6352,9 @@ std::vector<TrainView::PlaceAhead> TrainView::stations_ahead(const Unit& unit) c
 
 bool TrainView::begin_panel(const char* id, HudPanel& place, const float default_x, const float default_y) {
 #ifdef OPENRTS_HAS_IMGUI
-    const auto display = ImGui::GetIO().DisplaySize;
+    // The game's picture: the window, or the map editor's panel.
+    const auto view = ui::game_view();
+    const auto display = view.size;
     if (!place.loaded) {
         place.loaded = true;
         place.x = default_x;
@@ -6366,7 +6377,7 @@ bool TrainView::begin_panel(const char* id, HudPanel& place, const float default
     constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove
         | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
     // Kept below the profile strip while it is shown.
-    ImGui::SetNextWindowPos(ImVec2(place.x * display.x, (std::max)(place.y * display.y, hud_top_)), ImGuiCond_Always, ImVec2(place.pivot_x, 0.0f));
+    ImGui::SetNextWindowPos(view.offset(place.x * display.x, (std::max)(place.y * display.y, hud_top_)), ImGuiCond_Always, ImVec2(place.pivot_x, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.75f);
     const bool open = ImGui::Begin(id, nullptr, flags);
     if (open && display.x > 0.0f && display.y > 0.0f) {
@@ -6410,8 +6421,7 @@ void TrainView::draw_hud() {
 #ifdef OPENRTS_HAS_IMGUI
     if (cargo_time_ > 0.0f && !cargo_text_.empty()) {
         // The car menu's "Cargo information" (RTS shows it as a message for 30 s).
-        const auto size = ImGui::GetIO().DisplaySize;
-        ImGui::SetNextWindowPos(ImVec2{size.x * 0.5f, size.y * 0.25f}, ImGuiCond_Always, ImVec2{0.5f, 0.0f});
+        ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.25f), ImGuiCond_Always, ImVec2{0.5f, 0.0f});
         ImGui::SetNextWindowBgAlpha(0.8f);
         if (ImGui::Begin("###cargo_info", nullptr,
                          ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings
@@ -6428,7 +6438,7 @@ void TrainView::draw_hud() {
     const auto* unit = shown_unit();
     if (!unit) return;
     const auto& train = *unit->train;
-    const auto display = ImGui::GetIO().DisplaySize;
+    const auto display = ui::game_view().size;
     if (!profile_strip_on_) profile_strip_on_ = remembered("profile_strip").value_or("0") == "1";
     hud_top_ = *profile_strip_on_ ? ProfileStrip::height() + 4.0f : 0.0f;
     // Default places: 10 px from the side, 60 px from the top.
@@ -10660,8 +10670,7 @@ void TrainView::draw_car_menu() {
         car_menu_choice_.reset();
         return;
     }
-    const auto display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos(ImVec2{display.x * 0.5f, display.y * 0.5f}, ImGuiCond_Always, ImVec2{0.5f, 0.5f});
+    ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.5f), ImGuiCond_Always, ImVec2{0.5f, 0.5f});
     ImGui::SetNextWindowBgAlpha(0.9f);
     const char* title = menu.coupling ? tr("Coupling") : tr("Bogie");
     if (ImGui::Begin((std::string(title) + "###car_menu").c_str(), nullptr,
@@ -13545,23 +13554,23 @@ void TrainView::draw_overlay() {
     draw_shell_asks();
     // A few seconds' note (the walking collision switched, a meeting).
     if (ImGui::GetTime() < screen_note_until_ && !screen_note_.empty()) {
-        const auto size = ImGui::GetIO().DisplaySize;
+        const auto view = ui::game_view();
         const auto text_size = ImGui::CalcTextSize(screen_note_.c_str());
-        const ImVec2 corner{(size.x - text_size.x) * 0.5f, size.y * 0.72f};
-        auto* list = ImGui::GetForegroundDrawList();
+        const ImVec2 corner = view.offset((view.size.x - text_size.x) * 0.5f, view.size.y * 0.72f);
+        auto* list = ui::game_foreground();
         list->AddRectFilled({corner.x - 8.0f, corner.y - 4.0f}, {corner.x + text_size.x + 8.0f, corner.y + text_size.y + 4.0f},
                             0xa0000000u, 4.0f);
         list->AddText(corner, 0xffe0e0e0u, screen_note_.c_str());
     }
     // What Enter does where the engineer stands (unless the hints are off).
     if (key_hints() && engineer_.active() && car_view_ == CarView::off && (!board_prompt_.empty() || !engineer_.prompt().empty())) {
-        const auto size = ImGui::GetIO().DisplaySize;
+        const auto view = ui::game_view();
         // Its keys as pressed (on foot in openRTS's keys E and Shift+E).
         const auto shown = engineer_keys(!board_prompt_.empty() ? board_prompt_ : engineer_.prompt(), engineer_.on_foot());
         const char* text = shown.c_str();
         const auto text_size = ImGui::CalcTextSize(text);
-        const ImVec2 corner{(size.x - text_size.x) * 0.5f, size.y * 0.78f};
-        auto* list = ImGui::GetForegroundDrawList();
+        const ImVec2 corner = view.offset((view.size.x - text_size.x) * 0.5f, view.size.y * 0.78f);
+        auto* list = ui::game_foreground();
         list->AddRectFilled({corner.x - 8.0f, corner.y - 4.0f}, {corner.x + text_size.x + 8.0f, corner.y + text_size.y + 4.0f},
                             0xa0000000u, 4.0f);
         list->AddText(corner, 0xffffffffu, text);
@@ -13612,8 +13621,8 @@ void TrainView::draw_shell_asks() {
 #ifdef OPENRTS_HAS_IMGUI
     take_shell_asks();
     if (shell_asks_.empty()) return;
-    const auto size = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({size.x * 0.5f, size.y * 0.3f}, ImGuiCond_Appearing, {0.5f, 0.0f});
+    ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.3f), ImGuiCond_Appearing, {0.5f, 0.0f});
+    ui::keep_in_game_view("###dll_shell"); // in the map editor: inside the game's picture
     if (ImGui::Begin(tr("A locomotive's DLL wants to open###dll_shell"), nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         const auto what = shell_asks_.front();

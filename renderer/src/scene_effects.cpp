@@ -1905,7 +1905,7 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
                                 std::clamp((std::max)(sky.openness, std::clamp(s.sky_light_tunnel, 0.0f, 0.5f)), 0.0f, 1.0f), 0.0f};
     frame.sky_tune = glm::vec4{std::clamp(s.sky_light_strength, 0.0f, 2.0f), std::clamp(s.sky_reflection_strength, 0.0f, 2.0f),
                                std::clamp(s.sky_reflection_indoors, 0.0f, 1.0f), 0.0f};
-    frame.views = glm::vec4{static_cast<float>(std::clamp(s.material_view, 0, 9)), s.parallax ? std::clamp(s.parallax_distance, 0.0f, 200.0f) : 0.0f,
+    frame.views = glm::vec4{static_cast<float>(std::clamp(s.material_view, 0, 10)), s.parallax ? std::clamp(s.parallax_distance, 0.0f, 200.0f) : 0.0f,
                             static_cast<float>(std::clamp(s.parallax_steps, 8, 64)), 0.0f};
     impl.rays_this_frame = ray_shadows_wanted() && impl.camera_depth_wanted && impl.ray_mask.view;
     const auto turn_index = ++impl.frames_begun;

@@ -142,7 +142,9 @@ struct SceneEffectSettings {
     // Debug (PBR stage 4, docs/pbr-materials.md): the models' material as
     // the colour: 0 the picture, 1 the base colour, 2 roughness, 3 metallic,
     // 4 the normal (after its map), 5 the occlusion (the map's and GTAO's),
-    // 6 the emission. Not kept.
+    // 6 the emission, 7 .. 9 the shadows by rays' masks, 10 the light alone
+    // (a mid grey for every base colour: the editor's "lighting only").
+    // Not kept.
     int material_view = 0;
     bool operator==(const SceneEffectSettings&) const = default;
 };

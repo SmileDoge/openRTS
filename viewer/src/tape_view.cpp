@@ -12,6 +12,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 namespace openrts::viewer {
@@ -188,6 +189,7 @@ void TapeView::draw(const fs::path& rolling, const fs::path& rts_root) {
 
     ImGui::SetNextWindowSize(ImVec2(1150.0f, 640.0f), ImGuiCond_FirstUseEver);
     // The wheel is the paper's (its scale), not the window's.
+    ui::keep_in_game_view("###tape_view"); // in the map editor: inside the game's picture
     if (!ImGui::Begin(tr("Speed recorder tape (Ctrl+F9)###tape_view"), &open_,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         ImGui::End();

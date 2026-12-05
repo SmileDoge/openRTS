@@ -2915,7 +2915,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
     // (text_fields.cpp), once.
     static const bool merged = [] {
         for (const auto texts : {server_texts(), console_texts(), log_train_texts(), log_net_texts(), log_window_texts(), log_scene_texts(),
-                                  fields_texts()})
+                                  fields_texts(), editor_texts()})
             for (const auto& [english, russian] : texts) table.emplace(english, russian);
         return true;
     }();

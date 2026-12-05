@@ -11,6 +11,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 #include <openrts/formats/signal_config.hpp>
@@ -936,12 +937,14 @@ bool ActivityView::run_outcome(Script& script, const formats::ActivityNode& o, A
 
 void ActivityView::draw() {
 #ifdef OPENRTS_HAS_IMGUI
-    const auto display = ImGui::GetIO().DisplaySize;
+    // The game's picture: the window, or the map editor's panel.
+    const auto view = ui::game_view();
+    const auto display = view.size;
     const float wide = std::clamp(display.x * 0.5f, 360.0f, 760.0f);
     if (!windows_.empty()) {
         // The scenario's message, in the middle of the screen.
         const auto& window = windows_.front();
-        ImGui::SetNextWindowPos(ImVec2{display.x * 0.5f, display.y * 0.4f}, ImGuiCond_Always, ImVec2{0.5f, 0.5f});
+        ImGui::SetNextWindowPos(view.at(0.5f, 0.4f), ImGuiCond_Always, ImVec2{0.5f, 0.5f});
         ImGui::SetNextWindowSizeConstraints(ImVec2{wide, 0.0f}, ImVec2{wide, display.y * 0.8f});
         const std::string title = (window.entry.title.empty() ? activity_->name : window.entry.title) + "###activity_message";
         std::string pressed;
@@ -994,6 +997,7 @@ void ActivityView::draw() {
         if (const auto* shown = activity_->menu(shown_menu_)) waiting = shown;
         ImGui::SetNextWindowPos(ImVec2{display.x * 0.5f, display.y * 0.55f}, ImGuiCond_Appearing, ImVec2{0.5f, 0.5f});
         const std::string title = std::string(waiting ? waiting->name : std::string(tr("Scenario"))) + "###activity_menu";
+        ui::keep_in_game_view("###activity_menu"); // in the map editor: inside the game's picture
         if (ImGui::Begin(title.c_str(), &menu_open_, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
             if (!waiting) {
                 ImGui::TextDisabled("%s", tr("Nothing to report now."));

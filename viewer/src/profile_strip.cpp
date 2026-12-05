@@ -6,6 +6,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 #include "ui_text.hpp"
@@ -72,14 +73,16 @@ void ProfileStrip::draw(const ProfileView& view) {
     if (!view.profile || view.profile->points.size() < 2) return;
     const auto& profile = *view.profile;
     const auto& io = ImGui::GetIO();
-    const auto display = io.DisplaySize;
+    // Along the top of the game's picture (the window, or the map editor's panel).
+    const auto picture = ui::game_view();
+    const auto display = picture.size;
     if (display.x < 50.0f || display.y < 50.0f) return;
     const float font = ImGui::GetFontSize();
     const float height = ProfileStrip::height();
     constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings
         | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollWithMouse
         | ImGuiWindowFlags_NoBringToFrontOnFocus;
-    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(picture.pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(display.x, height), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.72f);
     if (ImGui::Begin("##profile_strip", nullptr, flags)) {

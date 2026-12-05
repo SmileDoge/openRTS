@@ -5,6 +5,7 @@
 // 5000, each marked an error, a warning or neither by its words; the window
 // shows them filtered, coloured, to copy.
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -18,6 +19,7 @@ struct LogLine {
     double seconds = 0.0; // since the capture began
     LogLevel level = LogLevel::info;
     std::string text;
+    std::uint64_t number = 0; // its number (log_lines_from)
 };
 
 // From now on std::cout's and std::cerr's lines are kept too, still written
@@ -52,6 +54,20 @@ struct LogConsole {
     bool follow = true; // scrolled to the newest line
     std::vector<LogLine> lines;
     std::uint64_t next = 0;
+    // In the map editor (docs/editor.md): docked as its Log, always open.
+    bool editor = false;
+    // Text chosen with the mouse to copy (the user, 2026-12-05): from
+    // `anchor`, where the drag began, to `caret`; a line's number and a
+    // byte in its text.
+    struct TextMark {
+        std::uint64_t line = 0;
+        std::size_t byte = 0;
+        friend bool operator<(const TextMark& a, const TextMark& b) noexcept { return a.line != b.line ? a.line < b.line : a.byte < b.byte; }
+        friend bool operator==(const TextMark&, const TextMark&) = default;
+    };
+    TextMark anchor, caret;
+    bool chosen = false;   // a choice is there
+    bool choosing = false; // the left button held since it began
 };
 // F2 opens and closes it; drawn when open.
 void draw_log_console(LogConsole& console);

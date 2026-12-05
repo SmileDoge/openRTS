@@ -639,3 +639,12 @@ add_executable(openrts_zds_rts_route_test zds_rts_route_test.cpp ${CMAKE_SOURCE_
 openrts_configure_target(openrts_zds_rts_route_test)
 target_link_libraries(openrts_zds_rts_route_test PRIVATE openrts_simulation openrts_formats openrts_core glm::glm ZLIB::ZLIB)
 add_test(NAME openrts.zds_rts_route COMMAND openrts_zds_rts_route_test)
+
+# The map editor's shell: a point in the game panel, the target's steady
+# size, the MCP server (both protocol eras, token, Origin, HTTP).
+if(TARGET openrts_editor)
+    add_executable(openrts_editor_test editor_test.cpp)
+    openrts_configure_target(openrts_editor_test)
+    target_link_libraries(openrts_editor_test PRIVATE openrts_editor openrts_mcp openrts_core)
+    add_test(NAME openrts.editor COMMAND openrts_editor_test)
+endif()

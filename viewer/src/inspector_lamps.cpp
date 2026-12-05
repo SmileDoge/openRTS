@@ -31,6 +31,8 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
+#include <openrts/ui/layout.hpp>
 #include <ImGuizmo.h>
 #include <imgui_internal.h>
 #endif
@@ -227,15 +229,15 @@ bool photometric_fields(float& candela, float& lumens, float& kelvin) {
         changed = true;
     };
     preset(tr("headlight 200 000 cd"), 200000.0f, 0.0f, 4500.0f);
-    ImGui::SameLine();
+    ui::same_line_for(tr("marker lamp 200 cd"));
     preset(tr("marker lamp 200 cd"), 200.0f, 0.0f, 2700.0f);
-    ImGui::SameLine();
+    ui::same_line_for(tr("street lamp 15 000 lm"));
     preset(tr("street lamp 15 000 lm"), 0.0f, 15000.0f, 2000.0f);
-    ImGui::SameLine();
+    ui::same_line_for(tr("platform LED 5 000 lm"));
     preset(tr("platform LED 5 000 lm"), 0.0f, 5000.0f, 4500.0f);
-    ImGui::SameLine();
+    ui::same_line_for(tr("saloon 1 000 lm"));
     preset(tr("saloon 1 000 lm"), 0.0f, 1000.0f, 3000.0f);
-    ImGui::SameLine();
+    ui::same_line_for(tr("as in RTS"));
     preset(tr("as in RTS"), 0.0f, 0.0f, 0.0f);
     changed |= ImGui::InputFloat(tr("Its colour by temperature, K (0: its own colour)"), &kelvin, 100.0f, 1000.0f, "%.0f");
     kelvin = kelvin <= 0.0f ? 0.0f : std::clamp(kelvin, 1000.0f, 12000.0f);
@@ -282,38 +284,50 @@ void Inspector::draw_lamps(const InspectorWorld& world, const core::VirtualPath&
     // The gizmo on the chosen lamp: arrows to move it (its way: the yaw and
     // pitch fields; the format has no roll about the beam, so rings to turn
     // it were more confusing than useful, testers 2026-11-27).
-    // The tools' own small window, as an editor's: what the gizmo does.
-    {
+    // The tools' own small window, as an editor's: what the gizmo does. In
+    // the map editor its Edit bar's Move and Rotate are these, and in its
+    // Play tab no gizmo at all.
+    if (!editor_) {
         ImGui::SetNextWindowSize(ImVec2{0.0f, 0.0f});
         if (ImGui::Begin(tr("Tools##lamp_tools"), nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
+            // Both as wide as the wider label.
+            const float wide = (std::max)(ImGui::CalcTextSize(tr("Move (arrows)")).x, ImGui::CalcTextSize(tr("Rotate (X, Y, Z rings)")).x)
+                               + ImGui::GetStyle().FramePadding.x * 2.0f;
             const auto tool = [&](const char* label, const int operation) {
                 const bool on = gizmo_operation_ == operation;
                 if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-                if (ImGui::Button(label, ImVec2{170.0f, 0.0f})) gizmo_operation_ = operation;
+                if (ImGui::Button(label, ImVec2{wide, 0.0f})) gizmo_operation_ = operation;
                 if (on) ImGui::PopStyleColor();
             };
             tool(tr("Move (arrows)"), 1);
             tool(tr("Rotate (X, Y, Z rings)"), 0);
             ImGui::RadioButton(tr("Local: the lamp's axes"), &gizmo_space_, 0);
-            ImGui::SameLine();
+            ui::same_line_for(tr("World: the world's axes"));
             ImGui::RadioButton(tr("World: the world's axes"), &gizmo_space_, 1);
             ImGui::TextDisabled("%s", tr("Shift: by 1 cm / 1 degree; Ctrl: turn slower"));
         }
         ImGui::End();
     }
-    draw_lamp_gizmo(world);
+    if (!editor_ || (editor_edit_ && editor_gizmo_ >= 0)) {
+        draw_lamp_gizmo(world);
+    } else {
+        gizmo_over_ = false;
+        gizmo_using_ = false;
+    }
     const bool car = selection_.kind == Selection::Kind::car;
     if (world.trains) world.trains->hold_car_light(selection_.train, selection_.car, std::nullopt);
     if (!ImGui::CollapsingHeader(tr("Lamps"), ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::TextWrapped("%s", car ? tr("The lights of this car's type (every car of it changes at once). Kept in the mod as the car's <file>.eng.openrts / .wag.openrts.")
                                  : tr("The lamps of this object's shape (every object of it). Kept in the mod as the shape's <shape>.openrts."));
-    ImGui::Checkbox(tr("Hold the chosen lamp on (to set it by day, paused too)"), &lamp_hold_);
+    if (editor_)
+        ImGui::TextWrapped("%s", tr("The chosen lamp's gizmo: the Edit tab's Moving (W) and Turning (E) tools, World or Local beside them. Shift: by 1 cm / 1 degree; Ctrl: turn slower."));
+    ui::wrapped_checkbox(tr("Hold the chosen lamp on (to set it by day, paused too)"), &lamp_hold_);
     // Undo and redo: the buttons, and Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) while
     // the inspector has the keyboard (not in a text field: its own).
     ImGui::BeginDisabled(lamp_undo_.empty());
     if (ImGui::Button(tr("Undo (Ctrl+Z)"))) step_lamps(world, shape, false);
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    ui::same_line_for(tr("Redo (Ctrl+Y)"));
     ImGui::BeginDisabled(lamp_redo_.empty());
     if (ImGui::Button(tr("Redo (Ctrl+Y)"))) step_lamps(world, shape, true);
     ImGui::EndDisabled();
@@ -375,7 +389,7 @@ void Inspector::draw_car_lamps(const InspectorWorld& world) {
         lamp_ = static_cast<int>(lights->size()) - 1;
         changed = true;
     }
-    ImGui::SameLine();
+    ui::same_line_for(tr("Remove it"));
     ImGui::BeginDisabled(lights->empty());
     if (ImGui::Button(tr("Remove it"))) {
         // Its place stays (the DLLs switch lights by index): no states, off.
@@ -470,7 +484,7 @@ void Inspector::draw_car_lamps(const InspectorWorld& world) {
         lamp_dirty_ = false;
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    ui::same_line_for(tr("As in the files"));
     if (ImGui::Button(tr("As in the files"))) {
         remember_lamps(before, false);
         world.trains->revert_car_lights(selection_.train, selection_.car);
@@ -478,7 +492,7 @@ void Inspector::draw_car_lamps(const InspectorWorld& world) {
         lamp_status_ = tr("The lights are as the files have them.");
     }
     if (lamp_dirty_) {
-        ImGui::SameLine();
+        ui::same_line_for(tr("not saved"));
         ImGui::TextColored({1.0f, 0.75f, 0.3f, 1.0f}, "%s", tr("not saved"));
     }
 #else
@@ -537,7 +551,7 @@ void Inspector::draw_shape_lamps(const InspectorWorld& world, const core::Virtua
         lamp_ = static_cast<int>(at) + 1;
         changed = true;
     }
-    ImGui::SameLine();
+    ui::same_line_for(tr("Remove it"));
     if (ImGui::Button(tr("Remove it"))) {
         lamps.erase(lamps.begin() + lamp_);
         lamp_ = (std::max)(lamp_ - 1, 0);
@@ -640,19 +654,19 @@ void Inspector::draw_shape_lamps(const InspectorWorld& world, const core::Virtua
     // A route's own shape: beside it in the route, to go with the route.
     const bool in_route = shape.str().size() > 7 && core::fold_case(shape.str().substr(0, 7)) == "routes/";
     if (in_route) {
-        ImGui::SameLine();
+        ui::same_line_for(tr("Save to the route"));
         if (ImGui::Button(tr("Save to the route"))) {
             save_edit_to_route(world, shape);
             lamp_status_ = status_;
             lamp_dirty_ = false;
         }
     }
-    ImGui::SameLine();
+    ui::same_line_for(tr("Save to the original .sd"));
     if (ImGui::Button(tr("Save to the original .sd"))) {
         save_lamps_to_sd(world, shape);
         lamp_status_ = status_;
     }
-    ImGui::SameLine();
+    ui::same_line_for(tr("As in the .sd"));
     if (ImGui::Button(tr("As in the .sd"))) {
         remember_lamps(before, false);
         auto& over = edited(world, shape);
@@ -664,7 +678,7 @@ void Inspector::draw_shape_lamps(const InspectorWorld& world, const core::Virtua
         lamp_status_ = tr("The lamps are the .sd's again (save to keep it so).");
     }
     if (lamp_dirty_) {
-        ImGui::SameLine();
+        ui::same_line_for(tr("not saved"));
         ImGui::TextColored({1.0f, 0.75f, 0.3f, 1.0f}, "%s", tr("not saved"));
     }
 #else
@@ -1274,22 +1288,36 @@ void Inspector::draw_lamp_gizmo(const InspectorWorld& world) {
         gizmo_using_ = false;
         return;
     }
-    const ImVec2 centre{(clip.x / clip.w * 0.5f + 0.5f) * io.DisplaySize.x, (0.5f - clip.y / clip.w * 0.5f) * io.DisplaySize.y};
-    const float half = 0.17f * io.DisplaySize.y;
+    // On the game's picture (the window, or the map editor's panel).
+    const auto view = ui::game_view();
+    const ImVec2 centre = view.offset((clip.x / clip.w * 0.5f + 0.5f) * view.size.x, (0.5f - clip.y / clip.w * 0.5f) * view.size.y);
+    const float half = 0.17f * view.size.y;
     ImGui::SetNextWindowPos(ImVec2{centre.x - half, centre.y - half});
     ImGui::SetNextWindowSize(ImVec2{half * 2.0f, half * 2.0f});
-    ImGui::Begin("##lamp_gizmo", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings
-                     | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove
-                     | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBringToFrontOnFocus);
-    // Behind every panel: a panel over it hides it and has its clicks.
-    ImGui::BringWindowToDisplayBack(ImGui::GetCurrentWindow());
+    // NoBringToFrontOnFocus puts a new window behind all (ImGui adds it at
+    // the back): in the map editor that is under its docked panels, the
+    // gizmo hidden (2026-12-05); there it is made as an ordinary one, in
+    // front of the dock space (whose panels never come forward) and behind
+    // the menus and popups opened after.
+    ImGuiWindowFlags gizmo_flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings
+                                   | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove
+                                   | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoDocking;
+    if (!ui::game_in_panel()) gizmo_flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
+    ImGui::Begin(ui::game_in_panel() ? "##lamp_gizmo_editor" : "##lamp_gizmo", nullptr, gizmo_flags);
+    // Behind every panel: a panel over it hides it and has its clicks. In
+    // the map editor over its panel (behind would be under the panel too).
+    if (!ui::game_in_panel()) ImGui::BringWindowToDisplayBack(ImGui::GetCurrentWindow());
     ImGuizmo::SetDrawlist();
-    ImGuizmo::SetRect(0.0f, 0.0f, io.DisplaySize.x, io.DisplaySize.y);
+    ImGuizmo::SetRect(view.pos.x, view.pos.y, view.size.x, view.size.y);
     struct EndWindow {
         ~EndWindow() { ImGui::End(); }
     } end_window;
-    ImGui::GetWindowDrawList()->PushClipRectFullScreen(); // arrows past the square drawn whole
+    // The arrows past the square drawn whole, on the picture.
+    if (ui::game_in_panel()) {
+        ImGui::GetWindowDrawList()->PushClipRect(view.pos, view.bottom_right(), false);
+    } else {
+        ImGui::GetWindowDrawList()->PushClipRectFullScreen();
+    }
     gizmo_square = ImGui::IsWindowHovered();
     // A shape's lamp: in the shape's axes (scale out), turned by its angles.
     const formats::ShapeLight* shape_lamp = nullptr;

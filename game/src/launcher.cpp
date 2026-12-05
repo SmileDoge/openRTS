@@ -737,13 +737,17 @@ struct Launcher::State {
         return {};
     }
 
-    // The game's command line for a tab's choice (empty: not ready, or no game).
-    [[nodiscard]] std::string command_line(const Tab which) const {
-        if (!ready_for(which)) return {};
+    // The game's command line for a tab's choice (empty: not ready, or no
+    // game); `editor`: the map editor on the chosen route (docs/editor.md),
+    // the route all it needs.
+    [[nodiscard]] std::string command_line(const Tab which, const bool editor = false) const {
+        if (editor ? route < 0 : !ready_for(which)) return {};
         const auto exe = game_exe();
         if (exe.empty()) return {};
         std::vector<std::string> args{utf8(exe), "--window"};
-        if (which == Tab::network) {
+        if (editor) {
+            args.insert(args.end(), {"--route", routes[static_cast<std::size_t>(route)], "--root", utf8(root), "--editor"});
+        } else if (which == Tab::network) {
             // The route, its season and weather, the time and the train are the server's.
             args.insert(args.end(), {"--mp-connect", address_text(), "--mp-nick", nick_text(), "--root", utf8(root)});
             if (net_role == net_role_dispatcher) {
@@ -790,11 +794,12 @@ struct Launcher::State {
         if (!vsync) args.push_back("--no-vsync");
         if (graphics.experimental) args.push_back("--experimental");
         if (graphics.hdr) args.push_back("--hdr");
-        if (graphics.hdr && graphics.hdr_output)
+        // HDR output and VR: not in the editor (its panels are drawn in SDR).
+        if (graphics.hdr && graphics.hdr_output && !editor)
             args.insert(args.end(), {"--hdr-output", "--hdr-paper-white", std::to_string(graphics.hdr_paper_white), "--hdr-peak",
                                      std::to_string(graphics.hdr_peak)});
 #ifdef OPENRTS_HAS_XR
-        if (vr) args.insert(args.end(), {"--vr", "--vr-scale", std::to_string(vr_scale / 100.0f)});
+        if (vr && !editor) args.insert(args.end(), {"--vr", "--vr-scale", std::to_string(vr_scale / 100.0f)});
 #endif
         std::string command;
         for (const auto& a : args) command += (command.empty() ? "" : " ") + quoted(a);
@@ -881,14 +886,14 @@ struct Launcher::State {
 #endif
     }
 
-    void launch(const Tab which) {
-        if (running() || !ready_for(which)) return;
-        const auto command = command_line(which);
+    void launch(const Tab which, const bool editor = false) {
+        if (running() || (editor ? route < 0 : !ready_for(which))) return;
+        const auto command = command_line(which, editor);
         if (command.empty()) {
             status = tr("openrts_viewer.exe is not found next to the menu.");
             return;
         }
-        network_game = which == Tab::network;
+        network_game = which == Tab::network && !editor;
         cancelled = false;
         net_step = network_game ? NetStep::connecting : NetStep::none;
         net_reason.clear();
@@ -2219,6 +2224,15 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
         ImGui::EndDisabled();
     }
     if (large) ImGui::PopFont();
+    // The map editor on the chosen route (docs/editor.md): left of Start,
+    // the route all it needs (no train, no scenario).
+    if (tab == Tab::single && !(running() && joining())) {
+        const float editor_width = button_width * 0.7f;
+        ImGui::SetCursorPos({ImGui::GetWindowContentRegionMax().x - button_width - ImGui::GetStyle().ItemSpacing.x - editor_width, bar_top});
+        ImGui::BeginDisabled(running() || route < 0);
+        if (ImGui::Button(tr("Map editor"), {editor_width, button_height})) launch(Tab::single, true);
+        ImGui::EndDisabled();
+    }
 }
 #endif
 

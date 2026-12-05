@@ -83,10 +83,34 @@
 #include <ImGuizmo.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_wgpu.h>
+#include <openrts/editor/host.hpp>
+#include <openrts/ui/game_view.hpp>
 #endif
+#include <openrts/core/core.hpp>
+#include <openrts/core/json5.hpp>
+#include <openrts/formats/png_file.hpp>
 
 namespace openrts::viewer {
 namespace {
+
+#ifdef OPENRTS_HAS_IMGUI
+// The map editor round the game (--editor, docs/editor.md): null without it.
+editor::Host* editor_host = nullptr;
+// Its Edit tab is shown: the editor's camera, the world standing.
+[[nodiscard]] bool editing() {
+    return editor_host && editor_host->tab() == editor::Tab::edit;
+}
+#else
+[[nodiscard]] constexpr bool editing() {
+    return false;
+}
+#endif
+
+// Where the game's picture lies in the window, its pixels: the whole
+// window, or the map editor's panel.
+struct GameRect {
+    double left = 0.0, top = 0.0, width = 0.0, height = 0.0;
+};
 
 // A greyed note under a setting, wrapped at the window's (or the column's)
 // edge: the long ones ran past it (testers 2026-11-30, the start menu and
@@ -172,6 +196,133 @@ struct SceneTargets {
         samples = sample_count;
         return depth_view && (sample_count <= 1 || msaa_view) && (!colour_too || colour_view);
     }
+};
+
+// The map editor's game picture (docs/editor.md, stage 1): the frame drawn
+// as into the window, but into textures of its panel's size; the panel
+// shows the colour one (ImGui's image, 1:1), captures copy it. Made again
+// when the size, the samples or the depth's use change.
+struct GameViewTarget {
+    WGPUTexture colour = nullptr, hdr = nullptr, depth = nullptr, msaa = nullptr;
+    WGPUTextureView colour_view = nullptr, hdr_view = nullptr, depth_view = nullptr, msaa_view = nullptr;
+    std::uint32_t width = 0, height = 0, samples = 0;
+    bool with_hdr = false, depth_sampled = false;
+
+    GameViewTarget() = default;
+    GameViewTarget(const GameViewTarget&) = delete;
+    GameViewTarget& operator=(const GameViewTarget&) = delete;
+    ~GameViewTarget() { release(); }
+
+    void release() {
+        for (auto* view : {&colour_view, &hdr_view, &depth_view, &msaa_view}) {
+            if (*view) wgpuTextureViewRelease(*view);
+            *view = nullptr;
+        }
+        for (auto* texture : {&colour, &hdr, &depth, &msaa}) {
+            if (*texture) wgpuTextureRelease(*texture);
+            *texture = nullptr;
+        }
+        width = height = samples = 0;
+    }
+
+    // `format`: the window's; `scene_format`: what the scene draws in (HDR or the window's).
+    bool ensure(const WGPUDevice device, const std::uint32_t w, const std::uint32_t h, const WGPUTextureFormat format,
+                const WGPUTextureFormat scene_format, const std::uint32_t sample_count, const bool hdr_frame, const bool sampled_depth) {
+        if (w == 0 || h == 0) return false;
+        if (w == width && h == height && sample_count == samples && hdr_frame == with_hdr && sampled_depth == depth_sampled && colour_view)
+            return true;
+        release();
+        const auto make = [&](WGPUTexture& texture, WGPUTextureView& view, const WGPUTextureFormat texture_format,
+                              const WGPUTextureUsage usage, const std::uint32_t count) {
+            const WGPUTextureDescriptor descriptor{
+                .usage = usage,
+                .dimension = WGPUTextureDimension_2D,
+                .size = {w, h, 1},
+                .format = texture_format,
+                .mipLevelCount = 1,
+                .sampleCount = count,
+            };
+            texture = wgpuDeviceCreateTexture(device, &descriptor);
+            if (texture) view = wgpuTextureCreateView(texture, nullptr);
+        };
+        make(colour, colour_view, format, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc, 1);
+        if (hdr_frame)
+            make(hdr, hdr_view, renderer::hdr_format,
+                 WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc, 1);
+        make(depth, depth_view, renderer::depth_format,
+             WGPUTextureUsage_RenderAttachment | (sampled_depth ? WGPUTextureUsage_TextureBinding : WGPUTextureUsage_None), sample_count);
+        if (sample_count > 1) make(msaa, msaa_view, scene_format, WGPUTextureUsage_RenderAttachment, sample_count);
+        width = w;
+        height = h;
+        samples = sample_count;
+        with_hdr = hdr_frame;
+        depth_sampled = sampled_depth;
+        return colour_view && depth_view && (!hdr_frame || hdr_view) && (sample_count <= 1 || msaa_view);
+    }
+};
+
+// The game's picture made opaque before the editor's panel shows it: the
+// scene leaves alpha under 1 at the edges of alpha-tested and blended
+// things (grass, sleepers, poles), and ImGui's image blends, so the panel's
+// dark background showed through there (0.4 % of the pixels darker than
+// the picture captured, 2026-12-05). One triangle over the target writes
+// alpha 1 only; the colour stays as drawn.
+class OpaquePicture {
+public:
+    OpaquePicture() = default;
+    OpaquePicture(const OpaquePicture&) = delete;
+    OpaquePicture& operator=(const OpaquePicture&) = delete;
+    ~OpaquePicture() {
+        if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
+    }
+
+    void draw(const WGPUDevice device, const WGPUCommandEncoder encoder, const WGPUTextureView target, const WGPUTextureFormat format) {
+        if (!target) return;
+        if (!pipeline_ || format_ != format) make(device, format);
+        if (!pipeline_) return;
+        const WGPURenderPassColorAttachment colour{
+            .view = target, .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED, .loadOp = WGPULoadOp_Load, .storeOp = WGPUStoreOp_Store};
+        const WGPURenderPassDescriptor descriptor{.colorAttachmentCount = 1, .colorAttachments = &colour};
+        const auto pass = wgpuCommandEncoderBeginRenderPass(encoder, &descriptor);
+        wgpuRenderPassEncoderSetPipeline(pass, pipeline_);
+        wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+    }
+
+private:
+    void make(const WGPUDevice device, const WGPUTextureFormat format) {
+        if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
+        pipeline_ = nullptr;
+        format_ = format;
+        static constexpr const char* code = R"(
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment fn fs_main() -> @location(0) vec4f {
+    return vec4f(0.0, 0.0, 0.0, 1.0);
+}
+)";
+        const auto name = [](const char* value) { return WGPUStringView{.data = value, .length = WGPU_STRLEN}; };
+        const WGPUShaderSourceWGSL source{.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = name(code)};
+        const WGPUShaderModuleDescriptor shader_descriptor{.nextInChain = &source.chain};
+        const auto shader = wgpuDeviceCreateShaderModule(device, &shader_descriptor);
+        if (!shader) return;
+        const WGPUColorTargetState target{.format = format, .blend = nullptr, .writeMask = WGPUColorWriteMask_Alpha};
+        const WGPUFragmentState fragment{.module = shader, .entryPoint = name("fs_main"), .targetCount = 1, .targets = &target};
+        const WGPURenderPipelineDescriptor descriptor{
+            .vertex = {.module = shader, .entryPoint = name("vs_main")},
+            .primitive = {.topology = WGPUPrimitiveTopology_TriangleList},
+            .multisample = {.count = 1, .mask = ~0u},
+            .fragment = &fragment,
+        };
+        pipeline_ = wgpuDeviceCreateRenderPipeline(device, &descriptor);
+        wgpuShaderModuleRelease(shader);
+    }
+
+    WGPURenderPipeline pipeline_ = nullptr;
+    WGPUTextureFormat format_ = WGPUTextureFormat_Undefined;
 };
 
 constexpr int initial_width = 1280;
@@ -756,6 +907,7 @@ struct PanelState {
     bool vsync = true;
     bool vsync_optional = false;
     int fps_limit = 0; // 0: none, else 30..500
+    double game_fps = 0.0; // the map editor: its game picture's frames a second (0: the window's)
     bool gpu_timing = false;
     renderer::VideoMemory video_memory; // the card's memory, read twice a second
     audio::AudioEngine* sound = nullptr;
@@ -975,16 +1127,20 @@ public:
     // own_pass: drawn in a pass of its own, without the scene's depth and
     // multisampling (the HDR frame; VR, where it goes over the window's
     // mirror of the headset).
-    DebugOverlay(GLFWwindow* window, const WGPUDevice device, const WGPUTextureFormat target_format, const bool menu, const bool own_pass) {
+    DebugOverlay(GLFWwindow* window, const WGPUDevice device, const WGPUTextureFormat target_format, const bool menu, const bool own_pass,
+                 const bool editor = false) {
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
+        // The map editor's windows dock (docs/editor.md); its layout is a
+        // file of its own (the game's windows stay as they were).
+        if (editor) ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         // Where the windows were left: imgui.ini beside the settings (UTF-8,
         // as ImGui opens files). The start menu keeps a file of its own:
         // it stays open while the game runs, and ImGui writes its whole
         // layout when it closes, which would put back the game's windows
         // as they were before the game moved them.
-        layout_file_ = [menu] {
-            const auto text = (user_data_directory() / (menu ? "imgui_menu.ini" : "imgui.ini")).u8string();
+        layout_file_ = [menu, editor] {
+            const auto text = (user_data_directory() / (editor ? "editor_layout.ini" : menu ? "imgui_menu.ini" : "imgui.ini")).u8string();
             return std::string(text.begin(), text.end());
         }();
         ImGui::GetIO().IniFilename = layout_file_.c_str();
@@ -1031,12 +1187,17 @@ public:
         ImGui::Render();
     }
 
+    // A frame of the interface; in the map editor (`host`) its shell round
+    // it: the menu, the dock space, the Edit and Play panels with the game's
+    // picture (`game`), its own windows.
     void build(const ViewerScene& scene,
                const ViewerCamera& camera,
                renderer::ModelRenderer& renderer,
                ClockControls& clock,
                const bool time_of_day_applies,
-               PanelState& panel) const {
+               PanelState& panel,
+               editor::Host* host = nullptr,
+               const editor::FrameState* game = nullptr) const {
         ImGui_ImplWGPU_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         // In the mouse lock the panels get no mouse: the hidden cursor is
@@ -1044,20 +1205,48 @@ public:
         if (panel.mouse_locked) ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         ImGui::NewFrame();
         ImGuizmo::BeginFrame();
+        if (host && game) {
+            host->begin_frame(*game);
+            // The mouse is the game's over its picture (no window of the
+            // game's over it), the keys while its panel has them in Play.
+            auto& io = ImGui::GetIO();
+            if (host->game_hovered() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+                io.WantCaptureMouse = false;
+                io.WantCaptureMouseUnlessPopupClose = false;
+            }
+            io.WantCaptureKeyboard = !(host->tab() == editor::Tab::play && host->game_focused() && !io.WantTextInput);
+        } else {
+            ui::clear_game_view();
+        }
+        panel.console.editor = host != nullptr;
+        const int game_windows = ui::game_windows_start();
+        build_panels(scene, camera, renderer, clock, time_of_day_applies, panel, host != nullptr);
+        // The editor's Map tab in front: the game's windows not over it.
+        ui::game_windows_end(game_windows);
+        if (host) host->end_frame(scene.vfs());
+        ImGui::Render();
+    }
+
+private:
+    void build_panels(const ViewerScene& scene,
+                      const ViewerCamera& camera,
+                      renderer::ModelRenderer& renderer,
+                      ClockControls& clock,
+                      const bool time_of_day_applies,
+                      PanelState& panel,
+                      const bool editor) const {
         // The console (F2): the game's messages, on every screen (the
         // loading's too).
         draw_log_console(panel.console);
 
         if (panel.menu) {
             scene.draw_overlay(camera);
-            ImGui::Render();
             return;
         }
         if (const auto loading = scene.loading(); !loading.done) {
             draw_loading_screen(loading);
             panel.loaded_at = -1.0;
             panel.panels_hint_until = -1.0;
-            ImGui::Render();
             return;
         }
         {
@@ -1068,17 +1257,17 @@ public:
             const float left = 1.0f - static_cast<float>(std::clamp((ImGui::GetTime() - panel.loaded_at) / fade_time, 0.0, 1.0));
             if (left > 0.0f) {
                 const float alpha = left * left * (3.0f - 2.0f * left);
-                ImGui::GetForegroundDrawList()->AddRectFilled({0.0f, 0.0f}, ImGui::GetIO().DisplaySize,
-                                                              IM_COL32(22, 24, 29, static_cast<int>(alpha * 255.0f)));
+                ui::game_foreground()->AddRectFilled(ui::game_view().pos, ui::game_view().bottom_right(),
+                                                     IM_COL32(22, 24, 29, static_cast<int>(alpha * 255.0f)));
             }
         }
-        if (panel.paused) {
-            // As RTS writes it over the picture.
+        if (panel.paused && !editor) {
+            // As RTS writes it over the picture (the map editor's toolbar says it there).
             const char* text = tr("PAUSE (Pause or F1)");
-            const auto display = ImGui::GetIO().DisplaySize;
+            const auto view = ui::game_view();
             const auto size = ImGui::CalcTextSize(text);
-            auto* list = ImGui::GetForegroundDrawList();
-            const ImVec2 at{(display.x - size.x) * 0.5f, display.y * 0.12f};
+            auto* list = ui::game_foreground();
+            const ImVec2 at = view.offset((view.size.x - size.x) * 0.5f, view.size.y * 0.12f);
             list->AddRectFilled({at.x - 10.0f, at.y - 6.0f}, {at.x + size.x + 10.0f, at.y + size.y + 6.0f}, 0xb0000000u, 4.0f);
             list->AddText(at, 0xff40e0ffu, text);
         }
@@ -1087,12 +1276,13 @@ public:
         // Esc shows and hides this panel and the DLL cab window, hidden at
         // the start (testers: they cluttered the picture); not while Esc
         // closes something of the scene's, nor in a text field.
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !scene.escape_taken() && !ImGui::GetIO().WantTextInput) {
+        if (!editor && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !scene.escape_taken() && !ImGui::GetIO().WantTextInput) {
             set_panels_shown(!panels_shown());
             if (!panels_shown()) panel.panels_hint_until = ImGui::GetTime() + 8.0;
         }
         if (capture_panel() >= 0) set_panels_shown(true);
-        if (!panels_shown()) {
+        // The map editor's windows are always there (docked).
+        if (!panels_shown() && !editor) {
             // The scene's own windows and HUD as ever; its lines for the
             // panel go nowhere.
             // Wholly off the screen (ImGui makes it at least WindowMinSize).
@@ -1114,7 +1304,6 @@ public:
                 list->AddRectFilled({6.0f, 6.0f}, {14.0f + size.x, 14.0f + size.y}, 0x90000000u, 3.0f);
                 list->AddText({10.0f, 10.0f}, 0xffd0d0d0u, text);
             }
-            ImGui::Render();
             return;
         }
         draw_fps_counter(panel);
@@ -1123,7 +1312,9 @@ public:
             ImGui::SetNextWindowPos({8.0f, 8.0f}, ImGuiCond_Always);
             ImGui::SetNextWindowSize({680.0f, ImGui::GetIO().DisplaySize.y - 16.0f}, ImGuiCond_Always);
         }
-        ImGui::Begin(tr("openRTS viewer###viewer"));
+        // In the map editor: its Settings window, docked.
+        if (editor) ui::dockable_next_window();
+        ImGui::Begin(editor ? tr("Settings###viewer") : tr("openRTS viewer###viewer"));
         // What is open and how fast it runs; then a tab each: general,
         // graphics, the train, the world, performance, the keys.
         // Scene titles are literals: their text is NUL-terminated.
@@ -1157,7 +1348,6 @@ public:
             draw_controls_help();
             draw_scene_unseen(scene, camera);
             ImGui::End();
-            ImGui::Render();
             return;
         }
         if (panel.tab == PanelState::Tab::train) {
@@ -1165,7 +1355,6 @@ public:
             scene.draw_train_panel();
             draw_scene_unseen(scene, camera);
             ImGui::End();
-            ImGui::Render();
             return;
         }
 
@@ -2050,9 +2239,9 @@ public:
             if (!open) panel.hdr_calibration = 0;
         }
 
-        ImGui::Render();
     }
 
+public:
     void render(const WGPURenderPassEncoder pass) const { ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), pass); }
 
 private:
@@ -2063,12 +2252,14 @@ private:
     // under it all the same: its models and textures go to the GPU and its
     // pipelines are made meanwhile.
     static void draw_loading_screen(const SceneLoading& loading) {
-        const auto display = ImGui::GetIO().DisplaySize;
-        auto* list = ImGui::GetForegroundDrawList();
-        list->AddRectFilled({0.0f, 0.0f}, display, IM_COL32(22, 24, 29, 255));
+        // Over the game's picture (the window, or the map editor's panel).
+        const auto view = ui::game_view();
+        const auto display = view.size;
+        auto* list = ui::game_foreground();
+        list->AddRectFilled(view.pos, view.bottom_right(), IM_COL32(22, 24, 29, 255));
         const auto centred = [&](ImFont* font, const float size, const float y, const ImU32 colour, const char* text) {
             const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
-            list->AddText(font, size, {(display.x - extent.x) * 0.5f, y}, colour, text);
+            list->AddText(font, size, view.offset((display.x - extent.x) * 0.5f, y), colour, text);
         };
         ImFont* normal = ImGui::GetFont();
         const float normal_size = ImGui::GetFontSize();
@@ -2081,7 +2272,7 @@ private:
         if (!loading.title.empty()) centred(medium, medium_size, middle - 36.0f, IM_COL32(200, 206, 216, 255), loading.title.c_str());
         // The bar.
         const float width = (std::min)(display.x * 0.5f, 640.0f);
-        const ImVec2 from{(display.x - width) * 0.5f, middle + 4.0f};
+        const ImVec2 from = view.offset((display.x - width) * 0.5f, middle + 4.0f);
         const ImVec2 to{from.x + width, from.y + 10.0f};
         list->AddRectFilled(from, to, IM_COL32(43, 48, 59, 255), 5.0f);
         const float share = std::clamp(loading.progress, 0.0f, 1.0f);
@@ -2094,11 +2285,14 @@ private:
     static void draw_fps_counter(const PanelState& panel) {
         if (!panel.fps_counter) return;
         char text[64];
-        std::snprintf(text, sizeof text, "%.0f FPS  %.1f ms", panel.stats.fps(), panel.stats.average_ms());
-        auto* list = ImGui::GetForegroundDrawList();
+        // The map editor: the game picture's rate, not its windows'.
+        const double fps = panel.game_fps > 0.0 ? panel.game_fps : panel.stats.fps();
+        const double ms = panel.game_fps > 0.0 ? 1000.0 / panel.game_fps : panel.stats.average_ms();
+        std::snprintf(text, sizeof text, "%.0f FPS  %.1f ms", fps, ms);
+        auto* list = ui::game_foreground();
         const auto size = ImGui::CalcTextSize(text);
-        const auto display = ImGui::GetIO().DisplaySize;
-        const ImVec2 at{display.x - size.x - 12.0f, 8.0f};
+        const auto view = ui::game_view();
+        const ImVec2 at = view.offset(view.size.x - size.x - 12.0f, 8.0f);
         list->AddRectFilled({at.x - 6.0f, at.y - 3.0f}, {at.x + size.x + 6.0f, at.y + size.y + 3.0f}, 0x90000000u, 3.0f);
         list->AddText(at, 0xff80ff80u, text);
     }
@@ -2106,10 +2300,9 @@ private:
     // The mouse lock's dot in the screen's middle: what a click works.
     static void draw_lock_dot(const PanelState& panel) {
         if (!panel.mouse_locked) return;
-        const auto display = ImGui::GetIO().DisplaySize;
-        const ImVec2 at{display.x * 0.5f, display.y * 0.5f};
+        const ImVec2 at = ui::game_view().at(0.5f, 0.5f);
         const float radius = (std::max)(2.0f, ImGui::GetFontSize() * 0.12f);
-        auto* list = ImGui::GetForegroundDrawList();
+        auto* list = ui::game_foreground();
         list->AddCircleFilled(at, radius + 1.25f, IM_COL32(0, 0, 0, 150));
         list->AddCircleFilled(at, radius, IM_COL32(255, 255, 255, 235));
     }
@@ -2121,10 +2314,10 @@ private:
         const char* text = !mouse_lock()     ? tr("Mouse lock off (the side button or Caps Lock: on)")
                            : panels_shown() ? tr("Mouse lock on: in force once the panel (Esc) is hidden")
                                             : tr("Mouse lock on: the view turns with the mouse, a click works what the dot is on (the side button or Caps Lock: off)");
-        const auto display = ImGui::GetIO().DisplaySize;
+        const auto view = ui::game_view();
         const auto size = ImGui::CalcTextSize(text);
-        auto* list = ImGui::GetForegroundDrawList();
-        const ImVec2 at{(display.x - size.x) * 0.5f, display.y * 0.18f};
+        auto* list = ui::game_foreground();
+        const ImVec2 at = view.offset((view.size.x - size.x) * 0.5f, view.size.y * 0.18f);
         list->AddRectFilled({at.x - 10.0f, at.y - 6.0f}, {at.x + size.x + 10.0f, at.y + size.y + 6.0f}, 0xb0000000u, 4.0f);
         list->AddText(at, 0xffe0e0e0u, text);
     }
@@ -2138,11 +2331,11 @@ private:
         char text[48];
         int length = std::snprintf(text, sizeof text, "%lld:%02lld:%02lld", seconds / 3600, seconds % 3600 / 60, seconds % 60);
         if (clock.speed > 1.0f && length > 0) std::snprintf(text + length, sizeof text - static_cast<std::size_t>(length), " x%.0f", clock.speed);
-        auto* list = ImGui::GetForegroundDrawList();
+        auto* list = ui::game_foreground();
         const auto size = ImGui::CalcTextSize(text);
-        const auto display = ImGui::GetIO().DisplaySize;
+        const auto view = ui::game_view();
         const float top = panel.fps_counter ? 8.0f + size.y + 12.0f : 8.0f;
-        const ImVec2 at{display.x - size.x - 12.0f, top};
+        const ImVec2 at = view.offset(view.size.x - size.x - 12.0f, top);
         list->AddRectFilled({at.x - 6.0f, at.y - 3.0f}, {at.x + size.x + 6.0f, at.y + size.y + 3.0f}, 0x90000000u, 3.0f);
         list->AddText(at, 0xffffffffu, text);
     }
@@ -2367,6 +2560,12 @@ struct CameraInput {
     // The cursor was captured or let go in this poll: its moves do not turn
     // the camera till the next (set_cursor_captured).
     bool skip_motion = false;
+    // The map editor's Edit tab (docs/editor.md): Alt and the left button
+    // orbit the view, the middle button moves it sideways; the mouse's
+    // moves for them since the last frame (window pixels).
+    bool editor_orbit = false;
+    bool editor_pan = false;
+    double editor_dx = 0.0, editor_dy = 0.0;
 };
 
 [[nodiscard]] CameraInput* camera_input(GLFWwindow* window) {
@@ -2433,6 +2632,29 @@ void on_mouse_button(GLFWwindow* window, const int button, const int action, [[m
     if (!input) return;
 
     const bool pressed = action == GLFW_PRESS;
+    // The map editor's Edit tab: its own camera's buttons (the right one
+    // turns it as the free camera's does, below).
+    if (editing()) {
+        const bool alt = (mods & GLFW_MOD_ALT) != 0;
+        if (button == GLFW_MOUSE_BUTTON_LEFT) {
+            input->editor_orbit = pressed && alt;
+            if (pressed && !alt) ++input->clicks;
+        }
+        if (button == GLFW_MOUSE_BUTTON_MIDDLE) input->editor_pan = pressed;
+        if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+            input->fly_looking = pressed;
+            input->orbit_right = false;
+        }
+        input->orbit_left = false;
+        input->orbit_dragging = false;
+        input->zoom_held = false;
+        update_cursor_capture(window, *input);
+        glfwGetCursorPos(window, &input->last_x, &input->last_y);
+        input->cursor_x = input->last_x;
+        input->cursor_y = input->last_y;
+        return;
+    }
+    input->editor_orbit = input->editor_pan = false;
     // A press starts the look of the camera as it is; a release ends
     // whatever its press started, though the camera changed meanwhile (F3 or
     // F with the button held left the look on for good).
@@ -2480,8 +2702,8 @@ void on_cursor_moved(GLFWwindow* window, const double x, const double y) {
 #ifdef OPENRTS_HAS_IMGUI
     if (!locked) ImGui_ImplGlfw_CursorPosCallback(window, x, y);
 #endif
-    // A turn under way goes on over a panel too.
-    const bool turning = input && (input->orbit_dragging || input->fly_looking);
+    // A turn under way goes on over a panel too (the editor's orbit and move too).
+    const bool turning = input && (input->orbit_dragging || input->fly_looking || input->editor_orbit || input->editor_pan);
     if (!input || (!locked && !turning && overlay_wants_mouse())) return;
 
     const double dx = x - input->last_x;
@@ -2506,6 +2728,10 @@ void on_cursor_moved(GLFWwindow* window, const double x, const double y) {
         return;
     }
     if (input->orbit_dragging || input->fly_looking) input->look.add(dx, dy);
+    if (input->editor_orbit || input->editor_pan) {
+        input->editor_dx += dx;
+        input->editor_dy += dy;
+    }
     input->cursor_x = x;
     input->cursor_y = y;
 }
@@ -2515,6 +2741,13 @@ void on_scroll(GLFWwindow* window, [[maybe_unused]] const double x, const double
     ImGui_ImplGlfw_ScrollCallback(window, x, y);
 #endif
     if (overlay_wants_mouse(false)) return;
+#ifdef OPENRTS_HAS_IMGUI
+    // The map editor's Edit tab: the wheel sets its camera's speed.
+    if (editing()) {
+        editor_host->scale_camera_speed(static_cast<float>(y));
+        return;
+    }
+#endif
     if (auto* input = camera_input(window)) {
         // Ctrl and the wheel zoom the view (the field of view), in the cab
         // too (its controls then keep still); else outside the cab the wheel
@@ -2625,6 +2858,8 @@ struct FovKeys {
 // key callback's do (on_key).
 [[nodiscard]] bool imgui_has_keyboard() {
 #ifdef OPENRTS_HAS_IMGUI
+    // The map editor: the game's only in its Play tab with the focus there
+    // (DebugOverlay::build sets it so).
     return ImGui::GetIO().WantCaptureKeyboard;
 #else
     return false;
@@ -2632,9 +2867,31 @@ struct FovKeys {
 }
 
 void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const float seconds) {
+    auto& camera = *input.camera;
+#ifdef OPENRTS_HAS_IMGUI
+    // The map editor's Edit tab: its camera flies with W A S D, Q and E
+    // while the right button turns it, at its speed (the wheel's).
+    if (editing()) {
+        if (!input.fly_looking || ImGui::GetIO().WantTextInput) return;
+        const auto held = [window](const int key) { return glfwGetKey(window, key) == GLFW_PRESS; };
+        camera.fly = true;
+        camera.move(
+            {
+                .forward = held(GLFW_KEY_W),
+                .backward = held(GLFW_KEY_S),
+                .left = held(GLFW_KEY_A),
+                .right = held(GLFW_KEY_D),
+                .up = held(GLFW_KEY_E),
+                .down = held(GLFW_KEY_Q),
+                .boost = held(GLFW_KEY_LEFT_SHIFT) || held(GLFW_KEY_RIGHT_SHIFT),
+                .speed = editor_host->camera_speed(),
+            },
+            seconds);
+        return;
+    }
+#endif
     const bool typing = imgui_has_keyboard();
     const auto down = [window, typing](const int key) { return !typing && glfwGetKey(window, key) == GLFW_PRESS; };
-    auto& camera = *input.camera;
 
     // F alone no longer turns the free camera into the orbit (2026-11-25:
     // not wanted any more); Ctrl+F is the scene's (SceneInput::free_camera).
@@ -2652,6 +2909,19 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
             .boost = down(GLFW_KEY_LEFT_SHIFT) || down(GLFW_KEY_RIGHT_SHIFT),
         },
         seconds);
+}
+
+[[nodiscard]] GameRect game_rect(GLFWwindow* window) {
+#ifdef OPENRTS_HAS_IMGUI
+    if (editor_host) {
+        const auto pos = editor_host->game_pos();
+        const auto size = editor_host->game_size();
+        return {pos.x, pos.y, size.x, size.y};
+    }
+#endif
+    int width = 0, height = 0;
+    glfwGetWindowSize(window, &width, &height);
+    return {0.0, 0.0, static_cast<double>(width), static_cast<double>(height)};
 }
 
 // Probe and track keys: P place, Up/Down drive, J throw a junction, V follow,
@@ -2751,11 +3021,15 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
     input.use_key_down = use_now;
     // The boarding at a scenario's stop (RTS: Ctrl+Num7, 0x403208).
     const bool board = rts_keys ? pressed(GLFW_KEY_KP_7, input.kp7_down) && ctrl : equal && ctrl;
-    int width = 0, height = 0;
-    glfwGetWindowSize(window, &width, &height);
+    // The game's picture: the window, or the map editor's panel; the
+    // cursor from its top left corner.
+    const GameRect rect = game_rect(window);
+    const double width = rect.width, height = rect.height;
+    const double cursor_x = input.cursor_x - rect.left, cursor_y = input.cursor_y - rect.top;
     // In the lock: the dot in the middle (the panels get no mouse then).
-    const bool in_window = input.cursor_x >= 0.0 && input.cursor_y >= 0.0 && input.cursor_x < width && input.cursor_y < height;
-    const bool pointer = !input.fly_looking && width > 0 && height > 0 && (input.locked || (!overlay_wants_mouse() && in_window));
+    const bool in_window = cursor_x >= 0.0 && cursor_y >= 0.0 && cursor_x < width && cursor_y < height;
+    const bool pointer = !input.fly_looking && !input.editor_orbit && !input.editor_pan && width > 0 && height > 0
+                         && (input.locked || (!overlay_wants_mouse() && in_window));
     const int clicks = std::exchange(input.clicks, 0);
     const int releases = std::exchange(input.releases, 0);
     const double scroll = std::exchange(input.scroll, 0.0);
@@ -2787,13 +3061,13 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
         if (f12) set_developer_mode(!developer_mode());
         in.inspector = f12;
         in.pointer = pointer;
-        in.pointer_x = static_cast<float>(input.cursor_x / width * 2.0 - 1.0);
-        in.pointer_y = static_cast<float>(1.0 - input.cursor_y / height * 2.0);
+        in.pointer_x = static_cast<float>(cursor_x / width * 2.0 - 1.0);
+        in.pointer_y = static_cast<float>(1.0 - cursor_y / height * 2.0);
         in.click = clicks > 0 && pointer;
         in.release = releases > 0;
         in.held = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-        in.cursor_x = static_cast<float>(input.cursor_x);
-        in.cursor_y = static_cast<float>(input.cursor_y);
+        in.cursor_x = static_cast<float>(cursor_x);
+        in.cursor_y = static_cast<float>(cursor_y);
         in.click_shift = shift;
         in.click_ctrl = ctrl;
         in.scroll = pointer ? static_cast<float>(scroll) : 0.0f;
@@ -3364,6 +3638,150 @@ void report_reshade_depth(const renderer::WgpuDeviceContext& context, const Fram
     wgpuBufferRelease(shot.buffer);
 }
 
+// A binary PPM's picture (capture_ppm) as a PNG's bytes, "" when it is not one.
+[[nodiscard]] std::string ppm_to_png(const std::vector<char>& ppm) {
+    unsigned width = 0, height = 0, most = 0;
+    int header = 0;
+    if (ppm.size() < 11 || std::sscanf(std::string(ppm.data(), (std::min)(ppm.size(), std::size_t{64})).c_str(), "P6 %u %u %u%n", &width, &height,
+                                       &most, &header)
+                               != 3)
+        return {};
+    const std::size_t start = static_cast<std::size_t>(header) + 1; // one white space after the maximum
+    if (most != 255 || width == 0 || height == 0 || ppm.size() < start + static_cast<std::size_t>(width) * height * 3) return {};
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(width) * height * 4);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(width) * height; ++i) {
+        for (std::size_t c = 0; c < 3; ++c) rgba[i * 4 + c] = static_cast<std::uint8_t>(ppm[start + i * 3 + c]);
+        rgba[i * 4 + 3] = 255;
+    }
+    return formats::encode_png(width, height, rgba);
+}
+
+#ifdef OPENRTS_HAS_IMGUI
+// The map editor's side of the viewer (docs/editor.md, stage 1).
+
+// The camera's look as a compass (degrees: 0 north, 90 east), MCP's.
+[[nodiscard]] double compass_degrees(const ViewerCamera& camera) {
+    // forward() is (-sin yaw, ., -cos yaw) in x east, z north: yaw + 180 degrees.
+    double degrees = std::fmod(static_cast<double>(glm::degrees(camera.yaw)) + 180.0, 360.0);
+    if (degrees < 0.0) degrees += 360.0;
+    return degrees;
+}
+
+// Where the camera is, a line of the status bar.
+[[nodiscard]] std::string editor_camera_place(const ViewerScene& scene, const ViewerCamera& camera) {
+    const auto origin = scene.origin();
+    if (!origin) return {};
+    const auto at = renderer::route_position(camera.eye(), *origin);
+    return trf("tile %d %d, x %.1f z %.1f, height %.1f m, looking %.0f degrees", at.tile_x, at.tile_z, at.x, at.z, at.y,
+               compass_degrees(camera));
+}
+
+// The game's state for MCP (a JSON object): the route, the cameras' places,
+// the inspector's choice, the clock.
+[[nodiscard]] std::string editor_game_state(const ViewerScene& scene, const ViewerCamera& shown, const ViewerCamera& edit_camera,
+                                            const ClockControls& clock, const PanelState& panel, const bool session) {
+    namespace json5 = core::json5;
+    const auto place_of = [&](const ViewerCamera& camera) {
+        const auto origin = scene.origin();
+        if (!origin) return mcp::null_value();
+        const auto at = renderer::route_position(camera.eye(), *origin);
+        return mcp::object_value({
+            {"tile_x", mcp::number_value(at.tile_x)},
+            {"tile_z", mcp::number_value(at.tile_z)},
+            {"x", mcp::number_value(std::round(at.x * 100.0) / 100.0)},
+            {"y", mcp::number_value(std::round(at.y * 100.0) / 100.0)},
+            {"z", mcp::number_value(std::round(at.z * 100.0) / 100.0)},
+            {"yaw", mcp::number_value(std::round(compass_degrees(camera) * 10.0) / 10.0)},
+            {"pitch", mcp::number_value(std::round(static_cast<double>(glm::degrees(camera.pitch)) * 10.0) / 10.0)},
+        });
+    };
+    const auto loading = scene.loading();
+    const auto seconds = static_cast<long long>(clock.time_of_day) % 86400;
+    char time[16];
+    std::snprintf(time, sizeof time, "%02lld:%02lld:%02lld", seconds / 3600, seconds % 3600 / 60, seconds % 60);
+    const auto state = mcp::object_value({
+        {"route", mcp::string_value(loading.title)},
+        {"loaded", mcp::boolean_value(loading.done)},
+        {"view_camera", place_of(shown)},
+        {"edit_camera", place_of(edit_camera)},
+        {"selection", mcp::string_value(scene.editor_selection())},
+        {"session", mcp::boolean_value(session)},
+        {"time_of_day", mcp::string_value(time)},
+        {"time_speed", mcp::number_value(clock.speed)},
+        {"fps", mcp::number_value(std::round(panel.stats.fps()))},
+    });
+    return json5::write(state, {.strict = true});
+}
+
+// The log's last lines (level 0 all, 1 warnings and errors, 2 errors),
+// those with `filter` in them (any case), oldest first.
+[[nodiscard]] std::string editor_log_tail(const int lines, const int level, const std::string& filter) {
+    const auto lower = [](std::string text) {
+        for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    };
+    const auto needle = lower(filter);
+    const auto kept = log_lines_from(0);
+    std::vector<const LogLine*> chosen;
+    for (auto it = kept.lines.rbegin(); it != kept.lines.rend() && static_cast<int>(chosen.size()) < lines; ++it) {
+        if (level == 1 && it->level == LogLevel::info) continue;
+        if (level == 2 && it->level != LogLevel::error) continue;
+        if (!needle.empty() && lower(it->text).find(needle) == std::string::npos) continue;
+        chosen.push_back(&*it);
+    }
+    std::string out;
+    for (auto it = chosen.rbegin(); it != chosen.rend(); ++it) {
+        char at[32];
+        std::snprintf(at, sizeof at, "%9.2f  ", (*it)->seconds);
+        out += at;
+        out += (*it)->text;
+        out += '\n';
+    }
+    return out.empty() ? std::string("(no such lines)") : out;
+}
+
+// MCP's set_camera: the Edit camera at a route place ("" done, else why not).
+[[nodiscard]] std::string editor_set_camera(ViewerCamera& camera, const formats::RoutePosition& origin, const core::json5::Value& place) {
+    const auto get = [&](const char* name) -> std::optional<double> {
+        const auto* value = place.find(name);
+        if (value && value->is_number() && std::isfinite(value->number)) return value->number;
+        return std::nullopt;
+    };
+    const auto tile_x = get("tile_x"), tile_z = get("tile_z"), x = get("x"), y = get("y"), z = get("z");
+    if (!tile_x || !tile_z || !x || !y || !z) return "tile_x, tile_z, x, y and z are wanted, as numbers";
+    constexpr double tile = formats::route_tile_size;
+    const glm::dvec3 local{(*tile_x - origin.tile_x) * tile + *x - origin.x, *y - origin.y, (*tile_z - origin.tile_z) * tile + *z - origin.z};
+    if (std::abs(local.x) > 500000.0 || std::abs(local.z) > 500000.0) return "the place is more than 500 km from the view";
+    camera.fly = true;
+    camera.position = glm::vec3(local);
+    if (const auto yaw = get("yaw")) camera.yaw = static_cast<float>(glm::radians(*yaw - 180.0));
+    if (const auto pitch = get("pitch")) camera.pitch = std::clamp(static_cast<float>(glm::radians(*pitch)), -1.55f, 1.55f);
+    camera.target = camera.position + camera.forward() * camera.distance;
+    return {};
+}
+
+// The Edit tab's mouse: `orbit` (Alt and the left button) turns the view
+// round a point 20 m ahead, `pan` (the middle button) moves it sideways and
+// up, the world following the cursor.
+void editor_orbit_pan(ViewerCamera& camera, const bool orbit, const bool pan, const float dx, const float dy, const float speed) {
+    if (dx == 0.0f && dy == 0.0f) return;
+    camera.fly = true;
+    if (orbit) {
+        constexpr float reach = 20.0f;
+        const glm::vec3 pivot = camera.position + camera.forward() * reach;
+        camera.rotate(dx, dy);
+        camera.position = pivot - camera.forward() * reach;
+    } else if (pan) {
+        // As the free camera's D moves it (ViewerCamera::move): the screen's right.
+        const glm::vec3 right{-std::cos(camera.yaw), 0.0f, std::sin(camera.yaw)};
+        const glm::vec3 up = glm::cross(camera.forward(), right);
+        const float step = 0.03f * speed;
+        camera.position += (up * dy - right * dx) * step;
+    }
+    camera.target = camera.position + camera.forward() * camera.distance;
+}
+#endif
+
 int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // The interface language chosen last time (Russian by default), before
     // the log's first line: the log is in it too.
@@ -3374,7 +3792,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (const auto key = remembered("backend")) backend = renderer::parse_graphics_backend(*key);
     }
     // VR: the eyes' textures are shared with Vulkan only.
-    if (options.vr) backend = renderer::GraphicsBackend::vulkan;
+    if (options.vr && !options.editor) backend = renderer::GraphicsBackend::vulkan;
     auto context = renderer::create_wgpu_device(backend.value_or(renderer::GraphicsBackend::automatic));
     if (!context.ok()) {
         std::cerr << trf("WebGPU device failed: %s", context.error.c_str()) << '\n';
@@ -3432,7 +3850,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     install_input_callbacks(window.get(), input);
 
     renderer::render_sample_count() = renderer::supported_sample_count(context.context, options.msaa);
-    renderer::scene_hdr() = options.hdr && !options.menu;
+    // The map editor always with the HDR frame: its material views
+    // (docs/editor.md, 1.9) read it.
+    renderer::scene_hdr() = (options.hdr || options.editor) && !options.menu;
     if (options.hdr_linear) renderer::linear_hdr() = *options.hdr_linear;
     if (renderer::scene_hdr()) std::cout << tr("HDR frame: Rgba16Float, tone curve (AgX in the experimental path)") << std::endl;
     const std::uint32_t samples = renderer::render_sample_count();
@@ -3444,7 +3864,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::cout << trf(", anisotropy %ux", static_cast<unsigned>(renderer::max_anisotropy)) << std::endl;
     // HDR output (renderer/hdr_output.hpp): with the HDR frame, on DirectX 12
     // (scRGB), not in VR, the menu or a capture.
-    renderer::hdr_output() = options.hdr_output && options.hdr && !options.menu && !capture && !options.vr;
+    // Not in the map editor (its panels show the picture as an image).
+    renderer::hdr_output() = options.hdr_output && options.hdr && !options.menu && !capture && !options.vr && !options.editor;
     if (renderer::hdr_output()) {
         // DirectX 12 alone presents a float swap chain as scRGB.
         WGPUAdapterInfo info{};
@@ -3472,7 +3893,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     if (!surface.ok()) return exit_code::surface_failed;
 #ifdef OPENRTS_HAS_XR
     std::unique_ptr<VrSession> vr;
-    if (options.vr) {
+    if (options.vr && !options.editor) {
         std::string error;
         if (options.vr_fake) {
             // A Quest 3's recommended eye (2064 x 2208) times the scale.
@@ -3490,13 +3911,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
 #endif
 
 #ifdef OPENRTS_HAS_IMGUI
+    // The map editor's interface goes over the window in a pass of its own
+    // too (the game's picture is drawn into the panel's textures).
 #ifdef OPENRTS_HAS_XR
-    const bool overlay_own_pass = renderer::scene_hdr() || vr != nullptr;
+    const bool overlay_own_pass = renderer::scene_hdr() || vr != nullptr || options.editor;
 #else
-    const bool overlay_own_pass = renderer::scene_hdr();
+    const bool overlay_own_pass = renderer::scene_hdr() || options.editor;
 #endif
     const DebugOverlay overlay(window.get(), device, renderer::hdr_output() ? renderer::hdr_ui_format : surface.format(), options.menu,
-                               overlay_own_pass);
+                               overlay_own_pass, options.editor);
     if (!overlay.ok()) {
         std::cerr << tr("ImGui initialization failed.") << '\n';
         return exit_code::renderer_failed;
@@ -3899,6 +4322,79 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     bool scripted_view_saved = false;
     bool scripted_save_done = false;
     bool lost = false;
+#ifdef OPENRTS_HAS_IMGUI
+    // The map editor (--editor, docs/editor.md, stage 1): its shell round
+    // the game, the game drawn into its panel's textures.
+    std::unique_ptr<editor::Host> editor;
+    GameViewTarget game_target;
+    OpaquePicture opaque_picture; // the picture's alpha 1 before the panel shows it
+    // The camera of the tab not shown: the Play tab's while Edit shows (the
+    // trains drive it), the Edit tab's while Play shows; the cameras swap
+    // with the tabs, `camera` is always the one drawn.
+    ViewerCamera other_camera;
+    bool cameras_swapped = false; // `camera` is the Edit tab's
+    bool edit_camera_made = false;
+    // The play session: Play saves the game into `session_file`, Stop puts
+    // it back (the trains, the clock, the scenario as they were at Play).
+    const auto session_file = user_data_directory() / "editor_session.save";
+    bool session = false;
+    bool session_saved = false;
+    std::string session_note;
+    bool editor_focus = false, editor_labels = false, editor_deselect = false; // asked by the editor, for the next update
+    std::optional<glm::vec2> editor_select_at; // MCP's select: a Select click there (NDC), in the Edit tab
+    std::vector<mcp::Reply> snapshots_waiting;        // MCP's snapshot tool: the next frame's picture
+    // Its pace (docs/editor.md, 1.3): its windows at the screen's refresh
+    // rate (--editor-fps), the game's picture in the Play tab at the game's
+    // FPS limit; between the game's frames only the windows are drawn, over
+    // its last picture, and the game's input waits for its next frame.
+    int editor_fps = options.editor_fps;
+    if (editor_fps == 0) {
+        editor_fps = 60;
+        if (auto* monitor = glfwGetPrimaryMonitor())
+            if (const auto* mode = glfwGetVideoMode(monitor)) editor_fps = clamp_fps_limit((std::max)(mode->refreshRate, min_fps_limit));
+    }
+    double next_game_frame = 0.0, last_game_frame = 0.0;
+    if (options.editor) {
+        editor = std::make_unique<editor::Host>(editor::Options{
+            .layout_file = user_data_directory() / "editor_layout.ini",
+            .settings_file = user_data_directory() / "editor.json5",
+            .version = std::string(core::version()),
+            .mcp_port = options.editor_mcp_port,
+            .mcp_token = options.editor_mcp_token,
+        });
+        editor_host = editor.get();
+        // The world stands till Play.
+        panel.paused = false;
+        editor->set_bridge({
+            .state = [&] { return editor_game_state(scene, camera, cameras_swapped ? camera : other_camera, clock, panel, session); },
+            .log_tail = [](const int lines, const int level, const std::string& filter) { return editor_log_tail(lines, level, filter); },
+            .snapshot = [&](mcp::Reply reply) { snapshots_waiting.push_back(std::move(reply)); },
+            .set_camera =
+                [&](const core::json5::Value& place) {
+                    const auto origin = scene.origin();
+                    if (!origin) return std::string("this scene has no route place");
+                    if (!edit_camera_made) {
+                        other_camera = camera;
+                        edit_camera_made = true;
+                    }
+                    return editor_set_camera(cameras_swapped ? camera : other_camera, *origin, place);
+                },
+            .select =
+                [&](const double x, const double y, const bool none) {
+                    if (!scene.loading().done) return std::string("the route is still loading");
+                    if (none) {
+                        editor_deselect = true;
+                    } else {
+                        editor_select_at = glm::vec2{static_cast<float>(x * 2.0 - 1.0), static_cast<float>(1.0 - y * 2.0)};
+                    }
+                    return std::string{};
+                },
+        });
+    }
+    struct EditorGone {
+        ~EditorGone() { editor_host = nullptr; }
+    } editor_gone;
+#endif
     while (!glfwWindowShouldClose(window.get())) {
         // The device lost (renderer::device_lost: the driver reset it, as a
         // full screen switch did on Vulkan with DLSS, testers 2026-11-28):
@@ -3929,9 +4425,40 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
 #else
             false;
 #endif
-        limiter.set(vr_paced ? 0 : frame_limit(panel.fps_limit, !loading.done, background));
+        limiter.set(vr_paced ? 0 : frame_limit(options.editor ? editor_fps : panel.fps_limit, !loading.done, background));
         limiter.wait();
         stage_clock.start();
+#ifdef OPENRTS_HAS_IMGUI
+        if (editor) {
+            // MCP's calls, between frames.
+            editor->poll();
+            // The tab shown has its camera in `camera` (once loaded).
+            const bool edit_view = editor->tab() == editor::Tab::edit && loading.done;
+            if (edit_view != cameras_swapped) {
+                if (edit_view && !edit_camera_made) {
+                    // The Edit tab's first camera: where the game's view is, flying.
+                    other_camera = camera;
+                    edit_camera_made = true;
+                }
+                if (!other_camera.fly && edit_view) {
+                    const auto eye = other_camera.eye();
+                    other_camera.fly = true;
+                    other_camera.position = eye;
+                }
+                std::swap(camera, other_camera);
+                if (edit_view) {
+                    camera.set_zoom(1.0f);
+                    camera.min_far = 0.0f;
+                }
+                cameras_swapped = edit_view;
+                // Whatever the buttons were doing ends with the tab.
+                input.fly_looking = input.orbit_left = input.orbit_right = input.orbit_dragging = false;
+                input.editor_orbit = input.editor_pan = false;
+                input.editor_dx = input.editor_dy = 0.0;
+                input.look = {};
+            }
+        }
+#endif
         // The mouse lock: the wheel's click switches it; in force but over
         // the panel (Esc), the start menu, the loading and a capture.
         if (std::exchange(input.lock_toggled, false)) {
@@ -3939,7 +4466,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             remember("mouse_lock", mouse_lock() ? "1" : "0");
             panel.lock_note_until = ImGui::GetTime() + 3.0;
         }
-        input.locked = mouse_lock() && !capture && !panel.menu && loading.done && !panels_shown();
+        input.locked = mouse_lock() && !capture && !panel.menu && loading.done && !panels_shown() && !options.editor;
         input.control_in_hand = scene.control_in_hand();
         update_cursor_capture(window.get(), input);
         center_locked_cursor(window.get(), input);
@@ -4008,6 +4535,30 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         }
         stages = {};
         const auto elapsed = static_cast<float>((std::min)(now - last_time, max_frame_seconds));
+        // The map editor's pace: this frame the game's, or its windows' only
+        // (the Play tab between the game's frames, by its FPS limit)?
+        [[maybe_unused]] bool editor_windows_only = false;
+        float scene_elapsed = elapsed;
+#ifdef OPENRTS_HAS_IMGUI
+        if (editor) {
+            const bool paced = loading.done && !cameras_swapped && panel.fps_limit > 0 && panel.fps_limit < editor_fps && !capture
+                               && snapshots_waiting.empty();
+            if (paced && now < next_game_frame - 0.5 / editor_fps) {
+                editor_windows_only = true;
+            } else {
+                const double period = paced ? 1.0 / panel.fps_limit : 0.0;
+                // On time: the next a period on (no drift); late: a period from now.
+                next_game_frame = now - next_game_frame < period ? next_game_frame + period : now + period;
+                if (last_game_frame > 0.0) {
+                    // The game's time since its last frame (the windows' frames between).
+                    scene_elapsed = static_cast<float>((std::min)(now - last_game_frame, max_frame_seconds));
+                    const double rate = 1.0 / (std::max)(now - last_game_frame, 1e-4);
+                    panel.game_fps = panel.game_fps > 0.0 ? panel.game_fps * 0.9 + rate * 0.1 : rate;
+                }
+                last_game_frame = now;
+            }
+        }
+#endif
         input.keyboard_captured = scene.keyboard_captured();
         input.on_foot = scene.engineer_on_foot();
         input.action_at_hand = scene.engineer_action_at_hand();
@@ -4015,6 +4566,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         input.scene_takes_scroll = scene.takes_scroll();
         apply_look(input, elapsed);
         update_camera_from_keyboard(window.get(), input, elapsed);
+#ifdef OPENRTS_HAS_IMGUI
+        // The Edit tab: Alt and the left button orbit round a point ahead,
+        // the middle button moves the view sideways and up.
+        if (editor && cameras_swapped) {
+            const double dx = std::exchange(input.editor_dx, 0.0), dy = std::exchange(input.editor_dy, 0.0);
+            editor_orbit_pan(camera, input.editor_orbit, input.editor_pan, static_cast<float>(dx), static_cast<float>(dy),
+                             editor->camera_speed());
+        }
+#endif
 #ifdef OPENRTS_HAS_IMGUI
         // Not while the keypad is the КЛУБ's (Num* its П).
         const bool fov_keyboard_free = !ImGui::GetIO().WantCaptureKeyboard && !(klub_numpad_active() && input.keyboard_captured);
@@ -4060,8 +4620,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // dispatcher's clock would stand while the others' run on.
             if (scene.networked()) panel.paused = false;
         }
+        // The map editor: the world stands but in a play session (Play).
+#ifdef OPENRTS_HAS_IMGUI
+        const bool world_stands = panel.paused || (editor && !session);
+#else
+        const bool world_stands = panel.paused;
+#endif
         if (sound) {
-            sound->set_paused(panel.paused || !loading.done);
+            sound->set_paused(world_stands || !loading.done);
             // Not silent in the background unless so chosen (key_layout.hpp).
             sound->set_background_gain(background ? background_sound_gain(background_sound()) : 1.0f);
         }
@@ -4090,6 +4656,104 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         renderer::grass_density() = panel.grass ? panel.grass_density : 0.0f;
         renderer::grass_reach() = panel.grass_reach;
         world_draw_distance() = panel.world_draw_distance;
+#ifdef OPENRTS_HAS_IMGUI
+        // The map editor's windows for this frame, the game's picture in its
+        // panel; `follow_panel`: its target made at the panel's size (not
+        // between the game's frames: the last picture is shown as it is).
+        const auto editor_windows = [&](const bool follow_panel, const bool time_of_day_applies) {
+            // The picture's textures at the size its panel asked last frame:
+            // drawn into below, shown by this frame's panel.
+            const auto w = editor->target_width() ? editor->target_width() : 1280u;
+            const auto h = editor->target_height() ? editor->target_height() : 720u;
+            if (follow_panel)
+                game_target.ensure(device, w, h, surface.format(), surface.scene_format(), renderer::render_sample_count(), renderer::scene_hdr(),
+                                   false);
+            editor::FrameState game{
+                .game_texture = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(game_target.colour_view)),
+                .texture_width = static_cast<float>(game_target.width),
+                .texture_height = static_cast<float>(game_target.height),
+                .loading = !loading.done,
+                .paused = panel.paused,
+                .session = session,
+                .fps = static_cast<float>(panel.stats.fps()),
+                .route = loading.title.empty() ? std::string(tr(scene.title().data())) : loading.title,
+                .camera_place = editor_camera_place(scene, camera),
+                .selection = scene.editor_selection(),
+                .session_note = session_note,
+                .preview_note = !tone || !panel.experimental_supported
+                                    ? std::string(tr("The material views need the new renderer, and it does not run on OpenGL: choose Vulkan or DirectX 12 (Graphics API) and restart."))
+                                    : std::string{},
+            };
+            overlay.build(scene, camera, renderer, clock, time_of_day_applies, panel, editor.get(), &game);
+            // What the editor asked: play, pause, stop (docs/editor.md, 1.7).
+            const auto commands = editor->take_commands();
+            if (commands.quit) glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
+            if (commands.play && loading.done) {
+                if (!session) {
+                    // The game as it is now saved: Stop puts it back.
+                    const auto error = scene.save_game_file(session_file);
+                    session_saved = error.empty();
+                    session_note = session_saved ? std::string(tr("Playing: Stop puts the trains and the clock back as they were"))
+                                                 : trf("Playing: Stop cannot put the game back (%s)", error.c_str());
+                    session = true;
+                    std::cout << tr("editor: the play session started") << std::endl;
+                }
+                panel.paused = false;
+                editor->show_tab(editor::Tab::play);
+            }
+            if (commands.pause && session) panel.paused = !panel.paused;
+            if (commands.stop && session) {
+                session = false;
+                panel.paused = false;
+                if (session_saved) {
+                    if (const auto error = scene.load_game(session_file, true); !error.empty())
+                        std::cout << trf("editor: the game as it was at Play could not be put back: %s", error.c_str()) << std::endl;
+                }
+                session_note.clear();
+                editor->show_tab(editor::Tab::edit);
+                std::cout << tr("editor: the play session stopped") << std::endl;
+            }
+            if (commands.focus) editor_focus = true;
+            if (commands.deselect) editor_deselect = true;
+            if (commands.toggle_labels) editor_labels = true;
+        };
+        // Between the game's frames: the windows alone, over its last picture.
+        if (editor_windows_only) {
+            editor_windows(false, scene.environment().time_of_day_applies);
+            surface.set_vsync(panel.vsync);
+            int ui_width = 0, ui_height = 0;
+            glfwGetFramebufferSize(window.get(), &ui_width, &ui_height);
+            if (ui_width <= 0 || ui_height <= 0) continue;
+            surface.resize(static_cast<std::uint32_t>(ui_width), static_cast<std::uint32_t>(ui_height));
+            const auto ui_texture = surface.acquire();
+            stage_clock.mark(FrameStage::wait, stages);
+            if (!ui_texture) continue;
+            const auto ui_view = wgpuTextureCreateView(ui_texture, nullptr);
+            const auto ui_encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+            const WGPURenderPassColorAttachment ui_colour{.view = ui_view,
+                                                          .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                                          .loadOp = WGPULoadOp_Clear,
+                                                          .storeOp = WGPUStoreOp_Store,
+                                                          .clearValue = {.r = 0.086, .g = 0.094, .b = 0.114, .a = 1.0}};
+            const WGPURenderPassDescriptor ui_descriptor{.colorAttachmentCount = 1, .colorAttachments = &ui_colour};
+            const auto ui_pass = wgpuCommandEncoderBeginRenderPass(ui_encoder, &ui_descriptor);
+            overlay.render(ui_pass);
+            wgpuRenderPassEncoderEnd(ui_pass);
+            wgpuRenderPassEncoderRelease(ui_pass);
+            const auto ui_commands = wgpuCommandEncoderFinish(ui_encoder, nullptr);
+            const auto queue = wgpuDeviceGetQueue(device);
+            wgpuQueueSubmit(queue, 1, &ui_commands);
+            wgpuQueueRelease(queue);
+            wgpuCommandBufferRelease(ui_commands);
+            wgpuCommandEncoderRelease(ui_encoder);
+            wgpuTextureViewRelease(ui_view);
+            surface.present();
+            wgpuTextureRelease(ui_texture);
+            stage_clock.mark(FrameStage::submit, stages);
+            OPENRTS_FRAME();
+            continue;
+        }
+#endif
         auto frame_input = scene_input(window.get(), input);
         if (frame_input.clock) panel.show_clock = !panel.show_clock;
         if (!loading.done) {
@@ -4274,6 +4938,52 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                           << (renderer.shading_path() == renderer::ShadingPath::experimental ? "experimental" : "RTS") << std::endl;
             }
         }
+#ifdef OPENRTS_HAS_IMGUI
+        if (editor) {
+            if (cameras_swapped) {
+                // The Edit tab: none of the game's keys; a click chooses
+                // (the Select tool); the trains drive the Play tab's camera.
+                SceneInput edit;
+                edit.light_eye = frame_input.light_eye;
+                edit.pointer = frame_input.pointer;
+                edit.pointer_x = frame_input.pointer_x;
+                edit.pointer_y = frame_input.pointer_y;
+                edit.cursor_x = frame_input.cursor_x;
+                edit.cursor_y = frame_input.cursor_y;
+                edit.held = frame_input.held;
+                edit.release = frame_input.release;
+                edit.click_shift = frame_input.click_shift;
+                edit.click_ctrl = frame_input.click_ctrl;
+                edit.editor_pick = editor->tool() == editor::Tool::select;
+                // MCP's select: the Select tool's click at its point.
+                if (const auto at = std::exchange(editor_select_at, std::nullopt)) {
+                    edit.pointer = true;
+                    edit.pointer_x = at->x;
+                    edit.pointer_y = at->y;
+                    frame_input.click = true;
+                    edit.editor_pick = true;
+                }
+                edit.editor_lamp_gizmo = editor->tool() == editor::Tool::move ? 1 : editor->tool() == editor::Tool::rotate ? 0 : -1;
+                edit.editor_world_axes = editor->snapping().space == editor::Space::world;
+                edit.click = frame_input.click && edit.editor_pick;
+                edit.keyboard = false;
+                edit.editor_edit = true;
+                edit.game_camera = &other_camera;
+                frame_input = std::move(edit);
+            } else {
+                // The Play tab: the game's keys while its panel has them.
+                frame_input.keyboard = frame_input.keyboard && editor->game_focused();
+                if (edit_camera_made) frame_input.edit_camera = &other_camera;
+            }
+            frame_input.editor = true;
+            frame_input.editor_focus = std::exchange(editor_focus, false);
+            frame_input.editor_deselect = std::exchange(editor_deselect, false);
+            if (std::exchange(editor_labels, false)) frame_input.toggle_labels = true;
+            frame_input.editor_grid = editor->show().grid;
+            frame_input.editor_tile_borders = editor->show().tile_borders;
+            frame_input.editor_selection = editor->show().selection;
+        }
+#endif
         if (const auto time = scene.take_time_of_day()) clock.time_of_day = *time;
         // A network game: the server's pace and season (its time comes above).
         if (const auto server = scene.server_clock()) {
@@ -4317,7 +5027,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 panel.game_status_until = ImGui::GetTime() + 8.0;
             }
         }
-        auto scene_clock = clock.advance(panel.paused || scene.paused() || loading.hold_time ? 0.0f : elapsed);
+        auto scene_clock = clock.advance(world_stands || scene.paused() || loading.hold_time ? 0.0f : scene_elapsed);
         scene_clock.background = background;
         camera.head_nod = camera.head_tilt = 0.0f;
         // The frame's encoding (renderer::frame_encoding()), before any pass
@@ -4327,7 +5037,43 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                              && renderer::linear_hdr()
                                          ? renderer::FrameEncoding::linear
                                          : renderer::FrameEncoding::gamma;
+#ifdef OPENRTS_HAS_IMGUI
+        const auto origin_before = scene.origin();
+#endif
         scene.update(renderer, camera, scene_clock, frame_input);
+#ifdef OPENRTS_HAS_IMGUI
+        // The Play tab shown: the Edit tab's camera kept, moved with the
+        // scene's origin (in Edit the scene moves the Play tab's itself).
+        if (editor && !cameras_swapped) {
+            if (const auto after = scene.origin(); origin_before && after) {
+                constexpr double tile = formats::route_tile_size;
+                const glm::vec3 shift{static_cast<float>((after->tile_x - origin_before->tile_x) * tile + after->x - origin_before->x),
+                                      static_cast<float>(after->y - origin_before->y),
+                                      static_cast<float>((after->tile_z - origin_before->tile_z) * tile + after->z - origin_before->z)};
+                if (shift != glm::vec3{0.0f}) {
+                    other_camera.position -= shift;
+                    other_camera.target -= shift;
+                }
+            }
+        }
+        // The Map tab's double click: the Edit camera 30 m back and 25 m up
+        // from the point along its heading, looking down at it; the Edit tab shown.
+        if (editor) {
+            if (const auto to = scene.take_editor_teleport()) {
+                if (!edit_camera_made && !cameras_swapped) {
+                    other_camera = camera;
+                    edit_camera_made = true;
+                }
+                ViewerCamera& edit_camera = cameras_swapped ? camera : other_camera;
+                const glm::vec3 ahead{-std::sin(edit_camera.yaw), 0.0f, -std::cos(edit_camera.yaw)};
+                edit_camera.fly = true;
+                edit_camera.position = *to - ahead * 30.0f + glm::vec3{0.0f, 25.0f, 0.0f};
+                edit_camera.pitch = std::atan2(25.0f, 30.0f);
+                edit_camera.target = edit_camera.position + edit_camera.forward() * edit_camera.distance;
+                editor->show_tab(editor::Tab::edit);
+            }
+        }
+#endif
 #ifdef OPENRTS_HAS_XR
         // VR: the head is the player's own; the game's nods and tilts make sick.
         if (vr) camera.head_nod = camera.head_tilt = 0.0f;
@@ -4378,7 +5124,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         input.save_key_down = save_keys;
         panel.present_mode = surface.present_mode_name();
         panel.sound = sound.get();
-        overlay.build(scene, camera, renderer, clock, environment.time_of_day_applies, panel);
+        if (editor) {
+            editor_windows(true, environment.time_of_day_applies);
+        } else {
+            overlay.build(scene, camera, renderer, clock, environment.time_of_day_applies, panel);
+        }
         if (panel.save_view) {
             panel.save_status = save_view(options.identity, scene, scene.origin(), camera, clock, renderer.shading_path());
         }
@@ -4397,7 +5147,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         const bool capture_last = capture_now && capture_series_taken + 1 >= (std::max)(options.capture_series, 1u);
         // Not on OpenGL: no copy there, and a kept, sampled multisampled
         // depth makes wgpu's GL frame several times slower.
-        const bool reshade_depth = panel.reshade_depth && panel.experimental_supported;
+        const bool reshade_depth = panel.reshade_depth && panel.experimental_supported && !options.editor;
         surface.set_depth_export(reshade_depth);
         const auto frame_texture = surface.acquire();
         stage_clock.mark(FrameStage::wait, stages);
@@ -4430,7 +5180,29 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         bool depth_copy = false;
         bool hdr = false;
         FrameCapture shot, depth_shot, hdr_shot, shafts_shot;
+        FrameCapture editor_shot; // MCP's snapshot (the map editor)
         bool hdr_linear = false;
+        // The map editor: the picture's textures stand for the window's; a
+        // preview mode (a part of the materials, the light alone) bypasses
+        // the temporal AA and DLSS and the tone curve, its values exact.
+        [[maybe_unused]] bool editor_frame = false;
+        WGPUTexture capture_texture = frame_texture;
+        WGPUTexture capture_hdr_texture = surface.hdr_texture();
+        int editor_view = 0;
+#ifdef OPENRTS_HAS_IMGUI
+        if (editor && game_target.colour_view) {
+            editor_frame = true;
+            capture_texture = game_target.colour;
+            capture_hdr_texture = game_target.hdr;
+            editor_view = editor->material_view();
+            // A material view is the new renderer's: chosen in the old one,
+            // it turns the new one on (said in the log; F10 turns it back).
+            if (editor_view != 0 && tone && panel.experimental_supported && renderer.shading_path() != renderer::ShadingPath::experimental) {
+                renderer.set_shading_path(renderer::ShadingPath::experimental);
+                std::cout << tr("editor: a material view turned the new renderer on (F10 turns it back)") << std::endl;
+            }
+        }
+#endif
         for (std::size_t view_index = 0; view_index < view_count; ++view_index) {
         if (encoder) {
             // The eye before: its own submit (the frame's uniforms are one set).
@@ -4449,6 +5221,18 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         glm::mat4 projection_matrix = projection(camera, aspect, vertical_fov);
         width = window_width;
         height = window_height;
+#ifdef OPENRTS_HAS_IMGUI
+        if (editor_frame) {
+            frame_view = game_target.colour_view;
+            hdr_view = game_target.hdr_view;
+            depth_view = game_target.depth_view;
+            msaa_view = game_target.msaa_view;
+            width = static_cast<int>(game_target.width);
+            height = static_cast<int>(game_target.height);
+            aspect = static_cast<float>(width) / static_cast<float>(height);
+            projection_matrix = projection(camera, aspect, vertical_fov);
+        }
+#endif
 #ifdef OPENRTS_HAS_XR
         if (vr_frame) {
             const auto& e = vr->eye(view_index);
@@ -4474,7 +5258,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // The temporal AA (the experimental path's HDR frame, not in VR):
         // the frame drawn a sub-pixel apart each time.
         const glm::mat4 steady_projection = projection_matrix;
-        const bool experimental_frame = hdr && !vr_frame && renderer.shading_path() == renderer::ShadingPath::experimental;
+        const bool experimental_frame = hdr && !vr_frame && renderer.shading_path() == renderer::ShadingPath::experimental && editor_view == 0;
         // NVIDIA DLSS (DLAA, or upscaling from a smaller internal size) in
         // place of the temporal AA when it works: the scene drawn at its
         // size straight into the textures DLSS shares (the frame, the
@@ -4569,6 +5353,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         {
             auto settings = panel.effects;
             if (beams.any()) settings.light_shafts = true;
+            if (editor_view != 0) settings.material_view = editor_view;
             // DLAA reads the camera's depth and the trains' as the TAA does.
             if (dlss_frame) settings.temporal_aa = true;
             effects.set_settings(settings);
@@ -4694,8 +5479,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             const auto day = std::clamp((luma - 0.15f) / 0.4f, 0.0f, 1.0f);
             panel.night = 1.0f - day * day * (3.0f - 2.0f * day);
             renderer::ToneSettings settings{
-                .curve = renderer.shading_path() == renderer::ShadingPath::experimental ? static_cast<renderer::ToneCurve>(panel.tone_curve)
-                                                                                         : renderer::ToneCurve::none,
+                .curve = renderer.shading_path() == renderer::ShadingPath::experimental && editor_view == 0
+                             ? static_cast<renderer::ToneCurve>(panel.tone_curve)
+                             : renderer::ToneCurve::none,
                 .exposure = panel.exposure,
                 .night = panel.night,
                 .night_exposure = panel.night_exposure * panel.exposure,
@@ -4918,20 +5704,25 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             width = output_width;
             height = output_height;
 #ifdef OPENRTS_HAS_IMGUI
+            if (editor_frame) opaque_picture.draw(device, encoder, game_target.colour_view, surface.format());
             if (!vr_frame) {
             // HDR output: the panels into their own target (cleared), laid over below.
+            // The map editor: its interface over the whole window, cleared (the
+            // game's picture is an image in it).
             const WGPURenderPassColorAttachment ui_colour{
-                .view = ui_compositor ? ui_compositor->target(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)) : frame_view,
+                .view = ui_compositor ? ui_compositor->target(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height))
+                        : editor_frame ? window_view
+                                       : frame_view,
                 .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-                .loadOp = ui_compositor ? WGPULoadOp_Clear : WGPULoadOp_Load,
+                .loadOp = ui_compositor || editor_frame ? WGPULoadOp_Clear : WGPULoadOp_Load,
                 .storeOp = WGPUStoreOp_Store,
-                .clearValue = {.r = 0.0, .g = 0.0, .b = 0.0, .a = 0.0},
+                .clearValue = editor_frame ? WGPUColor{.r = 0.086, .g = 0.094, .b = 0.114, .a = 1.0} : WGPUColor{.r = 0.0, .g = 0.0, .b = 0.0, .a = 0.0},
             };
             const auto ui_timestamps = renderer::render_pass_timestamps(renderer::GpuPass::overlay);
             const WGPURenderPassDescriptor ui_descriptor{
                 .colorAttachmentCount = 1, .colorAttachments = &ui_colour, .timestampWrites = ui_timestamps ? &*ui_timestamps : nullptr};
             const auto ui = wgpuCommandEncoderBeginRenderPass(encoder, &ui_descriptor);
-            if (!capture || options.capture_ui) overlay.render(ui);
+            if (!capture || options.capture_ui || editor_frame) overlay.render(ui);
             wgpuRenderPassEncoderEnd(ui);
             wgpuRenderPassEncoderRelease(ui);
             if (ui_compositor) ui_compositor->compose(encoder, frame_view, renderer::hdr_paper_white());
@@ -4941,9 +5732,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
 #ifdef OPENRTS_HAS_IMGUI
         // VR without the HDR frame, the headset not drawn this frame: the
         // panels over the window in their own pass, as the pipeline is made.
-        if (!hdr && !vr_frame && overlay_own_pass && (!capture || options.capture_ui)) {
-            const WGPURenderPassColorAttachment ui_colour{
-                .view = frame_view, .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED, .loadOp = WGPULoadOp_Load, .storeOp = WGPUStoreOp_Store};
+        if (!hdr && !vr_frame && overlay_own_pass && (!capture || options.capture_ui || editor_frame)) {
+            if (editor_frame) opaque_picture.draw(device, encoder, game_target.colour_view, surface.format());
+            // The map editor: over the whole window, cleared (as above).
+            const WGPURenderPassColorAttachment ui_colour{.view = editor_frame ? window_view : frame_view,
+                                                          .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                                          .loadOp = editor_frame ? WGPULoadOp_Clear : WGPULoadOp_Load,
+                                                          .storeOp = WGPUStoreOp_Store,
+                                                          .clearValue = {.r = 0.086, .g = 0.094, .b = 0.114, .a = 1.0}};
             const WGPURenderPassDescriptor ui_descriptor{.colorAttachmentCount = 1, .colorAttachments = &ui_colour};
             const auto ui = wgpuCommandEncoderBeginRenderPass(encoder, &ui_descriptor);
             overlay.render(ui);
@@ -4966,14 +5762,24 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         shot = {};
         depth_shot = {};
         // A VR frame: the window's shot after the mirror (below), none of an eye.
-        if (capture_now && !vr_frame) shot = begin_capture(device, encoder, frame_texture, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+        if (capture_now && !vr_frame) shot = begin_capture(device, encoder, capture_texture, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+#ifdef OPENRTS_HAS_IMGUI
+        // MCP's snapshot once the picture is the tab's as it is now: its
+        // camera swapped in, its target at the panel's size (a tab or a
+        // size changed takes a frame or two).
+        if (editor_frame && !snapshots_waiting.empty()
+            && (!loading.done
+                || ((editor->tab() == editor::Tab::edit) == cameras_swapped && game_target.width == editor->target_width()
+                    && game_target.height == editor->target_height())))
+            editor_shot = begin_capture(device, encoder, game_target.colour, game_target.width, game_target.height);
+#endif
         if (capture_last && !vr_frame && depth_copy && depth_export->texture())
             depth_shot = begin_capture(device, encoder, depth_export->texture(), static_cast<std::uint32_t>(width),
                                        static_cast<std::uint32_t>(height));
         hdr_shot = {};
         hdr_linear = renderer::frame_linear();
-        if (capture_last && !vr_frame && hdr && surface.hdr_texture())
-            hdr_shot = begin_capture(device, encoder, surface.hdr_texture(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 8);
+        if (capture_last && !vr_frame && hdr && capture_hdr_texture)
+            hdr_shot = begin_capture(device, encoder, capture_hdr_texture, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 8);
         shafts_shot = {};
         if (capture_last && !vr_frame && shafts && shafts->texture() && panel.effects.light_shafts)
             shafts_shot = begin_capture(device, encoder, shafts->texture(), static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 8);
@@ -5040,6 +5846,19 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (pass) wgpuRenderPassEncoderRelease(pass);
         wgpuCommandEncoderRelease(encoder);
         wgpuTextureViewRelease(frame_view);
+#ifdef OPENRTS_HAS_IMGUI
+        if (editor_shot.buffer) {
+            // MCP's snapshot: the picture as a PNG.
+            const auto png = ppm_to_png(capture_ppm(context.context, editor_shot, surface.format()));
+            for (auto& reply : std::exchange(snapshots_waiting, {})) {
+                if (png.empty()) {
+                    reply(mcp::text_result("the picture could not be read", true));
+                } else {
+                    reply(mcp::ToolResult{.content = {mcp::image_item(mcp::base64(png), "image/png")}});
+                }
+            }
+        }
+#endif
         if (shot.buffer && !capture_last) {
             // A series' frame: kept in memory (no file written between frames).
             const double at = glfwGetTime();

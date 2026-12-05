@@ -465,8 +465,9 @@ public:
     [[nodiscard]] std::string save_game() const;
     // Puts a save_game() text back: the trains at the next update, their
     // state once their shapes are fitted, the DLLs' once the host has them.
-    // An error, or empty.
-    [[nodiscard]] std::string load_game(const std::string& text);
+    // An error, or empty. `none_allowed` (the map editor's Stop): a save
+    // with no trains takes off the ones put on since.
+    [[nodiscard]] std::string load_game(const std::string& text, bool none_allowed = false);
     // One train's own state for the network (2026-11-21): its cars' air,
     // switches and flags (Train::save_state) and, when its DLLs run here,
     // theirs by car index; put back into the train when it is the player's

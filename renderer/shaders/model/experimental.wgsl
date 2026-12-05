@@ -224,13 +224,15 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     // FullBright is unlit (the inspector makes one ordinary per shape), and
     // so is a night texture (-16).
     let unlit = shader == 1 || shader == 3 || shader == 6 || material == -8 || material == -16;
-    let base = to_linear(texel.xyz) * draw.base_color.xyz;
+    // Debug view 10 (the editor's "lighting only"): a mid grey for every
+    // base colour, the light alone seen.
+    let base = select(to_linear(texel.xyz) * draw.base_color.xyz, vec3<f32>(0.18), effects.views.x > 9.5);
     var colour = base;
     if (effects.views.x > 0.5 && effects.views.x < 1.5) {
         // Debug view: the base colour (the texture times the factor).
         return debug_view(base, coverage);
     }
-    if (effects.views.x > 6.5) {
+    if (effects.views.x > 6.5 && effects.views.x < 9.5) {
         // Debug views of the shadows by rays (common/ray_shadow).
         return debug_view(effects_ray_debug(u32(effects.views.x + 0.5) - 7u, input.clip), coverage);
     }

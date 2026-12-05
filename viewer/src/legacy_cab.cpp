@@ -10,6 +10,7 @@
 #endif
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 #include "key_layout.hpp"
@@ -536,6 +537,7 @@ void LegacyCab::draw_window(const std::function<void()>& extra) {
     if (!driver_) return;
     const auto player = driver_->consist().player();
     ImGui::SetNextWindowSize(ImVec2(560.0f, 620.0f), ImGuiCond_FirstUseEver);
+    ui::keep_in_game_view("###legacy_cab"); // in the map editor: inside the game's picture
     if (!ImGui::Begin(tr("Cab (locomotive DLL)###legacy_cab"))) {
         ImGui::End();
         return;
