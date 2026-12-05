@@ -145,7 +145,28 @@ double TrackMap::world_z(const simulation::TrackPoint& point) const {
 
 ImVec2 TrackMap::screen(const double x, const double z) const {
     const double cx = canvas_x_ + canvas_w_ * 0.5, cy = canvas_y_ + canvas_h_ * 0.5;
-    return {static_cast<float>(cx + (x - centre_x_) * scale_), static_cast<float>(cy - (z - centre_z_) * scale_)};
+    const double u = (x - centre_x_) * scale_, v = -(z - centre_z_) * scale_;
+    double turn_u = u, turn_v = v;
+    switch (rotation & 3) {
+    case 1: turn_u = -v; turn_v = u; break;
+    case 2: turn_u = -u; turn_v = -v; break;
+    case 3: turn_u = v; turn_v = -u; break;
+    default: break;
+    }
+    return {static_cast<float>(cx + turn_u), static_cast<float>(cy + turn_v)};
+}
+
+std::pair<double, double> TrackMap::unproject(const ImVec2 mouse) const {
+    const double cx = canvas_x_ + canvas_w_ * 0.5, cy = canvas_y_ + canvas_h_ * 0.5;
+    const double turn_u = mouse.x - cx, turn_v = mouse.y - cy;
+    double u = turn_u, v = turn_v;
+    switch (rotation & 3) {
+    case 1: u = turn_v; v = -turn_u; break;
+    case 2: u = -turn_u; v = -turn_v; break;
+    case 3: u = -turn_v; v = turn_u; break;
+    default: break;
+    }
+    return {centre_x_ + u / scale_, centre_z_ - v / scale_};
 }
 
 ImVec2 TrackMap::screen(const simulation::TrackPoint& point) const {
@@ -182,8 +203,43 @@ void TrackMap::fit(const std::vector<simulation::TrackPoint>& points, const doub
     centre_z_ = (min_z + max_z) * 0.5;
     const double w = (std::max)(1.0, static_cast<double>(canvas_w_) - 2.0 * margin);
     const double h = (std::max)(1.0, static_cast<double>(canvas_h_) - 2.0 * margin);
-    const double needed = (std::min)(w / (std::max)(max_x - min_x, 1.0), h / (std::max)(max_z - min_z, 1.0));
+    const bool quarter = (rotation & 1) != 0;
+    const double needed = (std::min)((quarter ? h : w) / (std::max)(max_x - min_x, 1.0),
+                                     (quarter ? w : h) / (std::max)(max_z - min_z, 1.0));
     scale_ = std::clamp((std::min)(needed, (std::max)(scale_, max_scale)), 0.002, 20.0);
+}
+
+std::vector<std::string> TrackMap::station_names() const {
+    std::vector<std::string> names;
+    names.reserve(stations_.size());
+    for (const auto& station : stations_) names.push_back(station.name);
+    return names;
+}
+
+bool TrackMap::focus_station(const std::string& name, const double max_scale) {
+    const auto key = fold_name(name);
+    const auto found = std::find_if(stations_.begin(), stations_.end(),
+                                    [&](const Station& station) { return fold_name(station.name) == key; });
+    if (found == stations_.end()) return false;
+    centre_x_ = found->x;
+    centre_z_ = found->z;
+    if (found->points.empty()) return true;
+    double min_x = 1e300, max_x = -1e300, min_z = 1e300, max_z = -1e300;
+    for (const auto& point : found->points) {
+        const double x = world_x(point), z = world_z(point);
+        min_x = (std::min)(min_x, x);
+        max_x = (std::max)(max_x, x);
+        min_z = (std::min)(min_z, z);
+        max_z = (std::max)(max_z, z);
+    }
+    constexpr float margin = 60.0f; // room for the station's name
+    const double w = (std::max)(1.0, static_cast<double>(canvas_w_) - 2.0 * margin);
+    const double h = (std::max)(1.0, static_cast<double>(canvas_h_) - 2.0 * margin);
+    const bool quarter = (rotation & 1) != 0;
+    const double needed = (std::min)((quarter ? h : w) / (std::max)(max_x - min_x, 1.0),
+                                     (quarter ? w : h) / (std::max)(max_z - min_z, 1.0));
+    scale_ = std::clamp((std::min)(needed, max_scale), 0.002, 20.0);
+    return true;
 }
 
 std::vector<simulation::TrackPoint> TrackMap::along(const simulation::RouteLeg& leg, double from, double to) const {
@@ -240,6 +296,7 @@ void TrackMap::build_places() {
             ++station.items;
             station.x += (world_x(at) - station.x) / station.items;
             station.z += (world_z(at) - station.z) / station.items;
+            station.points.push_back(at);
         }
     }
     // Every TDB item's place on the network.
@@ -368,10 +425,10 @@ void TrackMap::hover_tooltip(const ImVec2 mouse, const simulation::SignalSystem*
 }
 
 Pick TrackMap::pick(const ImVec2 mouse, const simulation::SignalSystem* signals) const {
-    const double cx = canvas_x_ + canvas_w_ * 0.5, cy = canvas_y_ + canvas_h_ * 0.5;
     Pick result;
-    result.x = centre_x_ + (mouse.x - cx) / scale_;
-    result.z = centre_z_ - (mouse.y - cy) / scale_;
+    const auto [world_x_at, world_z_at] = unproject(mouse);
+    result.x = world_x_at;
+    result.z = world_z_at;
     double best = 9.0;
     double t = 0.0;
     const auto consider = [&](const double d, const Pick& candidate) {
@@ -446,36 +503,42 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
     frame.active = ImGui::IsItemActive();
     auto& io = ImGui::GetIO();
     frame.mouse = io.MousePos;
-    const double cx = corner.x + size.x * 0.5, cy = corner.y + size.y * 0.5;
 
     // The wheel zooms about the cursor; a right drag pans; a right click
     // without a drag is a menu; a left click picks.
     if (frame.hovered && io.MouseWheel != 0.0f) {
-        const double wx = centre_x_ + (io.MousePos.x - cx) / scale_;
-        const double wz = centre_z_ - (io.MousePos.y - cy) / scale_;
+        const auto before = unproject(io.MousePos);
         scale_ = std::clamp(scale_ * std::pow(1.25, static_cast<double>(io.MouseWheel)), 0.002, 20.0);
-        centre_x_ = wx - (io.MousePos.x - cx) / scale_;
-        centre_z_ = wz + (io.MousePos.y - cy) / scale_;
+        const auto after = unproject(io.MousePos);
+        centre_x_ += before.first - after.first;
+        centre_z_ += before.second - after.second;
     }
     if (frame.hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) drag_ = 0.0f;
     if (frame.active && ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f)) {
-        centre_x_ -= io.MouseDelta.x / scale_;
-        centre_z_ += io.MouseDelta.y / scale_;
+        double u = io.MouseDelta.x, v = io.MouseDelta.y;
+        switch (rotation & 3) {
+        case 1: std::swap(u, v); v = -v; break;
+        case 2: u = -u; v = -v; break;
+        case 3: std::swap(u, v); u = -u; break;
+        default: break;
+        }
+        centre_x_ -= u / scale_;
+        centre_z_ += v / scale_;
         drag_ += std::abs(io.MouseDelta.x) + std::abs(io.MouseDelta.y);
     }
     if (frame.hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && drag_ < 4.0f) frame.right_click = pick(io.MousePos, signals);
     if (frame.hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) frame.left_click = pick(io.MousePos, signals);
     if (frame.hovered && !frame.active && !quiet) hover_tooltip(io.MousePos, signals);
 
-    const auto sx = [&](const double x) { return static_cast<float>(cx + (x - centre_x_) * scale_); };
-    const auto sy = [&](const double z) { return static_cast<float>(cy - (z - centre_z_) * scale_); };
-    const auto at = [&](const simulation::TrackPoint& p) { return ImVec2(sx(world_x(p)), sy(world_z(p))); };
+    const auto at = [&](const simulation::TrackPoint& p) { return screen(p); };
     auto* draw = ImGui::GetWindowDrawList();
     const ImVec2 far_corner(corner.x + size.x, corner.y + size.y);
     // RTS track control: light green background, black track.
     draw->AddRectFilled(corner, far_corner, IM_COL32(204, 255, 204, 255));
     draw->PushClipRect(corner, far_corner, true);
-    const double half_w = size.x * 0.5 / scale_, half_h = size.y * 0.5 / scale_;
+    const bool quarter = (rotation & 1) != 0;
+    const double half_w = (quarter ? size.y : size.x) * 0.5 / scale_;
+    const double half_h = (quarter ? size.x : size.y) * 0.5 / scale_;
     const double left = centre_x_ - half_w, right = centre_x_ + half_w;
     const double bottom = centre_z_ - half_h, top = centre_z_ + half_h;
     std::vector<ImVec2> points;
@@ -489,7 +552,7 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
     for (const auto& line : lines_) {
         if (line.max_x < left || line.min_x > right || line.max_z < bottom || line.min_z > top) continue;
         points.clear();
-        for (std::size_t i = 0; i < line.x.size(); ++i) points.emplace_back(sx(line.x[i]), sy(line.z[i]));
+        for (std::size_t i = 0; i < line.x.size(); ++i) points.emplace_back(screen(line.x[i], line.z[i]));
         draw->AddPolyline(points.data(), static_cast<int>(points.size()), IM_COL32(30, 30, 30, 255), 0, track_width);
     }
     const auto visible = [&](const ImVec2& p) {
@@ -594,7 +657,7 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
         for (const auto& place : places_) {
             if (place.platform ? !layers.platforms : !layers.sidings) continue;
             points.clear();
-            for (std::size_t k = 0; k < place.x.size(); ++k) points.emplace_back(sx(place.x[k]), sy(place.z[k]));
+            for (std::size_t k = 0; k < place.x.size(); ++k) points.emplace_back(screen(place.x[k], place.z[k]));
             const auto& middle = points[points.size() / 2];
             // Drawn when its line's box meets the map: a long platform seen
             // in part, its middle and ends off the screen, had vanished.
@@ -638,7 +701,8 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
             const float offset = static_cast<float>(0.03 * half);
             for (const auto& station : stations_) {
                 if (station.items * 300.0 <= rts_zoom) continue;
-                const ImVec2 base(sx(station.x) + offset, sy(station.z) - offset);
+                const auto station_at = screen(station.x, station.z);
+                const ImVec2 base(station_at.x + offset, station_at.y - offset);
                 if (!visible(base)) continue;
                 draw->AddText(font, font_size, ImVec2(base.x, base.y - font_size), IM_COL32(0, 0, 0, 255), station.name.c_str());
             }

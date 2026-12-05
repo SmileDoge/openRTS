@@ -4878,6 +4878,23 @@ struct ScenarioEditor::Impl {
                 ImGui::EndPopup();
             }
             ImGui::SameLine(0.0f, 6.0f);
+            char rotate_label[48];
+            std::snprintf(rotate_label, sizeof(rotate_label), "Поворот %d°##map_rotate", (map->rotation & 3) * 90);
+            if (menu_button(rotate_label, ImVec2{96.0f, 26.0f})) map->rotation = (map->rotation + 1) & 3;
+            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::SetNextItemWidth(150.0f);
+            if (ImGui::BeginCombo("##map_station", "Станция", ImGuiComboFlags_HeightLarge)) {
+                const auto names = map->station_names();
+                if (names.empty()) ImGui::TextColored(text_dim, "Станции не найдены.");
+                for (const auto& name : names)
+                    if (ImGui::Selectable(name.c_str())) {
+                        map->focus_station(name);
+                        status = "Показана станция " + name + ".";
+                        status_error = false;
+                    }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine(0.0f, 6.0f);
             if (menu_button("К поезду", ImVec2{88.0f, 26.0f})) {
                 if (const auto* train = selected_train_ptr(); train && train->start) {
                     map->fit({to_track(*train->start)}, 2.0f);
