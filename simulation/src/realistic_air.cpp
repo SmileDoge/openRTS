@@ -337,13 +337,36 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             const bool end_open = ((car.pipe_ends & pipe_hose_front) && !(car.pipe_ends & pipe_cock_front)) ||
                                   ((car.pipe_ends & pipe_hose_rear) && !(car.pipe_ends & pipe_cock_rear));
             const bool accelerator = a.type != DistributorKind::vr483 && car.distributor.plug != DistributorPlug::no_accelerator;
-            if (!a.emergency && accelerator && end_open && rate <= emergency_rate) a.emergency = true;
-            // The driver's valve in VI starts the front at its own locomotive.
-            if (!a.emergency && i < inputs.has_controller->size() && (*inputs.has_controller)[i] && demands[i].emergency)
+            using Cause = Train::EmergencyStart::Cause;
+            Cause cause = Cause::restored;
+            if (!a.emergency && accelerator && end_open && rate <= emergency_rate) {
                 a.emergency = true;
+                cause = Cause::open_end;
+            }
+            // The driver's valve in VI starts the front at its own locomotive
+            // as it opens (the ЭПК, a stop valve too). Held open, it starts
+            // no new one each time the car has left emergency: a cab with its
+            // valve off the pipe vents nothing here, and its ЭПК tripped and
+            // held (a КЛУБ left on in the other section's cab) sent a front
+            // down the train again and again (testers 2026-12-05: on the move
+            // the train went into emergency by itself, then the pipe never
+            // charged past 2-3 atm at the tail in II).
+            const bool asked = i < inputs.has_controller->size() && (*inputs.has_controller)[i] && demands[i].emergency;
+            if (!a.emergency && asked && !a.asked) {
+                a.emergency = true;
+                cause = Cause::valve;
+            }
+            a.asked = asked;
             // Its front: the wave's, else a new one starting here (an open
             // end, VI; restored in emergency).
-            if (a.emergency && (!was_emergency || a.front == 0)) a.front = front != 0 ? front : ++fronts_;
+            if (a.emergency && (!was_emergency || a.front == 0)) {
+                if (front != 0) {
+                    a.front = front;
+                } else {
+                    a.front = ++fronts_;
+                    if (starts_.size() < 64) starts_.push_back({.car = i, .cause = cause});
+                }
+            }
             if (a.emergency && a.accelerator > 0.0f) {
                 // The front moves on to the neighbours at the wave speed,
                 // carried by the accelerators while they vent (a car still
@@ -439,6 +462,7 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             if (state.emergency && !a.emergency) {
                 a.emergency = true;
                 a.front = ++fronts_;
+                if (starts_.size() < 64) starts_.push_back({.car = i, .cause = Train::EmergencyStart::Cause::script});
             }
             // Gone into emergency: its accelerator opens for 3 s.
             if (a.emergency && !was_emergency) {

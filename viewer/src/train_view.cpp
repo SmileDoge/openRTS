@@ -11094,6 +11094,19 @@ void TrainView::log_brakes(const double dt) {
     now.reverser = out && out->has_engine ? out->engine.reverse : driver_ ? driver_->reverser : 0;
     std::string event;
     const auto add = [&](const std::string& what) { event += (event.empty() ? "" : ", ") + what; };
+    // Where an emergency front started, and why (testers 2026-12-05: the
+    // pipe "went off by itself" on the move).
+    bool fronts = false;
+    for (const auto& start : units_[u].train->take_emergency_starts()) {
+        using Cause = simulation::Train::EmergencyStart::Cause;
+        const char* why = start.cause == Cause::valve      ? tr("its controller: the driver's valve in VI, the ЭПК or its DLL's vent")
+                          : start.cause == Cause::open_end ? tr("an emergency accelerator at an open end of the pipe")
+                          : start.cause == Cause::script   ? tr("its distributor's script")
+                                                           : tr("in emergency when its state was restored");
+        std::cout << trf("brakes: an emergency front started at car %zu: %s", start.car + 1, why) << std::endl;
+        add("волна экстренного от вагона " + std::to_string(start.car + 1) + ": " + why);
+        fronts = true;
+    }
     if (brake_log_last_.position != -2) {
         if (now.position != brake_log_last_.position) add(std::string("кран ") + (position >= 0 ? valve_positions[position] : "?"));
         if (now.ep != brake_log_last_.ep) add(now.ep ? "ЭПТ вкл" : "ЭПТ выкл");
@@ -11104,7 +11117,7 @@ void TrainView::log_brakes(const double dt) {
     } else {
         add("начало");
     }
-    const bool changed = !(now == brake_log_last_);
+    const bool changed = !(now == brake_log_last_) || fronts;
     brake_log_last_ = now;
     if (!changed && brake_log_due_ > 0.0) return;
     if (brake_log_due_ <= 0.0) brake_log_due_ += 0.5;

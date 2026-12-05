@@ -645,6 +645,10 @@ std::size_t Train::emergency_cars() const noexcept {
     return count;
 }
 
+std::vector<Train::EmergencyStart> Train::take_emergency_starts() {
+    return impl_->air.take_starts();
+}
+
 void Train::set_brake_model(const BrakeModel model) noexcept {
     if (settings_.brake_model != model && model == BrakeModel::realistic) impl_->air.reset(cars_);
     settings_.brake_model = model;

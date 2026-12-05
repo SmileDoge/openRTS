@@ -763,6 +763,14 @@ built, against the proposal below:
   emergency, and a neighbour's accelerator still open sent it the same
   front again, back and forth along the train; that front sent again and
   again was also what took a train of 483s down in VI).
+  A cab's emergency (VI, the ЭПК, a stop valve, a DLL's vent) starts a
+  front as it opens, not again while it holds: an ЭПК tripped and held in
+  the other section's cab (a КЛУБ left on there; its valve off the pipe,
+  it vents nothing) sent a new front each time that section had left
+  emergency, and the tail's pipe stayed at 2-3 atm in II (testers
+  2026-12-05: on the move the train went into emergency by itself and
+  held). The game's log and the brake log name each front's car and
+  cause («волна экстренного от вагона …»).
 - **An open end cock** (2026-12-04, testers' note: a cock opened at the
   trailing section of a 2-section locomotive emptied the leading one's
   pipe with it in a tenth of a second): the 190's bore as an orifice, 33 mm

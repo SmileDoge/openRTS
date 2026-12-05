@@ -715,6 +715,20 @@ public:
     // Cars in emergency under the realistic air (their accelerators fired,
     // the pipe not charged again yet); 0 with RTS's air.
     [[nodiscard]] std::size_t emergency_cars() const noexcept;
+    // Where an emergency front started under the realistic air since the
+    // last call, and why (testers 2026-12-05: "it went off by itself"; the
+    // brake log names it).
+    struct EmergencyStart {
+        enum class Cause : std::uint8_t {
+            valve,    // a controller asked it: the driver's valve in VI, the ЭПК, a DLL's vent
+            open_end, // an emergency accelerator at an open end of the pipe
+            script,   // the car's distributor script
+            restored, // in emergency when a saved state was restored
+        };
+        std::size_t car{};
+        Cause cause{};
+    };
+    [[nodiscard]] std::vector<EmergencyStart> take_emergency_starts();
     void set_distributor_stability(bool on) noexcept { settings_.distributor_stability = on; }
     // TrainSettings::freight_auto_mode.
     void set_freight_auto_mode(bool on) noexcept { settings_.freight_auto_mode = on; }

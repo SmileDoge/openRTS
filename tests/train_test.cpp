@@ -2421,6 +2421,9 @@ void test_emergency_front_once(const Stock& base) {
         fired = fired || r.train.emergency_cars() > 0;
     }
     check(fired, "realistic, 33 wagons: VI for 0.3 s starts the emergency front");
+    const auto starts = r.train.take_emergency_starts();
+    check(starts.size() == 1 && starts[0].car == 0 && starts[0].cause == simulation::Train::EmergencyStart::Cause::valve,
+          "realistic, 33 wagons: one front, started at the engine by its valve (" + std::to_string(starts.size()) + ")");
     r.run(240.0);
     float low = 99.0f;
     for (const auto& car : r.train.cars()) low = (std::min)(low, car.pipe);
@@ -2438,6 +2441,57 @@ void test_emergency_front_once(const Stock& base) {
     r.run(2.0);
     const float after = r.train.cars().front().pipe;
     check(after < before - 0.3f, "RTS model taken on the way: V lowers the pipe (" + std::to_string(before) + " -> " + std::to_string(after) + ")");
+}
+
+// An emergency held at a section whose valve is off the pipe (a КЛУБ left
+// on in the other cab, its ЭПК tripped; testers 2026-12-05): one front as
+// it trips, then the driver's II charges the train.
+void test_held_emergency_once(const Stock& base) {
+    struct Held final : simulation::CarModule {
+        bool on = false;
+        [[nodiscard]] std::string_view name() const override { return "held"; }
+        void step(double, const simulation::EngineInputs&, simulation::EngineDemands& demands) override {
+            demands = {};
+            demands.emergency = on;
+        }
+    };
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    Stock stock = base;
+    stock.engine.brakes.distributor = formats::BrakeDistributor::vr483;
+    auto cars = stock.cars(33);
+    cars.insert(cars.begin() + 1, simulation::CarSetup{.definition = &stock.engine});
+    const auto network = simulation::straight_test_track(3000.0);
+    simulation::Train train(cars, settings);
+    std::string error;
+    check(train.place(*network, 1, 2500.0, true, &error), "held emergency: placed: " + error);
+    const auto driver = simulation::attach_keyboard_driver(train, 0);
+    auto held = std::make_unique<Held>();
+    auto* section = held.get();
+    train.set_module(1, std::move(held));
+    const auto run = [&](const double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds / simulation::train_step); ++i) train.step();
+    };
+    run(600.0);
+    section->on = true;
+    std::size_t most = 0;
+    for (int k = 0; k < 200; ++k) {
+        run(0.05);
+        most = (std::max)(most, train.emergency_cars());
+    }
+    check(most > 30, "held emergency: the other section's ЭПК sends the front (" + std::to_string(most) + ")");
+    run(240.0);
+    float low = 99.0f;
+    for (const auto& car : train.cars()) low = (std::min)(low, car.pipe);
+    const auto starts = train.take_emergency_starts();
+    check(train.emergency_cars() == 0 && low > 4.7f && starts.size() == 1,
+          "held emergency: one front, then in II the train charges (" + std::to_string(train.emergency_cars()) + " cars in emergency, pipe " +
+              std::to_string(low) + ", fronts " + std::to_string(starts.size()) + ")");
+    section->on = false;
+    run(1.0);
+    section->on = true;
+    run(10.0);
+    check(train.take_emergency_starts().size() == 1, "held emergency: tripped again, a new front");
 }
 
 // I by the train's length (testers 2026-11-19): the pipe at the engine
@@ -2477,6 +2531,7 @@ int main() {
     test_charge_by_length(stock);
     test_end_cock(stock);
     test_emergency_front_once(stock);
+    test_held_emergency_once(stock);
     test_horn_air(stock);
     test_parse(stock);
     test_brakes(stock);

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <openrts/simulation/distributor.hpp>
@@ -32,6 +33,9 @@ struct AirCar {
     // car in emergency when restored starts its own.
     std::uint32_t front{};
     std::uint32_t front_coming{};
+    // Its controller asked emergency at the last sub-step (VI, the ЭПК, a
+    // DLL's vent): the front starts as it opens, not again while it holds.
+    bool asked{};
     // s its emergency accelerator still vents the pipe: it opens when the
     // car goes into emergency and closes after a few seconds; the car stays
     // in emergency (its distributor full on) until the pipe is charged again.
@@ -83,6 +87,8 @@ public:
     // A saved game: each car's distributor state ("a3.braking" ...).
     void save(StateWriter& out) const;
     void restore(const StateReader& in);
+    // Train::take_emergency_starts.
+    [[nodiscard]] std::vector<Train::EmergencyStart> take_starts() { return std::exchange(starts_, {}); }
 
 private:
     std::vector<AirCar> air_;
@@ -90,6 +96,7 @@ private:
     // air has inertia, so a change goes down the pipe no faster than sound.
     std::vector<float> link_flow_;
     std::uint32_t fronts_{}; // the last emergency front's id
+    std::vector<Train::EmergencyStart> starts_; // not taken yet (64 at most)
 };
 
 } // namespace openrts::simulation::detail
