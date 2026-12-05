@@ -644,6 +644,7 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
                 return;
             }
             auto& remote = remotes_[train->id];
+            if (help_ && help_->train == train->id && helping_view_) out_of_cab_for_now(trains);
             if (remote.train != 0) trains.remove_train(remote.train);
             remote = {};
             remote.record = std::move(*train);
@@ -779,6 +780,7 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
             }
             const auto it = remotes_.find(remove->train);
             if (it == remotes_.end()) return;
+            if (help_ && help_->train == remove->train && helping_view_) out_of_cab_for_now(trains);
             if (it->second.train != 0) trains.remove_train(it->second.train);
             it->second.train = 0;
             it->second.motion = {};
@@ -859,6 +861,14 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         return;
     case P(net::Package::openrts_car_action):
         if (const auto a = net::decode_openrts_car_action(body)) {
+            // An uncoupling another player asked for: made by the train's
+            // own openRTS only, as its own cut (to the server from there);
+            // the others' views wait for the server's cut.
+            if (a->coupling && a->item == 1) {
+                const auto own = owned_.find(a->train);
+                if (own == owned_.end() || own->second.train == 0 || own->second.waiting) return;
+                std::cout << trf("net: another player uncouples our train %u at car %u", a->train, a->car + 1) << std::endl;
+            }
             if (const auto view = view_train(a->train)) {
                 trains.apply_car_action({.train = view, .car = a->car, .coupling = a->coupling, .front = a->front, .item = static_cast<int>(a->item)});
                 std::cout << trf("net: train %u car %u: menu item %u from another player", a->train, a->car + 1, a->item) << std::endl;
@@ -1372,6 +1382,29 @@ void NetSession::stop_helping() {
     connection_->send(net::id(net::Package::helper), net::encode_helper_note({.kind = net::HelperKind::ask, .train = 0}));
 }
 
+// The car of `cars` we sat in when the train we were at the controls of was
+// cut (the part with it ours again: into that cab, not the one its DLL
+// picks), SIZE_MAX none; used once.
+std::size_t NetSession::take_cut_seat(const std::vector<net::TrainCar>& cars) {
+    if (cut_seat_ == 0) return SIZE_MAX;
+    for (std::size_t i = 0; i < cars.size(); ++i) {
+        if (cars[i].uid != cut_seat_) continue;
+        cut_seat_ = 0;
+        return i;
+    }
+    return SIZE_MAX;
+}
+
+// The train we are at the controls of leaves the view here (a coupling, a
+// cut): out of its cab without a word to the server (we are still at its
+// controls there; a "help no more" would give our share up), in again once
+// it is here (help_retry_).
+void NetSession::out_of_cab_for_now(TrainView& trains) {
+    helping_view_ = false;
+    trains.stop_helping();
+    help_retry_ = help_ && help_->at_controls();
+}
+
 void NetSession::answer(const std::uint32_t user, const bool take) {
     const auto it = std::find_if(asking_.begin(), asking_.end(), [&](const Helper& h) { return h.user == user; });
     if (it == asking_.end() || !connection_) return;
@@ -1616,8 +1649,14 @@ void NetSession::helper_streams(TrainView& trains, const double t) {
     if (help_retry_ && help_ && help_->at_controls() && !helping_view_) {
         if (const auto view = view_train(help_->train)) {
             help_retry_ = false;
-            const auto problem = trains.help(view, seat_of(help_->train, help_->seat), help_->state == net::HelperState::owner);
+            const int guest = help_->state == net::HelperState::guest ? 1 : help_->state == net::HelperState::guest_controls ? 2 : 0;
+            // The cab we sat in when the train was cut, if it is in it.
+            auto seat = cut_seat_ != 0 ? seat_of(help_->train, cut_seat_) : SIZE_MAX;
+            if (seat == SIZE_MAX) seat = seat_of(help_->train, help_->seat);
+            const auto problem = trains.help(view, seat, help_->state == net::HelperState::owner, guest);
+            if (guest != 0) trains.set_guest_hands(guest == 2);
             helping_view_ = problem.empty();
+            if (helping_view_) cut_seat_ = 0;
             std::cout << (problem.empty() ? std::string(tr("net: helping in the train that took ours in"))
                                           : trf("net: helping in the train that took ours in: %s", problem.c_str()))
                       << std::endl;
@@ -1879,6 +1918,13 @@ void NetSession::coupled(const net::Coupling& c, simulation::TrackNetwork& netwo
         a = remotes_.find(c.a);
         std::cout << trf("net: train %u, taken into ours here, took ours in on the server: his again", c.a) << std::endl;
     }
+    // At the controls of A or of B: out of its cab before its view goes, in
+    // again once A is here (an owner of B hears of A's controls).
+    if (help_ && (help_->train == c.a || help_->train == c.b) && helping_view_) {
+        out_of_cab_for_now(trains);
+        std::cout << trf("net: train %u took train %u in, we are at the controls of one: out of the cab till the train is here again", c.a, c.b)
+                  << std::endl;
+    }
     std::vector<net::TrainCar> b_cars;
     if (const auto b = remotes_.find(c.b); b != remotes_.end()) {
         b_cars = b->second.record.cars;
@@ -1947,6 +1993,18 @@ void NetSession::uncoupled(const net::Uncoupling& u, TrainView& trains) {
     if (t == remotes_.end()) return;
     auto [stay, part_cars] = net::cut_cars(t->second.record.cars, u.car, u.side);
     auto& remote = t->second;
+    // We are at its controls (one of its owners, a helper): out of its cab
+    // before its view goes, telling the server nothing (we still own it
+    // there), and in again once the train with our cab is here (the help
+    // retried; a part with our cab given back to us: into that cab). Testers
+    // 2026-12-04: the second driver lost his cab at the cut, "У вас нет
+    // поезда", till the dispatcher assigned him again.
+    if (help_ && help_->train == u.train && helping_view_) {
+        const auto car = trains.helper_car();
+        cut_seat_ = car < remote.record.cars.size() ? remote.record.cars[car].uid : help_->seat;
+        out_of_cab_for_now(trains);
+        std::cout << trf("net: train %u we are at the controls of was cut: out of its cab till it is here again", u.train) << std::endl;
+    }
     Remote part;
     part.record = remote.record;
     part.record.id = u.part;
@@ -2014,7 +2072,7 @@ bool NetSession::place_owned(const std::uint32_t id, Owned& own, simulation::Tra
     if (drive) {
         const auto state = own.record.state;
         trains.set_start_state(state == 0 ? 0 : state == 1 ? 1 : -1);
-        if (const auto problem = trains.board(own.train); !problem.empty()) {
+        if (const auto problem = trains.board(own.train, take_cut_seat(own.record.cars)); !problem.empty()) {
             std::cout << trf("net: our train %u: %s", id, problem.c_str()) << std::endl;
         }
     }
@@ -2392,7 +2450,8 @@ void NetSession::assigned(const net::TrainAssignUpdate& a, simulation::TrackNetw
             trains.set_unit_start_state(kept, placed.record.state == 0 ? 0 : placed.record.state == 1 ? 1 : -1);
             if (driven_id(trains) == 0) {
                 trains.set_start_state(placed.record.state == 0 ? 0 : placed.record.state == 1 ? 1 : -1);
-                if (const auto problem = trains.board(kept); !problem.empty()) std::cout << trf("net: %s", problem.c_str()) << std::endl;
+                if (const auto problem = trains.board(kept, take_cut_seat(placed.record.cars)); !problem.empty())
+                    std::cout << trf("net: %s", problem.c_str()) << std::endl;
             }
             put_back_state(a.train, trains);
         } else if (placed.record.pos && !placed.record.cars.empty()) {

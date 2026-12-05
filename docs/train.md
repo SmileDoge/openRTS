@@ -157,10 +157,17 @@ In `openrts_simulation`, no rendering.
     (`pipe_ends`, ts.h flags byte 2);
   - `resolve_contacts()`: ends meeting within the step couple when both
     couplers are automatic and not left open, the closing speed reaches the
-    coupling `Velocity` and the impact `overlap / dt · (m1 + m2)` (RTS's
+    coupling `Velocity` of the running train's end (RTS; until 2026-12-05
+    the larger of both ends', so a 750 mm platform asking 1 m/s held off an
+    engine asking 0.01) and the impact `overlap / dt · (m1 + m2)` (RTS's
     measure, which depends on where in the step the ends touch) is at most
     both cars' `DerailBufferForce`; otherwise momentum is exchanged
     inelastically and an overlap is pushed apart by the masses;
+  - each end car takes its share of that impact, the other train's mass
+    over both (RTS `0x58A07C`): above its `DerailBufferForce` it comes off,
+    above its coupler's `Break` the coupler breaks. Until 2026-12-05 the
+    whole impact derailed it (testers: the 750 mm cars, 30-40 kN, came off
+    meeting at some 5 km/h and coupled no more);
   - the ends meet at the couplers' slack, `r0 / 2` of each end (`r0` of a
     rigid one), as in RTS, so a coupled joint starts unpressed. Until
     2026-11-26 the ends met body to body and the joint started pressed by
@@ -172,7 +179,13 @@ In `openrts_simulation`, no rendering.
     Until 2026-11-26 the trains took a common speed, so after a gentle touch
     they never coupled;
   - the viewer keeps cuts as further trains (not driven); the driver stays
-    with the part holding the master engine.
+    with the part holding the master engine;
+  - the driven train's meetings are told in the screen's centre for 4 s and
+    in the log: coupled, a collision (kN), or buffers with the reason (too
+    slow for the locks, a coupler held open or broken, a car off the rails,
+    couplers not both automatic, which couple from the car menu). Until
+    2026-12-05 only in the Train window (testers saw no word of why the
+    750 mm cars did not couple).
 - Changing ends (`Train::turn_around()`): only while standing. The old rear
   becomes the train front facing the other way, the car order reverses and
   every car's `flipped` toggles (each car stays as it is on the track);
@@ -1153,7 +1166,14 @@ The other two choices take the air after the valve from the model:
   own tells it by the sound codes 12 / 13 (MSTS's compressor on / off): from
   its 12 the compressor runs on to its 13 past the .eng's cut-out, at most
   1 atm over it and 10 atm (2026-11-22: the ВЛ10's DLL posts 12 at 7.5 and
-  13 at 9.0 atm; by the .eng's 8.7 its КТ-6 sounded for good). Since
+  13 at 9.0 atm; by the .eng's 8.7 its КТ-6 sounded for good). RTS's main
+  reservoir has no limit of its own (only the DLL's MainResRate moves it):
+  a DLL whose scripts start its compressor's loop by codes (below) is
+  followed by those codes only (its 12 / 13 may mean something else: the
+  ЧС2's 12 is a hiss, its compressor 103 / 104), past the .eng's cut-out
+  up to a safety valve of 10.5 atm, or 1 atm over the cut-out if higher
+  (2026-12-05: the ЧС4з's DLL stops its compressor at 10.0 atm; held at
+  its .eng's 8.71 + 1, its compressor sounded for good). Since
   2026-12-04 (testers: the compressor charged without its switch or
   converter on) the .eng's governor runs no car whose DLL runs its own:
   one whose sound scripts start a compressor's loop by discrete codes
@@ -1172,7 +1192,20 @@ The other two choices take the air after the valve from the model:
   unit's compressor cars (seats and such codes) run together while the
   DLL of any car of their train with the same DLL charges, as its
   governor's train wire has them. The governor is left for DLLs that show
-  none of this. An engine releasing its own brake (EngineFlags
+  none of this. A DLL's MainResRate counts as its charging only while the
+  sum over its car and the cars with the same DLL is above 0: the ВЛ10's
+  `vl10.dll` moves air between its sections by a pair of rates (-0.505 /
+  +0.495 after a hot start, its compressor off), and until 2026-12-05 the
+  section with +0.495 charged silently up to the safety valve. The horn
+  (the DLL's 8 / 9), the whistle (10 / 11) and the cab's blowdown buttons
+  held (NONFIXED, the hint «Продувка …») blow from the main reservoir of
+  the car driven (LocoFlags 1) as orifices to the atmosphere
+  (`simulation::air_use_rate`): the horn and the whistle 6 mm each (some
+  39 l/s at 9 atm; the ВЛ10's DLL takes 37.5 in RTS), a blowdown button
+  24 mm (some 630 l/s, as the 2ЭС4К's and the 2ЭС6's DLLs take). RTS takes
+  them by the DLL's MainResRate, which the realistic air does not; until
+  2026-12-05 they took no air (testers: the ВЛ10's main reservoir stood
+  through a long blowdown, its compressor never starting). An engine releasing its own brake (EngineFlags
   1, the 254 in I) vents its cylinder as in the RTS model, and, as RTS
   (`0x5031D8`), the bit is cleared once the cylinder is empty (bit 2 with
   the independent brake's): the ВЛ80Т's master sets its second section's

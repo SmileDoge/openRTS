@@ -428,6 +428,60 @@ int main(int argc, char** argv) {
         step.cars = again.inputs;
     }
 
+    // Another player's two-section engine coupled on behind without the
+    // control cable, handed over running (openrts_handover): the coupling
+    // alone starts no DLL of it; its saved state, from DLLs that ran, starts
+    // them (Init, then the state over it), its master drives its own second
+    // section and the player's group stays his (testers 2026-12-04).
+    {
+        std::vector<dllhost::CarDllState> saved;
+        check(host->save_state(saved) && saved.size() == 3, "save_state before the handover: three engines");
+        const auto bytes_of = [&](const std::uint32_t car) {
+            for (const auto& s : saved)
+                if (s.car == car) return s.bytes;
+            return std::vector<std::uint8_t>{};
+        };
+        auto first = loco(module, 40.0f);
+        first.key = 5;
+        auto second = loco(module, 50.0f);
+        second.key = 6;
+        ReconsistRequest r;
+        r.trains = {{1, -1, {{0, {}}, {1, {}}, {2, {}}, {3, {}}, {reconsist_new, first}, {reconsist_new, second}}}};
+        r.inputs = {input(0x20000), input(0x30000), input(0x10000), input(0), input(0x20000), input(0x10000)};
+        check(host->reconsist(r, reply) && reply.cars.size() == 6, "reconsist: a two-section engine coupled on behind");
+        check(reply.cars.size() == 6 && !reply.cars[4].has_engine && !reply.cars[5].has_engine, "the coupling alone starts none of its DLLs");
+        StepReply back;
+        // The master's state from the player's engine (car 1), the second
+        // section's from his slave (car 2): both saved with their DLLs running.
+        check(host->restore_state({{.car = 4, .bytes = bytes_of(1)}, {.car = 5, .bytes = bytes_of(2)}}, back), "restore_state of the handed-over engine");
+        if (back.cars.size() == 6) {
+            check(back.cars[4].has_engine && (back.cars[4].loco_flags & 0x21) == 0x21, "its DLL started, the master as saved");
+            check(back.cars[5].has_engine && (back.cars[5].loco_flags & 0x21) == 0x20, "its second section's DLL started, a slave as saved");
+            check(back.cars[4].switches.size() == 3 && back.cars[1].switches.size() == 3 && back.cars[4].switches[0].state == back.cars[1].switches[0].state
+                      && back.cars[4].switches[0].state != 1,
+                  "the saved switches over Init's (Init sets switch 0 to 1)");
+            check((back.cars[1].loco_flags & 0x21) == 0x21 && (back.cars[0].loco_flags & 0x21) == 0x20, "the player's group stays his");
+        } else {
+            check(false, "six cars after restoring");
+        }
+        bool turned = false;
+        check(host->can_switch({4, 0, 2}, turned) && turned, "the handed-over engine's throttle to 2 (its driver's hand)");
+        StepRequest s = step;
+        s.cars = r.inputs;
+        s.cars[4].velocity = s.cars[5].velocity = 2.5f;
+        for (int i = 0; i < 20; ++i) host->step(s, reply);
+        if (reply.cars.size() == 6) {
+            check(std::abs(reply.cars[4].engine.brake_force - 2.5f) < 1e-6f && std::abs(reply.cars[5].engine.brake_force - 2.5f) < 1e-6f,
+                  "Run runs for both its sections");
+            check(reply.cars[4].engine.throttle == 2 && reply.cars[5].engine.throttle == 2, "its master drives its own second section");
+            check(std::abs(reply.cars[5].engine.force - 2000.0f) < 1e-3f, "and the second section pulls");
+            check(reply.cars[1].engine.throttle != 2 && reply.cars[0].engine.throttle == reply.cars[1].engine.throttle,
+                  "the player's group goes on at his throttle");
+        } else {
+            check(false, "six cars in the step");
+        }
+    }
+
     const auto messages = host->take_messages();
     if (!messages.empty()) std::printf("host said:\n%s", messages.c_str());
     check(messages.find("the scan") == std::string::npos, "every by-name answer kept was the scan's");

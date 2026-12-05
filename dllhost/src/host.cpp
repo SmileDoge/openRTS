@@ -603,6 +603,14 @@ bool Host::restore_state(const std::vector<CarDllState>& states, StepReply& repl
             continue;
         }
         abi::Locomotive* l = car.loco();
+        // An engine whose DLL ran where the state was saved and has not
+        // started here (an engine of the player's train outside his group:
+        // another player's handed over in a coupling, or a saved game's) is
+        // bound and Init now, then the saved state written over it as for a
+        // saved game; its DLL goes on running from there (testers
+        // 2026-12-04: the engine coupled on in the net stood dead till its
+        // driver's partner sat in its cab).
+        if (was_initialised && !car.initialised && (l->loco_flags & 0x88u) == 0 && bind(car)) init_car(car, init_state(car, false));
         // The master bit (and direction, sanding, the burnt pantograph) as
         // saved; in the player's join, cold, the cab, the script, the cab
         // loaded and AI stay as setup and enter made them.
@@ -1262,13 +1270,13 @@ bool Host::enter(const EnterRequest& request, const std::vector<CarInput>& input
     return true;
 }
 
-void Host::group(CarMirror& player, const bool players) {
-    const auto& train = train_of(player);
+std::pair<std::size_t, std::size_t> Host::cable_span(const CarMirror& car) const {
+    const auto& train = train_of(car);
     const std::size_t n = train.first + train.count;
-    const std::size_t at = player.index;
+    const std::size_t at = car.index;
     std::size_t first = at, last = at;
-    // The group: cars joined by control cables (Flags byte 3: 0x10000 front, 0x20000 rear).
-    if (player.wagon()->flags & 0x20000) {
+    // Cars joined by control cables (Flags byte 3: 0x10000 front, 0x20000 rear).
+    if (const_cast<CarMirror&>(car).wagon()->flags & 0x20000) {
         for (std::size_t k = at + 1; k < n; ++k) {
             const auto f = cars_[k]->wagon()->flags;
             if (!(f & 0x10000)) break;
@@ -1276,7 +1284,7 @@ void Host::group(CarMirror& player, const bool players) {
             if (!(f & 0x20000)) break;
         }
     }
-    if ((player.wagon()->flags & 0x10000) && at > train.first) {
+    if ((const_cast<CarMirror&>(car).wagon()->flags & 0x10000) && at > train.first) {
         for (std::size_t k = at; k-- > train.first;) {
             const auto f = cars_[k]->wagon()->flags;
             if (!(f & 0x20000)) break;
@@ -1284,6 +1292,13 @@ void Host::group(CarMirror& player, const bool players) {
             if (!(f & 0x10000)) break;
         }
     }
+    return {first, last};
+}
+
+void Host::group(CarMirror& player, const bool players) {
+    const auto& train = train_of(player);
+    const std::size_t at = player.index;
+    const auto [first, last] = cable_span(player);
     abi::Locomotive* master = player.loco();
     const bool is_master = (master->loco_flags & 1) != 0;
     std::uint32_t slaves = static_cast<std::uint32_t>(last - first);
@@ -1437,9 +1452,18 @@ void Host::write_inputs(const std::vector<CarInput>& inputs) {
 void Host::regroup() {
     // RTS 0x4F995C, train by train: the player's group, and in the trains
     // he left every master (LocoFlags 0x21) of a group.
-    if (player_ < cars_.size() && cars_[player_]->is_loco()) regroup(*cars_[player_], true);
+    const bool player = player_ < cars_.size() && cars_[player_]->is_loco();
+    if (player) regroup(*cars_[player_], true);
+    // In the player's train a master outside his group too: an engine of
+    // another player's train coupled on without the control cable, handed
+    // over running with its driver at its controls (openrts_handover). RTS
+    // keeps such an engine's group as it was; here its cars came from the
+    // other player's openRTS and get their group again (testers 2026-12-04:
+    // its second section stood dead).
+    const auto players = player ? cable_span(*cars_[player_]) : std::pair<std::size_t, std::size_t>{};
     for (auto& c : cars_) {
-        if (c->train == 0 || !c->is_loco() || (c->loco()->loco_flags & 0x21) != 0x21) continue;
+        if (!c->is_loco() || (c->loco()->loco_flags & 0x21) != 0x21) continue;
+        if (c->train == 0 && (!player || c->train != cars_[player_]->train || (c->index >= players.first && c->index <= players.second))) continue;
         regroup(*c, false);
     }
 }

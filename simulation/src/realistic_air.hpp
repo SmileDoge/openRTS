@@ -61,6 +61,11 @@ struct AirInputs {
 // else cubic feet as MSTS gives it).
 [[nodiscard]] float main_reservoir_volume(const formats::EngineDefinition& engine);
 
+// Air out of a reservoir at `pressure` (atm, gauge) through an orifice of
+// `bore_mm` to the atmosphere, as an open end cock lets it out (Cd 0.7):
+// m³·atm/s, the air as the volume it takes at 1 atm.
+[[nodiscard]] float orifice_flow(float pressure, float bore_mm);
+
 class RealisticAir {
 public:
     void reset(const std::vector<CarState>& cars);

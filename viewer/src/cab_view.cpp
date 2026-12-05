@@ -551,6 +551,21 @@ void CabView::poll() {
         free_anims_.push_back(std::move(a));
     }
     size_state(); // the car's animations as many as the cab's
+    // A node and every node below it.
+    const auto with_children = [&](const std::int32_t top) {
+        std::vector<std::int32_t> nodes{top};
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (std::size_t n = 0; n < geometry_->hierarchy.size(); ++n) {
+                const auto parent = geometry_->hierarchy[n];
+                if (parent < 0 || std::find(nodes.begin(), nodes.end(), parent) == nodes.end()) continue;
+                if (std::find(nodes.begin(), nodes.end(), static_cast<std::int32_t>(n)) != nodes.end()) continue;
+                nodes.push_back(static_cast<std::int32_t>(n));
+                grew = true;
+            }
+        }
+        return nodes;
+    };
     for (std::size_t i = 0; i < cab_.doors.size() && i < doors_.size(); ++i) {
         auto& door = doors_[i];
         const auto it = geometry_->nodes.find(lower(cab_.doors[i].name));
@@ -558,18 +573,7 @@ void CabView::poll() {
         door.node = it->second;
         door.last_frame = geometry_->last_frames[static_cast<std::size_t>(it->second)];
         door.first_frame = geometry_->first_frames[static_cast<std::size_t>(it->second)];
-        // The door's node and every node below it.
-        door.nodes.push_back(door.node);
-        for (bool grew = true; grew;) {
-            grew = false;
-            for (std::size_t n = 0; n < geometry_->hierarchy.size(); ++n) {
-                const auto parent = geometry_->hierarchy[n];
-                if (parent < 0 || std::find(door.nodes.begin(), door.nodes.end(), parent) == door.nodes.end()) continue;
-                if (std::find(door.nodes.begin(), door.nodes.end(), static_cast<std::int32_t>(n)) != door.nodes.end()) continue;
-                door.nodes.push_back(static_cast<std::int32_t>(n));
-                grew = true;
-            }
-        }
+        door.nodes = with_children(door.node);
     }
     for (std::size_t i = 0; i < cab_.windows.size() && i < windows_.size(); ++i) {
         const auto it = geometry_->nodes.find(lower(cab_.windows[i].name));
@@ -577,6 +581,7 @@ void CabView::poll() {
         windows_[i].node = it->second;
         windows_[i].last_frame = geometry_->last_frames[static_cast<std::size_t>(it->second)];
         windows_[i].first_frame = geometry_->first_frames[static_cast<std::size_t>(it->second)];
+        windows_[i].nodes = with_children(windows_[i].node);
     }
     build_owners();
     rebuild_skip();
@@ -683,8 +688,23 @@ void CabView::toggle_window(const std::size_t window) {
 
 std::vector<float> CabView::switch_node_frames() const {
     // Each switch's node at the frame it is drawn at (-1: at rest, as the
-    // shape has it).
+    // shape has it), and the doors', windows' and FreeAnimations' nodes as
+    // adjustments() draws them: a control hung on a window (the ТЭ10М's
+    // vent ftchm on its sliding window oktchm) is drawn where the window
+    // takes it, and picked there (testers 2026-12-05: the vent answered only
+    // where it hung with the window shut).
     std::vector<float> frames(geometry_ && geometry_->rig ? geometry_->rig->matrices.size() : 0, -1.0f);
+    const auto set = [&](const std::int32_t node, const float frame) {
+        if (node >= 0 && static_cast<std::size_t>(node) < frames.size()) frames[static_cast<std::size_t>(node)] = frame;
+    };
+    for (const auto& [list, states] : {std::pair{&doors_, &state_->doors}, std::pair{&windows_, &state_->windows}})
+        for (std::size_t k = 0; k < list->size() && k < states->size(); ++k)
+            if ((*list)[k].last_frame > 0.0f) set((*list)[k].node, (*list)[k].at((*states)[k].open));
+    for (std::size_t k = 0; k < free_anims_.size() && k < state_->animations.size(); ++k) {
+        const float phase = state_->animations[k].phase;
+        if (phase <= 0.0f) continue;
+        for (std::size_t n = 0; n < free_anims_[k].nodes.size(); ++n) set(free_anims_[k].nodes[n], phase * free_anims_[k].last[n]);
+    }
     for (std::size_t i = 0; i < switch_frames_.size() && i < switches_.size(); ++i) {
         const auto node = switches_[i].node;
         if (switch_frames_[i] >= 0.0f && node >= 0 && static_cast<std::size_t>(node) < frames.size())
@@ -700,8 +720,9 @@ glm::mat4 CabView::switch_pose(const std::size_t index, const std::vector<float>
     // STORM1) is drawn where its parent's pose takes it, and is picked there
     // (before 2026-12-03 under its parent's rest pose: a visor let down was
     // caught only where it hung at the start; testers).
-    if (!geometry_ || !geometry_->rig || index >= switches_.size() || index >= switch_frames_.size() || switch_frames_[index] < 0.0f)
-        return glm::mat4{1.0f};
+    // A switch at rest on a posed parent (the vent on an open window) goes
+    // with its parent.
+    if (!geometry_ || !geometry_->rig || index >= switches_.size()) return glm::mat4{1.0f};
     const auto& rig = *geometry_->rig;
     const auto node = switches_[index].node;
     const auto count = rig.matrices.size();
@@ -716,16 +737,32 @@ glm::mat4 CabView::switch_pose(const std::size_t index, const std::vector<float>
         const bool posed = at < node_frames.size() && node_frames[at] >= 0.0f;
         parent_posed = (posed ? column_matrix(formats::animate_matrix(rig, 0, at, node_frames[at])) : rest_local) * parent_posed;
     }
-    const auto posed = column_matrix(formats::animate_matrix(rig, 0, static_cast<std::size_t>(node), switch_frames_[index]));
     const auto rest = column_matrix(rig.matrices[static_cast<std::size_t>(node)]);
+    const bool own = index < switch_frames_.size() && switch_frames_[index] >= 0.0f;
+    const auto posed = own ? column_matrix(formats::animate_matrix(rig, 0, static_cast<std::size_t>(node), switch_frames_[index])) : rest;
     return parent_posed * posed * glm::inverse(rest) * glm::inverse(parent);
+}
+
+bool CabView::switch_moved(const std::size_t index, const std::vector<float>& node_frames) const {
+    if (index < switch_frames_.size() && switch_frames_[index] >= 0.0f) return true;
+    if (!geometry_ || !geometry_->rig || index >= switches_.size()) return false;
+    const auto& rig = *geometry_->rig;
+    const auto count = rig.matrices.size();
+    const auto node = switches_[index].node;
+    if (node < 0 || static_cast<std::size_t>(node) >= count) return false;
+    std::size_t guard = 0;
+    for (auto p = rig.hierarchy[static_cast<std::size_t>(node)]; p >= 0 && static_cast<std::size_t>(p) < count && guard <= count;
+         p = rig.hierarchy[static_cast<std::size_t>(p)], ++guard)
+        if (static_cast<std::size_t>(p) < node_frames.size() && node_frames[static_cast<std::size_t>(p)] >= 0.0f) return true;
+    return false;
 }
 
 std::optional<glm::vec3> CabView::control_drawn_point(const std::size_t switch_index) const {
     const auto rest = control_label_point(switch_index);
     if (!rest) return std::nullopt;
-    if (switch_index >= switch_frames_.size() || switch_frames_[switch_index] < 0.0f) return rest;
-    return glm::vec3{switch_pose(switch_index, switch_node_frames()) * glm::vec4{*rest, 1.0f}};
+    const auto frames = switch_node_frames();
+    if (!switch_moved(switch_index, frames)) return rest;
+    return glm::vec3{switch_pose(switch_index, frames) * glm::vec4{*rest, 1.0f}};
 }
 
 std::optional<CabView::Picked> CabView::pick(const glm::vec3& origin, const glm::vec3& direction, const float reach) const {
@@ -749,14 +786,36 @@ std::optional<CabView::Picked> CabView::pick(const glm::vec3& origin, const glm:
         if (hidden_nodes_[n]) skip[n] = 1;
     std::optional<CabCollision::Hit> hit;
     const auto& rig = geometry_->rig;
-    if (rig && !rig->animations.empty() && !switch_frames_.empty()) {
+    // Windows drawn away from their rest pose (a slid or swung window) are
+    // met where they are drawn, as RTS's pick draws the cab as it stands
+    // (0x417114): their own surfaces, not the switches on them (tried posed
+    // below). Not in `hit`: that keeps the switches' posed hits only.
+    std::optional<CabCollision::Hit> window_hit;
+    if (rig && !rig->animations.empty()) {
+        if (skip.size() < owner_.size()) skip.resize(owner_.size(), 0);
+        for (std::size_t k = 0; k < windows_.size() && k < state_->windows.size(); ++k) {
+            const auto& window = windows_[k];
+            const float open = state_->windows[k].open;
+            if (window.node < 0 || window.last_frame <= 0.0f || open <= 0.0f) continue;
+            std::vector<std::int32_t> surfaces;
+            for (const auto n : window.nodes) {
+                if (n < 0 || static_cast<std::size_t>(n) >= owner_.size() || owner_[static_cast<std::size_t>(n)] > 0) continue;
+                skip[static_cast<std::size_t>(n)] = 1;
+                if (shown(static_cast<std::uint32_t>(n))) surfaces.push_back(n);
+            }
+            if (surfaces.empty()) continue;
+            const auto h = geometry_->collision.ray_posed(*rig, window.node, window.at(open), surfaces, origin, direction, reach);
+            if (h && (!window_hit || h->distance < window_hit->distance)) window_hit = h;
+        }
+    }
+    if (rig && !rig->animations.empty() && !switches_.empty()) {
         const auto nodes = owner_.size();
         if (skip.size() < nodes) skip.resize(nodes, 0);
         std::vector<std::uint8_t> only(nodes, 1);
         const auto posed_frame = switch_node_frames();
-        for (std::size_t i = 0; i < switch_frames_.size() && i < switches_.size(); ++i) {
+        for (std::size_t i = 0; i < switches_.size(); ++i) {
             const auto node = switches_[i].node;
-            if (switch_frames_[i] < 0.0f || node < 0 || static_cast<std::size_t>(node) >= rig->matrices.size()) continue;
+            if (node < 0 || static_cast<std::size_t>(node) >= rig->matrices.size() || !switch_moved(i, posed_frame)) continue;
             if (i >= switch_owned_.size() || switch_owned_[i].empty()) continue;
             // Its nodes leave the rest-pose test and are tried posed.
             for (const auto n : switch_owned_[i]) skip[n] = 1;
@@ -789,7 +848,9 @@ std::optional<CabView::Picked> CabView::pick(const glm::vec3& origin, const glm:
         return h && h->node >= 0 && static_cast<std::size_t>(h->node) < owner_.size() ? owner_[static_cast<std::size_t>(h->node)] : 0;
     };
     const auto switch_hit = hit; // the posed tests meet switches only
-    if (const auto rest_hit = geometry_->collision.ray(origin, direction, reach, skip); rest_hit && (!hit || rest_hit->distance < hit->distance)) {
+    auto rest_hit = geometry_->collision.ray(origin, direction, reach, skip);
+    if (window_hit && (!rest_hit || window_hit->distance < rest_hit->distance)) rest_hit = window_hit;
+    if (rest_hit && (!hit || rest_hit->distance < hit->distance)) {
         hit = rest_hit;
         // A display's surfaces lying on a switch's (a lit backlight over a
         // key, a glow over a button) do not take the click from it: RTS

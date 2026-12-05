@@ -85,6 +85,10 @@ The driven train without a DLL (and without a native plugin):
 | `P` | pantographs down / up | 45 / 46, 66 / 67 |
 | `Y` / `U` | left / right doors (GlobalID 2 / 1), only standing | 48 / 49 |
 
+Under the realistic air the horn and the whistle blow from the master's
+main reservoir (`DriverHandles::horn`, `whistle`; `simulation::air_use_rate`,
+6 mm each, some 39 l/s at 9 atm), since 2026-12-05.
+
 Sand (RTS `0x424488`): adhesion times the `.eng`'s `Adheasion` third value
 while sanding; `MaxSandingTime` seconds of sand (−1 unlimited); the sanded
 rail lasts the engine's length of travel after it stops. A DLL sands with

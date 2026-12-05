@@ -204,6 +204,8 @@ struct DriverHandles {
     float equalising = 5.0f;      // equalising reservoir (УР, Engine::UR), kept by the master's valve, atm
     bool ep_brake = false;        // ЭПТ switched on
     bool sanding = false;         // the sander held (every engine of the unit sands)
+    bool horn = false;            // the horn sounding (its air from the master's main reservoir)
+    bool whistle = false;         // the whistle sounding
     float ep_target = 0.0f;       // ЭПТ cylinder demand (Engine::EPTvalue), kept by the master's valve, atm
 };
 
@@ -229,6 +231,15 @@ struct CompressorRange {
     float off = 9.0f;
 };
 [[nodiscard]] CompressorRange compressor_range(const formats::EngineDefinition* engine) noexcept;
+// What takes air from an engine's main reservoir besides its brakes, under
+// the realistic air: its horn, its whistle, its blowdown valves held open.
+struct AirUse {
+    bool horn = false;
+    bool whistle = false;
+    int blowdowns = 0;
+};
+// Their flow out of the main reservoir, atm/s (0 without the realistic air).
+[[nodiscard]] float air_use_rate(const AirUse& use, const EngineInputs& inputs);
 
 class KeyboardController final : public CarModule {
 public:
@@ -751,14 +762,18 @@ struct ContactResult {
     bool absorbed_ahead = false; // coupled: its cars went in front
     bool absorbed_turned = false; // coupled: its car order was reversed
     double force{};              // N, the impact measure RTS compares
-    // buffers: couplers that could lock, met slower than this (their
-    // coupling Velocity, m/s); 0 for other buffers.
+    // buffers: couplers that could lock, met slower than this (the running
+    // train's end's coupling Velocity, m/s); 0 for other buffers.
     float lock_speed{};
+    // buffers, collision: an end held open (the lever on the buffer) or
+    // broken.
+    bool held_open = false;
 };
 
 // Finds trains whose ends will meet within the next step and resolves each
 // meeting once: couples them when both couplers are automatic and not left
-// open, they close at the couplers' Velocity and the impact is at most both
+// open, they close at the running train's end's coupling Velocity (RTS) and
+// the impact is at most both
 // cars' DerailBufferForce (the earlier train in `trains` survives); such
 // couplers met slower only push the overlap apart (the speeds stay, RTS),
 // others exchange momentum inelastically. The ends meet at the couplers'

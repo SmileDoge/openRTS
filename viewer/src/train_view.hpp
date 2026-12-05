@@ -226,6 +226,8 @@ public:
     // On foot outside: collide with the world's objects or only with the
     // ground and the trains (the Train window's checkbox; Num/ or Shift+=).
     void toggle_walk_objects();
+    // The note in the screen's centre for some seconds.
+    void show_note(const std::string& text, double seconds = 3.0);
     // A world object's collision (its world tile and UiD): off, the engineer
     // walks through it and a sliding car passes it (the inspector; for this
     // session).
@@ -1787,9 +1789,13 @@ private:
     // (platforms, ballast, bridges), or only with the ground and the trains.
     bool walk_objects_ = true;
     std::set<std::tuple<std::int32_t, std::int32_t, std::uint32_t>> collision_off_; // world objects without collision (tile, UiD)
-    // The hotkey's note on the screen (the panel may be hidden) until then (ImGui time).
-    std::string walk_note_;
-    double walk_note_until_ = -1.0;
+    // A short note on the screen (the panel may be hidden): a hotkey's, a
+    // meeting's; until then (ImGui time).
+    std::string screen_note_;
+    double screen_note_until_ = -1.0;
+    // The last meeting note written to the log, and when (ImGui time).
+    std::string met_logged_;
+    double met_logged_at_ = -1.0;
     struct WalkMesh {
         std::future<std::shared_ptr<CabCollision>> loading;
         std::shared_ptr<CabCollision> mesh; // null while loading or when it does not read

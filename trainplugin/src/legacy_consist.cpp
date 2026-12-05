@@ -345,18 +345,21 @@ public:
         // A DLL with a governor of its own says so by the sound codes 12 /
         // 13 (MSTS's compressor on / off), or the codes its scripts start
         // and stop their compressor's loop by (the ЭП1М's 101 / 102,
-        // CompressorCodes): from its 12 openRTS's compressor
-        // runs on to its 13, past the .eng's cut-out (the ВЛ10's DLL: 12 at
-        // 7.5 atm, 13 above the .eng's 8.7, where its KT-6 sounded for good;
-        // testers 2026-11-22). At most 1 atm over the .eng's cut-out and 10
-        // atm (a 12 of another meaning: the ЧС2's hiss, the ТЭМ7's ПК-35).
+        // CompressorCodes; then by those only: its 12 / 13 mean something
+        // else, the ЧС2's 12 a hiss, its compressor's 103 / 104): from its
+        // on code openRTS's compressor runs on to its off code, past the
+        // .eng's cut-out (the ВЛ10's DLL: 12 at 7.5 atm, 13 above the .eng's
+        // 8.7, where its KT-6 sounded for good; testers 2026-11-22), up to
+        // the main reservoir's safety valve (`limit`, below).
         for (const auto* codes : {&out.sound_ext, &out.sound_cab})
             for (const auto code : *codes) {
                 const auto listed = [code](const std::vector<std::uint32_t>& list) {
                     return std::find(list.begin(), list.end(), code) != list.end();
                 };
-                if (code == 12 || listed(compressor_codes_.on)) dll_compressor_ = true;
-                if (code == 13 || listed(compressor_codes_.off)) dll_compressor_ = false;
+                if (listed(compressor_codes_.on) || (code == 12 && compressor_codes_.on.empty())) dll_compressor_ = true;
+                if (listed(compressor_codes_.off) || (code == 13 && compressor_codes_.off.empty())) dll_compressor_ = false;
+                if (code == 8 || code == 9) horn_ = code == 8;
+                if (code == 10 || code == 11) whistle_ = code == 10;
             }
         // An electric engine's compressor motor runs on the line: under a
         // line it does not work on (its WorksOnLineVoltages; testers
@@ -374,7 +377,15 @@ public:
         // The switch only on a DLL that ever sets it (some never do).
         const bool electric = engine_definition && engine_definition->kind == formats::EngineKind::electric;
         if (electric && out.engine.main_switch != 0) main_switch_seen_ = true;
-        const bool dll_pumps = out.engine.main_reservoir_rate > 0.01f;
+        // A pair of rates between the sections of one engine moves air from
+        // one to the other (the ВЛ10's vl10.dll after a hot start: -0.505 /
+        // +0.495, its compressor off): a car charges by its DLL only while
+        // the sum over it and its cars with the same DLL is above 0
+        // (2026-12-05: the ВЛ10 charged silently to the limit).
+        float unit_rate = out.engine.main_reservoir_rate;
+        for (const auto k : compressor_codes_.peers)
+            if (k < outputs->cars.size() && outputs->cars[k].has_engine) unit_rate += outputs->cars[k].engine.main_reservoir_rate;
+        const bool dll_pumps = out.engine.main_reservoir_rate > 0.01f && unit_rate > 0.01f;
         if (dll_pumps) dll_pumps_seen_ = true;
         bool unfed = electric && ((inputs.line_voltage >= 0.0f && inputs.line_voltage < 1.0f) ||
                                   (main_switch_seen_ && out.engine.main_switch == 0));
@@ -384,14 +395,20 @@ public:
         if (unfed) fed_time_ = 0.0f;
         else fed_time_ += static_cast<float>(dt);
         if (electric && main_switch_seen_ && inputs.definition && inputs.definition->passenger_capacity > 0.0f && fed_time_ < 5.0f) unfed = true;
+        // The main reservoir's safety valve over a DLL's compressor (RTS has
+        // none: MainResPressure += MainResRate · dt, the DLL's governor stops
+        // it). One whose scripts sound its compressor by codes of their own
+        // is followed to its off code up to 10.5 atm, or 1 atm over the
+        // .eng's cut-out if that is higher (2026-12-05: the ЧС4з's DLL stops
+        // its compressor at 10.0 atm; held at its .eng's 8.71 + 1, it
+        // sounded for good); one without them (its 12 may mean something
+        // else) at most 1 atm over the .eng's cut-out and 10 atm.
+        const float cut_out = simulation::compressor_range(engine_definition).off;
+        const float limit = compressor_codes_.on.empty() ? (std::min)(10.0f, cut_out + 1.0f) : (std::max)(10.5f, cut_out + 1.0f);
         if (outputs->cold || wrong_line || unfed) {
             demands.main_reservoir_rate = 0.0f;
             if (wrong_line || unfed) compressor_ = false;
-        } else if (dll_compressor_ &&
-                   inputs.main_reservoir < (std::min)(10.0f, simulation::compressor_range(inputs.definition && inputs.definition->engine
-                                                                                               ? &*inputs.definition->engine
-                                                                                               : nullptr)
-                                                                     .off + 1.0f)) {
+        } else if (dll_compressor_ && inputs.main_reservoir < limit) {
             compressor_ = true;
             demands.main_reservoir_rate = simulation::compressor_delivery(inputs);
         } else if (!compressor_codes_.on.empty() || compressor_codes_.elsewhere || dll_pumps_seen_) {
@@ -424,13 +441,25 @@ public:
             if (!compressor_codes_.on.empty() && inputs.definition && inputs.definition->passenger_capacity > 0.0f)
                 for (const auto k : compressor_codes_.peers)
                     if (k < outputs->cars.size() && outputs->cars[k].has_engine && outputs->cars[k].engine.main_reservoir_rate > 0.01f) peer_pumps = true;
-            compressor_ = (dll_pumps || peer_pumps) && inputs.main_reservoir < (std::min)(10.0f, simulation::compressor_range(inputs.definition && inputs.definition->engine
-                                                                                                                   ? &*inputs.definition->engine
-                                                                                                                   : nullptr)
-                                                                                         .off + 1.0f);
+            compressor_ = (dll_pumps || peer_pumps) && inputs.main_reservoir < limit;
             demands.main_reservoir_rate = compressor_ ? simulation::compressor_delivery(inputs) : 0.0f;
         } else {
             demands.main_reservoir_rate = simulation::compressor_rate(compressor_, inputs);
+        }
+        // The horn (8 / 9 from its DLL), the whistle (10 / 11) and the
+        // blowdown buttons held blow from the main reservoir of the car
+        // driven (LocoFlags 1; a DLL may sound them in every section). The
+        // DLLs tell their use by MainResRate, which RTS adds and the
+        // realistic air does not take (above): until 2026-12-05 they took no
+        // air (testers: the ВЛ10's, the main reservoir standing through a
+        // long blowdown, the compressor never starting).
+        float air_use = 0.0f;
+        if ((out.loco_flags & 1u) != 0) {
+            simulation::AirUse use{horn_, whistle_, 0};
+            for (const auto id : cab_.blowdowns)
+                if (id < out.switches.size() && out.switches[id].set_state != out.switches[id].fixed_state) ++use.blowdowns;
+            air_use = simulation::air_use_rate(use, inputs);
+            demands.main_reservoir_rate -= air_use;
         }
         // OPENRTS_AIR_TRACE=1 (automated runs): the compressor once a second.
         if (static const bool trace = std::getenv("OPENRTS_AIR_TRACE") != nullptr; trace) {
@@ -442,7 +471,8 @@ public:
                 air_trace_time_ = 0.0f;
                 std::cout << "air trace: MR " << inputs.main_reservoir << " compressor " << compressor_ << " dll's " << dll_compressor_
                           << " dll MainResRate " << out.engine.main_reservoir_rate << " panto " << static_cast<int>(out.engine.panto)
-                          << " main switch " << static_cast<int>(out.engine.main_switch) << " codes" << codes << std::endl;
+                          << " main switch " << static_cast<int>(out.engine.main_switch) << " air use " << air_use << " codes" << codes
+                          << std::endl;
             }
         }
         // The realistic air works the pipe. The DLL's TrainPipeRate counts
@@ -748,6 +778,8 @@ private:
     std::size_t last_cab_ = 0; // the working cab at the last step
     bool compressor_ = false;
     bool dll_compressor_ = false; // its DLL's compressor sound on (12, not yet 13)
+    bool horn_ = false;           // its DLL's horn sounding (8, not yet 9)
+    bool whistle_ = false;        // its DLL's whistle sounding (10, not yet 11)
     bool main_switch_seen_ = false; // its DLL has set its main switch on (ElectricEngine::MainSwitch)
     bool dll_pumps_seen_ = false;   // its DLL has charged its main reservoir itself (MainResRate > 0)
     float fed_time_ = 0.0f;         // s its main switch and line have fed it
@@ -788,17 +820,42 @@ void apply_engine_output(const EngineOutput& out, simulation::EngineDemands& dem
     demands.fuel_rate = out.fuel_consuming > 0.0f ? out.fuel_consuming : 0.0f;
 }
 
-namespace {
-
-// A compressor's sound file: MK.wav, mk1.wav, mk_..., *kompr*, *compr*,
-// *компр* (MaDaDev's and MSTS's names).
-bool compressor_file(std::string name) {
+bool compressor_sound_file(std::string_view file) {
+    std::string name(file);
     for (auto& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     if (const auto slash = name.find_last_of("/\\"); slash != std::string::npos) name.erase(0, slash + 1);
     if (name.find("kompr") != std::string::npos || name.find("compr") != std::string::npos || name.find("компр") != std::string::npos)
         return true;
-    return name.size() >= 3 && name.compare(0, 2, "mk") == 0 && (name[2] == '.' || name[2] == '_' || std::isdigit(static_cast<unsigned char>(name[2])));
+    if (name.size() >= 3 && name.compare(0, 2, "mk") == 0 && (name[2] == '.' || name[2] == '_' || std::isdigit(static_cast<unsigned char>(name[2]))))
+        return true;
+    // A word of its name (letters and digits between other characters) MK,
+    // komp or comp, a number after it or not: mdd_CHS2_MK.wav,
+    // mdd_CHS2_x-MK.wav, chs2t_komp.wav, tsrsound_chs4-x_komp2.wav,
+    // comp.wav (testers 2026-12-05: the ЧС2's mdd_CHS2_MK.wav was taken for
+    // no compressor's, so openRTS ran one by the .eng's governor, silent,
+    // with the pantograph up and the compressor switch off).
+    if (const auto dot = name.find_last_of('.'); dot != std::string::npos) name.erase(dot);
+    const auto alnum = [](const char ch) { return std::isalnum(static_cast<unsigned char>(ch)) != 0; };
+    for (std::size_t i = 0; i < name.size();) {
+        if (!alnum(name[i])) {
+            ++i;
+            continue;
+        }
+        std::size_t end = i;
+        while (end < name.size() && alnum(name[end])) ++end;
+        const std::string_view word(name.data() + i, end - i);
+        for (const std::string_view stem : {"mk", "komp", "comp"}) {
+            if (word.size() < stem.size() || word.substr(0, stem.size()) != stem) continue;
+            const auto rest = word.substr(stem.size());
+            if (std::all_of(rest.begin(), rest.end(), [](const char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; }))
+                return true;
+        }
+        i = end;
+    }
+    return false;
 }
+
+namespace {
 
 // The discrete codes a script starts and stops a compressor's loop by.
 LegacyConsist::CompressorCodes compressor_codes(const formats::SoundScript& script) {
@@ -810,7 +867,7 @@ LegacyConsist::CompressorCodes compressor_codes(const formats::SoundScript& scri
             for (const auto& trigger : stream.triggers)
                 for (const auto& action : trigger.actions)
                     if (action.kind == Kind::start_loop || action.kind == Kind::start_loop_release)
-                        for (const auto& file : action.files) compressor = compressor || compressor_file(file.name);
+                        for (const auto& file : action.files) compressor = compressor || compressor_sound_file(file.name);
             if (!compressor) continue;
             for (const auto& trigger : stream.triggers) {
                 if (trigger.kind != formats::SoundTriggerKind::discrete) continue;
@@ -1789,6 +1846,16 @@ BrakeCabControls brake_cab_controls(const formats::EngineDefinition::BrakesLibra
             controls.combined.push_back(static_cast<std::int8_t>(twin ? 1 : emergency ? 2 : 0));
         }
     }
+    // The blowdown buttons: a button (NONFIXED, not dragged) whose hint says
+    // «продув…»; a toggle so named (the 2ЭС6's «АЗВ Продувка ГР», a breaker)
+    // is not one.
+    for (const auto& sw : cab.switches) {
+        if ((sw.flags & formats::cab_non_fixed) == 0 ||
+            (sw.flags & (formats::cab_controller_x | formats::cab_controller_y | formats::cab_disabled)) != 0)
+            continue;
+        if (core::fold_case(sw.hint).find("\xd1\x80\xd0\xbe\xd0\xb4\xd1\x83\xd0\xb2") != std::string::npos) // родув
+            controls.blowdowns.push_back(sw.id);
+    }
     return controls;
 }
 
@@ -1868,17 +1935,36 @@ std::unique_ptr<simulation::CarModule> LegacyConsist::controller(std::size_t tra
     if (at < cars_.size() && cars_[at].key)
         if (const auto it = compressor_codes_.find(cars_[at].key); it != compressor_codes_.end()) compressor = it->second;
     // Its scripts sound no compressor: does another car of its train with
-    // the same DLL (by file name) sound one?
+    // the same DLL (by file name) sound one? A multiple unit's cars (with
+    // seats) by their DLLs' folder too: the ЭД2Т's head cars run ed2t.dll,
+    // its motor and trailer cars ed4m.dll, both in mdd_ED4m-Alias/CAB
+    // (testers 2026-12-05: in the 4-car ЭД2Т, no trailer car, the motor
+    // cars charged by the .eng's governor, silent, their ВУ off).
     const auto dll_name = [this](const std::size_t k) {
         if (k >= cars_.size() || !cars_[k].definition || !cars_[k].definition->engine) return std::string{};
         auto name = cars_[k].definition->engine->library_module;
         if (const auto slash = name.find_last_of("/\\"); slash != std::string::npos) name.erase(0, slash + 1);
         return core::fold_case(name);
     };
+    const auto seated = [this](const std::size_t k) {
+        return k < cars_.size() && cars_[k].definition && cars_[k].definition->passenger_capacity > 0.0f;
+    };
+    const auto dll_folder = [this](const std::size_t k) {
+        if (k >= cars_.size() || !cars_[k].definition || !cars_[k].definition->engine) return std::string{};
+        const auto& module = cars_[k].definition->engine->library_module;
+        if (module.empty()) return std::string{};
+        const auto path = cars_[k].file.parent().resolve(module);
+        return path ? core::fold_case(path->parent().str()) : std::string{};
+    };
     if (train + 1 < train_first_.size())
         if (const auto own = dll_name(at); !own.empty())
             for (std::size_t k = train_first_[train]; k < train_first_[train + 1] && k < cars_.size(); ++k) {
-                if (k == at || dll_name(k) != own) continue;
+                if (k == at) continue;
+                if (dll_name(k) != own) {
+                    if (!seated(at) || !seated(k)) continue;
+                    const auto folder = dll_folder(at);
+                    if (folder.empty() || dll_folder(k) != folder) continue;
+                }
                 compressor.peers.push_back(k);
                 if (!compressor.on.empty() || !cars_[k].key) continue;
                 const auto it = compressor_codes_.find(cars_[k].key);
@@ -1960,9 +2046,9 @@ std::unique_ptr<simulation::CarModule> make_legacy_controller(std::weak_ptr<cons
                                                                          const std::size_t car,
                                                                          std::shared_ptr<const DllAirSetting> air,
                                                                          BrakeCabControls cab, BrakesParameters brakes,
-                                                                         const int brakes_library) {
+                                                                         const int brakes_library, LegacyConsist::CompressorCodes compressor) {
     return std::make_unique<LegacyController>(std::move(outputs), car, std::move(air), std::move(cab), std::move(brakes),
-                                              brakes_library);
+                                              brakes_library, 0u, std::move(compressor));
 }
 
 

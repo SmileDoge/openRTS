@@ -1040,6 +1040,92 @@ void test_step_world(const Stock& stock) {
     check(owned.size() == 1 && moved_after == 1 && couplings == 1, "step_world: the coupled train steps on, moving");
 }
 
+// Light cars with a low DerailBufferForce (the 750 mm stock's 30-40 kN): a
+// light engine running into a cut at 10 km/h collides, the impact over
+// their DerailBufferForce, but each end car takes only its share (the other
+// train's mass over both, RTS 0x58A07C): nobody comes off, and a gentle push
+// then couples (testers 2026-12-05: they came off at some 5 km/h by the
+// whole impact and coupled no more).
+void test_light_contacts() {
+    const auto light = [](const char* type, const char* mass, const char* derail, const char* extra, const char* lock = "0.01m/s") {
+        return formats::parse_wagon(std::string("Wagon ( c\n Type ( ") + type + " )\n Mass ( " + mass + " )\n" + R"(
+    Size ( 2.5m 3m 9m )
+    WheelRadius ( 0.3m )
+    NumWheels ( 4 )
+    Coupling ( Type ( Automatic ) Spring ( Stiffness ( 1e6N/m 1.5e6N/m ) Damping ( 1e6N/m/s 1e6N/m/s ) Break ( 1.5e7N 1.5e7N ) r0 ( 10cm 10cm ) ) Velocity ( )"
+                                    + std::string(lock) + R"( ) )
+    Friction ( 1000 1 0 0 1 )
+    Adheasion ( 0.2 0.3 2 0 )
+    DerailBufferForce ( )" + std::string(derail) + R"( )
+))" + extra);
+    };
+    const auto engine = light("Engine", "15t", "100kN", "Engine ( e Type ( Diesel ) MaxPower ( 200kW ) MaxForce ( 60kN ) )");
+    const auto wagon = light("Freight", "6.5t", "30kN", "");
+    const auto meet = [&](const float speed) {
+        auto network = simulation::straight_test_track(3000.0);
+        std::vector<simulation::CarSetup> cut(10, simulation::CarSetup{.definition = &wagon});
+        simulation::Train ahead(cut);
+        simulation::Train behind(std::vector<simulation::CarSetup>{{.definition = &engine}});
+        std::string error;
+        check(ahead.place(*network, 1, 1500.0, true, &error), "light: the cut placed: " + error);
+        check(behind.place(*network, 1, ahead.rear_end()->offset() - 0.1, true, &error), "light: the engine placed: " + error);
+        behind.add_velocity(speed);
+        std::vector<simulation::ContactResult> results;
+        std::array<simulation::Train*, 2> trains{&ahead, &behind};
+        for (int i = 0; i < 400 && results.empty(); ++i) {
+            results = simulation::resolve_contacts(trains);
+            ahead.step();
+            behind.step();
+        }
+        return std::tuple{results.empty() ? simulation::ContactOutcome::buffers : results.front().outcome, ahead.derailed(),
+                          behind.derailed(), results.empty() ? 0.0 : results.front().force};
+    };
+    {
+        const auto [outcome, cut_off, engine_off, force] = meet(10.0f / 3.6f);
+        check(outcome == simulation::ContactOutcome::collision && force > 30000.0,
+              "light: 10 km/h is over their DerailBufferForce: a collision (" + std::to_string(force) + " N)");
+        check(!cut_off && !engine_off, "light: at 10 km/h each end car's share keeps it on the rails");
+    }
+    {
+        const auto [outcome, cut_off, engine_off, force] = meet(1.0f / 3.6f);
+        check(outcome == simulation::ContactOutcome::coupled && !cut_off && !engine_off, "light: a gentle push couples");
+    }
+    {
+        const auto [outcome, cut_off, engine_off, force] = meet(40.0f / 3.6f);
+        check(outcome == simulation::ContactOutcome::collision && cut_off, "light: at 40 km/h the cut's end car comes off");
+    }
+    // The locks catch at the running train's end's Velocity (RTS 0x424488):
+    // the engine (0.01 m/s) running at 1 km/h into a platform whose
+    // couplers ask 1 m/s couples; the platform running into the engine at
+    // 1 km/h only pushes, too slow for its own locks.
+    {
+        const auto platform = light("Freight", "6.5t", "400kN", "", "1.0m/s");
+        const auto run_in = [&](const bool engine_runs) {
+            auto network = simulation::straight_test_track(3000.0);
+            simulation::Train ahead(std::vector<simulation::CarSetup>{{.definition = engine_runs ? &platform : &engine}});
+            simulation::Train behind(std::vector<simulation::CarSetup>{{.definition = engine_runs ? &engine : &platform}});
+            std::string error;
+            check(ahead.place(*network, 1, 1500.0, true, &error), "lock speed: ahead placed: " + error);
+            check(behind.place(*network, 1, ahead.rear_end()->offset() - 0.3, true, &error), "lock speed: behind placed: " + error);
+            behind.add_velocity(1.0f / 3.6f);
+            std::array<simulation::Train*, 2> trains{&ahead, &behind};
+            std::vector<simulation::ContactResult> results;
+            for (int i = 0; i < 400 && results.empty(); ++i) {
+                results = simulation::resolve_contacts(trains);
+                ahead.step();
+                behind.step();
+            }
+            return results.empty() ? std::optional<simulation::ContactResult>{} : std::optional{results.front()};
+        };
+        const auto engine_in = run_in(true);
+        check(engine_in && engine_in->outcome == simulation::ContactOutcome::coupled,
+              "lock speed: the engine running in at 1 km/h couples to a platform asking 1 m/s");
+        const auto platform_in = run_in(false);
+        check(platform_in && platform_in->outcome == simulation::ContactOutcome::buffers && std::abs(platform_in->lock_speed - 1.0f) < 1e-4f,
+              "lock speed: the platform running in at 1 km/h only pushes (its own 1 m/s)");
+    }
+}
+
 // Two trains meeting: gently they couple, hard they collide, and couplers
 // left open after uncoupling only push.
 void test_contacts(const Stock& stock) {
@@ -2214,6 +2300,41 @@ Train ( TrainCfg ( "c"
 // 0.3-0.8 s (as the trailing section of a 2-section locomotive; before, both
 // fell to nothing in a tenth of a second); with 60 the fall comes on from
 // the tail and the head stays up for the first second.
+// The horn and the whistle blow from the master's main reservoir under the
+// realistic air (2026-12-05: they took none); against the same train quiet.
+void test_horn_air(const Stock& stock) {
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    Run quiet(stock, settings, 2500.0, 1), used(stock, settings, 2500.0, 1);
+    quiet.run(120.0);
+    used.run(120.0);
+    const auto mr = [](const Run& r) { return r.train.cars().front().main_reservoir; };
+    simulation::EngineInputs in;
+    in.definition = &stock.engine;
+    in.main_reservoir = mr(used);
+    in.realistic_air = true;
+    const float expected = simulation::air_use_rate({.horn = true}, in) * 10.0f;
+    used.driver->horn = true;
+    used.run(10.0);
+    quiet.run(10.0);
+    const float horn = mr(quiet) - mr(used);
+    check(expected > 0.1f && horn > expected * 0.85f && horn < expected * 1.1f,
+          "realistic: the horn blows from the main reservoir (" + std::to_string(horn) + " atm in 10 s, about " + std::to_string(expected) + ")");
+    used.driver->horn = false;
+    used.driver->whistle = true;
+    used.run(5.0);
+    quiet.run(5.0);
+    used.driver->whistle = false;
+    const float whistle = mr(quiet) - mr(used) - horn;
+    check(whistle > expected * 0.35f, "realistic: the whistle too (" + std::to_string(whistle) + " atm in 5 s)");
+    used.run(10.0);
+    quiet.run(10.0);
+    check(std::abs(mr(quiet) - mr(used) - horn - whistle) < 0.01f, "realistic: quiet again, no more air goes");
+    simulation::EngineInputs rts = in;
+    rts.realistic_air = false;
+    check(simulation::air_use_rate({.horn = true, .whistle = true, .blowdowns = 1}, rts) == 0.0f, "RTS air: the horn takes none");
+}
+
 void test_end_cock(const Stock& base) {
     using Flags = simulation::Train::CarFlags;
     simulation::TrainSettings settings;
@@ -2309,6 +2430,7 @@ int main() {
     const Stock stock;
     test_charge_by_length(stock);
     test_end_cock(stock);
+    test_horn_air(stock);
     test_parse(stock);
     test_brakes(stock);
     test_buffer_stop(stock);
@@ -2329,6 +2451,7 @@ int main() {
     test_adhesion(stock);
     test_uncouple(stock);
     test_contacts(stock);
+    test_light_contacts();
     test_step_world(stock);
     test_car_ids(stock);
     test_ept();

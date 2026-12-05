@@ -27,7 +27,9 @@ day.
 6. Track: sections from a library (straights, curves, turnouts,
    crossovers) and free drawing (straights, curves, transition curves). A
    magnet joins them and turns a section round to fit. Its settings can be
-   changed.
+   changed. Also (2026-12-05): a section generator, where one writes the
+   curvature and the cant as formulas of the distance and a length, and
+   lines of 2-4 tracks with the spacing between them adjustable.
 7. Map overlays: one's own images tied to coordinates, and OSM tiles
    under OSM's rules.
 8. The order:
@@ -763,6 +765,56 @@ undo and copying work at once.
   connector's number. There are no node objects. A free end is built into
   an end node.
 
+**The section generator** (`TrackFormula`; the user's idea, 2026-12-05).
+A stretch given by formulas of the distance `s` along it, from 0 to its
+length `L`:
+- **What is written:** the length; the curvature `k(s)` (1/m, left
+  positive) or the radius `R(s)`, as chosen; the cant `h(s)` (mm); the
+  grade `i(s)` (‰) if wanted, else the profile goes on from its
+  neighbours.
+- **The formulas** are one-line Luau expressions of `s` and `L` with
+  `math`, run in the `script` module's sandbox with its time limit. An
+  error shows its column under the field; the last good geometry stays.
+- **Presets** fill the formulas in, and can be edited after: a straight;
+  an arc; a clothoid (curvature linear in `s`); Bloss's and the sine
+  transition; linear and S-shaped cant run-outs; a whole curve of
+  transition, arc and transition.
+- **The geometry:** the heading is ∫k ds, the plan position ∫(cos, sin) of
+  it, integrated numerically to within 1 mm (adaptive Simpson, steps of at
+  most 0.5 m). The stretch starts at a connector (the magnet) and ends in
+  one.
+- **The preview** follows the typing: the curve on the map, the plots of
+  `k`, `h` and `i` along `s` in the tool's box, the joints' kink and
+  curvature jump with their neighbours.
+- **Checked** as any track: the limits of radius, grade and cant, the cant
+  ramp's steepness, jumps of curvature or cant at its joints.
+- **Kept** in the scene with its formulas, so it can be edited again;
+  "To alignment" turns it into a `TrackAlignment` where its curve is
+  arcs and clothoids. Built as alignments are: chains of arcs within
+  1 mm, the exact curve for drawing.
+
+**Lines of several tracks** (`TrackBundle`; the user's idea, 2026-12-05).
+2-4 tracks laid along one axis, a `TrackAlignment` or a `TrackFormula`:
+- **The axis** is one of the tracks or the middle of the line, as chosen;
+  the others lie to its sides.
+- **The spacing** of each gap (tracks 1-2, 2-3, 3-4) is given at chainage
+  points: 4.1 m, say, widened to 5.3 m on a curve or before a station.
+  Between two points it changes over a length given, by a reverse S of
+  two arcs or a cosine.
+- **The tracks** are exact offset curves of the axis. An offset clothoid
+  is not a clothoid: they are kept as samples and built into chains of
+  arcs within 1 mm, as the rest. The inner track's tighter radius is
+  checked against the limit.
+- **The cant** of each track is the axis's unless given its own.
+- **Crossovers** from the library (Р65 1/9, 1/11) are put between
+  neighbouring tracks by chainage, the spacing there held at the
+  crossover's own.
+- **Its ends:** each track has its own end connectors; the magnet takes
+  any of them. "Split" turns the line into separate alignments (a
+  station's throat, where the tracks part).
+- **Built** into separate tracks of the TDB, their joints and crossovers
+  as nodes.
+
 **The magnet** (its settings in the tool's box).
 - A radius of 1.5 m and 12 px; an angle tolerance of 15°.
 - Targets: free connectors, intersection points, tracks' centre lines
@@ -823,6 +875,10 @@ and alignments. The lock on objects tied to the TDB is lifted.
 
 **Tests:**
 - a clothoid against numerical integration;
+- the generator: its clothoid preset against the alignment's clothoid
+  within 1 mm; a bad formula reported with its column, the geometry kept;
+- a line of two tracks on a curve: the spacing within 1 mm all along, a
+  change of spacing and a crossover where given;
 - the magnet: turning round, choosing a turnout's connector, following
   height;
 - the traveller runs every path with gaps under 1 mm;
@@ -832,7 +888,9 @@ and alignments. The lock on objects tied to the TDB is lifted.
 **Risks:**
 - arcs in the simulation against the exact drawing (a budget of 1 mm);
 - stable numbers;
-- turnout data.
+- turnout data;
+- formulas whose curvature jumps or runs wild (a 1/0, a huge value): the
+  sampling has to catch them and the checks to report them.
 
 ## Stage 5: objects on the track
 
@@ -921,7 +979,8 @@ between frames. A capture waits for the next frame drawn.
   - terrain: heights at points, a brush stroke, a heightmap, an overlay,
     painting a layer;
 - stage 4: connectors near a point, a section to a connector, a free
-  stretch, checking the track;
+  stretch, a stretch by formulas, a line of several tracks, checking the
+  track;
 - stage 5: an object onto the track, a signal's type, making pickets.
 
 **Resources:** the editor's documents, a tile's scene, the log.

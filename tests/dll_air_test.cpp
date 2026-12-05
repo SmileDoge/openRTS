@@ -78,7 +78,8 @@ struct Rig {
     std::unique_ptr<simulation::TrackNetwork> network = simulation::straight_test_track(2000.0);
     std::unique_ptr<simulation::Train> train;
 
-    explicit Rig(const trainplugin::DllAir mode) {
+    explicit Rig(const trainplugin::DllAir mode, trainplugin::LegacyConsist::CompressorCodes codes = {},
+                 trainplugin::BrakeCabControls controls = {}) {
         std::vector<simulation::CarSetup> setups{{.definition = &engine}};
         for (int i = 0; i < 6; ++i) setups.push_back({.definition = &wagon});
         simulation::TrainSettings settings;
@@ -97,7 +98,7 @@ struct Rig {
         cab.switches[5].state = 1; // the separating cock open
         cab.engine.equalising = 5.0f;
         air->mode = mode;
-        train->set_module(0, trainplugin::make_legacy_controller(outputs, 0, air));
+        train->set_module(0, trainplugin::make_legacy_controller(outputs, 0, air, std::move(controls), {}, -1, std::move(codes)));
     }
     auto& cab() { return outputs->cars[0]; }
     void run(const double seconds) {
@@ -118,6 +119,140 @@ struct Rig {
 } // namespace
 
 int main() {
+    // The compressors' sound files of the installed stock (2026-12-05): the
+    // ЧС2's MK as a word, komp / comp as words; not a word ending or starting
+    // with them.
+    {
+        for (const char* name : {"MK.wav", "mk1.wav", "mk_x.wav", "mdd_CHS2_MK.wav", "mdd_CHS2_x-MK.wav", "kompr.wav", "x_kompressor.wav",
+                                 "chme2_kompresor.wav", "vl82m_compr3kv.wav", "comp.wav", "komp.wav", "chs2t_komp.wav",
+                                 "tsrsound-chs6-comp.wav", "tsrsound_chs4-x_komp2.wav", "SOUND/x-mk.wav", "..\\SOUND\\Komp.WAV"})
+            check(trainplugin::compressor_sound_file(name), std::string("a compressor's sound: ") + name);
+        for (const char* name : {"tmk.wav", "mkv.wav", "kompas.wav", "compensator.wav", "x_mkx.wav", "comparator.wav", "pk.wav"})
+            check(!trainplugin::compressor_sound_file(name), std::string("not a compressor's sound: ") + name);
+    }
+    // A DLL's compressor by its sound codes, up to the main reservoir's
+    // safety valve (2026-12-05: the ЧС4з's DLL stops its compressor at
+    // 10.0 atm, over the .eng's cut-out + 1, where openRTS held it).
+    {
+        const auto mr = [](Rig& rig) { return rig.train->cars().front().main_reservoir; };
+        const auto start = [](Rig& rig, const float atm) {
+            const auto& s = rig.train->cars().front();
+            rig.train->set_air(0, {.pipe = s.pipe, .charging_pipe = s.charging_pipe, .cylinder = s.cylinder, .auxiliary = s.auxiliary,
+                                   .control = s.control, .main_reservoir = atm});
+        };
+        const auto sound = [](Rig& rig, const std::uint16_t code) {
+            rig.cab().sound_ext = {code};
+            rig.run(0.5);
+            rig.cab().sound_ext.clear();
+        };
+        const auto charge_to = [&](Rig& rig, const float atm) {
+            for (int k = 0; k < 4000 && mr(rig) < atm; ++k) rig.run(0.5);
+        };
+        // No codes of its scripts: its 12 runs it to 1 atm over the .eng's
+        // cut-out (9.0 here) and at most 10 atm.
+        {
+            Rig rig(trainplugin::DllAir::dll_valve);
+            start(rig, 9.5f);
+            sound(rig, 12);
+            charge_to(rig, 10.0f);
+            rig.run(60.0);
+            check(mr(rig) > 9.95f && mr(rig) < 10.05f, "dll compressor: its 12 charges to 10 atm (" + std::to_string(mr(rig)) + ")");
+        }
+        // Its scripts' 12 / 13 (the ЧС4з's): past 10 atm to its 13.
+        {
+            Rig rig(trainplugin::DllAir::dll_valve, {.on = {12}, .off = {13}});
+            start(rig, 9.5f);
+            sound(rig, 12);
+            charge_to(rig, 10.1f);
+            check(mr(rig) >= 10.1f, "dll compressor: its scripts' 12 charges past 10 atm (" + std::to_string(mr(rig)) + ")");
+            sound(rig, 13);
+            const float stopped = mr(rig);
+            rig.run(60.0);
+            check(mr(rig) <= stopped + 0.001f, "dll compressor: its 13 stops it (" + std::to_string(mr(rig)) + ")");
+        }
+        // Its scripts' 103 / 104 (the ЧС2's): its 12 is not the compressor;
+        // without a 104 the safety valve holds it at 10.5 atm.
+        {
+            Rig rig(trainplugin::DllAir::dll_valve, {.on = {103}, .off = {104}});
+            start(rig, 9.5f);
+            sound(rig, 12);
+            rig.run(60.0);
+            check(mr(rig) < 9.51f, "dll compressor: a 12 not of its scripts runs nothing (" + std::to_string(mr(rig)) + ")");
+            sound(rig, 103);
+            charge_to(rig, 10.5f);
+            rig.run(60.0);
+            check(mr(rig) > 10.45f && mr(rig) < 10.55f, "dll compressor: its 103 charges to the safety valve, 10.5 atm (" +
+                                                             std::to_string(mr(rig)) + ")");
+            sound(rig, 104);
+            const float stopped = mr(rig);
+            rig.run(60.0);
+            check(mr(rig) <= stopped + 0.001f, "dll compressor: its 104 stops it (" + std::to_string(mr(rig)) + ")");
+        }
+        // Its horn (8 / 9) and a blowdown button held take air from the main
+        // reservoir, 1000 l here (2026-12-05: none did). Against the same
+        // rig left alone; 8.5 atm, between the governor's 7.5 and 9.0.
+        {
+            trainplugin::BrakeCabControls controls;
+            controls.blowdowns = {6};
+            Rig quiet(trainplugin::DllAir::dll_valve, {}, controls);
+            Rig used(trainplugin::DllAir::dll_valve, {}, controls);
+            for (auto* r : {&quiet, &used}) start(*r, 8.5f);
+            sound(used, 8);
+            quiet.run(0.5);
+            used.run(9.5);
+            quiet.run(9.5);
+            const float horn = mr(quiet) - mr(used);
+            // 6 mm at 8.5 atm: 0.0393 m³·atm/s × 9.5 / 10 of 1 m³.
+            check(horn > 0.3f && horn < 0.42f, "dll air use: its horn takes 0.3..0.42 atm in 10 s (" + std::to_string(horn) + ")");
+            sound(used, 9);
+            quiet.run(0.5);
+            used.run(10.0);
+            quiet.run(10.0);
+            check(std::abs(mr(quiet) - mr(used) - horn) < 0.01f, "dll air use: its 9 stops the horn's (" +
+                                                                    std::to_string(mr(quiet) - mr(used) - horn) + ")");
+            const float before = mr(quiet) - mr(used);
+            used.cab().switches[6].set_state = 1;
+            used.run(2.0);
+            used.cab().switches[6].set_state = 0;
+            quiet.run(2.0);
+            const float blown = mr(quiet) - mr(used) - before;
+            // 24 mm: some 0.6 atm/s at 8.5 atm, less as it falls.
+            check(blown > 0.9f && blown < 1.25f, "dll air use: a blowdown button held 2 s takes 0.9..1.25 atm (" + std::to_string(blown) + ")");
+            // Below the governor's 7.5 atm now: let go, its compressor takes
+            // the main reservoir back up.
+            const float released = mr(used);
+            used.run(5.0);
+            check(released < 7.5f && mr(used) > released + 0.2f, "dll air use: let go, the compressor charges again (" +
+                                                                     std::to_string(released) + " -> " + std::to_string(mr(used)) + ")");
+        }
+        // Not the cab driven: its horn's code takes no air there.
+        {
+            Rig quiet(trainplugin::DllAir::dll_valve), used(trainplugin::DllAir::dll_valve);
+            for (auto* r : {&quiet, &used}) {
+                r->cab().loco_flags = 0;
+                start(*r, 8.5f);
+            }
+            sound(used, 8);
+            quiet.run(0.5);
+            used.run(5.0);
+            quiet.run(5.0);
+            check(std::abs(mr(quiet) - mr(used)) < 0.001f, "dll air use: a horn's code in a car not driven takes nothing");
+        }
+        // A pair of rates between two sections of its DLL (the ВЛ10's after a
+        // hot start, its compressor off: -0.505 / +0.495) moves air, it does
+        // not charge (2026-12-05: the ВЛ10 charged silently to the limit);
+        // its +0.495 alone charges.
+        for (const bool pair : {true, false}) {
+            Rig rig(trainplugin::DllAir::dll_valve, {.peers = {1}});
+            rig.outputs->cars[1].has_engine = true;
+            rig.outputs->cars[1].engine.main_reservoir_rate = pair ? -0.505f : 0.0f;
+            rig.cab().engine.main_reservoir_rate = 0.495f;
+            start(rig, 8.5f);
+            rig.run(20.0);
+            if (pair) check(mr(rig) < 8.51f, "dll air: a pair of rates between its sections charges nothing (" + std::to_string(mr(rig)) + ")");
+            else check(mr(rig) > 9.5f, "dll air: its DLL's rate alone charges (" + std::to_string(mr(rig)) + ")");
+        }
+    }
     // Brakes.dll's springs: the 254's and the КПТ's last positions by
     // BR_FLIPCABS; the air sounds' modes and TRANS_SOUND read.
     {

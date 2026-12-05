@@ -23,6 +23,11 @@
 #include <openrts/formats/cab_description.hpp>
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/shape_description.hpp>
+#include <openrts/simulation/train.hpp>
+#include <array>
+#include <cstdlib>
+#include <optional>
+#include <tuple>
 
 #include "../viewer/src/cab_view.hpp"
 #include "../viewer/src/engineer.hpp"
@@ -61,6 +66,37 @@ int main(int argc, char** argv) {
     const std::filesystem::path root = std::filesystem::path(argv[1]);
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
+    // The 750 mm engines (gkl ТУ6Д-0318, ТУ6П-0022: automatic couplers,
+    // 15 t, DerailBufferForce 40 kN) couple meeting at 2 km/h; at 7 km/h the
+    // impact is over 40 kN, a collision, neither off the rails (testers
+    // 2026-12-05: they did not couple).
+    if (const auto tu6d = formats::load_wagon(vfs, "gkl_TU6D-0318_RTS", "TU6D_0318-rts", true),
+        tu6p = formats::load_wagon(vfs, "gkl_TU6P-0022_RTS", "TU6P_0022-rts", true);
+        tu6d.ok() && tu6p.ok()) {
+        const auto meet = [&](const float kmh) {
+            auto network = simulation::straight_test_track(3000.0);
+            simulation::Train ahead(std::vector<simulation::CarSetup>{{.definition = &tu6p}});
+            simulation::Train behind(std::vector<simulation::CarSetup>{{.definition = &tu6d}});
+            std::string error;
+            (void)ahead.place(*network, 1, 1500.0, true, &error);
+            (void)behind.place(*network, 1, ahead.rear_end()->offset() - 0.5, true, &error);
+            behind.add_velocity(kmh / 3.6f);
+            std::array<simulation::Train*, 2> trains{&ahead, &behind};
+            std::optional<simulation::ContactOutcome> outcome;
+            for (int i = 0; i < 600 && !outcome; ++i) {
+                for (const auto& r : simulation::resolve_contacts(trains)) outcome = r.outcome;
+                ahead.step();
+                behind.step();
+            }
+            return std::tuple{outcome, ahead.derailed() || behind.derailed()};
+        };
+        const auto [slow, slow_off] = meet(2.0f);
+        check(slow == simulation::ContactOutcome::coupled && !slow_off, "ТУ6Д into ТУ6П at 2 km/h: coupled");
+        const auto [fast, fast_off] = meet(7.0f);
+        check(fast == simulation::ContactOutcome::collision && !fast_off, "ТУ6Д into ТУ6П at 7 km/h: a collision, both on the rails");
+    } else {
+        std::printf("no gkl ТУ6Д-0318 / ТУ6П-0022 here: their coupling not checked\n");
+    }
     const auto definition = formats::load_wagon(vfs, "ev_VL10k-1654", "vl10k-1654a", true);
     if (!definition.ok()) {
         std::fprintf(stderr, "no VL10k-1654a: %s\n", definition.error.c_str());
@@ -801,6 +837,52 @@ int main(int argc, char** argv) {
         }
     } else {
         std::printf("no ER9P-373 here: its ALSN lights not checked\n");
+    }
+
+    // The 2ТЭ10М's cab (mdd_2TE10-Alias cab_KLUB): the driver's vent (the
+    // switch ftchm) hangs on the sliding window oktchm. With the window open
+    // it is drawn 0.375 m back and answers there, not where it hung with the
+    // window shut (testers 2026-12-05).
+    if (const auto te10 = formats::load_wagon(vfs, "RTS_2TE10M-2081", "RTS_2te10m-2081a", true); te10.ok()) {
+        auto cab7 = viewer::CabView::create(vfs, te10, formats::wagon_path("RTS_2TE10M-2081", "RTS_2te10m-2081a", true));
+        for (int i = 0; i < 600 && cab7 && !cab7->collision(); ++i) {
+            cab7->poll();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        const auto shape = core::VirtualPath::parse("TRAINS/TRAINSET/mdd_2TE10-Alias/CAB/cab_KLUB.s");
+        const auto bytes = shape ? vfs.read(*shape) : std::nullopt;
+        const auto body = formats::load_binary_shape_body(std::string_view(bytes ? *bytes : std::string()));
+        std::optional<std::size_t> vent;
+        if (cab7)
+            for (std::size_t i = 0; i < cab7->description().switches.size(); ++i)
+                if (core::fold_case(cab7->description().switches[i].name) == "ftchm") vent = i;
+        const auto window = cab7 ? cab7->find_window("oktchm") : std::nullopt;
+        if (cab7 && cab7->collision() && bytes && body.ok() && vent && window) {
+            const auto rig = formats::parse_binary_shape_model(*body.body);
+            cab7->bind(rig);
+            std::vector<renderer::NodeAdjustment> out;
+            cab7->adjustments(nullptr, out);
+            const glm::vec3 eye{0.30f, 3.80f, 6.69f};
+            const auto picks_vent = [&](const glm::vec3& at) {
+                const auto picked = cab7->pick(eye, glm::normalize(at - eye), 3.0f);
+                return picked && picked->control && picked->index == *vent;
+            };
+            const auto shut = cab7->control_drawn_point(*vent);
+            check(shut && picks_vent(*shut), "2TE10M: the vent answers with the window shut");
+            cab7->toggle_window(*window);
+            cab7->step_doors(5.0f);
+            out.clear();
+            cab7->adjustments(nullptr, out);
+            const auto open = cab7->control_drawn_point(*vent);
+            if (shut && open) std::printf("2TE10M: the vent's point z %.3f, shut %.3f\n", open->z, shut->z);
+            check(shut && open && std::abs(std::abs(open->z - shut->z) - 0.375f) < 0.02f, "2TE10M: the vent goes with the window");
+            check(open && picks_vent(*open), "2TE10M: the vent answers where the open window took it");
+            check(shut && !picks_vent(*shut), "2TE10M: not where it hung with the window shut");
+        } else {
+            check(false, "2TE10M: its cab, shape, vent and window load");
+        }
+    } else {
+        std::printf("no 2TE10M-2081 here: its vent not checked\n");
     }
 
     // The ЭП2К's gauge dials (mdd_EP2K-Alias cab1): node manom_1 is LAMP

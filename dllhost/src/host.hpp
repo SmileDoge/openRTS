@@ -229,6 +229,9 @@ private:
     bool init_car(CarMirror& car, std::uint32_t state);
     std::uint32_t init_state(const CarMirror& car, bool player) const;
     std::uint32_t run_state(const CarMirror& car) const;
+    // The cars joined to `car` by control cables, within its train: the
+    // first and the last index.
+    std::pair<std::size_t, std::size_t> cable_span(const CarMirror& car) const;
     // The group around `master` (cars joined by control cables, within its
     // train); `player`: the player's group (its slaves are in his join).
     void group(CarMirror& master, bool player = true);

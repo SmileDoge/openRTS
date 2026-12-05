@@ -140,6 +140,12 @@ void report_once(const std::string& message) {
 
 } // namespace
 
+float orifice_flow(const float pressure, const float bore_mm) {
+    // Choked or not, the flow goes with the orifice's area.
+    const float scale = bore_mm / 33.0f;
+    return end_cock_flow(pressure) * scale * scale;
+}
+
 float main_reservoir_volume(const formats::EngineDefinition& engine) {
     // RTS content gives AirBrakesMainResVolume in litres (175 .. 2020 in the
     // MaDaDev install) or, MSTS style, cubic feet (1 .. 84: the ВЛ80Т's 66,

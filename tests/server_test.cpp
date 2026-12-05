@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -2987,6 +2988,89 @@ void handover() {
 
 }
 
+// Who came up in a coupling of two openRTS players' trains (testers
+// 2026-12-04): the one that closed on it faster is taken in, whichever
+// client told the coupling first; a pusher catching a moving train up too,
+// and at walking pace the motion's speed counts, the position's older.
+void came_up() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    const auto hello = net::encode_openrts_hello(net::openrts_features | net::openrts_feature_handover);
+    // Each train's speed along its car list as its position (every 1.5 s)
+    // and, later, its motion (10 a second; NaN: none) say.
+    struct Speeds {
+        float pos{}, motion{};
+    };
+    // Who is asked for his cars (1 Alice, 2 Bob, 0 nobody) when `sender`'s
+    // client tells the coupling; the ends: 1 the front, 0 the rear.
+    const auto taken = [&](const server::ConnectionId sender, const Speeds alice, const Speeds bob, const std::uint8_t alice_end,
+                           const std::uint8_t bob_end) {
+        Recorder rec;
+        server::ServerOptions options;
+        options.route_id = "testroute";
+        options.description = server::game_description("TestRoute", 1);
+        server::GameServer game(rec, options, *network, nullptr);
+        std::string error;
+        game.tick(0.0);
+        for (const server::ConnectionId c : {1u, 2u}) {
+            game.connected(c, "127.0.0.1:" + std::to_string(c));
+            game.received(c, P(Package::login), login(c == 1 ? u"Alice" : u"Bob"));
+            take_reply(rec, c);
+            game.received(c, P(Package::openrts_hello), hello);
+        }
+        if (game.add_train(new_train(car, 1, 45.0, 101), error) != 1u || game.add_train(new_train(car, 2, 60.0, 102), error) != 2u ||
+            !game.assign(1, "Alice", error) || !game.assign(2, "Bob", error))
+            return -1;
+        game.received(1, P(Package::snapshot), {});
+        game.received(2, P(Package::snapshot), {});
+        game.tick(1.0);
+        for (const server::ConnectionId c : {1u, 2u}) {
+            const auto s = c == 1 ? alice : bob;
+            net::TrainPos pos;
+            pos.node = c;
+            pos.offset = 18.0f;
+            pos.speed = s.pos;
+            for (std::size_t i = 0; i < 2; ++i) pos.cars.push_back({8.0 + 16.0 * static_cast<double>(1 - i), s.pos, 0.0f});
+            game.received(c, P(Package::train_pos), net::encode_train_pos(c, pos));
+        }
+        game.tick(2.0);
+        for (const server::ConnectionId c : {1u, 2u}) {
+            const auto s = c == 1 ? alice : bob;
+            if (std::isnan(s.motion)) continue;
+            net::OpenrtsMotion m;
+            m.train = c;
+            m.node = c;
+            m.offset = 18.0f;
+            m.speed = s.motion;
+            game.received(c, P(Package::openrts_train_motion), net::encode_openrts_motion(m));
+        }
+        rec.out[1].clear();
+        rec.out[2].clear();
+        const std::uint32_t other = sender == 1 ? 2u : 1u;
+        game.received(sender, P(Package::couple),
+                      net::encode_couple({.a = sender, .b = other, .end_a = sender == 1 ? alice_end : bob_end, .end_b = sender == 1 ? bob_end : alice_end}));
+        int asked = 0;
+        for (const server::ConnectionId c : {1u, 2u}) {
+            const auto got = take(rec, c);
+            if (!got.empty() && got.front().id == P(Package::openrts_handover_ask)) asked = static_cast<int>(c);
+        }
+        return asked;
+    };
+    const float none = std::numeric_limits<float>::quiet_NaN();
+    // Bob pushes: his front to Alice's rear, both running ahead, he a little
+    // faster (the 0.3 m/s rule took the first message's order).
+    check(taken(2, {10.0f, 10.0f}, {10.1f, 10.1f}, 0, 1) == 2, "came up: the pusher, his client first, is taken in by the train ahead");
+    check(taken(1, {10.0f, 10.0f}, {10.1f, 10.1f}, 0, 1) == 2, "came up: the pusher, the train ahead's client first, is taken in too");
+    // At walking pace: Alice's older position says she stood, her motion
+    // that she comes on at 0.15 m/s to Bob's standing engine.
+    check(taken(1, {0.0f, 0.15f}, {0.0f, none}, 1, 0) == 1, "came up: at walking pace, by the motion's speed");
+    check(taken(2, {0.0f, 0.15f}, {0.0f, none}, 1, 0) == 1, "came up: at walking pace, the standing one's client first");
+    // Backing onto it: her rear closes as she runs rear first.
+    check(taken(2, {-1.0f, -1.0f}, {0.0f, 0.0f}, 0, 1) == 1, "came up: backing onto a standing train");
+    // Both standing (a coupling the console made): the sender's takes in.
+    check(taken(1, {0.0f, none}, {0.0f, none}, 1, 0) == 2, "came up: both standing, the sender's train takes the other in");
+}
+
 // A train's owners (docs/train-owners.md, 2026-11-30): Bob, taken in,
 // owns Alice's train with her, in his cab; away and back he is seated
 // again; while she is away it stands for him; the dispatcher adds Carl
@@ -3143,6 +3227,7 @@ int main(int argc, char** argv) {
     game();
     helpers();
     handover();
+    came_up();
     owners();
     fast_positions();
     car_identity();

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2532,11 +2533,17 @@ void TrainView::toggle_walk_objects() {
     message_ = walk_objects_ ? trf("On foot: collides with objects again (%s: walk through them)", walk_collision_key_name())
                              : trf("On foot: walks through objects, only the ground and the trains hold him (%s: collide again)",
                                    walk_collision_key_name());
-    walk_note_ = message_;
-#ifdef OPENRTS_HAS_IMGUI
-    walk_note_until_ = ImGui::GetTime() + 3.0;
-#endif
+    show_note(message_);
     std::cout << (walk_objects_ ? tr("walking: collides with objects") : tr("walking: through objects")) << std::endl;
+}
+
+void TrainView::show_note(const std::string& text, const double seconds) {
+    screen_note_ = text;
+#ifdef OPENRTS_HAS_IMGUI
+    screen_note_until_ = ImGui::GetTime() + seconds;
+#else
+    (void)seconds;
+#endif
 }
 
 void TrainView::set_object_collides(const std::int32_t tile_x, const std::int32_t tile_z, const std::uint32_t uid, const bool collides) {
@@ -2798,18 +2805,41 @@ void TrainView::step_trains() {
     // earlier unit survives a coupling, so the driven train keeps its place).
     simulation::WorldHooks hooks;
     hooks.met = [this](const simulation::ContactResult& result) {
+        // The driven train's meetings also on the screen and in the log (the
+        // Train window may be closed; testers 2026-12-05 saw no word of why
+        // the 750 mm cars did not couple). The log takes a repeat (an engine
+        // pushing on, every step) after 3 s.
+        const auto* driven_train = units_.empty() ? nullptr : units_.front().train.get();
+        const bool ours = driven_train && (result.survivor == driven_train || result.absorbed == driven_train);
+        const auto tell = [&] {
+            if (!ours) return;
+            show_note(message_, 4.0);
+            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (message_ != met_logged_ || now - met_logged_at_ > 3.0) {
+                std::cout << message_ << std::endl;
+                met_logged_ = message_;
+                met_logged_at_ = now;
+            }
+        };
         if (result.outcome != simulation::ContactOutcome::coupled) {
+            const bool off = (result.survivor && result.survivor->derailed()) || (result.absorbed && result.absorbed->derailed());
             if (result.outcome == simulation::ContactOutcome::collision)
                 message_ = trf("collision: %d kN, over DerailBufferForce", static_cast<int>(result.force / 1000.0));
             else if (result.lock_speed > 0.0f)
                 message_ = trf("buffers: too slow for the couplers to lock (under %.2f km/h)", static_cast<double>(result.lock_speed) * 3.6);
+            else if (result.held_open)
+                message_ = tr("buffers: a coupler is held open (the lever on the buffer) or broken");
+            else if (off)
+                message_ = tr("buffers: a car off the rails does not couple");
             else
-                message_ = tr("buffers: the couplers are open or not automatic");
+                message_ = tr("buffers: the couplers are not both automatic: these couple from the car menu, standing close");
+            tell();
             return false;
         }
         const auto survivor = merge_units(result.survivor, result.absorbed, result.absorbed_ahead, result.absorbed_turned);
         if (survivor >= units_.size()) return false;
         message_ = trf("coupled: %zu cars; the hoses and cocks by hand (the car menu at the joint)", units_[survivor].cars.size());
+        tell();
         return true;
     };
     // The traffic trains up against the cars they couple to: coupled, the
@@ -3131,6 +3161,14 @@ std::string TrainView::remove(const std::uint64_t id) {
 std::string TrainView::uncouple_at(const std::uint64_t id, const std::size_t index) {
     auto* unit = find_unit(id);
     if (!unit) return "no such train";
+    // Another player's train (or one the server runs): asked of the game
+    // that runs it, as from the car menu (update_car_menu).
+    if (network_game_ && unit->remote) {
+        if (std::abs(unit->train->speed()) > 0.1) return "stop the train to uncouple";
+        if (index == 0 || index >= unit->cars.size()) return "no coupling there";
+        car_actions_.push_back({.train = id, .car = index, .coupling = true, .front = true, .item = 1});
+        return {};
+    }
     unit->train->set_asleep(false);
     unit->still = 0.0f;
     if (std::abs(unit->train->speed()) > 0.1) return "stop the train to uncouple";
@@ -4886,6 +4924,12 @@ simulation::Train* TrainView::find_train(const std::uint64_t id) {
 bool TrainView::remove_train(const std::uint64_t id) {
     const auto it = std::find_if(units_.begin(), units_.end(), [id](const Unit& unit) { return unit.train->id() == id; });
     if (it == units_.end() || it == units_.begin() && it->role == Role::driven) return false;
+    // The train the player is at the controls of: out of its cab first (its
+    // cab, his hands and his view are on its unit).
+    if (helping_ && id == helping_) {
+        stop_helping();
+        return remove_train(id);
+    }
     dispatcher_->clear(id);
     it->train->vacate();
     if (follow_id_ == id) follow_id_ = 0;
@@ -9910,6 +9954,19 @@ void TrainView::update_car_menu(const glm::vec3& eye) {
         const auto items = car_menu_items(menu);
         if (std::none_of(items.begin(), items.end(), [&](const CarMenuItem& item) { return item.id == *choice; })) return;
         car_menu_.reset();
+        // Another player's train (or one the server runs) uncoupled: its own
+        // openRTS (the server) cuts it, the cut comes back from the server;
+        // cut here alone, the train here was not the one it drives (testers
+        // 2026-12-04: a second driver's uncoupling went nowhere).
+        if (network_game_ && menu.coupling && *choice == 1 && unit->remote) {
+            if (std::abs(unit->train->speed()) > 0.1) {
+                message_ = tr("stop the train to uncouple");
+                return;
+            }
+            car_actions_.push_back({.train = menu.train, .car = menu.car, .coupling = true, .front = menu.front, .item = 1});
+            message_ = tr("Uncoupling: it is done by the game that runs this train.");
+            return;
+        }
         do_car_menu_item(menu, *choice);
         // For the others (the network): the coupling's uncouple and the
         // cargo's information are not (the uncouple goes as a cut).
@@ -11374,6 +11431,11 @@ void TrainView::apply_default_systems(const SceneInput& input) {
     if (input.bell) {
         bell_ = !bell_;
         post(bell_ ? 10u : 11u, false);
+    }
+    // They blow from the main reservoir (the realistic air).
+    if (driver_) {
+        driver_->horn = horn_;
+        driver_->whistle = bell_;
     }
     if (driver_ && driver_->sanding != input.sander) {
         driver_->sanding = input.sander;
@@ -13451,15 +13513,15 @@ void TrainView::draw_overlay() {
 #ifdef OPENRTS_HAS_IMGUI
     if (legacy_ && panels_shown()) legacy_->draw_window([this] { draw_cab_controls(); });
     draw_shell_asks();
-    // The walking collision switched (Num/ or Shift+=): a few seconds' note.
-    if (ImGui::GetTime() < walk_note_until_ && !walk_note_.empty()) {
+    // A few seconds' note (the walking collision switched, a meeting).
+    if (ImGui::GetTime() < screen_note_until_ && !screen_note_.empty()) {
         const auto size = ImGui::GetIO().DisplaySize;
-        const auto text_size = ImGui::CalcTextSize(walk_note_.c_str());
+        const auto text_size = ImGui::CalcTextSize(screen_note_.c_str());
         const ImVec2 corner{(size.x - text_size.x) * 0.5f, size.y * 0.72f};
         auto* list = ImGui::GetForegroundDrawList();
         list->AddRectFilled({corner.x - 8.0f, corner.y - 4.0f}, {corner.x + text_size.x + 8.0f, corner.y + text_size.y + 4.0f},
                             0xa0000000u, 4.0f);
-        list->AddText(corner, 0xffe0e0e0u, walk_note_.c_str());
+        list->AddText(corner, 0xffe0e0e0u, screen_note_.c_str());
     }
     // What Enter does where the engineer stands (unless the hints are off).
     if (key_hints() && engineer_.active() && car_view_ == CarView::off && (!board_prompt_.empty() || !engineer_.prompt().empty())) {

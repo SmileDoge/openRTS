@@ -363,6 +363,22 @@ float compressor_delivery(const EngineInputs& inputs) {
     return 0.05f;
 }
 
+float air_use_rate(const AirUse& use, const EngineInputs& inputs) {
+    const auto* engine = inputs.definition && inputs.definition->engine ? &*inputs.definition->engine : nullptr;
+    if (!inputs.realistic_air || !engine) return 0.0f;
+    // Orifices to the atmosphere, sized to what the DLLs take in RTS at about
+    // 9 atm (their MainResRate while it is open): the ВЛ10's horn or whistle
+    // 0.025 atm/s from each section's 750 l (37.5 l/s; 6 mm: 39), the
+    // 2ЭС4К's or the 2ЭС6's blowdown button 0.3 atm/s from each section's
+    // 1050 / 1000 l (some 630 l/s; 24 mm: 629). Until 2026-12-05 none took
+    // air (testers: the main reservoir stood through a long blowdown).
+    float flow = 0.0f;
+    if (use.horn) flow += detail::orifice_flow(inputs.main_reservoir, 6.0f);
+    if (use.whistle) flow += detail::orifice_flow(inputs.main_reservoir, 6.0f);
+    if (use.blowdowns > 0) flow += static_cast<float>(use.blowdowns) * detail::orifice_flow(inputs.main_reservoir, 24.0f);
+    return flow / detail::main_reservoir_volume(*engine);
+}
+
 void KeyboardController::save(StateWriter& out, const std::string_view prefix) const {
     const std::string p(prefix);
     const auto& h = *handles_;
@@ -439,6 +455,8 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
         compressor_ = false;
         demands.main_reservoir_rate = 0.0f;
     }
+    // The horn and the whistle blow from the master's main reservoir.
+    if (master_) demands.main_reservoir_rate -= air_use_rate({handles.horn, handles.whistle, 0}, inputs);
     // The independent brake acts on every engine (multiple-unit line).
     demands.independent_brake = std::clamp(handles.independent, 0.0f, 4.0f);
     demands.sanding = handles.sanding;
@@ -2651,7 +2669,12 @@ std::vector<ContactResult> resolve_contacts(const std::span<Train* const> trains
             const bool too_hard = force > end_a.definition->derail_buffer_force || force > end_b.definition->derail_buffer_force;
             const bool couplable = coupler_a.type == 0 && coupler_b.type == 0 && !open_a && !open_b && !too_hard
                 && !train->derailed() && !other->derailed();
-            const bool can_couple = couplable && closing >= (std::max)(coupler_a.velocity, coupler_b.velocity);
+            // The locks catch at the Velocity of the running train's end (RTS
+            // 0x424488 reads the coupling of the train that runs in). Until
+            // 2026-12-05 the larger of both ends' (testers: a 750 mm
+            // platform's 1 m/s held off an engine's 0.01).
+            const float lock_speed = towards_a >= -towards_b ? coupler_a.velocity : coupler_b.velocity;
+            const bool can_couple = couplable && closing >= lock_speed;
             if (can_couple) {
                 // The earlier train in the list survives.
                 const bool keep_a = a < b;
@@ -2681,7 +2704,7 @@ std::vector<ContactResult> resolve_contacts(const std::span<Train* const> trains
                                    .survivor = train,
                                    .absorbed = other,
                                    .force = force,
-                                   .lock_speed = (std::max)(coupler_a.velocity, coupler_b.velocity)});
+                                   .lock_speed = lock_speed});
                 const double mass_a = train->mass();
                 const double mass_b = other->mass();
                 train->shift(-side_a * overlap * mass_b / (mass_a + mass_b));
@@ -2699,15 +2722,16 @@ std::vector<ContactResult> resolve_contacts(const std::span<Train* const> trains
             results.push_back({.outcome = too_hard ? ContactOutcome::collision : ContactOutcome::buffers,
                                .survivor = train,
                                .absorbed = other,
-                               .force = force});
+                               .force = force,
+                               .held_open = open_a || open_b});
             train->add_velocity(static_cast<float>(change_a));
             other->add_velocity(static_cast<float>(change_b));
-            // A collision breaks an end coupler whose share of the impact
-            // passes its Break force (RTS 0x58A07C: the share is the other
-            // train's mass over both).
+            // Each end car takes its share of the impact, the other train's
+            // mass over both (RTS 0x58A07C). A collision breaks an end
+            // coupler whose share passes its Break force.
+            const double share_a = force * mass_b / (mass_a + mass_b);
+            const double share_b = force * mass_a / (mass_a + mass_b);
             if (too_hard) {
-                const double share_a = force * mass_b / (mass_a + mass_b);
-                const double share_b = force * mass_a / (mass_a + mass_b);
                 if (share_a > coupler_a.break_tension)
                     train->set_car_flags(front ? 0 : train->cars().size() - 1, Train::CarFlags::coupler_open,
                                          front ? coupler_broken_front : coupler_broken_rear, true);
@@ -2715,13 +2739,16 @@ std::vector<ContactResult> resolve_contacts(const std::span<Train* const> trains
                     other->set_car_flags(meeting->other_front ? 0 : other->cars().size() - 1, Train::CarFlags::coupler_open,
                                          meeting->other_front ? coupler_broken_front : coupler_broken_rear, true);
             }
-            // Each end car takes the hit (RTS 0x58A07C -> 0x589A14): pushed
-            // away from the other train, over one step; above its
-            // DerailBufferForce it comes off.
+            // Its share is the end car's hit (RTS 0x58A07C -> 0x589A14):
+            // pushed away from the other train, over one step; above its
+            // DerailBufferForce it comes off. Until 2026-12-05 the whole
+            // impact (testers: the 750 mm cars, DerailBufferForce 30-40 kN,
+            // came off meeting at some 5 km/h and coupled no more; in RTS a
+            // light engine running into ten of them, at some 27 km/h).
             const float push_a[3] = {0.0f, 0.0f, front ? -1.0f : 1.0f};
             const float push_b[3] = {0.0f, 0.0f, meeting->other_front ? -1.0f : 1.0f};
-            train->hit(front ? 0 : train->cars().size() - 1, static_cast<float>(force), push_a, static_cast<float>(train_step));
-            other->hit(meeting->other_front ? 0 : other->cars().size() - 1, static_cast<float>(force), push_b,
+            train->hit(front ? 0 : train->cars().size() - 1, static_cast<float>(share_a), push_a, static_cast<float>(train_step));
+            other->hit(meeting->other_front ? 0 : other->cars().size() - 1, static_cast<float>(share_b), push_b,
                        static_cast<float>(train_step));
             if (room < 0.0) {
                 const double push = -room;
