@@ -54,6 +54,7 @@ constexpr ImVec4 text_grey{0.62f, 0.64f, 0.69f, 1.0f};
 constexpr ImVec4 text_dim{0.46f, 0.48f, 0.53f, 1.0f};
 constexpr ImVec4 text_white{0.96f, 0.97f, 0.98f, 1.0f};
 constexpr ImVec4 text_danger{1.0f, 0.44f, 0.44f, 1.0f};
+constexpr ImVec4 text_warn{0.95f, 0.76f, 0.36f, 1.0f};
 constexpr ImVec4 text_good{0.49f, 0.84f, 0.58f, 1.0f};
 
 std::string lower(const std::string_view text) { return core::fold_case(text); }
@@ -416,7 +417,7 @@ struct ScenarioEditor::Impl {
     bool status_error = false;
     std::vector<std::string> problems;
 
-    enum class Pending { none, back, route, scenario, create, duplicate, wizard };
+    enum class Pending { none, back, route, scenario, create, duplicate, wizard, import };
     Pending pending = Pending::none;
     int pending_index = -1;
     int pending_template = 0;
@@ -441,6 +442,14 @@ struct ScenarioEditor::Impl {
     std::string wizard_path;
     std::vector<formats::TrainPath> wizard_paths;
     float wizard_speed = 25.0f;
+
+    // Importing an .act of another route: the source list, loaded lazily.
+    bool import_open = false;
+    bool import_active = false;
+    int import_route = -1;
+    int import_scenario = -1;
+    std::vector<formats::ActivityFile> import_files;
+    std::string import_error;
 
     // --- content -----------------------------------------------------------
 
@@ -839,6 +848,61 @@ struct ScenarioEditor::Impl {
         status_error = false;
     }
 
+    void load_import_files() {
+        import_files.clear();
+        import_scenario = -1;
+        import_error.clear();
+        if (!vfs || import_route < 0 || import_route >= static_cast<int>(routes.size())) return;
+        const auto route = core::VirtualPath::parse("ROUTES/" + routes[static_cast<std::size_t>(import_route)]);
+        if (!route) {
+            import_error = "Не удалось открыть маршрут.";
+            return;
+        }
+        import_files = formats::load_activities(*vfs, *route);
+        std::sort(import_files.begin(), import_files.end(), [](const formats::ActivityFile& a, const formats::ActivityFile& b) {
+            const int by_name = core::fold_case(a.activity.name).compare(core::fold_case(b.activity.name));
+            return by_name != 0 ? by_name < 0 : core::fold_case(a.file) < core::fold_case(b.file);
+        });
+        if (!import_files.empty()) import_scenario = 0;
+    }
+
+    void open_import() {
+        import_open = true;
+        import_active = false;
+        import_route = route_index >= 0 ? route_index : (routes.empty() ? -1 : 0);
+        load_import_files();
+    }
+
+    void apply_import() {
+        if (import_scenario < 0 || static_cast<std::size_t>(import_scenario) >= import_files.size()) return;
+        if (route_index < 0) {
+            status = "Сначала выберите маршрут для импорта.";
+            status_error = true;
+            return;
+        }
+        const auto& source = import_files[static_cast<std::size_t>(import_scenario)];
+        document = source.activity;
+        document.route_id = routes[static_cast<std::size_t>(route_index)];
+        file_stem = unique_stem(document.name.empty() ? source.file : document.name);
+        has_document = true;
+        exists = false;
+        dirty = true;
+        reset_undo();
+        selected_service = document.services.empty() ? -1 : 0;
+        selected_train = selected_service >= 0 && !document.services[static_cast<std::size_t>(selected_service)].trains.empty() ? 0 : -1;
+        selected_stop = -1;
+        selected_global_event = document.global_events.empty() ? -1 : 0;
+        selected_service_event = -1;
+        selected_menu = document.menus.empty() ? -1 : 0;
+        picking_signal = false;
+        status = "Импортирован сценарий «" + (document.name.empty() ? source.file : document.name) +
+                 "» из маршрута " + routes[static_cast<std::size_t>(import_route)] +
+                 ": проверьте пути и составы, затем сохраните.";
+        status_error = false;
+        import_active = false;
+        ImGui::CloseCurrentPopup();
+    }
+
     bool start_playtest() {
         if (!has_document || route_index < 0) {
             status = "Сначала выберите сценарий.";
@@ -959,6 +1023,7 @@ struct ScenarioEditor::Impl {
         case Pending::create: new_document(pending_template); pending_template = 0; break;
         case Pending::duplicate: duplicate_document(); break;
         case Pending::wizard: start_wizard(); break;
+        case Pending::import: open_import(); break;
         case Pending::none: break;
         }
         pending = Pending::none;
@@ -1959,6 +2024,10 @@ struct ScenarioEditor::Impl {
             ImGui::TextColored(text_dim, "Шаблон сценария");
             if (ImGui::Selectable("Мастер создания…")) {
                 request(Pending::wizard);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Импорт .act…")) {
+                request(Pending::import);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::Separator();
@@ -5212,8 +5281,102 @@ struct ScenarioEditor::Impl {
         ImGui::EndPopup();
     }
 
+    void draw_import() {
+        if (import_open) {
+            ImGui::OpenPopup("Импорт сценария##import");
+            import_open = false;
+            import_active = true;
+        }
+        if (!import_active) return;
+        constexpr ImVec2 dialogue_size{760.0f, 560.0f};
+        bool closed = false;
+        if (!dialogs::begin_dialogue("Импорт сценария##import", "Импорт сценария", dialogue_size, closed)) return;
+        if (closed) {
+            import_active = false;
+            ImGui::EndPopup();
+            return;
+        }
+
+        ImGui::TextColored(text_grey, "Исходный маршрут");
+        int route = import_route;
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo("##import_route", route, routes, "нет маршрутов") && route != import_route) {
+            import_route = route;
+            load_import_files();
+        }
+        ImGui::Dummy(ImVec2{0.0f, 6.0f});
+        ImGui::TextColored(text_grey, "Сценарий  (%d)", static_cast<int>(import_files.size()));
+        ImGui::Separator();
+        if (!import_error.empty()) {
+            ImGui::TextColored(text_danger, "%s", import_error.c_str());
+        } else if (import_files.empty()) {
+            ImGui::TextColored(text_dim, "В RTS_ACT этого маршрута нет сценариев.");
+        } else {
+            ImGui::BeginChild("##import_list", ImVec2{0.0f, 190.0f}, ImGuiChildFlags_Borders);
+            for (std::size_t i = 0; i < import_files.size(); ++i) {
+                const auto& file = import_files[i];
+                const std::string label = file.activity.name.empty() ? file.file : file.activity.name;
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Selectable(label.c_str(), static_cast<int>(i) == import_scenario, ImGuiSelectableFlags_None,
+                                      ImVec2{0.0f, 30.0f}))
+                    import_scenario = static_cast<int>(i);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::BeginTooltip();
+                    ImGui::TextUnformatted(file.file.c_str());
+                    if (!file.activity.route_id.empty())
+                        ImGui::TextColored(text_dim, "Маршрут: %s", file.activity.route_id.c_str());
+                    ImGui::EndTooltip();
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+        }
+
+        ImGui::Dummy(ImVec2{0.0f, 6.0f});
+        if (import_scenario >= 0 && static_cast<std::size_t>(import_scenario) < import_files.size()) {
+            const auto& file = import_files[static_cast<std::size_t>(import_scenario)];
+            const auto& activity = file.activity;
+            int trains = 0;
+            for (const auto& service : activity.services) trains += static_cast<int>(service.trains.size());
+            ImGui::TextColored(text_grey, "Что будет импортировано");
+            ImGui::Separator();
+            ImGui::Text("Название: %s", activity.name.empty() ? file.file.c_str() : activity.name.c_str());
+            if (!activity.description.empty()) {
+                ImGui::PushTextWrapPos(dialogue_size.x - 48.0f);
+                ImGui::TextColored(text_dim, "%s", activity.description.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            ImGui::Text("Служб: %d    Поездов: %d    Событий: %d    Меню: %d",
+                        static_cast<int>(activity.services.size()), trains,
+                        static_cast<int>(activity.event_count()), static_cast<int>(activity.menus.size()));
+            if (!activity.route_id.empty() && route_index >= 0 &&
+                core::fold_case(activity.route_id) != core::fold_case(routes[static_cast<std::size_t>(route_index)]))
+                ImGui::TextColored(text_warn, "Сценарий из маршрута %s: ID маршрута будет заменён на %s.",
+                                   activity.route_id.c_str(), routes[static_cast<std::size_t>(route_index)].c_str());
+            ImGui::PushTextWrapPos(dialogue_size.x - 48.0f);
+            ImGui::TextColored(text_dim,
+                               "Копируется только .act. Файлы путей (.pat) и составы (.con) должны уже быть в текущем маршруте.");
+            ImGui::PopTextWrapPos();
+        }
+
+        constexpr float cancel_width = 140.0f;
+        constexpr float import_width = 190.0f;
+        constexpr float gap = 16.0f;
+        dialogs::dialogue_actions(dialogue_size, cancel_width + gap + import_width);
+        if (menu_button("Отмена##import", {cancel_width, 44.0f})) {
+            import_active = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine(0.0f, gap);
+        ImGui::BeginDisabled(import_scenario < 0 || static_cast<std::size_t>(import_scenario) >= import_files.size());
+        if (menu_button("Импортировать", {import_width, 44.0f}, true)) apply_import();
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+
     void draw_modals() {
         draw_wizard();
+        draw_import();
         constexpr ImVec2 dialogue_size{780.0f, 300.0f};
         if (open_discard) {
             ImGui::OpenPopup("Несохранённые изменения");
