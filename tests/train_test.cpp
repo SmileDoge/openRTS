@@ -723,6 +723,12 @@ void test_adhesion(const Stock& stock) {
     check(simulation::rails_for_weather(2) == RailCondition::wet && simulation::rails_for_weather(1) == RailCondition::snow &&
               simulation::rails_for_weather(0) == RailCondition::dry,
           "the rails by the weather");
+    check(near(simulation::traction_rail_factor(RailCondition::wet), 0.75, 1e-6) && near(simulation::rail_factor(RailCondition::wet), 0.65, 1e-6)
+              && near(simulation::traction_rail_factor(RailCondition::ice), simulation::rail_factor(RailCondition::ice), 1e-6),
+          "wet rails: 0.75 for the traction, 0.65 for the brakes; the rest alike");
+    check(near(simulation::ac_locomotive_adhesion(0.0f), 0.36, 0.001) && simulation::ac_locomotive_adhesion(100.0f) < simulation::ac_locomotive_adhesion(0.0f)
+              && simulation::ac_locomotive_adhesion(100.0f) > simulation::wheel_rail_adhesion(100.0f),
+          "an AC locomotive's adhesion: 0.36 standing, above the plain curve at 100 km/h");
     check(simulation::wet_shoe_factor(formats::BrakeShoe::composite, 1.0f) < simulation::wet_shoe_factor(formats::BrakeShoe::cast_iron, 1.0f),
           "wet composite shoes lose more than cast iron");
     // An emergency on ice: wheels slide; they roll again by the stop.
@@ -2394,6 +2400,46 @@ void test_end_cock(const Stock& base) {
     }
 }
 
+// The emergency front passes each car once (testers 2026-12-05: after a
+// coupling a 2ТЭ116 with 33 wagons of 483s held its pipe at 3.5-3.7 in II,
+// every wagon in emergency: a car charged above 3.5 left it and a
+// neighbour's accelerator, still open, sent it the front again, on and on).
+void test_emergency_front_once(const Stock& base) {
+    using Handle = simulation::DriverHandles::BrakeHandle;
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    Stock stock = base;
+    stock.engine.brakes.distributor = formats::BrakeDistributor::vr483;
+    Run r(stock, settings, 2500.0, 33);
+    r.run(600.0);
+    r.driver->brake = Handle::emergency;
+    r.run(0.3);
+    r.driver->brake = Handle::running;
+    bool fired = false;
+    for (int k = 0; k < 40; ++k) {
+        r.run(0.05);
+        fired = fired || r.train.emergency_cars() > 0;
+    }
+    check(fired, "realistic, 33 wagons: VI for 0.3 s starts the emergency front");
+    r.run(240.0);
+    float low = 99.0f;
+    for (const auto& car : r.train.cars()) low = (std::min)(low, car.pipe);
+    check(r.train.emergency_cars() == 0 && low > 4.7f, "realistic, 33 wagons: after the front, in II the train leaves emergency and charges (" +
+                                                           std::to_string(r.train.emergency_cars()) + " cars in emergency, pipe " +
+                                                           std::to_string(low) + ")");
+    // The RTS model taken on the way: the valve works the pipe (testers
+    // 2026-12-05: "no answer of the pipe to the valve" after the switch).
+    r.train.set_brake_model(simulation::BrakeModel::rts);
+    r.run(30.0);
+    const float before = r.train.cars().front().pipe;
+    r.driver->brake = Handle::service;
+    r.run(4.0);
+    r.driver->brake = Handle::lap;
+    r.run(2.0);
+    const float after = r.train.cars().front().pipe;
+    check(after < before - 0.3f, "RTS model taken on the way: V lowers the pipe (" + std::to_string(before) + " -> " + std::to_string(after) + ")");
+}
+
 // I by the train's length (testers 2026-11-19): the pipe at the engine
 // runs ahead of the УР, and the longer the train the slower it rises.
 void test_charge_by_length(const Stock& stock) {
@@ -2430,6 +2476,7 @@ int main() {
     const Stock stock;
     test_charge_by_length(stock);
     test_end_cock(stock);
+    test_emergency_front_once(stock);
     test_horn_air(stock);
     test_parse(stock);
     test_brakes(stock);

@@ -24,6 +24,14 @@ struct AirCar {
     float reference{};        // 483: control chamber РК; 292: the ЗР when the application began
     float last_pipe{};        // pipe at the last sub-step (rate detection)
     float wave = -1.0f;       // s until the emergency front reaches this car (< 0: not coming)
+    // The emergency front that reached it last and the one coming (ids, 0
+    // none): a front passes each car once. Testers 2026-12-05: a car of
+    // 483s charged above 3.5 left emergency while its neighbour's
+    // accelerator still vented, which sent it the same front again, and the
+    // train's pipe stood at 3.5-3.7 in II, every wagon braked. Not saved: a
+    // car in emergency when restored starts its own.
+    std::uint32_t front{};
+    std::uint32_t front_coming{};
     // s its emergency accelerator still vents the pipe: it opens when the
     // car goes into emergency and closes after a few seconds; the car stays
     // in emergency (its distributor full on) until the pipe is charged again.
@@ -81,6 +89,7 @@ private:
     // The pipe's flow between car i and i + 1, m³·atm/s towards i + 1: its
     // air has inertia, so a change goes down the pipe no faster than sound.
     std::vector<float> link_flow_;
+    std::uint32_t fronts_{}; // the last emergency front's id
 };
 
 } // namespace openrts::simulation::detail

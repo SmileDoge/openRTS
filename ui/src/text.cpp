@@ -256,7 +256,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"openRTS water: waves, sky reflection, soft shores (not as in RTS)", "Вода openRTS: волны, отражение неба, мягкий берег (не как в RTS)"},
         {"Signal lights at the lens's size, far off a dot (not as in RTS)", "Огни светофоров размером с линзу, вдали — точкой (не как в RTS)"},
         {"openRTS sky: atmosphere, volumetric clouds (not as in RTS)", "Небо openRTS: атмосфера, объёмные облака (не как в RTS)"},
-        {"Cloud cover by the weather (clear 42 %, snow 85 %, rain 92 %, thunderstorm 97 %)", "Облачность по погоде (ясно 42 %, снег 85 %, дождь 92 %, гроза 97 %)"},
+        {"Cloud cover by the weather (clear 42 %, snow 95 %, rain 92 %, thunderstorm 97 %)", "Облачность по погоде (ясно 42 %, снег 95 %, дождь 92 %, гроза 97 %)"},
         {"Cloud cover", "Облачность"},
         {"Cloud shadows on the ground (experimental renderer)", "Тени облаков на земле (новый рендер)"},
         {"Cloud shadow darkness (the sun a thick cloud takes)", "Темнота тени облаков (сколько солнца забирает плотное облако)"},

@@ -2056,7 +2056,7 @@ void Launcher::State::draw_graphics(const float height) {
             group_row(tr("openRTS sky: atmosphere, volumetric clouds (not as in RTS)"), Load::negligible, Load::above_medium);
             ImGui::Checkbox("##native_sky", &g.native_sky);
             ImGui::BeginDisabled(!g.native_sky);
-            group_row(tr("Cloud cover by the weather (clear 42 %, snow 85 %, rain 92 %, thunderstorm 97 %)"), Load::none, Load::none);
+            group_row(tr("Cloud cover by the weather (clear 42 %, snow 95 %, rain 92 %, thunderstorm 97 %)"), Load::none, Load::none);
             ImGui::Checkbox("##cloud_cover_weather", &g.cloud_cover_weather);
             ImGui::BeginDisabled(g.cloud_cover_weather);
             group_row(tr("Cloud cover"), Load::none, Load::negligible);

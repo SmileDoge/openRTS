@@ -819,18 +819,53 @@ Brakes.dll's way above.
   routes, all laid; Kievskij_hod: 3653 routes of 58 stations, all laid
   (1495 from a line to a track, 1455 from a track to a line, 524 track to
   track, 164 line to line); Албаши's "Н => НМ1 => 3 путь": Н, НМI, Н3, one
-  facing switch, 43 km/h. The ЭК's search does not take it yet. Routes
+  facing switch, 43 km/h. The ЭК takes its way by it since 2026-12-05
+  (below). Routes
   without a table (ZDS conversions, routes without a route database) have
   none. `openrts-path-check <root> <route> x --station-routes <station|*>`
   prints them ("@<file>" for a name in UTF-8); the log line of the map
   says how many were laid.
+- **The ЭК by the table** (2026-12-05, the testers' station schemes and
+  rules, parks included): at a station with routes in the table the ЭК's
+  way is its routes, whatever way the switches lie and wherever the train
+  goes.
+  - **The chain:** from where the train comes in (the line's end of the
+    station, a track) the routes starting there the way it runs, a route
+    run backwards only where none starts there. Park by park: onto a track
+    of the entered number (the nearest park's, whose routes go on from its
+    end); without one, the default, even trains (a route named Ч…) onto
+    track 2, odd (Н…) onto 1, and from that park's 2 / 1 where its track has
+    none; out of the last park onto the line by the route that keeps the
+    train's parity, onto the main track, not onto the wrong one. Numbers 1
+    and 2 go on to the line; another stops past the route out of its last
+    park.
+  - **Where the train is on it:** by its metres along the chain (from the
+    last frame, within 300 m); else the table's routes the front is on
+    (the one entered past its first signal); else ahead, the switches as
+    they lie, to the first route's start.
+  - **With and without ЭК:** 1 and 2 always with ЭК (on the line before a
+    station as before). Another number: "без ЭК" up to the signal before
+    the one that leads onto the track (its route signal or the entry: with
+    12 from the line at Краснодар-1, from ЧМII on, ЧМ12 next), with ЭК up
+    to the first signal past the track's own (past ЧМ12 the next one; past
+    that "без ЭК", the ЭК leaving the chain onto the line only up to the
+    next signal). Standing on a track of the number: with ЭК at once.
+  - **A number entered on the way** (rule 14) is planned from the start of
+    the route the train is on: 12 entered past ЧМI with 1 gives ЧМ12 at
+    once.
+  - The way's signals are the chain's, its limits the switches its routes
+    take off the straight (43 km/h, as above), then 1.5 km on along
+    MainRoute. Stations without the table, and a train on none of its
+    routes, as before.
 - Not yet: crossings, К280 / К282, manual tables for stations the database names
   otherwise. The log says each change (`КЛУБ ЭК, track 3: target НМ3 in
   1234 m`, `… без ЭК`).
 - Tests: `tests/electronic_map_test.cpp` (Kuban, content: Albashi's tracks
   entered from Староминская, driven through on track 1 to Деревянковка;
   standing on its track 1 with each other track entered, both ways; the
-  station routes' table: every route laid, Албаши's route to track 3),
+  station routes' table: every route laid, Албаши's route to track 3;
+  Pavlovsk_RTS's Краснодар-1 by the table: 12 from the line, 7 from 7, 12
+  entered on the way with 1),
   `tests/klub_test.cpp` (`test_electronic_map`).
 
 ## Open

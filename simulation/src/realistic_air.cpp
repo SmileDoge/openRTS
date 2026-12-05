@@ -313,11 +313,13 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             a.last_pipe = p;
             if (!car.definition || !(car.definition->brakes.system & 5)) continue;
             const bool was_emergency = a.emergency;
+            std::uint32_t front = 0; // the front the wave brought this sub-step
             // The emergency accelerator: a fast fall, or the wave arriving.
             if (a.wave >= 0.0f) {
                 a.wave -= h;
                 if (a.wave <= 0.0f) {
                     a.wave = -1.0f;
+                    if (!a.emergency) front = a.front_coming;
                     a.emergency = true;
                 }
             }
@@ -339,6 +341,9 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             // The driver's valve in VI starts the front at its own locomotive.
             if (!a.emergency && i < inputs.has_controller->size() && (*inputs.has_controller)[i] && demands[i].emergency)
                 a.emergency = true;
+            // Its front: the wave's, else a new one starting here (an open
+            // end, VI; restored in emergency).
+            if (a.emergency && (!was_emergency || a.front == 0)) a.front = front != 0 ? front : ++fronts_;
             if (a.emergency && a.accelerator > 0.0f) {
                 // The front moves on to the neighbours at the wave speed,
                 // carried by the accelerators while they vent (a car still
@@ -347,8 +352,14 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 const auto delay = [&](const std::size_t j) {
                     return 0.5f * (car_length(car) + car_length(cars[j])) / emergency_wave_speed(air_[j].type);
                 };
-                if (i > 0 && inputs.joined[i - 1] && !air_[i - 1].emergency && air_[i - 1].wave < 0.0f) air_[i - 1].wave = delay(i - 1);
-                if (i + 1 < n && inputs.joined[i] && !air_[i + 1].emergency && air_[i + 1].wave < 0.0f) air_[i + 1].wave = delay(i + 1);
+                const auto send = [&](const std::size_t j) {
+                    auto& next = air_[j];
+                    if (next.emergency || next.wave >= 0.0f || next.front == a.front) return;
+                    next.wave = delay(j);
+                    next.front_coming = a.front;
+                };
+                if (i > 0 && inputs.joined[i - 1]) send(i - 1);
+                if (i + 1 < n && inputs.joined[i]) send(i + 1);
             }
             // The distributor: the car's script, else the built-in one.
             const auto kind = a.type;
@@ -425,14 +436,21 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             a.channel = state.channel;
             if (state.discharge) car.distributor_discharge = true;
             // A script may start the emergency front itself.
-            if (state.emergency) a.emergency = true;
+            if (state.emergency && !a.emergency) {
+                a.emergency = true;
+                a.front = ++fronts_;
+            }
             // Gone into emergency: its accelerator opens for 3 s.
             if (a.emergency && !was_emergency) {
                 a.accelerator = accelerator_time;
                 a.discharge = discharge_483;
             }
-            // Recovery: once the pipe is charged again the car leaves emergency.
-            if (a.emergency && p > 3.5f && rate > 0.0f) a.emergency = false;
+            // Recovery: once the pipe is charged again the car leaves
+            // emergency, not before its accelerator has closed (3 s; a 483
+            // too, its discharge a tenth of a second's: until 2026-12-05 its
+            // pipe filled again from the neighbours at once, and only the
+            // front sent again and again took a train down in VI).
+            if (a.emergency && a.accelerator <= 0.0f && p > 3.5f && rate > 0.0f) a.emergency = false;
             // Its cylinder leaks (wear). A 483 keeps it filled from its ЗР,
             // the ЗР from the pipe, so a braked train's pipe leaks more; a
             // 292 does not (its piston stays in lap: the cylinder falls), a

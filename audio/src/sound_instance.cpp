@@ -926,6 +926,7 @@ void SoundInstance::update_streams(const float dt, const SoundInputs& raw_inputs
             const float pitch = frequency && voice.clip && voice.clip->sample_rate > 0
                 ? *frequency / static_cast<float>(voice.clip->sample_rate)
                 : 1.0f;
+            sink.set_with_listener(voice.id, inputs.with_listener);
             sink.set(voice.id, (std::max)(volume * voice.volume * voice.fade(), 0.0f), (std::max)(pitch, 0.01f),
                      inputs.position);
         };

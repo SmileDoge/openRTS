@@ -207,6 +207,12 @@ int main(int argc, char* argv[]) {
     std::vector<simulation::MapSignal> signals;
     std::set<std::uint32_t> normal;
     const auto& db = network->database();
+    // The shunting signals (М36) left out, as the game's map_signals.
+    const auto signal_units = formats::rts_signal_units(db, database);
+    const auto shunting = [&](const std::uint32_t item) {
+        return item < signal_units.size() && signal_units[item] >= 0 && static_cast<std::size_t>(signal_units[item]) < database.signal_units.size()
+               && simulation::shunting_signal_name(database.signal_units[static_cast<std::size_t>(signal_units[item])].name);
+    };
     for (std::uint32_t n = 0; n < network->node_count(); ++n) {
         const auto* node = network->node(n);
         if (!node || node->kind != formats::TrackNodeKind::vector) continue;
@@ -214,7 +220,7 @@ int main(int argc, char* argv[]) {
             const auto& item = db.items[entry.item];
             if (item.kind != formats::TrackItemKind::signal) continue;
             const auto* type = config.find_type(item.name);
-            if (!type || type->function != formats::SignalFunction::normal) continue;
+            if (!type || type->function != formats::SignalFunction::normal || shunting(entry.item)) continue;
             signals.push_back({.object = entry.item, .node = n, .offset = entry.offset, .forward = item.signal_direction == 0});
             normal.insert(entry.item);
         }
@@ -341,6 +347,27 @@ int main(int argc, char* argv[]) {
                 if (facing && normal.contains(item.item) && item.distance > 0.0) passed.push_back(item.item);
             }
             const auto target = map.update(drive.state, *network, t.node(), t.offset(), t.forward(), number, passed);
+            // OPENRTS_EK_TRACE="<number>|<from>-<to>" (m driven): the table's
+            // state each step there.
+            if (static const std::string trace = [] {
+                    const char* v = std::getenv("OPENRTS_EK_TRACE");
+                    return std::string(v ? v : "");
+                }();
+                !trace.empty()) {
+                const auto bar = trace.find('|'), dash = trace.find('-');
+                if (std::stoul(trace.substr(0, bar)) == number && moved >= std::stod(trace.substr(bar + 1, dash - bar - 1))
+                    && moved <= std::stod(trace.substr(dash + 1))) {
+                    const auto& s = drive.state;
+                    std::string chain;
+                    for (const auto r : s.chain) chain += " [" + map.routes()[r].station + " " + map.routes()[r].name + "]";
+                    std::cout << "    " << moved << ": table " << s.table << " along " << static_cast<int>(s.along) << chain
+                              << (s.exit_until ? " until " + std::to_string(*s.exit_until) : std::string()) << " -> "
+                              << (target.matched ? "ЭК" : "без ЭК") << (target.has_target ? " " + std::to_string(target.object) + " in "
+                                                                                                    + std::to_string(static_cast<int>(target.distance))
+                                                                                              : std::string())
+                              << '\n';
+                }
+            }
             if (step == 0) drive.matched_at_start = target.matched && target.has_target;
             if (drive.on_at < 0.0 && target.matched && target.has_target) drive.on_at = moved;
             for (const auto p : passed) {
@@ -398,10 +425,11 @@ int main(int argc, char* argv[]) {
             // along the line's track 2 (the testers' 2026-11-21).
             check(drive.off_at < 0.0 || drive.off_at > 24000.0, name + ": the ЭК on along the line's track 2 out of Albashi by track 1");
         } else {
-            // Another track: the train goes on along track 1; its station's
-            // exits passed on (4100 m), "без ЭК" past the first block
-            // signal (7050 m; the testers' 2026-11-21).
-            check(drive.off_at > 6000.0 && drive.off_at < 8000.0, name + ": \"без ЭК\" past the first block signal out of Albashi");
+            // Another track: the train goes on along track 1. By the table
+            // (testers 2026-12-05, rule 6: "ЧМ4 → Ч2") the ЭК goes to the
+            // first signal past the track's own (its route signal ЧМ, abreast
+            // at 4100 m): the exit Ч2 of park А (5500 m), "без ЭК" past it.
+            check(drive.off_at > 5000.0 && drive.off_at < 6000.0, name + ": \"без ЭК\" past the exit after the track's route signal");
             // Back before Деревянковка's entry where it has the track, else not.
             if (derevyankovka.contains(number)) check(drive.back_at > 9000.0, name + ": back before Деревянковка, which has it");
             else check(drive.back_at < 0.0, name + ": not back (Деревянковка has none)");
@@ -515,6 +543,146 @@ int main(int argc, char* argv[]) {
             if (!t.move(500.0).ok()) break;
         }
         check(steps >= 4 && moved_right == steps, "the coordinate moves 0.5 km in 500 m");
+    }
+    // Краснодар-1 by the stations' routes' table (testers 2026-12-05): each
+    // run with its routes' switches thrown their way, the train driven as
+    // they lie, the events (the ЭК on or off, a new target) printed.
+    {
+        const auto units = formats::rts_signal_units(db, database);
+        const auto name_of = [&](const std::uint32_t object) -> std::string {
+            if (object >= units.size() || units[object] < 0) return std::to_string(object);
+            return database.signal_units[static_cast<std::size_t>(units[object])].name;
+        };
+        const auto route_named = [&](const std::string& name) -> const simulation::MapRoute* {
+            for (const auto& r : map.routes())
+                if (r.station == "Краснодар-1" && r.name == name && !r.reverse && r.alternative == 0) return &r;
+            return nullptr;
+        };
+        struct Event {
+            double at{};
+            bool matched = false;
+            std::string target;
+        };
+        struct Run {
+            std::vector<Event> events;
+            std::vector<double> turns; // where the way's switches off the straight are (m driven), at `turns_at`
+        };
+        // From `before` m short of the first route's start through `names`
+        // with `number` entered (`then` once signal `switch_past` is passed).
+        const auto run = [&](const std::string& title, const std::vector<std::string>& names, const double before, const std::uint32_t number,
+                             const std::string& switch_past, const std::uint32_t then, const double turns_at) {
+            Run out;
+            std::vector<const simulation::MapRoute*> routes;
+            for (const auto& n : names) {
+                const auto* r = route_named(n);
+                check(r != nullptr, "Краснодар-1's route " + n);
+                if (!r) return out;
+                routes.push_back(r);
+            }
+            for (const auto* r : routes)
+                for (const auto& j : r->leg.junctions) network->throw_junction(j.junction, j.branch);
+            const auto start = routes.front()->leg.at(0.0);
+            if (!start) return out;
+            simulation::TrackTraveller t(*network, start->node, start->offset, start->forward);
+            t.reverse();
+            t.move(before);
+            t.reverse();
+            std::cout << "Краснодар-1, " << title << ":\n";
+            simulation::EkState state;
+            std::uint32_t entered = number;
+            bool switch_now = false;
+            std::string last = "?";
+            bool was = false;
+            double moved = 0.0;
+            for (int step = 0; step < 2000; ++step) {
+                if (switch_now) {
+                    entered = then;
+                    switch_now = false;
+                    std::cout << "  at " << moved << ": " << then << " entered\n";
+                }
+                const auto ahead = simulation::look_ahead(*network, t.node(), t.offset(), t.forward(), 5.0,
+                                                          [](const formats::TrackItem& item) { return item.kind == formats::TrackItemKind::signal; });
+                std::vector<std::uint32_t> passed;
+                for (const auto& item : ahead.items) {
+                    const bool facing = (db.items[item.item].signal_direction == 0) == item.facing_forward;
+                    if (facing && normal.contains(item.item) && item.distance > 0.0) passed.push_back(item.item);
+                }
+                const auto target = map.update(state, *network, t.node(), t.offset(), t.forward(), entered, passed);
+                const std::string name = target.has_target ? name_of(target.object) : "-";
+                if (step == 0 || target.matched != was || name != last) {
+                    out.events.push_back({moved, target.matched, name});
+                    std::cout << "  at " << moved << ": " << (target.matched ? "ЭК, " + name : std::string("без ЭК"));
+                    if (target.has_target) std::cout << " in " << static_cast<int>(target.distance) << " m";
+                    std::cout << '\n';
+                }
+                if (out.turns.empty() && moved >= turns_at && target.matched) {
+                    const auto way = map.way(state, *network, t.node(), t.offset(), t.forward(), entered);
+                    for (const auto& turn : way.turns) out.turns.push_back(moved + turn.distance);
+                    std::cout << "  the way's switches off the straight at";
+                    for (const auto d : out.turns) std::cout << ' ' << static_cast<int>(d);
+                    std::cout << '\n';
+                }
+                for (const auto p : passed)
+                    if (!switch_past.empty() && name_of(p) == switch_past && entered != then) switch_now = true;
+                was = target.matched;
+                last = name;
+                if (!t.move(5.0).ok() || moved > before + 6000.0) break;
+                moved += 5.0;
+            }
+            return out;
+        };
+        const auto first_on = [](const Run& r) -> const Event* {
+            for (const auto& e : r.events)
+                if (e.matched && e.target != "-") return &e;
+            return nullptr;
+        };
+        const auto off_after = [](const Run& r, const double from) -> const Event* {
+            for (const auto& e : r.events)
+                if (!e.matched && e.at > from) return &e;
+            return nullptr;
+        };
+        const auto targets = [](const Run& r) {
+            std::string out;
+            for (const auto& e : r.events)
+                if (e.matched && e.target != "-" && (out.empty() || out.substr(out.rfind(' ') + 1) != e.target)) out += " " + e.target;
+            return out;
+        };
+        if (route_named("Ч => ЧМ2 => 12 путь")) {
+            // Even from the line, 12 entered: its route from the line (rule
+            // 11a); "без ЭК" up to the entry Ч (the signal before S = ЧМII, the
+            // route signal it leads onto 12 from: rule 6), the ЭК to ЧМII and
+            // ЧМ12, "без ЭК" past the signal after ЧМ12; the limits at its
+            // switches off the straight (1952 m on: 1500 + 1952).
+            const auto r = run("even from the line, 12 entered", {"Ч => ЧМ2 => 12 путь"}, 1500.0, 12, {}, 0, 1600.0);
+            const auto* on = first_on(r);
+            check(!r.events.empty() && !r.events.front().matched, "Краснодар-1, 12 from the line: без ЭК before the entry");
+            check(on && on->at > 1500.0 && on->at < 1540.0 && on->target == "ЧМII", "Краснодар-1, 12: the ЭК past the entry Ч, to ЧМII");
+            check(targets(r).find(" ЧМII ЧМ12") == 0, "Краснодар-1, 12: ЧМII, then ЧМ12:" + targets(r));
+            const auto* off = off_after(r, on ? on->at : 0.0);
+            check(off && off->at > 1500.0 + 4050.0, "Краснодар-1, 12: без ЭК only past ЧМ12");
+            check(!r.turns.empty() && std::abs(r.turns.front() - (1500.0 + 1952.0)) < 15.0,
+                  "Краснодар-1, 12: the first switch off the straight of its route " + std::to_string(r.turns.empty() ? -1.0 : r.turns.front()));
+        }
+        if (route_named("НМ7 => Н1")) {
+            // Odd from its own track 7, 7 entered (rule 13): by default onto
+            // 1, the ЭК to НМ7, then НI (the first signal past its own),
+            // "без ЭК" past НI.
+            const auto r = run("odd from 7, 7 entered", {"НМ7 => Н1", "Н1 => Н Краснодар-2"}, 200.0, 7, {}, 0, 1e9);
+            check(!r.events.empty() && r.events.front().matched && r.events.front().target == "НМ7", "Краснодар-1, on 7: the ЭК to НМ7");
+            check(targets(r).find(" НМ7 НI") == 0, "Краснодар-1, on 7: НМ7, then НI:" + targets(r));
+            const auto* off = off_after(r, 0.0);
+            check(off && off->at > 200.0 + 2400.0 && off->at < 200.0 + 2500.0, "Краснодар-1, on 7: без ЭК past НI");
+        }
+        if (route_named("ЧМ1 => 12 путь")) {
+            // Even with 1 entered, 12 entered past ЧМI (rule 14): planned
+            // again from track 1, the route it started on: ЧМ1 => 12, the ЭК
+            // to ЧМ12 at once.
+            const auto r = run("even with 1, 12 entered past ЧМI", {"Ч => ЧМ1", "ЧМ1 => 12 путь"}, 1500.0, 1, "ЧМI", 12, 1e9);
+            const Event* after = nullptr;
+            for (const auto& e : r.events)
+                if (e.at >= 1500.0 + 1650.0 && !after) after = &e;
+            check(after && after->matched && after->target == "ЧМ12", "Краснодар-1, 12 entered past ЧМI: the ЭК to ЧМ12 at once");
+        }
     }
     // Pavlovsk_RTS, Краснодарская 1 (node 2848) past its exit Н1: the way to
     // Данилово's 1 straight on as the switches lie, not over the crossover

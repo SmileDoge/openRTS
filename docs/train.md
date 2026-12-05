@@ -754,6 +754,15 @@ built, against the proposal below:
   could not beat them). A 483 has no accelerator: since 2026-12-04 it
   takes 0.5 atm off its pipe at 5 atm/s (its additional discharge,
   Асадченко 0.05 MPa) and carries the front on as the others.
+  Since 2026-12-05 a front passes each car once, and a car leaves
+  emergency only once its accelerator has closed (3 s, a 483's too) and
+  its pipe is above 3.5 atm and rising (testers: after a coupling a
+  2ТЭ116 with 33 wagons of 483s held its pipe at 3.5-3.7 atm in II, every
+  wagon in emergency and braked, the main reservoir run down: a 483's pipe
+  filled again from its neighbours right after its discharge, it left
+  emergency, and a neighbour's accelerator still open sent it the same
+  front again, back and forth along the train; that front sent again and
+  again was also what took a train of 483s down in VI).
 - **An open end cock** (2026-12-04, testers' note: a cock opened at the
   trailing section of a 2-section locomotive emptied the leading one's
   pipe with it in a tenth of a second): the 190's bore as an orifice, 33 mm

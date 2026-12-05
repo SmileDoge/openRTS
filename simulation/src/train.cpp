@@ -1455,11 +1455,13 @@ void Train::step() {
         car.axles = 0;
         if (!car.definition->engine || !impl.controllers[i]) continue;
         const float direction = car.flipped ? -1.0f : 1.0f;
-        // The rails' adhesion for the traction: their state, the treads
-        // dried by the shoes (adhesion.hpp); RTS's limit as it is with rts.
+        // The rails' adhesion for the traction: their state (wet 0.75 of
+        // dry under a driven wheel, traction_rail_factor; the brakes keep
+        // 0.65), the treads dried by the shoes (adhesion.hpp); RTS's limit
+        // as it is with rts.
         float rails_grip = 1.0f;
         if (settings_.rails != RailCondition::rts) {
-            const float rails = rail_factor(settings_.rails);
+            const float rails = traction_rail_factor(settings_.rails);
             rails_grip = 0.5f * (tread_factor(rails, car.shoe_state[0].wet) + tread_factor(rails, car.shoe_state[1].wet));
         }
         const EngineInputs inputs{

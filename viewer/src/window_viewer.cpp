@@ -1721,7 +1721,7 @@ private:
                 remember("native_sky", panel.native_sky ? "1" : "0");
             if (panel.native_sky) {
                 ImGui::Indent();
-                if (ImGui::Checkbox(tr("Cloud cover by the weather (clear 42 %, snow 85 %, rain 92 %, thunderstorm 97 %)"), &panel.cloud_cover_weather))
+                if (ImGui::Checkbox(tr("Cloud cover by the weather (clear 42 %, snow 95 %, rain 92 %, thunderstorm 97 %)"), &panel.cloud_cover_weather))
                     remember("cloud_cover_weather", panel.cloud_cover_weather ? "1" : "0");
                 ImGui::BeginDisabled(panel.cloud_cover_weather);
                 ImGui::SetNextItemWidth(220.0f);

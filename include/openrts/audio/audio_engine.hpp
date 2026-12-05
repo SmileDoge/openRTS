@@ -74,6 +74,7 @@ public:
     // placed in space comes higher while its distance to the listener
     // shrinks, lower while it grows (doppler_pitch).
     void set_doppler(bool on) noexcept { doppler_ = on; }
+    void set_with_listener(VoiceId voice, bool on) override;
     [[nodiscard]] bool doppler() const noexcept { return doppler_; }
     // openRTS (the "Echo" sound setting): how much the voices placed in
     // space reverberate, 0 none .. 1 deep in a tunnel (EchoNode); eased.

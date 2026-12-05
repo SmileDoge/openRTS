@@ -781,7 +781,16 @@ panel's General tab), all on by default (`viewer_state.hpp`,
   c / (c + v), v the speed its distance to the listener grows at, by the
   wall clock between sets, smoothed over about 0.15 s, held within
   ±90 m/s; a jump of more than 150 m/s (a camera put elsewhere) starts
-  over (`AudioEngine::set_doppler`, `doppler_pitch`).
+  over (`AudioEngine::set_doppler`, `doppler_pitch`). The listener is set
+  where the camera is this frame before the trains' and the world's
+  voices (`TrainView::update_sound`, `RouteScene`); the train the camera
+  is in (its cab or a car) has no Doppler at all
+  (`SoundInputs::with_listener`, `VoiceSink::set_with_listener`). Set a
+  frame late, the listener was 0.5 m behind at 100 km/h, and the frames'
+  times put a percent of pitch on the own train's voices by turns: the
+  same horn or loop from the car's outside script, heard in the cab with
+  the cab script's, went out of step with it, a flanger (testers
+  2026-12-05).
 - **Echo.** The voices placed in space go through a group and a small
   reverberation (`audio/src/echo_node.cpp`: four damped combs and two
   allpasses as in Freeverb, a pre-delay, the dry sound passing through).

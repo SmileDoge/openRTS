@@ -879,6 +879,13 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         if (const auto d = net::decode_openrts_cab_doors(body)) {
             const std::uint32_t on = help_ ? help_->train : driven_id(trains);
             if (on != 0 && d->train == on) {
+                // Standing in that car's cab: only a cab like it (its doors
+                // and windows as many). Another locomotive's cab told under
+                // our train's number (the server's old one, given anew) and
+                // ours told back flapped the doors (testers 2026-12-05).
+                for (const auto& own : trains.cab_doors())
+                    if (own.car == d->car && (own.open.size() != d->open.size() || (d->has_windows && own.windows.size() != d->windows.size())))
+                        return;
                 trains.set_cab_doors(d->car, d->open, d->has_windows ? &d->windows : nullptr);
                 // Not told back: as it now stands here.
                 auto& seen = cab_doors_seen_[d->car];

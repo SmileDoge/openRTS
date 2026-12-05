@@ -7655,6 +7655,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         } else if (keys_were_live_) {
             helper_cab_->release_keys();
         }
+        helper_cab_->return_mouse(elapsed);
     } else if (legacy_) {
         if (keys_live) {
             for (const auto& key : keys) legacy_->key(key, key_eye);
@@ -7662,6 +7663,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         } else if (keys_were_live_) {
             legacy_->release_keys();
         }
+        legacy_->return_mouse(elapsed);
     }
     if (native_ && keys_live) {
         // The native cab's AssignKey keys (presses, and again while held).
@@ -9182,7 +9184,18 @@ void TrainView::pointer(const glm::vec3& eye, const std::optional<glm::vec3>& di
         }
         if (hands->dragging()) return;
     }
-    if (release && hands) hands->release();
+    // A press and its let-go in one frame (a quick click, a slow frame): the
+    // press first, the let-go after it, whichever way this returns (let go
+    // first, the button pressed after stayed down: testers 2026-12-05, the
+    // horn blowing on).
+    struct LetGoAfter {
+        LegacyCab* hands;
+        bool on;
+        ~LetGoAfter() {
+            if (on && hands) hands->release();
+        }
+    } let_go_after{hands, release && click};
+    if (release && hands && !click) hands->release();
     hovered_.reset();
     door_hover_.reset();
     // On foot by the train: the cars' outer doors under the mouse.
@@ -12414,6 +12427,11 @@ void TrainView::play_wheel_flats(audio::AudioEngine& sound) {
 
 void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, audio::AudioEngine& sound) {
     OPENRTS_ZONE("trains: sound");
+    // The listener where the camera is this frame, before the voices are
+    // set: the Doppler shift is reckoned as they are (the viewer set it
+    // after the scene, a frame behind: 0.5 m at 100 km/h, a percent of
+    // pitch by the frames' times; testers 2026-12-05).
+    sound.set_listener(camera.eye(), camera.forward());
     for (auto& gone : retired_sounds_) gone->stop(sound);
     retired_sounds_.clear();
     if (!bank_) bank_ = std::make_unique<audio::SoundBank>(vfs_);
@@ -12495,6 +12513,8 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
         const auto position = (here.front + here.rear) * 0.5f;
         // Other trains are heard by their outside groups (RTS 0x44AB7C).
         audio::SoundInputs inputs{.camera = u == 0 ? sound_camera() : audio::SoundCamera::external, .position = position};
+        // In the train (its cab or a car): its sounds ride with him.
+        inputs.with_listener = u == 0 && viewing_inside();
         // Every car's sound as heard from the engineer's room (0x44AB7C).
         inputs.gain = outside_gain_;
         // RTS 0x44AB7C: the speed without its sign (fabs of the wagon's), the

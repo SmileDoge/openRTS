@@ -1135,7 +1135,7 @@ public:
                            : dynamic_weather_                               ? sky_cover(weather_cycle().shown)
                            : storm_                                         ? 0.97f
                            : clock.weather == renderer::rts::Weather::rain ? 0.92f
-                           : clock.weather == renderer::rts::Weather::snow ? 0.85f
+                           : clock.weather == renderer::rts::Weather::snow ? 0.95f
                                                                            : 0.42f;
             glm::vec2 wind{0.0f};
             if (environment_ && !environment_->wind.empty()) {
@@ -1224,6 +1224,8 @@ public:
         if (world_sounds_ && audio_) {
             // Night as the night textures have it (the environment's sunset to sunrise).
             const auto night = sky_state_ ? std::optional<bool>(sky_state_->night) : std::nullopt;
+            // The listener where the camera is this frame (the Doppler shift).
+            audio_->set_listener(camera.eye(), camera.forward());
             world_sounds_->update(clock.elapsed, camera.eye(), audio::SoundCamera::external, *audio_, outside_gain, night);
         }
         if (crossings_) {
@@ -3429,7 +3431,7 @@ private:
             chosen.snow = clock.season == renderer::rts::Season::winter;
             if (clock.weather == renderer::rts::Weather::rain || clock.weather == renderer::rts::Weather::snow) {
                 chosen.snow = clock.weather == renderer::rts::Weather::snow;
-                chosen.cloud = clock.storm ? 0.97f : chosen.snow ? 0.85f : 0.92f;
+                chosen.cloud = clock.storm ? 0.97f : chosen.snow ? 0.95f : 0.92f;
                 chosen.precipitation = clock.storm ? 0.85f : 0.6f;
                 chosen.storm = clock.storm ? 0.9f : 0.0f;
             }

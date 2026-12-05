@@ -107,7 +107,9 @@ bool storming(const WeatherMix& mix) noexcept { return !mix.snow && mix.storm >=
 float sky_cover(const WeatherMix& mix) noexcept {
     const float falling = (std::min)(mix.precipitation / 0.12f, 1.0f);
     if (falling <= 0.0f) return mix.cloud;
-    const float closed = mix.snow ? 0.85f : 0.9f + 0.07f * std::clamp(mix.storm / 0.6f, 0.0f, 1.0f);
+    // Snow's sky closed (0.95; 0.85 till 2026-12-05 was not overcast at all,
+    // the sun and its rays as on a clear day, testers).
+    const float closed = mix.snow ? 0.95f : 0.9f + 0.07f * std::clamp(mix.storm / 0.6f, 0.0f, 1.0f);
     const float s = falling * falling * (3.0f - 2.0f * falling);
     return mix.cloud + ((std::max)(mix.cloud, closed) - mix.cloud) * s;
 }

@@ -1613,12 +1613,20 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
             if (uid != user->id && other.playing && other.connection && other.openrts) transport_.send(other.connection, bytes);
         return;
     }
-    // A cab's doors from the engineer or a helper (0x45FD): to the other
-    // openRTS players (theirs take it for the train they are on).
+    // A cab's doors from the engineer or a helper (0x45FD): to the others at
+    // that train, only from one at it (its owner, one of its owners, a
+    // helper). To every openRTS player before 2026-12-05: a train's number
+    // given anew (the lowest free) left another player's game on its old
+    // train of that number, and the two cabs told each other their doors,
+    // which flapped two to five times a second (testers).
     if (id == P(Package::openrts_cab_doors)) {
+        const auto doors = net::decode_openrts_cab_doors(body);
+        const auto* t = doors ? impl.train(doors->train) : nullptr;
+        const auto at_train = [&](const User& u) { return t && (t->owner == u.id || t->owner_entry(u.id) || u.helping == doors->train); };
+        if (!t || !at_train(*user)) return;
         const auto bytes = framed(id, body);
         for (auto& [uid, other] : impl.users)
-            if (uid != user->id && other.playing && other.connection && other.openrts) transport_.send(other.connection, bytes);
+            if (uid != user->id && other.playing && other.connection && other.openrts && at_train(other)) transport_.send(other.connection, bytes);
         return;
     }
     // A train's passenger doors from its owner's openRTS (0x45FC): to the

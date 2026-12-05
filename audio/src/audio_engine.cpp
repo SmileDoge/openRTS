@@ -33,6 +33,7 @@ struct AudioEngine::Impl {
         float distance = -1.0f;
         double distance_time = 0.0;
         float receding = 0.0f;
+        bool with_listener = false; // VoiceSink::set_with_listener: no Doppler
     };
     // The listener in miniaudio's axes (X mirrored), and its right.
     glm::vec3 listener{0.0f};
@@ -258,6 +259,10 @@ void AudioEngine::release(const VoiceId id) {
     }
 }
 
+void AudioEngine::set_with_listener(const VoiceId id, const bool on) {
+    if (const auto it = impl_->voices.find(id); it != impl_->voices.end()) it->second->with_listener = on;
+}
+
 void AudioEngine::stop(const VoiceId id) {
     if (const auto it = impl_->voices.find(id); it != impl_->voices.end()) impl_->remove(it);
 }
@@ -305,7 +310,7 @@ void AudioEngine::set(const VoiceId id, const float volume, const float pitch, c
         }
         voice.distance = distance;
         voice.distance_time = now;
-        if (doppler_) doppler = doppler_pitch(voice.receding);
+        if (doppler_ && !voice.with_listener) doppler = doppler_pitch(voice.receding);
         if (distance > 1e-3f) pan = std::clamp(glm::dot(away / distance, impl_->right) * pan_depth, -1.0f, 1.0f);
         // Positional voices fall off as reference / distance beyond it.
         if (voice.space == VoiceSpace::positional && distance > positional_reference_distance) {

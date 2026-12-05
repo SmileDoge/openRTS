@@ -6,9 +6,10 @@
 // (fs_portal: GTAO and the light clusters see the next car's salon through
 // the doorway, not its end wall); the shadow passes draw every instance whole.
 struct DepthFrame {
-    view_projection: mat4x4<f32>,
+    view_projection: mat4x4<f32>, // from `reference`: clip = this x (world - reference)
     portals: array<mat4x4<f32>, 2>, // the camera's pass: as Frame.portals
     portal_doors: array<vec4<f32>, 2>,
+    reference: vec4<f32>, // the camera's pass: the eye (as the main pass's placement()); the shadows': 0
 };
 struct Draw { // as the shading paths' (MaterialUniform)
     local: mat4x4<f32>,
@@ -116,10 +117,12 @@ fn vs_depth(@location(0) position: vec3<f32>, @location(2) uv: vec2<f32>, @built
         local = locals[u32(instance.locals + draw.matrix_index)].matrix;
     }
     var out: DepthOut;
-    let world = instance.transform * local * vec4<f32>(position, 1.0);
-    out.clip = depth_frame.view_projection * world;
+    var transform = instance.transform;
+    transform[3] = vec4<f32>(transform[3].xyz - depth_frame.reference.xyz, transform[3].w);
+    let from_reference = transform * local * vec4<f32>(position, 1.0);
+    out.clip = depth_frame.view_projection * from_reference;
     out.uv = uv;
-    out.world = world.xyz;
+    out.world = from_reference.xyz + depth_frame.reference.xyz;
     out.portal = instance.portal;
     // The drawing's cut-off (ModelRenderer: RTS's 0.3, a blended one's 0.9,
     // a material's alpha_cutoff): a texel kept over it.

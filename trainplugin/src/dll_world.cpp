@@ -132,7 +132,7 @@ void DllWorldFeed::feed(LegacyWorld& world, const DllRoute& route, const DllTrai
                 // way's (testers 2026-11-26): its speed posts, and 40 km/h
                 // at each switch it takes off the straight.
                 if (target.matched && limits) {
-                    const auto way = map->way(*network, node, offset, forward, number);
+                    const auto way = map->way(state, *network, node, offset, forward, number);
                     if (!way.parts.empty()) {
                         target.way_known = true;
                         for (const auto& part : way.parts)

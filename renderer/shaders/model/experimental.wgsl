@@ -19,8 +19,9 @@ fn vs_main(input: VertexIn) -> VertexOut {
     out.draw_slot = instance_ids[input.instance].y;
     draw = draws[out.draw_slot];
     let place = placement(input.instance);
-    out.world = place.model * vec4<f32>(input.position, 1.0);
-    out.clip = frame.view_projection * out.world;
+    let from_eye = place.model * vec4<f32>(input.position, 1.0);
+    out.clip = frame.view_projection_eye * from_eye;
+    out.world = vec4<f32>(from_eye.xyz + frame.eye.xyz, from_eye.w);
     // openRTS: a transfer lies in the terrain's own triangles' planes
     // (transfer_shape.cpp); the two transforms round apart by far less than
     // a ten-thousandth of the distance, so it is drawn that much nearer
