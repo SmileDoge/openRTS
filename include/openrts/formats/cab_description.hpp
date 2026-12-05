@@ -80,6 +80,7 @@ struct ScreenFrame {
 
 struct ScreenObject {
     ScreenObjectType type = ScreenObjectType::frame;
+    std::int32_t sub_id = -1; // SubID ( n ): the author's number (RTS reads none; read_screen)
     std::string hint;
     std::uint32_t flags{};
     std::array<float, 4> area{}, uv{}, activation{}; // x0 y0 x1 y1 of the screen / texture, 0..1

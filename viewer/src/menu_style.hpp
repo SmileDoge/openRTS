@@ -72,7 +72,11 @@ inline void form_row(const char* label) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::AlignTextToFramePadding();
+    // Wrapped at the label column's edge (a long one, a narrow window: cut
+    // off before; testers 2026-11-30).
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::TextUnformatted(label);
+    ImGui::PopTextWrapPos();
     ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(-FLT_MIN);
 }

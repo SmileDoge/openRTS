@@ -1016,6 +1016,52 @@ Bytes encode_console_waiting(const std::vector<ConsoleWaitingRoute>& routes) {
     return w.take();
 }
 
+Bytes encode_console_free_routes(const std::vector<ConsoleFreeRoute>& routes) {
+    WireWriter w;
+    w.u32(static_cast<std::uint32_t>(routes.size()));
+    for (const auto& route : routes) {
+        w.u32(route.number);
+        w.text_u32(route.label);
+        w.u32(route.train);
+        w.u8(route.kind);
+        w.u32(static_cast<std::uint32_t>(route.spans.size()));
+        for (const auto& span : route.spans) {
+            w.u32(span.node);
+            w.u8(span.forward ? 1 : 0);
+            w.f64(span.from);
+            w.f64(span.to);
+        }
+    }
+    return w.take();
+}
+
+std::optional<std::vector<ConsoleFreeRoute>> decode_console_free_routes(const ByteView body) {
+    WireReader r(body);
+    const auto count = r.u32();
+    if (!r.ok() || count > 4096) return std::nullopt;
+    std::vector<ConsoleFreeRoute> out;
+    for (std::uint32_t i = 0; i < count && r.ok(); ++i) {
+        ConsoleFreeRoute route;
+        route.number = r.u32();
+        route.label = r.text_u32();
+        route.train = r.u32();
+        route.kind = r.u8();
+        const auto spans = r.u32();
+        if (!r.ok() || spans > 65536) return std::nullopt;
+        for (std::uint32_t k = 0; k < spans && r.ok(); ++k) {
+            ConsoleRouteSpan span;
+            span.node = r.u32();
+            span.forward = r.u8() != 0;
+            span.from = r.f64();
+            span.to = r.f64();
+            route.spans.push_back(span);
+        }
+        out.push_back(std::move(route));
+    }
+    if (!r.ok()) return std::nullopt;
+    return out;
+}
+
 std::optional<std::vector<ConsoleWaitingRoute>> decode_console_waiting(const ByteView body) {
     WireReader r(body);
     const auto count = r.u32();
@@ -1839,7 +1885,8 @@ namespace {
 void write_route_ask(WireWriter& w, const ConsoleRouteAsk& ask) {
     w.u8(static_cast<std::uint8_t>(ask.kind));
     w.u32(ask.train);
-    w.u8(static_cast<std::uint8_t>((ask.rear_first ? 1 : 0) | (ask.shunting ? 2 : 0) | (ask.end ? 4 : 0)));
+    w.u8(static_cast<std::uint8_t>((ask.rear_first ? 1 : 0) | (ask.shunting ? 2 : 0) | (ask.end ? 4 : 0) | (ask.invitation ? 8 : 0) |
+                                   (ask.from ? 16 : 0)));
     if (ask.end) {
         w.u32(ask.end->node);
         w.f64(ask.end->offset);
@@ -1854,6 +1901,11 @@ void write_route_ask(WireWriter& w, const ConsoleRouteAsk& ask) {
         w.u32(node);
         w.u32(branch);
     }
+    if (ask.from) {
+        w.u32(ask.from->node);
+        w.f64(ask.from->offset);
+        w.u8(ask.from->forward ? 1 : 0);
+    }
 }
 
 ConsoleRouteAsk read_route_ask(WireReader& r) {
@@ -1863,6 +1915,7 @@ ConsoleRouteAsk read_route_ask(WireReader& r) {
     const auto flags = r.u8();
     ask.rear_first = (flags & 1) != 0;
     ask.shunting = (flags & 2) != 0;
+    ask.invitation = (flags & 8) != 0;
     if (flags & 4) {
         ConsoleRouteSpot end;
         end.node = r.u32();
@@ -1881,6 +1934,13 @@ ConsoleRouteAsk read_route_ask(WireReader& r) {
         const auto node = r.u32();
         const auto branch = r.u32();
         ask.branches.emplace_back(node, branch);
+    }
+    if (flags & 16) {
+        ConsoleRouteStart from;
+        from.node = r.u32();
+        from.offset = r.f64();
+        from.forward = r.u8() != 0;
+        ask.from = from;
     }
     return ask;
 }

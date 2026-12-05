@@ -7,8 +7,12 @@
 #include <openrts/core/user_data.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/ui/text.hpp>
 
 namespace openrts::server {
+
+using ui::tr;
+using ui::trf;
 
 std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, std::string& error, std::vector<std::string>& lines) {
     if (settings.data.empty()) settings.data = core::find_user_data_directory();
@@ -21,15 +25,14 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     auto& route = *s.route_;
     // The placement generator's consists, read on their own thread meanwhile.
     route.start_consist_summaries();
-    for (const auto& note : route.notes()) lines.push_back("note: " + note);
+    for (const auto& note : route.notes()) lines.push_back(tr("note: ") + note);
     const auto& counts = route.counts();
-    char text[400];
-    std::snprintf(text, sizeof text, "route %s (RouteID %s): %u track nodes, %u track items, %u substations, %u electrosections; %s, %zu paths; %.1f s",
-                  route.folder().c_str(), route.route_id().c_str(), counts.nodes, counts.items, counts.substations, counts.sections,
-                  route.signals() ? (std::to_string(route.signals()->heads().size()) + " signal heads").c_str() : "no signals",
-                  route.paths().size(), std::chrono::duration<double>(std::chrono::steady_clock::now() - loading).count());
-    lines.emplace_back(text);
-    if (!route.signal_modes().empty()) lines.push_back("signals: " + route.signal_modes());
+    const std::string heads = route.signals() ? trf("%zu signal heads", route.signals()->heads().size()) : std::string(tr("no signals"));
+    lines.push_back(trf("route %s (RouteID %s): %u track nodes, %u track items, %u substations, %u electrosections; %s, %zu paths; %.1f s",
+                        route.folder().c_str(), route.route_id().c_str(), counts.nodes, counts.items, counts.substations, counts.sections,
+                        heads.c_str(), route.paths().size(),
+                        std::chrono::duration<double>(std::chrono::steady_clock::now() - loading).count()));
+    if (!route.signal_modes().empty()) lines.push_back(tr("signals: ") + route.signal_modes());
 
     s.tcp_ = std::make_unique<TcpServer>();
     if (!s.tcp_->listen(settings.port, error, settings.local)) return nullptr;
@@ -69,14 +72,14 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     // A console's commands are the server's own, but "quit".
     game.set_console_commands([&game, &route](const std::string_view line) {
         const auto words = command_words(line);
-        if (!words.empty() && (core::fold_case(words[0]) == "quit" || core::fold_case(words[0]) == "exit")) return std::string("not from a console");
+        if (!words.empty() && (core::fold_case(words[0]) == "quit" || core::fold_case(words[0]) == "exit")) return std::string(tr("not from a console"));
         bool ignored = false;
         return run_command(game, route, line, ignored);
     });
     game.set_console_place([&game, &route](const net::ConsolePlace& place) { return place_cars(game, route, place); });
     game.set_station_routes(&route.station_routes());
     if (settings.autosave_minutes > 0.0) keep_previous_autosave(route);
-    lines.push_back("listening on port " + std::to_string(s.tcp_->port()));
+    lines.push_back(trf("listening on port %u", static_cast<unsigned>(s.tcp_->port())));
     return session;
 }
 

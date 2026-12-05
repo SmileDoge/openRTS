@@ -64,14 +64,18 @@ struct CarLights {
     [[nodiscard]] std::size_t shining() const noexcept;
 };
 
-// The car's pantographs (1..4), bit n - 1 for pantograph n.
+// The pantographs a car can have: RTS numbers them 1..8 (PantoNum of
+// ExcludePantograph; the car's raised mask is a byte).
+inline constexpr std::size_t pantograph_count = 8;
+
+// The car's pantographs (1..8), bit n - 1 for pantograph n.
 struct CarPantographs {
     std::uint8_t wanted{}; // wanted up (the DLL's, the rules', the owner's)
     std::uint8_t heard{};  // as the sounds last knew them (no DLL: 45 / 46, 66 / 67)
     std::uint8_t sent{};   // another computer's car: as its owner sends them
     // How far each has risen, 0 down .. 1 up (its shape's animation: RTS
     // takes a pantograph as up when its animation has risen, 0x5031D8).
-    std::array<float, 4> rise{};
+    std::array<float, pantograph_count> rise{};
 
     // Each one towards up or down by `wanted`, a whole rise in `raise_time`
     // s (PantographRaiseTime).

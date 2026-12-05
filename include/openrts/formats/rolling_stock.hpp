@@ -65,6 +65,10 @@ struct ConsistFreight {
     // The block's text between the parentheses, kept as written so that the
     // editor can save fields it does not know without losing them.
     std::string raw;
+    // FreightAnimRemove ( ): not an object; takes the .wag's own FreightAnim
+    // off the car (RTS: "remove one of the standard FreightAnims written in
+    // the car's .wag"), the one of its shape, or any when it names none.
+    bool remove = false;
 };
 
 struct ConsistEntry {
@@ -166,6 +170,12 @@ struct BrakeEquipment {
     // with the 483 has it, testers 2026-11-20). Only a locomotive with the
     // 483 has one: 1 adds none to a 292 (simulation::sensor418_fitted).
     std::optional<bool> sensor418;
+    // Open Rails's ORTSFreightAnims ( WagonEmptyWeight ( 22t ) ...
+    // FreightWeightWhenFull ( 70t ) ), kg, 0: not given: the car's tare and
+    // its freight's mass when full (the 265А-1 auto mode's load,
+    // simulation/auto_mode.hpp).
+    float empty_mass{};
+    float freight_full_mass{};
     std::string distributor_script;
     std::string distributor_source;
     std::string distributor_error;
@@ -391,7 +401,12 @@ struct WagonDefinition {
     std::filesystem::path file;
     WagonKind kind = WagonKind::unknown;
     std::string shape;          // RTSWagonShape, else WagonShape
-    std::string freight_shape;  // FreightAnim
+    // FreightAnim ( shape Y1 Y2 ): a shape drawn with the car's, where the
+    // car's own is (its cargo, details, a shadow under it); its .rtswag's
+    // first. Y1 / Y2 (RTS: the shift empty and full) are not read: the
+    // content models the shape in place and writes "0 0", "1 1", "0.01 1",
+    // "3.25 3.25" alike.
+    std::string freight_shape;
     float width{}, height{}, length{}; // Size, m
     float mass{};               // kg (RTS reads tonnes)
     float wheel_radius{};       // m
@@ -434,9 +449,21 @@ struct WagonDefinition {
     // Lights ( n Light ( ... ) ) and RTSLights: by LightID (RTS 0x44247C,
     // 0x50036C); an entry that was never given has no states.
     std::vector<LightDefinition> lights;
+    // SMECable / HVBus ( front rear ) in the Wagon block of a car without
+    // an engine: the cables run through it (a DMU's or an EMU's trailers,
+    // .rtswag: Д1, ЭР2К; without them a motor car behind the trailers was
+    // no slave of the head car, and the Д1's second diesel did not start).
+    std::array<std::uint8_t, 2> sme_cable{};
+    std::array<std::uint8_t, 2> hv_bus{};
     std::optional<EngineDefinition> engine;
     std::string error;
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
+    // The car's cable ends ( front rear ): an engine's from EngExtended, a
+    // wagon's from its Wagon block.
+    [[nodiscard]] const std::array<std::uint8_t, 2>& cable_ends(const bool hv) const noexcept {
+        if (engine) return hv ? engine->hv_bus : engine->sme_cable;
+        return hv ? hv_bus : sme_cable;
+    }
 };
 
 // Parses one wagon / engine text (already merged with its companions).

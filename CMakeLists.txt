@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.24)
+﻿cmake_minimum_required(VERSION 3.24)
 
 project(openRTS
     VERSION 1.0.0
@@ -230,6 +230,12 @@ if(OPENRTS_ENABLE_TRACY)
 endif()
 
 add_subdirectory(core)
+# The interface's text in its languages (tr, trf: ui/src/text*.cpp) without
+# ImGui: the server's messages and log use it too, with or without its window.
+add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_server.cpp ui/src/text_console.cpp ui/src/text_log_train.cpp
+    ui/src/text_log_net.cpp ui/src/text_log_window.cpp ui/src/text_log_scene.cpp)
+openrts_configure_target(openrts_text)
+target_link_libraries(openrts_text PUBLIC openrts_core)
 add_subdirectory(script)
 add_subdirectory(formats)
 add_subdirectory(assets)

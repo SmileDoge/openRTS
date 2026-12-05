@@ -510,8 +510,9 @@ RTS keeps nine further lights a ring (shape-rendering.md, Light rings). Here
 every light the scene adds (`LightRings::all`: the trains' lights and the
 burning scenery lamps the RTS selection keeps) is clustered: a 16 x 9 grid
 of screen tiles by 24 slices of log depth (0.1 m to the far plane), each
-cluster holding up to 64 lights whose sphere (the light's own reach and
-spread) reaches it, nearest first; at most 512 lights. A fragment loops over
+cluster holding the lights whose sphere (the light's own reach and spread)
+reaches it, the brightest there first, at most «Фонарей на точку» of them
+(below); at most 512 lights. A fragment loops over
 its cluster's lights with the same light shapes as the rings (lights.glsl,
 or the physical falloff). The cab's own lamps stay as they are.
 
@@ -525,6 +526,26 @@ cluster near the train and every pixel there tried it. At a night station
 with eight trains (56 lights) the main pass went from 5.8 to 3.6 ms
 (RTX 4070 Ti SUPER, 1440p, MSAA 4x), 110 to 159 fps; Novokuznetsk's works
 at night 7.9 to 4.9 ms. The pictures are the same (at most 1/255 apart).
+
+«Фонарей на точку, самые яркие» (`lamps_per_cluster`, 4..64; `--effects
+...,lamps<n>`): the lights a cluster keeps (2026-12-04). Until then it kept
+the 64 nearest to the eye, and Kievskij_hod's Москва-Пасс., lit by 125
+station floodlights shining down with a reach of 150-390 m, put every one of
+them into every cluster: each pixel tried 64 lamps (testers: the main pass
+101 ms on an RX 580). Now each light is weighed by its light at the
+cluster's nearest point (its fall-off as the shaders give it: RTS's linear
+one, the physical or the photometric inverse square) and the brightest
+stay; the rest light that cluster too little to see. The presets: low 8,
+medium 16, high 24 (the default), ultra 32, «жжём ватты» 64. There, from
+above at night (720p, RTX 4070 Ti SUPER at 30 fps; the GPU's frame, the
+median of 540 frames, two runs each): 10.6 ms with 64, 8.3 with 24, 6.7
+with 8, 9.3 with RTS's rings (the clusters off), 7.5 at noon (no lamps);
+the platforms lit as with 64, the far ends of the station a little darker
+with 8.
+
+Deferred shading would not help here: the depth pre-pass already shades
+each pixel once, and the cost is how many lamps a pixel weighs, the same
+for a G-buffer's lighting pass.
 
 Two settings widen what lights the scene:
 - «Дальность света» (`light_range`, `--light-range <m>`): scenery lamps
@@ -599,7 +620,7 @@ remembered in `viewer_state.ini` (`effect_shadows`, `effect_clusters`,
 `--effects shadows,clusters,ao,aerial,shafts | none` sets them for one run; `show-ao` shows the occlusion itself as the colour.
 
 The start menu's Graphics tab shows every one of them too, grouped, with
-its load on the CPU and the GPU, and four presets (2026-11-09,
+its load on the CPU and the GPU, and five presets (2026-11-09,
 `viewer/src/graphics_settings`; the game reads the same keys through it).
 A preset sets the sun shadows (on; distance, map size, cascades, the cab's
 map), the ambient occlusion and its quality, the lamp shadows and the cloud
@@ -607,15 +628,22 @@ shadows; the rest is left, anti-aliasing too (since 2026-11-14 a choice of
 its own: off, 2x, 4x, 8x; 2x and 8x where the video card takes them, else
 4x, `renderer::supported_sample_count`):
 
-| | Low | Medium | High (the defaults) | Ultra |
-|---|---|---|---|---|
-| shadow distance | 150 m | 250 m | 250 m | 500 m |
-| shadow map | 1024 | 2048 | 2048 | 4096 |
-| cascades | 2 | 3 | 3 | 4 |
-| cab shadow map | off | on | on | on |
-| ambient occlusion | off | low | high | high |
-| lamp shadows | 0 | 1 | 3 | 8 |
-| cloud shadows | off | on | on | on |
+| | Low | Medium | High (the defaults) | Ultra | Watt-burning |
+|---|---|---|---|---|---|
+| shadow distance | 150 m | 250 m | 250 m | 500 m | 1000 m |
+| shadow map | 1024 | 2048 | 2048 | 4096 | 4096 |
+| cascades | 2 | 3 | 3 | 4 | 4 |
+| cab shadow map | off | on | on | on | on |
+| ambient occlusion | off | low | high | high | high |
+| lamp shadows | 0 | 1 | 3 | 8 | 8 |
+| cloud shadows | off | on | on | on | on |
+| shadows by rays | as chosen | as chosen | as chosen | as chosen | on |
+| the sky's light by rays | off | off | off | off | 2 rays a pixel, 100 m |
+| the light thrown back by rays | off | off | off | off | on |
+
+"Watt-burning" (2026-12-02, its name bold and red in the menu and the
+panel): everything at its most, for the strongest video cards; the rays
+where the card has ray tracing (docs/ray-tracing.md).
 
 A setting is saved only when it changes (a default not touched stays a
 default, and follows a later version's).
@@ -1100,6 +1128,20 @@ by default. The experimental path's HDR frame, not in VR.
   one sample, against the pre-pass, without the jitter
   (`ViewerScene::draw_precipitation_late`). DLSS's upscaling modes (the
   pre-pass smaller than the output) keep them in the main pass.
+- The cab screens (КЛУБ, САУТ, МСУД ...; 2026-12-02): their text was
+  smeared by the jitter and the history. Under DLAA, and under the TAA at
+  the window's size (not TAAU), they are left out of the main pass and
+  drawn over the output in the same way, one sample, against the camera's
+  pre-pass, without the jitter (`ViewerScene::draw_screens_late`,
+  `ScreenQuadRenderer::render(..., single_sample)`). Then once more into
+  the frame the AA has read, so the bloom, the auto exposure and the light
+  kept for the rays' light thrown back see their glow: drawn over the
+  output alone, the screens had lost their bloom, and the cab its green
+  light from them (testers 2026-12-02). The bloom, the light shafts, the
+  auto exposure and the kept light come after the AA for it (DLSS: in the
+  encoder after it, the queue waiting for it on the GPU). Where the AA did
+  not run that frame, the screens are seen from that second draw. DLSS's
+  upscaling modes and TAAU keep them in the main pass.
 
 ### NVIDIA DLSS: DLAA and upscaling (2026-11-25)
 

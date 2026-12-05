@@ -51,6 +51,27 @@ namespace {
     return out;
 }
 
+// A line of tab-separated fields where an empty one counts (svetofor*.dat:
+// "560<TAB>ab_entr<TAB>Ч<TAB><TAB>signal_enterN", no flag, a model; ZDS's
+// docs, routes/signals); each field trimmed. A line without a tab: as
+// columns() (spaces).
+[[nodiscard]] std::vector<std::string> tab_columns(const std::string& line) {
+    if (line.find('\t') == std::string::npos) return columns(line);
+    std::vector<std::string> out;
+    std::size_t at = 0;
+    while (true) {
+        const auto tab = line.find('\t', at);
+        auto field = line.substr(at, tab == std::string::npos ? std::string::npos : tab - at);
+        const auto a = field.find_first_not_of(" ;");
+        const auto b = field.find_last_not_of(" ;");
+        out.push_back(a == std::string::npos ? std::string{} : field.substr(a, b - a + 1));
+        if (tab == std::string::npos) break;
+        at = tab + 1;
+    }
+    while (!out.empty() && out.back().empty()) out.pop_back();
+    return out;
+}
+
 [[nodiscard]] std::optional<long long> integer(const std::string& token) {
     if (token.empty()) return std::nullopt;
     char* end = nullptr;
@@ -198,7 +219,7 @@ void read_signals(const std::filesystem::path& path, const std::size_t elements,
     for (const auto& line : lines_of(*text)) {
         ++number_of_line;
         if (line.empty() || line.front() == ';') continue;
-        const auto tokens = columns(line);
+        const auto tokens = tab_columns(line);
         if (tokens.size() < 2) continue;
         const auto element = integer(tokens[0]);
         if (!element || *element < 1 || static_cast<std::size_t>(*element) > elements) {
@@ -241,17 +262,22 @@ void read_speeds(const std::filesystem::path& path, const std::size_t elements, 
     }
 }
 
-// The station list: the language's, else the plain one, else any.
-[[nodiscard]] std::optional<std::filesystem::path> stations_file(const std::filesystem::path& folder, const std::string_view language) {
+// The station list: the language's, else the plain one, else any. With
+// `emu`, the electric trains' list (start_kilometers_EMU_<language>.dat),
+// which has the stopping points as well.
+[[nodiscard]] std::optional<std::filesystem::path> stations_file(const std::filesystem::path& folder, const std::string_view language,
+                                                                 const bool emu = false) {
     std::error_code ec;
-    const auto named = folder / ("start_kilometers_" + std::string(language) + ".dat");
+    const std::string base = emu ? "start_kilometers_EMU" : "start_kilometers";
+    const auto named = folder / (base + "_" + std::string(language) + ".dat");
     if (std::filesystem::exists(named, ec)) return named;
-    const auto plain = folder / "start_kilometers.dat";
+    const auto plain = folder / (base + ".dat");
     if (std::filesystem::exists(plain, ec)) return plain;
     std::optional<std::filesystem::path> any;
     for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
         const auto name = entry.path().filename().string();
-        if (name.starts_with("start_kilometers_") && name.ends_with(".dat") && name.find("_EMU_") == std::string::npos) {
+        const bool is_emu = name.find("_EMU") != std::string::npos;
+        if (name.starts_with(base + "_") && name.ends_with(".dat") && is_emu == emu) {
             if (!any || name < any->filename().string()) any = entry.path();
         }
     }
@@ -304,6 +330,24 @@ ZdsRoute load_zds_route(const std::filesystem::path& folder, const std::string_v
         read_speeds(folder / ("speeds" + suffix + ".dat"), n, route.speeds[static_cast<std::size_t>(t)], route);
     }
     if (const auto stations = stations_file(folder, language)) read_stations(*stations, route, route.stations, route.warnings);
+    // The stopping points (з.п., о.п.): only in the electric trains' list,
+    // which repeats the stations (testers 2026-12-03: the converted routes
+    // had no stopping points in F6 and the track control).
+    if (const auto emu = stations_file(folder, language, true)) {
+        std::vector<ZdsStation> all;
+        read_stations(*emu, route, all, route.warnings);
+        const bool had = !route.stations.empty();
+        for (auto& point : all) {
+            const bool known = std::any_of(route.stations.begin(), route.stations.end(), [&](const ZdsStation& s) {
+                return s.name == point.name || s.forward == point.forward;
+            });
+            if (known) continue;
+            point.stop = had;
+            route.stations.push_back(std::move(point));
+        }
+        std::stable_sort(route.stations.begin(), route.stations.end(),
+                         [](const ZdsStation& a, const ZdsStation& b) { return a.forward < b.forward; });
+    }
     return route;
 }
 

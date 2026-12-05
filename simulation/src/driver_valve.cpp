@@ -37,7 +37,7 @@ ValveOutput step_valve_395(ValveState& state, const ValvePosition position, cons
         // Stabiliser: overcharge removal (the DLL's 0.003 atm/s; the real
         // valve's 0.2 atm in 80-120 s with realistic air).
         if (ur > in.charging_pressure && (in.realistic || ur > p)) {
-            ur = (std::max)(ur - (in.realistic ? 0.002f : 0.003f) * dt, in.charging_pressure);
+            ur = (std::max)(ur - (in.realistic ? stabiliser_rate() : 0.003f) * dt, in.charging_pressure);
         } else if (!in.realistic && ur > p) {
             ur -= 0.003f * dt;
         }

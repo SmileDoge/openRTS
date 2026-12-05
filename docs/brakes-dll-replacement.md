@@ -491,10 +491,53 @@ where those fall within what the books give, else the books'. Sources:
 | V: the УР down | 0.22 atm/s | 0.5 → 0.4 MPa in 4–6 s, 0.17–0.25 (p. 102) | 0.22 |
 | VЭ (Va): the УР down | 0.03 atm/s | 0.5 → 0.45 MPa in 15–20 s, 0.025–0.033 (p. 103) | 0.03 |
 | II: the stabiliser | 0.002 atm/s | 6.0 → 5.8 in 80–120 s, 0.0017–0.0025 (air-brakes-real, 9) | 0.002 |
+| II: the УР up | 0.25 atm/s at most | from the space over the equalising piston through the 1.6 mm hole (p. 100); the peak gone in 30–40 s (Крылов 1980, p. 77) | (space − УР) / 15 s: from empty at 5.0 in about 30 s |
 | 254: III, VI | 1, 4 atm | 1.0–1.3, 3.8–4.0 atm (p. 115) | 1, 4 |
 | I: the УР up | 0.18 atm/s at most | through a 1.6 mm hole, no time given (p. 99) | 0.18 |
 | III: the УР after the pipe | 0.1 atm/s | through the 1.6 mm hole, down only (p. 100) | 0.1 |
 | VI: the УР out | 0.4 atm/s | through wide channels, no time given (p. 103) | 0.4 |
+
+**II: the pipe ahead of the УР (2026-12-03, testers).** The reducer's air
+goes into the space over the equalising piston first and into the УР
+after it through the 1.6 mm hole (p. 100); the relay goes by that space.
+While the УР is under the charging pressure (charged from empty, a
+release after braking) the relay holds the pipe at the charging
+pressure and the УР fills behind it at its own rate: the ТМ's needle
+runs ahead of the УР's, the more the shorter the train (a locomotive
+alone: the ТМ at the charge in 2 s, the УР 20 s later; 60 wagons: the
+ТМ ahead some 20 s, then behind). Brakes.dll's pipe goes to max(УР, T)
+in II the same.
+
+**II: the peak over the charging pressure (2026-12-03, testers; the
+books' numbers only).** The reducer, set by the УР, opens the wider the
+further the УР is short of its charge and feeds the space over the piston
+faster than the 1.6 mm hole lets the air on into the УР: the space, and
+the pipe after it, stand over the charging pressure until the УР is there
+(the diagrams of the 394 and the 395-3, Крылов 1980 p. 77, Асадченко 2002
+p. 58). The space is max(T, УР + (MR − УР) × g / (1 + g)), g the УР's
+shortfall in atm; the УР fills from it at (space − УР) / 15 s and is held
+at the charge by the reducer once there. The ВЛ80с (MR 8.7, the charge
+5.2), the pipe at the head over the charge from empty / let off after a
+step of 0.5 / after a full service: alone +2.0 / +0.7 / +1.5 atm, 5
+wagons +1.7 / +0.6 / +1.2, 20 wagons +0.9 / +0.5 / +0.8, 60 wagons +0.2 /
++0.4 / +0.5; at the charge again in about 35 / 15 / 25 s (the diagrams'
+short train: +1.5–2.0 / +0.8–1.3 / +0.5–1.0, 30–40 s, read by hand within
+±0.3). The distributors do not brake on the fall: a 292's ЗР and a
+483's РК charge too slowly to follow the peak (the most the РК of a 483 in
+mountain mode stood over the falling pipe: 0.08 atm, 0.15 applies), and
+the 418 by the pipe's fall (a locomotive without the 483's channels) does
+not count the pipe coming down with the space. With the УР at the charge
+II gives no peak; an overcharge after I is the stabiliser's, as before.
+Brakes.dll's numbers keep its max(УР, T) and its 0.25 atm/s.
+
+**The overcharge let out (sound 136, `kran395lik.wav`).** Brakes.dll
+plays it while its ТМ needle is 0.2 atm over the pipe, its needle
+falling behind the pipe. openRTS's devices: the same, and while II lets
+the pipe's overcharge out through the relay's exhaust (the pipe 0.1 atm
+over what the valve holds; off under 0.02). With the books' numbers the
+needle shows the pipe as it is: the needle's rule alone broke the sound
+into pieces with the pipe's own steps as it fell (testers 2026-12-03, the
+ВЛ80с from I to II).
 
 **The differences** (the user decides on each):
 1. **The charging pressure.** Brakes.dll holds the УР 0.1 atm below the
@@ -543,8 +586,17 @@ on the ВЛ10 from V); a break: lit until the channel fills (the testers: it
 gets there), an emergency the same in under a second; a channel held short
 of the ДТЦ would keep it lit. An overcharge going (a slow fall) and a
 release do not set it off, nor the ЭПТ braking the train by wire with the
-pipe standing (the 483 starts nothing). Where Brakes.dll's brakes work,
-its own 418 stays.
+pipe standing (the 483 starts nothing). With the ЭПТ switched on the lamp
+stays out, as in RTS (2026-12-03, the testers on a ВЛ10 with the ЭПТ: out
+while its switch is on, working again once it is off). Where Brakes.dll's
+brakes work, its own 418 stays.
+
+A locomotive's section with an `.rtseng` (the ВЛ80с, ВЛ80т, ВЛ80к, the
+2ТЭ116, ЧМЭ3, ТЭМ2, ЧС4т, ТЭП70БС of the installation: 617 files) was read
+as no locomotive until 2026-12-03: the `.rtseng`'s Wagon block comes first,
+and the `Type` of one of its lights was taken for the car's. So the car
+menu had no 418 for them and their 418 never worked; the car's type is now
+read from the block's own entries only.
 
 ## The real КЛУБ-У against Brakes.dll's (step 3.5)
 
@@ -565,6 +617,7 @@ Their recordings (the approach to a signal, К282) are not posted yet.
 | The +3 km/h depends on the depot; without it the speed blinks from 97, sounds from 98, whistles over 100 | the same with round limits (the routes' +3 taken off by the game's option) |
 | The ALSN's frequency: no codes off the section's | "50ГЦ" / "25ГЦ" shown by the line's current (DC / AC); no frequency logic |
 | The shunting mode: the signal ahead keeps giving КЖ (the testers' wish) | the shunting mode (МП on Б) shows Б at 60, whatever the codes |
+| К on the cab signal only once the train passes the signal (even on a white shunting aspect), or on the КЛУБ at a change of the codes' frequency | К as soon as the signal that gave КЖ opens without codes (a shunting aspect), before the train passes it. openRTS's since 2026-12-02 (`KlubState::kzh_distance`): that signal keeps giving КЖ until the train is past it (`klub_kzh_until_passed()`, off in the shadow against Brakes.dll); no frequency logic |
 | К282 | not in Brakes.dll |
 | К799: on white only once the speed on white is entered and confirmed | on white at once, at the speed before, while the speed is entered |
 
@@ -724,12 +777,51 @@ Brakes.dll's way above.
   the signal nearer won whatever it asked: a yellow's 60 at the entry
   signal hid the side track's switch limit just past it (testers
   2026-11-28).
-- Not yet: the ALSN's frequency from the map, crossings, К280 / К282, manual tables for stations the database names
+- **The ALSN's frequency** (2026-12-03, the testers' request; Brakes.dll
+  only shows it, by the line at the pantographs): the track's is taken from
+  the route's line under the player's cab, whatever the pantographs (25 Hz
+  under an AC line, 50 under a DC one and off electrified routes; over a
+  wire without voltage, a neutral section, the last one stays). In the ЭК
+  mode the КЛУБ takes the track's and the F key (`KLUB_BFID`) does
+  nothing. Without the ЭК the F key turns it 25, 50, 75, 25 … (the
+  КЛУБ's key sound); at the start it is the track's. Another than the
+  track's for 6 s, the КЛУБ takes no codes: Б after З or Ж, К after КЖ
+  (the signal opened on shunting does not keep КЖ then). The screen shows
+  the frequency taken (25ГЦ, 50ГЦ, 75ГЦ); the log says each change and the
+  codes lost and back.
+- **ВК on К** (2026-12-03): standing on К, the ВК with the РБ held gives Б
+  (Brakes.dll's), and with the РБС held as well (the real КЛУБ-У's, the
+  testers).
+- **The station routes' table** (2026-12-04, the testers' plan: the ЭК's
+  way to the entered track to be its station's route to it, whatever way
+  the switches lie and wherever the train goes; first the table read, then
+  the testers' station schemes as rules, then the search rebuilt on it).
+  The map reads the route database's station routes (rts_server.exe's
+  «Маршруты поездов»: a route from one route point to another, its path
+  the switches in order with the branch each is set to) and lays each on
+  the track (`simulation::StationRoutes`, the server's dispatcher's until
+  then, now shared; the server hands its own laid table to its map).
+  Each way a route runs (`ElectronicMap::routes`, `MapRoute`): its ends
+  (a station track of the map, or an end onto a stretch), the train
+  signals facing its way in order, a track's exit signal up to 30 m past
+  its end included (a route to a track ends at the track's point, a few
+  metres short of it), and the switches it passes off the straight with
+  the ЭК's speeds; `routes_into` / `routes_out_of` a track. Kuban: 828
+  routes, all laid; Kievskij_hod: 3653 routes of 58 stations, all laid
+  (1495 from a line to a track, 1455 from a track to a line, 524 track to
+  track, 164 line to line); Албаши's "Н => НМ1 => 3 путь": Н, НМI, Н3, one
+  facing switch, 43 km/h. The ЭК's search does not take it yet. Routes
+  without a table (ZDS conversions, routes without a route database) have
+  none. `openrts-path-check <root> <route> x --station-routes <station|*>`
+  prints them ("@<file>" for a name in UTF-8); the log line of the map
+  says how many were laid.
+- Not yet: crossings, К280 / К282, manual tables for stations the database names
   otherwise. The log says each change (`КЛУБ ЭК, track 3: target НМ3 in
   1234 m`, `… без ЭК`).
 - Tests: `tests/electronic_map_test.cpp` (Kuban, content: Albashi's tracks
   entered from Староминская, driven through on track 1 to Деревянковка;
-  standing on its track 1 with each other track entered, both ways),
+  standing on its track 1 with each other track entered, both ways; the
+  station routes' table: every route laid, Албаши's route to track 3),
   `tests/klub_test.cpp` (`test_electronic_map`).
 
 ## Open

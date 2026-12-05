@@ -1,4 +1,5 @@
 ﻿#include "launcher.hpp"
+#include "update.hpp"
 
 #include <algorithm>
 #include <array>
@@ -65,6 +66,19 @@
 
 namespace openrts::game {
 namespace {
+
+// A greyed note under a setting, wrapped at the window's (or the column's)
+// edge: the long ones ran past it (testers 2026-11-30, the start menu and
+// the settings cut at their edges).
+void disabled_note(const char* text) {
+#ifdef OPENRTS_HAS_IMGUI
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", text);
+    ImGui::PopTextWrapPos();
+#else
+    (void)text;
+#endif
+}
 
 namespace fs = std::filesystem;
 using viewer::remember;
@@ -663,6 +677,33 @@ struct Launcher::State {
 #ifdef _WIN32
     HANDLE process = nullptr;
 #endif
+
+    // "What's new" (update::parse_changelog): the CHANGELOG.md beside the
+    // program (a build of the sources: the sources'). Shown once for a
+    // version (remembered as "whats_new_seen"): after an update, what changed
+    // since the version before it; never at a player's first start (no RTS
+    // folder chosen yet). The Information tab shows every version, folded.
+    std::vector<update::VersionChanges> whats_new;
+    bool whats_new_all = false;      // every version, folded (the Information tab's)
+    bool whats_new_popup = false;    // opens on the next frame
+    bool whats_new_at_start = true;  // off for --capture
+    bool whats_new_checked = false;
+    std::optional<std::string> updated_from; // --updated <version>
+    std::string whats_new_error;     // no CHANGELOG.md found
+    [[nodiscard]] std::string changelog_text() const {
+        std::error_code error;
+        auto folder = exe_dir;
+        for (int up = 0; up < 5 && !folder.empty(); ++up, folder = folder.parent_path()) {
+            const auto file = folder / "CHANGELOG.md";
+            if (!fs::is_regular_file(file, error)) continue;
+            std::ifstream in(file, std::ios::binary);
+            return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        }
+        return {};
+    }
+    void check_whats_new();
+    void open_whats_new_all();
+    void draw_whats_new_popup();
 
     // openrts-ace (tools/ace): beside the game in a release's tools\, in a
     // build's tools\ace\Release\; empty when neither is there.
@@ -1419,6 +1460,7 @@ struct Launcher::State {
     void draw_single(float height);
     void draw_network(float height);
     void draw_settings(float height);
+    void draw_sound_settings(float height);
     void draw_graphics(float height);
     void draw_info(float height);
     void draw_bar(float button_width, float button_height, float status_height);
@@ -1675,7 +1717,7 @@ void Launcher::State::draw_settings_page() {
     const Rect side{{margin, top}, {margin + side_width, bottom}};
     draw->AddRectFilled(side.min, side.max, rgb(20, 22, 27, 230), 18.0f * scale);
     draw->AddRect(side.min, side.max, card_line, 18.0f * scale);
-    constexpr const char* sections[] = {"Игра и звук", "Графика", "Управление", "Звук", "Улучшения"};
+    constexpr const char* sections[] = {"Игра", "Графика", "Управление", "Звук", "Улучшения"};
     for (int i = 0; i < 5; ++i) {
         const Rect row{{side.min.x + 10.0f * scale, side.min.y + 12.0f * scale + static_cast<float>(i) * 46.0f * scale},
                        {side.max.x - 10.0f * scale, side.min.y + 50.0f * scale + static_cast<float>(i) * 46.0f * scale}};
@@ -1700,7 +1742,7 @@ void Launcher::State::draw_settings_page() {
     switch (settings_section) {
     case 1: draw_graphics(bottom - top - 24.0f * scale); break;
     case 2: draw_info(bottom - top - 24.0f * scale); break;
-    case 3: draw_settings(bottom - top - 24.0f * scale); break;
+    case 3: draw_sound_settings(bottom - top - 24.0f * scale); break;
     case 4: draw_ace_settings(); break;
     default: draw_settings(bottom - top - 24.0f * scale); break;
     }
@@ -2147,7 +2189,7 @@ void Launcher::State::draw_network(const float height) {
         ImGui::Spacing();
         ImGui::SeparatorText(tr("Servers joined before"));
         if (servers.empty()) {
-            ImGui::TextDisabled("%s", tr("none yet"));
+            disabled_note(tr("none yet"));
         } else {
             const auto rows = static_cast<float>((std::min)(servers.size(), servers_kept));
             const float box = rows * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().FramePadding.y * 2.0f;
@@ -2208,9 +2250,18 @@ void Launcher::State::draw_settings(const float height) {
             const float read_width = ImGui::CalcTextSize(read).x + pad;
             const float browse_width = ImGui::CalcTextSize(browse).x + pad;
             const float registry_width = ImGui::CalcTextSize(registry).x + pad;
-            ImGui::SetNextItemWidth(-(read_width + browse_width + registry_width + spacing * 3.0f));
+            // A narrow column (a small window): the buttons under the field,
+            // not cut off at its edge (testers 2026-11-30).
+            const float buttons = read_width + browse_width + registry_width + spacing * 3.0f;
+            const bool narrow = ImGui::GetContentRegionAvail().x < buttons + 160.0f;
+            ImGui::SetNextItemWidth(narrow ? -FLT_MIN : -buttons);
             const bool entered = ImGui::InputText("##root", root_text.data(), root_text.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-            ImGui::SameLine();
+            if (!narrow) ImGui::SameLine();
+            // The next button on this line when it fits, else on the next.
+            const auto beside = [&](const float width) {
+                const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+                if (ImGui::GetItemRectMax().x + spacing + width <= right) ImGui::SameLine();
+            };
             bool chosen = false;
             if (ImGui::Button(browse, {browse_width, 0.0f})) {
                 // The system's folder picker, from the folder given (or the one above it).
@@ -2222,7 +2273,7 @@ void Launcher::State::draw_settings(const float height) {
                     chosen = true;
                 }
             }
-            ImGui::SameLine();
+            beside(registry_width);
             if (ImGui::Button(registry, {registry_width, 0.0f})) {
                 // RTS's own key (MSTS's before it): where the installers put it.
                 const auto folder = core::registered_installation();
@@ -2232,7 +2283,7 @@ void Launcher::State::draw_settings(const float height) {
                     chosen = true;
                 }
             }
-            ImGui::SameLine();
+            beside(read_width);
             if (ImGui::Button(read, {read_width, 0.0f}) || entered || chosen) {
                 set_root(from_utf8(std::string(root_text.data())));
                 scan();
@@ -2275,7 +2326,7 @@ void Launcher::State::draw_settings(const float height) {
                 viewer::set_head_motion(head);
                 remember("head_motion", std::to_string(viewer::head_motion()));
             }
-            ImGui::TextDisabled("%s", tr("(the head nods with speeding up, braking and rail joints and leans in curves; 0: as RTS, the cab only sways)"));
+            disabled_note(tr("(the head nods with speeding up, braking and rail joints and leans in curves; 0: as RTS, the cab only sways)"));
             ImGui::EndTable();
         }
         if (vfs) {
@@ -2284,7 +2335,39 @@ void Launcher::State::draw_settings(const float height) {
             warning(tr("There is no ROUTES folder here: give the build folder."));
         }
         if (registry_missing) warning(tr("Windows's registry names no RTS folder with ROUTES (Microsoft Games\\Train Simulator\\1.0, Path)."));
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    if (ImGui::BeginChild("##settings_files", {0.0f, height}, panel_flags)) {
+#ifdef _WIN32
+        // The settings and the game's log (openrts.log, for a bug report).
+        ImGui::SeparatorText(tr("Settings and log"));
+        if (ImGui::Button(tr("Open the settings and log folder"), {-FLT_MIN, 0.0f}))
+            ShellExecuteW(nullptr, L"open", viewer::user_data_directory().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        hint(utf8(viewer::user_data_directory()).c_str());
         ImGui::Spacing();
+#endif
+        // For developers (viewer_state.hpp): F12 in the game too.
+        ImGui::SeparatorText(tr("For developers"));
+        if (begin_form("##developer_form", label_width)) {
+            form_row(tr("Settings for developers (F12)"));
+            bool developer = viewer::developer_mode();
+            if (ImGui::Checkbox("##developer_mode", &developer)) viewer::set_developer_mode(developer);
+            ImGui::EndTable();
+        }
+        hint(tr("Debug settings and readouts, the Performance tab and the inspector."));
+    }
+    ImGui::EndChild();
+}
+
+// Sound, its own page: the volume, the background and their own sounds,
+// plus the RTS-compatible choices of the rail joints and body motion.
+void Launcher::State::draw_sound_settings(const float height) {
+    if (ImGui::BeginChild("##settings_sound", {0.0f, height}, panel_flags)) {
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float half = (ImGui::GetContentRegionAvail().x - spacing) * 0.5f;
+        const float label_width = std::clamp(half * 0.38f, 170.0f, 260.0f);
         ImGui::SeparatorText(tr("Sound"));
         if (begin_form("##sound_form", label_width)) {
             form_row(tr("Sound"));
@@ -2313,7 +2396,7 @@ void Launcher::State::draw_settings(const float height) {
                 viewer::set_rail_joint_layout(joints == 1 ? simulation::RailJointLayout::rts : simulation::RailJointLayout::openrts);
                 remember("rail_joints", joints == 1 ? "rts" : "openrts");
             }
-            ImGui::TextDisabled("%s", joints == 1 ? tr("(as RTS: a joint every 50 m; on stretches over 2 km four joints 12.5 m apart every 600 m)")
+            disabled_note(joints == 1 ? tr("(as RTS: a joint every 50 m; on stretches over 2 km four joints 12.5 m apart every 600 m)")
                                                   : tr("(25 m rails; on stretches of 1 km or more between switches welded strings of about 800 m with 3 or 4 joints 12.5 m apart between them)"));
             form_row(tr("Body motion"));
             int bodies = viewer::body_motion_model() == simulation::BodyMotionModel::rts ? 1 : 0;
@@ -2323,34 +2406,10 @@ void Launcher::State::draw_settings(const float height) {
                 viewer::set_body_motion_model(bodies == 1 ? simulation::BodyMotionModel::rts : simulation::BodyMotionModel::openrts);
                 remember("body_motion", bodies == 1 ? "rts" : "openrts");
             }
-            ImGui::TextDisabled("%s", bodies == 1 ? tr("(as RTS: one swing that grows with the speed, sideways, up and down)")
+            disabled_note(bodies == 1 ? tr("(as RTS: one swing that grows with the speed, sideways, up and down)")
                                                   : tr("(each body on its own springs over its bogies: the track's errors under each bogie, rail joints and switches, hunting, curves; bounce, pitch, sway, yaw and roll)"));
             ImGui::EndTable();
         }
-    }
-    ImGui::EndChild();
-    ImGui::SameLine();
-
-    if (ImGui::BeginChild("##settings_files", {0.0f, height}, panel_flags)) {
-#ifdef _WIN32
-        // The settings and the game's log (openrts.log, for a bug report).
-        ImGui::SeparatorText(tr("Settings and log"));
-        if (ImGui::Button(tr("Open the settings and log folder"), {-FLT_MIN, 0.0f}))
-            ShellExecuteW(nullptr, L"open", viewer::user_data_directory().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        hint(utf8(viewer::user_data_directory()).c_str());
-        ImGui::Spacing();
-#endif
-        draw_ace_settings();
-        ImGui::Spacing();
-        // For developers (viewer_state.hpp): F12 in the game too.
-        ImGui::SeparatorText(tr("For developers"));
-        if (begin_form("##developer_form", label_width)) {
-            form_row(tr("Settings for developers (F12)"));
-            bool developer = viewer::developer_mode();
-            if (ImGui::Checkbox("##developer_mode", &developer)) viewer::set_developer_mode(developer);
-            ImGui::EndTable();
-        }
-        hint(tr("Debug settings and readouts, the Performance tab and the inspector."));
     }
     ImGui::EndChild();
 }
@@ -2469,7 +2528,17 @@ void Launcher::State::draw_graphics(const float height) {
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.20f, 0.62f, 0.36f, 1.0f});
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.14f, 0.45f, 0.26f, 1.0f});
             }
-            if (ImGui::Button(tr(viewer::graphics_preset_name(which)), {140.0f, 0.0f})) viewer::apply_graphics_preset(g, which);
+            // The last, everything at its most: its name bold and red.
+            const bool warns = viewer::graphics_preset_warns(which);
+            if (warns) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1.0f, 0.22f, 0.18f, 1.0f});
+                if (viewer::bold_font()) ImGui::PushFont(viewer::bold_font());
+            }
+            if (ImGui::Button(tr(viewer::graphics_preset_name(which)), {warns ? 160.0f : 140.0f, 0.0f})) viewer::apply_graphics_preset(g, which);
+            if (warns) {
+                if (viewer::bold_font()) ImGui::PopFont();
+                ImGui::PopStyleColor();
+            }
             if (chosen) ImGui::PopStyleColor(3);
             ImGui::SameLine();
         }
@@ -2485,7 +2554,7 @@ void Launcher::State::draw_graphics(const float height) {
         viewer::draw_own_graphics_presets(own_presets, g, 260.0f);
         ImGui::Spacing();
         // The load's scale, in its colours.
-        ImGui::TextDisabled("%s", tr("The load on the processor (CPU) and the video card (GPU):"));
+        disabled_note(tr("The load on the processor (CPU) and the video card (GPU):"));
         for (const Load load : {Load::none, Load::negligible, Load::medium, Load::above_medium, Load::high, Load::extreme}) {
             ImGui::SameLine();
             ImGui::TextColored(load_colour(load), "%s", tr(load_name(load)));
@@ -2576,7 +2645,7 @@ void Launcher::State::draw_graphics(const float height) {
             group_row("HDR", Load::none, Load::negligible);
             ImGui::Checkbox("##hdr", &g.hdr);
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", tr("tone curve with the experimental renderer"));
+            disabled_note(tr("tone curve with the experimental renderer"));
             if (g.hdr) {
                 const char* curves[] = {tr("none (as RTS)"), "Khronos PBR Neutral", "AgX (punchy)", "ACES", tr("auto: Khronos by day, AgX by night"),
                                         tr("auto: ACES by day, AgX by night")};
@@ -2587,7 +2656,7 @@ void Launcher::State::draw_graphics(const float height) {
                 group_row(tr("Auto exposure"), Load::none, Load::negligible);
                 ImGui::Checkbox("##auto_exposure", &g.auto_exposure.on);
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", tr("the picture gets used to the light, as an eye"));
+                disabled_note(tr("the picture gets used to the light, as an eye"));
                 if (g.auto_exposure.on) {
                     group_row(tr("Auto exposure strength"), Load::none, Load::none);
                     viewer::slider_with_input("##auto_exposure_strength", &g.auto_exposure.strength, 0.0f, 1.0f, "%.2f", "%.2f");
@@ -2601,7 +2670,7 @@ void Launcher::State::draw_graphics(const float height) {
                 group_row(tr("HDR output"), Load::none, Load::negligible);
                 ImGui::Checkbox("##hdr_output", &g.hdr_output);
                 ImGui::SameLine();
-                ImGui::TextDisabled("%s", tr("to an HDR monitor: DirectX 12, HDR on in Windows"));
+                disabled_note(tr("to an HDR monitor: DirectX 12, HDR on in Windows"));
                 if (g.hdr_output) {
                     group_row(tr("Paper white"), Load::none, Load::none);
                     viewer::slider_with_input("##hdr_paper_white", &g.hdr_paper_white, 80.0f, 600.0f, tr("%.0f nits"), "%.0f");
@@ -2663,6 +2732,30 @@ void Launcher::State::draw_graphics(const float height) {
             if (ImGui::RadioButton(tr("low (half resolution, several times faster)"), e.occlusion_low)) e.occlusion_low = true;
             ImGui::SameLine();
             if (ImGui::RadioButton(tr("high##occlusion"), !e.occlusion_low)) e.occlusion_low = false;
+            ImGui::EndDisabled();
+            // The sky seen by rays (effects/ray_sky): rays a pixel, their reach.
+            group_row(tr("The sky's light by rays"), Load::none, e.ray_sky >= 2 ? Load::extreme : e.ray_sky == 1 ? Load::high : Load::none);
+            for (const std::uint32_t count : {0u, 1u, 2u, 4u}) {
+                if (count > 0) ImGui::SameLine();
+                const char* names[] = {"off##sky_rays", "1 ray a pixel", "2 rays a pixel", "", "4 rays a pixel"};
+                if (ImGui::RadioButton(tr(names[count]), e.ray_sky == count)) e.ray_sky = count;
+            }
+            row_note(tr("Rays from every surface into the sky above it: what they meet hides the sky's light and its reflection. A cab is lit by its windows, the ground under a car and a platform under its roof go dark. Only graphics cards with ray tracing (GeForce RTX, Radeon RX 6000 and later, Arc)."));
+            ImGui::BeginDisabled(e.ray_sky == 0);
+            group_row(tr("Sky rays' reach, m"), Load::none, Load::none);
+            viewer::slider_with_input("##sky_rays_reach", &e.ray_sky_reach, 10.0f, 400.0f, "%.0f", "%.0f");
+            row_note(tr("How far a ray looks for what hides the sky: farther finds a hill or a building across the street, and costs more."));
+            group_row(tr("Denoise the rays (SVGF): even light without grain and blotches"), Load::negligible,
+                      e.ray_sky > 0 && e.ray_sky_denoise ? Load::medium : Load::none);
+            ImGui::Checkbox("##sky_denoise", &e.ray_sky_denoise);
+            row_note(tr("Five passes of an edge-aware filter over the rays' light, after its frames are averaged: a wall's corner and a shade's edge stay sharp, the grain between goes. Off: the frames' average alone."));
+            group_row(tr("Light thrown back by rays (lamps, sun, sky)"), Load::negligible, e.ray_bounce ? Load::high : Load::none);
+            ImGui::Checkbox("##sky_bounce", &e.ray_bounce);
+            row_note(tr("The same rays: where one meets a wall, a platform or a desk, their light (the lamps', the cab's, the sun's, as the last frame drew them) lights the surface. A station under its lamps lights the cars at night, the sun on the floor lights the cab. Needs the sky's light by rays."));
+            ImGui::BeginDisabled(!e.ray_bounce);
+            group_row(tr("Light thrown back's strength"), Load::none, Load::none);
+            viewer::slider_with_input("##sky_bounce_strength", &e.ray_bounce_strength, 0.0f, 2.0f, "%.2f", "%.2f");
+            ImGui::EndDisabled();
             ImGui::EndDisabled();
             ImGui::EndTable();
         }
@@ -2853,9 +2946,9 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
         const auto server = address_text();
         const auto who = nick_text();
         ImGui::Text("%s  ·  %s", server.empty() ? tr("no server address") : server.c_str(), who.empty() ? tr("no nick") : who.c_str());
-        ImGui::TextDisabled("%s", tr("The route, the time and the train come from the server."));
+        disabled_note(tr("The route, the time and the train come from the server."));
     } else if (!ready()) {
-        ImGui::TextDisabled("%s", tr("Choose a route and a consist."));
+        disabled_note(tr("Choose a route and a consist."));
     } else if (!consist_used()) {
         const auto what = situation >= 0 ? viewer::trf("situation %s", situations[static_cast<std::size_t>(situation)].c_str())
                                          : std::string(tr("no train"));

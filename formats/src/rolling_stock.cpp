@@ -91,6 +91,29 @@ private:
     return values(text, keyword, {0, text.size()}, display);
 }
 
+// The block `keyword` among `within`'s own entries, not inside a block of
+// its (a light's or a coupling's Type is not the wagon's). A companion's
+// block (.rtseng, .rtswag) comes first in the merged text, so its lights'
+// "Type ( 1.0 )" would be found before the .eng's "Type ( Engine )".
+[[nodiscard]] Values own_values(std::string_view text, std::string_view keyword, TextRange within) {
+    std::size_t from = within.begin;
+    int depth = 0;
+    bool quoted = false;
+    while (const auto found = rts_find(text, keyword, {from, within.end})) {
+        // The brackets open between the last match and this one (its own
+        // "(" included: an own entry stands at depth 1).
+        for (; from < found->begin; ++from) {
+            const char c = text[from];
+            if (c == '"') quoted = !quoted;
+            if (quoted) continue;
+            if (c == '(') ++depth;
+            else if (c == ')') --depth;
+        }
+        if (depth == 1) return Values(text, found);
+    }
+    return Values(text, std::nullopt);
+}
+
 [[nodiscard]] bool contains(std::string_view text, std::optional<TextRange> range, std::string_view word) {
     if (!range) return false;
     return text.substr(range->begin, range->end - range->begin).find(word) != std::string_view::npos;
@@ -166,6 +189,9 @@ void read_brakes(std::string_view text, BrakeEquipment& brakes, std::string& err
         brakes.distributor_script.clear();
     }
     if (auto sensor = values(text, "ortsbrakesensor418"); sensor.found()) brakes.sensor418 = sensor.atof() != 0.0;
+    if (auto empty = values(text, "wagonemptyweight"); empty.found()) brakes.empty_mass = (std::max)(static_cast<float>(empty.quantity()), 0.0f);
+    if (auto full = values(text, "freightweightwhenfull"); full.found())
+        brakes.freight_full_mass = (std::max)(static_cast<float>(full.quantity()), 0.0f);
     brakes.shoe = brake_shoe_from(values(text, "ortsbrakeshoetype").token());
     if (auto force = values(text, "ortsbrakeforce"); force.found()) brakes.realistic_brake_force = (std::max)(static_cast<float>(force.quantity()), 0.0f);
     if (auto add = values(text, "addbrakeforce"); add.found()) brakes.max_brake_force += static_cast<float>(add.quantity());
@@ -506,7 +532,7 @@ void read_exhausts(std::string_view text, TextRange block, EngineDefinition& eng
 
 [[nodiscard]] EngineDefinition read_engine(std::string_view text, TextRange block) {
     EngineDefinition engine;
-    const auto type = values(text, "type", block).token();
+    const auto type = own_values(text, "type", block).token();
     engine.kind = type == "electric" ? EngineKind::electric
         : type == "diesel"           ? EngineKind::diesel
         : type == "steam"            ? EngineKind::steam
@@ -600,7 +626,7 @@ WagonDefinition parse_wagon(const std::string_view bytes) {
     const auto block = rts_find(t, "wagon");
     if (!block) return {.error = "no Wagon block"};
     wagon.name = rts_token(t, block->begin, block->end);
-    const auto type = values(t, "type", *block).token();
+    const auto type = own_values(t, "type", *block).token();
     wagon.kind = type == "freight" ? WagonKind::freight
         : type == "carriage"       ? WagonKind::passenger
         : type == "engine"         ? WagonKind::engine
@@ -691,6 +717,14 @@ WagonDefinition parse_wagon(const std::string_view bytes) {
             wagon.interior_sound = values(t, "soundint", *interior).token();
             if (auto keep = values(t, "donothideextinsalon", *interior); keep.found())
                 wagon.keep_exterior_in_salon = static_cast<std::uint8_t>(read_uint(keep) & 3u);
+        }
+    }
+
+    for (const bool hv : {false, true}) {
+        if (auto c = values(t, hv ? "hvbus" : "smecable", *block); c.found()) {
+            auto& ends = hv ? wagon.hv_bus : wagon.sme_cable;
+            ends[0] = static_cast<std::uint8_t>(c.atof() != 0.0);
+            ends[1] = static_cast<std::uint8_t>(c.atof() != 0.0);
         }
     }
 
@@ -1077,6 +1111,7 @@ ConsistDefinition parse_consist(const std::string_view bytes, const bool preserv
             f.cargo_type = values(t, "freightanimcargotype", anim, preserve_case ? o : t).token();
             if (auto id = values(t, "freightanimcargoid", anim); id.found()) f.cargo_id = rts_atoi(id.here());
             f.raw = std::string(o.substr(anim.begin, anim.end - anim.begin));
+            f.remove = rts_find(t, "freightanimremove", anim).has_value();
             entry.freight.push_back(std::move(f));
         }
         if (!entry.name.empty()) consist.entries.push_back(std::move(entry));

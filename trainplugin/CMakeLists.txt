@@ -11,4 +11,4 @@ add_library(openrts_trainplugin STATIC
     src/native_plugin.cpp)
 openrts_configure_target(openrts_trainplugin)
 target_link_libraries(openrts_trainplugin PUBLIC openrts_simulation openrts_formats openrts_core)
-target_link_libraries(openrts_trainplugin PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(openrts_trainplugin PRIVATE ${CMAKE_DL_LIBS} openrts_text)

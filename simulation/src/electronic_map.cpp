@@ -1,11 +1,15 @@
 #include <openrts/simulation/electronic_map.hpp>
 
 #include <algorithm>
+#include <set>
 #include <cctype>
 #include <cmath>
 #include <optional>
 #include <queue>
 #include <utility>
+
+#include <openrts/simulation/signals.hpp>
+#include <openrts/simulation/station_routes.hpp>
 
 namespace openrts::simulation {
 
@@ -311,7 +315,8 @@ bool ElectronicMap::in_park(const std::string& station, const std::string& park,
     return true;
 }
 
-ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDatabase& database, std::vector<MapSignal> signals) {
+ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDatabase& database, std::vector<MapSignal> signals,
+                             const StationRoutes* laid_table) {
     for (const auto& s : signals) {
         signals_[s.node].push_back({.object = s.object, .offset = s.offset, .forward = s.forward});
         signal_place_[s.object] = s;
@@ -320,6 +325,7 @@ ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDa
 
     constexpr double reach = 10.0; // a route point off its track at most, m
     std::vector<Visit> visits;
+    std::unordered_map<std::size_t, std::size_t> track_of_point; // database.points index -> tracks_
     for (const auto& point : database.points) {
         if (point.type != 2 || !point.point2) continue;
         const auto number = track_number(point.name);
@@ -354,6 +360,7 @@ ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDa
         station_numbers_.insert({track.station, number});
         park_numbers_.insert({track.station, track.park, number});
         numbers_.insert(number);
+        track_of_point[static_cast<std::size_t>(&point - database.points.data())] = tracks_.size();
         tracks_.push_back(std::move(track));
     }
     for (std::size_t t = 0; t < tracks_.size(); ++t)
@@ -432,6 +439,103 @@ ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDa
             if (offset >= length) break;
         }
     }
+
+    // The station routes' table (MapRoute).
+    std::optional<StationRoutes> own;
+    if (!laid_table) own.emplace(StationRoutes::build(network, database));
+    const auto& table = laid_table ? *laid_table : *own;
+    table_routes_ = table.routes().size();
+    for (std::size_t r = 0; r < table.routes().size(); ++r) {
+        const auto& route = table.routes()[r];
+        if (!route.start || !route.end) continue;
+        for (const bool reverse : {false, true}) {
+            if (reverse && (route.data->flags & route_flag::one_way)) continue;
+            const auto first = reverse ? *route.end : *route.start;
+            const auto last = reverse ? *route.start : *route.end;
+            std::size_t alternative = 0;
+            for (const auto p : route.paths) {
+                const auto& laid = reverse ? table.paths()[p].backward : table.paths()[p].forward;
+                if (!laid) continue;
+                MapRoute way{.route = r,
+                             .reverse = reverse,
+                             .alternative = alternative++,
+                             .station = route.data->station,
+                             .name = route.data->name,
+                             .from = table.points()[first].data->name,
+                             .to = table.points()[last].data->name,
+                             .from_line = (table.points()[first].data->flags & point_flag::stretch) != 0,
+                             .to_line = (table.points()[last].data->flags & point_flag::stretch) != 0,
+                             .main_track = (route.data->flags & route_flag::main_track) != 0,
+                             .shunting = (route.data->flags & route_flag::shunting) != 0,
+                             .length = laid->length(),
+                             .leg = *laid};
+                if (const auto it = track_of_point.find(first); it != track_of_point.end()) way.from_track = it->second;
+                if (const auto it = track_of_point.find(last); it != track_of_point.end()) way.to_track = it->second;
+                // The train signals facing its way along each span (half a
+                // metre either side of it: a signal at a node's end), and
+                // up to end_reach past its end: a route to a track ends at
+                // the track's point, a few metres short of its exit signal
+                // (Kievskij_hod's Малоярославец: Н => 1 путь 1536 m, Н1 at
+                // 1541), the ЭК's target on it.
+                std::set<std::uint32_t> seen;
+                for (std::size_t k = 0; k < laid->spans.size(); ++k) {
+                    const auto& span = laid->spans[k];
+                    const auto list = signals_.find(span.node);
+                    if (list == signals_.end()) continue;
+                    const double past = k + 1 == laid->spans.size() ? MapRoute::end_reach : 0.5;
+                    const double low = (std::min)(span.from, span.to) - (span.forward ? 0.5 : past);
+                    const double high = (std::max)(span.from, span.to) + (span.forward ? past : 0.5);
+                    for (const auto& signal : list->second) {
+                        if (signal.forward != span.forward || signal.offset < low || signal.offset > high) continue;
+                        const double along = span.start + std::abs(signal.offset - span.from);
+                        if (seen.insert(signal.object).second) way.signals.push_back({signal.object, along});
+                    }
+                }
+                std::sort(way.signals.begin(), way.signals.end(), [](const auto& a, const auto& b) { return a.distance < b.distance; });
+                for (const auto& junction : laid->junctions) {
+                    const auto* node = network.node(junction.junction);
+                    const float speed = path_speed(node ? node->shape : nullptr, junction.branch, network.sections());
+                    if (speed >= 0.0f) way.turns.push_back({junction.distance, speed, junction.facing});
+                }
+                routes_.push_back(std::move(way));
+            }
+        }
+    }
+}
+
+std::vector<const MapRoute*> ElectronicMap::routes_into(const std::size_t track) const {
+    std::vector<const MapRoute*> out;
+    for (const auto& route : routes_)
+        if (route.to_track == track) out.push_back(&route);
+    std::stable_sort(out.begin(), out.end(), [](const MapRoute* a, const MapRoute* b) { return a->alternative < b->alternative; });
+    return out;
+}
+
+std::vector<const MapRoute*> ElectronicMap::routes_out_of(const std::size_t track) const {
+    std::vector<const MapRoute*> out;
+    for (const auto& route : routes_)
+        if (route.from_track == track) out.push_back(&route);
+    std::stable_sort(out.begin(), out.end(), [](const MapRoute* a, const MapRoute* b) { return a->alternative < b->alternative; });
+    return out;
+}
+
+std::vector<MapSignal> map_signals(const SignalSystem& signals, const std::span<const std::int32_t> item_unit,
+                                   const formats::RouteDatabase& database) {
+    std::vector<MapSignal> out;
+    std::set<std::uint32_t> taken;
+    for (const auto& head : signals.heads()) {
+        if (!head.placed || !head.type || head.type->function != formats::SignalFunction::normal) continue;
+        // A shunting signal (М36) described as a train one: not the map's.
+        if (head.track_item < item_unit.size()) {
+            const auto u = item_unit[head.track_item];
+            if (u >= 0 && static_cast<std::size_t>(u) < database.signal_units.size()
+                && shunting_signal_name(database.signal_units[static_cast<std::size_t>(u)].name))
+                continue;
+        }
+        if (!taken.insert(head.object).second) continue;
+        out.push_back({.object = head.object, .node = head.node, .offset = head.offset, .forward = head.forward});
+    }
+    return out;
 }
 
 std::uint32_t ElectronicMap::line_number(const std::uint32_t node) const {

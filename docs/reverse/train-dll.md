@@ -492,6 +492,23 @@ types 1, 2 and 4).** For each locomotive with a bound DLL (`LocoFlags &
   14 free animation (48), 15 internal light
   (136), 18 texture change (24), 24 chair (108), 25 seat (100). `ByName`
   variants compare `lstrcmpiW` with the object's name (`+8` of activators).
+  openRTS's host answers NULL as RTS for an index of −1 or past the cab's
+  (the DLLs ask so to see whether a cab has one); for a cab it does not know
+  at all (a stale pointer, another section's) it gives an empty object of
+  that kind instead (a switch with two states, a display ranging 0..1) and
+  logs it once: a DLL reading the answer unchecked crashed there in a
+  network game (2026-12-01).
+  The cab's InteriorWindows are mirrored as `Cabin::Windows` (2026-12-02):
+  `State` 1 open as the game has it, `CanBeOpened` from the .sd, and the
+  game keeps a window as it is while a DLL has taken `CanBeOpened` away. A
+  DLL that reads them unchecked (an armrest that opens only by an open
+  window) crashed on the NULL array before. A window is 100 bytes as RTS
+  has it (section 13: `CanBeOpened` +60, `SMSTriggers` +96), not ts.h's
+  92-byte `ActWindow` (triggers at +88), and DLLs step through the array by
+  100: with 92 (2026-12-02) the VL10's second window was read 8 bytes off
+  and the driver's armrest never went up, the open window or not (testers
+  2026-12-03). The armrest goes up only with its side window open, and the
+  window stays open while it is up: RTS the same.
 - **`_RTSGetNamedInteger(sms, 5, name)`** looks the name up in the SMS's
   named triggers; **`_RTSIsSMSTriggerOn`** answers −3 without an SMS, −2
   without its stream table, −4 for an unknown trigger (`0x439548`).
@@ -819,7 +836,19 @@ without compliance and RTS refuses it too.
   projected `Position` lies within 25 px of the cursor, the nearest first,
   and never over a node hit (`0x529124`). The node is drawn as it is posed,
   so a lowered curtain is grabbed low. openRTS: `CabView::pick` tests the
-  nodes of switches drawn away from their rest pose where they are drawn.
+  nodes of switches drawn away from their rest pose where they are drawn,
+  under their parents as drawn too (`CabView::switch_pose`; the VL10's sun
+  visor `STORM2` hangs on `STORM1`: before 2026-12-03 it was tried under
+  `STORM1` at rest, and a visor let down answered only where it had hung
+  at the start; testers). The ray passes through what is not drawn (a
+  lamp out), and a display's surfaces lying on a switch's do not take its
+  click: the VL10's clock winder key `klzavod` wears its backlight
+  `klzavodL`, the same surfaces, a LAMP out by day, and every click went
+  to the backlight (testers 2026-12-03). Automated runs:
+  `OPENRTS_TEST_CAB_PICK=<name>[:<dy>]@<s>,...` clicks a control from the
+  camera's eye at its middle as drawn (a handle dragged `dy` pixels) and
+  logs what was picked and the switch's state; `window/<name>` opens or
+  shuts that InteriorWindow.
 - **CONFIRMED** hints (`0x4121BC`, drawn `0x40FC06`): only while Alt is held
   in the cab, for the control under the cursor: its `StateHints` entry for
   the state (a `KEY` switch's key-out state: the `Hint`), else its `Hint`
@@ -904,6 +933,13 @@ without compliance and RTS refuses it too.
     like a controller (RTS clicks it every frame while held). Upward
     crossings fire `Switched` at once (RTS's check in `0x437E64` only sees
     downward ones; its cab update catches up the others).
+  - **Keys** (`0x437AA4`, `0x414340`, CONFIRMED): a key steps any switch
+    one position, `PRECISE` ones too, and a held key once per KeyDelay;
+    `PRECISE` and `SwitchPrecision` are the mouse's only
+    (`RTSFileReference`). openRTS from v0.48.3 to v0.56.0 dragged a
+    `PRECISE` switch by its keys, 1.5 positions a second: the ВЛ82м's
+    controller (`PRECISE CONTROLLERY`) took some eight presses a position,
+    stood between two and clicked every frame (testers 2026-12-04).
 - **`Switched` fires** from the cab update (`0x52586C`) when `State` differs
   from `SetState` and the switch's animation node has got there (at once
   without a shape); `State` := `SetState`, then `Switched(prev)`. A DLL

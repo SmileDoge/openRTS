@@ -33,7 +33,10 @@ struct KlubScreenInputs {
     float equalising{};         // atm: Engine::UR
     float acceleration{};       // m/s², Wagon::Acceleration
     float milepost{};           // km, Engine::CurrentMilepost
-    float line_frequency{};     // Hz at the pantographs: 0 DC (the ALSN's 50 Hz), else 25 Hz
+    // Hz at the pantographs: 0 DC (the ALSN's 50 Hz), else 25 Hz. Shown
+    // only while the КЛУБ has no frequency of its own (KlubState::frequency:
+    // the route's unknown, Brakes.dll's golden runs).
+    float line_frequency{};
     bool wheelslip = false;     // Engine::WheelSlip
     double day_time{};          // s since midnight
     bool cassette = false;      // KLUB_KASS's switch on

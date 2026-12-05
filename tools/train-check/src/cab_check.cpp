@@ -11,6 +11,7 @@
 #include <optional>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <set>
 #include <string>
@@ -478,6 +479,174 @@ int shape_check(const core::Vfs& vfs, const std::vector<std::string>& args) {
         }
     }
     std::printf("shape: %zu nodes, %zu draws\n", model.matrices.size(), model.draws.size());
+    return 0;
+}
+
+// openrts-train-check <root> --wheel-profile <virtual .s path> [verts
+// [node]]: each WHEELS* node of the nearest level: its axle's height, its
+// geometry's box in its own space, and across the wheel (|x| in 1 cm bands)
+// the largest radius about the axle, to tell the tread from the flange.
+int wheel_profile(const core::Vfs& vfs, const std::vector<std::string>& args) {
+    const auto path = args.empty() ? std::nullopt : core::VirtualPath::parse(args[0]);
+    if (!path) {
+        std::fprintf(stderr, "--wheel-profile <virtual path of a .s> [verts [node]]\n");
+        return 2;
+    }
+    const auto body = formats::load_binary_shape_body(vfs, *path);
+    if (!body.ok()) {
+        std::fprintf(stderr, "shape: %s\n", body.error.c_str());
+        return 2;
+    }
+    const auto model = formats::parse_binary_shape_model(*body.body);
+    const auto wheels = formats::shape_wheels(model);
+    for (std::size_t m = 0; m < wheels.size(); ++m) {
+        if (!wheels[m].drawn()) continue;
+        std::array<float, 3> lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        std::map<int, std::pair<float, int>> bands; // |x| cm: the largest radius, vertices
+        for (const auto& draw : model.draws) {
+            if (draw.level != 0 || draw.matrix_index != static_cast<std::int32_t>(m)) continue;
+            for (std::uint32_t k = 0; k < draw.index_count && draw.first_index + k < model.indices.size(); ++k) {
+                const auto index = model.indices[draw.first_index + k];
+                if (index >= model.vertices.size()) continue;
+                const auto& p = model.vertices[index].position;
+                for (int c = 0; c < 3; ++c) {
+                    lo[c] = (std::min)(lo[c], p[c]);
+                    hi[c] = (std::max)(hi[c], p[c]);
+                }
+                auto& band = bands[static_cast<int>(std::lround(std::abs(p[0]) * 100.0f))];
+                band.first = (std::max)(band.first, std::hypot(p[1], p[2]));
+                ++band.second;
+            }
+        }
+        // The axle along the car (the translations up the chain, as TrainView's).
+        float along = 0.0f;
+        for (std::size_t n = m, guard = 0; n < model.matrices.size() && guard <= model.matrices.size(); ++guard) {
+            along += model.matrices[n].values[11];
+            const auto parent = n < model.hierarchy.size() ? model.hierarchy[n] : -1;
+            if (parent < 0) break;
+            n = static_cast<std::size_t>(parent);
+        }
+        std::printf("%s (node %zu): axle %.3f at z %.3f, tread %.3f; x %.3f..%.3f y %.3f..%.3f z %.3f..%.3f\n", model.matrices[m].name.c_str(),
+                    m, wheels[m].axle, along, wheels[m].tread, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+        for (const auto& [cm, band] : bands)
+            if (band.first > 0.2f) std::printf("  |x| %.2f: r %.3f (%d)\n", cm / 100.0f, band.first, band.second);
+        // "verts [node]": the first node's points (or that node's; x >= 0)
+        // once each.
+        const bool this_node = args.size() < 3 || std::strtoul(args[2].c_str(), nullptr, 10) == m;
+        if (args.size() > 1 && args[1] == "verts" && this_node) {
+            std::set<std::array<int, 3>> seen;
+            for (const auto& draw : model.draws) {
+                if (draw.level != 0 || draw.matrix_index != static_cast<std::int32_t>(m)) continue;
+                for (std::uint32_t k = 0; k < draw.index_count && draw.first_index + k < model.indices.size(); ++k) {
+                    const auto index = model.indices[draw.first_index + k];
+                    if (index >= model.vertices.size()) continue;
+                    const auto& p = model.vertices[index].position;
+                    if (p[0] < 0.0f) continue;
+                    const std::array<int, 3> key{static_cast<int>(std::lround(p[0] * 1000.0f)), static_cast<int>(std::lround(p[1] * 1000.0f)),
+                                                 static_cast<int>(std::lround(p[2] * 1000.0f))};
+                    if (seen.insert(key).second)
+                        std::printf("    %.3f %.3f %.3f  r %.3f  uv %.3f %.3f\n", p[0], p[1], p[2], std::hypot(p[1], p[2]),
+                                    model.vertices[index].uv[0], model.vertices[index].uv[1]);
+                }
+            }
+            break;
+        }
+    }
+    return 0;
+}
+
+// openrts-train-check <root> --wheels [all] [margin m]: every .eng and .wag
+// of TRAINS/TRAINSET, how the viewer puts it on the rails (TrainView's lift:
+// the axle node, WheelRadius against the drawn wheel), by the rule before
+// 2026-12-03 (the drawn wheel's half height, only a WheelRadius larger by
+// over 5 cm) and the one now (formats::rail_radius: the tread, either way).
+// Prints the cars whose lift changes (all of them with `all`), a summary
+// and how far the drawn treads are from WheelRadius.
+int wheel_survey(const core::Vfs& vfs, const std::vector<std::string>& args) {
+    const bool all = std::find(args.begin(), args.end(), "all") != args.end();
+    float margin = formats::rail_radius_margin;
+    for (const auto& arg : args)
+        if (arg != "all") margin = static_cast<float>(std::atof(arg.c_str()));
+    std::map<int, std::size_t> off_by; // cm: cars
+    std::size_t no_tread = 0;
+    constexpr float rail_top = 0.325f; // TrainView's
+    const auto set = core::VirtualPath::parse("TRAINS/TRAINSET");
+    if (!set) return 2;
+    std::size_t cars = 0, measured = 0, changed = 0, lower = 0, higher = 0;
+    std::map<std::string, std::vector<formats::ShapeWheel>> shapes; // by shape key
+    std::printf("%-58s %6s %6s %6s %7s %7s %7s\n", "car", "radius", "half", "tread", "lift", "now", "change");
+    for (const auto& folder : vfs.list(*set)) {
+        if (!folder.directory) continue;
+        const std::string folder_name(folder.path.filename());
+        for (const auto& entry : vfs.list(folder.path)) {
+            const std::string name(entry.path.filename());
+            if (entry.directory || name.size() < 5) continue;
+            const auto ext = core::fold_case(name.substr(name.size() - 4));
+            if (ext != ".eng" && ext != ".wag") continue;
+            const auto stem = name.substr(0, name.size() - 4);
+            const auto wagon = formats::load_wagon(vfs, folder_name, stem, ext == ".eng");
+            if (!wagon.ok() || wagon.shape.empty()) continue;
+            ++cars;
+            const auto shape = core::VirtualPath::parse(folder.path.str() + "/" + wagon.shape);
+            if (!shape) continue;
+            auto found = shapes.find(shape->key());
+            if (found == shapes.end()) {
+                std::vector<formats::ShapeWheel> wheels;
+                if (const auto body = formats::load_binary_shape_body(vfs, *shape); body.ok()) {
+                    const auto model = formats::parse_binary_shape_model(*body.body);
+                    wheels = formats::shape_wheels(model);
+                    // The axle node as TrainView picks it: the first node of
+                    // each WHEELS* name, the lowest of them; its wheel first.
+                    std::vector<std::string> names;
+                    std::size_t axle = model.matrices.size();
+                    for (std::size_t m = 0; m < model.matrices.size() && !wheels.empty(); ++m) {
+                        const auto lowered = core::fold_case(model.matrices[m].name);
+                        if (!lowered.starts_with("wheels") || std::find(names.begin(), names.end(), lowered) != names.end()) continue;
+                        names.push_back(lowered);
+                        if (axle == model.matrices.size() || wheels[m].axle < wheels[axle].axle) axle = m;
+                    }
+                    if (axle < wheels.size()) {
+                        const auto chosen = wheels[axle];
+                        wheels = {chosen};
+                    } else {
+                        wheels.clear();
+                    }
+                }
+                found = shapes.emplace(shape->key(), std::move(wheels)).first;
+            }
+            if (found->second.empty()) continue;
+            const auto& wheel = found->second.front();
+            ++measured;
+            const float radius = wagon.wheel_radius;
+            // Before: half the drawn height, a larger WheelRadius only.
+            float before = radius;
+            if (wheel.drawn()) {
+                const float height = wheel.high - wheel.low;
+                if (height > 0.3f && height < 2.0f) {
+                    const float half = 0.5f * height;
+                    if (radius <= 0.05f || radius - half > 0.05f) before = half;
+                }
+            }
+            // Now: formats::rail_radius (the tread, either way).
+            const float now = formats::rail_radius(wheel, radius, margin).radius;
+            if (wheel.tread > 0.15f && radius > 0.05f) ++off_by[static_cast<int>(std::lround((wheel.tread - radius) * 100.0f))];
+            else ++no_tread;
+            const auto lift = [&](const float r) { return r > 0.05f ? std::clamp(rail_top - (wheel.axle - r), 0.1f, 0.5f) : 0.0f; };
+            const float a = lift(before), b = lift(now);
+            const bool differs = std::abs(a - b) > 0.005f;
+            if (differs) {
+                ++changed;
+                if (b < a) ++lower;
+                else ++higher;
+            }
+            if (differs || all)
+                std::printf("%-58s %6.3f %6.3f %6.3f %7.3f %7.3f %+7.3f\n", (folder_name + "/" + name).c_str(), radius,
+                            wheel.drawn() ? 0.5f * (wheel.high - wheel.low) : 0.0f, wheel.tread, a, b, b - a);
+        }
+    }
+    std::printf("cars %zu, with a drawn axle %zu; the lift changes on %zu (%zu lower, %zu higher)\n", cars, measured, changed, lower, higher);
+    std::printf("the tread less WheelRadius (cm: cars); %zu without a tread or WheelRadius\n", no_tread);
+    for (const auto& [cm, count] : off_by) std::printf("  %+d: %zu\n", cm, count);
     return 0;
 }
 

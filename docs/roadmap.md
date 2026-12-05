@@ -846,3 +846,18 @@ English in the code and go through `tr()` (`viewer/src/ui_text`): the key is
 the English text, a `label##id` keeps its id, unknown text passes through.
 New UI text needs a line in the Russian table there. MSVC compiles with
 `/utf-8` so the Russian literals stay UTF-8.
+
+Since 2026-12-03 the tables live in the library `openrts_text`
+(`ui/src/text*.cpp`, no ImGui) and the logs follow the language too:
+the server's log and answers (`text_server.cpp`, `text_console.cpp`) and
+the game's log, its console (Ctrl+F2) and `openrts.log` (`text_log_*.cpp`).
+A log line is `trf("English format", ...)`; its Russian keeps the format's
+`%` conversions in their order. `tests/ui_text_test.cpp` reads every
+`tr`/`trf` key in `server/src`, `viewer/src`, `renderer/src`, `audio/src`
+and `trainplugin/src` and fails on one with no Russian, or on a Russian
+text whose conversions differ. Left English: lines other programs read
+(`status: …` for the launcher, placement files), the command lines' usage,
+developer dumps (debug variables, check modes) and the crash report. The
+console colours a line by its words, Russian ones too: an error says
+«ошибка», «не удалось» or «сбой», a warning «не найден», «неизвестн…»,
+«пропущен», «нельзя» and the like (`classify_log_line`).

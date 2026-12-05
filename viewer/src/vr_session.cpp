@@ -26,6 +26,8 @@
 
 #include <openrts/renderer/depth.hpp>
 
+#include "ui_text.hpp"
+
 namespace openrts::viewer {
 namespace {
 
@@ -63,7 +65,7 @@ bool ok(const XrResult r, const char* what, std::string* error = nullptr) {
     if (XR_SUCCEEDED(r)) return true;
     const auto text = std::string(what) + " failed (" + std::to_string(static_cast<int>(r)) + ")";
     if (error) *error = text;
-    std::cerr << "VR: " << text << std::endl;
+    std::cerr << trf("VR: %s failed (%d)", what, static_cast<int>(r)) << std::endl;
     return false;
 }
 
@@ -80,6 +82,9 @@ struct VrSession::Impl {
     ID3D11Device* d3d = nullptr;
     ID3D11DeviceContext* d3d_context = nullptr;
     bool running = false, ended = false, frame_begun = false;
+    // start_fake: no runtime; frames counted, the first idle ones not drawn.
+    bool fake = false;
+    std::uint32_t fake_idle = 0, fake_frames = 0;
     XrFrameState frame_state{XR_TYPE_FRAME_STATE};
     std::string runtime;
     struct EyeData {
@@ -348,10 +353,53 @@ std::unique_ptr<VrSession> VrSession::start(const WGPUInstance wgpu_instance, co
         e.eye.colour = wgpuTextureCreateView(e.eye.colour_texture, nullptr);
     }
     s.make_targets();
-    std::cout << "VR: " << s.runtime << ", " << count << " eyes of " << (count ? s.eyes[0].eye.width : 0) << " x "
-              << (count ? s.eyes[0].eye.height : 0) << std::endl;
+    std::cout << trf("VR: %s, %u eyes of %u x %u", s.runtime.c_str(), count, count ? s.eyes[0].eye.width : 0u,
+                     count ? s.eyes[0].eye.height : 0u)
+              << std::endl;
     return made;
 }
+
+std::unique_ptr<VrSession> VrSession::start_fake(const WGPUDevice device, const WGPUTextureFormat colour_format, const std::uint32_t width,
+                                                 const std::uint32_t height, const std::uint32_t idle_frames) {
+    std::unique_ptr<VrSession> made(new VrSession());
+    auto& s = *made->impl_;
+    s.device = device;
+    s.format = colour_format;
+    s.fake = true;
+    s.fake_idle = idle_frames;
+    s.running = true;
+    s.runtime = "openRTS fake headset";
+    // A Quest 3's fields (tangents of the half angles), the eyes 64 mm apart.
+    constexpr float outer = 1.0f, inner = 0.84f, up = 0.94f, down = -1.06f, half_ipd = 0.032f;
+    s.eyes.resize(2);
+    for (std::size_t i = 0; i < 2; ++i) {
+        auto& e = s.eyes[i];
+        e.eye.width = (std::max)(width, 16u);
+        e.eye.height = (std::max)(height, 16u);
+        const bool left = i == 0;
+        e.eye.pose = glm::translate(glm::mat4{1.0f}, glm::vec3{left ? -half_ipd : half_ipd, 0.0f, 0.0f});
+        e.eye.left = left ? -outer : -inner;
+        e.eye.right = left ? inner : outer;
+        e.eye.up = up;
+        e.eye.down = down;
+        const WGPUTextureDescriptor colour{
+            .usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc,
+            .dimension = WGPUTextureDimension_2D,
+            .size = {e.eye.width, e.eye.height, 1},
+            .format = colour_format,
+            .mipLevelCount = 1,
+            .sampleCount = 1,
+        };
+        e.eye.colour_texture = wgpuDeviceCreateTexture(device, &colour);
+        e.eye.colour = wgpuTextureCreateView(e.eye.colour_texture, nullptr);
+    }
+    s.make_targets();
+    std::cout << "VR: " << s.runtime << ", 2 eyes of " << s.eyes[0].eye.width << " x " << s.eyes[0].eye.height << ", the first "
+              << idle_frames << " frames not drawn" << std::endl;
+    return made;
+}
+
+bool VrSession::fake() const noexcept { return impl_->fake; }
 
 std::size_t VrSession::eye_count() const noexcept { return impl_->eyes.size(); }
 const VrSession::Eye& VrSession::eye(const std::size_t i) const { return impl_->eyes[i].eye; }
@@ -360,6 +408,11 @@ const std::string& VrSession::runtime() const noexcept { return impl_->runtime; 
 
 bool VrSession::begin_frame() {
     auto& s = *impl_;
+    if (s.fake) {
+        if (s.fake_frames++ < s.fake_idle) return false;
+        s.make_targets();
+        return true;
+    }
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
     while (xrPollEvent(s.instance, &event) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
@@ -450,6 +503,10 @@ void VrSession::eye_done(const std::size_t i, const std::uint64_t submission) {
     // swapchain's image on the GPU.
     const WGPUSubmissionIndex index = submission;
     wgpuDevicePoll(s.device, true, &index);
+    if (s.fake) {
+        e.drawn = true;
+        return;
+    }
     std::uint32_t image = 0;
     if (!ok(xrAcquireSwapchainImage(e.swapchain, nullptr, &image), "xrAcquireSwapchainImage")) return;
     XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
@@ -462,7 +519,7 @@ void VrSession::eye_done(const std::size_t i, const std::uint64_t submission) {
 
 void VrSession::end_frame() {
     auto& s = *impl_;
-    if (!s.frame_begun) return;
+    if (s.fake || !s.frame_begun) return;
     s.frame_begun = false;
     std::vector<XrCompositionLayerProjectionView> views(s.eyes.size(), {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW});
     bool all = !s.eyes.empty();

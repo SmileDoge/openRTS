@@ -1,5 +1,6 @@
 #include "gui.hpp"
 
+#include <iostream>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -19,6 +20,7 @@
 #include <openrts/formats/zds_route.hpp>
 
 #include "convert.hpp"
+#include "signal_set.hpp"
 #include "scenery.hpp"
 #include "file_dialog.hpp"
 #include "layout.hpp"
@@ -174,12 +176,25 @@ struct State {
 
     void load() {
         std::string why;
-        install = find_zds(why);
-        if (!install) {
-            install_problem = why;
-        } else {
-            routes = zds_routes(*install);
+        std::cout << "zds: looking for ZDSimulator" << std::endl;
+        // A failure here (a Steam library that cannot be read, a name the
+        // file system refuses) leaves the window without ZDS, with the why,
+        // not a crash (testers 2026-12-02: 0xE06D7363 before the first line).
+        try {
+            install = find_zds(why);
+            if (!install) {
+                install_problem = why;
+            } else {
+                std::cout << "zds: ZDSimulator in " << utf8(install->game) << ", reading its routes" << std::endl;
+                routes = zds_routes(*install);
+            }
+        } catch (const std::exception& e) {
+            install_problem = std::string("could not read it: ") + e.what();
+            install.reset();
+            routes.clear();
         }
+        std::cout << "zds: ZDSimulator " << (install ? utf8(install->game) : "not found: " + install_problem) << ", " << routes.size() << " routes"
+                  << std::endl;
         // The RTS folder: the converter's own choice, the menu's, the registry's.
         fs::path folder;
         for (const char* key : {"zds_root", "root"}) {
@@ -191,7 +206,9 @@ struct State {
         if (folder.empty()) {
             if (const auto registered = core::registered_installation()) folder = *registered;
         }
+        std::cout << "zds: RTS folder " << utf8(folder) << std::endl;
         set_root(folder);
+        std::cout << "zds: " << environments.size() << " RTS routes for the sky" << std::endl;
         if (const auto value = remembered("zds_place")) {
             place = custom_place;
             const auto list = places();
@@ -202,10 +219,12 @@ struct State {
         if (const auto value = remembered("zds_longitude")) longitude = std::atof(value->c_str());
         destination = remembered("zds_destination").value_or("mod") == "routes" ? Destination::routes : Destination::mod;
         if (const auto value = remembered("zds_route")) {
+            std::cout << "zds: the last route " << *value << std::endl;
             for (std::size_t i = 0; i < routes.size(); ++i)
                 if (routes[i].name == *value) choose_route(static_cast<int>(i));
         }
         if (route < 0 && !routes.empty()) choose_route(0);
+        std::cout << "zds: started" << std::endl;
     }
 
     void set_root(const fs::path& folder) {
@@ -273,6 +292,8 @@ struct State {
         request.route_id = route_id.data();
         request.name = name.data();
         if (environment >= 0) request.environment_from = environments[static_cast<std::size_t>(environment)].folder;
+        // The signals of the installation's Kuban_RTS (signal_set.hpp).
+        request.signals_from = default_signal_route(root);
         request.origin = *origin();
         request.place = place_text();
         // RTS's own ROUTES: what RTS reads (DXT1, plain RGBA, UTF-16 shapes).
@@ -284,6 +305,7 @@ struct State {
         }
         request.progress = [shared = progress](const std::string& stage, const double fraction) {
             const std::lock_guard lock(shared->mutex);
+            if (shared->stage != stage) std::cout << "zds: " << stage << std::endl;
             shared->stage = stage;
             shared->fraction = fraction;
         };
@@ -296,6 +318,8 @@ struct State {
         remember("zds_latitude", std::to_string(latitude));
         remember("zds_longitude", std::to_string(longitude));
         remember("zds_destination", destination == Destination::mod ? "mod" : "routes");
+        std::cout << "zds: converting " << request.source.name << " to " << utf8(routes_folder()) << ", textures for "
+                  << (destination == Destination::routes ? "RTS" : "openRTS") << ", " << request.place << std::endl;
         job = std::async(std::launch::async, [request] { return convert(request); });
     }
 
@@ -309,6 +333,7 @@ struct State {
         }
         request.progress = [shared = progress](const std::string& stage, const double fraction) {
             const std::lock_guard lock(shared->mutex);
+            if (shared->stage != "game content: " + stage) std::cout << "zds: " << "game content: " + stage << std::endl;
             shared->stage = "game content: " + stage;
             shared->fraction = fraction;
         };
@@ -334,6 +359,8 @@ struct State {
     void poll() {
         if (!job.valid() || job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         result = job.get();
+        std::cout << "zds: done, " << (result->ok() ? "ok" : "failed: " + result->error) << ", " << utf8(result->folder) << std::endl;
+        for (const auto& line : result->lines) std::cout << "  " << line << std::endl;
         general.reset();
         if (!result->ok()) return;
         if (result->library_only) {

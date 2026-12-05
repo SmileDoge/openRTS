@@ -38,6 +38,8 @@ int brakes_survey(const core::Vfs& vfs);
 int cab_check(const core::Vfs& vfs, const std::vector<std::string>& args);
 int shape_check(const core::Vfs& vfs, const std::vector<std::string>& args);
 int prim_flags_check(const core::Vfs& vfs, const std::vector<std::string>& args);
+int wheel_survey(const core::Vfs& vfs, const std::vector<std::string>& args);
+int wheel_profile(const core::Vfs& vfs, const std::vector<std::string>& args);
 }
 
 namespace {
@@ -104,7 +106,7 @@ int brake_ratio(const core::Vfs& vfs, const std::vector<std::string>& folders) {
     return 0;
 }
 
-// --charge <wagons> <folder/eng>[!] ... <folder/wag> [--realistic]: the
+// --charge <wagons> <folder/eng>[!] ... <folder/wag> [--realistic] [--auto-mode]: the
 // engines (the first is the master, keyboard driven, no DLL) and `wagons`
 // of the wagon, standing; how long the air takes (docs/train.md): from
 // empty, and released after VI with the pipe empty. The cars' times: the
@@ -114,7 +116,10 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     const auto realistic_flag = std::find(args.begin(), args.end(), "--realistic");
     const bool realistic = realistic_flag != args.end();
     if (realistic) args.erase(realistic_flag);
-    (void)realistic;
+    // --auto-mode: the freight cars' auto mode 265А-1 (TrainSettings::freight_auto_mode).
+    const auto auto_flag = std::find(args.begin(), args.end(), "--auto-mode");
+    const bool auto_mode = auto_flag != args.end();
+    if (auto_mode) args.erase(auto_flag);
     // --condition <1..10>: the brakes' condition (seed 1); at the end the
     // pipe's fall in III and IV.
     int condition = 0;
@@ -123,7 +128,7 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         args.erase(flag, flag + 2);
     }
     if (args.size() < 3) {
-        std::fprintf(stderr, "--charge <wagons> <folder/eng>[!] ... <folder/wag> [--realistic] [--condition <1..10>]\n");
+        std::fprintf(stderr, "--charge <wagons> <folder/eng>[!] ... <folder/wag> [--realistic] [--auto-mode] [--condition <1..10>]\n");
         return 2;
     }
     const auto count = static_cast<std::size_t>(std::atoi(args[0].c_str()));
@@ -161,6 +166,7 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     }
     auto network = simulation::straight_test_track(length + 2000.0);
     simulation::Train train(cars);
+    train.set_freight_auto_mode(auto_mode);
     if (condition > 0) train.set_brake_condition(condition, 1u);
     std::string error;
     if (!network || !train.place(*network, 1, length + 100.0, true, &error)) {
@@ -172,8 +178,8 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         std::fprintf(stderr, "no engine to drive\n");
         return 2;
     }
-    std::printf("train: %zu cars (%zu wagons), %.0f t, %.0f m; %s air\n", cars.size(), count, mass / 1000.0, train.length(),
-                "realistic");
+    std::printf("train: %zu cars (%zu wagons), %.0f t, %.0f m; %s air%s\n", cars.size(), count, mass / 1000.0, train.length(),
+                realistic ? "realistic" : "RTS", auto_mode ? ", the freight cars' auto mode" : "");
     const auto n = train.cars().size();
     // The run: until every figure came or 30 min; a line every 30 s.
     const auto run = [&](const char* what) {
@@ -213,19 +219,31 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     run("from empty, the valve in II:");
     // Charged for 10 min more, then VI for 40 s, then II.
     for (int k = 0; k < static_cast<int>(600.0 / simulation::train_step); ++k) train.step();
+    // VI: the emergency wave as Крылов's brake wave (below): the train's
+    // length over the time to the last car's cylinder filling (0.05 atm).
     driver->brake = simulation::DriverHandles::BrakeHandle::emergency;
-    for (int k = 0; k < static_cast<int>(40.0 / simulation::train_step); ++k) train.step();
-    std::printf("after 40 s of VI: head pipe %.2f, tail pipe %.2f, tail aux %.2f, tail cylinder %.2f\n", train.cars().front().pipe,
+    double emergency_filling = -1.0;
+    for (int k = 0; k < static_cast<int>(40.0 / simulation::train_step); ++k) {
+        train.step();
+        if (emergency_filling < 0.0 && train.cars().back().cylinder > 0.05f) emergency_filling = (k + 1) * simulation::train_step;
+    }
+    std::printf("after 40 s of VI: head pipe %.2f, tail pipe %.2f, tail aux %.2f, tail cylinder %.2f", train.cars().front().pipe,
                 train.cars().back().pipe, train.cars().back().auxiliary, train.cars().back().cylinder);
+    if (emergency_filling > 0.0) std::printf("; the emergency wave %.0f m/s (the last car at %.2f s)", train.length() / emergency_filling, emergency_filling);
+    std::printf("\n");
     driver->brake = simulation::DriverHandles::BrakeHandle::running;
     run("released after VI, the valve in II:");
     // The service brake wave: charged 10 min more, then V for 1.6 s (the
-    // pipe down about 0.4) and III; when each wagon's cylinder passes 0.1,
-    // and the wave's speed from the first wagon to the last (Крылов: a
-    // 292-001's 120 m/s, a 483's 270).
+    // pipe down about 0.4) and III; when each wagon's cylinder passes 0.1.
+    // The wave as Крылов (§10, p. 23) gives it: the brake pipe's length
+    // over the time from the handle put to braking to the air starting into
+    // the last car's cylinder (here 0.05 atm in it); a 292-001's train 120
+    // m/s, a 483's 270 (table 9; 290 in emergency). Until 2026-12-04 only
+    // the speed from the first wagon to the last ("along the wagons", the
+    // head's delay left out, about 385 m/s with 483s), still printed.
     for (int k = 0; k < static_cast<int>(600.0 / simulation::train_step); ++k) train.step();
     driver->brake = simulation::DriverHandles::BrakeHandle::service;
-    std::vector<double> applied(n, -1.0);
+    std::vector<double> applied(n, -1.0), filling(n, -1.0);
     double time = 0.0;
     while (time < 60.0) {
         if (time >= 1.6 && driver->brake == simulation::DriverHandles::BrakeHandle::service) {
@@ -233,8 +251,10 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         }
         train.step();
         time += simulation::train_step;
-        for (std::size_t k = 0; k < n; ++k)
+        for (std::size_t k = 0; k < n; ++k) {
             if (applied[k] < 0.0 && train.cars()[k].cylinder > 0.1f) applied[k] = time;
+            if (filling[k] < 0.0 && train.cars()[k].cylinder > 0.05f) filling[k] = time;
+        }
     }
     const std::size_t first = n - count, last = n - 1;
     float least = 99.0f, most = 0.0f;
@@ -243,9 +263,11 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         most = (std::max)(most, train.cars()[k].cylinder);
     }
     const double span = std::abs(train.cars()[first].offset - train.cars()[last].offset);
+    const double pipe_length = train.length();
     std::printf("service step (V 1.6 s, then III): first wagon brakes at %.2f s, the middle one at %.2f s, the last at %.2f s",
                 applied[first], applied[(first + last) / 2], applied[last]);
-    if (applied[first] >= 0.0 && applied[last] > applied[first]) std::printf("; the wave %.0f m/s over %.0f m", span / (applied[last] - applied[first]), span);
+    if (filling[last] > 0.0) std::printf("; the wave %.0f m/s (%.0f m in %.2f s)", pipe_length / filling[last], pipe_length, filling[last]);
+    if (applied[first] >= 0.0 && applied[last] > applied[first]) std::printf(", along the wagons %.0f m/s", span / (applied[last] - applied[first]));
     std::printf("; after 60 s the wagons' cylinders %.2f..%.2f\n", least, most);
     // Full service (V until the УР is 1.5 down, then III), then II: the
     // first and last wagons' cylinders to 90 % of where they end, and the
@@ -256,7 +278,7 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     const float charged_ur = driver->equalising;
     driver->brake = simulation::DriverHandles::BrakeHandle::service;
     std::vector<std::vector<float>> history(n);
-    std::vector<double> first_applied(n, -1.0);
+    std::vector<double> first_applied(n, -1.0), first_filling(n, -1.0);
     time = 0.0;
     while (time < 90.0) {
         if (driver->brake == simulation::DriverHandles::BrakeHandle::service && driver->equalising <= charged_ur - 1.5f) {
@@ -267,6 +289,7 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         for (std::size_t k = 0; k < n; ++k) {
             history[k].push_back(train.cars()[k].cylinder);
             if (first_applied[k] < 0.0 && train.cars()[k].cylinder > 0.1f) first_applied[k] = time;
+            if (first_filling[k] < 0.0 && train.cars()[k].cylinder > 0.05f) first_filling[k] = time;
         }
     }
     const auto to90 = [&](const std::size_t k) {
@@ -277,21 +300,33 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     };
     std::printf("full service: the wagons' cylinders %.2f (first) .. %.2f (last); to 90 %% of it: first %.1f s, last %.1f s",
                 history[first].back(), history[last].back(), to90(first), to90(last));
+    if (first_filling[last] > 0.0) std::printf("; the wave %.0f m/s", pipe_length / first_filling[last]);
     if (first_applied[first] >= 0.0 && first_applied[last] > first_applied[first])
-        std::printf("; the wave %.0f m/s", span / (first_applied[last] - first_applied[first]));
+        std::printf(", along the wagons %.0f m/s", span / (first_applied[last] - first_applied[first]));
     std::printf("\n");
+    // II: when each wagon's cylinder is released (< 0.4), and the release
+    // wave as the brake wave: the pipe's length over the time from the
+    // handle in II to the last car's cylinder starting to fall (0.05 below
+    // where it stood); along the wagons by the release as before.
     driver->brake = simulation::DriverHandles::BrakeHandle::running;
-    std::vector<double> released(n, -1.0);
+    std::vector<double> released(n, -1.0), releasing(n, -1.0);
+    std::vector<float> held(n);
+    for (std::size_t k = 0; k < n; ++k) held[k] = train.cars()[k].cylinder;
     time = 0.0;
     while (time < 300.0 && released[last] < 0.0) {
         train.step();
         time += simulation::train_step;
-        for (std::size_t k = 0; k < n; ++k)
+        for (std::size_t k = 0; k < n; ++k) {
             if (released[k] < 0.0 && train.cars()[k].cylinder < 0.4f) released[k] = time;
+            if (releasing[k] < 0.0 && train.cars()[k].cylinder < held[k] - 0.05f) releasing[k] = time;
+        }
     }
     std::printf("released by II: the first wagon %.1f s, the middle one %.1f s, the last %.1f s", released[first],
                 released[(first + last) / 2], released[last]);
-    if (released[first] >= 0.0 && released[last] > released[first]) std::printf("; the release wave %.0f m/s", span / (released[last] - released[first]));
+    if (releasing[last] > 0.0)
+        std::printf("; the release wave %.0f m/s (the last starts at %.1f s)", pipe_length / releasing[last], releasing[last]);
+    if (released[first] >= 0.0 && released[last] > released[first])
+        std::printf(", along the wagons %.0f m/s", span / (released[last] - released[first]));
     std::printf("\n");
     // The pipe's tightness: charged 10 min more, then a minute in III (no
     // feed) and, charged again, a minute in IV (fed).
@@ -308,6 +343,89 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         std::printf("a minute in %s: head pipe %.2f -> %.2f, tail pipe %.2f -> %.2f, the wagons' cylinders up to %.2f, MR %.2f -> %.2f\n",
                     handle == simulation::DriverHandles::BrakeHandle::lap ? "III" : "IV", head, train.cars().front().pipe, tail,
                     train.cars().back().pipe, highest, mr, train.cars().front().main_reservoir);
+    }
+    // The pipe's continuity (Т07, the testers' note 2026-12-04; Инструкция
+    // 808-2022 ПКБ ЦВ, приложение К): charged, the valve in II, the last
+    // car's end cock open for 7 s (as the game's check: the testers 5-7 s,
+    // the norm 8-10) and shut; how far the fall goes, which
+    // wagons brake and how the train recovers. Nothing here forces an
+    // emergency: what brakes comes of the pipe at each car.
+    if (realistic) {
+        using Flags = simulation::Train::CarFlags;
+        driver->brake = simulation::DriverHandles::BrakeHandle::running;
+        for (int k = 0; k < static_cast<int>(600.0 / simulation::train_step); ++k) train.step();
+        const float head0 = train.cars().front().pipe, tail0 = train.cars().back().pipe;
+        std::printf("Т07, the last car's end cock open 7 s, the valve in II (head %.2f, tail %.2f):\n"
+                    "     s  head pipe  mid pipe  tail pipe  wagons braked  most wagon cyl\n",
+                    head0, tail0);
+        float head_low = head0;
+        double head_low_at = 0.0; // s after the cock opened
+        std::vector<char> braked(n, 0);
+        // The 418 (its ДДР): a locomotive's 483 starting an application with
+        // its additional discharge while its ДТЦ is shut (cab_brakes.cpp).
+        bool sensor418 = false;
+        const auto watch_418 = [&] {
+            for (std::size_t c = 0; c < first; ++c) {
+                const auto& car = train.cars()[c];
+                if (car.distributor_discharge && car.distributor_channel < 0.5f) sensor418 = true;
+            }
+        };
+        const auto line = [&](const double t) {
+            std::size_t now = 0;
+            float most = 0.0f;
+            for (std::size_t c = first; c <= last; ++c) {
+                const float cyl = train.cars()[c].cylinder;
+                if (cyl > 0.3f) ++now;
+                most = (std::max)(most, cyl);
+            }
+            std::printf("  %4.1f  %9.2f  %8.2f  %9.2f  %13zu  %14.2f\n", t, train.cars().front().pipe, train.cars()[n / 2].pipe,
+                        train.cars().back().pipe, now, most);
+        };
+        train.set_car_flags(n - 1, Flags::pipe_ends, simulation::pipe_cock_rear, false);
+        double t = 0.0;
+        for (int k = 0; k < static_cast<int>(7.0 / simulation::train_step); ++k) {
+            train.step();
+            t += simulation::train_step;
+            if (train.cars().front().pipe < head_low) {
+                head_low = train.cars().front().pipe;
+                head_low_at = t;
+            }
+            watch_418();
+            for (std::size_t c = first; c <= last; ++c)
+                if (train.cars()[c].cylinder > 0.3f) braked[c] = 1;
+            if (std::fmod(t + 1e-6, 2.0) < simulation::train_step) line(t);
+        }
+        train.set_car_flags(n - 1, Flags::pipe_ends, simulation::pipe_cock_rear, true);
+        double released = -1.0;
+        for (int k = 0; k < static_cast<int>(300.0 / simulation::train_step); ++k) {
+            train.step();
+            t += simulation::train_step;
+            if (train.cars().front().pipe < head_low) {
+                head_low = train.cars().front().pipe;
+                head_low_at = t;
+            }
+            watch_418();
+            float most = 0.0f;
+            for (std::size_t c = first; c <= last; ++c) {
+                if (train.cars()[c].cylinder > 0.3f) braked[c] = 1;
+                most = (std::max)(most, train.cars()[c].cylinder);
+            }
+            if (std::fmod(t + 1e-6, 10.0) < simulation::train_step && t < 70.0) line(t);
+            if (released < 0.0 && most < 0.4f && t > 9.0) released = t;
+        }
+        std::size_t ever = 0, front_most = n;
+        for (std::size_t c = first; c <= last; ++c)
+            if (braked[c]) {
+                ++ever;
+                front_most = (std::min)(front_most, c);
+            }
+        std::printf("  the head's pipe fell by %.2f atm at most (%.1f s after the cock opened); %zu of %zu wagons braked (cylinder > 0.3)",
+                    head0 - head_low, head_low_at, ever,
+                    last - first + 1);
+        if (ever > 0) std::printf(", the foremost the %zu-th from the head", front_most - first + 1);
+        std::printf("; the locomotives' 418 %s", sensor418 ? "lit" : "not lit");
+        std::printf("; every cylinder < 0.4 again at %s\n",
+                    released < 0.0 ? "not in 5 min" : (std::to_string(static_cast<int>(released + 0.5)) + " s").c_str());
     }
     if (condition > 0) std::printf("brakes' condition %d: brake pressing %.0f tf per 100 tf\n", condition, train.brake_pressing());
     return 0;
@@ -579,7 +697,18 @@ std::vector<std::string> utf8_arguments(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-    const auto args = utf8_arguments(argc, argv);
+    auto args = utf8_arguments(argc, argv);
+    // --mount <folder>: a content folder over the installation, as the
+    // viewer's (a copy to change without touching the installation).
+    std::vector<std::filesystem::path> mounts;
+    for (std::size_t i = 1; i + 1 < args.size();) {
+        if (args[i] == "--mount") {
+            mounts.emplace_back(std::u8string(args[i + 1].begin(), args[i + 1].end()));
+            args.erase(args.begin() + static_cast<std::ptrdiff_t>(i), args.begin() + static_cast<std::ptrdiff_t>(i) + 2);
+        } else {
+            ++i;
+        }
+    }
     std::vector<char*> pointers;
     for (const auto& a : args) pointers.push_back(const_cast<char*>(a.c_str()));
     argc = static_cast<int>(pointers.size());
@@ -594,6 +723,11 @@ int main(int argc, char** argv) {
     const std::filesystem::path root = std::filesystem::path(std::u8string(args[1].begin(), args[1].end()));
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
+    if (!mounts.empty()) {
+        int order = 1000;
+        for (const auto& extra : mounts) vfs.mount_directory(extra, {.layer = core::VfsLayer::mod, .priority = order++});
+        vfs.build_index();
+    }
 
     std::vector<core::VirtualPath> consists;
     for (const char* top : {"TRAINS/CONSISTS_RTS", "TRAINS/CONSISTS"}) {
@@ -629,6 +763,8 @@ int main(int argc, char** argv) {
         return cab_check(vfs, std::vector<std::string>(argv + 3, argv + argc));
     }
     if (argc > 2 && std::string(argv[2]) == "--brakes-survey") return brakes_survey(vfs);
+    if (argc > 2 && std::string(argv[2]) == "--wheels") return wheel_survey(vfs, std::vector<std::string>(argv + 3, argv + argc));
+    if (argc > 2 && std::string(argv[2]) == "--wheel-profile") return wheel_profile(vfs, std::vector<std::string>(argv + 3, argv + argc));
     if (argc > 2 && std::string(argv[2]) == "--dll") {
         return dll_check(vfs, root, std::vector<std::string>(argv + 3, argv + argc));
     }

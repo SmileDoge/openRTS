@@ -2,10 +2,13 @@
 
 #include "shader_code.hpp"
 
+#include <openrts/ui/text.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <iostream>
 #include <utility>
 #include <memory>
 #include <vector>
@@ -189,7 +192,9 @@ bool RayScene::opacity_micromaps(const WGPUDevice device) {
     if (opacity_micromaps_ < 0) {
         const char* off = std::getenv("OPENRTS_OMM");
         opacity_micromaps_ = device && !(off && off[0] == '0') && wgpuDeviceSupportsOpacityMicromaps(device) ? 1 : 0;
-        std::printf("ray shadows: opacity micromaps %s\n", opacity_micromaps_ ? "on" : "off");
+        // In the log (std::cout: the console takes its lines, not printf's).
+        std::cout << (opacity_micromaps_ ? ui::tr("ray shadows: opacity micromaps on") : ui::tr("ray shadows: opacity micromaps off"))
+                  << std::endl;
     }
     return opacity_micromaps_ == 1;
 }

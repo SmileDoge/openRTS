@@ -293,6 +293,17 @@ struct Reader {
         if (const auto* triggers = find(node, "triggers")) {
             const auto count = limit(*triggers, triggers->children.size());
             for (std::size_t i = 0; i < count; ++i) result.triggers.push_back(trigger(triggers->children[i]));
+            // EnableTrigger / DisableTrigger ( n ) name the stream's trigger n
+            // counted from 0; n past the last does nothing (RTS 0x4A8C00:
+            // n < the triggers' number, then the trigger's flag 2 set or
+            // cleared). Kept here counted from 1 (SoundAction::index). Before
+            // 2026-12-03 openRTS counted from 1 unless the stream named
+            // trigger 0: the VL10's radio (6 triggers, its Random_Trigger
+            // the sixth, DisableTrigger ( 5 ) at the start) talked with the
+            // battery off (testers).
+            for (auto& t : result.triggers)
+                for (auto& a : t.actions)
+                    if (a.kind == SoundActionKind::enable_trigger || a.kind == SoundActionKind::disable_trigger) ++a.index;
         }
         if (const auto* curve_node = find(node, "volumecurve")) result.volume_curve = curve(*curve_node);
         if (const auto* curve_node = find(node, "frequencycurve")) result.frequency_curve = curve(*curve_node);

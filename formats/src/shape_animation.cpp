@@ -1,6 +1,7 @@
 #include <openrts/formats/shape_animation.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 
 namespace openrts::formats {
@@ -106,6 +107,15 @@ ShapeMatrix animate_matrix(const ShapeModel& model, const std::size_t animation,
     if (matrix == 0) return out; // never applied in RTS (shape_binary.cpp)
     if (const auto* node = node_of(model, animation, matrix)) pose(*node, frame, out);
     return out;
+}
+
+float first_key_frame(const ShapeModel& model, const std::size_t animation, const std::size_t matrix) {
+    const auto* node = node_of(model, animation, matrix);
+    if (!node || (node->rotations.empty() && node->positions.empty())) return 0.0f;
+    auto first = std::numeric_limits<std::uint32_t>::max();
+    for (const auto& k : node->rotations) first = (std::min)(first, static_cast<std::uint32_t>(k.frame));
+    for (const auto& k : node->positions) first = (std::min)(first, static_cast<std::uint32_t>(k.frame));
+    return static_cast<float>(first);
 }
 
 float last_key_frame(const ShapeModel& model, const std::size_t animation, const std::size_t matrix) {

@@ -48,8 +48,9 @@ inline bool& cab_screens_supersampled() {
 
 // Cab screens (RTS SCREEN displays): textured triangles on the panels, tested
 // against the depth without writing it, as RTS draws them (0x46B668). They
-// sit a millimetre towards the eye so the panel under them does not show
-// through.
+// sit 0.05 mm towards the eye so a panel in their own plane does not show
+// through, and a face drawn just over them (the ЭП20's keyboard, 0.36 mm)
+// stays over them.
 class ScreenQuadRenderer {
 public:
     ScreenQuadRenderer(WGPUDevice device, WGPUTextureFormat target_format);
@@ -66,7 +67,9 @@ public:
     void set(std::vector<ScreenQuadVertex> vertices, std::vector<ScreenQuadDraw> draws, std::vector<ScreenSurface> surfaces);
     // Supersampled: draws each screen into its image (before the main pass).
     void prepare(WGPUCommandEncoder encoder);
-    void render(WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::vec3& eye);
+    // `single_sample`: over an upscaler's or the temporal AA's output (one
+    // sample, the camera's depth pre-pass), after them: the text sharp.
+    void render(WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::vec3& eye, bool single_sample = false);
 
 private:
     struct Impl;

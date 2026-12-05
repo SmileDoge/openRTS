@@ -102,6 +102,14 @@ void keep_previous_autosave(ServerRoute& route);
 // Runs one command; returns what to print. `quit` is set by "quit".
 [[nodiscard]] std::string run_command(GameServer& server, ServerRoute& route, std::string_view line, bool& quit);
 
+// What cancelling a train's route did: freed, or (its train approaching)
+// its signals closed and its junctions held a while more (approach locking).
+[[nodiscard]] std::string route_cancelled_text(const GameServer& server, std::uint32_t train);
+
+// Whether a command's answer is an error: it begins with tr("error: ")
+// ("ошибка: " in Russian, 2026-12-03) or, as before, "error".
+[[nodiscard]] bool is_error_answer(std::string_view answer);
+
 // "HH:MM[:SS]" as seconds of the day.
 [[nodiscard]] std::optional<double> parse_time_of_day(std::string_view text);
 

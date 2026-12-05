@@ -13,6 +13,7 @@
 
 #include <openrts/formats/route_database.hpp>
 #include <openrts/simulation/track_network.hpp>
+#include <openrts/simulation/train_route.hpp>
 
 // openRTS's КЛУБ-У electronic map (ЭК), its first version
 // (docs/brakes-dll-replacement.md, "openRTS's electronic map").
@@ -64,6 +65,9 @@
 // map, К280 / К282.
 namespace openrts::simulation {
 
+class SignalSystem;
+class StationRoutes;
+
 // A train signal (a NORMAL head) the map knows: where it stands and the way
 // it faces (trains running that way on the node approach it).
 struct MapSignal {
@@ -78,6 +82,12 @@ struct MapSignal {
 // NORMAL head); the КЛУБ-У's map has no shunting signals (testers
 // 2026-11-26: a distance shown to an М signal). Left out of the map.
 [[nodiscard]] bool shunting_signal_name(std::string_view name);
+
+// The map's train signals: the placed NORMAL heads of `signals`, one a
+// signal object, but those the route database names as shunting signals
+// (`item_unit`: its signal unit by TDB item, formats::rts_signal_units).
+[[nodiscard]] std::vector<MapSignal> map_signals(const SignalSystem& signals, std::span<const std::int32_t> item_unit,
+                                                 const formats::RouteDatabase& database);
 
 // A station track of the map.
 struct MapTrack {
@@ -162,12 +172,52 @@ struct EkWay {
     std::vector<Turn> turns;
 };
 
+// A station route of the route database's table (StationRoutes: made in
+// rts_server.exe's «Маршруты поездов», the server's dispatcher sets them)
+// as the map knows it: its way laid on the track through the switches its
+// path lists, each at its branch, whatever way they lie; the train signals
+// along it and the switches it passes off the straight. Testers 2026-12-04:
+// the ЭК's way to the entered track to be its station's route to it, not
+// the switches' as they lie; the table is read for that, the ЭК's search
+// does not take it yet.
+struct MapRoute {
+    std::size_t route{};       // StationRoutes::routes() index
+    bool reverse = false;      // run from its end point to its start
+    std::size_t alternative{}; // its laid paths by priority, 0 the first
+    std::string station, name;
+    std::string from, to; // its route points' names, the way it runs
+    // The map's station tracks (ElectronicMap::tracks()) at its ends.
+    std::optional<std::size_t> from_track, to_track;
+    bool from_line = false, to_line = false; // an end leading onto a stretch (its point's flag 2)
+    bool main_track = false;                 // the route's «Главный путь»
+    bool shunting = false;                   // a shunting route («Маневровый»)
+    double length{};
+    struct Signal {
+        std::uint32_t object{}; // MapSignal::object
+        double distance{};      // m from its start
+    };
+    // Facing its way, in order; the last may stand up to end_reach past
+    // its end (a track's exit signal past the track's point).
+    std::vector<Signal> signals;
+    static constexpr double end_reach = 30.0;
+    struct Turn {
+        double distance{};               // m from its start
+        float speed = switch_turn_speed; // m/s (as the ЭК's: switch_speed by the path taken)
+        bool facing = true;
+    };
+    std::vector<Turn> turns; // the switches passed off a straight path
+    RouteLeg leg;            // the way
+};
+
 class ElectronicMap {
 public:
     ElectronicMap() = default;
     // The route database's station tracks and station ends placed on the
     // network (each end within 10 m of a track), and the train signals.
-    ElectronicMap(const TrackNetwork& network, const formats::RouteDatabase& database, std::vector<MapSignal> signals);
+    // `table`: its station routes already laid on that network (the
+    // server's), else laid here (some 1.5 s on Kievskij_hod's 3653).
+    ElectronicMap(const TrackNetwork& network, const formats::RouteDatabase& database, std::vector<MapSignal> signals,
+                  const StationRoutes* table = nullptr);
 
     [[nodiscard]] bool empty() const noexcept { return tracks_.empty(); }
     // The line track's number of vector node `node` (0: none, or more
@@ -176,6 +226,15 @@ public:
     [[nodiscard]] const std::vector<MapTrack>& tracks() const noexcept { return tracks_; }
     // The map's track of `object` (the signal at its end or on it), else none.
     [[nodiscard]] const MapTrack* track_of(std::uint32_t object) const;
+    // The station routes laid (MapRoute): each way a route runs (both but
+    // a one-way route's) by each of its paths laid that way.
+    [[nodiscard]] const std::vector<MapRoute>& routes() const noexcept { return routes_; }
+    // How many routes the table has (laid or not).
+    [[nodiscard]] std::size_t table_routes() const noexcept { return table_routes_; }
+    // The routes ending at / starting from station track `track`
+    // (tracks()), their first paths first.
+    [[nodiscard]] std::vector<const MapRoute*> routes_into(std::size_t track) const;
+    [[nodiscard]] std::vector<const MapRoute*> routes_out_of(std::size_t track) const;
 
     // This step's target for track `number` from the front at `offset` on
     // vector node `node` facing `forward`; `passed`: the train signals the
@@ -251,6 +310,8 @@ private:
                                     const std::string& station) const;
 
     std::vector<MapTrack> tracks_;
+    std::vector<MapRoute> routes_;
+    std::size_t table_routes_{};
     std::unordered_map<std::uint32_t, std::vector<Signal>> signals_; // by node, by offset
     std::unordered_map<std::uint32_t, std::vector<SpanRef>> spans_;  // by node
     std::unordered_map<std::uint32_t, std::size_t> signal_track_;    // object -> track

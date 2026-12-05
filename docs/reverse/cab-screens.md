@@ -26,6 +26,21 @@ rts1.exe; findings from the decompiled code, on a copy of the database.
   moved with the objects; SceneID and IncrementID are not taken yet. The
   ЭП20's second cab copies all eight of the first cab's screens so (its
   screens were dark in openRTS before).
+- **CONFIRMED** RTS has no `SubID` token (its list of sub-object tokens
+  in rts1.exe: `parentsub`, `valuesrange` .. `texid`, none for it): the
+  objects take their places in the file's order, the n allocated past the
+  last given stay zeroed (a FRAME of no area or texture, never drawn).
+  openRTS (2026-12-02) makes up the n the same way (it made only those
+  given, and a DLL setting all n wrote past them: the 3ЭС4К's MPSU hung
+  on its event window). Beyond RTS: where every object has a `SubID`, all
+  different, ascending, within n, with gaps, each takes its SubID's place.
+  Their authors number them as their DLLs address them: the 3ЭС4К's
+  MPSU has its ЭПТ's objects (SubID 366 .. 377) taken out, the rest not
+  renumbered, and in the file's order its fault window's black background
+  (SubID 378) came where the DLL shows the ЭПТ's current, a black screen.
+  Of the 380 screens with SubIDs in the installation, 376 have them as
+  their positions (as RTS); the 3ЭС4К's MPSU and the ЭД9М's УПУ screen
+  have gaps.
 - **CONFIRMED** `0x519B8C` (sub-object): `Type` FRAME 0, ARROW 1, LINK 2,
   LABEL 3, BAR 4, GRID 5, SECTOR 6; `ParentSub` (+196, stored + 1); `Hint`;
   `Area` / `UV` / `Activation` (x0 y0 x1 y1, 0..1) set flags 0x20 / 0x80 /
@@ -107,7 +122,12 @@ rts1.exe; findings from the decompiled code, on a copy of the database.
   sends states, values, areas and label texts (`CarOutput::screens`).
 - `viewer/src/cab_screens` lays the objects out as above;
   `renderer::ScreenQuadRenderer` draws them before the translucent pass (the
-  cab glass covers them), a millimetre towards the eye.
+  cab glass covers them), 0.05 mm towards the eye: a panel in the screen's
+  own plane stays under it, a face drawn over it stays over it. Until
+  2026-12-03 a millimetre: the ЭП20's БЛОК keyboard and МСУД buttons (and
+  the ЭП1М's) are lit by solid screen frames 0.4 .. 1.7 mm under the
+  panel's face, whose symbols are cut out (alpha 0) to show them; lifted 1
+  mm, the frames came out over the face as solid patches (testers).
 - Fixed 2026-11-11 (the EP2D's screens): an `Alphabet` with brackets was
   read as a nested block and lost, so most labels drew nothing (the
   speedometer's "0.00", the clock, the kilometre post); arrows turned in the

@@ -231,8 +231,9 @@ CargoView::CargoView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath rou
     : vfs_(vfs), route_(route), catalog_(vfs, route), bank_(vfs) {
     std::size_t own = 0;
     for (const auto& kind : catalog_.kinds.all()) own += kind.own ? 1 : 0;
-    std::cout << "cargo: " << catalog_.kinds.all().size() << " kinds (" << own << " openRTS's), " << catalog_.descriptions.wagons.size()
-              << " wagon types, " << catalog_.objects.size() << " cargo objects" << std::endl;
+    std::cout << trf("cargo: %zu kinds (%zu openRTS's), %zu wagon types, %zu cargo objects", catalog_.kinds.all().size(), own,
+                     catalog_.descriptions.wagons.size(), catalog_.objects.size())
+              << std::endl;
 }
 
 CargoView::~CargoView() {
@@ -372,7 +373,7 @@ void CargoView::update(float elapsed, const std::vector<renderer::StreamedInstan
         if (asset.ok() && !library.find(asset.source_path)) {
             library.add(std::move(asset));
         } else if (!asset.ok()) {
-            std::cout << "cargo model '" << asset.source_path.str() << "': " << asset.error << std::endl;
+            std::cout << trf("cargo model '%s': %s", asset.source_path.str().c_str(), asset.error.c_str()) << std::endl;
         }
         it = model_loading_.erase(it);
     }
@@ -823,7 +824,7 @@ void CargoView::use(bool unload, TrainView& trains) {
     place.too_fast_said = place.unsuitable_said = false;
     place.said_state = pickup.state();
     if (window_ && window_->pickup == found->first && pickup.state() == simulation::PickupState::off) window_.reset();
-    std::cout << "cargo: Num3 on pickup " << std::get<2>(found->first) << ": " << said << std::endl;
+    std::cout << trf("cargo: Num3 on pickup %u: %s", static_cast<unsigned>(std::get<2>(found->first)), tr(said)) << std::endl;
     std::string text = tr(said);
     text += " (";
     text += tr(formats::pickup_type_name(pickup.description().type));

@@ -6,6 +6,8 @@
 
 #include "realistic_air.hpp"
 
+#include <openrts/simulation/auto_mode.hpp>
+
 #include <openrts/simulation/brake_shoes.hpp>
 #include <openrts/simulation/track_geometry.hpp>
 
@@ -125,6 +127,14 @@ void cap_lean(CarState& car) {
     return static_cast<float>(car_mass(car));
 }
 
+// The shoes under a car's bogie: its own; with the freight cars' auto mode
+// (TrainSettings::freight_auto_mode) composite on every freight car.
+[[nodiscard]] formats::BrakeShoe shoe_in_use(const CarState& car, const std::size_t bogie, const TrainSettings& settings) {
+    if (settings.freight_auto_mode && car.definition && car.definition->kind == formats::WagonKind::freight) return formats::BrakeShoe::composite;
+    return car.shoes[bogie];
+}
+
+
 // Under the realistic air, one bogie's full brake force at 40 km/h: half the
 // car's (its ORTSBrakeForce, else MaxBrakeForce), with the limit at most
 // what real stock with its shoes gives (not for ORTSBrakeForce: the
@@ -134,7 +144,7 @@ void cap_lean(CarState& car) {
     const auto& brakes = car.definition->brakes;
     const bool own = brakes.realistic_brake_force > 0.0f;
     float full = 0.5f * (own ? brakes.realistic_brake_force : brakes.max_brake_force);
-    if (settings.limit_brake_force && !own) full = (std::min)(full, shoe_force_limit(car.shoes[bogie]) * 0.5f * mass_of(car) * gravity);
+    if (settings.limit_brake_force && !own) full = (std::min)(full, shoe_force_limit(shoe_in_use(car, bogie, settings)) * 0.5f * mass_of(car) * gravity);
     return full * car.wear.rigging * settings.brake_force_factor;
 }
 
@@ -623,8 +633,15 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
         if (mu > 0.0f) force = (std::min)(force, (inputs.definition->mass + inputs.cargo_mass) * 10.0f * mu * 0.9f);
         demands.force = force * static_cast<float>(reverser);
     }
-    // Compressor with hysteresis (every engine).
-    demands.main_reservoir_rate = compressor_rate(compressor_, inputs);
+    // Compressor with hysteresis (every engine); an electric one's only
+    // with the line under its pantographs (2026-11-30: it charged with them
+    // down).
+    if (powered) {
+        demands.main_reservoir_rate = compressor_rate(compressor_, inputs);
+    } else {
+        compressor_ = false;
+        demands.main_reservoir_rate = 0.0f;
+    }
     // The independent brake acts on every engine (multiple-unit line).
     demands.independent_brake = std::clamp(handles.independent, 0.0f, 4.0f);
     demands.sanding = handles.sanding;
@@ -709,15 +726,19 @@ struct Train::Impl {
 Train::Train(std::vector<CarSetup> cars, const TrainSettings settings)
     : impl_(std::make_unique<Impl>()), settings_(settings), id_(next_train_id++) {
     settings_.coupler_substeps = std::clamp<std::uint32_t>(settings_.coupler_substeps, 1, 8);
+    // Cars put down without a locomotive start with no air: their pipe, ЗР
+    // and РК at 0 till an engine couples and charges them (testers
+    // 2026-12-04: "при спавне отдельных вагонов у них заряжены РК и ЗР").
+    const bool has_engine = std::any_of(cars.begin(), cars.end(), [](const CarSetup& s) { return s.definition && s.definition->engine; });
     for (const auto& setup : cars) {
         CarState car{.definition = setup.definition, .id = setup.id, .flipped = setup.flipped, .handbrake = setup.handbrake};
         for (std::size_t k = 0; k < 2; ++k) {
             car.shoes[k] = setup.shoes[k] != formats::BrakeShoe::unknown || !setup.definition ? setup.shoes[k] : shoe_of(*setup.definition);
         }
-        // Brakes start charged (RTS's initial state is not traced).
-        car.pipe = 5.0f;
-        car.auxiliary = 4.8f;
-        car.control = 4.8f;
+        // A train with an engine starts charged (RTS's initial state is not traced).
+        car.pipe = has_engine ? 5.0f : 0.0f;
+        car.auxiliary = has_engine ? 4.8f : 0.0f;
+        car.control = has_engine ? 4.8f : 0.0f;
         car.charging_pipe = 0.0f;
         if (setup.definition && setup.definition->engine) {
             // Charged to the governor's cut-out (a cold start empties it).
@@ -735,14 +756,13 @@ Train::Train(std::vector<CarSetup> cars, const TrainSettings settings)
         cars_.back().pipe_ends |= pipe_hose_rear | charging_hose_rear | ep_cable_rear | pipe_cock_rear;
     }
     // Multiple-unit cables start connected where both touching ends have
-    // one (SMECable / HVBus front, rear of the .eng; a flipped car's own
-    // front faces the train rear). RTS's start state is not traced; the car
-    // menu connects and disconnects them.
+    // one (SMECable / HVBus front, rear of the .eng, or of a trailer's
+    // Wagon block; a flipped car's own front faces the train rear). RTS's
+    // start state is not traced; the car menu connects and disconnects them.
     const auto end_has = [](const CarState& c, const bool train_front, const bool hv) {
-        if (!c.definition || !c.definition->engine) return false;
-        const auto& e = *c.definition->engine;
+        if (!c.definition) return false;
         const bool own_front = train_front != c.flipped;
-        return (hv ? e.hv_bus : e.sme_cable)[own_front ? 0 : 1] != 0;
+        return c.definition->cable_ends(hv)[own_front ? 0 : 1] != 0;
     };
     for (std::size_t i = 0; i + 1 < cars_.size(); ++i) {
         auto& ahead = cars_[i];
@@ -931,6 +951,11 @@ void Train::set_distributor_modes(const std::size_t car, const DistributorModes&
     if (car >= cars_.size()) return;
     cars_[car].distributor = modes;
     asleep_ = false;
+}
+
+formats::BrakeShoe Train::brake_shoe(const std::size_t car, const std::size_t bogie) const noexcept {
+    if (car >= cars_.size() || bogie > 1) return formats::BrakeShoe::unknown;
+    return shoe_in_use(cars_[car], bogie, settings_);
 }
 
 void Train::set_brake_shoes(const std::size_t car, const std::array<formats::BrakeShoe, 2>& shoes) {
@@ -1772,7 +1797,7 @@ void Train::step() {
             const float rails = (std::min)(rail_factor(settings_.rails) * (sand ? 1.25f : 1.0f), 1.15f);
             float force = 0.0f;
             for (std::size_t b = 0; b < 2; ++b) {
-                const auto shoe = car.shoes[b];
+                const auto shoe = shoe_in_use(car, b, settings_);
                 const float full = bogie_full_force(car, b, settings_);
                 const auto pressed = [&](const float speed) {
                     return share * full * shoe_factor(shoe, speed, share) +
@@ -1810,6 +1835,7 @@ void Train::step() {
         for (std::size_t i = 0; i < n; ++i) has[i] = impl.controllers[i] != nullptr;
         air.has_controller = &has;
         air.joined.resize(n > 0 ? n - 1 : 0);
+        air.auto_mode = settings_.freight_auto_mode;
         for (std::size_t i = 0; i + 1 < n; ++i) {
             air.joined[i] = !(cars_[i].pipe_ends & (pipe_hose_rear | pipe_cock_rear))
                 && !(cars_[i + 1].pipe_ends & (pipe_hose_front | pipe_cock_front));
@@ -2234,6 +2260,12 @@ namespace {
 }
 
 } // namespace
+
+void Train::sway_moved(const float acceleration) {
+    for (auto& car : cars_)
+        if (!car.derailed) car.acceleration = acceleration;
+    sway();
+}
 
 void Train::sway() {
     const auto dt = static_cast<float>(train_step);

@@ -420,7 +420,10 @@ parts, each built and checked on its own, the trains behaving as before:
      (`run.train`, the copy it always had). `runby <train> server` (the
      console; a train no player has) attaches its DLLs
      (`trainplugin::LegacyDriver`, the 32-bit host beside the server, the
-     air as RTS's for a train just taken), and the server steps it 20
+     air as RTS's for a train just taken; its DLLs' Init by its start
+     state, cold, on or running, as a player's openRTS starts it: started
+     running, its brakes came off and one put down on a grade rolled
+     away, 2026-12-04), and the server steps it 20
      times a second in `tick`: the line at its pantographs (the
      dispatcher's line, else one as a client's openRTS loads it), the
      DLLs' world (`DllWorldFeed` from the server's signals and limits),

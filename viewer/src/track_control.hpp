@@ -96,6 +96,14 @@ public:
         // The routes by signals waiting for their junctions: their ways
         // (consoles, 2026-11-29), drawn in orange over the junctions.
         std::function<std::vector<std::vector<net::ConsoleRouteSpan>>()> waiting_routes;
+        // The routes given up as their train approached: the stretches whose
+        // junctions are still held (2026-12-03), drawn in red.
+        std::function<std::vector<std::vector<net::ConsoleRouteSpan>>()> releasing_routes;
+        // Routes without a train (2026-12-03): whether the server takes them,
+        // those it holds (drawn by their kind), one cancelled by its number.
+        std::function<bool()> free_routes_available;
+        std::function<std::vector<net::ConsoleFreeRoute>()> free_routes;
+        std::function<void(std::uint32_t number)> cancel_free_route;
         // The train's number and name as the server keeps them ("№101
         // name", empty: its own label) and its notes (0x461A).
         std::function<std::pair<std::string, std::string>(std::uint64_t train)> train_names;
@@ -237,12 +245,15 @@ private:
     struct Routing {
         bool active = false;
         std::uint64_t train = 0;
+        bool free = false;     // a route without a train, from ask.from
+        std::string from_name; // its start signal's name
         net::ConsoleRouteAsk ask;
         std::optional<net::ConsoleRouteAnswer> preview;
         bool dirty = true;
         double asked_at = -10.0;
     } routing_;
     void start_routing(std::uint64_t train, bool edit);
+    void start_free_routing(simulation::SignalSystem& signals, std::uint32_t object);
     void send_routing(net::ConsoleRouteAsk::Kind kind);
     void poll_routing();
     void routing_banner();

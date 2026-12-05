@@ -48,7 +48,9 @@ takes each part's own z, so a middle arm with a z of its own (the ED9M's
 `MIDDLE1A`, −1.05 on the `_M`) gets the other number; openRTS lets the
 pantograph's base (`BOTTOM`) decide for all its parts. Before 2026-11-06
 openRTS took the last character of the name, so the ED9M's front motor
-cars never raised theirs.
+cars never raised theirs. Numbers 3 to 8 keep their names. Until
+2026-12-03 openRTS knew only 1 to 4 and took 5 to 8 as 1, then as 1 or 2
+by where they stand, so pantograph 5 went up with 7 and 6 with 8 (testers).
 
 The raised pose is the last key frame of the pantograph's own nodes, not
 the shape animation's frame count: the ChS4z's keys run 0..1 in an
@@ -94,7 +96,10 @@ rail lasts the engine's length of travel after it stops. A DLL sands with
   bit j of the State, or with `DISPLAY_SEQUENCE` for the State j + 1.
   `DisplayFade ( fade blink )`: with a blink a lamp or display is shown
   `blink` s and hidden `blink` s. Not done: the fade itself (RTS fades the
-  node in and out; openRTS switches it).
+  node in and out; openRTS switches it). The displays go in their order,
+  each showing or hiding its own nodes: of two on one node the later
+  decides (the ЭП2К's gauge dials, a LAMP left out and a later DISPLAY's
+  StateNode).
 - **Lamps** (`LightSources`) without a DLL follow their `.sd` Flags as RTS
   runs a shape's lamps (`0x4B0284`): `RUNNING` burns, `NIGHT_AUTO` while
   the world is at most `AutoWhenWorldLit` lit (0: at night), `NIGHT_ONLY`
@@ -113,8 +118,9 @@ rail lasts the engine's length of travel after it stops. A DLL sands with
 The car menu (Num3, `docs/reverse/car-menu.md`) now has everything RTS
 offers:
 - **Cables**: the control cable (`SMECable`) and the high-voltage bus
-  (`HVBus`) where both touching ends have one (`.eng`, front / rear). They
-  start connected; uncoupling parts them (`0x469858`), coupling does not
+  (`HVBus`) where both touching ends have one (`.eng`, front / rear; a
+  trailer without an engine, such as a DMU's or an EMU's, gives them in
+  the Wagon block of its `.rtswag`: Д1, ЭР2К). They start connected; uncoupling parts them (`0x469858`), coupling does not
   join them (`0x469ED8`): the menu connects them (SMS 88 / 89, 90 / 91).
   A parted control cable regroups the DLLs (`0x4F995C`): a slave left out
   of its master's group gets `LostMaster`. The HV bus decides which
@@ -128,6 +134,31 @@ offers:
   car's mass, shown for 30 s. The consist's `FreightAnim` shapes are drawn
   on the car at `FreightAnimPosition` (found in the car's folder,
   `TRAINS/OBJECTS` or `GLOBAL/SHAPES`) and their mass adds to the car's.
+- **The car's own `FreightAnim`** (`.wag` / `.eng`: `FreightAnim ( shape Y1
+  Y2 )`, its `.rtswag` / `.rtseng`'s first) is drawn with the car's shape,
+  where that is: a loaded car's cargo, an engine's details, a shadow under
+  the car. Its mass is the car's own (`Mass`). Y1 / Y2 (RTS: the shift
+  empty and full) are not read: the content models the shape in place and
+  writes `0 0`, `1 1`, `0.01 1`, `3.25 3.25` alike (a gondola's coal at
+  3.25–3.88 m, rails on a flat car at 1.63 m). A consist's `FreightAnim`
+  with `FreightAnimRemove ( )` takes it off (the one of its
+  `FreightAnimShape`, any when it names none). Not drawn before 2026-12-04
+  (testers: no cargo on loaded gondolas).
+- **The pipe's continuity check, Т07** (openRTS, testers 2026-12-04;
+  the testers: 5–7 s, what the check needs; Инструкция 808-2022 ПКБ ЦВ,
+  приложение К gives 8–10 s): from the cab, the Train window's Brakes section has "Pipe
+  continuity check (the car inspector): open the tail car's end cock for
+  7 s", the car inspector at the tail while the driver watches the
+  gauges (the tail is the end away from the cab driven); while it is open
+  the line says how many seconds are left, and with the tail's cock left
+  open it says so. At a train's free end the car menu has "Open end valve
+  for 7 s (pipe continuity check)" too. Either opens the cock and shuts
+  it again after 7 s, as "Close end valve" does, with its sound; while it
+  is open, "Close end valve" says it shuts by itself. In a network game it
+  goes to the others as the car menu's items, and each counts its own
+  seconds. What the train does: [train.md](train.md), "Т07". Only from the
+  car menu before 2026-12-04's second change (testers: "it is to be
+  started from the cab").
 - **Wheel chocks**: placed and removed per bogie; a car whose `.sd` has
   `WagonObjects` `DragA` / `DragB` (the MaDaDev cars' `BASH` nodes) shows
   its chock only while one lies at that end.

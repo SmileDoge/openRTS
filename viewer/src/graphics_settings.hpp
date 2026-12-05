@@ -107,8 +107,11 @@ void save_graphics_settings(const GraphicsSettings& now, const GraphicsSettings&
 // shadows, cloud shadows); MSAA (a choice of its own since there are four)
 // and the look (HDR, exposure, lamps' strength, sky and water on or off)
 // are left as they are.
-enum class GraphicsPreset { low, medium, high, ultra };
-inline constexpr int graphics_preset_count = 4;
+// watt_burning: everything at its most, the rays too (shown bold and red,
+// graphics_preset_warns).
+enum class GraphicsPreset { low, medium, high, ultra, watt_burning };
+inline constexpr int graphics_preset_count = 5;
+[[nodiscard]] constexpr bool graphics_preset_warns(const GraphicsPreset preset) noexcept { return preset == GraphicsPreset::watt_burning; }
 // English keys for tr(): the name and what it is for.
 [[nodiscard]] const char* graphics_preset_name(GraphicsPreset preset) noexcept;
 [[nodiscard]] const char* graphics_preset_note(GraphicsPreset preset) noexcept;

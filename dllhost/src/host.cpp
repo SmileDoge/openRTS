@@ -900,6 +900,19 @@ void Host::build_car(CarMirror& car) {
         car.internal_lights.resize(cab.internal_lights);
         for (std::size_t k = 0; k < car.internal_lights.size() && k < cab.internal_light_groups.size(); ++k)
             car.internal_lights[k].global_id = cab.internal_light_groups[k];
+        // The rest as RTS fills it from the .sd (0x51C364): a DLL reads and
+        // changes them (the ЭП2К's switches and rheostats dim a lamp by its
+        // colour, radius and cone, and move it).
+        for (std::size_t k = 0; k < car.internal_lights.size() && k < cab.internal_light_specs.size(); ++k) {
+            auto& lamp = car.internal_lights[k];
+            const auto& spec = cab.internal_light_specs[k];
+            lamp.colour = spec.colour;
+            std::memcpy(lamp.position, spec.position, sizeof(spec.position));
+            std::memcpy(lamp.points, spec.points_to, sizeof(spec.points_to));
+            lamp.radius[0] = spec.radius[0];
+            lamp.radius[1] = spec.radius[1];
+            lamp.spot_exp = spec.spot_exponent;
+        }
         car.tex_changes.resize(cab.tex_changes);
         for (std::size_t k = 0; k < car.tex_changes.size(); ++k) {
             if (k < cab.tex_change_images.size()) car.tex_changes[k].tex_id = cab.tex_change_images[k];
@@ -911,6 +924,14 @@ void Host::build_car(CarMirror& car) {
             d.parent = w;
             if (k < cab.door_names.size()) d.name = const_cast<wchar_t*>(keep(strings_, cab.door_names[k]));
             if (k < cab.door_groups.size()) d.global_id = cab.door_groups[k];
+        }
+        car.cab_windows.resize(cab.window_names.size());
+        for (std::size_t k = 0; k < car.cab_windows.size(); ++k) {
+            auto& window = car.cab_windows[k];
+            window.parent = w;
+            window.type = static_cast<abi::u8>(abi::ot_window);
+            window.name = const_cast<wchar_t*>(keep(strings_, cab.window_names[k]));
+            window.can_be_opened = k < cab.window_can_open.size() && cab.window_can_open[k] != 0;
         }
         car.cab_anims.resize(cab.animations.size());
         // As RTS fills them from the .sd (the ЭП20's mirrors go to a key
@@ -933,6 +954,8 @@ void Host::build_car(CarMirror& car) {
         c.tex = car.tex_changes.empty() ? nullptr : car.tex_changes.data();
         c.num_doors = static_cast<abi::u32>(car.cab_doors.size());
         c.doors = car.cab_doors.empty() ? nullptr : car.cab_doors.data();
+        c.num_windows = static_cast<abi::u32>(car.cab_windows.size());
+        c.windows = car.cab_windows.empty() ? nullptr : car.cab_windows.data();
         c.num_anim = static_cast<abi::u32>(car.cab_anims.size());
         c.anims = car.cab_anims.empty() ? nullptr : car.cab_anims.data();
         c.signal_num_lights = cab.signal_lights;
@@ -1451,6 +1474,12 @@ bool Host::step(const StepRequest& request, StepReply& reply) {
     set_game_keyboard(request.keyboard != 0);
     train_reversed_ = request.train_direction == 0;
     air_temperature_ = request.air_temperature;
+    // The player's cab's windows as the game has them (RTS keeps their State).
+    if (request.cab_windows_car < cars_.size())
+        for (std::size_t k = 0; k < request.cab_windows.size() && k < cars_[request.cab_windows_car]->cab_windows.size(); ++k) {
+            auto& window = cars_[request.cab_windows_car]->cab_windows[k];
+            window.state = window.set_state = request.cab_windows[k] ? 1u : 0u;
+        }
     set_direction_ = 0;
     items_wanted_ = 0.0f;
     tape_car_ = request.tape_car;
@@ -2259,6 +2288,8 @@ void Host::collect_car(CarMirror& car, CarOutput& out) {
     }
     out.doors.resize(car.doors.size());
     for (std::size_t k = 0; k < car.doors.size(); ++k) out.doors[k] = {car.doors[k].state, car.doors[k].set_state};
+    out.cab_windows_operable.resize(car.cab_windows.size());
+    for (std::size_t k = 0; k < car.cab_windows.size(); ++k) out.cab_windows_operable[k] = car.cab_windows[k].can_be_opened ? 1 : 0;
     const auto anim_state = [&](const abi::FreeAnimation& a, const wchar_t* where) {
         const dllhost::AnimState s{a.flags, a.animate_to, a.speed, a.speed_q, a.max_speed};
         trace_once(std::wstring(L"anim ") + where + L" " + (a.name ? a.name : L"?") + L" " + std::to_wstring(s.flags) + L" "
@@ -2308,6 +2339,17 @@ void Host::collect_car(CarMirror& car, CarOutput& out) {
     }
     out.internal_lights.resize(car.internal_lights.size());
     for (std::size_t i = 0; i < car.internal_lights.size(); ++i) out.internal_lights[i] = car.internal_lights[i].state;
+    out.internal_light_specs.resize(car.internal_lights.size());
+    for (std::size_t i = 0; i < car.internal_lights.size(); ++i) {
+        const auto& lamp = car.internal_lights[i];
+        auto& spec = out.internal_light_specs[i];
+        spec.colour = lamp.colour;
+        std::memcpy(spec.position, lamp.position, sizeof(spec.position));
+        std::memcpy(spec.points_to, lamp.points, sizeof(spec.points_to));
+        spec.radius[0] = lamp.radius[0];
+        spec.radius[1] = lamp.radius[1];
+        spec.spot_exponent = lamp.spot_exp;
+    }
     out.tex_changes.resize(car.tex_changes.size());
     for (std::size_t i = 0; i < car.tex_changes.size(); ++i) out.tex_changes[i] = car.tex_changes[i].set_state;
     vars(car.sound_ext, out.sms_ext);
@@ -2593,7 +2635,98 @@ void* Host::scan_loco_by_name(const abi::Locomotive* loco, const int code, const
     }
 }
 
+namespace {
+
+// What a DLL gets for an object of a cab the host does not know (a stale
+// cab pointer, another section's): an empty one of that kind instead of
+// NULL, which some DLLs use unchecked (2026-12-01: a 2ТЭ10Ут's te10u.dll,
+// reading a display's range, crashed in a network game). Its writes go
+// nowhere; a switch has two states, a display a range of 0..1.
+void* stand_in(const int code) {
+    static wchar_t empty[1] = {0};
+    static float scale[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+    static float trajectory[16] = {};
+    static void* no_nodes[4] = {};
+    static wchar_t* no_names[4] = {empty, empty, empty, empty};
+    const auto activator = [&](abi::Activator& a) {
+        a.name = empty;
+        a.hint = empty;
+    };
+    switch (code) {
+    case abi::ot_switch: {
+        static abi::ActSwitch s{};
+        activator(s);
+        s.num_states = 2;
+        s.anim_scale = scale;
+        return &s;
+    }
+    case abi::ot_display: {
+        static abi::ActDisplay d{};
+        activator(d);
+        d.values_range[0] = 0.0f;
+        d.values_range[1] = 1.0f;
+        d.values_range[2] = 0.0f;
+        d.values_range[3] = 1.0f;
+        d.granularity = 1.0f;
+        return &d;
+    }
+    case abi::ot_door: {
+        static abi::ActDoor d{};
+        activator(d);
+        d.trajectory = trajectory;
+        return &d;
+    }
+    case abi::ot_free_anim: {
+        static abi::FreeAnimation a{};
+        a.name = empty;
+        a.nodes = no_nodes;
+        a.anim_scale = scale;
+        a.node_names = no_names;
+        return &a;
+    }
+    case abi::ot_int_light: {
+        static abi::InternalLight l{};
+        return &l;
+    }
+    case abi::ot_tex_change: {
+        static abi::TexChange t{};
+        t.old_name = empty;
+        t.name = empty;
+        return &t;
+    }
+    default:
+        return nullptr;
+    }
+}
+
+} // namespace
+
 void* Host::cab_object(const Module* caller, const abi::Cabin* cab, int code, int index, int sub) {
+    void* found = cab_object_found(caller, cab, code, index, sub);
+    if (found) return found;
+    // Only for a cab the host does not know: in a cab it knows, NULL as RTS
+    // (the DLLs ask with an index of -1, Brakes.dll's "none", or past the
+    // cab's, to see whether it has one: a stand-in switch at 0 closed the
+    // ВЛ10's combined valve).
+    if (index < 0 || (cab && car_of_cabin(cab))) {
+        if (GetEnvironmentVariableW(L"OPENRTS_DLLHOST_TRACE", nullptr, 0) && index >= 0) {
+            const auto* known = car_of_cabin(cab);
+            trace_once(L"cab_null" + std::to_wstring(code) + L" " + std::to_wstring(index),
+                       L"RTSGetCabObject code " + std::to_wstring(code) + L" index " + std::to_wstring(index) + L" of car " +
+                           std::to_wstring(known ? known->index : 0) + L"'s cab: NULL (" + std::to_wstring(known ? known->displays.size() : 0) +
+                           L" displays, " + std::to_wstring(known ? known->switches.size() : 0) + L" switches)");
+        }
+        return nullptr;
+    }
+    found = stand_in(code);
+    if (found)
+        trace_once(L"cab_stand_in" + std::to_wstring(code),
+                   L"RTSGetCabObject code " + std::to_wstring(code) + L" index " + std::to_wstring(index) +
+                       L": a cab the host does not know, an empty one given (not NULL)");
+    return found;
+}
+
+void* Host::cab_object_found(const Module* caller, const abi::Cabin* cab, int code, int index, int sub) {
     CarMirror* car = cab ? car_of_cabin(cab) : nullptr;
     if (!car) return nullptr;
     const auto i = static_cast<std::uint32_t>(index);
@@ -2616,6 +2749,8 @@ void* Host::cab_object(const Module* caller, const abi::Cabin* cab, int code, in
         return i < car->displays.size() ? &car->displays[i] : nullptr;
     case abi::ot_door:
         return i < car->cab_doors.size() ? &car->cab_doors[i] : nullptr;
+    case abi::ot_window:
+        return i < car->cab_windows.size() ? &car->cab_windows[i] : nullptr;
     case abi::ot_cabin:
         return cab_view(*car, caller);
     case abi::ot_free_anim:
@@ -2624,7 +2759,7 @@ void* Host::cab_object(const Module* caller, const abi::Cabin* cab, int code, in
         return i < car->internal_lights.size() ? &car->internal_lights[i] : nullptr;
     case abi::ot_tex_change:
         return i < car->tex_changes.size() ? &car->tex_changes[i] : nullptr;
-    default: // close-up scenes, screens, areas, windows, chairs, seats: none yet
+    default: // close-up scenes, screens, areas, chairs, seats: none yet
         trace_once(L"cab_object" + std::to_wstring(code),
                    L"RTSGetCabObject code " + std::to_wstring(code) + L" index " + std::to_wstring(index) + L": none (not mirrored)");
         return nullptr;
@@ -2650,6 +2785,10 @@ void* Host::scan_cab_by_name(const abi::Cabin* cab, const int code, const wchar_
     case abi::ot_door:
         for (auto& d : car->cab_doors)
             if (same_name(d.name, name)) return &d;
+        return nullptr;
+    case abi::ot_window:
+        for (auto& window : car->cab_windows)
+            if (same_name(window.name, name)) return &window;
         return nullptr;
     case abi::ot_free_anim:
         for (auto& a : car->cab_anims)

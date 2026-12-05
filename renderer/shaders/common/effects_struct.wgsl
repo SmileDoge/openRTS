@@ -35,5 +35,10 @@ struct Effects {
     sky_light: vec4<f32>,                // the sky's light (SkyLight): x 1 on, y the prefiltered cube's last mip, z the sky's openness round the eye
     sky_tune: vec4<f32>,                 // its tuning: x the diffuse part, y the reflections, z the reflections indoors (factors)
     views: vec4<f32>,                    // x: the material debug view (0 none, 1 base colour .. 6 emission), y: the relief's reach (m, 0 off), z: its steps at most, w: sun shadows by rays (1)
-    rays: vec4<f32>,                     // x: 1 the frames averaged (TAA, DLAA): the sun's points turned each frame; 0 still
+    rays: vec4<f32>,                     // x: 1 the frames averaged (TAA, DLAA): the sun's points turned each frame; 0 still; y: the sky's rays a pixel (0 off), z: their reach (m), w: their turn (0..1, each frame)
+    previous_clip: mat4x4<f32>,          // the last frame's world -> clip (its light kept, effects/radiance_keep)
+    previous_riding: mat4x4<f32>,        // a point of the car the eye rides in, now -> where it was then (identity: not riding)
+    previous_eye: vec4<f32>,             // xyz: the last frame's eye
+    light: vec4<f32>,                    // the light thrown back by rays (effects/ray_sky): x 1 on, z its strength
+    sky_history: vec4<f32>,              // the sky's rays over the frames (effects/ray_sky_keep): x 1 the last frame's kept, y the frames at most, z the rays' radius offset (0..1), w 1 the denoiser's filter
 };

@@ -18,6 +18,11 @@ namespace openrts::dllhost {
 namespace {
 
 std::atomic<bool> game_keyboard{true};
+// The game has had the keyboard at some time. A server's host never has
+// (it runs the trains for players elsewhere): no key there at all, not even
+// the toggles (2026-11-30: a server on the player's computer, its ЭД9М's
+// DLL took the T and L toggles of his typing for presses).
+std::atomic<bool> ever_keyboard{false};
 
 SHORT WINAPI guarded_get_async_key_state(const int key) {
     if (!game_keyboard.load(std::memory_order_relaxed)) return 0;
@@ -25,6 +30,7 @@ SHORT WINAPI guarded_get_async_key_state(const int key) {
 }
 
 SHORT WINAPI guarded_get_key_state(const int key) {
+    if (!ever_keyboard.load(std::memory_order_relaxed)) return 0;
     const SHORT state = ::GetKeyState(key);
     // The toggles (Num Lock and the like) stay; only "down" goes.
     return game_keyboard.load(std::memory_order_relaxed) ? state : static_cast<SHORT>(state & 1);
@@ -75,6 +81,7 @@ std::wstring take_shell_asked() {
 
 void set_game_keyboard(const bool has) noexcept {
     game_keyboard.store(has, std::memory_order_relaxed);
+    if (has) ever_keyboard.store(true, std::memory_order_relaxed);
 }
 
 int guard_keyboard(const HMODULE module) {

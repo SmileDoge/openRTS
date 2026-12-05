@@ -1,4 +1,4 @@
-#include <openrts/simulation/distributor.hpp>
+﻿#include <openrts/simulation/distributor.hpp>
 
 #include <openrts/script/luau.hpp>
 

@@ -75,7 +75,7 @@ void DiscordStatus::update(ViewerScene& scene) {
     if (!allowed_ || !discord_presence_enabled()) {
         if (presence_) {
             presence_.reset(); // the pipe closed: Discord clears it
-            std::cout << "discord: presence off" << std::endl;
+            std::cout << tr("discord: presence off") << std::endl;
         }
         ready_logged_ = accepted_logged_ = false;
         return;
@@ -91,23 +91,30 @@ void DiscordStatus::update(ViewerScene& scene) {
         const bool menu = scene.wants_discord_joins();
         if (menu) {
             std::string error;
-            if (!platform::register_discord_launch(id, this_program(), error)) std::cout << "discord: not registered to be started: " << error << std::endl;
+            if (!platform::register_discord_launch(id, this_program(), error))
+                std::cout << trf("discord: not registered to be started: %s", error.c_str()) << std::endl;
         }
         presence_ = std::make_unique<platform::DiscordPresence>(
             platform::DiscordPresence::Options{.application_id = std::move(id), .join_events = menu, .accept_join_requests = !menu});
     }
     for (const auto& secret : presence_->take_joins()) {
-        std::cout << "discord: joined from Discord" << std::endl;
+        std::cout << tr("discord: joined from Discord") << std::endl;
         scene.discord_join(secret);
     }
     const auto what = scene.presence();
     if (what != shown_) {
-        std::cout << "discord: " << (what ? what->details + " | " + what->state : std::string("nothing"))
-                  << (what && !what->join_secret.empty()
-                          ? " (others may join: " + std::to_string(what->party_size) +
-                                (what->party_max > 0 ? " of " + std::to_string(what->party_max) : std::string(" players")) + ")"
-                          : std::string())
-                  << std::endl;
+        if (!what) {
+            std::cout << tr("discord: nothing") << std::endl;
+        } else if (what->join_secret.empty()) {
+            std::cout << trf("discord: %s | %s", what->details.c_str(), what->state.c_str()) << std::endl;
+        } else if (what->party_max > 0) {
+            std::cout << trf("discord: %s | %s (others may join: %d of %d)", what->details.c_str(), what->state.c_str(), what->party_size,
+                             what->party_max)
+                      << std::endl;
+        } else {
+            std::cout << trf("discord: %s | %s (others may join: %d players)", what->details.c_str(), what->state.c_str(), what->party_size)
+                      << std::endl;
+        }
     }
     shown_ = what;
     if (what) {
@@ -127,13 +134,14 @@ void DiscordStatus::update(ViewerScene& scene) {
         presence_->set(std::nullopt);
     }
     const auto status = presence_->status();
-    if (status.ready && !ready_logged_) std::cout << "discord: connected" << std::endl;
+    if (status.ready && !ready_logged_) std::cout << tr("discord: connected") << std::endl;
     ready_logged_ = status.ready;
-    if (status.accepted > 0 && !accepted_logged_) std::cout << "discord: presence shown" << std::endl;
+    if (status.accepted > 0 && !accepted_logged_) std::cout << tr("discord: presence shown") << std::endl;
     accepted_logged_ = status.accepted > 0;
-    if (!status.error.empty() && status.error != error_logged_) std::cout << "discord: " << status.error << std::endl;
-    if (status.join_requests != requests_logged_) std::cout << "discord: an \"Ask to Join\" answered yes" << std::endl;
-    if (status.subscribed != subscribed_logged_) std::cout << "discord: join events subscribed (" << status.subscribed << ")" << std::endl;
+    if (!status.error.empty() && status.error != error_logged_) std::cout << trf("discord: %s", status.error.c_str()) << std::endl;
+    if (status.join_requests != requests_logged_) std::cout << tr("discord: an \"Ask to Join\" answered yes") << std::endl;
+    if (status.subscribed != subscribed_logged_)
+        std::cout << trf("discord: join events subscribed (%llu)", static_cast<unsigned long long>(status.subscribed)) << std::endl;
     subscribed_logged_ = status.subscribed;
     requests_logged_ = status.join_requests;
     error_logged_ = status.error;

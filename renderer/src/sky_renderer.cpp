@@ -3,6 +3,7 @@
 
 #ifdef OPENRTS_HAS_WGPU
 #include <openrts/renderer/depth.hpp>
+#include <openrts/ui/text.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -288,12 +289,12 @@ struct SkyRenderer::Impl {
             }
         }
         if (!path) {
-            std::cout << "sky texture '" << shader.texture << "': not found\n";
+            std::cout << ui::trf("sky texture '%s': not found", shader.texture.c_str()) << '\n';
             return false;
         }
         auto decoded = formats::decode_ace_rgba(vfs, *path);
         if (!decoded.ok()) {
-            std::cout << "sky texture '" << shader.texture << "': " << decoded.error << '\n';
+            std::cout << ui::trf("sky texture '%s': %s", shader.texture.c_str(), decoded.error.c_str()) << '\n';
             return false;
         }
         element.texture = upload_rgba8_texture(

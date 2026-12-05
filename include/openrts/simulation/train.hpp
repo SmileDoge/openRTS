@@ -80,6 +80,11 @@ struct TrainSettings {
     // a slow pipe fall applies nothing (docs/train.md). Off: as RTS, which
     // applies on any fall below the reservoir, the stabiliser's too.
     bool distributor_stability = false;
+    // openRTS, the realistic air: the freight cars' auto mode 265А-1
+    // (auto_mode.hpp): every freight car's ВР 483 on its medium mode behind
+    // an auto mode that sets the ТЦ by the car's load, and composite shoes
+    // on every freight car. Off: the 483's load mode by hand or by the mass.
+    bool freight_auto_mode = false;
 };
 
 struct CarSetup {
@@ -408,6 +413,12 @@ struct CarState {
     // step: the 418's ДТЦ and ДДР (cab_brakes.hpp).
     float distributor_channel{};
     bool distributor_discharge = false;
+    // Realistic air, an engine's 254 let its train brake off in I (Крылов
+    // p. 115): its piston 16 stays up, cut off from the distributor, and the
+    // cylinder is held at what I left (a whole or a step release) until the
+    // distributor lets its air out (a release by the driver's valve). -1:
+    // the 254 follows the distributor.
+    float release_hold = -1.0f;
     // Bogie positions from the car centre towards the train front / rear, m
     // (RTS takes them from the shape's BOGIE nodes); 0: 35 % of the length.
     float bogie_ahead{};
@@ -736,6 +747,11 @@ public:
     // the pipe not charged again yet); 0 with RTS's air.
     [[nodiscard]] std::size_t emergency_cars() const noexcept;
     void set_distributor_stability(bool on) noexcept { settings_.distributor_stability = on; }
+    // TrainSettings::freight_auto_mode.
+    void set_freight_auto_mode(bool on) noexcept { settings_.freight_auto_mode = on; }
+    // The shoes car `car`'s bogie `bogie` brakes with: CarState::shoes, or
+    // composite under the freight cars' auto mode.
+    [[nodiscard]] formats::BrakeShoe brake_shoe(std::size_t car, std::size_t bogie) const noexcept;
     // The rails' state (TrainSettings::rails).
     void set_rails(RailCondition rails) noexcept { settings_.rails = rails; }
     // TrainSettings::limit_brake_force.
@@ -747,6 +763,11 @@ public:
     void set_cant_reference(float metres_per_second) noexcept { settings_.cant_reference = metres_per_second; }
     [[nodiscard]] CouplerModel coupler_model() const noexcept { return settings_.coupler_model; }
     [[nodiscard]] std::uint64_t id() const noexcept { return id_; }
+    // A train another computer runs (not stepped here, moved by its
+    // places): its bodies on their springs a step, at the acceleration its
+    // places give (m/s2, along the train), so the cab rocks and the
+    // engineer's head nods in it as in a train of his own (2026-11-30).
+    void sway_moved(float acceleration);
 
 private:
     void reverse_cars();

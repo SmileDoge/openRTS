@@ -23,7 +23,7 @@
 namespace openrts::dllhost {
 
 inline constexpr std::uint32_t protocol_magic = 0x484C444Fu; // "ODLH"
-inline constexpr std::uint32_t protocol_version = 19;
+inline constexpr std::uint32_t protocol_version = 20;
 inline constexpr std::uint32_t shared_size = 8u << 20;
 inline constexpr std::uint32_t payload_offset = 4096;
 inline constexpr std::uint32_t payload_capacity = shared_size - payload_offset;
@@ -233,6 +233,17 @@ struct DisplaySpec {
 
 // A FreeAnimation's .sd AnimNode as RTS gives it to the DLL: its key frames,
 // AnimTime and flags (bit 1 CONTINUOUS, bit 2 LOOP), by animation.
+// A cab or salon lamp's InternalLight as RTS fills it from the .sd's
+// LightSource (rts1.exe 0x51C364) and a DLL may change it while it runs: the
+// ЭП2К's switches and rheostats dim and move a lamp by its colour, radius
+// and cone (2026-12-02).
+struct LampSpec {
+    std::uint32_t colour{};          // ARGB
+    float position[3]{}, points_to[3]{};
+    float radius[2]{};
+    float spot_exponent{};
+};
+
 struct AnimSpec {
     std::uint32_t key_frames{};
     float time{};
@@ -254,10 +265,13 @@ struct CabSpec {
     std::uint32_t switch_count{};        // Switches ( n ): RTS makes n switches
     std::uint32_t display_count{};       // Displays ( n )
     std::vector<std::uint32_t> internal_light_groups; // LightSource GlobalID, by lamp
+    std::vector<LampSpec> internal_light_specs;       // LightSource's, by lamp
     std::vector<std::uint32_t> tex_change_images;     // TexChange TexID, by change
     std::vector<std::uint32_t> tex_change_groups;     // TexChange GlobalID, by change
     std::vector<std::u16string> door_names;           // InteriorDoor Name, by door
     std::vector<std::uint32_t> door_groups;           // InteriorDoor GlobalID, by door
+    std::vector<std::u16string> window_names;         // InteriorWindow Name, by window
+    std::vector<std::uint8_t> window_can_open;        // InteriorWindow CanBeOpened, by window
 };
 
 // An exterior light as the host fills its LightObj (Lights in the .eng).
@@ -557,6 +571,11 @@ struct StepRequest {
     // The game has the keyboard (LegacyWorld::keyboard): otherwise the
     // DLLs' GetAsyncKeyState answers no key down (host_keys.cpp).
     std::uint8_t keyboard = 1;
+    // The player's cab's InteriorWindows as they stand (1 open), of car
+    // `cab_windows_car` (Cabin::Windows' State: the ВЛ82М's DLL opens an
+    // armrest only by an open window).
+    std::uint32_t cab_windows_car = 0xFFFFFFFFu;
+    std::vector<std::uint8_t> cab_windows;
 };
 
 struct EngineOutput {
@@ -637,6 +656,7 @@ struct CarOutput {
     std::vector<SwitchState> switches;
     std::vector<DisplayState> displays;
     std::vector<std::uint32_t> internal_lights;      // InternalLight::State
+    std::vector<LampSpec> internal_light_specs;      // InternalLight as the DLL left it
     std::vector<std::uint16_t> tex_changes;          // TexChange::SetState
     // SMSObject Var1..Var8 the DLL set for the sound scripts (exterior, cab).
     std::array<float, 8> sms_ext{}, sms_cab{};
@@ -657,6 +677,9 @@ struct CarOutput {
     std::vector<AuxExchange> aux_exchange;
     // The FreeAnimations of the car's shape and of its cab, in .sd order.
     std::vector<AnimState> anims, cab_anims;
+    // The cab's InteriorWindows' CanBeOpened as its DLL leaves it (the
+    // ВЛ82М's takes it away while an armrest is up), by window.
+    std::vector<std::uint8_t> cab_windows_operable;
 };
 
 // A car's air as the DLLs left it in its Wagon (enter only: Init writes
@@ -782,8 +805,9 @@ inline void write(Writer& w, const CabSpec& c) {
     write_list(w, c.animations); write_pod_list(w, c.animation_specs);
     w.put(c.switch_count); w.put(c.display_count);
     write_pod_list(w, c.internal_light_groups);
+    write_pod_list(w, c.internal_light_specs);
     write_pod_list(w, c.tex_change_images); write_pod_list(w, c.tex_change_groups);
-    write_list(w, c.door_names); write_pod_list(w, c.door_groups);
+    write_list(w, c.door_names); write_pod_list(w, c.door_groups); write_list(w, c.window_names); write_pod_list(w, c.window_can_open);
 }
 inline void read(Reader& r, CabSpec& c) {
     c.present = r.get<std::uint8_t>() != 0;
@@ -794,8 +818,9 @@ inline void read(Reader& r, CabSpec& c) {
     read_list(r, c.animations); read_pod_list(r, c.animation_specs, 4096);
     c.switch_count = r.get<std::uint32_t>(); c.display_count = r.get<std::uint32_t>();
     read_pod_list(r, c.internal_light_groups, 4096);
+    read_pod_list(r, c.internal_light_specs, 4096);
     read_pod_list(r, c.tex_change_images, 4096); read_pod_list(r, c.tex_change_groups, 4096);
-    read_list(r, c.door_names); read_pod_list(r, c.door_groups, 4096);
+    read_list(r, c.door_names); read_pod_list(r, c.door_groups, 4096); read_list(r, c.window_names); read_pod_list(r, c.window_can_open, 256);
 }
 
 inline void write(Writer& w, const CarSpec& c) {
@@ -876,6 +901,7 @@ inline void write(Writer& w, const StepRequest& s) {
     w.put(s.tape_car); w.put(s.want_aux_vars);
     write_pod_list(w, s.aux_parameters); write_pod_list(w, s.aux_writes);
     w.put(s.keyboard);
+    w.put(s.cab_windows_car); write_pod_list(w, s.cab_windows);
 }
 inline void read(Reader& r, StepRequest& s) {
     s.day_time = r.get<double>(); s.dt = r.get<float>(); s.air_temperature = r.get<float>();
@@ -890,6 +916,7 @@ inline void read(Reader& r, StepRequest& s) {
     s.want_aux_vars = r.get<std::uint8_t>();
     read_pod_list(r, s.aux_parameters, 4096); read_pod_list(r, s.aux_writes, 4096);
     s.keyboard = r.get<std::uint8_t>();
+    s.cab_windows_car = r.get<std::uint32_t>(); read_pod_list(r, s.cab_windows, 256);
 }
 
 inline void write(Writer& w, const ReconsistCar& c) { w.put(c.from); write(w, c.spec); }
@@ -935,7 +962,8 @@ inline void write(Writer& w, const CarOutput& c) {
     w.put(static_cast<std::uint8_t>(c.has_engine)); w.put(c.engine); w.put(c.panto_raised); w.put(c.coupling);
     w.put(c.loco_flags); write_pod_list(w, c.sound_ext); write_pod_list(w, c.sound_cab);
     write_pod_list(w, c.light_flags); write_list(w, c.messages); write_pod_list(w, c.switches);
-    write_pod_list(w, c.displays); write_pod_list(w, c.internal_lights); write_pod_list(w, c.tex_changes);
+    write_pod_list(w, c.displays); write_pod_list(w, c.internal_lights); write_pod_list(w, c.internal_light_specs);
+    write_pod_list(w, c.tex_changes);
     w.put(c.sms_ext); w.put(c.sms_cab); w.put(c.cab_aspect);
     write_list(w, c.aux_sound);
     write_list(w, c.screens);
@@ -945,13 +973,14 @@ inline void write(Writer& w, const CarOutput& c) {
     write_pod_list(w, c.aux_exchange);
     write_pod_list(w, c.anims);
     write_pod_list(w, c.cab_anims);
+    write_pod_list(w, c.cab_windows_operable);
 }
 inline void read(Reader& r, CarOutput& c) {
     c.has_engine = r.get<std::uint8_t>() != 0; c.engine = r.get<EngineOutput>();
     c.panto_raised = r.get<std::uint8_t>(); c.coupling = r.get<std::uint8_t>(); c.loco_flags = r.get<std::uint32_t>();
     read_pod_list(r, c.sound_ext); read_pod_list(r, c.sound_cab); read_pod_list(r, c.light_flags);
     read_list(r, c.messages); read_pod_list(r, c.switches); read_pod_list(r, c.displays);
-    read_pod_list(r, c.internal_lights); read_pod_list(r, c.tex_changes);
+    read_pod_list(r, c.internal_lights); read_pod_list(r, c.internal_light_specs); read_pod_list(r, c.tex_changes);
     c.sms_ext = r.get<std::array<float, 8>>(); c.sms_cab = r.get<std::array<float, 8>>();
     c.cab_aspect = r.get<std::uint32_t>();
     read_list(r, c.aux_sound);
@@ -962,6 +991,7 @@ inline void read(Reader& r, CarOutput& c) {
     read_pod_list(r, c.aux_exchange, 64);
     read_pod_list(r, c.anims, 256);
     read_pod_list(r, c.cab_anims, 256);
+    read_pod_list(r, c.cab_windows_operable, 256);
 }
 
 inline void write(Writer& w, const StepReply& s) {

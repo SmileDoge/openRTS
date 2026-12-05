@@ -113,8 +113,11 @@ std::vector<formats::ShapeLight> find_lamps(const formats::ZdsModel& model, cons
         formats::ShapeLight light;
         light.position = {static_cast<float>(at.x), static_cast<float>(at.y - 0.15), static_cast<float>(at.z)};
         // A street lamp lights the ground below it; a mast's floodlights
-        // the ground round it, away from the mast.
-        const bool mast = height > 15.0;
+        // the ground round it, away from the mast (ST_Light_tower's at 25
+        // m). A road's lamps stand up to some 16 m (Fonar_Trassa's at 15.2
+        // m: taken for floodlights until 2026-12-01, the cones 12 m off to
+        // the side; testers).
+        const bool mast = height > 20.0;
         glm::dvec3 to{at.x, base, at.z};
         if (mast) {
             const glm::dvec3 out_of_mast{at.x, 0.0, at.z};

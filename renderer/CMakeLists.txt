@@ -62,7 +62,7 @@ target_include_directories(openrts_renderer PRIVATE "${CMAKE_CURRENT_BINARY_DIR}
 # Public renderer headers expose formats types (ShapeModel, RoutePosition).
 target_link_libraries(openrts_renderer PUBLIC openrts_core openrts_formats glm::glm)
 target_link_libraries(openrts_renderer PUBLIC openrts_assets)
-target_link_libraries(openrts_renderer PRIVATE openrts_mikktspace)
+target_link_libraries(openrts_renderer PRIVATE openrts_mikktspace openrts_text)
 
 if(OPENRTS_ENABLE_WGPU)
     if(NOT OPENRTS_WGPU_ROOT)

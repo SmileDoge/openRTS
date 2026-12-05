@@ -44,6 +44,9 @@ enum class GpuPass : std::uint8_t {
     exposure,         // auto exposure: the frame's light measured and adapted (AutoExposure)
     sun_shadow_cache, // the sun's shadow cache: what came into the cascades (SceneEffects)
     ray_shadows,      // the sun's shadows by rays: a ray a pixel into the mask (ray_scene.hpp)
+    ray_sky,          // the sky seen by rays, its blur and its frames averaged (effects/ray_sky, ray_sky_keep)
+    ray_sky_denoise,  // their denoiser's filter: five passes (effects/ray_sky_denoise)
+    light_kept,       // the frame's light kept for the next's light thrown back (effects/radiance_keep)
     count
 };
 inline constexpr std::size_t gpu_pass_count = static_cast<std::size_t>(GpuPass::count);

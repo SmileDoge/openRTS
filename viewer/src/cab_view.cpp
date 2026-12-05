@@ -389,11 +389,13 @@ std::unique_ptr<CabView> CabView::create(const core::Vfs& vfs, const formats::Wa
         g->hierarchy = model.hierarchy;
         g->origins.resize(model.matrices.size());
         g->last_frames.resize(model.matrices.size());
+        g->first_frames.resize(model.matrices.size());
         if (!model.animations.empty() && model.animations.front().frame_rate > 0) g->frame_rate = model.animations.front().frame_rate;
         for (std::size_t i = 0; i < model.matrices.size(); ++i) {
             g->origins[i] = to_shape(model, static_cast<std::int32_t>(i), glm::vec3{0.0f});
             g->nodes.emplace(lower(model.matrices[i].name), static_cast<std::int32_t>(i));
             g->last_frames[i] = formats::last_key_frame(model, 0, i);
+            g->first_frames[i] = formats::first_key_frame(model, 0, i);
         }
         return g;
     });
@@ -433,7 +435,8 @@ void CabView::bind(const formats::ShapeModel& rig) {
     auto find = [&](const std::string& name) -> Bound {
         const auto it = nodes.find(lower(name));
         if (it == nodes.end()) return {};
-        return {it->second, formats::last_key_frame(rig, 0, static_cast<std::size_t>(it->second))};
+        return {it->second, formats::last_key_frame(rig, 0, static_cast<std::size_t>(it->second)),
+                formats::first_key_frame(rig, 0, static_cast<std::size_t>(it->second))};
     };
     switches_.clear();
     displays_.clear();
@@ -554,6 +557,7 @@ void CabView::poll() {
         if (it == geometry_->nodes.end()) continue;
         door.node = it->second;
         door.last_frame = geometry_->last_frames[static_cast<std::size_t>(it->second)];
+        door.first_frame = geometry_->first_frames[static_cast<std::size_t>(it->second)];
         // The door's node and every node below it.
         door.nodes.push_back(door.node);
         for (bool grew = true; grew;) {
@@ -572,6 +576,7 @@ void CabView::poll() {
         if (it == geometry_->nodes.end()) continue;
         windows_[i].node = it->second;
         windows_[i].last_frame = geometry_->last_frames[static_cast<std::size_t>(it->second)];
+        windows_[i].first_frame = geometry_->first_frames[static_cast<std::size_t>(it->second)];
     }
     build_owners();
     rebuild_skip();
@@ -676,6 +681,53 @@ void CabView::toggle_window(const std::size_t window) {
     if (window < cab_.windows.size()) sound(cab_.windows[window].sms_triggers, window_state(window).target);
 }
 
+std::vector<float> CabView::switch_node_frames() const {
+    // Each switch's node at the frame it is drawn at (-1: at rest, as the
+    // shape has it).
+    std::vector<float> frames(geometry_ && geometry_->rig ? geometry_->rig->matrices.size() : 0, -1.0f);
+    for (std::size_t i = 0; i < switch_frames_.size() && i < switches_.size(); ++i) {
+        const auto node = switches_[i].node;
+        if (switch_frames_[i] >= 0.0f && node >= 0 && static_cast<std::size_t>(node) < frames.size())
+            frames[static_cast<std::size_t>(node)] = switch_frames_[i];
+    }
+    return frames;
+}
+
+glm::mat4 CabView::switch_pose(const std::size_t index, const std::vector<float>& node_frames) const {
+    // What takes switch `index`'s rest-pose surfaces to where they are drawn:
+    // (posed parent chain) x (posed local) x (rest local)^-1 x (rest parent chain)^-1.
+    // A control hung on another's node (the VL10's sun visor: STORM2 on
+    // STORM1) is drawn where its parent's pose takes it, and is picked there
+    // (before 2026-12-03 under its parent's rest pose: a visor let down was
+    // caught only where it hung at the start; testers).
+    if (!geometry_ || !geometry_->rig || index >= switches_.size() || index >= switch_frames_.size() || switch_frames_[index] < 0.0f)
+        return glm::mat4{1.0f};
+    const auto& rig = *geometry_->rig;
+    const auto node = switches_[index].node;
+    const auto count = rig.matrices.size();
+    if (node < 0 || static_cast<std::size_t>(node) >= count) return glm::mat4{1.0f};
+    glm::mat4 parent{1.0f}, parent_posed{1.0f};
+    std::size_t guard = 0;
+    for (auto p = rig.hierarchy[static_cast<std::size_t>(node)]; p >= 0 && static_cast<std::size_t>(p) < count && guard <= count;
+         p = rig.hierarchy[static_cast<std::size_t>(p)], ++guard) {
+        const auto at = static_cast<std::size_t>(p);
+        const auto rest_local = column_matrix(rig.matrices[at]);
+        parent = rest_local * parent;
+        const bool posed = at < node_frames.size() && node_frames[at] >= 0.0f;
+        parent_posed = (posed ? column_matrix(formats::animate_matrix(rig, 0, at, node_frames[at])) : rest_local) * parent_posed;
+    }
+    const auto posed = column_matrix(formats::animate_matrix(rig, 0, static_cast<std::size_t>(node), switch_frames_[index]));
+    const auto rest = column_matrix(rig.matrices[static_cast<std::size_t>(node)]);
+    return parent_posed * posed * glm::inverse(rest) * glm::inverse(parent);
+}
+
+std::optional<glm::vec3> CabView::control_drawn_point(const std::size_t switch_index) const {
+    const auto rest = control_label_point(switch_index);
+    if (!rest) return std::nullopt;
+    if (switch_index >= switch_frames_.size() || switch_frames_[switch_index] < 0.0f) return rest;
+    return glm::vec3{switch_pose(switch_index, switch_node_frames()) * glm::vec4{*rest, 1.0f}};
+}
+
 std::optional<CabView::Picked> CabView::pick(const glm::vec3& origin, const glm::vec3& direction, const float reach) const {
     if (!geometry_) return std::nullopt;
     // RTS 0x528EA0: a control answers only with the eye within its Radius of
@@ -690,12 +742,18 @@ std::optional<CabView::Picked> CabView::pick(const glm::vec3& origin, const glm:
     // where they are (RTS picks a control by drawing its node, 0x5290C8): the
     // ray taken back into the node's rest pose, against its own surfaces.
     auto skip = skip_;
+    // Nodes not drawn now (a lamp out) are not there to be met.
+    const auto shown = [&](const std::uint32_t n) { return n >= hidden_nodes_.size() || hidden_nodes_[n] == 0; };
+    if (skip.size() < hidden_nodes_.size()) skip.resize(hidden_nodes_.size(), 0);
+    for (std::size_t n = 0; n < hidden_nodes_.size(); ++n)
+        if (hidden_nodes_[n]) skip[n] = 1;
     std::optional<CabCollision::Hit> hit;
     const auto& rig = geometry_->rig;
     if (rig && !rig->animations.empty() && !switch_frames_.empty()) {
         const auto nodes = owner_.size();
         if (skip.size() < nodes) skip.resize(nodes, 0);
         std::vector<std::uint8_t> only(nodes, 1);
+        const auto posed_frame = switch_node_frames();
         for (std::size_t i = 0; i < switch_frames_.size() && i < switches_.size(); ++i) {
             const auto node = switches_[i].node;
             if (switch_frames_[i] < 0.0f || node < 0 || static_cast<std::size_t>(node) >= rig->matrices.size()) continue;
@@ -703,15 +761,7 @@ std::optional<CabView::Picked> CabView::pick(const glm::vec3& origin, const glm:
             // Its nodes leave the rest-pose test and are tried posed.
             for (const auto n : switch_owned_[i]) skip[n] = 1;
             if (switch_lower_[i].x > switch_upper_[i].x) continue; // no surfaces
-            // parent chain x (posed local) x (rest local)^-1 x (parent chain)^-1
-            glm::mat4 parent{1.0f};
-            for (auto p = rig->hierarchy[static_cast<std::size_t>(node)], guard = 0;
-                 p >= 0 && static_cast<std::size_t>(p) < rig->matrices.size() && guard <= static_cast<std::int32_t>(nodes);
-                 p = rig->hierarchy[static_cast<std::size_t>(p)], ++guard)
-                parent = column_matrix(rig->matrices[static_cast<std::size_t>(p)]) * parent;
-            const auto posed = column_matrix(formats::animate_matrix(*rig, 0, static_cast<std::size_t>(node), switch_frames_[i]));
-            const auto rest = column_matrix(rig->matrices[static_cast<std::size_t>(node)]);
-            const glm::mat4 back = glm::inverse(parent * posed * glm::inverse(rest) * glm::inverse(parent));
+            const glm::mat4 back = glm::inverse(switch_pose(i, posed_frame));
             const glm::vec3 o{back * glm::vec4{origin, 1.0f}};
             const glm::vec3 d = glm::normalize(glm::vec3{back * glm::vec4{direction, 0.0f}});
             // The ray against the box of its surfaces first (slabs).
@@ -728,14 +778,32 @@ std::optional<CabView::Picked> CabView::pick(const glm::vec3& origin, const glm:
                 t1 = (std::min)(t1, far_t);
             }
             if (t0 > t1 || (hit && t0 > hit->distance)) continue;
-            for (const auto n : switch_owned_[i]) only[n] = 0;
+            for (const auto n : switch_owned_[i])
+                if (shown(n)) only[n] = 0;
             const auto posed_hit = geometry_->collision.ray(o, d, reach, only);
             for (const auto n : switch_owned_[i]) only[n] = 1;
             if (posed_hit && (!hit || posed_hit->distance < hit->distance)) hit = posed_hit;
         }
     }
-    if (const auto rest_hit = geometry_->collision.ray(origin, direction, reach, skip); rest_hit && (!hit || rest_hit->distance < hit->distance))
+    const auto owner_of = [&](const std::optional<CabCollision::Hit>& h) {
+        return h && h->node >= 0 && static_cast<std::size_t>(h->node) < owner_.size() ? owner_[static_cast<std::size_t>(h->node)] : 0;
+    };
+    const auto switch_hit = hit; // the posed tests meet switches only
+    if (const auto rest_hit = geometry_->collision.ray(origin, direction, reach, skip); rest_hit && (!hit || rest_hit->distance < hit->distance)) {
         hit = rest_hit;
+        // A display's surfaces lying on a switch's (a lit backlight over a
+        // key, a glow over a button) do not take the click from it: RTS
+        // tries only the controls' nodes (0x5290C8).
+        if (owner_of(hit) < 0) {
+            auto switches_only = skip;
+            if (switches_only.size() < owner_.size()) switches_only.resize(owner_.size(), 0);
+            for (std::size_t n = 0; n < owner_.size(); ++n)
+                if (owner_[n] <= 0) switches_only[n] = 1;
+            auto under = geometry_->collision.ray(origin, direction, reach, switches_only);
+            if (switch_hit && (!under || switch_hit->distance < under->distance)) under = switch_hit;
+            if (under && under->distance <= hit->distance + 0.01f) hit = under;
+        }
+    }
     if (hit && hit->node >= 0 && static_cast<std::size_t>(hit->node) < owner_.size()) {
         const auto owner = owner_[static_cast<std::size_t>(hit->node)];
         if (owner > 0) {
@@ -827,7 +895,7 @@ std::optional<CabView::DoorPicked> CabView::pick_door(const glm::vec3& origin, c
             const float open = door_state(k).open;
             if (door.node < 0 || door.last_frame <= 0.0f || open < 0.6f) continue; // the ones skip_ leaves out
             const float limit = best ? best->distance : rest ? rest->distance : reach;
-            if (const auto hit = geometry_->collision.ray_posed(*rig, door.node, open * door.last_frame, door.nodes, origin, direction, limit))
+            if (const auto hit = geometry_->collision.ray_posed(*rig, door.node, door.at(open), door.nodes, origin, direction, limit))
                 best = DoorPicked{k, hit->distance};
         }
     }
@@ -872,7 +940,7 @@ std::string CabView::door_pick_report(const glm::vec3& eye) const {
         glm::vec3 centre = (a + b) * 0.5f;
         const float open = door_state(k).open;
         if (geometry_->rig && door.last_frame > 0.0f && open > 0.0f)
-            centre = glm::vec3{posed_correction(*geometry_->rig, door.node, open * door.last_frame) * glm::vec4{centre, 1.0f}};
+            centre = glm::vec3{posed_correction(*geometry_->rig, door.node, door.at(open)) * glm::vec4{centre, 1.0f}};
         const glm::vec3 to = centre - eye;
         const float d = glm::length(to);
         if (d < 1e-3f) continue;
@@ -1066,10 +1134,21 @@ void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer:
             position = (std::max)(position - 1.0f, 0.0f);
         }
         const float steps = static_cast<float>(s.num_states > 1 ? s.num_states - 1 : 1);
-        const float frame = b.last_frame > 0.0f ? std::clamp(position / steps, 0.0f, 1.0f) * b.last_frame : 0.0f;
+        const float frame = b.last_frame > 0.0f ? b.at(std::clamp(position / steps, 0.0f, 1.0f)) : 0.0f;
         out.push_back({.matrix = b.node, .frame = frame});
         if (b.last_frame > 0.0f) switch_frames_[i] = frame;
     }
+    // RTS 0x525DB0 goes through the displays in their order, each setting or
+    // clearing its nodes' flag 1 itself: of two displays on one node the
+    // later decides. The ЭП2К's gauge dials (node manom_1) are a LAMP
+    // display its DLL leaves out and, later, a DISPLAY's StateNode it lights
+    // with the gauges' light switch; the LAMP hid them whatever the switch
+    // (testers 2026-12-02: only the needles glowed).
+    const auto shown = [&](const std::int32_t node) {
+        for (auto it = out.begin() + static_cast<std::ptrdiff_t>(first); it != out.end();) {
+            it = it->matrix == node && it->hidden ? out.erase(it) : it + 1;
+        }
+    };
     for (std::size_t i = 0; i < cab_.displays.size() && i < displays_.size(); ++i) {
         const auto& b = displays_[i];
         const auto& d = cab_.displays[i];
@@ -1166,14 +1245,42 @@ void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer:
                 bool show = sequence ? lit == j + 1 : j < 32 && (lit & (1u << j)) != 0;
                 if (blinked_off) show = false;
                 if (!show) out.push_back({.matrix = node, .hidden = true});
+                else shown(node);
             }
         }
         if (b.node < 0) continue;
         switch (d.type) {
         case formats::CabDisplayType::arrow: {
             const float span = d.range[1] - d.range[0];
-            const float t = span != 0.0f ? std::clamp((value - d.range[0]) / span, 0.0f, 1.0f) : 0.0f;
-            out.push_back({.matrix = b.node, .frame = t * b.last_frame});
+            // Past the scale a little: the needle meets its stop and bounces.
+            const float goal = span != 0.0f ? std::clamp((value - d.range[0]) / span, -0.08f, 1.08f) : 0.0f;
+            if (needles_.size() < cab_.displays.size()) needles_.resize(cab_.displays.size());
+            auto& n = needles_[i];
+            const auto now = std::chrono::steady_clock::now();
+            float dt = n.set ? std::chrono::duration<float>(now - n.when).count() : 1.0f;
+            if (!n.set || dt > 0.5f) {
+                n.at = std::clamp(goal, 0.0f, 1.0f);
+                n.speed = 0.0f;
+                n.set = true;
+                n.when = now;
+            } else if (dt > 0.0005f) {
+                n.when = now;
+                constexpr float omega = 14.0f, damping = 0.55f, restitution = 0.35f;
+                while (dt > 0.0f) {
+                    const float h = (std::min)(dt, 1.0f / 480.0f);
+                    dt -= h;
+                    n.speed += (omega * omega * (goal - n.at) - 2.0f * damping * omega * n.speed) * h;
+                    n.at += n.speed * h;
+                    if (n.at > 1.0f) {
+                        n.at = 1.0f;
+                        if (n.speed > 0.0f) n.speed = -n.speed * restitution;
+                    } else if (n.at < 0.0f) {
+                        n.at = 0.0f;
+                        if (n.speed < 0.0f) n.speed = -n.speed * restitution;
+                    }
+                }
+            }
+            out.push_back({.matrix = b.node, .frame = b.at(n.at)});
             break;
         }
         case formats::CabDisplayType::lamp:
@@ -1186,9 +1293,10 @@ void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer:
             // whatever the switch (testers 2026-11-28).
             if (!lit) {
                 out.push_back({.matrix = b.node, .hidden = true});
-            } else if (b.last_frame > 0.0f) {
-                out.push_back({.matrix = b.node, .frame = b.last_frame});
+                break;
             }
+            shown(b.node);
+            if (b.last_frame > 0.0f) out.push_back({.matrix = b.node, .frame = b.last_frame});
             break;
         default:
             break; // DISPLAY: its StateNodes above; SCREEN: CabScreens
@@ -1210,9 +1318,14 @@ void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer:
         for (std::size_t k = 0; k < list->size() && k < states->size(); ++k) {
             const auto& door = (*list)[k];
             if (door.node < 0 || door.last_frame <= 0.0f) continue;
-            out.push_back({.matrix = door.node, .frame = (*states)[k].open * door.last_frame});
+            out.push_back({.matrix = door.node, .frame = door.at((*states)[k].open)});
         }
     }
+    // The windows its DLL keeps shut or open (CanBeOpened taken away).
+    windows_locked_.assign(windows_.size(), 0);
+    if (state)
+        for (std::size_t k = 0; k < windows_locked_.size() && k < state->cab_windows_operable.size(); ++k)
+            windows_locked_[k] = state->cab_windows_operable[k] ? 0 : 1;
     // The DLL's FreeAnimations (the wipers): running as its flag says.
     free_anim_running_.assign(free_anims_.size(), 0);
     for (std::size_t k = 0; k < free_anims_.size(); ++k) {
@@ -1253,6 +1366,16 @@ void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer:
                 it = it->matrix == node && it->hidden ? out.erase(it) : it + 1;
             }
         }
+    }
+    // What is not drawn now is not picked (RTS draws the controls into the
+    // stencil against the cab as drawn, 0x5290C8): a lamp out, a display's
+    // state node off. The VL10's clock winder key wears its backlight (LAMP
+    // klzavodL, the key's surfaces again, out by day): the ray met the
+    // backlight and the click went to it (testers 2026-12-03).
+    hidden_nodes_.assign(geometry_ ? geometry_->hierarchy.size() : 0, 0);
+    for (auto it = out.begin() + static_cast<std::ptrdiff_t>(first); it != out.end(); ++it) {
+        if (it->hidden && it->matrix >= 0 && static_cast<std::size_t>(it->matrix) < hidden_nodes_.size())
+            hidden_nodes_[static_cast<std::size_t>(it->matrix)] = 1;
     }
 }
 

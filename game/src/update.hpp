@@ -37,6 +37,30 @@ struct Version {
 // "v0.5.1", "0.5.1" (a suffix after the numbers is ignored).
 [[nodiscard]] std::optional<Version> parse_version(std::string_view text);
 
+// What a version changed, from CHANGELOG.md ("## vX.Y.Z — title"): its
+// "### Коротко" list, the bold "В игре" / "Технически" headings; without
+// one, each subsection's heading and items. The text keeps its marks
+// (**...**, `...`) for the menu to show.
+struct ChangeLine {
+    enum class Kind { heading, item, subitem, paragraph };
+    Kind kind = Kind::item;
+    std::string text;
+};
+struct VersionChanges {
+    std::string tag;   // v0.54.3
+    std::string title; // after the dash; empty for "в работе" (not out yet)
+    bool released = true;
+    std::vector<ChangeLine> lines;
+};
+// Every version's section, in the file's order (the newest first).
+[[nodiscard]] std::vector<VersionChanges> parse_changelog(std::string_view text);
+// The released ones newer than `after` (none: from the first) and not newer
+// than `upto` (none: to the last).
+[[nodiscard]] std::vector<VersionChanges> changes_between(const std::vector<VersionChanges>& all, std::optional<Version> after,
+                                                          std::optional<Version> upto);
+// A release's CHANGELOG.md, at its tag (raw files: not the API's limit).
+[[nodiscard]] std::string changelog_url(std::string_view tag);
+
 struct Release {
     std::string tag;           // v0.5.2
     std::string title;         // openRTS v0.5.2
@@ -47,6 +71,8 @@ struct Release {
     std::uint64_t archive_size = 0;
     std::string sha256;        // lowercase hex: the asset's digest, else empty
     std::string sha256_url;    // the archive's .sha256 asset, else empty
+    // A newer one's changes since this build (its CHANGELOG), else empty.
+    std::vector<VersionChanges> changes;
 };
 // GitHub's release JSON (REST: releases/latest). Without a Windows archive
 // (the release made, its asset not uploaded yet) it is an error.

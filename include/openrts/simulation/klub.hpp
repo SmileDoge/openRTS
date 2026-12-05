@@ -98,6 +98,9 @@ enum class KlubKey : std::uint8_t {
     mp,        // BMP (МП)
     backlight, // BPS
     info,      // BI
+    // BF (F): the ALSN's frequency without the ЭК, 25, 50, 75 Hz in turn
+    // (openRTS's; Brakes.dll does nothing with it).
+    frequency,
 };
 struct KlubPress {
     KlubKey key{};
@@ -149,6 +152,15 @@ struct KlubInputs {
     bool powered = true;   // every KLUB_PIT on
     bool epk_key = true;   // the ЭПК key (Engine::ALSNOn)
     bool rb_held = false;  // the РБ down (ВК, МП)
+    // The РБС down: ВК with it standing on К gives Б as with the РБ (the
+    // real КЛУБ-У's, testers 2026-12-03; Brakes.dll's takes the РБ only).
+    bool rbs_held = false;
+    // The ALSN's code frequency on the track here, Hz: 25 on an AC line, 50
+    // else (75 none of the routes gives yet); 0 unknown (no check). The
+    // КЛУБ's own (KlubState::frequency) is the route's in the ЭК mode; the F
+    // key's without the ЭК, and another than the route's for 6 s, the codes
+    // are lost (no codes: Б after З or Ж, К after КЖ; testers 2026-12-03).
+    float alsn_frequency{};
     bool tskbm = false;    // ТСКБМ switched on (TSKBM_SW of any cab): no periodic vigilance
     bool saut = false;     // САУТ switched on (SAUT_SWID; PB_SETUP 1)
     float saut_permitted{}; // its permitted speed, km/h
@@ -236,6 +248,10 @@ struct KlubState {
     float redraw{}, blink{}, powered_time{}; // + 284, + 300, + 304
     float yellow_run{};                   // + 332, m
     float own_limit{};                    // + 336, km/h
+    // openRTS's: how far the signal that gave КЖ was at the last step (-1
+    // none). Opened without codes (a shunting signal) it keeps giving КЖ
+    // until the train passes it; К only past it (the testers, 2026-12-02).
+    float kzh_distance = -1.0f;
     // _Run's: the ALSN delay, the aspect before, the ЭПК part's last aspect
     // and АЛС-ЕН count, КОН.
     std::uint32_t accepted_aspect = 7, accepted_count{}; // + 72, + 248
@@ -273,6 +289,11 @@ struct KlubState {
     // The map gives nothing for the entered track ("без ЭК" with a number
     // entered: none of the map's, 99, off its way; KlubInputs::ek).
     bool ek_off = false;
+    // The ALSN frequency it receives, Hz (25, 50, 75; 0 before its first
+    // step), and how long it has not been the route's (s;
+    // KlubInputs::alsn_frequency). openRTS's own.
+    std::uint32_t frequency{};
+    float frequency_off{};
     // ТСКБМ (PB_SETUP 4; docs/brakes-dll-replacement.md "The rest", 2):
     // its timer (s; 90 at the start and on any switch, 60 in the
     // developer's mode) and the timer as this step's screens show it
@@ -345,6 +366,15 @@ inline bool& saut_service_braking() {
     return on;
 }
 
+// The signal that gave КЖ opened without codes (a shunting signal) keeps
+// giving КЖ until the train passes it; К only past it (testers 2026-12-02:
+// the real track's coding). False: К at once, as Brakes.dll and the old RTS
+// (the shadow against Brakes.dll's golden runs). Read each step.
+inline bool& klub_kzh_until_passed() {
+    static bool on = true;
+    return on;
+}
+
 // The ЭК's limits at the switches its way passes on a curved path (43 / 83
 // / 123 km/h by the curve); a setting (testers 2026-11-29: to be always on
 // later, kept a setting for now). Off a while on 2026-11-28 (40
@@ -357,6 +387,11 @@ inline bool& ek_switch_limits() {
 
 // The ЭК mode: a track entered and the map (when there is one) has it.
 [[nodiscard]] inline bool klub_ek(const KlubState& s) noexcept { return (s.track & 0x7F) != 0 && !s.ek_off; }
+
+// The КЛУБ's frequency has not been the route's for over 6 s: it takes no
+// codes.
+inline constexpr float klub_frequency_loss_time = 6.0f;
+[[nodiscard]] inline bool klub_codes_lost(const KlubState& s) noexcept { return s.frequency_off > klub_frequency_loss_time; }
 
 struct KlubOutput {
     bool vent = false;            // the ЭПК or КОН vents the pipe (TrainPipeRate -1.2, EPTValue -1)

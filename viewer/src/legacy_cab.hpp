@@ -81,8 +81,7 @@ public:
     // FixedState again until it is there (RTS 0x414340 steps it back once per
     // key delay; the DLL may refuse while another is held: the whistle and
     // the horn pressed together stuck on, testers 2026-11-26).
-    // `dt`: the frame's s; a PRECISE switch's key held turns it as a drag
-    // (the handbrake's wheel: its State is not what the DLL reads).
+    // `dt`: the frame's s.
     void return_released(float dt = 0.0f);
     // A key of the player's cab bound to switch `id` the way `direction`
     // (+1 up, -1 down; 0 either) is down now (Brakes.dll's springs, as its
@@ -105,6 +104,8 @@ public:
     // `frames_per_state`: CabView::switch_frames_per_state (0: no animated node).
     bool grab(std::uint32_t id, float frames_per_state, std::size_t car = SIZE_MAX);
     [[nodiscard]] bool dragging() const noexcept { return drag_.has_value(); }
+    // The DLLs' messages kept for the cab's log window (the last 40).
+    [[nodiscard]] const std::deque<std::string>& log_lines() const noexcept { return log_; }
     // The switch the mouse holds, if any.
     [[nodiscard]] std::optional<std::uint32_t> dragged_switch() const noexcept {
         return drag_ ? std::optional<std::uint32_t>{drag_->id} : std::nullopt;
@@ -265,8 +266,8 @@ private:
     // quick tap of the РБ fell between two steps; testers 2026-11-26).
     std::map<std::uint32_t, double> pressed_at_;
     double clock_ = 0.0;
+    bool start_returned_ = false; // the NONFIXED switches its DLL's Init left pressed sent back (return_released)
     static constexpr double min_hold = 0.2;
-    std::map<std::uint32_t, int> precise_held_; // PRECISE switches turned by a key held: the way
     std::map<std::uint64_t, std::uint8_t> going_down_; // ping-pong direction per car << 32 | switch id
     std::optional<std::pair<std::size_t, std::uint32_t>> held_; // the button the mouse holds down: car, id
     struct Drag {

@@ -84,7 +84,7 @@ bool draw_own_graphics_presets(OwnPresetsUi& ui, GraphicsSettings& settings, con
         settings = preset.settings;
         changed = true;
         say(ui, trf("Preset \"%s\" applied.", preset.name.c_str()));
-        std::cout << "graphics preset applied: " << preset.name << std::endl;
+        std::cout << trf("graphics preset applied: %s", preset.name.c_str()) << std::endl;
     }
     ImGui::SameLine();
     if (ImGui::Button(tr("Delete"))) {
@@ -143,7 +143,7 @@ bool draw_own_graphics_presets(OwnPresetsUi& ui, GraphicsSettings& settings, con
                          : trf("Preset \"%s\" applied, but its file could not be written.", preset->name.c_str()),
                 !kept);
             set_name(ui, preset->name);
-            std::cout << "graphics preset from the clipboard: " << preset->name << std::endl;
+            std::cout << trf("graphics preset from the clipboard: %s", preset->name.c_str()) << std::endl;
             ui.listed = false;
             ui.chosen = -1;
         }

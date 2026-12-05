@@ -40,7 +40,35 @@ public:
             while (at_ < text_.size() && text_[at_] != '"') ++at_;
             const auto length = at_ - start;
             if (at_ < text_.size()) ++at_;
-            return std::string(text_.substr(start, length));
+            std::string value(text_.substr(start, length));
+            // Quotes inside quotes, on one line: "Пожар "СБРОС" - отсутствует "
+            // (the 2ТЭ10У's and УТ's cabs). RTS takes every quote as one
+            // (0x4578C0 counts brackets outside quotes, toggled at each), so
+            // the word after the closing quote and the quoted part after it
+            // are this value's. Read as a word СБРОС" and a string opened by
+            // the last quote, the cab lost its switches past it and every
+            // display, and its DLL crashed (testers 2026-12-02). Only when
+            // the pair closes on the same line with no bracket between: a
+            // quote left open elsewhere (a .ref's Description, a cab's Hint)
+            // reads on as before.
+            while (at_ < text_.size() && !is_space(text_[at_]) && !is_bracket(text_[at_]) && text_[at_] != '"') {
+                auto open = at_;
+                while (open < text_.size() && text_[open] != '"' && text_[open] != '\n' && text_[open] != '\r' && !is_bracket(text_[open])) ++open;
+                if (open >= text_.size() || text_[open] != '"') break;
+                auto close = open + 1;
+                while (close < text_.size() && text_[close] != '"' && text_[close] != '\n' && text_[close] != '\r' && !is_bracket(text_[close])) ++close;
+                if (close >= text_.size() || text_[close] != '"') break;
+                // MSTS's "a"+"b" (the .eng descriptions) stays as it was read.
+                auto between = text_.substr(at_, open - at_);
+                while (!between.empty() && is_space(between.back())) between.remove_suffix(1);
+                if (between == "+") break;
+                value += '"';
+                value += text_.substr(at_, open - at_);
+                value += '"';
+                value += text_.substr(open + 1, close - open - 1);
+                at_ = close + 1;
+            }
+            return value;
         }
 
         const auto start = at_;

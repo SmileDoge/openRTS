@@ -166,16 +166,21 @@ fn cloud_density(p: vec3<f32>, detailed: bool) -> f32 {
     }
     let at = sky.field.xy + vec2<f32>(p.x, p.z);
     let weather = textureSampleLevel(weather_map, noise_sampler, at / 65536.0, 0.0).r;
-    let cover = clamp(sky.clouds.x + (weather - 0.5) * 0.6, 0.0, 1.0);
+    // Overcast (the cover 0.85 .. 1): one deck, the weather's thinner
+    // patches and the fine noise's holes closed, never thinner than its
+    // floor (at 100 % the sky and the stars showed through, testers
+    // 2026-12-03).
+    let solid = smoothstep(0.85, 1.0, sky.clouds.x);
+    let cover = clamp(sky.clouds.x + (weather - 0.5) * 0.6 * (1.0 - solid), 0.0, 1.0);
     let profile = smoothstep(0.0, 0.12, fraction) * (1.0 - smoothstep(0.5, 1.0, fraction));
     let shape = textureSampleLevel(shape_noise, noise_sampler, vec3<f32>(at.x / 16384.0, height / 4096.0, at.y / 16384.0), 0.0).r;
-    var density = remap(shape * profile, 1.0 - cover, 1.0, 0.0, 1.0);
+    var density = max(remap(shape * profile, 1.0 - cover, 1.0, 0.0, 1.0), 0.3 * solid * profile);
     if (density <= 0.0) {
         return 0.0;
     }
     if (detailed) {
         let erosion = textureSampleLevel(detail_noise, noise_sampler, vec3<f32>(at.x, height, at.y) / 2048.0, 0.0).r;
-        density = remap(density, erosion * 0.4, 1.0, 0.0, 1.0);
+        density = max(remap(density, erosion * 0.4 * (1.0 - solid), 1.0, 0.0, 1.0), 0.3 * solid * profile);
     }
     return clamp(density, 0.0, 1.0);
 }
@@ -470,8 +475,10 @@ fn fs_cloud_shadow(input: VertexOut) -> @location(0) vec4<f32> {
 fn fs_sky(input: VertexOut) -> @location(0) vec4<f32> {
     let view = view_of(input.ndc);
     var colour = textureSampleLevel(sky_table, table_sampler, table_uv(above_horizon(view)), 0.0).xyz;
-    // The night's own faint light (airglow, starlight) and the stars.
-    colour = colour + vec3<f32>(0.004, 0.006, 0.012) * sky.eye.y + stars(view);
+    // The night's own faint light (airglow, starlight) and the stars; none
+    // under an overcast (the far clouds fade into the sky, the stars low
+    // over the land's end showed through them).
+    colour = colour + vec3<f32>(0.004, 0.006, 0.012) * sky.eye.y + stars(view) * (1.0 - smoothstep(0.8, 0.97, sky.clouds.x));
     var cloud: vec4<f32>;
     var flash = 0.0;
     if (sky.clouds.w > 0.5) {

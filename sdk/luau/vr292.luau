@@ -33,7 +33,7 @@ type Car = {
 }
 
 local STABILITY = 0.4 / 60   -- atm/s the ЗР flows back on a slow fall: no braking (Крылов §31)
-local APPLY = 0.10           -- ЗР − ТМ that starts an application
+local APPLY = 0.25           -- ЗР − ТМ that starts an application: a fall of 0.03 MPa and more moves its piston (Крылов §31)
 local KDR = 0.001             -- m³, its КДР: the pipe empties into it as it applies (Крылов §31)
 local RELEASE = 0.12         -- a rise this far above the ЗР releases fully
 local ZR_CHARGE = 48         -- s, the ЗР's charging time constant: to 4.8 in 130-180 s (Крылов §31)

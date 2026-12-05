@@ -168,6 +168,92 @@ std::size_t explore_states(const TrackNetwork& network, std::size_t& revisits) {
     return visited.size();
 }
 
+// The vector nodes a train can come round to in the same direction without
+// reversing (a ring, a balloon, a wye taken round): states on a directed
+// cycle of (node, direction). Returns how many states, and one node of the
+// largest such loop with its length in nodes.
+struct RingReport {
+    std::size_t states{};
+    std::uint32_t example{};
+    bool example_forward{};
+    std::size_t largest{};
+};
+
+RingReport find_rings(const TrackNetwork& network) {
+    using State = std::pair<std::uint32_t, bool>;
+    std::map<State, std::vector<State>> next;
+    for (std::uint32_t i = 1; i < network.node_count(); ++i) {
+        const auto* node = network.node(i);
+        if (!node || node->kind != formats::TrackNodeKind::vector || node->pins.size() < 2) continue;
+        for (const bool forward : {true, false}) {
+            auto& out = next[{i, forward}];
+            std::vector<formats::TrackPin> frontier{node->pins[forward ? 1 : 0]};
+            std::set<std::uint32_t> junctions_seen;
+            while (!frontier.empty()) {
+                const auto current = frontier.back();
+                frontier.pop_back();
+                const auto* target = network.node(current.node);
+                if (!target) continue;
+                if (target->kind == formats::TrackNodeKind::vector) {
+                    out.emplace_back(target->index, current.direction == 1);
+                } else if (target->kind == formats::TrackNodeKind::junction && junctions_seen.insert(target->index).second) {
+                    if (current.direction == 1) {
+                        for (std::size_t k = 1; k < target->pins.size(); ++k) frontier.push_back(target->pins[k]);
+                    } else {
+                        frontier.push_back(target->pins[0]);
+                    }
+                }
+            }
+        }
+    }
+    // Kosaraju, both passes without recursion.
+    std::map<State, std::vector<State>> back;
+    for (const auto& [from, outs] : next)
+        for (const auto& to : outs) back[to].push_back(from);
+    std::vector<State> order;
+    std::set<State> seen;
+    for (const auto& [start, outs] : next) {
+        if (seen.contains(start)) continue;
+        std::vector<std::pair<State, std::size_t>> stack{{start, 0}};
+        seen.insert(start);
+        while (!stack.empty()) {
+            auto& [state, k] = stack.back();
+            const auto& outs_of = next[state];
+            if (k < outs_of.size()) {
+                const auto to = outs_of[k++];
+                if (seen.insert(to).second) stack.emplace_back(to, 0);
+            } else {
+                order.push_back(state);
+                stack.pop_back();
+            }
+        }
+    }
+    RingReport report;
+    std::set<State> assigned;
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        if (assigned.contains(*it)) continue;
+        std::vector<State> component, stack{*it};
+        assigned.insert(*it);
+        while (!stack.empty()) {
+            const auto state = stack.back();
+            stack.pop_back();
+            component.push_back(state);
+            for (const auto& from : back[state])
+                if (assigned.insert(from).second) stack.push_back(from);
+        }
+        const auto& own = next[component.front()];
+        const bool loop = component.size() > 1 || std::find(own.begin(), own.end(), component.front()) != own.end();
+        if (!loop) continue;
+        report.states += component.size();
+        if (component.size() > report.largest) {
+            report.largest = component.size();
+            report.example = component.front().first;
+            report.example_forward = component.front().second;
+        }
+    }
+    return report;
+}
+
 struct WorldTrackObjects {
     std::map<std::tuple<std::int32_t, std::int32_t, std::uint32_t>, formats::RoutePosition> objects;
 };
@@ -392,6 +478,13 @@ void check_route(const core::Vfs& vfs, const std::string& name) {
     const auto states = explore_states(*network, revisits);
     std::cout << "  graph: " << component_count << " components (largest " << largest << " nodes); " << states
               << " (node, direction) states explored, " << revisits << " revisits (cycles) handled\n";
+    if (const auto rings = find_rings(*network); rings.states > 0) {
+        std::cout << "  rings (round in the same direction, no reversing): " << rings.states
+                  << " (node, direction) states; the largest " << rings.largest << ", through node " << rings.example
+                  << (rings.example_forward ? " forward" : " backward") << "\n";
+    } else {
+        std::cout << "  rings (round in the same direction, no reversing): none\n";
+    }
 
     // Random rides: throw junctions at random, drive far in both directions;
     // every ride must terminate.

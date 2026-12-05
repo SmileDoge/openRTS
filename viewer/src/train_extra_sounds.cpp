@@ -7,6 +7,8 @@
 
 #include <glm/geometric.hpp>
 
+#include "ui_text.hpp"
+
 namespace openrts::viewer {
 
 namespace {
@@ -218,8 +220,9 @@ void TrainExtraSounds::load_clips() {
     if (const auto path = core::VirtualPath::parse("SOUND/OPENRTS/BRAKES/stop_moan.wav")) moan_ = load_(*path);
     if (const auto path = core::VirtualPath::parse("SOUND/OPENRTS/BRAKES/stop_squeak.wav")) squeak_ = load_(*path);
     if (moan_ && moan_->sample_rate > 0) moan_seconds_ = static_cast<float>(moan_->frames) / static_cast<float>(moan_->sample_rate);
-    std::cout << "brake squeal: " << (squeal_ ? squeal_source_ : std::string("none (no recorded squeal in the content: silent)")) << (moan_ ? ", the stop's moan" : ", no stop's moan (no SOUND/OPENRTS/BRAKES/stop_moan.wav)")
-              << (squeak_ ? ", the stop's squeak" : "") << std::endl;
+    std::cout << trf("brake squeal: %s", squeal_ ? squeal_source_.c_str() : tr("none (no recorded squeal in the content: silent)"))
+              << (moan_ ? tr(", the stop's moan") : tr(", no stop's moan (no SOUND/OPENRTS/BRAKES/stop_moan.wav)"))
+              << (squeak_ ? tr(", the stop's squeak") : "") << std::endl;
 }
 
 void TrainExtraSounds::update(const float elapsed, std::span<const ExtraSoundTrain> trains, const glm::vec3& eye, const float inside_gain,

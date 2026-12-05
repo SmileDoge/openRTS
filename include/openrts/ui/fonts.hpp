@@ -58,5 +58,11 @@ inline ImFont*& large_font() {
     static ImFont* font = nullptr;
     return font;
 }
+// The interface's font in bold (Consolas Bold), at its size: a warning's
+// word (the "Watt-burning" graphics preset). Null when not there.
+inline ImFont*& bold_font() {
+    static ImFont* font = nullptr;
+    return font;
+}
 
 } // namespace openrts::ui

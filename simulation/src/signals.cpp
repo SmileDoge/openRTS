@@ -774,6 +774,114 @@ void SignalSystem::update(const std::span<const Train* const> trains, const doub
     if (dispatched_) {
         dispatch_step(trains, dt);
         flash();
+        // The trains' chains as they see the heads the dispatcher and the
+        // units set, nothing evaluated (2026-11-30: a train the server runs
+        // got no signal: its DLLs' ALSN dead, the КЛУБ white, the САУТ 0):
+        // the objects ahead of the leading end (and of the other for a
+        // player's train), up to three NORMAL ones, for positions() and ahead().
+        std::set<std::uint64_t> alive;
+        const auto walk = [&](const TrackTraveller& from, std::vector<ChainNode>& chain) {
+            chain.clear();
+            auto node = from.node();
+            double offset = from.offset();
+            bool forward = from.forward();
+            double walked = 0.0;
+            std::uint32_t normals = 0;
+            std::set<std::pair<std::uint32_t, bool>> visited;
+            bool done = false;
+            while (!done) {
+                const auto* info = network.node(node);
+                if (!info || !visited.insert({node, forward}).second) break;
+                std::vector<std::uint32_t> here;
+                if (node < impl.node_heads.size()) {
+                    for (const auto h : impl.node_heads[node]) {
+                        const auto& head = heads_[h];
+                        if (head.forward != forward) continue;
+                        if (forward ? head.offset < offset : head.offset > offset) continue;
+                        here.push_back(h);
+                    }
+                }
+                std::stable_sort(here.begin(), here.end(), [&](const std::uint32_t a, const std::uint32_t b) {
+                    return std::abs(heads_[a].offset - offset) < std::abs(heads_[b].offset - offset);
+                });
+                for (const auto h : here) {
+                    const auto& head = heads_[h];
+                    const int fn = head.type ? static_cast<int>(head.type->function) : 5;
+                    if (!chain.empty() && chain.back().object == head.object) {
+                        chain.back().heads.push_back(h);
+                        chain.back().min_function = (std::min)(chain.back().min_function, fn);
+                        continue;
+                    }
+                    if (chain.size() >= chain_limit || normals >= 3) {
+                        done = true;
+                        break;
+                    }
+                    ChainNode c;
+                    c.object = head.object;
+                    c.heads = {h};
+                    c.distance = walked + std::abs(head.offset - offset);
+                    c.min_function = fn;
+                    chain.push_back(std::move(c));
+                    if (fn == 1) ++normals;
+                }
+                if (done) break;
+                walked += forward ? info->length - offset : offset;
+                if (walked > walk_limit) break;
+                MoveStop stop = MoveStop::completed;
+                const auto step = next_vector_node(network, node, forward, stop);
+                if (!step) break;
+                node = step->node;
+                forward = step->forward;
+                const auto* next = network.node(node);
+                offset = forward ? 0.0 : (next ? next->length : 0.0);
+            }
+            std::erase_if(chain, [&](const ChainNode& c) { return static_cast<int>(heads_[c.heads.front()].mode) == 3; });
+            // As run_pass evaluates an object: the highest aspect of its
+            // obeyed heads, the speed of the head that gives it (no limit,
+            // -1, over any; 2026-11-30: a stop head's 0 beside a green one
+            // gave the КЛУБ a stop at a green signal, 17 km/h at 214 m).
+            for (auto& c : chain) {
+                c.aspect = 0.0f;
+                c.speed = -1.0f;
+                for (const auto h : c.heads) {
+                    const auto& head = heads_[h];
+                    const int fn = head.type ? static_cast<int>(head.type->function) : 0;
+                    if (fn != 1 && fn != c.min_function) continue;
+                    if (c.aspect < head.state) {
+                        c.aspect = static_cast<float>(static_cast<std::int64_t>(head.state));
+                        if (head.speed > c.speed || head.speed < 0.0f) c.speed = head.speed;
+                    }
+                }
+            }
+        };
+        for (const auto* train : trains) {
+            if (!train || !train->placed()) continue;
+            alive.insert(train->id());
+            auto& state = impl.trains[train->id()];
+            const auto lead = train->leading_end();
+            const auto front = train->front_end();
+            state.lead_is_front = !front || !lead ||
+                                  (front->node() == lead->node() && std::abs(front->offset() - lead->offset()) < 1e-3 && front->forward() == lead->forward());
+            if (lead) {
+                walk(*lead, state.chain);
+            } else {
+                state.chain.clear();
+            }
+            state.other_chain.clear();
+            if (impl.player && impl.player(*train))
+                if (const auto other = train->trailing_end()) walk(*other, state.other_chain);
+            state.ahead = {};
+            for (const auto& c : state.chain) {
+                if (c.min_function != 1) continue;
+                state.ahead = {.valid = true,
+                               .object = c.object,
+                               .distance = c.distance,
+                               .aspect = static_cast<formats::SignalAspect>(std::clamp(static_cast<int>(c.aspect), 0, 9)),
+                               .speed = c.speed};
+                break;
+            }
+        }
+        std::erase_if(impl.trains, [&](const auto& entry) { return !alive.contains(entry.first); });
         return;
     }
 

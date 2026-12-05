@@ -33,8 +33,9 @@ Questions, discussion and bug reports: our
   consist, path, time, season, weather, how the train starts), "Network
   game" (the server's address and the nick; the menu follows the login and
   the wait for a train), "Settings" (the RTS folder, language, keys,
-  sound, graphics, the window mode) and "Information" (the version, Discord
-  and GitHub, the hotkeys, also a tab of the game's panel); the game runs
+  sound, graphics, the window mode) and "Information" (the version, what's
+  new, Discord and GitHub, the hotkeys, also a tab of the game's panel);
+  the game runs
   as a process of its own.
 - **Content:** a virtual file system (installation folders, zip packs,
   patches, mods, hot reload); ACE, `.s` / `.sd` shapes, `.w` world files,
@@ -284,7 +285,7 @@ The easiest way is the start menu. It has four tabs:
   time; on by default, told only to the Discord program on this computer).
 - **Graphics:** every graphics setting of the game's panel in groups
   (screen, renderer, shadows, ambient occlusion, lamps, sky and water,
-  world), presets from Low to Ultra, and each setting's load on the CPU
+  world), presets from Low to Ultra and Watt-burning (everything at its most, the rays too), and each setting's load on the CPU
   and the GPU. Presets of one's own: saved under a name, passed to another
   player as a code (a line of text for Discord) or as a file, taken from
   the clipboard (the game's panel has them too). The graphics API, the window mode (in a window, a borderless
@@ -292,9 +293,14 @@ The easiest way is the start menu. It has four tabs:
   to 500 or none) are there too. While the game's or the menu's window is
   not in focus or is minimised, it draws at most 30 frames a second; the
   streaming of models and textures is not slowed by it.
-- **Information:** the version, the Discord and GitHub buttons, the
-  simulator's hotkeys (as in "Controls" below); the in-game openRTS panel
-  has the keys too, in its Controls tab.
+- **Information:** the version, "What's new: the list of changes" (every
+  version from the `CHANGELOG.md` beside the game, scrolled), the Discord
+  and GitHub buttons, the simulator's hotkeys (as in "Controls" below);
+  the in-game openRTS panel has the keys too, in its Controls tab.
+- **What's new:** after an update the menu shows once what changed since
+  the version before (in short: "В игре" and "Технически", in Russian as
+  the changelog is). The update's offer shows the same for the new
+  version, with every version between yours and it.
 
 All of it is remembered in `%LOCALAPPDATA%\openRTS\viewer_state.ini`. The
 game runs as a process of its own (its output goes to `openrts.log` there

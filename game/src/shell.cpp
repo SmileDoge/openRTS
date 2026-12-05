@@ -630,6 +630,10 @@ void GameShell::draw_loading_overlay() const {
     const auto scale = menu_scale();
     const auto margin = 72.0f * scale;
 
+    // The loading screen outranks everything the running scene draws: its
+    // content goes to the foreground list, above every window, and the
+    // full-screen window keeps the hidden UI from taking the mouse.
+    ImGui::SetNextWindowFocus();
     ImGui::SetNextWindowPos({0.0f, 0.0f});
     ImGui::SetNextWindowSize(display);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
@@ -638,7 +642,7 @@ void GameShell::draw_loading_overlay() const {
     ImGui::Begin("##loading", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
-    auto* draw = ImGui::GetWindowDrawList();
+    auto* draw = ImGui::GetForegroundDrawList();
 
     const auto background = fs::path(s.image_dir) / "emu.png";
     cover(draw, s.images.load(background), s.images.size(background), {0, 0}, display);

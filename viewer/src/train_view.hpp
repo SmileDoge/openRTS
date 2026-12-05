@@ -140,6 +140,8 @@ public:
     // The engine the player drives: its Name as written (the file's name without one);
     // empty while no train is driven (for the Discord profile).
     [[nodiscard]] std::string driven_name() const;
+    // A train by its id for the logs: its name, scenario ID, cars, speed.
+    [[nodiscard]] std::string describe_train(std::uint64_t id) const;
 
     void update(const SceneInput& input, ViewerCamera& camera, float elapsed, renderer::ModelLibrary& library,
                 audio::AudioEngine* sound);
@@ -157,8 +159,9 @@ public:
         submit(renderer, library, SubmitView{});
     }
     void submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary& library, const SubmitView& view);
-    // The engineer into the driving cab's seat (--capture-cab).
-    void enter_cab() { set_engineer(true); }
+    // The engineer into the driving cab's seat (--capture-cab); with
+    // OPENRTS_CAB_LOOK_ADD=<yaw>,<pitch> (radians) his head turned so much.
+    void enter_cab();
     // The id of the train put on the track last (OPENRTS_SPAWN_CHECK).
     [[nodiscard]] std::uint64_t last_train_id() const;
     // Where a train `length` m long stands with its rear `gap` m ahead of
@@ -295,7 +298,16 @@ public:
     // settings then go from there.
     void set_brake_settings(const BrakeSettings& settings);
     // Switch `id` of the player's cab to `state` (--capture-switch).
+    // 100000 + n: the cab's InteriorWindow n opened (state 1) or shut, as by
+    // hand (not while its DLL keeps it as it is).
     void set_cab_switch(std::uint32_t id, std::uint32_t state) {
+        if (id >= 100000u) {
+            const std::size_t window = id - 100000u;
+            if (cab_ && window < cab_->description().windows.size() && !cab_->window_locked(window) &&
+                cab_->window_wanted(window) != (state != 0))
+                cab_->toggle_window(window);
+            return;
+        }
         if (legacy_) legacy_->set_switch(id, state);
         if (native_) (void)native_->operate(static_cast<OrtsHandle>(id), static_cast<float>(state));
     }
@@ -470,6 +482,8 @@ public:
     // turned, or its Cabin ( x 1 ) turned in it): the train runs that way
     // for the cab's devices and the dispatcher (RTS train +4 bit 0x40).
     [[nodiscard]] bool driven_from_rear() const;
+    // At the rear desk of a cab with a desk at each end (driven_from_rear).
+    [[nodiscard]] bool at_rear_desk() const;
     // The car he drives from, 0-based in the driven train (the train's head
     // for the dispatcher, 2026-11-29); SIZE_MAX none.
     [[nodiscard]] std::size_t head_car() const { return driven_car(); }
@@ -826,6 +840,8 @@ public:
     // The engineer's side: car `car`'s cab for his helpers, the cab
     // triggers its DLL posted since the last call; nothing: no DLL cab there.
     [[nodiscard]] std::optional<dllhost::CarOutput> helper_output(std::size_t car);
+    // A helper_output not sent: its triggers go with the next one.
+    void helper_keep_triggers(std::size_t car, const dllhost::CarOutput& unsent);
 
     // --- Double traction (openrts_feature_double_traction).
     // Host: a guest's locomotive group, by its car keys, gets its own
@@ -966,6 +982,8 @@ public:
     // For the capture report: lights, pantographs, the line, cables, the
     // native plugin, of every train.
     [[nodiscard]] std::string systems_report() const;
+    // The driven train's engines' air and ЭПТ, a line (--capture-air).
+    [[nodiscard]] std::string air_report() const;
     void pointer(const glm::vec3& eye, const std::optional<glm::vec3>& direction, bool click, bool shift, float scroll,
                  bool release = false, const glm::vec2& cursor = {}, bool held = false);
     // On foot by a car: its ExteriorDoor under the mouse (openRTS: a click
@@ -1414,6 +1432,10 @@ private:
     bool start_chocks_ = false;
     simulation::LineSupply line_;   // the driven train's, last step
     bool line_engines_ = false;     // the driven train has electric engines
+    // The ALSN's frequency on the track under the player's cab (Hz, 0
+    // unknown): the last live line's (25 AC, 50 DC), kept over a wire
+    // without voltage (a neutral section) or none; 50 off electrified routes.
+    float alsn_frequency_ = 0.0f;
     const simulation::SignalSystem* signals_ = nullptr;
     const simulation::AlsnSystem* alsn_ = nullptr; // the codes the track gives
     std::uint64_t follow_id_ = 0;
@@ -1799,6 +1821,23 @@ private:
         float left{};
     };
     std::optional<Repair> repair_;
+    // The pipe's continuity check (testers 2026-12-04; Инструкция 808-2022
+    // ПКБ ЦВ, приложение К gives 8-10 s, the testers 5-7 s): from the
+    // Train window or the car menu, the free end's cock shut again when the
+    // time is up.
+    struct EndCockTest {
+        std::uint64_t train{};
+        std::size_t car{};
+        bool front = true;
+        float left{};
+    };
+    static constexpr float end_cock_test_time = 7.0f; // s (the testers: 5-7, what the check needs, 7 for the 418 to light surely; the norm 8-10)
+    std::vector<EndCockTest> end_cock_tests_;
+    void step_end_cock_tests(float elapsed);
+    // The free end's cock opened for the continuity check (the car menu's item 18
+    // or the Train window's button), sent to the others in a network game.
+    void start_end_cock_test(std::uint64_t train, std::size_t car, bool front);
+    void draw_end_cock_test(const simulation::Train& train, std::size_t driven);
     // The car menu's "Cargo information" (RTS 0x502680: a message for 30 s).
     std::string cargo_text_;
     float cargo_time_{};
@@ -1956,6 +1995,10 @@ private:
     bool rails_loaded_ = false;
     // TrainSettings::limit_brake_force, remembered as limit_brake_force.
     bool limit_brake_force_ = false;
+    // TrainSettings::freight_auto_mode, remembered as freight_auto_mode
+    // (load_brake_choices), on unless turned off (2026-12-03); applied with
+    // the realistic air only.
+    bool freight_auto_mode_ = true;
     // The speed posts' limits without the routes' +3 km/h
     // (SpeedLimits::set_without_tolerance), remembered as
     // limits_without_tolerance.

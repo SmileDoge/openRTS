@@ -32,6 +32,18 @@ struct CabBrakeNumbers {
     float running_ur_rate{};  // II: the УР up to the charging pressure at most this,
     float running_ur_gain{};  //     and this x (T - УР) when less, 1/s
     float stabiliser{};       // II: the УР down always (an overcharge goes)
+    // II with the УР short of the charging pressure: the space over the
+    // equalising piston, which the relay follows, stands at
+    // max(T, УР + (MR - УР) x k·gap / (1 + k·gap)), gap the УР's shortfall,
+    // k this (1/atm): the reducer opens with the shortfall and feeds the
+    // space faster than the УР's 1.6 mm hole lets the air on (the 394's
+    // peak, Крылов 1980 p. 77). 0 (Brakes.dll's): the space at the charging
+    // pressure (its pipe to max(УР, T)) and the УР charged at
+    // running_ur_rate and _gain.
+    float running_peak{};
+    // With the peak: the УР fills from that space through its 1.6 mm hole
+    // at (space - УР) / this (s), held at the charge by the reducer.
+    float running_hole{};
     float charging_drop{};    // T: the charging pressure named less this, atm
     float lap_ur_rate{};      // III: the УР down to the pipe
     float slow_service{};     // VЭ (Va): the УР down while the handle rests there

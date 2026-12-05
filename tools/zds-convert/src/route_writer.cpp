@@ -1,6 +1,7 @@
 #include "route_writer.hpp"
 
 #include "msts_text.hpp"
+#include "signal_set.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,11 +9,13 @@
 #include <fstream>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <tuple>
 
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 
+#include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/train_path.hpp>
 
@@ -306,6 +309,88 @@ WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, c
         return !lines[t][e].sections.empty() && !(t == 1 && shared[e]);
     };
 
+    // Each line's distance at each element's start (and the last one's end).
+    std::array<std::vector<double>, 2> element_start;
+    for (std::size_t t = 0; t < 2; ++t) {
+        double run = 0.0;
+        for (const auto& element : lines[t]) {
+            element_start[t].push_back(run);
+            for (const auto& s : element.sections) run += s.length;
+        }
+        element_start[t].push_back(run);
+    }
+    // Where a point of a track's numbering stands on its line: an element's
+    // start on track 1, its end on track 2 (its trains come in there; as
+    // layout.cpp's at_element).
+    const auto at_element = [&](const std::size_t t, const std::int32_t element) {
+        const auto& starts = element_start[t];
+        const auto i = static_cast<std::size_t>(std::clamp<std::int64_t>(std::int64_t{element} + (t == 1 ? 1 : 0), 0, static_cast<std::int64_t>(starts.size()) - 1));
+        return starts[i];
+    };
+    const auto line_length = [&](const std::size_t t) { return element_start[t].empty() ? 0.0 : element_start[t].back(); };
+
+    // The signals: svetofor1/2.dat's, each where ZDS's own model of it
+    // stands (the nearest signal model of route1.map with its liter as the
+    // caption, within 150 m along and 15 m across), else at the element on
+    // the right of the track; that model is left out of the scenery.
+    struct SignalPlan {
+        std::size_t track{};
+        double along{};        // on lines[track]
+        const SignalStyle* style{};
+        std::string liter;
+        glm::dvec3 position{}; // the object's, MSTS
+        double facing{};       // the object's heading (its lenses towards its trains)
+        bool at_model = false;
+    };
+    std::vector<SignalPlan> signal_plans;
+    std::vector<char> left_out(options.scenery ? options.scenery->size() : 0, 0);
+    std::vector<std::size_t> closed_objects; // the scenery's signal models lit closed
+    if (options.signals) {
+        for (std::size_t t = 0; t < 2; ++t) {
+            if (lines[t].empty()) continue;
+            for (const auto& signal : route.signals[t]) {
+                const auto* style = options.signals->style_of(signal);
+                if (!style) continue;
+                SignalPlan plan{.track = t, .along = at_element(t, signal.element), .style = style, .liter = signal.liter};
+                const auto point = point_along(lines[t], plan.along);
+                const double travel = point.heading + (t == 1 ? pi : 0.0);
+                const glm::dvec2 forward{std::sin(travel), std::cos(travel)}, right{std::cos(travel), -std::sin(travel)};
+                std::optional<std::size_t> best;
+                double best_miss = 1e9, best_along = 0.0;
+                if (options.scenery && !signal.liter.empty()) {
+                    for (std::size_t k = 0; k < options.scenery->size(); ++k) {
+                        const auto& object = (*options.scenery)[k];
+                        if (left_out[k] || object.caption != signal.liter || !object.source.starts_with("sig")) continue;
+                        const glm::dvec2 d{object.position.x - point.at.x, object.position.z - point.at.z};
+                        const double along = glm::dot(d, forward), across = glm::dot(d, right);
+                        if (std::abs(along) > 150.0 || std::abs(across) > 15.0) continue;
+                        if (std::abs(along) + std::abs(across) < best_miss) {
+                            best_miss = std::abs(along) + std::abs(across);
+                            best = k;
+                            best_along = along;
+                        }
+                    }
+                }
+                if (best) {
+                    left_out[*best] = 1;
+                    plan.at_model = true;
+                    plan.position = (*options.scenery)[*best].position;
+                    plan.along = std::clamp(plan.along + (t == 0 ? best_along : -best_along), 0.0, line_length(t));
+                } else {
+                    // Its side, then its config's offset (right, along the way
+                    // its trains run, up).
+                    plan.position = point.at + glm::dvec3{right.x, 0.0, right.y} * (style->side + style->offset_x) +
+                                    glm::dvec3{forward.x, 0.0, forward.y} * style->offset_y + glm::dvec3{0.0, style->offset_z, 0.0};
+                }
+                // RTS's signal shapes show their lenses down their own -z, so
+                // the object heads the way its trains run (checked by eye on
+                // Kuban_RTS's block signal).
+                plan.facing = travel + style->turn;
+                signal_plans.push_back(std::move(plan));
+            }
+        }
+    }
+
     SectionTable sections{.next = options.first_section};
     // Paths (a Dyntrack's TrackPath) numbered after the sections: counted
     // first, numbered once the sections are known.
@@ -374,7 +459,14 @@ WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, c
 
     // The scenery: a Static an object, in the tile it stands in.
     if (options.scenery) {
-        for (const auto& object : *options.scenery) {
+        for (std::size_t k = 0; k < options.scenery->size(); ++k) {
+            if (left_out[k]) continue;
+            const auto& object = (*options.scenery)[k];
+            // A signal model of the scenery: a closed signal (below).
+            if (options.signals && options.signals->closed_types.contains(object.source)) {
+                closed_objects.push_back(k);
+                continue;
+            }
             const auto where = place(object.position, options);
             auto& world = worlds[{where.tile_x, where.tile_z}];
             const auto q = qdirection(object.heading, object.pitch);
@@ -508,6 +600,192 @@ WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, c
         graph[piece].pins = {start_pin, end_pin};
     }
 
+    // Where each element lies in the database: its vector node and its
+    // start's offset there (a shared track-2 element: track 1's).
+    struct OnNode {
+        std::uint32_t node{};
+        double offset{};
+    };
+    std::array<std::vector<OnNode>, 2> on_node{std::vector<OnNode>(lines[0].size()), std::vector<OnNode>(lines[1].size())};
+    std::vector<double> node_length(graph.size(), 0.0);
+    for (const std::size_t t : {std::size_t{0}, std::size_t{1}}) {
+        for (std::uint32_t index = 1; index < graph.size(); ++index) {
+            const auto& node = graph[index];
+            if (node.kind != Kind::vector || node.track != t) continue;
+            double run = 0.0;
+            for (auto e = node.first; e <= node.last && e < lines[t].size(); ++e) {
+                if (t == 1 && shared[e]) continue;
+                on_node[t][e] = {index, run};
+                if (drawn(t, e))
+                    for (const auto& s : lines[t][e].sections) run += s.length;
+            }
+            node_length[index] = run;
+        }
+    }
+    for (std::size_t e = 0; e < shared.size() && e < on_node[0].size(); ++e)
+        if (shared[e]) on_node[1][e] = on_node[0][e];
+    // A point `along` a track's line in the database: its node and offset
+    // (the nodes run with the elements' numbers, both tracks'), its place
+    // and the line's heading there.
+    struct ItemPlace {
+        std::uint32_t node{};
+        double offset{};
+        LinePoint point{};
+    };
+    const auto item_place = [&](const std::size_t t, const double along_in) -> std::optional<ItemPlace> {
+        const auto& starts = element_start[t];
+        if (lines[t].empty() || starts.size() < 2) return std::nullopt;
+        const double along = std::clamp(along_in, 0.0, starts.back());
+        auto e = static_cast<std::size_t>(std::upper_bound(starts.begin(), starts.end(), along) - starts.begin());
+        e = e == 0 ? 0 : (std::min)(e - 1, lines[t].size() - 1);
+        const auto& on = on_node[t][e];
+        if (on.node == 0) return std::nullopt;
+        return ItemPlace{on.node, std::clamp(on.offset + along - starts[e], 0.0, node_length[on.node]), point_along(lines[t], along)};
+    };
+    const auto normal_angle = [](double a) {
+        a = std::fmod(a, 2.0 * pi);
+        return a < 0.0 ? a + 2.0 * pi : a;
+    };
+    const auto quoted = [](std::string text) {
+        std::replace(text.begin(), text.end(), '"', '\'');
+        return "\"" + text + "\"";
+    };
+    struct WrittenItem {
+        std::uint32_t node{};
+        double offset{};
+    };
+    std::vector<WrittenItem> item_list;
+    std::string items_text;
+    formats::RouteDatabase names;
+    const auto r_data = [&](const LinePoint& point) {
+        const auto where = place(point.at, options);
+        return format("\t\t\tTrItemRData ( %.4f %.4f %.4f %d %d )\r\n", where.x, where.y, where.z, where.tile_x, where.tile_z);
+    };
+    // The signals: a SignalItem a head, the object in the world file.
+    for (const auto& plan : signal_plans) {
+        const auto at = item_place(plan.track, plan.along);
+        if (!at) continue;
+        const bool along_node = plan.track == 0;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> units; // sub-object, item
+        for (const auto& [sub, type] : plan.style->heads) {
+            const auto id = static_cast<std::uint32_t>(item_list.size());
+            item_list.push_back({at->node, at->offset});
+            items_text += "\t\tSignalItem (\r\n" + format("\t\t\tTrItemId ( %u )\r\n", id) + format("\t\t\tTrItemSData ( %.4f 00000002 )\r\n", at->offset) +
+                          r_data(at->point) +
+                          format("\t\t\tTrSignalType ( 00000000 %u %.7g %s )\r\n", along_node ? 0u : 1u,
+                                 normal_angle(at->point.heading + (along_node ? 0.0 : pi)), type.c_str()) +
+                          "\t\t)\r\n";
+            units.emplace_back(sub, id);
+            const auto where = place(at->point.at, options);
+            names.signal_units.push_back({.position = {.tile_x = where.tile_x, .tile_z = where.tile_z, .x = where.x, .y = where.y, .z = where.z},
+                                          .items = 1,
+                                          .name = plan.liter,
+                                          .default_aspect = "STOP"});
+        }
+        const auto where = place(plan.position, options);
+        auto& world = worlds[{where.tile_x, where.tile_z}];
+        const auto q = qdirection(plan.facing, 0.0);
+        world.objects += "\tSignal (\r\n" + format("\t\tUiD ( %u )\r\n", world.next_uid++) + "\t\tFileName ( " + plan.style->shape + " )\r\n" +
+                         format("\t\tPosition ( %.4f %.4f %.4f )\r\n", where.x, where.y, where.z) +
+                         format("\t\tQDirection ( %.9g %.9g %.9g %.9g )\r\n", q[0], q[1], q[2], q[3]) + "\t\tVDbId ( 4294967295 )\r\n" +
+                         format("\t\tSignalSubObj ( %08x )\r\n", plan.style->sub_objects) + format("\t\tSignalUnits ( %zu\r\n", units.size());
+        for (const auto& [sub, id] : units) world.objects += format("\t\t\tSignalUnit ( %u\r\n\t\t\t\tTrItemId ( 0 %u )\r\n\t\t\t)\r\n", sub, id);
+        world.objects += "\t\t)\r\n\t)\r\n";
+        ++world.count;
+        ++result.signals;
+        if (plan.at_model) ++result.signals_at_models;
+    }
+    // The scenery's signal models (the side tracks' and shunting ones):
+    // closed, an INFO head each whose item stands on no node (no train sees
+    // it; openRTS runs its script all the same), named by the map's caption.
+    for (const auto k : closed_objects) {
+        const auto& object = (*options.scenery)[k];
+        const auto& type = options.signals->closed_types.at(object.source);
+        const auto where = place(object.position, options);
+        const auto id = static_cast<std::uint32_t>(item_list.size());
+        item_list.push_back({0, 0.0}); // on no node
+        items_text += "\t\tSignalItem (\r\n" + format("\t\t\tTrItemId ( %u )\r\n", id) + "\t\t\tTrItemSData ( 0 00000002 )\r\n" +
+                      format("\t\t\tTrItemRData ( %.4f %.4f %.4f %d %d )\r\n", where.x, where.y, where.z, where.tile_x, where.tile_z) +
+                      format("\t\t\tTrSignalType ( 00000000 0 %.7g %s )\r\n", normal_angle(object.heading), type.c_str()) + "\t\t)\r\n";
+        if (!object.caption.empty())
+            names.signal_units.push_back({.position = {.tile_x = where.tile_x, .tile_z = where.tile_z, .x = where.x, .y = where.y, .z = where.z},
+                                          .items = 1,
+                                          .name = object.caption,
+                                          .default_aspect = "STOP"});
+        auto& world = worlds[{where.tile_x, where.tile_z}];
+        const auto q = qdirection(object.heading, object.pitch);
+        world.objects += "\tSignal (\r\n" + format("\t\tUiD ( %u )\r\n", world.next_uid++) + "\t\tFileName ( " + object.shape + " )\r\n" +
+                         format("\t\tPosition ( %.4f %.4f %.4f )\r\n", where.x, where.y, where.z) +
+                         format("\t\tQDirection ( %.9g %.9g %.9g %.9g )\r\n", q[0], q[1], q[2], q[3]) + "\t\tVDbId ( 4294967295 )\r\n" +
+                         "\t\tSignalSubObj ( 00000001 )\r\n\t\tSignalUnits ( 1\r\n" +
+                         format("\t\t\tSignalUnit ( 0\r\n\t\t\t\tTrItemId ( 0 %u )\r\n\t\t\t)\r\n", id) + "\t\t)\r\n\t)\r\n";
+        ++world.count;
+        ++result.closed_signals;
+    }
+    // The speeds: a limit post where each of speeds1/2.dat's stretches
+    // begins (as its trains come to it), its sign turned to them
+    // (SpeedLimits: travel along a node is limited by a sign facing back
+    // along it); no sign in the world.
+    if (options.speed_posts) {
+        for (std::size_t t = 0; t < 2; ++t) {
+            double last = -1.0;
+            for (const auto& speed : route.speeds[t]) {
+                if (speed.kmh <= 0.0 || speed.kmh == last) continue;
+                last = speed.kmh;
+                const auto at = item_place(t, at_element(t, speed.from));
+                if (!at) continue;
+                const double angle = normal_angle((t == 0 ? 0.5 : 1.5) * pi - at->point.heading);
+                const auto where = place(at->point.at, options);
+                const auto id = static_cast<std::uint32_t>(item_list.size());
+                item_list.push_back({at->node, at->offset});
+                items_text += "\t\tSpeedPostItem (\r\n" + format("\t\t\tTrItemId ( %u )\r\n", id) +
+                              format("\t\t\tTrItemSData ( %.4f 00000006 )\r\n", at->offset) +
+                              format("\t\t\tTrItemPData ( %.4f %.4f %d %d )\r\n", where.x, where.z, where.tile_x, where.tile_z) + r_data(at->point) +
+                              format("\t\t\tSpeedpostTrItemData ( 642 %g %.7g )\r\n", speed.kmh, angle) + "\t\t)\r\n";
+                ++result.speed_posts;
+            }
+        }
+    }
+    // The stations: a platform on each main track, 250 m about the
+    // station's element (start_kilometers*.dat gives a point, not the
+    // platform's ends: PROBABLE), a pair of items on its node.
+    if (options.platforms) {
+        constexpr double half = 125.0;
+        for (const auto& station : route.stations) {
+            for (std::size_t t = 0; t < 2; ++t) {
+                const auto element = t == 0 ? station.forward : station.backward;
+                if (element < 0 || static_cast<std::size_t>(element) >= lines[t].size()) continue;
+                if (t == 1 && shared[static_cast<std::size_t>(element)]) continue; // the single track's: one platform
+                const auto centre = item_place(t, at_element(t, element));
+                if (!centre) continue;
+                const double c = at_element(t, element);
+                auto a = item_place(t, c - half), b = item_place(t, c + half);
+                if (!a || !b) continue;
+                // Both ends on the centre's node.
+                if (a->node != centre->node) a = ItemPlace{centre->node, 0.0, a->point};
+                if (b->node != centre->node) b = ItemPlace{centre->node, node_length[centre->node], b->point};
+                if (b->offset - a->offset < 10.0) continue;
+                const auto first = static_cast<std::uint32_t>(item_list.size());
+                const auto name = quoted(station.name), platform = quoted(station.name + " п." + std::to_string(t + 1));
+                for (int k = 0; k < 2; ++k) {
+                    const auto& end = k == 0 ? *a : *b;
+                    item_list.push_back({end.node, end.offset});
+                    items_text += "\t\tPlatformItem (\r\n" + format("\t\t\tTrItemId ( %u )\r\n", first + k) +
+                                  format("\t\t\tTrItemSData ( %.4f 00000002 )\r\n", end.offset) + r_data(end.point) +
+                                  format("\t\t\tPlatformTrItemData ( %s %u )\r\n", k == 0 ? "00000000" : "ffff0000", k == 0 ? first + 1 : first) +
+                                  "\t\t\tPlatformName ( " + platform + " )\r\n\t\t\tStation ( " + name + " )\r\n" +
+                                  "\t\t\tPlatformMinWaitingTime ( 60 )\r\n\t\t\tPlatformNumPassengersWaiting ( 20 )\r\n\t\t)\r\n";
+                }
+                ++result.platforms;
+            }
+        }
+    }
+    // Each vector node's items by their offset.
+    std::map<std::uint32_t, std::vector<std::pair<double, std::uint32_t>>> node_items;
+    for (std::uint32_t id = 0; id < item_list.size(); ++id)
+        if (item_list[id].node != 0) node_items[item_list[id].node].emplace_back(item_list[id].offset, id);
+    for (auto& [node, list] : node_items) std::stable_sort(list.begin(), list.end());
+
     const auto uid_text = [&](const GraphNode& node, const bool world_object) {
         const auto where = place(node.at.at, options);
         const auto& p = placed[node.track][(std::min)(node.element, placed[node.track].size() - 1)];
@@ -545,7 +823,13 @@ WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, c
                     ++count;
                 }
             }
-            nodes_text += "\t\t\tTrVectorNode (\r\n" + format("\t\t\t\tTrVectorSections ( %zu", count) + list + " )\r\n\t\t\t)\r\n" +
+            std::string refs;
+            if (const auto it = node_items.find(index); it != node_items.end()) {
+                refs = format("\t\t\t\tTrItemRefs ( %zu\r\n", it->second.size());
+                for (const auto& [offset, id] : it->second) refs += format("\t\t\t\t\tTrItemRef ( %u )\r\n", id);
+                refs += "\t\t\t\t)\r\n";
+            }
+            nodes_text += "\t\t\tTrVectorNode (\r\n" + format("\t\t\t\tTrVectorSections ( %zu", count) + list + " )\r\n" + refs + "\t\t\t)\r\n" +
                           pins_text(node.pins, 1);
         }
         nodes_text += "\t\t)\r\n";
@@ -555,8 +839,27 @@ WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, c
     if (junctions > 0) result.notes.push_back(std::to_string(junctions) + " junctions where track 2 leaves or joins track 1 (single-track stretches)");
     const auto file_stem = std::u8string(options.route_id.begin(), options.route_id.end());
     bool ok = write_unicode(folder / (file_stem + u8".tdb"), "SIMISA@@@@@@@@@@JINX0T0t______\r\n\r\nTrackDB (\r\n\tSerial ( 1 )\r\n" +
-                                                                 format("\tTrackNodes ( %u\r\n", node_count) + nodes_text +
-                                                                 "\t)\r\n\tTrItemTable ( 0\r\n\t)\r\n)\r\n");
+                                                                 format("\tTrackNodes ( %u\r\n", node_count) + nodes_text + "\t)\r\n" +
+                                                                 format("\tTrItemTable ( %zu\r\n", item_list.size()) + items_text + "\t)\r\n)\r\n");
+    // The signals' liters: the route database's signal units (RTS reads the
+    // names from it, at each signal item's place).
+    if (!names.signal_units.empty()) {
+        std::string database_error;
+        const auto database = formats::write_route_database({}, names, database_error);
+        if (!database_error.empty()) {
+            result.notes.push_back("the signals' names not written: " + database_error);
+        } else {
+            std::ofstream out(folder / (file_stem + u8".rtsdb"), std::ios::binary);
+            out.write(database.data(), static_cast<std::streamsize>(database.size()));
+            ok = static_cast<bool>(out) && ok;
+        }
+    }
+    if (result.signals > 0)
+        result.notes.push_back(std::to_string(result.signals) + " signals (" + std::to_string(result.signals_at_models) + " where ZDS's own model of theirs stood)");
+    if (result.closed_signals > 0)
+        result.notes.push_back(std::to_string(result.closed_signals) + " signals of the station tracks lit closed (no side tracks yet)");
+    if (result.speed_posts > 0) result.notes.push_back(std::to_string(result.speed_posts) + " speed limits");
+    if (result.platforms > 0) result.notes.push_back(std::to_string(result.platforms) + " platforms");
 
     // The route's tsection.dat: its sections, its dynamic tracks' paths and
     // the junctions' shape (its main route 0; no shape file of its own yet).

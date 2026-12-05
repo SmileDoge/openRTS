@@ -1,6 +1,7 @@
 #include <openrts/server/transport.hpp>
 
 #include <openrts/net/datagram.hpp>
+#include <openrts/ui/text.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -29,6 +30,10 @@
 #endif
 
 namespace openrts::server {
+
+// The errors in the interface language (ui/src/text_console.cpp).
+using ui::tr;
+using ui::trf;
 
 namespace {
 
@@ -111,6 +116,32 @@ std::string address_text(const sockaddr_storage& address) {
     }
     return std::string(host) + ":" + std::to_string(port);
 }
+
+// A package a newer one of the same key supersedes while still queued (a
+// train's place, its fast motion, a helper's view of its cars; not a cab's,
+// which carries its sound triggers):
+// on a link slower than the stream (testers 2026-12-01, Radmin: the other
+// player's train 100 m behind, put right minutes after it stopped) the
+// newest goes, not minutes of old ones. 0: none.
+std::uint64_t superseding_key(const net::Bytes& bytes) {
+    if (bytes.size() < 6 + 4) return 0;
+    const auto id = static_cast<std::uint16_t>(bytes[0] | (bytes[1] << 8));
+    const auto u32_at = [&](const std::size_t at) {
+        return static_cast<std::uint32_t>(bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (static_cast<std::uint32_t>(bytes[at + 3]) << 24));
+    };
+    const std::uint64_t train = u32_at(6);
+    switch (id) {
+    case 0x4603: // train_pos
+    case 0x45EE: // openrts_train_motion
+    case 0x45E5: // openrts_helper_cars
+        return (std::uint64_t{id} << 48) | train;
+    default:
+        return 0;
+    }
+}
+
+// One write takes queued packages up to this size together.
+constexpr std::size_t send_batch = 64u << 10;
 
 } // namespace
 
@@ -242,8 +273,11 @@ struct TcpServer::Impl {
                 std::unique_lock lock(connection->mutex);
                 connection->wake.wait(lock, [&] { return !connection->queue.empty() || connection->closing; });
                 if (connection->queue.empty() || connection->gone) break;
-                next = std::move(connection->queue.front());
-                connection->queue.pop_front();
+                while (!connection->queue.empty() && (next.empty() || next.size() + connection->queue.front().size() <= send_batch)) {
+                    auto& front = connection->queue.front();
+                    next.insert(next.end(), front.begin(), front.end());
+                    connection->queue.pop_front();
+                }
             }
             if (!write_all(connection->socket, next.data(), next.size())) break;
         }
@@ -280,7 +314,7 @@ TcpServer::~TcpServer() { stop(); }
 
 bool TcpServer::listen(const std::uint16_t port, std::string& error, const bool local) {
     if (!network_ready()) {
-        error = "the network could not start";
+        error = tr("the network could not start");
         return false;
     }
     auto& impl = *impl_;
@@ -302,7 +336,7 @@ bool TcpServer::listen(const std::uint16_t port, std::string& error, const bool 
     if (!six) {
         s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == no_socket) {
-            error = "no socket";
+            error = tr("no socket");
             return false;
         }
         sockaddr_in address{};
@@ -311,13 +345,13 @@ bool TcpServer::listen(const std::uint16_t port, std::string& error, const bool 
         address.sin_port = htons(port);
         if (::bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof address) != 0) {
             close_socket(s);
-            error = "port " + std::to_string(port) + " is taken";
+            error = trf("port %u is taken", static_cast<unsigned>(port));
             return false;
         }
     }
     if (::listen(s, 16) != 0) {
         close_socket(s);
-        error = "cannot listen";
+        error = tr("cannot listen");
         return false;
     }
     sockaddr_storage bound{};
@@ -419,6 +453,17 @@ void TcpServer::send(const ConnectionId to, net::Bytes bytes) {
     {
         std::lock_guard lock(connection->mutex);
         if (connection->closing) return;
+        // The older one goes, the newer one is queued in its own turn: put in
+        // the older one's place it could come before what was sent between
+        // (a world sent whole lost its train's place to before its start).
+        if (const auto key = connection->queue.empty() ? 0 : superseding_key(bytes); key != 0) {
+            for (auto it = connection->queue.begin(); it != connection->queue.end(); ++it) {
+                if (superseding_key(*it) == key) {
+                    connection->queue.erase(it);
+                    break;
+                }
+            }
+        }
         connection->queue.push_back(std::move(bytes));
     }
     connection->wake.notify_all();

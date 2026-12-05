@@ -112,6 +112,7 @@ struct CarMirror {
     std::vector<abi::InternalLight> internal_lights;
     std::vector<abi::TexChange> tex_changes;
     std::vector<abi::ActDoor> cab_doors;
+    std::vector<abi::ActWindow> cab_windows;
     std::vector<abi::FreeAnimation> cab_anims;
 
     std::vector<abi::LightObj> lights;
@@ -196,6 +197,7 @@ public:
     void* loco_object(const Module* caller, const abi::Locomotive* loco, int code, int index, int sub);
     void* loco_object_by_name(const Module* caller, const abi::Locomotive* loco, int code, const wchar_t* name, int sub);
     void* cab_object(const Module* caller, const abi::Cabin* cab, int code, int index, int sub);
+    void* cab_object_found(const Module* caller, const abi::Cabin* cab, int code, int index, int sub);
     void* cab_object_by_name(const Module* caller, const abi::Cabin* cab, int code, const wchar_t* name, int sub);
     Module* module_of(const void* dll);
     void* aux_object(const abi::AuxLibrary* aux, int code, int index, int sub);

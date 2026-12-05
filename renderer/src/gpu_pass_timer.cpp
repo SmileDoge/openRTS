@@ -34,6 +34,9 @@ const char* gpu_pass_name(const GpuPass pass) noexcept {
     case GpuPass::exposure: return "auto exposure";
     case GpuPass::sun_shadow_cache: return "sun shadows' cache";
     case GpuPass::ray_shadows: return "ray shadows";
+    case GpuPass::ray_sky: return "sky by rays";
+    case GpuPass::ray_sky_denoise: return "rays' denoiser";
+    case GpuPass::light_kept: return "light kept for rays";
     case GpuPass::count: break;
     }
     return "";

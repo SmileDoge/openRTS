@@ -37,7 +37,30 @@ struct SceneEffectSettings {
     // The sun's shadows of the models by rays too (ray_scene.hpp), where the
     // GPU has ray queries.
     bool ray_shadows = false;
+    // The sky seen by rays (effects/ray_sky, the light by rays' first step),
+    // where the GPU has ray queries: rays a pixel (0 off, 1..4) into the
+    // hemisphere over each surface; what they meet within ray_sky_reach
+    // hides the sky's light and its reflection there (a cab lit by its
+    // windows, the ground under a car, a platform's roof). Not the light
+    // indoors or the ground's below: they stand for the light thrown back.
+    std::uint32_t ray_sky = 0;
+    float ray_sky_reach = 100.0f; // m (10..400)
+    // The light thrown back by the same rays (the light by rays' second
+    // step): where a ray meets something, its light as the last frame drew
+    // it (the lamps', the sun's, the sky's, the cab's lamps') lights the
+    // surface, in place of the sky's there (keep_frame: the frame's light
+    // kept for the next). With ray_sky only; `ray_bounce_strength` its factor.
+    bool ray_bounce = false;
+    float ray_bounce_strength = 1.0f; // 0..2
+    // Their denoiser's filter (effects/ray_sky_denoise, SVGF's edge-aware
+    // à-trous after the frames averaged); off: the frames' average alone.
+    bool ray_sky_denoise = true;
     bool clustered_lights = true;
+    // The lamps a cluster keeps at most (4..64), the brightest there
+    // (effects/light_clusters): each costs every pixel of it. A station lit
+    // by floodlights with a reach of 150-300 m put 64 on every pixel (testers
+    // 2026-12-04: 101 ms on an RX 580).
+    std::uint32_t lamps_per_cluster = 24;
     bool ambient_occlusion = true;
     // The occlusion's quality. High: two slices of six steps each way at the
     // frame's size, then a 5 x 5 blur. Low: a quarter of the pixels (half
@@ -135,6 +158,10 @@ struct SceneEffectView {
     float far_plane = 2000.0f;
     std::uint32_t width = 1;
     std::uint32_t height = 1;
+    // The car the eye rides in (its body's place and turn; none: not
+    // riding): its points moved with it since the last frame (the light
+    // thrown back by rays finds their last light by it).
+    std::optional<glm::mat4> riding;
 };
 
 // A sphere the shadows look at most closely (the cab): its own map, fitted
@@ -218,6 +245,11 @@ public:
     // the moving ones (ModelRenderer::set_moving; the terrain is still).
     using DepthDraw = std::function<void(WGPURenderPassEncoder pass, std::uint32_t slot, const glm::mat4& view_projection,
                                          DepthPassKind kind, DepthCasters casters)>;
+    // The frame's light (`hdr`: the frame drawn, linear, at the view's size,
+    // before the tone curve and the temporal AA) kept for the next frame's
+    // light thrown back by rays (SceneEffectSettings::ray_bounce); nothing
+    // when that is off. After the scene is drawn.
+    void keep_frame(WGPUCommandEncoder encoder, WGPUTextureView hdr);
     void record(WGPUCommandEncoder encoder, const DepthDraw& draw);
     // The same on `pool`'s threads: each shadow cascade, and the depth
     // pre-pass with GTAO and the clusters, into command buffers of their own

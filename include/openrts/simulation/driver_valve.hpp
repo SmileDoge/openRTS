@@ -10,6 +10,20 @@
 // works the handle (the keyboard, a cab's control under a DLL) steps it.
 namespace openrts::simulation {
 
+// The overcharge's removal in the valve's train position (the 395's and
+// 334's stabiliser): 0.2 kgf/cm² in this many seconds, 50-200 (the books'
+// 80-120; testers 2026-12-02: a setting, 100 by default). 50 s still falls
+// slower than the distributors' softness (the 483's 0.3, the 292's 0.4
+// atm a minute), so taking the overcharge off brakes nothing.
+inline float& overcharge_removal_seconds() {
+    static float seconds = 100.0f;
+    return seconds;
+}
+[[nodiscard]] inline float stabiliser_rate() {
+    const float s = overcharge_removal_seconds();
+    return 0.2f / (s < 50.0f ? 50.0f : s > 200.0f ? 200.0f : s);
+}
+
 // What the ЭПТ line tells the cars' ЭВР 305. A DLL (RTS's EPTvalue) gives a
 // cylinder pressure, a target; a 395's controller works the ЭВР's two
 // valves as the real line does (Крылов, «Автоматические тормоза подвижного

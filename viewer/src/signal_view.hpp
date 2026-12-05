@@ -117,7 +117,6 @@ private:
     std::size_t passes_ = 0, passes_at_danger_ = 0;
     std::string last_pass_;
     std::string status_ = "loading signals...";
-    bool lights_ = true;
     std::function<std::optional<double>(const simulation::Train&)> authority_;
     std::function<bool(const simulation::Train&)> player_;
     struct Name {

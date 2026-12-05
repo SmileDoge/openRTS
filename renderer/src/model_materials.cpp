@@ -15,6 +15,7 @@
 #include <openrts/formats/png_file.hpp>
 #include <openrts/formats/shape_binary.hpp>
 #include <openrts/renderer/pbr.hpp>
+#include <openrts/ui/text.hpp>
 
 namespace openrts::renderer {
 
@@ -62,7 +63,7 @@ void tell(const std::vector<std::string>& messages) {
     auto& s = store();
     const std::lock_guard lock(s.mutex);
     for (const auto& message : messages) {
-        if (s.told.insert(message).second) std::cout << "material: " << message << '\n';
+        if (s.told.insert(message).second) std::cout << ui::trf("material: %s", message.c_str()) << '\n';
     }
 }
 
@@ -138,7 +139,7 @@ std::optional<formats::MaterialPatch> read_texture_material(const core::Vfs& vfs
     if (!vfs.exists(file)) return std::nullopt;
     const auto text = vfs.read(file);
     if (!text) {
-        messages.push_back(file.str() + ": cannot be read");
+        messages.push_back(ui::trf("%s: cannot be read", file.str().c_str()));
         return std::nullopt;
     }
     auto parsed = formats::parse_material(*text, file.str());
@@ -147,7 +148,7 @@ std::optional<formats::MaterialPatch> read_texture_material(const core::Vfs& vfs
     const std::lock_guard lock(s.mutex);
     if (!parsed.ok()) {
         const auto it = s.texture_good.find(file.key());
-        messages.push_back(parsed.error + (it != s.texture_good.end() ? " (its last good reading kept)" : ""));
+        messages.push_back(it != s.texture_good.end() ? ui::trf("%s (its last good reading kept)", parsed.error.c_str()) : parsed.error);
         if (it == s.texture_good.end()) return std::nullopt;
         return it->second.patch;
     }
@@ -669,13 +670,13 @@ void load_model_materials(const core::Vfs& vfs, StreamedModelAsset& asset, Textu
         if (std::find(normal_mapped.begin(), normal_mapped.end(), true) != normal_mapped.end()) {
             auto made = make_material_tangents(model, normal_mapped);
             if (made.failed) {
-                messages.push_back(asset.source_path.str() + ": the tangents could not be made; its normal maps are left off");
+                messages.push_back(ui::trf("%s: the tangents could not be made; its normal maps are left off", asset.source_path.str().c_str()));
             } else {
                 asset.tangents = std::move(made.tangents);
             }
             if (made.degenerate > 0) {
-                messages.push_back(asset.source_path.str() + ": " + std::to_string(made.degenerate)
-                                   + " triangles with a normal map but no texture area: the map is left off on them");
+                messages.push_back(ui::trf("%s: %zu triangles with a normal map but no texture area: the map is left off on them",
+                                           asset.source_path.str().c_str(), made.degenerate));
             }
         }
     }

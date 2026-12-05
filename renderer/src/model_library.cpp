@@ -2,6 +2,7 @@
 
 #include <openrts/renderer/bc7.hpp>
 #include <openrts/renderer/depth.hpp>
+#include <openrts/ui/text.hpp>
 
 #ifdef OPENRTS_HAS_WGPU
 #include <algorithm>
@@ -140,7 +141,7 @@ struct ModelLibrary::Impl {
                 if (!texture.source_path || !batch.changed_keys.contains(texture.source_path->key())) continue;
                 if (!uploaded.insert(texture.source_path->key()).second) continue;
                 if (!texture.image) {
-                    statistics.errors.push_back(texture.source_path->str() + ": " + texture.error + " (previous kept)");
+                    statistics.errors.push_back(ui::trf("%s: %s (previous kept)", texture.source_path->str().c_str(), texture.error.c_str()));
                     continue;
                 }
                 if (auto handle = renderer.replace_texture(*texture.source_path, *texture.image)) {
@@ -155,12 +156,12 @@ struct ModelLibrary::Impl {
             const auto path = asset.source_path;
             if (removed.contains(path.key())) continue;
             if (!asset.ok()) {
-                statistics.errors.push_back(path.str() + ": " + asset.error + " (previous kept)");
+                statistics.errors.push_back(ui::trf("%s: %s (previous kept)", path.str().c_str(), asset.error.c_str()));
                 continue;
             }
             auto model = renderer.create_model(std::move(asset));
             if (!model) {
-                statistics.errors.push_back(path.str() + ": GPU model creation failed (previous kept)");
+                statistics.errors.push_back(ui::trf("%s: GPU model creation failed (previous kept)", path.str().c_str()));
                 continue;
             }
             next.emplace_back(path.key(), std::move(model));
@@ -174,8 +175,8 @@ struct ModelLibrary::Impl {
             ++statistics.reloaded_models;
         }
         ++statistics.reload_batches;
-        for (const auto& error : statistics.errors) std::cout << "hot reload: " << error << '\n';
-        std::cout << "hot reload: " << next.size() << " model(s), " << pinned.size() << " texture(s)" << std::endl;
+        for (const auto& error : statistics.errors) std::cout << ui::trf("hot reload: %s", error.c_str()) << '\n';
+        std::cout << ui::trf("hot reload: %zu model(s), %zu texture(s)", next.size(), pinned.size()) << std::endl;
     }
 };
 
@@ -228,8 +229,9 @@ void ModelLibrary::set_texture_variant(const TextureVariant& variant) {
             impl.variant_reloads.push_back(model.source());
         }
     }
-    std::cout << "textures: " << (variant.night ? "night" : "day") << ", season " << static_cast<int>(variant.season) << ", weather "
-              << static_cast<int>(variant.weather) << ": " << impl.variant_reloads.size() - before << " model(s) to reload" << std::endl;
+    std::cout << ui::trf("textures: %s, season %d, weather %d: %zu model(s) to reload", variant.night ? ui::tr("night") : ui::tr("day"),
+                         static_cast<int>(variant.season), static_cast<int>(variant.weather), impl.variant_reloads.size() - before)
+              << std::endl;
 }
 
 void ModelLibrary::reload_extension(const std::string_view extension) {
@@ -244,7 +246,8 @@ void ModelLibrary::reload_textures() {
     auto& impl = *impl_;
     impl.renderer.forget_textures();
     for (const auto& [_, model] : impl.models) impl.variant_reloads.push_back(model.source());
-    std::cout << "textures: largest side " << texture_size_limit() << " (0: as the files): " << impl.models.size() << " model(s) to reload"
+    std::cout << ui::trf("textures: largest side %u (0: as the files): %zu model(s) to reload", static_cast<unsigned>(texture_size_limit()),
+                         impl.models.size())
               << std::endl;
 }
 

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // The start menu of openrts_game, in tabs:
 // - Single player: a route, a consist and its path, the time of day, season,

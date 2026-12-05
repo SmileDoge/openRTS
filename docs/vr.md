@@ -45,6 +45,21 @@ panels. The game's head nods and tilts are off in VR (they make sick); the
 car's own sway stays. Insert, the keypad's `.` or the left controller's menu button (a thumbstick's click): the view centred again on the seat (the
 headset's button centres the runtime's space, not the cab's seat).
 
+## Without a headset: `--vr-fake` (2026-12-01)
+
+`openrts_viewer --vr-fake [WxH]` runs the game's whole VR path with a
+headset of openRTS's own, no OpenXR runtime: two eyes of `WxH` (by default
+a Quest 3's recommended 2064 x 2208 times `--vr-scale`) with a Quest 3's
+fields, the head still, the first 3 frames not drawn (a runtime that is not
+showing the game yet, as Virtual Desktop's at the start). Each eye goes
+through the same passes, the window shows the mirror and the panels, and
+`--capture` works (the window's shot after the mirror). What it does not
+check is the runtime's part: the swapchains and the D3D11 shared texture.
+It found its first bug at once: without the HDR frame the panels' pipeline
+had the scene's depth and multisampling, the mirror's pass neither (a
+validation error on the first frame); in VR the panels now always draw in
+a pass of their own.
+
 ## In the release builds (2026-11-25)
 
 openRTS's wgpu-native fork lives at github.com/SmileDoge/wgpu-native

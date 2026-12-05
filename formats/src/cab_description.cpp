@@ -159,6 +159,7 @@ std::uint16_t screen_alignment(std::string_view word) {
 // RTS 0x519B8C.
 ScreenObject read_screen_object(const TextNode& node) {
     ScreenObject o;
+    if (const auto* id = node.child("subid")) o.sub_id = static_cast<std::int32_t>(number(id, 0, -1.0f));
     const auto type = lower(text(node.child("type")));
     o.type = type == "arrow"    ? ScreenObjectType::arrow
         : type == "link"        ? ScreenObjectType::link
@@ -318,6 +319,33 @@ CabScreen read_screen(const TextNode& node) {
             if (c.name != "subobject") continue;
             if (s.objects.size() >= declared) break;
             s.objects.push_back(read_screen_object(c));
+        }
+        // RTS makes the n objects declared, those not given empty (zeroed:
+        // a FRAME of no area, no texture), in the file's order: it reads no
+        // SubID. The 3ЭС4К's MPSU declares 383 and gives 371, its ЭПТ's
+        // (SubID 366 .. 377) taken out and the rest not renumbered: its DLL
+        // sets them by those numbers, and in the file's order the fault
+        // window's black background (SubID 378) came at 366, shown as the
+        // ЭПТ's current; before, the host made only the 371 and the DLL wrote
+        // past them, its screen stuck on the event window (testers
+        // 2026-11-25). So an openRTS step beyond RTS: where every object
+        // has a SubID, all different, ascending, within the n, with gaps,
+        // each takes its SubID's place (the authors number them as their
+        // DLLs do). Where they are its position (376 of the 380 screens with
+        // them), as RTS.
+        if (declared <= 4096) {
+            bool by_id = !s.objects.empty();
+            std::int32_t last = -1;
+            for (const auto& o : s.objects) {
+                if (o.sub_id <= last || o.sub_id >= static_cast<std::int32_t>(declared)) by_id = false;
+                last = o.sub_id;
+            }
+            if (by_id && last + 1 > static_cast<std::int32_t>(s.objects.size())) {
+                std::vector<ScreenObject> placed(declared);
+                for (auto& o : s.objects) placed[static_cast<std::size_t>(o.sub_id)] = std::move(o);
+                s.objects = std::move(placed);
+            }
+            while (s.objects.size() < declared) s.objects.emplace_back();
         }
     }
     for (const auto& c : node.children) {

@@ -283,6 +283,12 @@ public:
     // DLSS's models smoothed away (testers 2026-11-30).
     virtual void set_precipitation_late(bool) {}
     virtual bool draw_precipitation_late(WGPURenderPassEncoder, const FrameView&) { return false; }
+    // The same for the cab screens (КЛУБ, САУТ, МСУД ...) over DLAA's or the
+    // temporal AA's output, without the jitter: their text was smeared
+    // (testers 2026-12-02). Then into the frame the AA read, for its bloom
+    // and light (`last`: this frame's last draw of them).
+    virtual void set_screens_late(bool) {}
+    virtual bool draw_screens_late(WGPURenderPassEncoder, const FrameView&, bool /*last*/ = true) { return false; }
     // The occlusion queries the main pass is begun with (nullptr: none).
     [[nodiscard]] virtual WGPUQuerySet occlusion_query_set() const { return nullptr; }
     // After the main pass ended, before the encoder is finished; and after
@@ -318,6 +324,8 @@ public:
     virtual void set_cab_switch(std::uint32_t, std::uint32_t) {}
     // Where it is now: State and SetState (the capture's report).
     [[nodiscard]] virtual std::optional<std::pair<std::uint32_t, std::uint32_t>> cab_switch_state(std::uint32_t) const { return std::nullopt; }
+    // The driven train's air, a line (--capture-air).
+    [[nodiscard]] virtual std::string air_report() const { return {}; }
     // What the world has around (water, forests, crossings, cars, rain,
     // smoke), a line for the capture's report.
     [[nodiscard]] virtual std::string world_report() const { return {}; }

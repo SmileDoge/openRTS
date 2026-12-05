@@ -24,5 +24,9 @@ namespace openrts::formats {
 // The last key frame the animation has for node `matrix` (0: no keys). Cab
 // switches and gauges spread their states over the frames 0..last.
 [[nodiscard]] float last_key_frame(const ShapeModel& model, std::size_t animation, std::size_t matrix);
+// Its first key frame (0 without keys). RTS draws a control's node over its
+// keys' span, from the first to the last (0x4ACEEC): keys at 1..7 are not
+// 0..6 (the 2ЭС4К's 395).
+[[nodiscard]] float first_key_frame(const ShapeModel& model, std::size_t animation, std::size_t matrix);
 
 } // namespace openrts::formats

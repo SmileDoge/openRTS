@@ -11,6 +11,7 @@
 //       signals and stations, says what it found, and draws the scheme
 //       (<out>/<route>-scheme.svg) to check by eye.
 //   ... --rts <ROUTES folder> [--route-id <name>] [--env-from <RTS route folder>]
+//       [--signals-from <RTS route folder> | --no-signals]
 //       [--place kyiv|europe|moscow | --lat <deg> --lon <deg>]
 //       Stage 2a: also writes the route there as an RTS route: its main
 //       tracks (track database, the route's tsection.dat, dynamic track in
@@ -20,7 +21,8 @@
 //       openrts.ini), or an RTS installation's own. --env-from: an installed
 //       RTS route whose sky and weather (ENVFILES) the route takes; --place
 //       or --lat/--lon: where on the MSTS map (location.hpp; Kyiv when not
-//       given).
+//       given). --signals-from: the RTS route whose signal set the signals
+//       take (Kuban_RTS beside the --env-from route when not given).
 //
 // Only routes Steam installed for this account (the game's own folder, its
 // DLC, its Workshop items) are read; the converter hands nothing on.
@@ -28,7 +30,9 @@
 // Exit code 0: done; 1: the route could not be read; 2: no ZDSimulator from
 // Steam or the route is not one of it.
 
+#include <exception>
 #include <algorithm>
+#include <cstdint>
 #include <cctype>
 #include <cstdio>
 #include <fstream>
@@ -40,6 +44,7 @@
 #include <openrts/formats/zds_route.hpp>
 
 #include "convert.hpp"
+#include "signal_set.hpp"
 #include "scenery.hpp"
 #include "layout.hpp"
 #include "location.hpp"
@@ -93,9 +98,66 @@ void usage() {
     std::cerr << "openrts-zds-convert --list\n"
                  "openrts-zds-convert <route name | route folder> [--out <folder>] [--language Russian] [--dump <file>]\n"
                  "                    [--rts <ROUTES folder> [--route-id <name>] [--env-from <RTS route folder>]\n"
+                 "                     [--signals-from <RTS route folder> | --no-signals]\n"
                  "                     [--place kyiv|europe|moscow | --lat <degrees> --lon <degrees>] [--no-shared]]\n"
                  "openrts-zds-convert --game-content --rts <ROUTES folder>\n";
 }
+
+#ifdef _WIN32
+// The window's log (testers 2026-12-02: the converter closed at once, its
+// console gone with nothing to read): what it prints, from the start to the
+// conversion's end, in openrts-zds-convert.log beside the exe (else in
+// %TEMP%), and a crash's code and place in it.
+LONG WINAPI log_crash(EXCEPTION_POINTERS* info) {
+    HMODULE module = nullptr;
+    const auto* address = info->ExceptionRecord->ExceptionAddress;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       static_cast<LPCWSTR>(address), &module);
+    wchar_t name[MAX_PATH]{};
+    if (module) GetModuleFileNameW(module, name, MAX_PATH);
+    std::fprintf(stdout, "CRASH: exception 0x%08lX at %p (%ls + 0x%llX)\n", info->ExceptionRecord->ExceptionCode, address, name,
+                 static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(address) - reinterpret_cast<std::uintptr_t>(module)));
+    std::fflush(stdout);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void start_log() {
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring path = exe;
+    path = path.substr(0, path.find_last_of(L"\\/") + 1) + L"openrts-zds-convert.log";
+    FILE* f = nullptr;
+    if (_wfreopen_s(&f, path.c_str(), L"w", stdout) != 0) {
+        wchar_t temp[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, temp);
+        path = std::wstring(temp) + L"openrts-zds-convert.log";
+        if (_wfreopen_s(&f, path.c_str(), L"w", stdout) != 0) return;
+    }
+    FILE* e = nullptr;
+    _wfreopen_s(&e, path.c_str(), L"a", stderr);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    std::cout.clear();
+    std::cerr.clear();
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    std::printf("openrts-zds-convert %04u-%02u-%02u %02u:%02u:%02u\n", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+    SetUnhandledExceptionFilter(log_crash);
+    // A C++ exception nobody caught: its text, not only 0xE06D7363.
+    std::set_terminate([] {
+        try {
+            if (const auto e = std::current_exception()) std::rethrow_exception(e);
+            std::fputs("CRASH: terminate without an exception\n", stdout);
+        } catch (const std::exception& e) {
+            std::fprintf(stdout, "CRASH: exception: %s\n", e.what());
+        } catch (...) {
+            std::fputs("CRASH: an unknown exception\n", stdout);
+        }
+        std::fflush(stdout);
+        std::abort();
+    });
+}
+#endif
 
 } // namespace
 
@@ -111,6 +173,7 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
         DWORD processes[2]{};
         if (args.empty() && GetConsoleProcessList(processes, 2) == 1) FreeConsole();
+        start_log();
 #endif
         return zds::run_window(args.empty() ? nullptr : args[1].c_str());
     }
@@ -164,6 +227,8 @@ int main(int argc, char** argv) {
     fs::path rts_routes;
     std::string route_id;
     fs::path environment_from;
+    fs::path signals_from;
+    bool no_signals = false;
     std::string place = "kyiv";
     std::optional<double> latitude, longitude;
     std::string language = "Russian";
@@ -175,6 +240,8 @@ int main(int argc, char** argv) {
         else if (args[i] == "--rts" && i + 1 < args.size()) rts_routes = utf8_path(args[++i]);
         else if (args[i] == "--route-id" && i + 1 < args.size()) route_id = args[++i];
         else if (args[i] == "--env-from" && i + 1 < args.size()) environment_from = utf8_path(args[++i]);
+        else if (args[i] == "--signals-from" && i + 1 < args.size()) signals_from = utf8_path(args[++i]);
+        else if (args[i] == "--no-signals") no_signals = true;
         else if (args[i] == "--place" && i + 1 < args.size()) place = args[++i];
         else if (args[i] == "--lat" && i + 1 < args.size()) latitude = std::atof(args[++i].c_str());
         else if (args[i] == "--lon" && i + 1 < args.size()) longitude = std::atof(args[++i].c_str());
@@ -226,7 +293,8 @@ int main(int argc, char** argv) {
         for (const auto& b : route.branches[static_cast<std::size_t>(t)]) shunting += b.shunting.size();
     std::cout << "\n  shunting signals of side tracks (sh_sig): " << shunting;
     std::cout << "\n  stations: " << route.stations.size() << "\n";
-    for (const auto& s : route.stations) std::cout << "    " << s.name << " (track 1 element " << s.forward + 1 << ")\n";
+    for (const auto& s : route.stations)
+        std::cout << "    " << s.name << " (track 1 element " << s.forward + 1 << (s.stop ? ", stopping point" : "") << ")\n";
     int wrong_line = 0;
     for (const auto& b : layout.branches) wrong_line += b.over_other_main ? 1 : 0;
     std::cout << "  side tracks over the other main track (wrong-line runs, crossovers): " << wrong_line << "\n";
@@ -263,6 +331,14 @@ int main(int argc, char** argv) {
         request.route_id = route_id.empty() ? zds::default_route_id(route.name) : route_id;
         request.name = route.name + " (ZDS)";
         request.environment_from = environment_from;
+        // The signals: given, else the set of the RTS installation the sky
+        // came from (its ROUTES' Kuban_RTS).
+        request.signals = !no_signals;
+        if (!no_signals) {
+            request.signals_from = signals_from;
+            if (request.signals_from.empty() && !environment_from.empty())
+                request.signals_from = zds::default_signal_route(environment_from.parent_path().parent_path());
+        }
         request.shared_library = shared;
         std::optional<zds::Tile> origin;
         if (latitude && longitude) {

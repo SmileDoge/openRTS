@@ -40,10 +40,11 @@ void PantographArcs::update(const float elapsed, const std::span<const ArcPantog
             else begin(p, 0.3f + 0.4f * unit(random_), 1.0f, true);
             continue;
         }
-        if (!(p.live && p.contact && icy && p.leading)) continue;
+        if (!(p.live && p.contact && icy)) continue;
         // Ice: the head jumps off it now and then, a spark (and now and then
-        // a few in a row).
-        if (unit(random_) < icy_rate(p.speed) * elapsed) {
+        // a few in a row); the ones behind the leading one less often, on a
+        // wire it has partly cleaned.
+        if (unit(random_) < icy_rate(p.speed) * (p.leading ? 1.0f : trailing_share) * elapsed) {
             begin(p, 0.04f + 0.2f * unit(random_) * unit(random_), 0.45f + 0.4f * unit(random_), false);
         }
     }

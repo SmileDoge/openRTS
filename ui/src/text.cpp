@@ -2,6 +2,9 @@
 
 #include <openrts/core/virtual_path.hpp>
 
+#include "text_tables.hpp"
+
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <string>
@@ -12,10 +15,11 @@
 namespace openrts::ui {
 namespace {
 
-UiLanguage current = UiLanguage::russian;
+// Read by every thread that writes the log.
+std::atomic<UiLanguage> current{UiLanguage::russian};
 
 const std::unordered_map<std::string_view, const char*>& russian() {
-    static const std::unordered_map<std::string_view, const char*> table{
+    static std::unordered_map<std::string_view, const char*> table{
         {"Track control (Ctrl+Alt+F7)", "Трек-контроль (Ctrl+Alt+F7)"},
         {"A train here may have several owners: a coupling or the dispatcher makes a player one; each sits in his own cab.",
          "Здесь у поезда может быть несколько владельцев: совладельцем делает сцепка или диспетчер; каждый сидит в своей кабине."},
@@ -47,6 +51,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"A tick: that player owns it too and sits at its controls.", "Галочка: этот игрок тоже владеет поездом и сидит за его управлением."},
         {"%s owns train %u no more", "%s больше не владеет поездом %u"},
         {"%s owns train %u too", "%s теперь тоже владеет поездом %u"},
+        {"%s (drives own train %u: at these controls once off it)", "%s (ведёт свой поезд %u: сядет за это управление, когда оставит его)"},
+        {"%s owns train %u too; drives own train %u: at its controls once off that", "%s теперь тоже владеет поездом %u; ведёт свой поезд %u: сядет за его управление, когда оставит свой"},
         {"Your train's other owners at its controls:", "Другие владельцы вашего поезда за управлением:"},
         {"%s is yours with others: at its controls.", "%s — ваш вместе с другими: вы за управлением."},
         {"Map (Ctrl+Alt+F7)", "Карта (Ctrl+Alt+F7)"},
@@ -298,8 +304,27 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Take branch %u", "Вести по ветви %u"},
         {"Any branch (the shortest way)", "Любая ветвь (кратчайший путь)"},
         {"Remove the last point to pass", "Убрать последнюю точку прохода"},
-        {"Confirm and set: train order", "Подтвердить и задать: поездной порядок"},
-        {"Confirm and set: shunting order", "Подтвердить и задать: маневровый порядок"},
+        {"By the invitation signal", "По пригласительному"},
+        {"Set the train order", "Задать поездной маршрут"},
+        {"Set the shunting order", "Задать маневровый маршрут"},
+        {"Set the reception by the invitation signal", "Задать приём по пригласительному"},
+        {"shunting order", "маневровый"},
+        {"by the invitation signal", "по пригласительному"},
+        {"train order", "поездной"},
+        {"signal %u", "светофор %u"},
+        {"Route %s (%s), taken by train %u", "Маршрут %s (%s), его взял поезд %u"},
+        {"Route %s (%s), no train yet", "Маршрут %s (%s), поезда пока нет"},
+        {"Setting a route from signal %s (no train: the first train onto it takes it)", "Задание маршрута от светофора %s (без поезда: его возьмёт первый поезд, вошедший на него)"},
+        {"Route from signal %s (no train)", "Маршрут от светофора %s (без поезда)"},
+        {"Route from this signal (no train)", "Маршрут от этого светофора (без поезда)"},
+        {"Cancel route %s", "Отменить маршрут %s"},
+        {"Route %s, taken by train %u", "Маршрут %s, его взял поезд %u"},
+        {"Route %s, no train yet", "Маршрут %s, поезда пока нет"},
+        {"Routes without a train", "Маршруты без поезда"},
+        {"from signal", "от светофора"},
+        {"to signal (several: through them)", "до светофора (несколько — через них)"},
+        {"taken by train %u", "его взял поезд %u"},
+        {"no train yet", "поезда пока нет"},
         {"Cancel setting the route", "Отменить задание маршрута"},
         {"Set a route", "Задать маршрут"},
         {"Edit the route", "Изменить маршрут"},
@@ -437,6 +462,96 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"%.0f t, %zu cars", "%.0f т, %zu ваг."},
         {"km -", "км -"},
         {"Limit %.0f km/h", "Ограничение %.0f км/ч"},
+        {"Limit %.0f", "Огр. %.0f"},
+        {"the last one", "последнее"},
+        {"Placements##train_placements", "Расстановки##train_placements"},
+        {"Situations##train_situations", "Ситуации (все поезда)##train_situations"},
+        {"From the next train.", "Со следующего поезда."},
+        {"no КЛУБ", "без КЛУБ"},
+        {"Set##preset_row", "Набор##preset_row"},
+        {"openRTS (recommended)", "openRTS (рекомендуется)"},
+        {"as in RTS", "как в RTS"},
+        {"openRTS's air, valves and КЛУБ; Brakes.dll is not loaded where it is not needed.", "Воздух, краны и КЛУБ openRTS; Brakes.dll не загружается там, где он не нужен."},
+        {"RTS's air model and Brakes.dll, as RTS has them.", "Модель воздуха RTS и Brakes.dll, как в RTS."},
+        {"Set by hand under \"All brake settings\".", "Настроено вручную во «Всех настройках тормозов»."},
+        {"This train", "Этот поезд"},
+        {"All brake settings##brake_details", "Все настройки тормозов##brake_details"},
+        {"openRTS's air", "Воздух openRTS"},
+        {"on##realistic_air", "вкл.##realistic_air"},
+        {"Off: RTS's air model; the settings that need openRTS's air are hidden.", "Выключен: модель воздуха RTS; настройки, которым нужен воздух openRTS, скрыты."},
+        {"openRTS's valve", "кран openRTS"},
+        {"RTS's air", "воздух RTS"},
+        {"Brake devices", "Тормозные приборы"},
+        {"How the valves and gauges work", "Работа кранов и манометров"},
+        {"as Brakes.dll's", "как у Brakes.dll"},
+        {"as the real ones (from the books)", "как настоящие (по книгам)"},
+        {"not loaded where it is not needed", "не загружать, где он не нужен"},
+        {"(from the next train)", "(со следующего поезда)"},
+        {"КЛУБ's object line", "КЛУБ: строка объектов"},
+        {"platforms, crossings and limits", "платформы, переезды и ограничения"},
+        {"Electronic map (ЭК)", "Электронная карта (ЭК)"},
+        {"from the route database", "из базы маршрута"},
+        {"show openRTS's air", "показывают воздух openRTS"},
+        {"Overcharge removal", "Ликвидация сверхзарядки"},
+        {"0.2 kgf/cm² in %d s", "0,2 кгс/см² за %d с"},
+        {"The books: 80-120 s. Even at 50 s slower than the distributors' softness: no braking.", "По инструкции 80–120 с. Даже за 50 с медленнее мягкости ВР: торможения не будет."},
+        {"Brake condition", "Состояние тормозов"},
+        {"as the files give it", "как в файлах"},
+        {"Shoe pressing", "Нажатие колодок"},
+        {"Freight cars", "Грузовые вагоны"},
+        {"auto mode 265А-1, composite shoes", "авторежим 265А-1, композиционные колодки"},
+        {"ВР 483 on medium; ТЦ by the car's load: 0.135 MPa empty, 0.29 at half, 0.32 loaded.",
+         "ВР 483 на среднем режиме; ТЦ по загрузке вагона: порожний 0,135 МПа, наполовину 0,29, гружёный 0,32."},
+        {"Off: the ВР 483's mode as set at the car (by the car's mass until then), the shoes as the files give them.",
+         "Выключено: режим ВР 483 как переключён на вагоне (до того по массе вагона), колодки как в файлах."},
+        {"Distributors", "Воздухораспределители"},
+        {"a slow pipe fall does not brake", "медленное снижение давления в ТМ не тормозит"},
+        {"Rails", "Рельсы"},
+        {"Brake force", "Тормозная сила"},
+        {"at most real stock's", "не больше, чем у настоящего подвижного состава"},
+        {"now dry", "сейчас сухие"},
+        {"now wet", "сейчас мокрые"},
+        {"now snow", "сейчас снег"},
+        {"now ice", "сейчас лёд"},
+        {"now leaves", "сейчас листья"},
+        {"this train: the pipe leaks %.2f atm/min, the distributors' pace %.0f-%.0f %%", "у этого поезда: утечка из ТМ %.2f атм/мин, темп ВР %.0f–%.0f %%"},
+        {"this train: %.0f tf per 100 tf of weight", "у этого поезда: %.0f тс на 100 тс веса"},
+        {"the map is being made", "карта строится"},
+        {"the route database has no station tracks", "в базе маршрута нет станционных путей"},
+        {"%zu station tracks", "станционных путей: %zu"},
+        {"RTS's air and Brakes.dll.", "Воздух RTS и Brakes.dll."},
+        {"openRTS's brakes", "тормоза openRTS"},
+        {"Brakes.dll's brakes", "тормоза Brakes.dll"},
+        {"openRTS's КЛУБ", "КЛУБ openRTS"},
+        {"Brakes.dll's КЛУБ", "КЛУБ Brakes.dll"},
+        {"Brakes.dll is not loaded.", "Brakes.dll не загружен."},
+        {"Brakes.dll goes with the next train.", "Brakes.dll перестанет загружаться со следующего поезда."},
+        {"the locomotive has no КЛУБ", "у локомотива нет КЛУБ"},
+        {"its speed recorder is still Brakes.dll's", "его скоростемер пока работает через Brakes.dll"},
+        {"its КПД-3 is still Brakes.dll's", "его КПД-3 пока работает через Brakes.dll"},
+        {"its УКБМ is still Brakes.dll's", "его УКБМ пока работает через Brakes.dll"},
+        {"Brakes.dll stays: %s.", "Brakes.dll остаётся: %s."},
+        {" While Brakes.dll is loaded, it lets the train go no faster than 40 km/h unless the game was started from MDD Launcher.",
+         " Пока Brakes.dll загружен, он не даёт ехать быстрее 40 км/ч, если игра запущена не из MDD Launcher."},
+        {"Brakes.dll stays: a brake device openRTS does not have yet (%s).", "Brakes.dll остаётся: прибора %s в openRTS пока нет."},
+        {"No pause in a network game: the others play on.", "В сетевой игре паузы нет: остальные продолжают играть."},
+        {"Saved train state###state_offer", "Сохранённое состояние поезда###state_offer"},
+        {"This train's state was saved on this computer on this server. Put one back?", "Состояние этого поезда сохранялось на этом компьютере на этом сервере. Вернуть?"},
+        {"Put it back", "Вернуть"},
+        {"No, as it is", "Нет, оставить как есть"},
+        {"Your train's state", "Состояние вашего поезда"},
+        {"Put this state back", "Вернуть это состояние"},
+        {"Kept on this computer every 30 s: the air, the devices, the locomotive DLLs.", "Сохраняется на этом компьютере каждые 30 с: воздух, аппараты, DLL локомотива."},
+        {"Limit: none", "Огр.: нет"},
+        {"then %.0f in %s", "далее %.0f через %s"},
+        {"stop signal", "запрещающий"},
+        {"stop, pass allowed", "запрещающий, проезд"},
+        {"call-on signal", "пригласительный"},
+        {"yellow", "жёлтый"},
+        {"green", "зелёный"},
+        {"aspect unknown", "неизвестно"},
+        {"No signal ahead", "Светофора впереди нет"},
+        {"a small card: the time, the speed, the limit now and next, the signal ahead, the cab signal, ТЦ ТМ УР ЗР (openRTS)", "маленькая карточка: время, скорость, ограничение и следующее, светофор впереди, локомотивный светофор, ТЦ ТМ УР ЗР (openRTS)"},
         {"Signal %s in %.0f m%s", "Сигнал %s через %.0f м%s"},
         {"Stations ahead", "Станции впереди"},
         {"Driven car %zu: pipe %.2f  equalising %s  cylinder %.2f atm", "Ведущий вагон %zu: ТМ %.2f  УР %s  ТЦ %.2f атм"},
@@ -685,6 +800,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Performance", "Производительность"},
         {"Sun shadows", "Тени от солнца"},
         {"Every lamp, clustered", "Все источники света, кластеры"},
+        {"Lamps a point takes, the brightest (fewer: faster)", "Фонарей на точку, самые яркие (меньше — быстрее)"},
         {"Lamp shadows", "Тени от фонарей"},
         {"Light range", "Дальность света"},
         {"Headlight reach", "Дальность прожекторов поезда"},
@@ -742,6 +858,25 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Shadow cache (what stays still)", "Кэш теней (неподвижное)"},
         {"Sharp shadows in the cab", "Чёткие тени в кабине"},
         {"Shadows by rays", "Тени лучами"},
+        {"The sky's light by rays", "Свет неба лучами"},
+        {"The sky's light by rays:", "Свет неба лучами:"},
+        {"The sky's light by rays (this graphics card has no ray tracing):", "Свет неба лучами (у этой видеокарты нет трассировки лучей):"},
+        {"off##sky_rays", "выкл.##sky_rays"},
+        {"1 ray a pixel", "1 луч на пиксель"},
+        {"2 rays a pixel", "2 луча на пиксель"},
+        {"4 rays a pixel", "4 луча на пиксель"},
+        {"Rays from every surface into the sky above it: what they meet hides the sky's light and its reflection. A cab is lit by its windows, the ground under a car and a platform under its roof go dark. Only graphics cards with ray tracing (GeForce RTX, Radeon RX 6000 and later, Arc).",
+         "Лучи от каждой поверхности в небо над ней: всё, что они встретят, закрывает свет неба и его отражение. Кабину освещают её окна, земля под вагоном и платформа под навесом темнеют. Только видеокарты с трассировкой лучей (GeForce RTX, Radeon RX 6000 и новее, Arc)."},
+        {"Sky rays' reach, m", "Дальность лучей неба, м"},
+        {"Light thrown back by rays (lamps, sun, sky)", "Отражённый свет лучами (фонари, солнце, небо)"},
+        {"Denoise the rays (SVGF): even light without grain and blotches", "Шумоподавление лучей (SVGF): ровный свет без зерна и пятен"},
+        {"Five passes of an edge-aware filter over the rays' light, after its frames are averaged: a wall's corner and a shade's edge stay sharp, the grain between goes. Off: the frames' average alone.",
+         "Пять проходов фильтра, берегущего края, по свету лучей после накопления по кадрам: углы стен и края тени остаются чёткими, зерно между ними уходит. Выключено: только накопление по кадрам."},
+        {"Light thrown back's strength", "Сила отражённого света"},
+        {"The same rays: where one meets a wall, a platform or a desk, their light (the lamps', the cab's, the sun's, as the last frame drew them) lights the surface. A station under its lamps lights the cars at night, the sun on the floor lights the cab. Needs the sky's light by rays.",
+         "Те же лучи: если луч встретил стену, платформу или пульт, их свет (от фонарей, ламп кабины, солнца — каким его нарисовал прошлый кадр) освещает поверхность. Ночью станция под фонарями подсвечивает вагоны, солнечное пятно на полу освещает кабину. Нужен свет неба лучами."},
+        {"How far a ray looks for what hides the sky: farther finds a hill or a building across the street, and costs more.",
+         "Как далеко луч ищет то, что закрывает небо: дальше — заметит гору или дом через улицу, но дороже."},
         {"Shadows by rays (this graphics card has no ray tracing)", "Тени лучами (видеокарта без трассировки лучей)"},
         {"The models' shadows from the sun traced by rays: exact and sharp, wires and posts too. Only graphics cards with ray tracing (GeForce RTX, Radeon RX 6000 and later, Arc); without it the shadow maps.",
          "Тени моделей от солнца трассировкой лучей: точные и чёткие, в том числе от проводов и опор. Только видеокарты с трассировкой лучей (GeForce RTX, Radeon RX 6000 и новее, Arc); без неё — карты теней."},
@@ -905,6 +1040,17 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"(25 m rails; on stretches of 1 km or more between switches welded strings of about 800 m with 3 or 4 joints 12.5 m apart between them)", "(рельсы по 25 м; на участках от 1 км между стрелками — плети около 800 м, между ними по 3–4 стыка через 12,5 м)"},
         {"(as RTS: a joint every 50 m; on stretches over 2 km four joints 12.5 m apart every 600 m)", "(как в RTS: стык через каждые 50 м; на участках длиннее 2 км — по четыре стыка через 12,5 м каждые 600 м)"},
         {"Head motion in the cab", "Движение головы в кабине"},
+        {"Mouse smoothing, ms", "Сглаживание мыши, мс"},
+        {"(0: the view turns at once with the mouse; more: smoother, a little behind it)",
+         "(0 — камера поворачивается сразу за мышью; больше — плавнее, но чуть с запаздыванием)"},
+        {"Mouse lock (the wheel's click)", "Лок мыши (щелчок колесом)"},
+        {"Mouse lock (the side mouse button or Caps Lock)", "Лок мыши (боковая кнопка мыши или Caps Lock)"},
+        {"(the view always turns with the mouse, the cursor hidden; a dot in the middle clicks the cab's controls; while the panel (Esc) is shown the cursor is free)",
+         "(камера всегда поворачивается за мышью, курсор скрыт; органы кабины нажимаются точкой в центре; пока открыта панель (Esc), курсор свободен)"},
+        {"Mouse lock off (the side button or Caps Lock: on)", "Лок мыши выключен (боковая кнопка или Caps Lock — включить)"},
+        {"Mouse lock on: in force once the panel (Esc) is hidden", "Лок мыши включён: заработает, когда панель (Esc) будет скрыта"},
+        {"Mouse lock on: the view turns with the mouse, a click works what the dot is on (the side button or Caps Lock: off)",
+         "Лок мыши включён: камера идёт за мышью, клик — по точке в центре (боковая кнопка или Caps Lock — выключить)"},
         {"(the head nods with speeding up, braking and rail joints and leans in curves; 0: as RTS, the cab only sways)", "(голова кивает при разгоне, торможении и на стыках и наклоняется в кривых; 0 — как в RTS, качается только кабина)"},
         {"ACE textures", "Текстуры ACE"},
         {"openrts-ace turns ACE textures into PNG and back (DXT1, RGB, RGB + mask, RGBA). Registered, a double click on an .ace shows it as PNG, and PNG files and folders get \"to ACE (openRTS)\" in their menu (this Windows user only).", "openrts-ace переводит текстуры ACE в PNG и обратно (DXT1, RGB, RGB + маска, RGBA). После регистрации двойной щелчок по .ace показывает его как PNG, а у файлов PNG и папок в меню появляется «в ACE (openRTS)» (только для этого пользователя Windows)."},
@@ -922,6 +1068,9 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"cab shadow map", "карта теней кабины"},
         {"sun shadows' cache", "кэш теней солнца"},
         {"ray shadows", "тени лучами"},
+        {"sky by rays", "небо лучами"},
+        {"rays' denoiser", "шумоподавление лучей"},
+        {"light kept for rays", "свет кадра для лучей"},
         {"lamp shadows", "тени фонарей"},
         {"depth pre-pass", "проход глубины"},
         {"GTAO", "GTAO"},
@@ -971,6 +1120,9 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Medium", "Средние"},
         {"High", "Высокие"},
         {"Ultra", "Ультра"},
+        {"Watt-burning", "Ваттосжигающие"},
+        {"Everything at its most: shadows to 1000 m, the sun's shadows, the sky's light and the light thrown back (the lamps' too) by rays (cards with ray tracing). For the strongest video cards (RTX 4070 Ti and up); the watts are burnt.",
+         "Всё на максимум: тени до 1000 м, тени солнца, свет неба и отражённый свет (и от фонарей) лучами (карты с трассировкой лучей). Для самых сильных видеокарт (RTX 4070 Ti и выше); ватты сгорают."},
         {"For weak video cards (GTX 1050 / 1650 class): near shadows only, no ambient occlusion, no lamp or cloud shadows.", "Для слабых видеокарт (уровня GTX 1050 / 1650): тени только вблизи, без затенения углов, без теней от фонарей и облаков."},
         {"Shadows to 250 m, ambient occlusion at half resolution, one lamp shadow, cloud shadows.", "Тени до 250 м, затенение углов в половинном разрешении, тень от одного фонаря, тени облаков."},
         {"As openRTS starts: full ambient occlusion, three lamp shadows.", "Как при первом запуске openRTS: полное затенение углов, тени от трёх фонарей."},
@@ -1021,6 +1173,13 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Checking the archive and installing...", "Проверка архива и установка..."},
         {"Installed. The menu starts again.", "Установлено. Меню запускается заново."},
         {"Try again", "Попробовать снова"},
+        {"What changed since your version:", "Что изменилось с вашей версии:"},
+        {"What's new in openRTS", "Что нового в openRTS"},
+        {"Your version: %s.", "Ваша версия: %s."},
+        {"%s on GitHub: the whole list and the archive", "%s на GitHub: полный список и архив"},
+        {"What's new: the list of changes", "Что нового: список изменений"},
+        {"No list of changes: CHANGELOG.md is not beside the game.", "Нет списка изменений: рядом с игрой нет CHANGELOG.md."},
+        {"not released yet", "ещё не вышла"},
         {"Close", "Закрыть"},
         {"Updates", "Обновления"},
         {"Version", "Версия"},
@@ -1228,6 +1387,13 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Open end valves", "Открыть концевые краны"},
         {"Close end valve", "Закрыть концевой кран"},
         {"Open end valve", "Открыть концевой кран"},
+        {"Open end valve for 7 s (pipe continuity check)", "Открыть концевой кран на 7 с (проверка целостности ТМ)"},
+        {"Close end valve (the continuity check's, shuts by itself)", "Закрыть концевой кран (проверка целостности ТМ, закроется сам)"},
+        {"the end cock is open for 7 s", "концевой кран открыт на 7 с"},
+        {"the end cock is shut again", "концевой кран снова закрыт"},
+        {"The tail end cock is open for the continuity check: %.0f s more", "Концевой кран хвоста открыт для проверки целостности ТМ: ещё %.0f с"},
+        {"Pipe continuity check (the car inspector): open the tail car's end cock for 7 s", "Проверка целостности ТМ (вагонник): открыть концевой кран хвостового вагона на 7 с"},
+        {"The tail car's end cock is open (shut it there or from its car menu)", "Концевой кран хвостового вагона открыт (закрыть — у вагона или из его меню)"},
         {"Disconnect train pipe", "Разъединить тормозные рукава"},
         {"Connect train pipe", "Соединить тормозные рукава"},
         {"Disconnect charging pipe", "Разъединить рукава питательной магистрали"},
@@ -1256,6 +1422,9 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"car %zu: distributor in medium mode", "вагон %zu: ВР в среднем режиме"},
         {"car %zu: distributor in loaded mode", "вагон %zu: ВР в гружёном режиме"},
         {"car %zu: distributor in flat mode", "вагон %zu: ВР в равнинном режиме"},
+        {"Distributor: medium mode, auto mode 265А-1 (show the load)", "ВР: средний режим, авторежим 265А-1 (показать загрузку)"},
+        {"car %zu: auto mode 265А-1: load %.0f %% (%.1f t, tare %.1f t, gross %.1f t), ТЦ at full service %.3f MPa",
+         "вагон %zu: авторежим 265А-1: загрузка %.0f %% (%.1f т, тара %.1f т, брутто %.1f т), ТЦ при полном служебном %.3f МПа"},
         {"car %zu: distributor in mountain mode", "вагон %zu: ВР в горном режиме"},
         {"car %zu: distributor plug at К (short train)", "вагон %zu: пробка ВР на К (короткий поезд)"},
         {"car %zu: distributor plug at Д (long train)", "вагон %zu: пробка ВР на Д (длинный поезд)"},
@@ -2072,6 +2241,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Doppler effect: a passing train's sound higher coming, lower going", "Эффект Доплера: звук встречного поезда выше при приближении, ниже при удалении"},
         {"Echo in tunnels, cuttings and under platform roofs", "Эхо в тоннелях, выемках и под навесами платформ"},
         {"Brake shoes squealing as the train slows to a stop", "Визг колодок, когда поезд тормозит до остановки"},
+        {"Pantograph arcs crackling and buzzing (the sparks stay seen without it)", "Треск и гул дуг токоприёмника (искры видны и без него)"},
         {"plays as in front", "играет как обычно"},
         {"quieter", "тише"},
         {"silent", "выключен"},
@@ -2182,6 +2352,9 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {" [shoes burnt away]", " [колодки сгорели]"},
         {"Brake shoes: disc brakes (switch to cast iron)", "Колодки: дисковый тормоз (сменить на чугунные)"},
         {"Brake shoes: cast iron (switch to composite)", "Колодки: чугунные (сменить на композиционные)"},
+        {"Brake shoes: composite, the freight cars' auto mode", "Колодки: композиционные, авторежим грузовых вагонов"},
+        {"car %zu: composite shoes on every freight car while the auto mode 265А-1 is on (brake settings)",
+         "вагон %zu: у грузовых вагонов композиционные колодки, пока включён авторежим 265А-1 (настройки тормозов)"},
         {"car %zu: composite brake shoes on this bogie", "вагон %zu: на этой тележке композиционные колодки"},
         {"car %zu: cast-iron brake shoes on this bogie", "вагон %zu: на этой тележке чугунные колодки"},
         {"native plugin %s: not found", "нативный плагин %s не найден"},
@@ -2466,6 +2639,10 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"The server tells no head and way (a server before 0.53).", "Сервер не сообщает голову и направление (сервер до 0.53)."},
         {"Head: %s%s", "Голова: %s%s"},
         {"Its route waits (%u s): %s", "Маршрут ждёт (%u с): %s"},
+        {"Route given up as the train approached: junctions %s held %d:%02d more",
+         "Маршрут отменён при подходе поезда: стрелки %s замкнуты ещё %d:%02d"},
+        {"train %u's route cancelled, its signals closed; the train approaches: junctions %s held %.0f s more",
+         "маршрут поезда %u отменён, светофоры закрыты; поезд на подходе: стрелки %s замкнуты ещё %.0f с"},
         {"Do not wait", "Не ждать"},
         {"waits", "ждёт"},
         {"Its route waits: %s", "Маршрут ждёт: %s"},
@@ -2592,7 +2769,21 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"placing the objects", "расставляю объекты"},
         {"the track database and the world files", "база пути и файлы мира"},
         {"done", "готово"},
+        // Found missing by the test's scan of viewer/src (2026-12-03).
+        {"car %zu", "вагон %zu"},
+        {"block_state %d, route_set %d%s", "block_state %d, route_set %d%s"},
+        {"XYZ: %.1f, %.1f, %.1f", "XYZ: %.1f, %.1f, %.1f"},
+        {"Enter", "Enter"},
+        {"Esc", "Esc"},
     };
+    // The server's messages and log (text_server.cpp, text_console.cpp) and
+    // the game's log (text_log_*.cpp), once.
+    static const bool merged = [] {
+        for (const auto texts : {server_texts(), console_texts(), log_train_texts(), log_net_texts(), log_window_texts(), log_scene_texts()})
+            for (const auto& [english, russian] : texts) table.emplace(english, russian);
+        return true;
+    }();
+    (void)merged;
     return table;
 }
 
@@ -2656,12 +2847,33 @@ const char* tr(const char* english) {
 }
 
 std::string trf(const char* english, ...) {
+    const char* format = tr(english);
     char buffer[512];
     va_list arguments;
     va_start(arguments, english);
-    std::vsnprintf(buffer, sizeof buffer, tr(english), arguments);
+    va_list again;
+    va_copy(again, arguments);
+    const int length = std::vsnprintf(buffer, sizeof buffer, format, arguments);
     va_end(arguments);
-    return buffer;
+    std::string out;
+    if (length < 0) {
+        out = format;
+    } else if (static_cast<std::size_t>(length) < sizeof buffer) {
+        out.assign(buffer, static_cast<std::size_t>(length));
+    } else {
+        // A long line (a log line with a list in it): formatted again in full.
+        out.resize(static_cast<std::size_t>(length) + 1);
+        std::vsnprintf(out.data(), out.size(), format, again);
+        out.resize(static_cast<std::size_t>(length));
+    }
+    va_end(again);
+    return out;
+}
+
+std::vector<std::pair<std::string_view, std::string_view>> russian_texts() {
+    std::vector<std::pair<std::string_view, std::string_view>> out;
+    for (const auto& [english, russian] : russian()) out.emplace_back(english, russian);
+    return out;
 }
 
 std::string search_form(const std::string_view text) {

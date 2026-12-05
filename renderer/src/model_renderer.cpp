@@ -8,6 +8,7 @@
 #ifdef OPENRTS_HAS_WGPU
 #include <openrts/renderer/depth.hpp>
 #include <openrts/renderer/pbr.hpp>
+#include <openrts/ui/text.hpp>
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -1032,6 +1033,9 @@ struct RenderModel::Impl {
         // RTS's alpha-test reference), a share: a cut-out as good as solid
         // (a car's body, a wheel's disc) is in the ray scene as one.
         float opaque_share = 1.0f;
+        // Its texture opaque all over its triangles (not only at their
+        // middles): a cut-out the rays take as solid.
+        bool opaque_all_over = false;
         // A cut-out's own (the ray scene reads its texture's alpha): its
         // triangles' UVs (u, v of each corner) and its texture's mask layer.
         std::vector<float> ray_uvs;
@@ -1079,8 +1083,8 @@ struct RenderModel::Impl {
     // Matrices, hierarchy and animations, kept when the shape is animated so
     // instances can be drawn at their own frame.
     std::shared_ptr<const formats::ShapeModel> rig;
-    // RenderModel::wheel_extent: per node, the lowest and highest y (lo > hi: none).
-    std::vector<std::pair<float, float>> wheel_extents;
+    // RenderModel::wheel: per node (formats::shape_wheels).
+    std::vector<formats::ShapeWheel> wheels;
     std::shared_ptr<const GpuGeometry> geometry;
     std::vector<std::shared_ptr<const GpuTexture>> textures; // by shape image index
     std::vector<TextureAvailability> availability;
@@ -1181,11 +1185,9 @@ const formats::ShapeModel* RenderModel::rig() const noexcept {
     return impl_ ? impl_->rig.get() : nullptr;
 }
 
-std::optional<std::pair<float, float>> RenderModel::wheel_extent(const std::size_t node) const noexcept {
-    if (!impl_ || node >= impl_->wheel_extents.size()) return std::nullopt;
-    const auto extent = impl_->wheel_extents[node];
-    if (extent.first > extent.second) return std::nullopt;
-    return extent;
+std::optional<formats::ShapeWheel> RenderModel::wheel(const std::size_t node) const noexcept {
+    if (!impl_ || node >= impl_->wheels.size() || !impl_->wheels[node].drawn()) return std::nullopt;
+    return impl_->wheels[node];
 }
 
 std::uint32_t RenderModel::alternative_texture() const noexcept { return impl_ ? impl_->alternative_texture : 0u; }
@@ -1762,8 +1764,9 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         if (texture->texture.ok()) {
             for (const auto& level : image.blocks) texture->bytes += level.size();
         } else {
-            std::cout << "texture '" << path.str() << "': " << formats::block_format_name(format) << ": " << texture->texture.error
-                      << "; decoded\n";
+            std::cout << ui::trf("texture '%s': %s: %s; decoded", path.str().c_str(), std::string(formats::block_format_name(format)).c_str(),
+                                 texture->texture.error.c_str())
+                      << '\n';
         }
     }
     // A train's DXT1 without its blocks' squares, kept in BC7 (renderer/bc7.hpp;
@@ -1775,12 +1778,13 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         if (const auto levels = smoothed_bc7_levels(image.width, image.height, image.pixels, image.bc1.front())) {
             static std::atomic<int> told{0};
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-            if (told++ < 3 || ms > 1500.0) std::cout << "texture '" << path.str() << "': smoothed BC7 in " << static_cast<int>(ms) << " ms\n";
+            if (told++ < 3 || ms > 1500.0)
+                std::cout << ui::trf("texture '%s': smoothed BC7 in %d ms", path.str().c_str(), static_cast<int>(ms)) << '\n';
             texture->texture = upload_bc7_texture(device, image.width, image.height, *levels, std::string(path.filename()));
             if (texture->texture.ok()) {
                 for (const auto& level : *levels) texture->bytes += level.size();
             } else {
-                std::cout << "texture '" << path.str() << "': as BC7: " << texture->texture.error << "; as BC1\n";
+                std::cout << ui::trf("texture '%s': as BC7: %s; as BC1", path.str().c_str(), texture->texture.error.c_str()) << '\n';
             }
         }
     }
@@ -1790,7 +1794,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         if (texture->texture.ok()) {
             for (const auto& level : image.bc1) texture->bytes += level.size();
         } else {
-            std::cout << "texture '" << path.str() << "': as BC1: " << texture->texture.error << "; as RGBA8\n";
+            std::cout << ui::trf("texture '%s': as BC1: %s; as RGBA8", path.str().c_str(), texture->texture.error.c_str()) << '\n';
         }
     }
     // An uncompressed one (a raw ACE, a material's map) in BC7, a normal map
@@ -1807,8 +1811,10 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
             static std::atomic<int> told{0};
             const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
             if (told++ < 3 || ms > 1500.0)
-                std::cout << "texture '" << path.str() << "': " << image.width << "x" << image.height << " " << formats::block_format_name(format)
-                          << " in " << static_cast<int>(ms) << " ms\n";
+                std::cout << ui::trf("texture '%s': %ux%u %s in %d ms", path.str().c_str(), static_cast<unsigned>(image.width),
+                                     static_cast<unsigned>(image.height), std::string(formats::block_format_name(format)).c_str(),
+                                     static_cast<int>(ms))
+                          << '\n';
             const WGPUTextureFormat gpu = format == BlockFormat::bc5 ? WGPUTextureFormat_BC5RGUnorm
                                           : format == BlockFormat::bc4 ? WGPUTextureFormat_BC4RUnorm
                                                                        : WGPUTextureFormat_BC7RGBAUnorm;
@@ -1817,7 +1823,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
             if (texture->texture.ok()) {
                 for (const auto& level : *levels) texture->bytes += level.size();
             } else {
-                std::cout << "texture '" << path.str() << "': compressed: " << texture->texture.error << "; as RGBA8\n";
+                std::cout << ui::trf("texture '%s': compressed: %s; as RGBA8", path.str().c_str(), texture->texture.error.c_str()) << '\n';
             }
         }
     }
@@ -1831,7 +1837,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         texture->rgba8 = true;
     }
     if (!texture->texture.ok()) {
-        std::cout << "texture '" << path.str() << "': upload failed (" << texture->texture.error << ")\n";
+        std::cout << ui::trf("texture '%s': upload failed (%s)", path.str().c_str(), texture->texture.error.c_str()) << '\n';
         return nullptr;
     }
     texture->view = wgpuTextureCreateView(texture->texture.texture.get(), nullptr);
@@ -1851,7 +1857,7 @@ TextureAvailability ModelRenderer::Impl::texture_for(const StreamedTextureAsset&
         }
     }
     if (!asset.image) {
-        std::cout << "texture '" << asset.source_path->str() << "': " << asset.error << '\n';
+        std::cout << ui::trf("texture '%s': %s", asset.source_path->str().c_str(), asset.error.c_str()) << '\n';
         return TextureAvailability::unsupported;
     }
     // Uploaded without the lock (a loading thread's model may take a while);
@@ -2092,9 +2098,24 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
         if (draw.image < asset.textures.size() && asset.textures[draw.image].image && asset.textures[draw.image].image->width > 0) {
             const auto& image = *asset.textures[draw.image].image;
             std::uint32_t triangles = 0, opaque = 0;
+            // Opaque all over: every triangle at its middle and towards its
+            // corners and edges' middles. Its middle alone took a tree's
+            // crossed cards for solid (their middles in the leaves): its
+            // shadow by rays was the cards' squares (testers 2026-12-02).
+            bool all_opaque = true;
+            const auto opaque_at = [&](float u, float v) {
+                // Over its cut-off (a shadow drawn under a car is no caster
+                // at all: shadow_caster).
+                u -= std::floor(u);
+                v -= std::floor(v);
+                const auto x = (std::min)(static_cast<std::uint32_t>(u * static_cast<float>(image.width)), image.width - 1);
+                const auto y = (std::min)(static_cast<std::uint32_t>(v * static_cast<float>(image.height)), image.height - 1);
+                const auto at = (static_cast<std::size_t>(y) * image.width + x) * 4 + 3;
+                return at < image.pixels.size() && formats::alpha_passes(image.pixels[at], draw.ray_cutoff);
+            };
             const auto last = (std::min)(range.first_index + range.index_count, static_cast<std::uint32_t>(model.indices.size()));
             for (auto t = range.first_index; t + 2 < last; t += 3) {
-                float u = 0.0f, v = 0.0f;
+                glm::vec2 corner[3];
                 bool ok = true;
                 for (std::uint32_t k = 0; k < 3; ++k) {
                     const auto vertex = model.indices[t + k];
@@ -2102,24 +2123,26 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
                         ok = false;
                         break;
                     }
-                    u += model.vertices[vertex].uv[0] / 3.0f;
-                    v += model.vertices[vertex].uv[1] / 3.0f;
+                    corner[k] = {model.vertices[vertex].uv[0], model.vertices[vertex].uv[1]};
                 }
                 if (!ok) continue;
-                u -= std::floor(u);
-                v -= std::floor(v);
-                const auto x = (std::min)(static_cast<std::uint32_t>(u * static_cast<float>(image.width)), image.width - 1);
-                const auto y = (std::min)(static_cast<std::uint32_t>(v * static_cast<float>(image.height)), image.height - 1);
-                const auto at = (static_cast<std::size_t>(y) * image.width + x) * 4 + 3;
+                const glm::vec2 middle = (corner[0] + corner[1] + corner[2]) / 3.0f;
                 ++triangles;
-                // Opaque: over its cut-off (a shadow drawn under a car is no
-                // caster at all: shadow_caster).
-                if (at < image.pixels.size() && formats::alpha_passes(image.pixels[at], draw.ray_cutoff)) ++opaque;
+                if (opaque_at(middle.x, middle.y)) ++opaque;
+                else all_opaque = false;
+                // A little inside them: an atlas's opaque piece's edge texel
+                // next to a clear one is no hole.
+                for (std::uint32_t k = 0; k < 3 && all_opaque; ++k) {
+                    const glm::vec2 towards_corner = middle + 0.85f * (corner[k] - middle);
+                    const glm::vec2 towards_edge = middle + 0.85f * ((corner[k] + corner[(k + 1) % 3]) * 0.5f - middle);
+                    all_opaque = opaque_at(towards_corner.x, towards_corner.y) && opaque_at(towards_edge.x, towards_edge.y);
+                }
             }
             if (triangles > 0) draw.opaque_share = static_cast<float>(opaque) / static_cast<float>(triangles);
+            draw.opaque_all_over = triangles > 0 && all_opaque;
 #ifdef OPENRTS_HAS_RAY_QUERY
             // A cut-out (not all opaque): the rays read its alpha.
-            if (draw.ray_kind == formats::ShadowCaster::Kind::mask && draw.opaque_share >= 0.999f) draw.ray_kind = formats::ShadowCaster::Kind::solid;
+            if (draw.ray_kind == formats::ShadowCaster::Kind::mask && draw.opaque_all_over) draw.ray_kind = formats::ShadowCaster::Kind::solid;
             const bool transmits = draw.ray_kind == formats::ShadowCaster::Kind::transmission;
             if (ray_queries() && (draw.material.depth_write || transmits)
                 && (draw.ray_kind == formats::ShadowCaster::Kind::mask || transmits) && asset.textures[draw.image].source_path) {
@@ -2433,32 +2456,43 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         rig->matrices = model.matrices;
         rig->hierarchy = model.hierarchy;
         rig->animations = model.animations;
-        gpu->rig = std::move(rig);
-        // The WHEELS* nodes' drawn height (wheel_extent), from the nearest
-        // level's vertices through the node chain (MSTS row vectors).
-        for (const auto& draw : model.draws) {
-            if (draw.level != 0 || draw.matrix_index < 0 || static_cast<std::size_t>(draw.matrix_index) >= model.matrices.size()) continue;
-            const auto& name = model.matrices[static_cast<std::size_t>(draw.matrix_index)].name;
-            if (name.size() < 6 || (name[0] | 0x20) != 'w' || (name[1] | 0x20) != 'h' || (name[2] | 0x20) != 'e' || (name[3] | 0x20) != 'e'
-                || (name[4] | 0x20) != 'l' || (name[5] | 0x20) != 's')
-                continue;
-            if (gpu->wheel_extents.empty()) gpu->wheel_extents.assign(model.matrices.size(), {1e9f, -1e9f});
-            auto& extent = gpu->wheel_extents[static_cast<std::size_t>(draw.matrix_index)];
-            for (std::uint32_t k = 0; k < draw.index_count; ++k) {
-                if (draw.first_index + k >= model.indices.size()) break;
-                const auto index = model.indices[draw.first_index + k];
-                if (index >= model.vertices.size()) continue;
-                glm::vec3 p{model.vertices[index].position[0], model.vertices[index].position[1], model.vertices[index].position[2]};
-                std::int32_t node = draw.matrix_index;
-                for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.matrices.size() && guard <= model.matrices.size(); ++guard) {
-                    const auto& v = model.matrices[static_cast<std::size_t>(node)].values;
-                    p = {p.x * v[0] + p.y * v[3] + p.z * v[6] + v[9], p.x * v[1] + p.y * v[4] + p.z * v[7] + v[10], p.x * v[2] + p.y * v[5] + p.z * v[8] + v[11]};
+        // The pantographs' own geometry (the nearest level's primitives on a
+        // PANTOGRAPH* node or under one): where each one's head is when up,
+        // for its arcs (the viewer's fit_shapes).
+        {
+            const auto pantograph = [&](std::int32_t node) {
+                for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.matrices.size() && guard <= model.matrices.size();
+                     ++guard) {
+                    const auto& name = model.matrices[static_cast<std::size_t>(node)].name;
+                    if (name.size() >= 10) {
+                        std::string head = name.substr(0, 10);
+                        for (auto& c : head) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                        if (head == "PANTOGRAPH") return true;
+                    }
                     node = static_cast<std::size_t>(node) < model.hierarchy.size() ? model.hierarchy[static_cast<std::size_t>(node)] : -1;
                 }
-                extent.first = (std::min)(extent.first, p.y);
-                extent.second = (std::max)(extent.second, p.y);
+                return false;
+            };
+            std::unordered_map<std::uint32_t, std::uint32_t> kept;
+            for (const auto& draw : model.draws) {
+                if (draw.level != 0 || draw.matrix_index < 0 || !pantograph(draw.matrix_index)) continue;
+                formats::ShapeDrawRange range = draw;
+                range.first_index = static_cast<std::uint32_t>(rig->indices.size());
+                range.index_count = 0;
+                for (std::uint32_t k = 0; k < draw.index_count && draw.first_index + k < model.indices.size(); ++k) {
+                    const auto index = model.indices[draw.first_index + k];
+                    if (index >= model.vertices.size()) continue;
+                    const auto [it, added] = kept.try_emplace(index, static_cast<std::uint32_t>(rig->vertices.size()));
+                    if (added) rig->vertices.push_back(model.vertices[index]);
+                    rig->indices.push_back(it->second);
+                    ++range.index_count;
+                }
+                rig->draws.push_back(range);
             }
         }
+        gpu->rig = std::move(rig);
+        // The WHEELS* nodes' drawn wheels (RenderModel::wheel).
+        gpu->wheels = formats::shape_wheels(model);
     }
 
     std::vector<GpuVertex> vertices;
@@ -3447,7 +3481,7 @@ void ModelRenderer::build_ray_scene() {
         return model.ray_omm[index];
     };
     const auto queue_handle = wgpuDeviceGetQueue(impl_->device);
-    if (ray_shadows_wanted()) {
+    if (ray_scene_wanted()) {
         for (const auto& queued : impl_->queue) {
             auto& model = *queued.model;
             if (!model.geometry) continue;

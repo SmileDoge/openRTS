@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // The "realistic air" brake model (openRTS option, never with Legacy on;
 // docs/train.md "Proposal: realistic pneumatics"): the brake pipe as a flow
@@ -31,14 +31,23 @@ struct AirCar {
     // car goes into emergency and closes after a few seconds; the car stays
     // in emergency (its distributor full on) until the pipe is charged again.
     float accelerator{};
+    // A 483's own discharge in emergency still to go, atm of its pipe (it
+    // has no accelerator that vents for seconds); not saved: a tenth of a
+    // second's.
+    float discharge{};
     // ЭВР 305: its РК and the switching valve's side (DistributorState).
     float ep_chamber{};
     bool ep_side = false;
     float pipe_low{}; // 483: the pipe's lowest while braking
     // The 418's channels: an application's one additional discharge, and the
     // ТЦ channel that keeps its target with the cylinder let off outside.
-    bool discharge = false;
+    bool discharge_418 = false;
     float channel{};
+    // The 265А-1 auto mode (auto_mode.hpp): the control line its 483 fills
+    // (atm; < 0: the car not under the auto mode now) and the load its
+    // damper has set (< 0: none yet).
+    float auto_control = -1.0f;
+    float auto_load = -1.0f;
     // ORTSBrakeDistributor: the car's own distributor in Luau (null: the
     // built-in one; also after a script error, reported once).
     std::shared_ptr<ScriptDistributor> script;
@@ -53,6 +62,8 @@ struct AirInputs {
     const std::vector<bool>* has_controller = nullptr;
     // Car i and i + 1 are joined by connected hoses and open cocks.
     std::vector<bool> joined;
+    // TrainSettings::freight_auto_mode.
+    bool auto_mode = false;
 };
 
 // An engine's main reservoir, m³ (AirBrakesMainResVolume: litres above 50,

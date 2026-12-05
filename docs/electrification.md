@@ -97,12 +97,21 @@ it; a snap as it strikes and, while it burns, a hissing buzz (pulsing at
 - When the head touches the wire (risen) and when it leaves it (going
   down), on a live line, in any season. A dead line: none.
 - In winter (the season, or snow falling: ice on the wire), now and then
-  while running, about one a second at 60 km/h, two at 120; only at the
-  train's first raised pantograph the way it runs (the one behind runs on
-  a wire cleaned of it).
-- Where: over the PANTOGRAPH node along the car, 6.25 m over the rails.
+  while running, about one a second at 60 km/h, two at 120, at the
+  train's first raised pantograph the way it runs; the ones behind it half
+  as often, on a wire it has partly cleaned (until 2026-12-01 only the
+  first one; testers: all of them spark).
+- Where: over the pantograph's head along the car (its highest PANTOGRAPH
+  node when up), 6.25 m over the rails. A set of PANTOGRAPH nodes whose
+  highest point rises less than 0.3 m is a roof switch moved on a
+  pantograph's channel, not a pantograph: none there (the ВЛ80С's
+  mid-body disconnector; testers 2026-11-30: sparks in the middle of the
+  body).
 - The sounds: a mod's SOUND/OPENRTS/PANTOGRAPH/arc_snap.wav and
-  arc_buzz.wav (looped), else ones made by openRTS.
+  arc_buzz.wav (looped), else ones made by openRTS. Their checkbox in the
+  sound settings (openRTS's own sounds: "Pantograph arcs crackling and
+  buzzing", `sound_pantograph_arcs`, on by default) turns them off; the
+  arcs stay seen.
 
 ## Not done
 

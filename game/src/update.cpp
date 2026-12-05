@@ -334,6 +334,132 @@ std::string release_summary(const std::string_view body) {
     return summary;
 }
 
+namespace {
+
+[[nodiscard]] std::string_view trimmed(std::string_view text) {
+    const auto first = text.find_first_not_of(" \t");
+    if (first == std::string_view::npos) return {};
+    const auto last = text.find_last_not_of(" \t");
+    return text.substr(first, last - first + 1);
+}
+
+// "**В игре**" or "**В игре**:" alone on its line: a heading of "Коротко".
+[[nodiscard]] std::optional<std::string_view> bold_heading(const std::string_view line) {
+    auto text = trimmed(line);
+    if (ends_with(text, ":")) text.remove_suffix(1);
+    if (text.size() < 5 || !starts_with(text, "**") || !ends_with(text, "**")) return std::nullopt;
+    const auto inner = text.substr(2, text.size() - 4);
+    if (inner.empty() || inner.find('*') != std::string_view::npos) return std::nullopt;
+    return inner;
+}
+
+} // namespace
+
+std::vector<VersionChanges> parse_changelog(const std::string_view source) {
+    std::string text(source);
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    std::vector<std::string_view> lines;
+    for (std::size_t from = 0; from <= text.size();) {
+        auto end = text.find('\n', from);
+        if (end == std::string::npos) end = text.size();
+        lines.emplace_back(std::string_view(text).substr(from, end - from));
+        from = end + 1;
+    }
+    std::vector<VersionChanges> versions;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!starts_with(lines[i], "## v")) continue;
+        VersionChanges version;
+        auto heading = trimmed(lines[i].substr(3));
+        const auto space = heading.find(' ');
+        version.tag = std::string(heading.substr(0, space));
+        if (!parse_version(version.tag)) continue;
+        if (space != std::string_view::npos) {
+            auto title = trimmed(heading.substr(space));
+            for (const std::string_view dash : {"—", "–", "-"})
+                if (starts_with(title, dash)) title = trimmed(title.substr(dash.size()));
+            if (title == "в работе") {
+                version.released = false;
+            } else {
+                version.title = std::string(title);
+            }
+        }
+        // The section's lines, up to the next version.
+        std::size_t end = i + 1;
+        while (end < lines.size() && !starts_with(lines[end], "## ")) ++end;
+        // The opening paragraph, then its "### Коротко" when it has one, else
+        // every subsection.
+        std::size_t first_subsection = i + 1;
+        while (first_subsection < end && !starts_with(lines[first_subsection], "### ")) ++first_subsection;
+        std::size_t brief_from = end, brief_to = end;
+        for (std::size_t k = first_subsection; k < end; ++k) {
+            if (starts_with(lines[k], "### ") && trimmed(lines[k].substr(4)) == "Коротко") {
+                brief_from = k + 1;
+                brief_to = k + 1;
+                while (brief_to < end && !starts_with(lines[brief_to], "### ")) ++brief_to;
+                break;
+            }
+        }
+        const bool brief = brief_from != end;
+        std::vector<std::pair<std::size_t, std::size_t>> ranges{{i + 1, first_subsection}};
+        ranges.emplace_back(brief ? std::pair{brief_from, brief_to} : std::pair{first_subsection, end});
+        bool in_code = false;
+        ChangeLine* open = nullptr; // the item or paragraph a wrapped line goes on
+        for (const auto& [from, to] : ranges)
+        for (std::size_t k = from; k < to; ++k) {
+            const auto line = lines[k];
+            if (starts_with(trimmed(line), "```")) {
+                in_code = !in_code;
+                open = nullptr;
+                continue;
+            }
+            if (in_code) continue;
+            const auto body = trimmed(line);
+            if (body.empty()) {
+                open = nullptr;
+                continue;
+            }
+            if (starts_with(line, "### ")) {
+                version.lines.push_back({ChangeLine::Kind::heading, std::string(trimmed(line.substr(4)))});
+                open = nullptr;
+            } else if (const auto bold = bold_heading(line); bold && brief) {
+                version.lines.push_back({ChangeLine::Kind::heading, std::string(*bold)});
+                open = nullptr;
+            } else if (starts_with(line, "- ") || starts_with(line, "* ")) {
+                version.lines.push_back({ChangeLine::Kind::item, std::string(trimmed(line.substr(2)))});
+                open = &version.lines.back();
+            } else if ((starts_with(body, "- ") || starts_with(body, "* ")) && starts_with(line, " ")) {
+                version.lines.push_back({ChangeLine::Kind::subitem, std::string(trimmed(body.substr(2)))});
+                open = &version.lines.back();
+            } else if (open) {
+                open->text += ' ';
+                open->text += body;
+            } else {
+                version.lines.push_back({ChangeLine::Kind::paragraph, std::string(body)});
+                open = &version.lines.back();
+            }
+        }
+        versions.push_back(std::move(version));
+        i = end - 1;
+    }
+    return versions;
+}
+
+std::vector<VersionChanges> changes_between(const std::vector<VersionChanges>& all, const std::optional<Version> after,
+                                            const std::optional<Version> upto) {
+    std::vector<VersionChanges> out;
+    for (const auto& version : all) {
+        if (!version.released) continue;
+        const auto number = parse_version(version.tag);
+        if (!number || (after && !(*number > *after)) || (upto && *number > *upto)) continue;
+        out.push_back(version);
+    }
+    return out;
+}
+
+std::string changelog_url(const std::string_view tag) {
+    return "https://raw.githubusercontent.com/SmileDoge/openRTS/" + std::string(tag) + "/CHANGELOG.md";
+}
+
 std::optional<Release> parse_release(const std::string_view json, std::string& error) {
     const auto document = JsonReader(json).document();
     if (!document || document->kind != Json::Kind::object) {
@@ -856,6 +982,13 @@ void Updater::check(std::string current) {
         }
         const auto latest = parse_version(release->tag);
         const auto mine = parse_version(current);
+        // A newer one: what changed since this build, from its CHANGELOG
+        // (none on a failure: the summary then).
+        if (latest && mine && *latest > *mine) {
+            std::string changelog_error;
+            if (const auto changelog = http_get(changelog_url(release->tag), changelog_error))
+                release->changes = changes_between(parse_changelog(*changelog), mine, latest);
+        }
         const std::lock_guard lock(mutex_);
         status_.release = std::move(*release);
         status_.stage = latest && mine && *latest > *mine ? Stage::available : Stage::up_to_date;

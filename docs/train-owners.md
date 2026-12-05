@@ -35,6 +35,11 @@ differs.
      again in his cab once the host (or the server) runs the train. While
      the host is away the train stands; its owners are told once
      (`HelperState::owner_away`).
+   - Out on foot and back aboard through a door (`ask`), an owner stays
+     one, whatever its doors, in the car he came in by; coming aboard
+     another train keeps his shares too (2026-12-02: he came back a guest
+     and lost his engine at the cut). Only "Give my share of the train up"
+     (`ask` with train 0) gives a share up.
    - The dispatcher: `owner <train> <nick> [off]`, the server window's
      train menu "Other owners"; `trains`, `users` and the train list show
      them.

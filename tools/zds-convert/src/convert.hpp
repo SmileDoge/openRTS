@@ -52,6 +52,12 @@ struct ConvertRequest {
     std::filesystem::path routes_folder; // the route's folder goes in it
     std::string route_id, name;
     std::filesystem::path environment_from; // empty: no sky taken
+    // The signals (signal_set.hpp): ZDS's own models lit by their configs,
+    // with the scenery; else the set of this installed RTS route
+    // (Kuban_RTS's; empty: none). The speed limits and platforms come with
+    // the track either way.
+    bool signals = true;
+    std::filesystem::path signals_from;
     Tile origin{-4963, 14872};              // Kyiv
     std::string place;                      // what the origin is: a place's key or "latitude, longitude"
     // route1.map's objects: the scenery and ZDS's own track (scenery.hpp).
@@ -78,6 +84,7 @@ struct ConvertResult {
     std::size_t nodes{}, sections{}, objects{}, world_files{}, junctions{}, skipped_lines{};
     std::size_t statics{}, shapes{}, textures{}, bc1_textures{}, bc7_textures{}, left_out{}, lamps{};
     std::size_t shared_objects{};     // placed from ZDS_General
+    std::size_t signals{}, speed_posts{}, platforms{};
     bool library_converted = false;   // ZDS_General made (again) first
     bool library_only = false;        // only the game's content was converted (the window's own button)
     std::size_t library_shapes{}, library_textures{};

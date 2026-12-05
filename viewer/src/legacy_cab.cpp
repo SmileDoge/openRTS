@@ -444,16 +444,18 @@ void LegacyCab::release_keys() {
 
 void LegacyCab::return_released(const float dt) {
     clock_ += dt;
-    if (!precise_held_.empty() && working()) {
-        for (auto it = precise_held_.begin(); it != precise_held_.end();) {
-            if (!key_held(it->first, it->second)) {
-                apply_drag(player(), it->first, 0.0f, true);
-                it = precise_held_.erase(it);
-                continue;
-            }
-            // Some 1.5 positions a second.
-            apply_drag(player(), it->first, static_cast<float>(it->second) * 1.5f * dt, false);
-            ++it;
+    // At the start no key is held: RTS's key poll (0x414340, every frame)
+    // takes a NONFIXED switch with a key that its DLL's Init left off its
+    // FixedState back there (testers 2026-12-04: the ВЛ80с's hot start left
+    // its МВ 4 and phase splitter buttons on, as the ВЛ80Т's switches).
+    if (!start_returned_ && working() && clock_ >= 1.0) {
+        start_returned_ = true;
+        const auto* out = out_of(player());
+        const auto* sd = cab_of(player());
+        for (const auto& b : bindings_) {
+            const auto* spec = sd ? sd->find_switch(b.id) : nullptr;
+            if (!spec || !out || (spec->flags & formats::cab_non_fixed) == 0 || b.id >= out->switches.size()) continue;
+            if (out->switches[b.id].set_state != out->switches[b.id].fixed_state) returning_.insert(b.id);
         }
     }
     if (returning_.empty()) return;
@@ -524,17 +526,13 @@ void LegacyCab::key(const KeyEvent& event, const std::optional<glm::vec3>& eye) 
         // A press works only the switches within reach (a release lets go
         // of what a press took, wherever he is).
         if (event.down && !key_reaches(*spec, eye)) continue;
-        // A PRECISE switch (the handbrake's wheel, CONTROLLERX PRECISE): its
-        // keys turn it as the mouse does while held (testers 2026-11-26: "<"
-        // and ">" did nothing to any handbrake; RTS turns it by them).
-        if (spec->flags & formats::cab_precise) {
-            if (event.down) {
-                precise_held_[b.id] = b.direction != 0 ? b.direction : 1;
-            } else if (precise_held_.erase(b.id) > 0) {
-                apply_drag(player(), b.id, 0.0f, true);
-            }
-            continue;
-        }
+        // A PRECISE switch (the ВЛ82м's controller, a handbrake's wheel)
+        // steps by its keys as any other, a position a press and one per key
+        // delay held (RTS 0x437AA4 / 0x414340; PRECISE and SwitchPrecision
+        // are the mouse's, RTSFileReference). From 2026-11-26 its keys
+        // dragged it as the mouse, 1.5 positions a second: the ВЛ82м's
+        // controller took some eight presses a position, stood between two
+        // and clicked every frame (testers 2026-12-04).
         if (!event.down) {
             // RTS 0x414340: a NONFIXED switch returns to its FixedState when
             // its key is let go (RTS steps there one position per key delay);

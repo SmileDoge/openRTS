@@ -1,6 +1,7 @@
 // openrts-path-check <installation root> <route> <consist> [path...] [--seconds N] [--together] [--following M] [--mount <folder|zip>]
 // openrts-path-check <installation root> <route> x --replan      (plan every path from its ends, compare)
 // openrts-path-check <installation root> <route> x --junction N  (a junction, its tracks and their signals)
+// openrts-path-check <installation root> <route> x --station-routes <station|*>  (the station routes as the КЛУБ's map lays them)
 //
 // Drives a consist with the test driver along route paths (docs/paths.md):
 // the path resolved on the network, its junctions reserved by the
@@ -13,7 +14,10 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -108,7 +112,7 @@ int main(int argc, char** argv) {
             together = true;
         } else if (arg == "--following" && i + 1 < argc) {
             following = std::atof(argv[++i]);
-        } else if (arg == "--junction" && i + 1 < argc) {
+        } else if ((arg == "--junction" || arg == "--station-routes") && i + 1 < argc) {
             ++i;
         } else if (arg == "--between" && i + 2 < argc) {
             i += 2;
@@ -316,6 +320,67 @@ int main(int argc, char** argv) {
                 std::printf(" data_flags 0x%X\n", item.data_flags);
             }
         }
+        return 0;
+    }
+    // --station-routes <station|*>: the route database's station routes as
+    // the КЛУБ's map lays them (ElectronicMap::routes): for each station
+    // whose name holds the text, each route's way (both ways but a one-way
+    // route's, each of its paths laid), its ends (a station track's number,
+    // "line" for an end onto a stretch), the train signals along it with
+    // their names and the switches it passes off the straight; then the
+    // routes that were not laid. "@<file>": the station's name in a UTF-8
+    // file (the console passes the code page's).
+    for (int a = 4; a + 1 < argc; ++a) {
+        if (std::string(argv[a]) != "--station-routes") continue;
+        std::string station = argv[a + 1];
+        if (!station.empty() && station[0] == '@') {
+            std::ifstream in(std::filesystem::path(station.substr(1)), std::ios::binary);
+            std::getline(in, station);
+            if (station.size() >= 3 && station.compare(0, 3, "\xEF\xBB\xBF") == 0) station.erase(0, 3);
+            while (!station.empty() && (station.back() == '\r' || station.back() == '\n')) station.pop_back();
+        }
+        const auto database = formats::load_route_database(vfs, route);
+        const auto item_unit = formats::rts_signal_units(network->database(), database);
+        const simulation::ElectronicMap map(*network, database, simulation::map_signals(signals, item_unit, database));
+        std::map<std::uint32_t, std::uint32_t> item_of; // signal object -> TDB item
+        for (const auto& head : signals.heads()) item_of.emplace(head.object, head.track_item);
+        const auto name_of = [&](const std::uint32_t object) -> std::string {
+            const auto it = item_of.find(object);
+            if (it == item_of.end() || it->second >= item_unit.size()) return "?";
+            const auto u = item_unit[it->second];
+            if (u < 0 || static_cast<std::size_t>(u) >= database.signal_units.size()) return "?";
+            const auto& name = database.signal_units[static_cast<std::size_t>(u)].name;
+            return name.empty() ? "(no name)" : name;
+        };
+        const auto end_of = [&](const std::optional<std::size_t> track, const bool line) -> std::string {
+            if (track) return "track " + map.tracks()[*track].name;
+            return line ? "line" : "point";
+        };
+        std::printf("station routes: %zu in the table, %zu ways laid; map: %zu station tracks\n", map.table_routes(), map.routes().size(),
+                    map.tracks().size());
+        std::set<std::size_t> laid;
+        for (const auto& r : map.routes()) {
+            laid.insert(r.route);
+            if (station != "*" && r.station.find(station) == std::string::npos) continue;
+            std::printf("'%s' route %zu '%s'%s%s%s%s: '%s' (%s) -> '%s' (%s), %.0f m\n", r.station.c_str(), r.route, r.name.c_str(),
+                        r.reverse ? " reversed" : "", r.alternative ? " (another path)" : "", r.main_track ? " [main]" : "",
+                        r.shunting ? " [shunting]" : "", r.from.c_str(), end_of(r.from_track, r.from_line).c_str(), r.to.c_str(),
+                        end_of(r.to_track, r.to_line).c_str(), r.length);
+            std::printf("  signals:");
+            for (const auto& s : r.signals) std::printf(" %s at %.0f", name_of(s.object).c_str(), s.distance);
+            std::printf("\n  switches off the straight:");
+            for (const auto& t : r.turns) std::printf(" at %.0f %.0f km/h%s", t.distance, t.speed * 3.6f, t.facing ? "" : " (trailing)");
+            std::printf("\n");
+        }
+        std::size_t missing = 0;
+        for (std::size_t i = 0; i < database.routes.size(); ++i) {
+            if (laid.contains(i)) continue;
+            ++missing;
+            if (station != "*" && database.routes[i].station.find(station) == std::string::npos) continue;
+            std::printf("not laid: '%s' route %zu '%s' (%s -> %s)\n", database.routes[i].station.c_str(), i, database.routes[i].name.c_str(),
+                        database.routes[i].start.c_str(), database.routes[i].end.c_str());
+        }
+        std::printf("%zu routes not laid\n", missing);
         return 0;
     }
     // --way <node> <offset> <+|-> <track>: the ЭК's way (ElectronicMap::way)

@@ -1,6 +1,7 @@
 #include <openrts/renderer/terrain_renderer.hpp>
 
 #include <openrts/core/profile.hpp>
+#include <openrts/ui/text.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -688,8 +689,9 @@ struct TerrainRenderer::Impl {
             }
             if (!texture.view) {
                 texture.failed = true;
-                std::cout << "terrain texture '" << path->str() << "': "
-                          << (decoded.ok() ? std::string("upload failed") : decoded.error) << '\n';
+                std::cout << ui::trf("terrain texture '%s': %s", path->str().c_str(),
+                                     decoded.ok() ? ui::tr("upload failed") : decoded.error.c_str())
+                          << '\n';
             }
         }
         if (texture.view) return texture.view;
@@ -1263,7 +1265,7 @@ TerrainRenderer::TerrainRenderer(const WGPUDevice device,
     // The ground's tiles in each build of the ray scene, as they are then.
     if (ray_queries()) {
         detail::RayScene::get().set_adder(impl_.get(), [impl = impl_.get()](detail::RayScene& scene) {
-            if (!ray_shadows_wanted()) return;
+            if (!ray_scene_wanted()) return;
             constexpr double size = formats::route_tile_size;
             for (const auto& [key, tile] : impl->tiles) {
                 if (!tile.blas) continue;

@@ -157,6 +157,27 @@ struct ActDoor : Activator {
 };
 static_assert(sizeof(ActDoor) == 120);
 
+// An InteriorWindow: State 1 open, 0 shut. As RTS has it (the cab loader
+// 0x51CD88; _RTSGetCabObject 6), 100 bytes, its SMSTriggers at +96 / +98;
+// ts.h's ActWindow is 92, the triggers at +88. DLLs step through
+// Cabin::Windows by RTS's size: the VL10's (vl10.dll) armrests go up only
+// by an open side window, and with 92 openRTS gave it the second window
+// 8 bytes off: the driver's armrest never went up (testers 2026-12-03).
+struct ActWindow : Activator {
+    float* planes;          // +52
+    u32 num_planes;         // +56
+    bool can_be_opened;     // +60
+    float head_out_pos[3];  // +64
+    float anim_time;        // +76
+    void* out_node;         // +80 (ts.h; UNKNOWN in RTS)
+    void* in;               // +84 (ts.h; UNKNOWN in RTS)
+    u32 unknown88[2];       // +88 UNKNOWN
+    short sms_trigger[2];   // +96
+};
+static_assert(sizeof(ActWindow) == 100);
+static_assert(offsetof(ActWindow, can_be_opened) == 60);
+static_assert(offsetof(ActWindow, sms_trigger) == 96);
+
 struct ActSwitch : Activator {
     u32 num_states, initial_state, num_hints, fixed_state;
     u32 flags;

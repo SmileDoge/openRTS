@@ -78,6 +78,15 @@ bool a_stop(const std::u16string& name) { return starts(name, u"ПЛ.") || start
 
 std::uint32_t whole(const double x) { return static_cast<std::uint32_t>(static_cast<std::int64_t>(x)); }
 
+// The ALSN's kind as the screen names it: ЕН (АЛС-ЕН), else the frequency
+// the КЛУБ receives (KlubState::frequency; before its first step, Brakes.dll's
+// way: 25 Hz under an AC line, else 50).
+const char16_t* alsn_kind(const KlubState& s, const KlubScreenInputs& in) {
+    if (s.alsen_table && s.alsen_table < 5) return u"ЕН";
+    const std::uint32_t hz = s.frequency ? s.frequency : in.line_frequency == 0.0f ? 50u : 25u;
+    return hz == 25 ? u"25ГЦ" : hz == 75 ? u"75ГЦ" : u"50ГЦ";
+}
+
 } // namespace
 
 void draw_klub(const KlubState& s, const KlubSettings& k, const KlubScreenInputs& in, KlubScreen& screen) {
@@ -359,7 +368,7 @@ void draw_klub(const KlubState& s, const KlubSettings& k, const KlubScreenInputs
         text(b[16], u"ЭК");
         text(b[17], ascii("%d", static_cast<int>(s.track & 0x7F)) + (block ? u" " : u"") + ((s.track & 0x80) ? u"ПР" : u"НП"));
     } else {
-        text(b[16], (s.alsen_table && s.alsen_table < 5) ? u"ЕН" : in.line_frequency == 0.0f ? u"50ГЦ" : u"25ГЦ");
+        text(b[16], alsn_kind(s, in));
         // A number entered the map has nothing for (openRTS's map): that number.
         text(b[17], (s.track & 0x7F) ? ascii("%d", static_cast<int>(s.track & 0x7F)) : u"0");
     }
@@ -368,7 +377,7 @@ void draw_klub(const KlubState& s, const KlubSettings& k, const KlubScreenInputs
         text(b[16], block ? u"САУТ" : u"С");
     // The БЛОК blinks the ALSN's kind over it.
     if (s.blink > 1.0f && block)
-        text(b[16], (s.alsen_table && s.alsen_table < 5) ? u"ЕН" : in.line_frequency == 0.0f ? u"50ГЦ" : u"25ГЦ");
+        text(b[16], alsn_kind(s, in));
     if (!s.alsen_table || s.alsen_table >= 5) {
         if (!block) text(b[34], u"Х       ");
     } else {

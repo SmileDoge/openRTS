@@ -5,6 +5,7 @@
 #include <iostream>
 
 #include <openrts/formats/sound.hpp>
+#include <openrts/ui/text.hpp>
 
 #include "miniaudio_config.hpp"
 
@@ -121,7 +122,7 @@ std::shared_ptr<const AudioClip> SoundBank::get(const core::VirtualPath& file) {
     if (const auto it = clips_.find(file.key()); it != clips_.end()) return it->second;
     std::string error;
     auto clip = load_clip(*vfs_, file, &error);
-    if (!clip) std::cout << "sound '" << file.str() << "': " << error << '\n';
+    if (!clip) std::cout << ui::trf("sound '%s': %s", file.str().c_str(), error.c_str()) << '\n';
     clips_.emplace(file.key(), clip);
     return clip;
 }

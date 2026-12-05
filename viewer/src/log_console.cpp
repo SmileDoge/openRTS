@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <deque>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 #include <streambuf>
 
@@ -140,19 +141,54 @@ void clear_log() {
     s.lines.clear();
 }
 
+namespace {
+
+// Latin and Cyrillic capitals made small (UTF-8: А..П D0 90..9F -> D0 B0..BF,
+// Р..Я D0 A0..AF -> D1 80..8F, Ё D0 81 -> D1 91).
+std::string lower_case(const std::string_view text) {
+    std::string out(text);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        auto& c = out[i];
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+            continue;
+        }
+        if (static_cast<unsigned char>(c) != 0xD0 || i + 1 >= out.size()) continue;
+        const auto next = static_cast<unsigned char>(out[i + 1]);
+        if (next >= 0x90 && next <= 0x9F) {
+            out[i + 1] = static_cast<char>(next + 0x20);
+        } else if (next >= 0xA0 && next <= 0xAF) {
+            c = static_cast<char>(0xD1);
+            out[i + 1] = static_cast<char>(next - 0x20);
+        } else if (next == 0x81) {
+            c = static_cast<char>(0xD1);
+            out[i + 1] = static_cast<char>(0x91);
+        }
+        ++i;
+    }
+    return out;
+}
+
+// The words that mark a line, English and Russian (the log is in the
+// interface's language since 2026-12-03: a Russian error line says
+// "ошибка", "не удалось" or "сбой", a warning one of the warning words).
+constexpr const char* no_error_words[] = {"errors 0", "0 errors", "no errors", "ошибок 0", "0 ошибок", "без ошибок", "ошибок нет"};
+constexpr const char* error_words[] = {"error", "failed", "failure", "fail:", "crash", "exception", "fatal",
+                                       "шибк", "не удалось", "сбой", "исключение", "аварийн"};
+constexpr const char* warning_words[] = {"warning", "not found", "missing", "cannot", "can't", "could not", "unknown", "left off",
+                                         "not a ", "invalid", "out of range", "skipped", "ignored", "not supported", "over budget",
+                                         "is not read", "not taken", "редупрежд", "не найден", "неизвестн", "пропущен", "не поддерживается",
+                                         "неверн", "вне диапазона", "не читается", "не прочитан", "не принят", "проигнорирован",
+                                         "не хватает", "превышен", "нельзя"};
+
+} // namespace
+
 LogLevel classify_log_line(const std::string_view text) {
-    std::string lower(text);
-    for (auto& c : lower) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    const auto lower = lower_case(text);
+    const auto any = [&](const auto& words) { return std::any_of(std::begin(words), std::end(words), [&](const char* w) { return has(lower, w); }); };
     // Reports of none ("errors 0", "0 errors") are not errors.
-    const bool no_errors = has(lower, "errors 0") || has(lower, "0 errors") || has(lower, "no errors");
-    if (!no_errors && (has(lower, "error") || has(lower, "failed") || has(lower, "failure") || has(lower, "fail:") || has(lower, "crash")
-                       || has(lower, "exception") || has(lower, "fatal") || has(lower, "шибк")))
-        return LogLevel::error;
-    if (has(lower, "warning") || has(lower, "not found") || has(lower, "missing") || has(lower, "cannot") || has(lower, "can't")
-        || has(lower, "could not") || has(lower, "unknown") || has(lower, "left off") || has(lower, "not a ") || has(lower, "invalid")
-        || has(lower, "out of range") || has(lower, "skipped") || has(lower, "ignored") || has(lower, "not supported")
-        || has(lower, "over budget") || has(lower, "is not read") || has(lower, "not taken") || has(lower, "редупрежд"))
-        return LogLevel::warning;
+    if (!any(no_error_words) && any(error_words)) return LogLevel::error;
+    if (any(warning_words)) return LogLevel::warning;
     return LogLevel::info;
 }
 

@@ -116,6 +116,15 @@ public:
             if (w.train == train) return &w;
         return nullptr;
     }
+    // The routes given up as their train approached, their junctions still
+    // held (openrts_console_releasing, 2026-12-03): `why` the junctions,
+    // `waited` the seconds left, the spans the stretch held.
+    [[nodiscard]] const std::vector<net::ConsoleWaitingRoute>& console_releasing() const noexcept { return console_releasing_; }
+    [[nodiscard]] const net::ConsoleWaitingRoute* console_releasing(const std::uint32_t train) const {
+        for (const auto& r : console_releasing_)
+            if (r.train == train) return &r;
+        return nullptr;
+    }
     [[nodiscard]] const net::ConsoleHead* console_head(const std::uint32_t train) const {
         const auto it = console_heads_.find(train);
         return it != console_heads_.end() ? &it->second : nullptr;
@@ -168,6 +177,10 @@ public:
     // The server keeps trains' owners (net::openrts_feature_owners): nobody
     // asks to be a helper.
     [[nodiscard]] bool owners_server() const noexcept { return owners_server_; }
+    // The server takes routes without a train (openrts_feature_free_routes,
+    // 2026-12-03), and those it holds (openrts_console_free_routes).
+    [[nodiscard]] bool free_routes_server() const noexcept { return free_routes_server_; }
+    [[nodiscard]] const std::vector<net::ConsoleFreeRoute>& console_free_routes() const noexcept { return console_free_routes_; }
     // Our rights for another player on our trains (docs/train-owners.md,
     // stage 2; net::rights_*), kept on this computer and told to the server.
     [[nodiscard]] std::uint8_t rights_for(const std::string& nick) const;
@@ -301,6 +314,9 @@ private:
         double next_keep = 0.0;        // the next dated copy
         bool offered = false;          // its kept states offered once (the window)
         std::vector<std::uint8_t> doors_sent; // 0x45FC, the doors as last sent
+        // The cars of another client's train it took in here: not ours to
+        // hand over (their state here is only his train as drawn).
+        std::set<std::uint32_t> taken_uids;
     };
     // Puts an own train on the track at record.pos; `drive`: the player
     // takes it (its DLLs start in the server's state).
@@ -354,6 +370,11 @@ private:
     std::map<std::uint32_t, std::vector<net::Bytes>> handover_parts_;
     std::map<std::uint32_t, std::string> handover_pending_;
     std::uint32_t handover_seat_ = 0;
+    // Another client's trains our train took in here (by server id), as
+    // they were: both clients see the meeting and tell the server; the one
+    // it took second hears the other's coupling of a train he no longer
+    // has (testers 2026-12-01: his cab lost, the train gone from view).
+    std::map<std::uint32_t, net::SnapshotTrain> taken_remotes_;
     bool help_retry_ = false;
     void hand_over(const net::HandoverAsk& ask, TrainView& trains);
     void handover_part(const net::HandoverPart& part, TrainView& trains);
@@ -423,6 +444,7 @@ private:
     bool hello_sent_ = false;
     bool openrts_server_ = false;
     bool owners_server_ = false;
+    bool free_routes_server_ = false;
     std::map<std::string, std::uint8_t> grants_;
     bool grants_loaded_ = false;
     void send_rights();
@@ -481,6 +503,8 @@ private:
     std::optional<net::ConsoleState> console_state_;
     std::map<std::uint32_t, net::ConsoleHead> console_heads_;
     std::vector<net::ConsoleWaitingRoute> console_waiting_;
+    std::vector<net::ConsoleWaitingRoute> console_releasing_;
+    std::vector<net::ConsoleFreeRoute> console_free_routes_;
     struct PowerReport {
         std::uint64_t key{};
         float power{};

@@ -235,6 +235,11 @@ ZdsMap parse_zds_map(const std::string_view bytes) {
             if (comma == std::string_view::npos) break;
             from = comma + 1;
         }
+        // A lone word after an object: its caption.
+        if (fields.size() == 1 && !fields[0].empty() && !out.objects.empty() && out.objects.back().caption.empty()) {
+            out.objects.back().caption = std::string(fields[0]);
+            continue;
+        }
         ZdsMapObject object;
         double v[6]{};
         bool good = fields.size() >= 7 && !fields[0].empty();

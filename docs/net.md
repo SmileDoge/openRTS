@@ -695,6 +695,29 @@ A train's **head** and its **way** are two things.
   u32 seconds waited, u32 spans and per span u32 node, u8 forward, f64
   from, f64 to. The spans are its way as last planned, drawn orange on the
   map. An empty list clears them.
+- **`openrts_console_releasing` (`0x45E2`)**, server → consoles with each
+  `console_state` (2026-12-03): the routes given up while their train
+  approached them, their junctions still held (approach locking,
+  `docs/server.md`). The layout of `openrts_console_waiting`: per route
+  u32 train, text_u32 the junctions held ("12, 14"), u32 seconds left, the
+  spans of the stretch still held (from the train's rear to past its last
+  junction held), drawn red on the map. An empty list clears them;
+  consoles before it leave the package.
+- **Routes without a train (2026-12-03, `docs/server.md`).** The server's
+  hello has feature 64 (`openrts_feature_free_routes`); a console offers
+  them only then: an older server takes the longer ask below as broken and
+  answers nothing.
+  - `console_route` (`0x45ED`): flag 16, then after the branches u32
+    node, f64 offset and u8 forward: the start signal's place, facing the
+    way it protects; the train is 0. Preview and set as a train's route
+    (fetch: nothing to edit).
+  - **`openrts_console_free_routes` (`0x45E1`)**, server → consoles with
+    each `console_state`: u32 count, then per route u32 number (the
+    console's `route free <n> cancel`), text_u32 its label, u32 the train
+    that took it (0 none yet), u8 kind (0 train, 1 shunting, 2 by the
+    invitation signal), u32 spans and per span u32 node, u8 forward, f64
+    from, f64 to: the stretch still held (from its train's trailing end).
+    An empty list clears them.
 
 ## Tests
 
