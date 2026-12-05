@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <array>
 #include <cstdint>
@@ -859,5 +859,30 @@ struct HelperInput {
 [[nodiscard]] std::optional<std::u16string> decode_message(ByteView body);
 // 0x4616 pause: suspended or not.
 [[nodiscard]] std::optional<bool> decode_pause(ByteView body);
+
+// Our double-traction packets, kept for saves and older hosts while the v0.54
+// owners' model is the network's own (the server no longer sends them).
+constexpr std::uint16_t openrts_feature_double_traction = 8;
+struct DriverSeat {
+    std::uint32_t train{};
+    std::uint32_t user{};
+    bool active = true;
+    std::vector<std::uint32_t> cars;
+};
+[[nodiscard]] Bytes encode_driver_seat(const DriverSeat& seat);
+[[nodiscard]] std::optional<DriverSeat> decode_driver_seat(ByteView body);
+struct DriverControl {
+    std::uint32_t train{};
+    std::uint32_t seq{};
+    float throttle{};
+    std::int8_t reverser{};
+    std::uint8_t brake{};
+    float independent{};
+    bool sanding = false;
+    bool ep_brake = false;
+    float ep_target{};
+};
+[[nodiscard]] Bytes encode_driver_control(const DriverControl& control);
+[[nodiscard]] std::optional<DriverControl> decode_driver_control(ByteView body);
 
 } // namespace openrts::net

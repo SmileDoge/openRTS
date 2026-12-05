@@ -88,6 +88,8 @@ public:
     TrackMap(const simulation::TrackNetwork& network, formats::RoutePosition origin);
 
     Layers layers;
+    // The view turned by quarter turns (0..3), clockwise on the screen.
+    int rotation = 0;
     // What this frame shows besides the route, given before draw().
     std::vector<MapTrain> trains;
     std::vector<MapLine> lines; // over the track, under the junctions and signals
@@ -122,6 +124,10 @@ public:
     // else centred on them and zoomed out (or in, to `max_scale` at most)
     // until they fit with a margin.
     void fit(const std::vector<simulation::TrackPoint>& points, double max_scale = 1.5);
+    // The route's stations, in the order the TDB names them.
+    [[nodiscard]] std::vector<std::string> station_names() const;
+    // Centred on a station's platforms, zoomed in to `max_scale` at most.
+    bool focus_station(const std::string& name, double max_scale = 2.0);
 
     // Route metres against the origin of a point.
     [[nodiscard]] double world_x(const simulation::TrackPoint& point) const;
@@ -161,10 +167,12 @@ private:
         std::string name;
         double x{}, z{};
         std::uint32_t items{};
+        std::vector<simulation::TrackPoint> points; // its platform items
     };
     void build_lines();
     void build_places();
     void hover_tooltip(ImVec2 mouse, const simulation::SignalSystem* signals) const;
+    [[nodiscard]] std::pair<double, double> unproject(ImVec2 mouse) const;
 
     const simulation::TrackNetwork* network_;
     formats::RoutePosition origin_;

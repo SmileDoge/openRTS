@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Consists (.con) and rolling stock (.wag, .eng with their .rtswag / .rtseng
 // companions and RTSInclude files), read as rts1.exe reads them: values,
@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -61,6 +62,9 @@ struct ConsistFreight {
     float volume{};                    // FreightAnimVolume, m³
     std::string cargo_type;            // FreightAnimCargoType
     std::int32_t cargo_id{};           // FreightAnimCargoID
+    // The block's text between the parentheses, kept as written so that the
+    // editor can save fields it does not know without losing them.
+    std::string raw;
     // FreightAnimRemove ( ): not an object; takes the .wag's own FreightAnim
     // off the car (RTS: "remove one of the standard FreightAnims written in
     // the car's .wag"), the one of its shape, or any when it names none.
@@ -89,16 +93,28 @@ struct ConsistDefinition {
     std::string name;
     float max_velocity{};  // MaxVelocity, first value (m/s)
     float durability = 1.0f;
+    // Present only when the file has them; the editor keeps them so a saved
+    // consist does not lose the sequence numbers RTS writes.
+    std::optional<std::uint32_t> serial;
+    std::optional<std::uint32_t> next_uid;
+    std::optional<std::uint32_t> next_wagon_id;
     std::vector<ConsistEntry> entries; // front to back
     std::string error;
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
 };
 
-[[nodiscard]] ConsistDefinition parse_consist(std::string_view bytes);
+// `preserve_case`: keep the file's spelling of names (the editor does); the
+// game has always folded them for lookup.
+[[nodiscard]] ConsistDefinition parse_consist(std::string_view bytes, bool preserve_case = false);
 // `name` as RTS takes it (TRAINS\CONSISTS_RTS\<name>.con, then
 // TRAINS\CONSISTS\<name>.con), or a virtual path to a .con file.
 [[nodiscard]] ConsistDefinition load_consist(const core::Vfs& vfs, std::string_view name);
 [[nodiscard]] std::optional<core::VirtualPath> find_consist(const core::Vfs& vfs, std::string_view name);
+
+// The consist as a .con file (UTF-16 LE with a BOM, CRLF line ends).
+[[nodiscard]] std::string write_consist(const ConsistDefinition& consist);
+// Writes it over path, keeping the previous file as path.bak.
+[[nodiscard]] bool save_consist(const std::filesystem::path& path, const ConsistDefinition& consist, std::string& error);
 
 // ---- wagons and engines -----------------------------------------------------
 
@@ -366,6 +382,14 @@ struct EngineDefinition {
     // DieselSmokeEffect* (defaults for the exhausts' Magnitude and Rate).
     float smoke_initial_magnitude{}, smoke_max_magnitude{}, smoke_initial_rate{}, smoke_max_rate{};
     std::vector<DieselExhaust> exhausts;
+    // openRTS content markers in the locomotive's TRAINSET folder
+    // (load_wagon, docs/ru/train.md "Маркеры локомотива"):
+    // NOEPK.json: no ЭПК. Its vigilance still whistles, but the КЛУБ and
+    // the speed recorder do not vent the brake pipe through an ЭПК.
+    bool no_epk = false;
+    // DEFBRAKE.json: the locomotive keeps Brakes.dll's/RTS's brakes; the
+    // player's choice of openRTS's brakes does not replace them.
+    bool default_brakes = false;
 };
 
 struct WagonDefinition {
@@ -374,6 +398,7 @@ struct WagonDefinition {
     // Wagon block, as the file writes it (RTS reads the files lower-cased);
     // for people only (the Discord profile). Empty without one.
     std::string display_name;
+    std::filesystem::path file;
     WagonKind kind = WagonKind::unknown;
     std::string shape;          // RTSWagonShape, else WagonShape
     // FreightAnim ( shape Y1 Y2 ): a shape drawn with the car's, where the
@@ -399,9 +424,11 @@ struct WagonDefinition {
     float derail_rail_height{};
     float derail_rail_force = 240000.0f;
     float derail_buffer_force{};
-    // Body on its springs (RTS 0x44247C, used by 0x4F5B34).
-    double frame_spring_stiffness{}; // FrameSpringStiffness, default mass * 30
-    double frame_spring_damping{};   // FrameSpringDamping, default mass * 1.25
+    // Body on its springs (RTS 0x44247C, used by 0x4F5B34). 0: the file has
+    // none; RTS's model then uses mass * 30 / mass * 1.25, openRTS's its
+    // kind's springs (body_modes).
+    double frame_spring_stiffness{}; // FrameSpringStiffness
+    double frame_spring_damping{};   // FrameSpringDamping
     // FrameOscCorrection: lateral amplitude, lateral frequency, vertical
     // amplitude factors (default 1, negative read as 0).
     float frame_osc_correction[3]{1.0f, 1.0f, 1.0f};

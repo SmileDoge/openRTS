@@ -1,9 +1,20 @@
-#include "legacy_cab.hpp"
+﻿#include "legacy_cab.hpp"
 
 #include <glm/geometric.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <fstream>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #ifdef OPENRTS_HAS_GLFW
 #include <GLFW/glfw3.h>
@@ -72,6 +83,24 @@ CabKey parse_cab_key(std::string_view text) {
 #endif
     return out;
 }
+
+namespace {
+
+// The DLL side's log beside the settings (dllhost.log): what the cab's
+// consist did, for a GUI program whose stderr goes nowhere.
+void cab_log(const std::string& text) {
+    wchar_t local[MAX_PATH * 2]{};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, static_cast<DWORD>(sizeof(local) / sizeof(local[0])));
+    std::filesystem::path directory =
+        length > 0 && length < sizeof(local) / sizeof(local[0]) ? std::filesystem::path(local) : std::filesystem::temp_directory_path();
+    directory /= L"openRTS";
+    std::error_code ec;
+    std::filesystem::create_directories(directory, ec);
+    std::ofstream out(directory / L"dllhost.log", std::ios::app);
+    if (out) out << text << '\n';
+}
+
+} // namespace
 
 std::unique_ptr<LegacyCab> LegacyCab::attach(const core::Vfs& vfs, const std::vector<LegacyCarRef>& cars,
                                              simulation::Train& train, std::string& status, const int start_state,

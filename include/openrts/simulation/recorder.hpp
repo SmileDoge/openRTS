@@ -58,6 +58,10 @@ struct RecorderSettings {
     bool mu = false;
     float mu_speed = 100.0f;
     std::int32_t flip = -1;
+    // openRTS: the locomotive has an ЭПК (NOEPK.json clears it). Without
+    // one the vigilance still whistles, but the recorder does not vent the
+    // pipe and does not set the ЭПК bit.
+    bool epk_fitted = true;
     std::vector<RecorderCab> cabs;
 };
 

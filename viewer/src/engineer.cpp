@@ -307,6 +307,66 @@ void Engineer::lean(const glm::vec3& along, const float notches) {
     }
 }
 
+void Engineer::focus_screen(const glm::vec3& eye, const glm::vec3& forward) {
+    if (!inside() || glm::length(forward) < 1e-4f) return;
+    const glm::vec3 to = glm::normalize(forward);
+    focus_from_eye_ = eye_cab_; // where the eye is now: no jump
+    focus_from_yaw_ = look_yaw_;
+    focus_from_pitch_ = look_pitch_;
+    focus_to_eye_ = eye;
+    // The screen's own direction, in the cab's axes: the car turns it into the
+    // scene's on each step (the heading is only known there).
+    focus_to_forward_ = to;
+    focus_to_yaw_ = focus_from_yaw_;
+    focus_to_pitch_ = focus_from_pitch_;
+    focus_now_eye_ = focus_from_eye_;
+    focus_now_yaw_ = focus_from_yaw_;
+    focus_now_pitch_ = focus_from_pitch_;
+    focus_t_ = 0.0f;
+    focus_back_ = false;
+    focus_active_ = true;
+}
+
+void Engineer::release_focus() {
+    if (!focus_active_ || focus_back_) return;
+    focus_back_ = true;
+    focus_t_ = 0.0f;
+    focus_from_eye_ = focus_now_eye_;
+    focus_from_yaw_ = focus_now_yaw_;
+    focus_from_pitch_ = focus_now_pitch_;
+}
+
+void Engineer::step_screen_focus(const CabView& cab, const glm::mat4& car, const float base, const float elapsed,
+                                 ViewerCamera& camera) {
+    if (focus_back_) {
+        // Back to where he sits now: the train may have moved on meanwhile.
+        focus_to_eye_ = local_eye(cab);
+        focus_to_yaw_ = focus_from_yaw_ + std::remainder(look_yaw_ - focus_from_yaw_, 2.0f * pi);
+        focus_to_pitch_ = look_pitch_;
+    } else {
+        // The screen's direction in the scene: the cab's axes turn with the car,
+        // and the camera's yaw is measured from the car's heading (base).
+        const glm::vec2 look = look_angles(car, focus_to_forward_);
+        focus_to_pitch_ = look.y;
+        // The shortest turn (the angles wrap).
+        focus_to_yaw_ = focus_from_yaw_ + std::remainder(look.x - base - focus_from_yaw_, 2.0f * pi);
+    }
+    focus_t_ = (std::min)(1.0f, focus_t_ + elapsed / screen_focus_seconds);
+    const float t = focus_t_ * focus_t_ * (3.0f - 2.0f * focus_t_); // TME: smoothstep
+    focus_now_eye_ = focus_from_eye_ + (focus_to_eye_ - focus_from_eye_) * t;
+    focus_now_yaw_ = focus_from_yaw_ + (focus_to_yaw_ - focus_from_yaw_) * t;
+    focus_now_pitch_ = focus_from_pitch_ + (focus_to_pitch_ - focus_from_pitch_) * t;
+    camera.position = glm::vec3{car * glm::vec4{focus_now_eye_, 1.0f}};
+    camera.yaw = base + focus_now_yaw_;
+    camera.pitch = std::clamp(focus_now_pitch_, -1.4f, 1.4f);
+    if (focus_t_ >= 1.0f && focus_back_) {
+        look_yaw_ = focus_now_yaw_; // the head takes the camera as it is now
+        look_pitch_ = focus_now_pitch_;
+        focus_active_ = false;
+        focus_back_ = false;
+    }
+}
+
 void Engineer::sit(const std::size_t chair) {
     mode_ = Mode::seated;
     chair_ = chair;
@@ -316,6 +376,18 @@ void Engineer::sit(const std::size_t chair) {
     blend_ = 1.0f;
     camera_set_ = false;
     head_out_ = false;
+}
+
+void Engineer::sit_down(const CabView& cab, const std::size_t chair) {
+    if (mode_ != Mode::standing || chair >= cab.description().chairs.size()) return;
+    blend_from_ = local_eye(cab);
+    blend_ = 0.0f;
+    chair_ = chair;
+    seat_.reset();
+    up_ = false;
+    lean_ = lean_goal_ = glm::vec3{0.0f};
+    head_out_ = false;
+    mode_ = Mode::seated;
 }
 
 std::optional<std::size_t> Engineer::chair_window(const CabView& cab) const {
@@ -385,7 +457,7 @@ glm::vec3 Engineer::local_eye(const CabView& cab) const {
         const glm::vec3 seat = chair_ < chairs.size() ? vec(chairs[chair_].seated) : cab.eye();
         return seat + glm::vec3{0.0f, seated_eye_, 0.0f} + lean_;
     }
-    return feet_ + glm::vec3{0.0f, rise(cab), 0.0f};
+    return feet_ + glm::vec3{0.0f, rise(cab) - crouch_share * height_ * crouch_, 0.0f};
 }
 
 float Engineer::rise(const CabView& cab) const noexcept {
@@ -755,15 +827,22 @@ void Engineer::move_outside(const EngineerControls& controls, const Outdoors& ou
     walk_outside(walk_step(controls, camera.yaw, elapsed), outdoors, dt);
 }
 
+void Engineer::ease_crouch(const EngineerControls& controls, const float elapsed) {
+    const float target = controls.crouch && on_foot() ? 1.0f : 0.0f;
+    const float step = (std::min)(elapsed, 0.1f) / crouch_time;
+    crouch_ = std::clamp(crouch_ + std::clamp(target - crouch_, -step, step), 0.0f, 1.0f);
+}
+
 void Engineer::update_on_foot(const EngineerControls& controls, const Outdoors& outdoors, const float elapsed,
                               ViewerCamera& camera) {
     prompt_.clear();
     if (mode_ != Mode::outside) return;
+    ease_crouch(controls, elapsed);
     look_pitch_ = camera.pitch;
     move_outside(controls, outdoors, elapsed, camera);
     blend_ = 1.0f;
     camera.fly = true;
-    camera.position = feet_ + glm::vec3{0.0f, height_, 0.0f};
+    camera.position = feet_ + glm::vec3{0.0f, eye_height(), 0.0f};
     camera.pitch = std::clamp(look_pitch_, -1.4f, 1.4f);
     last_yaw_ = camera.yaw;
     camera_set_ = true;
@@ -776,14 +855,16 @@ void Engineer::update(CabView& cab, const EngineerControls& controls, const glm:
         camera_set_ = false;
         return;
     }
+    ease_crouch(controls, elapsed);
     cab.poll();
     cab.step_doors(elapsed);
     const glm::vec4 ahead = car * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
     const float base = std::atan2(ahead.x, ahead.z) + pi;
     const glm::mat4 to_car = glm::inverse(car);
 
-    // The head: relative to the car inside, to the world outside.
-    if (inside()) {
+    // The head: relative to the car inside, to the world outside. A screen
+    // holding the eye (focus_screen) owns the camera's angles instead.
+    if (inside() && !focus_active_) {
         if (look_kept_) {
             look_kept_ = false; // put(): as given
         } else if (rebase_) {
@@ -798,13 +879,13 @@ void Engineer::update(CabView& cab, const EngineerControls& controls, const glm:
             look_pitch_ = -0.05f;
         }
         camera.yaw = base + look_yaw_;
-    } else {
+    } else if (!inside()) {
         look_pitch_ = camera.pitch;
     }
 
     // Num0 / Num1 in a chair (RTS 0x4121BC; other keys in the openRTS layout,
     // key_layout.hpp): the chair's window, the head out of it.
-    if (mode_ == Mode::seated) {
+    if (mode_ == Mode::seated && !focus_active_) {
         const auto window = chair_window(cab);
         if (controls.window && window && !head_out_ && !cab.window_locked(*window)) cab.toggle_window(*window);
         if (controls.head_out && window && (head_out_ || cab.window_open(*window))) {
@@ -820,7 +901,7 @@ void Engineer::update(CabView& cab, const EngineerControls& controls, const glm:
 
     // Enter.
     const auto choice = choose(cab, car);
-    if (controls.action && !head_out_) {
+    if (controls.action && !head_out_ && !focus_active_) {
         const auto& sd = cab.description();
         switch (choice.target) {
         case Target::stand: {
@@ -1012,19 +1093,23 @@ void Engineer::update(CabView& cab, const EngineerControls& controls, const glm:
         lean_ = glm::length(to) <= most ? lean_goal_ : lean_ + glm::normalize(to) * most;
     }
 
-    // The eye.
+    // The eye: the screen's dolly while one holds it, else where he is.
     blend_ = std::min(1.0f, blend_ + elapsed / blend_time);
     camera.fly = true;
-    if (inside()) {
-        const glm::vec3 target = local_eye(cab);
-        const float t = blend_ * blend_ * (3.0f - 2.0f * blend_);
-        const glm::vec3 eye = blend_ < 1.0f ? blend_from_ + (target - blend_from_) * t : target;
-        camera.position = glm::vec3(car * glm::vec4(eye, 1.0f));
-        camera.yaw = base + look_yaw_;
+    if (focus_active_) {
+        step_screen_focus(cab, car, base, elapsed, camera);
     } else {
-        camera.position = feet_ + glm::vec3{0.0f, height_, 0.0f}; // RTS: Height above his feet
+        if (inside()) {
+            const glm::vec3 target = local_eye(cab);
+            const float t = blend_ * blend_ * (3.0f - 2.0f * blend_);
+            const glm::vec3 eye = blend_ < 1.0f ? blend_from_ + (target - blend_from_) * t : target;
+            camera.position = glm::vec3(car * glm::vec4(eye, 1.0f));
+            camera.yaw = base + look_yaw_;
+        } else {
+            camera.position = feet_ + glm::vec3{0.0f, eye_height(), 0.0f}; // RTS: Height above his feet
+        }
+        camera.pitch = std::clamp(look_pitch_, -1.4f, 1.4f);
     }
-    camera.pitch = std::clamp(look_pitch_, -1.4f, 1.4f);
     last_yaw_ = camera.yaw;
     camera_set_ = true;
 }
@@ -1295,6 +1380,7 @@ void Engineer::update_on_car(const CarOutside& car, const EngineerControls& cont
                              const float elapsed, ViewerCamera& camera) {
     prompt_.clear();
     if (mode_ != Mode::on_car || !car.details) return;
+    ease_crouch(controls, elapsed);
     const float dt = (std::min)(elapsed, 0.1f);
     const glm::vec4 ahead = car.transform * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
     const float base = std::atan2(ahead.x, ahead.z) + pi;
@@ -1357,10 +1443,10 @@ void Engineer::update_on_car(const CarOutside& car, const EngineerControls& cont
     blend_ = 1.0f;
     camera.fly = true;
     if (mode_ == Mode::on_car) {
-        camera.position = glm::vec3{car.transform * glm::vec4{feet_ + glm::vec3{0.0f, height_, 0.0f}, 1.0f}};
+        camera.position = glm::vec3{car.transform * glm::vec4{feet_ + glm::vec3{0.0f, eye_height(), 0.0f}, 1.0f}};
         camera.yaw = base + look_yaw_;
     } else {
-        camera.position = feet_ + glm::vec3{0.0f, height_, 0.0f};
+        camera.position = feet_ + glm::vec3{0.0f, eye_height(), 0.0f};
     }
     camera.pitch = std::clamp(look_pitch_, -1.4f, 1.4f);
     last_yaw_ = camera.yaw;

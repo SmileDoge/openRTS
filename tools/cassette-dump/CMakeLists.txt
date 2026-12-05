@@ -1,0 +1,4 @@
+add_executable(openrts_cassette_dump main.cpp)
+set_target_properties(openrts_cassette_dump PROPERTIES OUTPUT_NAME openrts-cassette-dump)
+openrts_configure_target(openrts_cassette_dump)
+target_link_libraries(openrts_cassette_dump PRIVATE openrts_formats openrts_core)

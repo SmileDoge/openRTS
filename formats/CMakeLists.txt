@@ -1,4 +1,4 @@
-add_library(openrts_formats STATIC
+﻿add_library(openrts_formats STATIC
     src/ace_file.cpp
     src/ace_writer.cpp
     src/block_compression.cpp
@@ -13,12 +13,14 @@ add_library(openrts_formats STATIC
     src/sound.cpp
     src/shape_description.cpp
     src/rolling_stock.cpp
+    src/consist_writer.cpp
     src/cab_description.cpp
     src/electrification.cpp
     src/signal_config.cpp
     src/signal_script.cpp
     src/train_path.cpp
     src/activity.cpp
+    src/activity_writer.cpp
     src/route_database.cpp
     src/route_world.cpp
     src/world_binary.cpp
@@ -28,7 +30,9 @@ add_library(openrts_formats STATIC
     src/track_database.cpp
     src/track_sections.cpp
     src/car_spawn.cpp
+    src/cargo_file.cpp
     src/cargo.cpp
+    src/cassette.cpp
     src/zds_route.cpp
     src/zds_scenery.cpp
     src/bmp_tga.cpp)

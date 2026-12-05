@@ -1,4 +1,4 @@
-#include <openrts/ui/text.hpp>
+﻿#include <openrts/ui/text.hpp>
 
 #include <openrts/core/virtual_path.hpp>
 
@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -110,7 +111,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"From the registry", "Из реестра"},
         {"Windows's registry names no RTS folder with ROUTES (Microsoft Games\\Train Simulator\\1.0, Path).",
          "В реестре Windows нет папки RTS с ROUTES (Microsoft Games\\Train Simulator\\1.0, Path)."},
-        {"Choose the RTS folder (the one with ROUTES and TRAINS)", "Выберите папку RTS (ту, где ROUTES и TRAINS)"},
+        {"Choose the build folder (the one with ROUTES and TRAINS)", "Выберите папку сборки (ту, где ROUTES и TRAINS)"},
         {"a .con from anywhere (the folder is remembered)", "любой .con с диска (папка запоминается)"},
         {"%s, %zu cars", "%s, вагонов: %zu"},
         {"Put it here", "Поставить здесь"},
@@ -136,6 +137,13 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Signals: %s%s%s%s", "Сигналы: %s%s%s%s"},
         {"Speed limit %.0f km/h, next %.0f km/h in %.0f m", "Ограничение %.0f км/ч, следующее %.0f км/ч через %.0f м"},
         {"Speed limit %.0f km/h", "Ограничение %.0f км/ч"},
+        {"Speed limits", "Ограничения скорости"},
+        {"Limit -", "Ограничение —"},
+        {"Limit, km/h", "Ограничение, км/ч"},
+        {"Distance, km", "Расстояние, км"},
+        {"No limits in the next 50 km", "На ближайшие 50 км ограничений нет"},
+        {"No limit data for the route", "Нет данных об ограничениях маршрута"},
+        {"Ctrl+F5: speed limits and the kilometre", "Ctrl+F5 — ограничения скорости и километраж"},
         {"Jump to", "Перейти"},
         {"Stop editing", "Закончить правку"},
         {"Drive", "Вести"},
@@ -447,6 +455,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"(now leaves: 0.3 of dry)", "(сейчас листва: 0,3 от сухих)"},
         {" [EMERGENCY VALVE OPEN]", " [СТОП-КРАН ОТКРЫТ]"},
         {"Chocks under %zu cars", "Башмаки под вагонами: %zu"},
+        {"Chocks", "Башмаки"},
         {"F5: next page (%zu-%zu of %zu)  Shift+F5: the whole train", "F5: следующая страница (%zu-%zu из %zu)  Shift+F5: весь поезд"},
         {"km %.0f  pk %d  (%.3f)", "км %.0f  пк %d  (%.3f)"},
         {"Grade = %s ‰", "Профиль = %s ‰"},
@@ -567,6 +576,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Force, kN", "Сила, кН"},
         {"Brake, kN", "Торм., кН"},
         {"Coupler, kN (- squeezed)", "Сцепка, кН (- сжатие)"},
+        {"Coupler, kN", "Сцепка, кН"},
         {"(ind.)", "(вспом.)"},
         {"Trains with DLLs##dll_air", "Поезда с DLL##dll_air"},
         {"Brakes##own_brakes", "Тормоза##own_brakes"},
@@ -586,17 +596,15 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"This locomotive has no Brakes.dll.", "У этого локомотива нет Brakes.dll."},
         {"This locomotive keeps Brakes.dll: openRTS does not know its %s.",
          "Этот локомотив остаётся на Brakes.dll: openRTS не знает его %s."},
+        {"the content asks for Brakes.dll's brakes", "контент требует тормоза Brakes.dll"},
+        {" No ЭПК (content marker).", " ЭПК нет (маркер контента)."},
+        {" No ЭПК in openRTS; Brakes.dll's ЭПК stays.", " В openRTS ЭПК нет; ЭПК Brakes.dll остаётся."},
         {"This locomotive's brakes are openRTS's.", "Тормоза этого локомотива — openRTS."},
         {"КЛУБ##own_klub", "КЛУБ##own_klub"},
         {"(MaDaDev's Brakes.dll's КЛУБ-У)", "(КЛУБ-У Brakes.dll MaDaDev)"},
         {"(openRTS's КЛУБ-У as Brakes.dll's: the ЭПК, the screen, the lamps; switched on, the track and the train's data are entered again)",
          "(КЛУБ-У openRTS, как в Brakes.dll: ЭПК, экран, лампы; после включения номер пути и данные поезда вводятся заново)"},
         {"This train's КЛУБ is openRTS's.", "КЛУБ этого поезда — openRTS."},
-        {"Without Brakes.dll where all of it is openRTS's (from the next train)",
-         "Без Brakes.dll там, где всё своё (со следующего поезда)"},
-        {"(a КЛУБ's locomotive on openRTS's brakes, no speed recorder: Brakes.dll is not loaded on it, openRTS's devices do all; to go back, load the train again with it off)",
-         "(локомотив с КЛУБ на тормозах openRTS, без скоростемера: Brakes.dll на нём не загружается, всё делают приборы openRTS; чтобы вернуть, загрузите поезд заново с выключенной галочкой)"},
-        {"Brakes.dll is not loaded on %d cars of this train.", "Brakes.dll не загружен на %d вагонах этого поезда."},
         {"This train keeps Brakes.dll's КЛУБ (none, or a locomotive with two cabs).",
          "Этот поезд остаётся на КЛУБ Brakes.dll (его нет, или у локомотива две кабины)."},
         {"openRTS brakes", "тормоза openRTS"},
@@ -623,6 +631,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"in %.2f km", "через %.2f км"},
         {"in %.0f m", "через %.0f м"},
         // F6's timetable (RTS 0x466F70) and the boarding (Ctrl+Num7).
+        {"Train schedule", "Расписание поезда"},
+        {"Service \"%s\", train %u  %s", "Сервис «%s», поезд %u  %s"},
         {"Train schedule. Service \"%s\", train %u  %s", "Расписание поезда. Сервис «%s», поезд %u  %s"},
         {"Station", "Станция"},
         {"Arrival", "Прибытие"},
@@ -667,9 +677,9 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"(each body on its own springs over its bogies: the track's errors under each bogie, rail joints and switches, hunting, curves; bounce, pitch, sway, yaw and roll)",
          "(каждый кузов на своих рессорах над тележками: неровности пути под каждой тележкой, стыки и стрелки, виляние, кривые; подпрыгивание, галопирование, относ, виляние и крен)"},
         {"Pause (Pause or F1)", "Пауза (Pause или F1)"},
-        {"from the cab (or on foot) to the free camera; again: back into the cab (without one, or the dispatcher: on foot where the camera is)", "из кабины (или пешком) в свободную камеру; ещё раз — обратно в кабину (без кабины и у диспетчера — пешком там, где камера)"},
+        {"from the cab (or on foot) to the free camera; again: back into the cab", "из кабины (или пешком) в свободную камеру; ещё раз — обратно в кабину"},
         // The start menu (openrts_game).
-        {"RTS folder", "Папка RTS"},
+        {"Build folder", "Папка сборки"},
         {"Read", "Прочитать"},
         {"Route", "Маршрут"},
         {"Train path", "Путь поезда"},
@@ -892,7 +902,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"HDR (tone curve with the experimental renderer)", "HDR (тональная кривая при новом рендере)"},
         {"Start", "Запустить"},
         {"Choose a route and a consist.", "Выберите маршрут и состав."},
-        {"There is no ROUTES folder here: give the RTS folder.", "Здесь нет папки ROUTES: укажите папку RTS."},
+        {"There is no ROUTES folder here: give the build folder.", "Здесь нет папки ROUTES: укажите папку сборки."},
         {"No routes in this folder.", "В этой папке нет маршрутов."},
         {"openrts_viewer.exe is not found next to the menu.", "Рядом с меню нет openrts_viewer.exe."},
         {"The game did not start (error %lu).", "Игра не запустилась (ошибка %lu)."},
@@ -923,6 +933,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"The server gives the route, the season, the weather and the time. Your train is assigned by the dispatcher on the console; until then the game waits, and this menu says so.", "Маршрут, сезон, погоду и время задаёт сервер. Поезд назначает диспетчер в пульте; до этого игра ждёт, и меню это показывает."},
         {"An RTS server (rts_server.exe) takes openRTS and RTS (rts1.exe) players together.", "Сервер RTS (rts_server.exe) принимает игроков openRTS и RTS (rts1.exe) вместе."},
         {"Own server", "Свой сервер"},
+        {"Not there yet: an openRTS server is the next stage. For now start an RTS server (rts_server.exe) and join it.", "Пока нет: сервер openRTS — следующий этап. Сейчас запустите сервер RTS (rts_server.exe) и подключитесь к нему."},
         {"openRTS's server opens a window of its own: there the route, season, weather, time and the dispatcher password are set, then it is the dispatcher's console on the route's map. openRTS and RTS (rts1.exe) players join it.",
          "Сервер openRTS открывает своё окно: там задаются маршрут, сезон, погода, время и пароль диспетчера, дальше это пульт диспетчера на карте маршрута. К нему заходят игроки openRTS и RTS (rts1.exe)."},
         {"The server's window is open. Closing it stops the server.", "Окно сервера открыто. Закрытие окна останавливает сервер."},
@@ -982,6 +993,10 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"dispatcher: from anywhere, by password", "диспетчер: откуда угодно, по паролю"},
         {"Port", "Порт"},
         {"Players", "Игроки"},
+        {"RTS and openRTS (Legacy)", "RTS и openRTS (Legacy)"},
+        {"openRTS only", "только openRTS"},
+        {"Legacy: rts1.exe joins too; the simulation follows RTS for everyone.", "Legacy: заходит и rts1.exe; симуляция у всех как в RTS."},
+        {"openRTS only: its own protocol, and the server's simulation settings.", "Только openRTS: свой протокол и настройки симуляции от сервера."},
         {"Start the server", "Запустить сервер"},
         {"Game", "Игра"},
         {"Found: %zu routes, %zu consists.", "Найдено: маршрутов %zu, составов %zu."},
@@ -1189,6 +1204,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Rides as a passenger", "Едет пассажиром"},
         {"Door: click to open", "Дверь: щёлкните, чтобы открыть"},
         {"Door: click to close", "Дверь: щёлкните, чтобы закрыть"},
+        {"Chair: click to sit down", "Кресло: щёлкните, чтобы сесть"},
         {"Your presets (to share with other players)", "Свои пресеты (чтобы делиться с другими игроками)"},
         {"(no presets saved yet)", "(сохранённых пресетов пока нет)"},
         {"(choose a preset)", "(выберите пресет)"},
@@ -1242,8 +1258,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"In the game on %s. The menu comes back when it is closed.", "В игре на %s. Меню вернётся, когда её закроете."},
         {"The server %s does not answer: check the address and the port.", "Сервер %s не отвечает: проверьте адрес и порт."},
         {"The nick %s is in use on the server: choose another.", "Ник %s на сервере уже занят: выберите другой."},
-        {"The server takes no new players: all its places are taken, or it lets nobody new in.",
-         "Сервер не принимает новых игроков: все места заняты или вход закрыт."},
+        {"The server takes no new players.", "Сервер не принимает новых игроков."},
         {"The server speaks another protocol version (RTS's is 101).", "У сервера другая версия протокола (у RTS — 101)."},
         {"The server refused the login (code %s).", "Сервер отказал во входе (код %s)."},
         {"The server closed the connection.", "Сервер закрыл соединение."},
@@ -1268,13 +1283,10 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"%d frames/s", "%d кадров/с"},
         {"PAUSE (Pause or F1)", "ПАУЗА (Pause или F1)"},
         {"Loading", "Загрузка"},
-        {"Starting the graphics", "Запуск графики"},
-        {"Preparing the shaders", "Подготовка шейдеров"},
-        {"Preparing the scene", "Подготовка сцены"},
         {"Loading the route", "Загрузка маршрута"},
         {"Loading the train", "Загрузка поезда"},
         {"Loading the cab", "Загрузка кабины"},
-        {"(how much of the swing: 1 as the \"%s\" model gives it, 0 none, 2 twice; the model: Settings, \"Body motion\")", "(размах качания: 1 — как даёт модель «%s», 0 — без качания, 2 — вдвое сильнее; модель — в настройках, «Движение кузова»)"},
+        {"(1 = RTS model; RTS shows it in the cab only)", "(1 = модель RTS; RTS показывает её только в кабине)"},
         {"Car loops start at random points", "Петли звука вагонов со случайного места"},
         {"(openRTS: identical loops on many cars do not add up in phase; RTS starts them together)", "(openRTS: одинаковые петли на многих вагонах не складываются в фазе; RTS запускает их одновременно)"},
         {"Coupler sub-steps", "Подшаги сцепок"},
@@ -1417,28 +1429,19 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"car %zu: distributor plug at К (short train)", "вагон %zu: пробка ВР на К (короткий поезд)"},
         {"car %zu: distributor plug at Д (long train)", "вагон %zu: пробка ВР на Д (длинный поезд)"},
         {"car %zu: distributor plug at УВ (accelerator off)", "вагон %zu: пробка ВР на УВ (ускоритель выключен)"},
-        {"Distributor: 483, freight, chosen in a mod (switch to 292, passenger)", "ВР: 483, грузовой, выбран в моде (сменить на 292, пассажирский)"},
-        {"Distributor: 483, freight, by the car's type (switch to 292, passenger, kept in a mod)",
-         "ВР: 483, грузовой, по типу вагона (сменить на 292, пассажирский, сохранится в мод)"},
-        {"Distributor: 292, passenger, chosen in a mod (switch to 483, freight)", "ВР: 292, пассажирский, выбран в моде (сменить на 483, грузовой)"},
-        {"Distributor: 292, passenger, by the car's type (switch to 483, freight, kept in a mod)",
-         "ВР: 292, пассажирский, по типу вагона (сменить на 483, грузовой, сохранится в мод)"},
-        {"EP brake: none, chosen in a mod (fit an EVR 305-000)", "ЭПТ: нет, выбрано в моде (поставить ЭВР 305-000)"},
-        {"EP brake: none, by the car's type (fit an EVR 305-000, kept in a mod)", "ЭПТ: нет, по типу вагона (поставить ЭВР 305-000, сохранится в мод)"},
-        {"EP brake: EVR 305-000, chosen in a mod (switch to 305-001, multiple units)", "ЭПТ: ЭВР 305-000, выбран в моде (сменить на 305-001, МВПС)"},
-        {"EP brake: EVR 305-000, by the car's type (switch to 305-001, multiple units, kept in a mod)",
-         "ЭПТ: ЭВР 305-000, по типу вагона (сменить на 305-001, МВПС, сохранится в мод)"},
-        {"EP brake: EVR 305-001 (multiple units), chosen in a mod (take it off)", "ЭПТ: ЭВР 305-001 (МВПС), выбран в моде (снять)"},
-        {"EP brake: EVR 305-001 (multiple units), by the car's type (take it off, kept in a mod)",
-         "ЭПТ: ЭВР 305-001 (МВПС), по типу вагона (снять, сохранится в мод)"},
-        {"418 sensor (openRTS brakes): none, a 292 has none (only with a 483)", "Датчик 418 (тормоза openRTS): нет, у 292 его нет (только с 483)"},
-        {"418 sensor (openRTS brakes): fitted, chosen in a mod (take it off)", "Датчик 418 (тормоза openRTS): есть, выбрано в моде (снять)"},
-        {"418 sensor (openRTS brakes): fitted, as the 483 gives (take it off, kept in a mod)",
-         "Датчик 418 (тормоза openRTS): есть, как у 483 (снять, сохранится в мод)"},
-        {"418 sensor (openRTS brakes): taken off in a mod (fit it)", "Датчик 418 (тормоза openRTS): снят в моде (поставить)"},
-        {"the 418 needs the distributor 483: switch it first", "датчику 418 нужен ВР 483: сначала смените ВР"},
-        {"%s: the 418 fitted on %zu cars, kept in MODS_OPENRTS/%s", "%s: датчик 418 стоит на %zu вагонах, сохранено в MODS_OPENRTS/%s"},
-        {"%s: the 418 taken off %zu cars, kept in MODS_OPENRTS/%s", "%s: датчик 418 снят с %zu вагонов, сохранено в MODS_OPENRTS/%s"},
+        {"Distributor: 483, chosen in a mod (switch to 292)", "ВР: 483, выбран в моде (сменить на 292)"},
+        {"Distributor: 483, by the car's type (switch to 292, kept in a mod)", "ВР: 483, по типу вагона (сменить на 292, сохранится в мод)"},
+        {"Distributor: 292, chosen in a mod (switch to EVR 305-000)", "ВР: 292, выбран в моде (сменить на ЭВР 305-000)"},
+        {"Distributor: 292, by the car's type (switch to EVR 305-000, kept in a mod)",
+         "ВР: 292, по типу вагона (сменить на ЭВР 305-000, сохранится в мод)"},
+        {"Distributor: EVR 305-000 with a 292, chosen in a mod (switch to 305-001, multiple units)",
+         "ВР: ЭВР 305-000 с 292, выбран в моде (сменить на 305-001, МВПС)"},
+        {"Distributor: EVR 305-000 with a 292, by the car's type (switch to 305-001, multiple units, kept in a mod)",
+         "ВР: ЭВР 305-000 с 292, по типу вагона (сменить на 305-001, МВПС, сохранится в мод)"},
+        {"Distributor: EVR 305-001 with a 292 (multiple units), chosen in a mod (switch to 483)",
+         "ВР: ЭВР 305-001 с 292 (МВПС), выбран в моде (сменить на 483)"},
+        {"Distributor: EVR 305-001 with a 292 (multiple units), by the car's type (switch to 483, kept in a mod)",
+         "ВР: ЭВР 305-001 с 292 (МВПС), по типу вагона (сменить на 483, сохранится в мод)"},
         {"as its type gives", "по типу вагона"},
         {"Distributor 483 on every car of the train (as here, kept in a mod)", "ВР 483 на все вагоны поезда (как здесь, сохранится в мод)"},
         {"Distributor 292 on every car of the train (as here, kept in a mod)", "ВР 292 на все вагоны поезда (как здесь, сохранится в мод)"},
@@ -1507,27 +1510,6 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"car %zu, rear bogie", "вагон %zu, задняя тележка"},
         {"%s or Esc: close", "%s или Esc — закрыть"},
         {"'`'", "«Ё»"},
-        {"Electronic map (ЭК) from the route database", "Электронная карта (ЭК) по базе маршрута"},
-        {"(off: a track entered only turns the ЭК on, the target the next signal as the switches stand, as Brakes.dll's)",
-         "(выкл.: введённый путь только включает ЭК, цель — следующий светофор, как стоят стрелки, как в Brakes.dll)"},
-        {"(the map is being made)", "(карта строится)"},
-        {"(the route database has no station tracks: as Brakes.dll's, the next signal as the switches stand)",
-         "(в базе маршрута нет станционных путей: как в Brakes.dll, цель — следующий светофор, как стоят стрелки)"},
-        {"(%zu station tracks: the target the entered track's signal whatever way the switches lie; a number the map has not: \"без ЭК\")",
-         "(станционных путей: %zu; цель — светофор введённого пути, как бы ни стояли стрелки; номера нет в карте — «без ЭК»)"},
-        {"Collision", "Коллизия"},
-        {"on: the engineer on foot and a sliding car stop at it (off: through it, till the game is closed)",
-         "вкл.: машинист пешком и сошедший вагон упираются в него (выкл.: насквозь, до закрытия игры)"},
-        {"On foot: collides with objects again (%s: walk through them)", "Пешком: снова упирается в объекты (%s — ходить сквозь них)"},
-        {"On foot: walks through objects, only the ground and the trains hold him (%s: collide again)",
-         "Пешком: сквозь объекты, держат только земля и поезда (%s — снова упираться)"},
-        {"on foot outside: walk through the world's objects / collide with them again", "пешком снаружи: ходить сквозь объекты / снова упираться в них"},
-        {"E (nothing else at hand) or '`'", "E (если рядом больше ничего нет) или «Ё»"},
-        {"on foot: as Enter (a door, a window, the chair, a switch); with nothing at hand the car menu at the coupling or bogie in front; seated: the cab's key",
-         "стоя: как Enter (дверь, окно, кресло, стрелка); если рядом ничего нет — меню сцепки или тележки впереди; сидя — клавиша кабины"},
-        {"on foot: as Ctrl+Enter (climb in, go out, go through, a ladder)", "стоя: как Ctrl+Enter (подняться, выйти, пройти, лестница)"},
-        {"On foot E: as Enter, Shift+E: as Ctrl+Enter; with nothing at hand E opens the car menu (seated E is the cab's)",
-         "Стоя E — как Enter, Shift+E — как Ctrl+Enter; если рядом ничего нет, E открывает меню вагона (сидя E — клавиша кабины)"},
         {"Shift+'`'", "Shift+«Ё»"},
         {"the flashlight on / off", "фонарик: включить / выключить"},
         {"Players", "Игроки"},
@@ -1587,12 +1569,32 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"above the limit: %zu times, by %.1f km/h at most", "превышений: %zu, наибольшее на %.1f км/ч"},
         {"lines not read: %zu", "не прочитано строк: %zu"},
         {"speed", "скорость"},
+        {"MOVING", "ДВИЖЕНИЕ"},
         {"Smooth the compression blocks of the trains' textures (BC7, not as in RTS)", "Сглаживать блоки сжатия текстур поездов (BC7, не как в RTS)"},
         {"(the DXT1 of cars and cabs: the squares of its 4x4 blocks smoothed where they meet, kept in BC7, twice the video memory of the trains; a train loaded after: the first time some seconds longer, then from the cache)", "(DXT1 вагонов и кабин: квадраты блоков 4×4 сглаживаются на стыках, текстура хранится в BC7, видеопамяти у поездов вдвое больше; действует для поездов, загруженных после включения: первый раз на несколько секунд дольше, потом из кэша)"},
+        {"STANDING", "СТОЯНКА"},
+        {"%+.2f m/s2", "%+.2f м/с²"},
+        {"%.0f in %.0f m", "%.0f через %.0f м"},
         {"TM", "ТМ"},
         {"TC", "ТЦ"},
         {"UR", "УР"},
         {"GR", "ГР"},
+        {"pressure, kgf/cm2", "давление, кгс/см²"},
+        {"next signal", "следующий сигнал"},
+        {"none ahead", "впереди нет"},
+        {"F4: hide", "F4: скрыть"},
+        {"SPEED", "СКОРОСТЬ"},
+        {"PERMITTED SPEED", "ДОП. СКОРОСТЬ"},
+        {"PM", "ПМ"},
+        {"Acceleration: %.1f m/s2", "Ускорение: %.1f м/с²"},
+        {"PRESSURE | KGF/CM2", "ДАВЛЕНИЕ | КГС/СМ²"},
+        {"NEXT SIGNAL", "СЛЕДУЮЩИЙ СИГНАЛ"},
+        {"PLATFORM", "ПЛАТФОРМА"},
+        {"TIME: %02d.%02d.%02d", "ВРЕМЯ: %02d.%02d.%02d"},
+        {"F4 - hide", "F4 - СКРЫТЬ"},
+        {"signal «%s»", "СВЕТОФОР «%s»"},
+        {"%.0f m.", "%.0f м."},
+        {"the driver's summary: moving or standing, speed and limit, pressures, the next signal and platform, the time", "сводка машиниста: движение или стоянка, скорость и ограничение, давления, следующий сигнал и платформа, время"},
         {"the track's profile at the top: the grade, the kilometres, the limits, the signals and the stations; the wheel over it changes the span, a drag shifts it, a double click puts it back (openRTS)", "профиль пути вверху экрана: уклон, километры, ограничения, светофоры и станции; колёсико над ним меняет масштаб, перетаскивание сдвигает, двойной щелчок возвращает (openRTS)"},
         {"limit", "ограничение"},
         {"above the limit", "превышение"},
@@ -1937,7 +1939,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"words to find", "что найти"},
         {"Follow the newest", "Следить за новыми"},
         {"Copy", "Копировать"},
-        {"Clear##log", "Очистить"},
+        {"Clear", "Очистить"},
         {"%llu lines, of them %llu warnings and %llu errors since the start (also in openrts.log)",
          "строк: %llu, из них предупреждений %llu и ошибок %llu с начала (то же в openrts.log)"},
         {"Console (Ctrl+F2): close", "Консоль (Ctrl+F2): закрыть"},
@@ -2145,7 +2147,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"the track there is taken", "путь там занят"},
         {"show a placement first", "сначала покажите расстановку"},
         {"the track there is taken: move the trains standing there first", "путь там занят: сначала уберите стоящие там поезда"},
-        {"field of view back as it started, the zoom off", "поле зрения как было при запуске, приближение снять"},
+        {"field of view back as it started, the zoom off, the eye back from a screen", "поле зрения как было при запуске, приближение снять, глаз обратно от экрана"},
         {"Saved game", "Сохранение"},
         {"(a new game)", "(новая игра)"},
         {"The saved game sets the scenario, the trains, the time and the weather: the choices below wait.", "Сохранение задаёт сценарий, поезда, время и погоду: выбор ниже не нужен."},
@@ -2187,12 +2189,6 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Camera and world", "Камера и мир"},
         {"RMB + mouse", "ПКМ + мышь"},
         {"look around", "осмотреться"},
-        {"Side button / Caps Lock", "Боковая кнопка / Caps Lock"},
-        {"Wheel held + wheel", "Колесо зажато + колесо"},
-        {"zoom while held; let go: the view comes back", "зум, пока зажато; отпустили — вид плавно возвращается"},
-        {"zoom (smooth; in the cab too)", "плавный зум (и в кабине)"},
-        {"mouse lock: the view always turns with the mouse, a click works what the dot in the middle is on; again: the cursor back",
-         "лок мыши: камера всегда поворачивается за мышью, клик — по тому, на что смотрит точка в центре; ещё раз — курсор обратно"},
         {"move the free camera", "двигать свободную камеру"},
         {"down / up", "вниз / вверх"},
         {"faster", "быстрее"},
@@ -2220,7 +2216,10 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"in the chair: rise at the desk and sit back / sit down / open a door / climb up", "в кресле: привстать у пульта и сесть обратно / сесть / открыть дверь / подняться"},
         {"get up from the chair, step into the gangway; at a door outside: climb up", "встать с кресла, выйти в проход; у двери снаружи — подняться"},
         {"Wheel at the chair", "Колесо у кресла"},
+        {"Wheel on a screen", "Колесо на экране"},
+        {"the eye up close to the cab's screen under the cursor, reading it; the wheel back lets it go", "глаз вплотную к экрану кабины под курсором, чтобы прочесть его; колесо назад — отпустить"},
         {"Ctrl+wheel", "Ctrl+колесо"},
+        {"zoom (in the cab too)", "зум (и в кабине)"},
         {"field of view narrower / wider, as RTS (15..90 degrees)", "поле зрения уже / шире, как в RTS (15..90 градусов)"},
         {"Field of view (Num+ / Num-)", "Поле зрения (Num+ / Num-)"},
         {"%.1f degrees", "%.1f градусов"},
@@ -2425,7 +2424,6 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"a driver and a route: in the console's window", "машинист и маршрут — в окне пульта"},
         {"%s: asked the server to place it", "%s: запрос на постановку отправлен серверу"},
         {"%u junctions", "стрелок: %u"},
-        {"%u route switches ahead", "стрелок маршрута впереди: %u"},
         {"Cancel the route", "Отменить маршрут"},
         {"Dispatcher's console", "Пульт ДСП"},
         {"Driver", "Машинист"},
@@ -2483,100 +2481,6 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"filter the consists", "фильтр составов"},
         {"in the menu", "в меню"},
         {"number", "номер"},
-        {"Set the number", "Задать номер"},
-        {"Centre on me", "К себе"},
-        {"Number and name", "Номер и название"},
-        {"Route end here (along the switches as they stand)", "Конец маршрута здесь (по стрелкам, как стоят)"},
-        {"route sent to the server: %.0f m", "маршрут отправлен на сервер: %.0f м"},
-        {"not on the train's line: throw the switches so that the line runs here", "не на линии поезда: переведите стрелки, чтобы линия шла сюда"},
-        {"Point to pass for the route (%zu set)", "Точка проезда для маршрута (задано: %zu)"},
-        {"%zu points to pass; then \"Route for the selected train to here\"", "точек проезда: %zu; затем «Маршрут для выбранного поезда сюда»"},
-        {"Forget the points to pass", "Сбросить точки проезда"},
-        {"the points to pass forgotten", "точки проезда сброшены"},
-        {"train %u: the way runs into %s; add a point to pass round it", "поезд %u: путь проходит через %s; добавьте точку проезда в обход"},
-        {"the train is not on the track", "поезда нет на путях"},
-        {"Without a train", "Без поезда"},
-        {"Go in without a train (to look round, to help a driver)##no_train", "Войти без поезда (посмотреть, помогать машинисту)##no_train"},
-        {"You go into the world at once, without a train: the dispatcher may give you one later, a driver may take you as his helper.", "Вы сразу входите в мир без поезда: диспетчер может дать поезд позже, машинист может взять вас помощником."},
-        {"As in RTS, the game waits until the dispatcher gives you a train.", "Как в RTS, игра ждёт, пока диспетчер назначит вам поезд."},
-        {"the files: %s (the dispatcher's console and the server read them as they are)", "файлы: %s (пульт диспетчера и сервер читают их как есть)"},
-        {"Includes (%zu):", "Включает (%zu):"},
-        {"include another placement", "включить другую расстановку"},
-        {"placement %s: %zu included", "расстановка %s: включено %zu"},
-        {"a placement of another route (%s)", "расстановка другого маршрута (%s)"},
-        {"%zu of them from the placements it includes", "из них %zu — из включённых расстановок"},
-        {"%zu included placements missing (see openrts.log)", "включённых расстановок нет: %zu (см. openrts.log)"},
-        {"moving %s: drag it along the track, click another track to move it there", "перестановка %s: тяните его вдоль пути, щелчок по другому пути переносит туда"},
-        {"Chocks", "Башмаки"},
-        {"under the head", "под головой"},
-        {"under the tail", "под хвостом"},
-        {"under both ends", "с обеих сторон"},
-        {"asked the server to put the train again with them", "сервер переставит поезд с ними"},
-        {"chocks: %s", "башмаки: %s"},
-        {"%s: asked the server to put it there", "%s: сервер переставит его туда"},
-        {"%s put there", "%s переставлен"},
-        {"Move it (on the map)", "Переставить (на карте)"},
-        {"the server moves it", "его переставляет сервер"},
-        {"stop the train first", "сначала остановите поезд"},
-        {"the train does not fit there", "поезд там не помещается"},
-        {"the server puts them", "их ставит сервер"},
-        {"no chocks", "без башмаков"},
-        {"chocks under the head", "башмаки под головой"},
-        {"chocks under the tail", "башмаки под хвостом"},
-        {"chocks under both ends", "башмаки с обеих сторон"},
-        {"every train on the track now, its number, name, notes, kind, state and chocks", "все поезда на путях сейчас: номер, название, заметки, тип, состояние и башмаки"},
-        {", chocks", ", башмаки"},
-        {"its own", "своя"},
-        {"another placement's name", "имя новой расстановки"},
-        {"Save the picked here", "Сохранить отмеченные у себя"},
-        {"Save the picked on the server", "Сохранить отмеченные на сервере"},
-        {"placement %s kept here: %zu trains", "расстановка %s сохранена у себя: составов %zu"},
-        {"train %u is not on the track", "поезда %u нет на путях"},
-        {"train %u (№%u)", "поезд %u (№%u)"},
-        {"autosave: every %.0f min and at the stop; autosave-previous: the last run's (after a crash or a restart)", "autosave — автосохранение каждые %.0f мин и при остановке; autosave-previous — последнее с прошлого запуска (после падения или перезапуска)"},
-        {"Refresh##placements", "Обновить##placements"},
-        {"(autosave)", "(автосохранение)"},
-        {"(the last run's autosave)", "(автосохранение прошлого запуска)"},
-        {"Close##open", "Закрыть##open"},
-        {"Open: includes, trains", "Открыть: вложения, поезда"},
-        {"%zu of %zu trains put", "поставлено составов: %zu из %zu"},
-        {"Save the picked as it", "Сохранить отмеченные под этим именем"},
-        {"placement %s: %zu trains saved", "расстановка %s: сохранено составов %zu"},
-        {"On foot (Ctrl+F): the free camera otherwise", "Пешком (Ctrl+F); иначе свободная камера"},
-        {"The dispatcher gets into no train.", "Диспетчер не садится в поезда."},
-        {"Dynamic (openRTS)", "Динамическая (openRTS)"},
-        {"Dynamic weather", "Динамическая погода"},
-        {"Another", "Другая"},
-        {"placement's name", "название расстановки"},
-        {"Save on the server", "Сохранить на сервере"},
-        {"Save here", "Сохранить у себя"},
-        {"every train on the track now, its number, name, notes, kind and state", "все поезда на путях сейчас: номер, название, заметки, вид и состояние"},
-        {"The server's placements", "Расстановки сервера"},
-        {"Keep here", "Скачать к себе"},
-        {"on the server: ", "на сервере: "},
-        {"Kept here:", "У себя:"},
-        {"here: ", "у себя: "},
-        {"All", "Все"},
-        {"None", "Ни одного"},
-        {"Name", "Название"},
-        {"Cars", "Вагонов"},
-        {"Add", "Добавить"},
-        {"Remove every train on the track first", "Сначала убрать все поезда с путей"},
-        {"Put the %zu picked", "Поставить выбранные: %zu"},
-        {"Save every train", "Сохранить все поезда"},
-        {"none saved yet", "сохранённых пока нет"},
-        {"Put (the trains now removed)", "Поставить (текущие убрать)"},
-        {"asked the server to change it", "сервер получил изменение"},
-        {"train %u: №%s, %s", "поезд %u: №%s, %s"},
-        {"Ctrl+T: teleport to the cursor", "Ctrl+T — телепорт к курсору"},
-        {"not loaded (openRTS's devices)", "не загружена (приборы openRTS)"},
-        {"КЛУБ: platforms, crossings and limits in the next object line", "КЛУБ: платформы, переезды и ограничения в строке объекта"},
-        {"(as Brakes.dll's: one within 500 m in place of the target signal)", "(как у Brakes.dll: ближайший в пределах 500 м вместо целевого светофора)"},
-        {"(off: the line always shows the target signal and its distance)", "(выключено: в строке всегда целевой светофор и расстояние до него)"},
-        {"name (the map shows it)", "название (видно на карте)"},
-        {"Notes", "Заметки"},
-        {"Save the name and notes", "Сохранить название и заметки"},
-        {"everyone at the server sees them", "видно всем на сервере"},
         {"paused", "пауза"},
         {"playing", "в игре"},
         {"rolling (LOOSE)", "катится (LOOSE)"},
@@ -2594,16 +2498,11 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"(no name)", "(без названия)"},
         {"platform, %.0f m", "платформа, %.0f м"},
         {"siding, %.0f m", "запасной путь, %.0f м"},
+        {"platform", "платформа"},
         {"siding", "запасной путь"},
         {"Dispatcher (console)", "Диспетчер (пульт)"},
-        {"asking the server...", "запрос к серверу..."},
-        {"pick a route in the list (a double click sets it)", "выберите маршрут в списке (двойной щелчок задаёт его)"},
-        {"Show as a train signal", "Отображать как поездной"},
-        {"Do not show as a train signal", "Не отображать как поездной"},
-        {"Saved on the server, into its own folder (the installation is not touched).", "Сохраняется на сервере, в его папку (установка не трогается)."},
         {"Join as", "Войти как"},
-        {"The dispatcher's console of an openRTS server: the route's map and the console's window (trains, players, station routes, signals, time). On the server's own computer no password is needed; from another one the dispatcher password set in the server's window.",
-         "Пульт ДСП сервера openRTS: карта маршрута и окно пульта (поезда, игроки, станционные маршруты, сигналы, время). На компьютере сервера пароль не нужен, с другого — пароль диспетчера, заданный в окне сервера."},
+        {"The dispatcher's console of an openRTS server: the route's map and the console's window (trains, players, routes, signals, time). The server lets in a console from its own computer with any nick, from elsewhere the nicks given to it with --dispatcher.", "Пульт ДСП сервера openRTS: карта маршрута и окно пульта (поезда, игроки, маршруты, сигналы, время). С компьютера сервера пульт пускается с любым ником, с другого — только ники, указанные серверу через --dispatcher."},
         // The server's window (server/src/server_window.cpp).
         {"openRTS server", "Сервер openRTS"},
         {"Station routes", "Станционные маршруты"},
@@ -2613,8 +2512,6 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"time set to %s", "время установлено: %s"},
         {"the time is HH:MM or HH:MM:SS", "время пишется ЧЧ:ММ или ЧЧ:ММ:СС"},
         {"players: %zu", "игроков: %zu"},
-        {"players: %zu of %u", "игроков: %zu из %u"},
-        {"Places (0: no limit)", "Мест в игре (0 — без ограничения)"},
         {"Stop the server", "Остановить сервер"},
         {"Train %u (№%u), %zu cars", "Поезд %u (№%u), вагонов: %zu"},
         {"Give it to a player", "Отдать игроку"},
@@ -2933,20 +2830,53 @@ UiLanguage ui_language() noexcept {
     return current;
 }
 
+const char* branded(const char* text) {
+    if (!text || !*text) return text;
+    std::string value(text);
+    const auto erase_all = [&](const std::string_view needle) {
+        for (auto at = value.find(needle); at != std::string::npos; at = value.find(needle, at)) {
+            value.erase(at, needle.size());
+        }
+    };
+    for (const std::string_view label : {" (not as in RTS)", "(not as in RTS)", " (not as RTS)", "(not as RTS)",
+                                         " (not as in rts)", "(not as in rts)",
+                                         " (не как в РТС)", "(не как в РТС)", " (не как в RTS)", "(не как в RTS)",
+                                         " (не как в ртс)", "(не как в ртс)", " (не как в rts)", "(не как в rts)"}) {
+        erase_all(label);
+    }
+    erase_all("не как в ртс");
+    erase_all("не как в РТС");
+    erase_all("Не как в РТС");
+    const auto replace_all = [&](const std::string_view from, const std::string_view to) {
+        for (auto at = value.find(from); at != std::string::npos; at = value.find(from, at + to.size())) {
+            value.replace(at, from.size(), to);
+        }
+    };
+    replace_all("OpenRTS", "DTRE");
+    replace_all("openRTS", "DTRE");
+    if (value == text) return text;
+    static std::unordered_map<std::string, std::string> cache;
+    const auto [it, inserted] = cache.emplace(std::string(text), std::move(value));
+    return it->second.c_str();
+}
+
 const char* tr(const char* english) {
-    if (!english || current == UiLanguage::english) return english;
-    const auto& table = russian();
-    if (const auto it = table.find(english); it != table.end()) return it->second;
-    // "label##id": the label translated, the id kept (the UI thread only).
-    const std::string_view text(english);
-    const auto hashes = text.find("##");
-    if (hashes == std::string_view::npos || hashes == 0) return english;
-    const auto it = table.find(text.substr(0, hashes));
-    if (it == table.end()) return english;
-    static std::unordered_map<std::string, std::string> joined;
-    auto& slot = joined[std::string(text)];
-    if (slot.empty()) slot = std::string(it->second) + std::string(text.substr(hashes));
-    return slot.c_str();
+    if (!english) return english;
+    if (current != UiLanguage::english) {
+        const auto& table = russian();
+        if (const auto it = table.find(english); it != table.end()) return branded(it->second);
+        // "label##id": the label translated, the id kept (the UI thread only).
+        const std::string_view text(english);
+        const auto hashes = text.find("##");
+        if (hashes == std::string_view::npos || hashes == 0) return branded(english);
+        const auto it = table.find(text.substr(0, hashes));
+        if (it == table.end()) return branded(english);
+        static std::unordered_map<std::string, std::string> joined;
+        auto& slot = joined[std::string(text)];
+        if (slot.empty()) slot = std::string(it->second) + std::string(text.substr(hashes));
+        return branded(slot.c_str());
+    }
+    return branded(english);
 }
 
 std::string trf(const char* english, ...) {

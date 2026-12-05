@@ -329,6 +329,7 @@ Activity parse_activity(const std::string_view bytes) {
     activity.route_id = first(header->child("routeid"));
     activity.name = first(header->child("name"));
     activity.description = first(header->child("description"));
+    activity.type = first(header->child("activitytype"));
     activity.starts_in = first(header->child("activitystartsin"));
     activity.ends_in = first(header->child("activityendsin"));
     activity.start_time = parse_activity_time(first(header->child("activitystarts"))).value_or(activity.start_time);
@@ -367,6 +368,16 @@ Activity parse_activity(const std::string_view bytes) {
         activity.traffic_limits = std::move(limits);
     }
     read_block_points(parameter("globalblockpoints"), activity.global_block_points);
+    const auto fail_flag = [&](const std::string_view key) -> std::optional<bool> {
+        const auto* node = parameter(key);
+        if (!node) return std::nullopt;
+        return integer(node, 0) != 0;
+    };
+    activity.fail_on_derail = fail_flag("failactivityonderail");
+    activity.fail_on_coupling_break = fail_flag("failactivityoncouplingbreak");
+    activity.fail_on_forcing_junction = fail_flag("failactivityonforcingjunction");
+    activity.fail_on_passing_red_signal = fail_flag("failactivityonpassingredsignal");
+    activity.fail_on_passing_stop_signal = fail_flag("failactivityonpassingstopsignal");
     if (const auto* objects = root.child("staticobjects")) {
         for (const auto& node : objects->children) {
             if (node.name != "object") continue;

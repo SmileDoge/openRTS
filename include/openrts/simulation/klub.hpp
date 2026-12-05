@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <array>
 #include <cstdint>
@@ -120,6 +120,10 @@ struct KlubSettings {
     bool block_mode = false;     // BLOCK_MODE (the БЛОК's whistle codes)
     std::uint32_t screen_type = 0;  // KLUB_BILTYPE (2: the ЭП2К's screen)
     bool block_scale_150 = false;   // BLOCK_MODE 1: the БЛОК's bars to 150 km/h (else 300)
+    // openRTS: the locomotive has an ЭПК (NOEPK.json clears it). Without
+    // one the vigilance still whistles, but nothing vents the pipe through
+    // it and no ЭПК bit is written; the КОН and ТСКБМ stay.
+    bool epk_fitted = true;
     // openRTS: the top of the screen's own speed arcs (its "Скорость красная"
     // SECTOR's ValuesRange), 0 none: Brakes.dll's 150 / 300 then. The ЭП2Д's
     // screen goes to 140 while Brakes.dll counts to 150, so its red arc stood

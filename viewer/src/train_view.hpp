@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #ifdef OPENRTS_HAS_WGPU
 #include <array>
@@ -23,6 +23,7 @@
 
 #include <openrts/audio/audio_engine.hpp>
 #include <openrts/audio/interior_acoustics.hpp>
+#include <openrts/simulation/alsn.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/audio/sound_bank.hpp>
 #include <openrts/audio/sound_instance.hpp>
@@ -54,6 +55,7 @@
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/speed_limits.hpp>
 #include <openrts/simulation/tape.hpp>
+#include <openrts/simulation/cassette_recorder.hpp>
 #include <openrts/simulation/timetable.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
@@ -76,6 +78,7 @@
 
 namespace openrts::viewer {
 
+class CargoSystem;
 class CargoCatalog; // cargo_view.hpp
 
 // A consist from the content on the route: simulated (simulation::Train on a
@@ -152,7 +155,10 @@ public:
         float draw_distance = 0.0f;  // <= 0: no limit
         float shadow_range = 0.0f;
     };
-    void submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary& library, const SubmitView& view = {});
+    void submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary& library) {
+        submit(renderer, library, SubmitView{});
+    }
+    void submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary& library, const SubmitView& view);
     // The engineer into the driving cab's seat (--capture-cab); with
     // OPENRTS_CAB_LOOK_ADD=<yaw>,<pitch> (radians) his head turned so much.
     void enter_cab();
@@ -286,12 +292,13 @@ public:
     // The installation (MODS_OPENRTS, openrts.ini): the car menu keeps a
     // car type's distributor in a mod there.
     void set_install_root(std::filesystem::path root) { install_root_ = std::move(root); }
-    // Every train made from now on runs the realistic air (--realistic-air).
-    // --realistic-air: for this run, over the remembered choice.
-    void set_realistic_air(bool on) noexcept {
-        realistic_air_ = on;
-        realistic_air_loaded_ = true;
-    }
+    // The air is always the realistic one; --realistic-air is kept for
+    // older scripts and does nothing.
+    void set_realistic_air(bool on) noexcept { (void)on; }
+    // The brakes' preset of the start menu (brake_settings_ui.hpp): the
+    // fields a train made after this starts with; the Train window's own
+    // settings then go from there.
+    void set_brake_settings(const BrakeSettings& settings);
     // Switch `id` of the player's cab to `state` (--capture-switch).
     // 100000 + n: the cab's InteriorWindow n opened (state 1) or shut, as by
     // hand (not while its DLL keeps it as it is).
@@ -742,6 +749,12 @@ public:
     void tape_which();
     [[nodiscard]] bool tape_rolling() const noexcept { return tape_.recording(); }
     [[nodiscard]] const std::filesystem::path& tape_path() const noexcept { return tape_.path(); }
+    // The registration cassette: Ctrl+R inserts it into the driven locomotive
+    // and extracts it; KLUB_KASS starts and stops the recording. A locomotive
+    // without a cassette switch in its cab has no socket.
+    void cassette_key();
+    [[nodiscard]] bool cassette_recording() const noexcept;
+    [[nodiscard]] const std::filesystem::path& cassette_path() const noexcept { return cassette_path_; }
     // A train's exterior sound for the network (0x4639, 0x463D): per car the
     // discrete triggers it played since the last call (the group's
     // NonDistributableTriggers left out) and its Var1..Var8 and distance
@@ -832,6 +845,22 @@ public:
     [[nodiscard]] std::optional<dllhost::CarOutput> helper_output(std::size_t car);
     // A helper_output not sent: its triggers go with the next one.
     void helper_keep_triggers(std::size_t car, const dllhost::CarOutput& unsent);
+
+    // --- Double traction (openrts_feature_double_traction).
+    // Host: a guest's locomotive group, by its car keys, gets its own
+    // keyboard group and handles in the driven train. The guest's controls
+    // arrive in apply_guest_control().
+    [[nodiscard]] std::string add_guest_driver(const std::vector<std::uint32_t>& cars);
+    void remove_guest_driver();
+    void apply_guest_control(float throttle, int reverser, std::uint8_t brake, float independent, bool sanding,
+                             bool ep_brake, float ep_target);
+    [[nodiscard]] const std::shared_ptr<simulation::DriverHandles>& guest_handles() const noexcept { return guest_driver_; }
+    // Guest: view the coupled train as its driver, with a local handles block
+    // for the locomotive group `cars` (the host applies its controls). The
+    // view is the helper's (the host's cab stream); his own train waits.
+    [[nodiscard]] std::string drive_as_guest(std::uint64_t id, const std::vector<std::uint32_t>& cars);
+    void stop_driving_as_guest();
+    [[nodiscard]] bool guest_driver_mode() const noexcept { return guest_mode_; }
 
     // The world clock the DLLs read (RTS_VAR_TIME, RTS_ISNIGHT): the scene's
     // time of day, s since midnight, and whether the sky is at night.
@@ -970,6 +999,9 @@ public:
     // The view from inside his cab or salon: not while the car view has the
     // camera (F3).
     [[nodiscard]] bool viewing_inside() const noexcept { return engineer_.inside() && car_view_ == CarView::off; }
+    // The eye back from a screen of the cab the wheel took it to, smoothly
+    // (the * key: TME's CameraReset does the same).
+    void restore_screen_focus() { engineer_.release_focus(); }
     // The engineer sits in a cab's chair and the view is his.
     [[nodiscard]] bool seated_in_cab() const noexcept { return engineer_.mode() == Engineer::Mode::seated && car_view_ == CarView::off; }
     // F3: the camera orbits the train's first car, then its last, then back.
@@ -1006,7 +1038,25 @@ public:
     void follow_train(std::uint64_t id);
     // The route's signals, for the test drivers (next signal and its aspect).
     void set_signals(const simulation::SignalSystem* signals) noexcept { signals_ = signals; }
+    // The ALSN codes the track gives the trains (viewer_scene updates it).
+    void set_alsn(const simulation::AlsnSystem* alsn) noexcept { alsn_ = alsn; }
     [[nodiscard]] const simulation::SignalSystem* signals() const noexcept { return signals_; }
+    // The brakes' presets of the Train window: as RTS has them, the realistic
+    // air with every openRTS device, or the player's own (any of them changed
+    // by hand), remembered as brakes_custom and given back when chosen again.
+    struct BrakeSet {
+        bool realistic = false; // realistic_air
+        int dll_air = 0;        // DllAir
+        bool gauges = false;    // gauges_openrts_air
+        int rails = 0;          // rails
+        bool limit = false;     // limit_brake_force
+        bool stability = false; // distributor_stability
+        int condition = 0;      // brake_condition (0: none)
+        int pressing = 100;     // brake_pressing, %
+        bool operator==(const BrakeSet&) const = default;
+    };
+    [[nodiscard]] BrakeSet brake_set() const noexcept;
+    void apply_brake_set(const BrakeSet& set);
     // Text about train `id`'s path: leg, reserved way, what it waits for.
     [[nodiscard]] std::string path_status(std::uint64_t id) const;
     // RTS's information keys (docs/reverse/dispatcher.md): F5 a page of the
@@ -1018,10 +1068,11 @@ public:
     void toggle_stations_panel() noexcept { stations_panel_ = !stations_panel_; }
     // Ctrl+F4: the profile strip at the top (profile_strip.hpp); remembered as profile_strip.
     void toggle_profile_strip();
-    // F4: a small card of what the driver looks at most (openRTS; like
-    // RTS's old F4 in spirit, not its look): time, speed, limit now and
-    // next, the signal ahead.
-    void toggle_drive_card();
+    // F4: the driver's summary (TME's DrivingHudWindow, the design's
+    // 382x511 panel at the top right): moving or standing, the speed and
+    // its limit, the acceleration, the pressures, the next signal and
+    // platform, the time and the frame rate.
+    void toggle_drive_panel();
     // The names of signal objects (the route database's), for the F4 panel.
     void set_signal_names(std::function<std::string(std::uint32_t object)> names) { signal_names_ = std::move(names); }
     void draw_hud();
@@ -1281,6 +1332,10 @@ private:
     // The cab's switch frames and display values one step back (CabView::Blend).
     std::vector<float> cab_switch_frames_before_, cab_display_values_before_;
     std::size_t cab_before_car_ = SIZE_MAX;
+    // The air the cab's gauges showed one simulation step back: the model's
+    // air is read at 20 Hz, so without this the needles stepped with it.
+    CabView::AirGauges cab_air_before_;
+    bool cab_air_before_valid_ = false;
     std::string save_when_placed_;
     std::array<char, 64> situation_name_{}; // the Train window's name for a situation to save
     int situation_choice_ = -1;
@@ -1362,6 +1417,8 @@ private:
     simulation::TrackNetwork* network_ = nullptr;
     std::string consist_;
     std::vector<std::unique_ptr<formats::WagonDefinition>> stock_;
+    std::unique_ptr<CargoSystem> cargo_;
+    std::vector<std::array<float, 3>> cargo_centres_;
     [[nodiscard]] static glm::mat4 car_light_local(const formats::LightDefinition& light, const formats::LightState& s, bool turned);
     // The inspector's held light (hold_car_light): its type, light, State.
     const formats::WagonDefinition* held_light_type_ = nullptr;
@@ -1383,6 +1440,7 @@ private:
     // without voltage (a neutral section) or none; 50 off electrified routes.
     float alsn_frequency_ = 0.0f;
     const simulation::SignalSystem* signals_ = nullptr;
+    const simulation::AlsnSystem* alsn_ = nullptr; // the codes the track gives
     std::uint64_t follow_id_ = 0;
     std::size_t spawned_ = 0;
     std::uint32_t numbered_trains_ = 0; // RTS's train counter for car numbers
@@ -1411,7 +1469,7 @@ private:
     // The profile strip (Ctrl+F4): built again every second, or when its
     // span or shift goes past what was built.
     std::optional<bool> profile_strip_on_;
-    std::optional<bool> drive_card_on_; // F4, remembered
+    std::optional<bool> drive_panel_on_; // F4, remembered
     std::unique_ptr<ProfileStrip> profile_strip_;
     simulation::TrackProfile profile_;
     std::vector<simulation::TrackProfileElement> profile_elements_; // the track's own (TrackProfile::elements)
@@ -1434,14 +1492,22 @@ private:
         float pivot_x = 0.0f; // 0: anchored by the left edge, 1: by the right one
         bool loaded = false;
         bool dragging = false;
+        // The plate's state for this frame: its style is pushed around the
+        // window and the plate itself is drawn behind the content.
+        bool plate = false;
+        bool font = false;
+        float plate_alpha = 1.0f;
     };
     HudPanel car_info_place_{.key = "hud_car_info"};
     HudPanel limits_place_{.key = "hud_limits", .pivot_x = 1.0f};
-    HudPanel drive_card_place_{.key = "hud_drive_card", .pivot_x = 1.0f};
     HudPanel stations_place_{.key = "hud_stations", .pivot_x = 1.0f};
     HudPanel drive_place_{.key = "hud_drive", .pivot_x = 1.0f};
     // Starts a panel window at its place; false when it is not drawn.
-    bool begin_panel(const char* id, HudPanel& place, float default_x, float default_y);
+    // `bg_alpha` is the plate's opacity, 0: the panel draws its own plate
+    // (the driver's summary). A non-zero `fixed_width`/`fixed_height` pins
+    // the window (the car pages: their columns must not resize it).
+    bool begin_panel(const char* id, HudPanel& place, float default_x, float default_y, float bg_alpha = 1.0f,
+                     float fixed_width = 0.0f, float fixed_height = 0.0f);
     void end_panel(HudPanel& place);
     std::shared_ptr<simulation::DriverHandles> driver_;
     // The player's train runs locomotive DLLs (legacy_cab.hpp).
@@ -1663,6 +1729,23 @@ private:
     simulation::TapeRecorder tape_;
     std::uint32_t tape_car_key_{};
     float tape_signal_distance_{};
+    // The registration cassette recorder. Its file goes to DTRE_TAPES in the
+    // game root; a key comes from OPENRTS_CASSETTE_KEY or cassette.key.
+    simulation::CassetteRecorder cassette_recorder_;
+    bool cassette_inserted_{};
+    std::uint32_t cassette_car_key_{};
+    std::filesystem::path cassette_path_;
+    std::string cassette_last_error_;
+    double cassette_clock_s_{};
+    double cassette_signal_due_s_{};
+    double cassette_max_speed_kmh_{};
+    double cassette_distance_m_{};
+    double cassette_start_travelled_{};
+    [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> cassette_car() const;
+    bool start_cassette(std::size_t u, std::size_t i);
+    void stop_cassette();
+    void update_cassette();
+    void fill_cassette_snapshot(simulation::CassetteSnapshot& snapshot, std::size_t u, std::size_t i);
     // The unit and car the tape rolls on, if they are still in the game.
     [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> tape_car() const;
     // The car he drives in the driven unit (SIZE_MAX: none).
@@ -1719,6 +1802,11 @@ private:
     std::unique_ptr<LegacyCab> helper_cab_;                    // the helper's hands on them
     bool helper_enter_pending_ = false;                        // into the engineer's cab once it loads
     std::vector<HelperHand> helper_hands_;
+    // Double traction: the host's attached guest group, or the guest's own
+    // control block (guest_mode_). The keys are the group's cars.
+    std::shared_ptr<simulation::DriverHandles> guest_driver_;
+    std::vector<std::uint32_t> guest_keys_;
+    bool guest_mode_ = false;
     // The engineer's: the cab triggers for his helpers since the last
     // stream, by car, while one watches it (helper_clock_).
     std::map<std::size_t, std::vector<std::uint16_t>> helper_triggers_;
@@ -1786,6 +1874,11 @@ private:
     std::size_t keep_in_companion(const Car& car, const std::function<std::string(std::string_view)>& edit,
                                   const std::function<void(formats::WagonDefinition&)>& apply, bool& listed, std::string& error);
     glm::vec3 look_{0.0f, 0.0f, 1.0f}; // the camera's direction, for the cab labels
+    // The frame's view this frame (the window's, from ViewerCamera): the
+    // aspect and the vertical field of view drawn, radians. The wheel on a
+    // screen fits it into the frame with them (cab_screen_focus).
+    float frame_aspect_ = 16.0f / 9.0f;
+    float frame_fov_ = 0.85f;
     // Outside he collides with the world's objects and stands on them
     // (platforms, ballast, bridges), or only with the ground and the trains.
     bool walk_objects_ = true;
@@ -1862,11 +1955,10 @@ private:
     std::uint32_t flat_random_ = 0x9E3779B9u;
     [[nodiscard]] float flat_uniform(float low, float high);
     int substeps_ = 1;
-    // openRTS realistic air for every train (BrakeModel::realistic):
-    // remembered as realistic_air (the panel's checkbox, the launcher's),
-    // read at the first train; never by itself in a network game.
-    mutable bool realistic_air_ = false;
-    mutable bool realistic_air_loaded_ = false;
+    // The running resistance (simulation::ResistanceModel::ptr) and the
+    // wheelsets' own slip (TrainSettings::axle_dynamics).
+    mutable bool ptr_resistance_ = false;
+    mutable bool axle_dynamics_ = false;
     // The RTS model with a distributor's stability (TrainSettings), remembered
     // as distributor_stability; read at the first train.
     mutable bool distributor_stability_ = false;
@@ -1890,10 +1982,18 @@ private:
     // Each engine's Brakes.dll parameters (trainplugin::brakes_parameters).
     mutable std::unordered_map<const formats::EngineDefinition*, trainplugin::BrakesParameters> brakes_parameters_;
     [[nodiscard]] const trainplugin::BrakesParameters& brakes_parameters_of(const formats::EngineDefinition& engine) const;
+    // Each engine's speed recorder parameters (trainplugin::recorder_parameters),
+    // for the F4 panel's vigilance lamp (`SL_PSS`).
+    mutable std::unordered_map<const formats::EngineDefinition*, trainplugin::RecorderParameters> recorder_parameters_;
+    [[nodiscard]] const trainplugin::RecorderParameters& recorder_parameters_of(const formats::EngineDefinition& engine) const;
     // The cab's air gauges (DTM, DTC1/2, DGR) from the realistic air's model
     // (CabView::AirGauges); remembered as gauges_openrts_air, on by default.
     mutable bool gauges_air_ = true;
     mutable bool gauges_air_loaded_ = false;
+    // The realistic air is the only brake model (TrainSettings has none):
+    // kept for the presets' bookkeeping, always on.
+    bool realistic_air_ = true;
+    bool realistic_air_loaded_ = false;
     [[nodiscard]] std::optional<CabView::AirGauges> air_gauges(const Unit& unit, std::size_t car) const;
     // The rails' state for the adhesion (simulation::RailCondition): 0 as
     // RTS, 1 by the weather (rain wet, snow snow), 2 dry, 3 wet, 4 snow, 5
@@ -1916,6 +2016,7 @@ private:
     // brake_condition and brake_pressing; read with the rails.
     int brake_condition_ = 0;
     int brake_pressing_ = 100;
+    std::string brake_custom_code_; // the player's own brake set, as brake_set_code() wrote it
     // The brakes' section (brake_settings_ui.hpp): its settings taken, and
     // what the driven train has now.
     void apply_brake_settings(const BrakeSettings& settings);
@@ -1942,6 +2043,7 @@ private:
         bool operator==(const BrakeControls&) const = default;
     };
     BrakeControls brake_log_last_;
+    [[nodiscard]] BrakeControls brake_controls_at(std::size_t unit, std::size_t car) const;
     void open_brake_log();
     void close_brake_log();
     void log_brakes(double dt);

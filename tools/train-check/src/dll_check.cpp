@@ -1,4 +1,4 @@
-// openrts-train-check <root> --dll <TRAINSET folder> <eng|wag>[!] ... [--script <file>] [--seconds <s>]
+﻿// openrts-train-check <root> --dll <TRAINSET folder> <eng|wag>[!] ... [--script <file>] [--seconds <s>]
 //
 // Runs legacy RTS locomotive DLLs through openrts-dllhost32 on a straight
 // level test track: the consist is the named .eng / .wag files of one
@@ -461,13 +461,13 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
             std::fprintf(stderr, "%s/%s: %s\n", entry.folder.c_str(), name.c_str(), def->error.c_str());
             return 2;
         }
-        setups.push_back({.definition = def.get(), .flipped = flipped}); // (was {def, flipped, 0}: the flip went into the id)
+        setups.push_back({.definition = def.get(), .flipped = flipped, .handbrake = 0.0f});
         const auto n = static_cast<std::uint32_t>(legacy.size() + 1);
         legacy.push_back({def.get(), path, n, n}); // uid, key
         stock.push_back(std::move(def));
     }
     const auto cache = std::filesystem::temp_directory_path() / "openrts-cache";
-    auto consist = trainplugin::LegacyConsist::create(vfs, cache, legacy, root / "RTS", &error);
+    auto consist = trainplugin::LegacyConsist::create(vfs, cache, legacy, trainplugin::legacy_program_folder(root), &error);
     if (consist && consist->without_brakes_dll()) std::printf("Brakes.dll not loaded on %zu cars\n", consist->without_brakes_dll());
     if (!consist) {
         std::fprintf(stderr, "legacy DLLs: %s\n", error.c_str());
@@ -500,7 +500,6 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
     consist->set_own_klub(klub_own);
     if (klub_own) std::printf("openRTS's КЛУБ in place of Brakes.dll's\n");
     if (air != trainplugin::DllAir::rts) {
-        train.set_brake_model(simulation::BrakeModel::realistic);
         std::printf("realistic air, %s\n", air == trainplugin::DllAir::own_valve ? "openRTS's valve over Brakes.dll" : "the DLL's valve");
     }
     if (own_brakes) {

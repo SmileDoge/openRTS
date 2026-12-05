@@ -506,6 +506,14 @@ void update(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sou
 // _Run's ЭПК part: the timer, the whistle, the trip; the aspect changes; КОН.
 void epk(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sounds& sound, KlubOutput& out) {
     const float dt = in.dt;
+    // ТСКБМ runs before this part and may already have vented: its vent is
+    // not the ЭПК's and stays without one.
+    const bool vent_before = out.vent;
+    if (!k.epk_fitted) {
+        // A saved trip must not stick on a locomotive without an ЭПК.
+        s.epk_bit = false;
+        out.epk_bit_written = true;
+    }
     if (in.epk_key) {
         const std::uint32_t seen = in.powered ? s.signal.aspect[0] : 0u;
         if (!in.powered && s.timer < 5.0f) s.timer = 5.0f;
@@ -520,11 +528,22 @@ void epk(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sounds
             s.timer += dt;
             if (s.timer >= 5.0f && s.timer - dt < 5.0f) sound.whistle(true);
             if (s.timer > 12.0f || (s.flags & f::epk_vented)) {
-                s.timer = 45.0f;
-                s.device |= d::kon;
-                s.flags |= f::epk_vented;
-                s.epk_bit = true;
-                out.epk_bit_written = true;
+                if (k.epk_fitted) {
+                    s.timer = 45.0f;
+                    s.device |= d::kon;
+                    s.flags |= f::epk_vented;
+                    s.epk_bit = true;
+                    out.epk_bit_written = true;
+                } else {
+                    // No ЭПК (NOEPK.json): the vigilance has run out, but
+                    // there is no valve to vent the pipe. A vent of another
+                    // device (ТСКБМ) keeps its timer; otherwise keep the
+                    // timer under the trip so a saved vent does not stick.
+                    if (!vent_before && s.timer > 11.9f) s.timer = 11.9f;
+                    s.flags &= ~f::epk_vented;
+                    s.epk_bit = false;
+                    out.epk_bit_written = true;
+                }
             }
         }
         if (s.epk_aspect != seen && in.powered) {
@@ -566,7 +585,7 @@ void epk(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sounds
         s.kon_vented = false;
         s.timer = 0.0f;
     }
-    out.vent = s.timer >= 12.0f || s.kon_vented;
+    out.vent = vent_before || (k.epk_fitted && s.timer >= 12.0f) || s.kon_vented;
 }
 
 // ТСКБМ (after the КЛУБ's permitted speed): while its switch is on, on the

@@ -2332,6 +2332,68 @@ std::optional<HelperInput> decode_helper_input(const ByteView body) {
     return i;
 }
 
+Bytes encode_driver_seat(const DriverSeat& seat) {
+    WireWriter w;
+    w.u32(seat.train);
+    w.u32(seat.user);
+    w.u8(seat.active ? 1 : 0);
+    w.u16(static_cast<std::uint16_t>((std::min)(seat.cars.size(), std::size_t{0xFFFF})));
+    for (const auto key : seat.cars) w.u32(key);
+    return w.take();
+}
+
+std::optional<DriverSeat> decode_driver_seat(const ByteView body) {
+    DriverSeat seat;
+    bool ok = false;
+    (void)parse_body(body, [&](WireReader& r) {
+        seat.train = r.u32();
+        seat.user = r.u32();
+        seat.active = r.u8() != 0;
+        const auto count = r.u16();
+        if (count > 4096) return;
+        seat.cars.reserve(count);
+        for (std::uint16_t i = 0; i < count; ++i) seat.cars.push_back(r.u32());
+        ok = r.ok();
+    });
+    if (!ok || !seat.train) return std::nullopt;
+    return seat;
+}
+
+Bytes encode_driver_control(const DriverControl& control) {
+    WireWriter w;
+    w.u32(control.train);
+    w.u32(control.seq);
+    w.f32(control.throttle);
+    w.u8(static_cast<std::uint8_t>(control.reverser));
+    w.u8(control.brake);
+    w.f32(control.independent);
+    w.u8(static_cast<std::uint8_t>((control.sanding ? 1 : 0) | (control.ep_brake ? 2 : 0)));
+    w.f32(control.ep_target);
+    return w.take();
+}
+
+std::optional<DriverControl> decode_driver_control(const ByteView body) {
+    DriverControl control;
+    bool ok = false;
+    (void)parse_body(body, [&](WireReader& r) {
+        control.train = r.u32();
+        control.seq = r.u32();
+        control.throttle = r.f32();
+        control.reverser = static_cast<std::int8_t>(r.u8());
+        control.brake = r.u8();
+        control.independent = r.f32();
+        const auto flags = r.u8();
+        control.sanding = (flags & 1) != 0;
+        control.ep_brake = (flags & 2) != 0;
+        control.ep_target = r.f32();
+        ok = r.ok();
+    });
+    if (!ok || !control.train || control.reverser < -1 || control.reverser > 1 || control.brake > 6 ||
+        !std::isfinite(control.throttle) || !std::isfinite(control.independent) || !std::isfinite(control.ep_target))
+        return std::nullopt;
+    return control;
+}
+
 double front_distance(const SnapshotTrain& train) {
     if (train.cars.empty()) return 0.0;
     if (train.pos && !train.pos->cars.empty()) {

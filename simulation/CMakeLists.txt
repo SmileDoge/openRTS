@@ -1,6 +1,7 @@
 add_library(openrts_simulation STATIC
     src/simulation.cpp
     src/track_geometry.cpp
+    src/derailment.cpp
     src/track_network.cpp
     src/rail_joints.cpp
     src/body_motion.cpp
@@ -14,10 +15,12 @@ add_library(openrts_simulation STATIC
     src/klub_screen.cpp
     src/saut.cpp
     src/recorder.cpp
+    src/cassette_recorder.cpp
     src/milepost.cpp
     src/electronic_map.cpp
     src/station_routes.cpp
     src/driver_valve.cpp
+    src/brake_crane_395.cpp
     src/track_profile.cpp
     src/track_traveller.cpp
     src/train.cpp
@@ -27,6 +30,7 @@ add_library(openrts_simulation STATIC
     src/car_reflect.cpp
     src/realistic_air.cpp
     src/signals.cpp
+    src/alsn.cpp
     src/train_route.cpp
     src/dispatcher.cpp
     src/speed_limits.cpp
@@ -37,6 +41,7 @@ add_library(openrts_simulation STATIC
     src/tape.cpp
     src/timetable.cpp
     src/savpe.cpp
+    src/cassette_recorder.cpp
     src/cargo.cpp)
 openrts_configure_target(openrts_simulation)
 target_link_libraries(openrts_simulation PUBLIC openrts_core openrts_formats openrts_reflect PRIVATE openrts_script)

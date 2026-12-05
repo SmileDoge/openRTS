@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // The player's train when its locomotives run legacy RTS DLLs
 // (docs/train-dll.md): owns the LegacyConsist, puts its controllers on the

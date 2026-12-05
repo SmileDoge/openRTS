@@ -1,4 +1,4 @@
-#include "net_session.hpp"
+﻿#include "net_session.hpp"
 
 #include <openrts/net/datagram.hpp>
 
@@ -516,6 +516,7 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
     move_trains(network, trains, t);
     if (!handover_pending_.empty()) put_handovers(trains);
     helper_streams(trains, t);
+    send_driver_control(trains, t);
     if (!paused_) send_own(trains, t);
     send_states(trains, t);
     // What our electric trains drew, to the dispatchers (0x4649, every 2 s
@@ -1291,6 +1292,19 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         }
         return;
     }
+    case P(net::Package::openrts_driver_seat): {
+        const auto seat = net::decode_driver_seat(body);
+        if (seat) driver_seat_note(*seat, trains);
+        return;
+    }
+    case P(net::Package::openrts_driver_control): {
+        // A guest's controls for his group: we own the train he drives.
+        const auto control = net::decode_driver_control(body);
+        if (!control || !owned_.contains(control->train) || !trains.guest_handles()) return;
+        trains.apply_guest_control(control->throttle, control->reverser, control->brake, control->independent,
+                                   control->sanding, control->ep_brake, control->ep_target);
+        return;
+    }
     default:
         ++not_handled_[package.id];
         return;
@@ -1624,6 +1638,67 @@ std::size_t NetSession::handover_seat(const std::uint32_t server_train) const {
     return SIZE_MAX;
 }
 
+void NetSession::driver_seat_note(const net::DriverSeat& seat, TrainView& trains) {
+    if (!seat.active) {
+        if (driver_seat_ && driver_seat_->train == seat.train) {
+            if (owned_.contains(seat.train))
+                trains.remove_guest_driver();
+            else
+                trains.stop_driving_as_guest();
+            driver_seat_.reset();
+        } else {
+            trains.remove_guest_driver();
+        }
+        return;
+    }
+    if (owned_.contains(seat.train)) {
+        // Host: the guest's cars are in our train after the coupling.
+        driver_seat_ = DriverSeat{.train = seat.train, .cars = seat.cars};
+        if (const auto problem = trains.add_guest_driver(seat.cars); !problem.empty())
+            note(std::string("double traction: ") + problem);
+        else
+            std::cout << "net: double traction: a guest keeps " << seat.cars.size() << " car(s)" << std::endl;
+        return;
+    }
+    // Guest: the coupled train is another client's. Its view may come with
+    // the coupling package; drive it as soon as it is here.
+    const auto view = view_train(seat.train);
+    if (!view) {
+        note("double traction: the coupled train is not here yet");
+        return;
+    }
+    if (helping_view_) {
+        trains.stop_helping();
+        helping_view_ = false;
+    }
+    driver_seat_ = DriverSeat{.train = seat.train, .cars = seat.cars};
+    if (const auto problem = trains.drive_as_guest(view, seat.cars); !problem.empty()) {
+        note(std::string("double traction: ") + problem);
+        driver_seat_.reset();
+    } else {
+        std::cout << "net: double traction: driving our locomotive group of train " << seat.train << std::endl;
+    }
+}
+
+void NetSession::send_driver_control(TrainView& trains, const double t) {
+    if (!driver_seat_ || owned_.contains(driver_seat_->train) || !connection_) return;
+    if (t < driver_seat_->next_control) return;
+    const auto& handles = trains.guest_handles();
+    if (!handles) return;
+    net::DriverControl control;
+    control.train = driver_seat_->train;
+    control.seq = ++driver_seat_->seq;
+    control.throttle = static_cast<float>(handles->throttle);
+    control.reverser = static_cast<std::int8_t>(handles->reverser);
+    control.brake = static_cast<std::uint8_t>(handles->brake);
+    control.independent = handles->independent;
+    control.sanding = handles->sanding;
+    control.ep_brake = handles->ep_brake;
+    control.ep_target = handles->ep_target;
+    connection_->send(net::id(net::Package::openrts_driver_control), net::encode_driver_control(control));
+    driver_seat_->next_control = t + 0.1;
+}
+
 void NetSession::helper_streams(TrainView& trains, const double t) {
     if (!connection_ || paused_) return;
     if (!test_asked_ && openrts_server_) {
@@ -1939,8 +2014,12 @@ void NetSession::coupled(const net::Coupling& c, simulation::TrackNetwork& netwo
         remotes_.erase(b);
     } else if (const auto mine = owned_.find(c.b); mine != owned_.end()) {
         b_cars = mine->second.record.cars; // ours, though the server took it first (0x4601)
-        take_off(c.b, mine->second, trains);
-        owned_.erase(mine);
+        // Double traction: our own train waits here (standing, remembered by
+        // TrainView::help) and comes back after the coupling is undone.
+        if (!(driver_seat_ && driver_seat_->train == c.a)) {
+            take_off(c.b, mine->second, trains);
+            owned_.erase(mine);
+        }
     } else {
         return;
     }
@@ -2530,6 +2609,9 @@ void NetSession::send_own(TrainView& trains, const double now) {
     }
     for (auto& [id, own] : owned_) {
         if (own.train == 0 || own.waiting) continue;
+        // Double traction: a guest's own train waits standing; its physics
+        // is the host's train's now, not ours.
+        if (driver_seat_ && !owned_.contains(driver_seat_->train)) continue;
         const auto* train = trains.find_train(own.train);
         if (!train || !train->placed()) continue;
         // The position: every 1.5 s while it moves, at once when it starts,

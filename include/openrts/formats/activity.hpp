@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -197,6 +198,7 @@ struct Activity {
     std::string route_id;
     std::string name;
     std::string description;
+    std::string type;      // ActivityType
     std::string starts_in; // ActivityStartsIn: the place it starts in
     std::string ends_in;
     std::int32_t start_time = 12 * 3600; // ActivityStarts, s into the day
@@ -225,6 +227,12 @@ struct Activity {
     std::vector<ActivityEvent> global_events; // GlobalEvents
     std::vector<ActivityMenu> menus;          // ActivityMenus
     std::vector<ActivityObject> objects;      // StaticObjects
+    // FailActivityOn*: absent when the file does not say.
+    std::optional<bool> fail_on_derail;
+    std::optional<bool> fail_on_coupling_break;
+    std::optional<bool> fail_on_forcing_junction;
+    std::optional<bool> fail_on_passing_red_signal;
+    std::optional<bool> fail_on_passing_stop_signal;
     std::string error;
 
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
@@ -238,6 +246,12 @@ struct Activity {
 };
 
 [[nodiscard]] Activity parse_activity(std::string_view bytes);
+
+// The scenario as an .act file (UTF-16 LE with a BOM, CRLF line ends).
+[[nodiscard]] std::string write_activity(const Activity& activity);
+// Writes it over path, keeping the previous file as path.bak (an existing
+// file is never left half-written).
+[[nodiscard]] bool save_activity(const std::filesystem::path& path, const Activity& activity, std::string& error);
 
 // "h:m[:s]" as seconds (nullopt: not a time).
 [[nodiscard]] std::optional<std::int32_t> parse_activity_time(std::string_view text);

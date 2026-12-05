@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // The "realistic air" brake model (openRTS option, never with Legacy on;
 // docs/train.md "Proposal: realistic pneumatics"): the brake pipe as a flow
@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include <openrts/simulation/auto_mode.hpp>
 #include <openrts/simulation/distributor.hpp>
 #include <openrts/simulation/train.hpp>
 
@@ -23,6 +24,8 @@ struct AirCar {
     bool braking = false;     // an application is in progress (quick service done)
     bool emergency = false;   // the accelerator fired
     float reference{};        // 483: control chamber РК; 292: the ЗР when the application began
+    float zk{};               // 483: the spool chamber's pressure, atm
+    float kdr{};              // 483: the extra chamber's pressure, atm
     float last_pipe{};        // pipe at the last sub-step (rate detection)
     float wave = -1.0f;       // s until the emergency front reaches this car (< 0: not coming)
     // The emergency front that reached it last and the one coming (ids, 0
@@ -48,7 +51,10 @@ struct AirCar {
     float ep_chamber{};
     bool ep_side = false;
     float pipe_low{}; // 483: the pipe's lowest while braking
-    float channel{};  // its ТЦ channel (DistributorState::channel)
+    // The 418's channels: an application's one additional discharge, and the
+    // ТЦ channel that keeps its target with the cylinder let off outside.
+    bool discharge_418 = false;
+    float channel{};
     // The 265А-1 auto mode (auto_mode.hpp): the control line its 483 fills
     // (atm; < 0: the car not under the auto mode now) and the load its
     // damper has set (< 0: none yet).
@@ -57,6 +63,9 @@ struct AirCar {
     // ORTSBrakeDistributor: the car's own distributor in Luau (null: the
     // built-in one; also after a script error, reported once).
     std::shared_ptr<ScriptDistributor> script;
+    // The freight 483's auto mode (АР-265), between the distributor and the
+    // real brake cylinder. Uninitialized on the other cars.
+    AutoMode265 auto_mode;
 };
 
 // What the model needs to know about car i's neighbours and engines.

@@ -1,4 +1,4 @@
-// openrts-train-check <installation root> [--run]
+﻿// openrts-train-check <installation root> [--run]
 //
 // Reads every consist of TRAINS/CONSISTS_RTS and TRAINS/CONSISTS (as RTS
 // does), resolves and parses every engine and wagon they use, and reports
@@ -166,7 +166,6 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     }
     auto network = simulation::straight_test_track(length + 2000.0);
     simulation::Train train(cars);
-    if (realistic) train.set_brake_model(simulation::BrakeModel::realistic);
     train.set_freight_auto_mode(auto_mode);
     if (condition > 0) train.set_brake_condition(condition, 1u);
     std::string error;
@@ -458,10 +457,11 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
 
 int brake_test(const core::Vfs& vfs, const std::vector<core::VirtualPath>& consists, const double speed_kmh,
                std::vector<std::string> names) {
-    // --realistic among the names: openRTS realistic air instead of RTS's model.
+    // --realistic among the names: accepted for older scripts, the air is always the realistic one.
     const auto realistic_flag = std::find(names.begin(), names.end(), "--realistic");
     const bool realistic = realistic_flag != names.end();
     if (realistic) names.erase(realistic_flag);
+    (void)realistic;
     // --limit-brakes: TrainSettings::limit_brake_force.
     const auto limit_flag = std::find(names.begin(), names.end(), "--limit-brakes");
     const bool limit_brakes = limit_flag != names.end();
@@ -516,7 +516,6 @@ int brake_test(const core::Vfs& vfs, const std::vector<core::VirtualPath>& consi
     }
     auto network = simulation::straight_test_track(length + 80000.0);
     simulation::Train train(cars);
-    if (realistic) train.set_brake_model(simulation::BrakeModel::realistic);
     train.set_rails(rails);
     train.set_limit_brake_force(limit_brakes);
     std::string error;

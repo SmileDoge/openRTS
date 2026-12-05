@@ -214,8 +214,11 @@ void Dispatcher::update(const std::span<const Train* const> trains) {
                 head = (std::max)(*at_front, *at_rear);
                 tail = (std::min)(*at_front, *at_rear);
             } else {
-                front_leads = at_front.has_value();
-                head = at_front ? *at_front : *at_rear;
+                // One end is off the leg: the train's front has run past the
+                // leg's end (or its tail is still short of the start). Keep the
+                // orientation the train has: turning it around here would make
+                // the driver run back along the path it has just covered.
+                head = at_front ? *at_front : *at_rear + train->length();
                 tail = (std::max)(0.0, head - train->length());
             }
             return true;
@@ -392,9 +395,21 @@ void Dispatcher::reserve(Follower& f, const Train& train, const std::span<const 
             break;
         }
         if (!state->occupied) {
-            state->selected = pass.branch;
-        } else if (state->selected != pass.branch) {
-            // Under another train and set the other way.
+            if (state->selected != pass.branch && !network_->throw_junction(pass.junction, pass.branch, f.id)) {
+                p.authority = pass.distance;
+                p.blocked_at = pass.junction;
+                blocked = j;
+                break;
+            }
+            if (!state->settled()) {
+                // The blades are still moving: wait at the junction.
+                p.authority = pass.distance;
+                p.blocked_at = pass.junction;
+                blocked = j;
+                break;
+            }
+        } else if (state->selected != pass.branch || !state->settled()) {
+            // Under another train and set the other way, or still moving.
             p.authority = pass.distance;
             p.blocked_at = pass.junction;
             blocked = j;

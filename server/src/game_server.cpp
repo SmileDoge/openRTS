@@ -1,4 +1,4 @@
-#include <openrts/server/game_server.hpp>
+﻿#include <openrts/server/game_server.hpp>
 
 #include <openrts/net/datagram.hpp>
 
@@ -2920,7 +2920,6 @@ bool GameServer::regroup_dlls(Train& t, const DllStates& states, const bool fres
             return false;
         }
     } else {
-        t.run.train->set_brake_model(simulation::BrakeModel::realistic);
         trainplugin::LegacyConsist::set_without_brakes_dll(true);
         // A train just taken starts as its record says (0 cold, 1 on, else
         // running), as a player's openRTS starts it (NetSession, TrainView):

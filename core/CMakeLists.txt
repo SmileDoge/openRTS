@@ -1,5 +1,6 @@
-add_library(openrts_core STATIC
+﻿add_library(openrts_core STATIC
     src/core.cpp
+    src/crypto.cpp
     src/directory_watcher.cpp
     src/installation.cpp
     src/json5.cpp
@@ -15,6 +16,9 @@ set(OPENRTS_BUILD_LABEL "" CACHE STRING "Shown after the version in the windows'
 set_source_files_properties(src/core.cpp PROPERTIES COMPILE_DEFINITIONS
     "OPENRTS_VERSION=\"${PROJECT_VERSION}\";OPENRTS_BUILD_LABEL=\"${OPENRTS_BUILD_LABEL}\"")
 target_link_libraries(openrts_core PUBLIC openrts_profile PRIVATE ZLIB::ZLIB ${OPENRTS_ZSTD_TARGET})
+if(WIN32)
+    target_link_libraries(openrts_core PRIVATE bcrypt)
+endif()
 if(OPENRTS_ZSTD_INCLUDE_DIR)
     target_include_directories(openrts_core SYSTEM PRIVATE "${OPENRTS_ZSTD_INCLUDE_DIR}")
 endif()

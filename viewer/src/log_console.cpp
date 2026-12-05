@@ -1,4 +1,4 @@
-#include "log_console.hpp"
+﻿#include "log_console.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -18,6 +18,7 @@
 #include <openrts/ui/layout.hpp>
 #endif
 
+#include "hud_style.hpp"
 #include "ui_text.hpp"
 
 namespace openrts::viewer {
@@ -247,12 +248,15 @@ void draw_log_console(LogConsole& console) {
     }
     ImGui::SetNextWindowSize({860.0f, 420.0f}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos({40.0f, 60.0f}, ImGuiCond_FirstUseEver);
-    if (console.editor) ui::dockable_next_window();
-    const std::string title = std::string(console.editor ? tr("Log") : tr("Console (Ctrl+F2): the game's messages")) + "###console";
-    if (!ImGui::Begin(title.c_str(), console.editor ? nullptr : &console.open)) {
+    hud::push_window_style(20.0f, 16.0f, true);
+    ImGui::SetNextWindowBgAlpha(0.96f);
+    const std::string title = std::string(tr("Console (Ctrl+F2): the game's messages")) + "###console";
+    if (!ImGui::Begin(title.c_str(), &console.open, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
+        hud::pop_window_style();
         return;
     }
+    hud::push_window_font();
     const auto counts = log_counts();
     const char* shown[] = {tr("Everything"), tr("Warnings and errors"), tr("Errors")};
     ImGui::SetNextItemWidth(200.0f);
@@ -417,7 +421,9 @@ void draw_log_console(LogConsole& console) {
         if (console.follow && !console.choosing && ImGui::GetScrollY() < ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
     }
     ImGui::EndChild();
+    hud::pop_window_font();
     ImGui::End();
+    hud::pop_window_style();
 }
 #else
 void draw_log_console(LogConsole&) {}

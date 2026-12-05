@@ -1,4 +1,4 @@
-#include <openrts/formats/rolling_stock.hpp>
+﻿#include <openrts/formats/rolling_stock.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -43,7 +43,8 @@ constexpr double psi_to_atm = 0.06807351940095303158;
 // Reads consecutive values of the block `keyword` found in `within`.
 class Values {
 public:
-    Values(std::string_view text, std::optional<TextRange> block) : text_(text), block_(block) {
+    Values(std::string_view text, std::optional<TextRange> block, std::string_view display = {})
+        : text_(text), display_(display), block_(block) {
         if (block_) at_ = block_->begin;
     }
     [[nodiscard]] bool found() const noexcept { return block_.has_value(); }
@@ -62,7 +63,8 @@ public:
     double quantity() { return take(rts_quantity(here())); }
     double product() { return take(rts_product(here())); }
     std::string token() {
-        auto value = block_ ? rts_token(text_, at_, block_->end) : std::string{};
+        const auto source = display_.empty() ? text_ : display_;
+        auto value = block_ ? rts_token(source, at_, block_->end) : std::string{};
         advance();
         return value;
     }
@@ -76,16 +78,17 @@ private:
         if (block_) at_ = rts_next(text_, at_, block_->end);
     }
     std::string_view text_;
+    std::string_view display_;
     std::optional<TextRange> block_;
     std::size_t at_{};
 };
 
-[[nodiscard]] Values values(std::string_view text, std::string_view keyword, TextRange within) {
-    return Values(text, rts_find(text, keyword, within));
+[[nodiscard]] Values values(std::string_view text, std::string_view keyword, TextRange within, std::string_view display = {}) {
+    return Values(text, rts_find(text, keyword, within), display);
 }
 
-[[nodiscard]] Values values(std::string_view text, std::string_view keyword) {
-    return values(text, keyword, {0, text.size()});
+[[nodiscard]] Values values(std::string_view text, std::string_view keyword, std::string_view display = {}) {
+    return values(text, keyword, {0, text.size()}, display);
 }
 
 // The block `keyword` among `within`'s own entries, not inside a block of
@@ -566,6 +569,42 @@ void read_exhausts(std::string_view text, TextRange block, EngineDefinition& eng
     return std::string(path.substr(0, dot + 1)) + "rts" + std::string(path.substr(dot + 1));
 }
 
+// The content markers in a locomotive's TRAINSET folder (docs/ru/train.md,
+// "Маркеры локомотива"). Their presence is the signal; their content is not
+// read: a marker is a capability of the content, not a setting.
+struct StockMarkers {
+    bool no_epk = false;
+    bool default_brakes = false;
+};
+
+[[nodiscard]] StockMarkers stock_markers(const core::Vfs& vfs, const std::string_view folder, const bool engine,
+                                         const formats::EngineDefinition* definition) {
+    StockMarkers markers;
+    if (!engine) return markers; // only a locomotive's .eng, not a car's .wag
+    // The engine's own folder first, then its LibraryModule's (the shared
+    // alias folder, the TU2's mdd_tu2-alias): the content may keep one
+    // marker for every locomotive of a series.
+    std::vector<std::string> folders{std::string("TRAINS/TRAINSET/") + std::string(folder)};
+    if (definition && !definition->library_module.empty()) {
+        if (const auto base = core::VirtualPath::parse(folders.front())) {
+            if (const auto module = base->resolve(definition->library_module)) {
+                const auto parent = module->parent();
+                if (!parent.str().empty()) folders.push_back(parent.str());
+            }
+        }
+    }
+    const auto marker = [&](const char* name) {
+        for (const auto& dir : folders) {
+            const auto path = core::VirtualPath::parse(dir + "/" + name);
+            if (path && vfs.exists(*path)) return true;
+        }
+        return false;
+    };
+    markers.no_epk = marker("NOEPK.json");
+    markers.default_brakes = marker("DEFBRAKE.json");
+    return markers;
+}
+
 } // namespace
 
 double rts_quantity_value(std::string_view token) {
@@ -646,10 +685,15 @@ WagonDefinition parse_wagon(const std::string_view bytes) {
     {
         auto stiffness = values(t, "framespringstiffness");
         const auto read = stiffness.atof();
-        wagon.frame_spring_stiffness = rts_find(t, "framespringstiffness") ? read : wagon.mass * 30.0;
+        // Keep an absent field absent: RTS's mass*30 / mass*1.25 defaults
+        // belong to its own one-sine body model (applied there), not to a
+        // physical spring. Taken as a real spring they gave every MSTS car
+        // 0.87 Hz at 0.12 damping, and the body rolled and swayed near
+        // resonance. openRTS's model falls back to its kind's springs.
+        wagon.frame_spring_stiffness = rts_find(t, "framespringstiffness") ? read : 0.0;
         auto damping = values(t, "framespringdamping");
         const auto damped = damping.atof();
-        wagon.frame_spring_damping = rts_find(t, "framespringdamping") ? damped : wagon.mass * 1.25;
+        wagon.frame_spring_damping = rts_find(t, "framespringdamping") ? damped : 0.0;
         if (rts_find(t, "frameosccorrection")) {
             auto correction = values(t, "frameosccorrection");
             for (auto& value : wagon.frame_osc_correction) value = (std::max)(static_cast<float>(correction.atof()), 0.0f);
@@ -761,7 +805,14 @@ WagonDefinition load_wagon(const core::Vfs& vfs, const std::string_view folder, 
     // The merged companion text comes first in the Wagon block, so its
     // first token is no longer the name; the file name is.
     wagon.name = std::string(name);
+    wagon.file = path.str();
     wagon.display_name = written_name(*bytes);
+    // openRTS's content markers: the folder's NOEPK.json / DEFBRAKE.json.
+    if (wagon.engine) {
+        const auto markers = stock_markers(vfs, folder, engine, &*wagon.engine);
+        wagon.engine->no_epk = markers.no_epk;
+        wagon.engine->default_brakes = markers.default_brakes;
+    }
     // openRTS's stock rules (Luau): the file < the rules < the companion.
     auto& brakes_now = wagon.brakes;
     brakes_now.distributor_in_companion = own_distributor;
@@ -994,20 +1045,32 @@ std::string set_override_sensor418(const std::string_view text, const std::optio
     return set_override_line(text, "ortsbrakesensor418", *fitted ? "\tORTSBrakeSensor418 ( 1 )" : "\tORTSBrakeSensor418 ( 0 )");
 }
 
-ConsistDefinition parse_consist(const std::string_view bytes) {
+ConsistDefinition parse_consist(const std::string_view bytes, const bool preserve_case) {
     ConsistDefinition consist;
     std::string error;
-    auto text = detail::rts_text(bytes, error);
-    if (!text) return {.error = error};
-    detail::rts_blank_comments(*text);
-    const std::string_view t = *text;
+    auto original = detail::decode_text(bytes, error);
+    if (!original) return {.error = error};
+    std::string lowered = *original;
+    for (auto& c : lowered) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    detail::rts_blank_comments(lowered);
+    const std::string_view t = lowered;
+    const std::string_view o = *original;
 
     const auto config = rts_find(t, "traincfg");
     if (!config) return {.error = "no TrainCfg block"};
-    consist.name = rts_token(t, config->begin, config->end);
+    consist.name = preserve_case ? rts_token(o, config->begin, config->end) : rts_token(t, config->begin, config->end);
     consist.max_velocity = static_cast<float>(values(t, "maxvelocity").atof());
     if (auto durability = values(t, "durability"); durability.found()) {
         consist.durability = static_cast<float>(durability.atof());
+    }
+    if (auto serial = values(t, "serial", *config); serial.found()) {
+        consist.serial = static_cast<std::uint32_t>((std::max)(0, rts_atoi(serial.here())));
+    }
+    if (auto uid = values(t, "nextwagonuid", *config); uid.found()) {
+        consist.next_uid = static_cast<std::uint32_t>((std::max)(0, rts_atoi(uid.here())));
+    }
+    if (auto id = values(t, "nextwagonid", *config); id.found()) {
+        consist.next_wagon_id = static_cast<std::uint32_t>((std::max)(0, rts_atoi(id.here())));
     }
 
     // Engine / Wagon blocks in order inside TrainCfg.
@@ -1020,7 +1083,7 @@ ConsistDefinition parse_consist(const std::string_view bytes) {
         const auto block = is_engine ? *engine : *wagon;
         ConsistEntry entry{.engine = is_engine};
         if (auto uid = values(t, "uid", block); uid.found()) entry.uid = static_cast<std::uint32_t>(rts_atoi(uid.here()));
-        auto data = values(t, is_engine ? "enginedata" : "wagondata", block);
+        auto data = values(t, is_engine ? "enginedata" : "wagondata", block, preserve_case ? o : t);
         entry.name = data.token();
         entry.folder = data.token();
         entry.flipped = rts_find(t, "flip", block).has_value();
@@ -1036,6 +1099,7 @@ ConsistDefinition parse_consist(const std::string_view bytes) {
         }
         for (const auto anim : blocks(t, "freightanim", block)) {
             ConsistFreight f;
+            f.raw = std::string(t.substr(anim.begin, anim.end - anim.begin));
             auto shape = values(t, "freightanimshape", anim);
             f.shape = shape.token();
             f.shape_location = static_cast<std::uint32_t>((std::max)(0, rts_atoi(shape.here())));
@@ -1044,8 +1108,9 @@ ConsistDefinition parse_consist(const std::string_view bytes) {
             }
             if (auto mass = values(t, "freightanimmass", anim); mass.found()) f.mass = static_cast<float>(mass.quantity());
             if (auto volume = values(t, "freightanimvolume", anim); volume.found()) f.volume = static_cast<float>(volume.atof());
-            f.cargo_type = values(t, "freightanimcargotype", anim).token();
+            f.cargo_type = values(t, "freightanimcargotype", anim, preserve_case ? o : t).token();
             if (auto id = values(t, "freightanimcargoid", anim); id.found()) f.cargo_id = rts_atoi(id.here());
+            f.raw = std::string(o.substr(anim.begin, anim.end - anim.begin));
             f.remove = rts_find(t, "freightanimremove", anim).has_value();
             entry.freight.push_back(std::move(f));
         }
@@ -1055,6 +1120,7 @@ ConsistDefinition parse_consist(const std::string_view bytes) {
     if (consist.entries.empty()) consist.error = "consist has no engines or wagons";
     return consist;
 }
+
 
 std::optional<core::VirtualPath> find_consist(const core::Vfs& vfs, const std::string_view name) {
     if (name.find('/') != std::string_view::npos || name.find('\\') != std::string_view::npos) {

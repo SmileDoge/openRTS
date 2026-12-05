@@ -1,4 +1,5 @@
 build/
+tests/
 tools/mp-capture/*.bin
 tools/mp-capture/*.log
 __pycache__/
@@ -10,3 +11,13 @@ openrts.log
 .git-rewrite/
 build-vr/
 scratch/
+
+# Cassette keys and local secrets: never commit these.
+*.key
+.env
+cassette_key*
+
+# Local build trees and the downloaded wgpu SDK.
+build2/
+third_party/
+game_build2.log

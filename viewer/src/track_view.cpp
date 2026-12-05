@@ -53,6 +53,7 @@ TrackView::TrackView(std::unique_ptr<simulation::TrackNetwork> network, const fo
     : network_(std::move(network)), origin_(origin) {
     joints_ = network_->measure_joints(3);
     visible_ = remembered("track_lines").value_or("0") == "1";
+    network_->set_throw_seconds(4.0f);
 }
 
 glm::vec3 TrackView::local(const simulation::TrackPoint& point, const float lift) const {
@@ -138,23 +139,12 @@ std::optional<simulation::TrackTraveller> TrackView::nearest_track(const glm::ve
     return simulation::TrackTraveller(*network_, location->node, location->offset, true);
 }
 
-void TrackView::advance_switches(const float elapsed) {
-    // Blades move at the shape's frame rate (30 fps: one frame per 1/30 s).
-    for (auto& [junction, frame] : switch_frames_) {
-        const auto* state = network_->junction(junction);
-        if (!state) continue;
-        const float target = state->selected == state->main_route ? 0.0f : 1.0f;
-        const float step = elapsed * 30.0f;
-        frame = frame < target ? (std::min)(target, frame + step) : (std::max)(target, frame - step);
-    }
-}
-
 void TrackView::update(const SceneInput& input, const float elapsed) {
     if (input.toggle_track) {
         visible_ = !visible_;
         remember("track_lines", visible_ ? "1" : "0");
     }
-    advance_switches(elapsed);
+    network_->update(elapsed);
 }
 
 void TrackView::draw(const WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::vec3& focus) {
@@ -186,12 +176,8 @@ std::optional<float> TrackView::switch_frame(const renderer::StreamedInstance& i
     if (instance.kind != formats::WorldObjectKind::track) return std::nullopt;
     const auto junction = network_->junction_for_object(instance.world_tile_x, instance.world_tile_z, instance.uid);
     if (!junction) return std::nullopt;
-    auto [it, inserted] = switch_frames_.try_emplace(*junction, 0.0f);
-    if (inserted) {
-        const auto* state = network_->junction(*junction);
-        it->second = state && state->selected != state->main_route ? 1.0f : 0.0f;
-    }
-    return it->second;
+    const auto* state = network_->junction(*junction);
+    return state ? std::optional<float>(state->position) : std::nullopt;
 }
 
 void TrackView::collect_places(std::vector<WorldLabel>& labels, std::vector<WorldLine>& lines, const glm::vec3& eye,
@@ -239,7 +225,9 @@ void TrackView::collect_places(std::vector<WorldLabel>& labels, std::vector<Worl
         if (text.empty()) continue;
         const auto top = middle + glm::vec3{0.0f, platform ? 8.0f : 6.0f, 0.0f};
         lines.push_back({middle, top, line_colour, 1.5f});
-        labels.push_back({.position = top, .text = std::move(text), .colour = text_colour});
+        WorldLabel label{top, std::move(text), text_colour};
+        label.hint = true;
+        labels.push_back(std::move(label));
     }
 }
 

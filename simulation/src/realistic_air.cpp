@@ -1,4 +1,4 @@
-#include "realistic_air.hpp"
+﻿#include "realistic_air.hpp"
 
 #include <openrts/simulation/auto_mode.hpp>
 
@@ -97,6 +97,13 @@ constexpr float relay_gain = 0.40f;        // m³/(s·atm)
 // testers' note): this is the one measure fitted.
 constexpr float relay_feed = 0.250f;       // m³·atm/s
 constexpr float relay_vent = 0.080f;
+// The 395's atmospheric channel of the equalising piston (the TM excess after
+// I): a real orifice, so its flow falls with the pipe pressure; the chamber
+// itself is a 0.1 l volume and vents in milliseconds, while the train's pipe
+// follows through this. Sized for the real I -> II equalisation: 8 -> 5 atm at
+// the engine in about half a second to a second, not the relay's service vent
+// and not the earlier 15 s crawl.
+constexpr float crane_vent_gain = 0.015f;  // m³/s per atm, 395 chamber target
 // I: the 395's wide channel from the main reservoir straight into the pipe,
 // past the relay (Крылов, «Автоматические тормоза подвижного состава»,
 // 1983, the 395 in I): the pipe at the engine runs ahead of the УР, the
@@ -126,7 +133,7 @@ float reservoir_volume(const formats::EngineDefinition& engine) { return main_re
 
 // The load mode of a car's 483: as a hand set it, else by its mass.
 DistributorLoad load_of(const CarState& car) {
-    return effective_load(car.distributor.load, car.definition ? car.definition->mass : 60000.0f);
+    return effective_load(car.distributor.load, car.definition ? static_cast<float>(car_mass(car)) : 60000.0f);
 }
 
 
@@ -160,8 +167,12 @@ void RealisticAir::save(StateWriter& out) const {
     for (std::size_t i = 0; i < air_.size(); ++i) {
         const auto& a = air_[i];
         out.put("a" + std::to_string(i) + ".state", a.braking, a.emergency, a.reference, a.last_pipe, a.wave, a.accelerator, a.ep_chamber,
-                a.ep_side, a.pipe_low);
-        if (a.auto_control >= 0.0f) out.put("a" + std::to_string(i) + ".auto", a.auto_control, a.auto_load);
+                a.ep_side, a.pipe_low, a.zk, a.kdr, a.discharge_418, a.channel);
+        // The auto mode's own state: its working chamber and damper. A car
+        // without one writes nothing.
+        if (a.auto_mode.initialized()) {
+            out.put("a" + std::to_string(i) + ".auto", a.auto_mode.work_pressure(), a.auto_mode.damper());
+        }
     }
     out.put_list("air.links", link_flow_);
 }
@@ -170,8 +181,14 @@ void RealisticAir::restore(const StateReader& in) {
     for (std::size_t i = 0; i < air_.size(); ++i) {
         auto& a = air_[i];
         in.get("a" + std::to_string(i) + ".state", a.braking, a.emergency, a.reference, a.last_pipe, a.wave, a.accelerator, a.ep_chamber,
-               a.ep_side, a.pipe_low);
-        if (!in.get("a" + std::to_string(i) + ".auto", a.auto_control, a.auto_load)) a.auto_control = a.auto_load = -1.0f;
+               a.ep_side, a.pipe_low, a.zk, a.kdr, a.discharge_418, a.channel);
+        // Older saves have no auto mode key: it initializes from the car's
+        // cylinder on its first step instead of releasing a braked car.
+        float auto_work = -1.0f;
+        float auto_damper = 0.0f;
+        if (in.get("a" + std::to_string(i) + ".auto", auto_work, auto_damper) && auto_work >= 0.0f) {
+            a.auto_mode.reset(auto_work, auto_damper);
+        }
     }
     std::vector<float> links;
     if (in.get_list("air.links", links) && links.size() == link_flow_.size()) {
@@ -223,7 +240,6 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
     const float h = dt / static_cast<float>(steps);
     if (link_flow_.size() + 1 != n) link_flow_.assign(n > 0 ? n - 1 : 0, 0.0f);
     std::vector<float> flow(n);
-    std::vector<float> fed(n, 0.0f); // atm the valves fed into each car's pipe this step
     for (int s = 0; s < steps; ++s) {
         std::fill(flow.begin(), flow.end(), 0.0f);
         // The pipe between joined neighbours: the flow follows the pressure
@@ -273,32 +289,41 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 (*inputs.has_controller)[i] && demands[i].equalising >= 0.0f) {
                 const auto& d = demands[i];
                 const float vmr = reservoir_volume(*car.definition->engine);
-                if (d.emergency) {
+                // A full 395 gives the engine's node its own chamber's
+                // pressure; the relay follows that instead of the УР. The
+                // train's pipe (and its air) is still this network.
+                const bool crane = d.pipe_target >= 0.0f;
+                const float target = crane ? d.pipe_target : d.equalising;
+                if (d.emergency && !crane) {
                     flow[i] -= emergency_valve * car.pipe * h;
                 } else {
-                    float q = relay_gain * (d.equalising - car.pipe);
-                    q = std::clamp(q, -relay_vent, relay_feed);
+                    const float vent = crane ? crane_vent_gain * car.pipe : relay_vent;
+                    float q = relay_gain * (target - car.pipe);
+                    q = std::clamp(q, -vent, relay_feed);
                     // Feeding needs the main reservoir above the pipe, and
                     // the valve not in III (lap without feed: its leaks are
                     // not made up; until 2026-11-18 it held the pipe as IV).
                     if (q > 0.0f) q = d.pipe_feed ? (std::min)(q, relay_gain * (std::max)(car.main_reservoir - car.pipe, 0.0f)) : 0.0f;
-                    // The relay holds the pipe at the УР: no overshoot in a sub-step.
-                    const float most = (d.equalising - car.pipe) * volume[i];
-                    q = q > 0.0f ? (std::min)(q * h, (std::max)(most, 0.0f)) : (std::max)(q * h, (std::min)(most, 0.0f));
-                    if (d.pipe_direct && car.main_reservoir > car.pipe) {
-                        // I: the wide channel holds the pipe up (the relay
-                        // lets nothing out) and fills it from the main
-                        // reservoir, at most till the two stand equal.
-                        q = (std::max)(q, 0.0f);
+                    // The relay holds the pipe at the target: no overshoot in
+                    // a sub-step.
+                    const float most = (target - car.pipe) * volume[i];
+                    float moved = q > 0.0f ? (std::min)(q * h, (std::max)(most, 0.0f))
+                                           : (std::max)(q * h, (std::min)(most, 0.0f));
+                    // I: the 395's wide channel feeds the pipe straight from
+                    // the main reservoir, past the relay, so the engine's pipe
+                    // runs ahead of the УР (the faster the shorter the train).
+                    // It is not held back by the relay's УР target: its own
+                    // limit is the air the main reservoir can share with this
+                    // node. With a full 395 its own chamber already asks for
+                    // that pressure; do not feed twice.
+                    if (!crane && d.pipe_direct && car.main_reservoir > car.pipe) {
+                        moved = (std::max)(moved, 0.0f);
                         const float gap = car.main_reservoir - car.pipe;
                         const float equal = gap * volume[i] * vmr / (volume[i] + vmr);
-                        q += (std::min)((std::min)(direct_gain * gap, direct_feed) * h, (std::max)(equal - q, 0.0f));
+                        moved += (std::min)((std::min)(direct_gain * gap, direct_feed) * h, (std::max)(equal - moved, 0.0f));
                     }
-                    flow[i] += q;
-                    if (q > 0.0f) {
-                        car.main_reservoir = (std::max)(car.main_reservoir - q / vmr, 0.0f);
-                        fed[i] += q / volume[i];
-                    }
+                    flow[i] += moved;
+                    if (moved > 0.0f) car.main_reservoir = (std::max)(car.main_reservoir - moved / vmr, 0.0f);
                 }
             }
         }
@@ -394,30 +419,33 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 if (kind == DistributorKind::vr483) a.reference = (std::min)(a.reference, p);
                 else car.auxiliary = (std::max)(car.auxiliary - 0.5f * h, 0.0f);
             }
-            // The 265А-1 auto mode: the 483 on its medium mode fills the
-            // relay's control line; the relay fills the ТЦ by the load its
-            // damper has set (auto_mode.hpp).
-            const bool auto_mode = inputs.auto_mode && auto_mode_fitted(*car.definition);
-            float auto_full = 0.0f; // the full service ТЦ for that load
-            if (auto_mode) {
-                const auto masses = auto_mode_masses(*car.definition);
-                a.auto_load = step_auto_mode_damper(a.auto_load, auto_mode_load(car.definition->mass, masses), h);
-                auto_full = auto_mode_full_cylinder(a.auto_load, masses.tare);
-                // Put under it with its cylinder braked: the line as it would stand.
-                if (a.auto_control < 0.0f) a.auto_control = (std::min)(car.cylinder * auto_mode_control_full / auto_full, auto_mode_control_full);
-            } else {
-                a.auto_control = -1.0f;
-                a.auto_load = -1.0f;
+            const auto load = load_of(car);
+            const bool script_active =
+                a.script && car.definition->brakes.distributor == formats::BrakeDistributor::inferred;
+            // The auto mode is always fitted to a freight car with the 483;
+            // a script's own distributor (or another kind) has none.
+            const bool auto_eligible =
+                car.definition->kind == formats::WagonKind::freight && kind == DistributorKind::vr483 && !script_active;
+            // Its load: the cargo's share of the car's capacity; without a
+            // known capacity, the 483's discrete mode stands in.
+            const float payload =
+                car.cargo_capacity > 0.0f
+                    ? std::clamp(car.cargo_mass / car.cargo_capacity, 0.0f, 1.0f)
+                    : (load == DistributorLoad::empty ? 0.0f : load == DistributorLoad::medium ? 0.5f : 1.0f);
+            if (auto_eligible) {
+                if (!a.auto_mode.initialized()) a.auto_mode.reset(car.cylinder * mpa_per_atm, payload);
+                a.auto_mode.set_payload(payload);
+            } else if (a.auto_mode.initialized()) {
+                a.auto_mode = AutoMode265{};
             }
-            const auto load = auto_mode ? DistributorLoad::medium : load_of(car);
             const DistributorCar device{
                 .kind = kind,
-                .full_cylinder = auto_mode ? auto_mode_control_full : distributor_full_cylinder(kind, load),
+                .full_cylinder = distributor_full_cylinder(kind, load),
                 .ratio = car.definition->brakes.triple_valve_ratio,
                 .pipe_volume = volume[i],
                 .auxiliary_volume = distributor_auxiliary_volume(kind),
-                .cylinder_volume = auto_mode ? auto_mode_control_volume : distributor_cylinder_volume,
-                .mass = car.definition->mass,
+                .cylinder_volume = auto_eligible ? a.auto_mode.work_volume : distributor_cylinder_volume,
+                .mass = static_cast<float>(car_mass(car)),
                 .ep = (car.definition->brakes.system & 2) != 0,
                 .ep_fill = car.ep_fill,
                 .load = load,
@@ -426,8 +454,22 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 .pace = car.wear.pace,
                 .sensitivity = car.wear.sensitivity,
             };
-            DistributorState state{car.pipe, car.auxiliary, auto_mode ? a.auto_control : car.cylinder, a.reference, a.braking, a.emergency,
-                                   a.ep_chamber, a.ep_side, a.pipe_low, a.channel};
+            // With the auto mode the distributor fills its working chamber;
+            // the auto mode then feeds the real brake cylinder.
+            DistributorState state{.pipe = car.pipe,
+                                   .auxiliary = car.auxiliary,
+                                   .cylinder = auto_eligible ? a.auto_mode.work_pressure() / mpa_per_atm : car.cylinder,
+                                   .reference = a.reference,
+                                   .braking = a.braking,
+                                   .emergency = a.emergency,
+                                   .zk = a.zk,
+                                   .kdr = a.kdr,
+                                   .ep_chamber = a.ep_chamber,
+                                   .ep_side = a.ep_side,
+                                   .pipe_low = a.pipe_low,
+                                   .discharge = false,
+                                   .channel = a.channel};
+            float q_ad_atm = 0.0f;
             bool stepped = false;
             // A built-in one named (the car menu, a mod) stands in for a script.
             if (a.script && car.definition->brakes.distributor == formats::BrakeDistributor::inferred) {
@@ -438,26 +480,24 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                     a.script.reset();
                 }
             }
-            if (!stepped) step_distributor(state, device, rate, car.ep, h, car.ep_command);
+            if (!stepped) step_distributor(state, device, rate, car.ep, h, car.ep_command, auto_eligible ? &q_ad_atm : nullptr);
             car.pipe = state.pipe;
             car.auxiliary = state.auxiliary;
-            if (auto_mode) {
-                // The relay: the ТЦ to the control line's share of the full
-                // service by the load, from the ЗР; in lap it fills a leak
-                // again while the 483 holds the line; out as the line falls.
-                a.auto_control = state.cylinder;
-                step_auto_mode_relay(car.cylinder, car.auxiliary, auto_mode_target(a.auto_control, auto_full), distributor_auxiliary_volume(kind),
-                                     distributor_cylinder_volume, h);
+            if (auto_eligible) {
+                const float q_bc = a.auto_mode.step(q_ad_atm * mpa_per_atm, car.cylinder * mpa_per_atm, h);
+                car.cylinder =
+                    (std::max)(car.cylinder + (q_bc / mpa_per_atm) / distributor_cylinder_volume * h, 0.0f);
             } else {
                 car.cylinder = state.cylinder;
             }
             a.reference = state.reference;
             a.braking = state.braking;
+            a.zk = state.zk;
+            a.kdr = state.kdr;
             a.ep_chamber = state.ep_chamber;
             a.ep_side = state.ep_side;
             a.pipe_low = state.pipe_low;
             a.channel = state.channel;
-            if (state.discharge) car.distributor_discharge = true;
             // A script may start the emergency front itself.
             if (state.emergency && !a.emergency) {
                 a.emergency = true;
@@ -489,9 +529,6 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             }
         }
     }
-    // The valves' feed over the step (the cab's air sounds).
-    for (std::size_t i = 0; i < n; ++i) cars[i].valve_feed = dt > 0.0f ? fed[i] / dt : 0.0f;
-    for (std::size_t i = 0; i < n; ++i) cars[i].distributor_channel = air_[i].channel;
     for (std::size_t i = 0; i < n; ++i) cars[i].control = air_[i].type == DistributorKind::vr483 ? air_[i].reference : cars[i].auxiliary;
 }
 
