@@ -415,12 +415,31 @@ struct ScenarioEditor::Impl {
     bool status_error = false;
     std::vector<std::string> problems;
 
-    enum class Pending { none, back, route, scenario, create, duplicate };
+    enum class Pending { none, back, route, scenario, create, duplicate, wizard };
     Pending pending = Pending::none;
     int pending_index = -1;
     int pending_template = 0;
     bool open_discard = false;
     bool open_delete = false;
+
+    // The step-by-step creation wizard: a guided sequence over the fields that
+    // new_document fills, without touching the open document until "Создать".
+    bool wizard_open = false;
+    bool wizard_active = false;
+    int wizard_step = 0;
+    int wizard_route = -1;
+    int wizard_template = 0;
+    std::string wizard_name = "Новый сценарий";
+    std::string wizard_description;
+    int wizard_start_time = 8 * 3600;
+    int wizard_duration = 60;
+    int wizard_season = 1;
+    int wizard_weather = 0;
+    std::string wizard_service_name = "Игровая служба";
+    int wizard_consist = -1;
+    std::string wizard_path;
+    std::vector<formats::TrainPath> wizard_paths;
+    float wizard_speed = 25.0f;
 
     // --- content -----------------------------------------------------------
 
@@ -706,6 +725,107 @@ struct ScenarioEditor::Impl {
         request(Pending::create);
     }
 
+    // The wizard's defaults follow the chosen template, the same values
+    // new_document sets, so a created scenario matches the template list.
+    void wizard_defaults_for_template(const int preset) {
+        wizard_template = preset;
+        wizard_name = "Новый сценарий";
+        wizard_service_name = "Игровая служба";
+        wizard_duration = 60;
+        wizard_speed = 25.0f;
+        if (preset == 1) {
+            wizard_name = "Пассажирский сценарий";
+            wizard_service_name = "Пассажирская служба";
+            wizard_duration = 120;
+        } else if (preset == 2) {
+            wizard_name = "Грузовой сценарий";
+            wizard_service_name = "Грузовая служба";
+            wizard_duration = 120;
+            wizard_speed = 20.0f;
+        } else if (preset == 3) {
+            wizard_name = "Манёвры";
+            wizard_service_name = "Маневровая служба";
+            wizard_speed = 10.0f;
+        } else if (preset == 4) {
+            wizard_name = "Перегон";
+            wizard_service_name = "Перегонная служба";
+            wizard_duration = 120;
+        }
+    }
+
+    void wizard_load_route() {
+        wizard_paths.clear();
+        wizard_path.clear();
+        if (!vfs || wizard_route < 0 || wizard_route >= static_cast<int>(routes.size())) return;
+        const auto route = core::VirtualPath::parse("ROUTES/" + routes[static_cast<std::size_t>(wizard_route)]);
+        if (!route) return;
+        wizard_paths = formats::load_train_paths(*vfs, *route);
+        if (!wizard_paths.empty()) wizard_path = wizard_paths.front().file;
+    }
+
+    void start_wizard() {
+        wizard_open = true;
+        wizard_active = false;
+        wizard_step = 0;
+        wizard_route = route_index;
+        wizard_description.clear();
+        wizard_start_time = 8 * 3600;
+        wizard_season = 1;
+        wizard_weather = 0;
+        wizard_consist = consists.empty() ? -1 : 0;
+        wizard_defaults_for_template(0);
+        wizard_load_route();
+    }
+
+    void finish_wizard() {
+        if (wizard_route < 0 || wizard_route >= static_cast<int>(routes.size())) {
+            wizard_step = 0;
+            status = "Мастер: выберите маршрут.";
+            status_error = true;
+            return;
+        }
+        const std::string name = trim(wizard_name);
+        if (name.empty()) {
+            wizard_step = 1;
+            status = "Мастер: задайте название сценария.";
+            status_error = true;
+            return;
+        }
+        if (wizard_route != route_index) select_route(wizard_route);
+        if (route_index != wizard_route) {
+            status = "Мастер: не удалось переключить маршрут.";
+            status_error = true;
+            return;
+        }
+        new_document(wizard_template);
+        document.name = name;
+        document.description = wizard_description;
+        document.start_time = std::clamp(wizard_start_time, 0, 24 * 3600 - 1);
+        document.duration = std::max(1, wizard_duration) * 60;
+        document.season = std::clamp(wizard_season, 0, 3);
+        document.weather = std::clamp(wizard_weather, 0, 2);
+        if (!document.services.empty()) {
+            auto& service = document.services.front();
+            const std::string service_name = trim(wizard_service_name);
+            if (!service_name.empty()) service.name = service_name;
+            if (!wizard_path.empty()) service.path = wizard_path;
+            if (!service.trains.empty()) {
+                auto& train = service.trains.front();
+                if (wizard_consist >= 0 && wizard_consist < static_cast<int>(consists.size()))
+                    train.consist = consists[static_cast<std::size_t>(wizard_consist)];
+                train.max_speed = std::clamp(wizard_speed, 1.0f, 120.0f);
+                train.start_time = document.start_time;
+            }
+        }
+        file_stem = unique_stem(document.name);
+        reset_undo();
+        touch();
+        status = "Мастер создал сценарий: проверьте расстановку и сохраните.";
+        status_error = false;
+        wizard_active = false;
+        ImGui::CloseCurrentPopup();
+    }
+
     void duplicate_document() {
         if (!has_document) return;
         formats::Activity copy = document;
@@ -837,6 +957,7 @@ struct ScenarioEditor::Impl {
         case Pending::scenario: select_scenario(index); break;
         case Pending::create: new_document(pending_template); pending_template = 0; break;
         case Pending::duplicate: duplicate_document(); break;
+        case Pending::wizard: start_wizard(); break;
         case Pending::none: break;
         }
         pending = Pending::none;
@@ -1690,6 +1811,7 @@ struct ScenarioEditor::Impl {
         if (place("Дублировать", 116.0f, false, has_document)) request(Pending::duplicate);
         if (place("Удалить", 88.0f, false, has_document && exists)) open_delete = true;
         if (place("Проверить", 96.0f, false, has_document)) start_playtest();
+        if (place("Мастер", 84.0f, false, true)) request(Pending::wizard);
     }
 
     void draw_left(const ImVec2 display, const float top, const float height) {
@@ -1757,6 +1879,11 @@ struct ScenarioEditor::Impl {
         if (menu_button("Новый сценарий", ImVec2{-1.0f, 34.0f})) ImGui::OpenPopup("##new_scenario_template");
         if (ImGui::BeginPopup("##new_scenario_template")) {
             ImGui::TextColored(text_dim, "Шаблон сценария");
+            if (ImGui::Selectable("Мастер создания…")) {
+                request(Pending::wizard);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::Separator();
             if (ImGui::Selectable("Обычный сценарий")) {
                 request_new(0);
                 ImGui::CloseCurrentPopup();
@@ -4409,7 +4536,233 @@ struct ScenarioEditor::Impl {
         (void)y;
     }
 
+    void draw_wizard() {
+        if (wizard_open) {
+            ImGui::OpenPopup("Мастер сценария##wizard");
+            wizard_open = false;
+            wizard_active = true;
+        }
+        if (!wizard_active) return;
+        constexpr ImVec2 size{760.0f, 580.0f};
+        bool closed = false;
+        if (!dialogs::begin_dialogue("Мастер сценария##wizard", "Мастер сценария", size, closed)) return;
+        if (closed) {
+            wizard_active = false;
+            ImGui::EndPopup();
+            return;
+        }
+
+        const char* step_names[] = {"Маршрут", "Сценарий", "Поезд", "Проверка"};
+        constexpr int step_count = 4;
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 body = ImGui::GetCursorScreenPos();
+        const float span = size.x - 48.0f;
+        const float column = span / static_cast<float>(step_count);
+        const float line_y = body.y + 12.0f;
+        for (int i = 0; i < step_count - 1; ++i) {
+            const float from = body.x + column * (static_cast<float>(i) + 0.5f) + 16.0f;
+            const float to = body.x + column * (static_cast<float>(i) + 1.5f) - 16.0f;
+            draw->AddLine(ImVec2{from, line_y}, ImVec2{to, line_y}, i < wizard_step ? good : panel_line, 1.5f);
+        }
+        for (int i = 0; i < step_count; ++i) {
+            const float centre = body.x + column * (static_cast<float>(i) + 0.5f);
+            const bool done = i < wizard_step;
+            const bool current = i == wizard_step;
+            draw->AddCircleFilled(ImVec2{centre, line_y}, 13.0f,
+                                  current ? accent : (done ? good : colour(46, 50, 60)));
+            char number[4];
+            std::snprintf(number, sizeof(number), "%d", i + 1);
+            const auto number_size = text_size(ui::small_font(), 12.0f, number);
+            draw->AddText(ui::small_font(), 12.0f, ImVec2{centre - number_size.x * 0.5f, line_y - 7.0f},
+                          current ? white : (done ? colour(16, 24, 18) : grey), number);
+            const auto name_size = text_size(ui::small_font(), 12.0f, step_names[i]);
+            draw->AddText(ui::small_font(), 12.0f, ImVec2{centre - name_size.x * 0.5f, line_y + 18.0f},
+                          current ? white : dim, step_names[i]);
+        }
+        ImGui::SetCursorScreenPos(ImVec2{body.x, body.y + 54.0f});
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4{0.0f, 0.0f, 0.0f, 0.0f});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0.0f, 0.0f});
+        ImGui::BeginChild("##wizard_body", ImVec2{size.x - 48.0f, 368.0f}, ImGuiChildFlags_None);
+
+        if (wizard_step == 0) {
+            section("Маршрут");
+            ImGui::SetNextItemWidth(-1.0f);
+            if (list_combo("##wizard_route", wizard_route, routes, "нет маршрутов")) wizard_load_route();
+            if (routes.empty()) ImGui::TextColored(text_danger, "В папке игры нет маршрутов (ROUTES).");
+            section("Шаблон");
+            int preset = wizard_template;
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::Combo("##wizard_template", &preset,
+                             "Обычный сценарий\0Пассажирский\0Грузовой\0Манёвры\0Перегон\0") &&
+                preset != wizard_template)
+                wizard_defaults_for_template(preset);
+            const char* descriptions[] = {
+                "Свободный сценарий: игровая служба с одним поездом без остановок.",
+                "Пассажирский: две остановки задаются в расписании после создания.",
+                "Грузовой: ниже скорость и больше время в пути.",
+                "Манёвры: малая скорость и короткие перегоны.",
+                "Перегон: доставка состава из одной точки в другую.",
+            };
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(text_dim, "%s", descriptions[std::clamp(wizard_template, 0, 4)]);
+            ImGui::PopTextWrapPos();
+            ImGui::Dummy(ImVec2{0.0f, 10.0f});
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(text_dim, "Мастер задаёт основу сценария за четыре шага. "
+                                         "Расстановку на карте, остановки и события можно доработать в редакторе.");
+            ImGui::PopTextWrapPos();
+        } else if (wizard_step == 1) {
+            section("Название и описание");
+            ImGui::TextColored(text_dim, "Название");
+            ImGui::SetNextItemWidth(-1.0f);
+            text_input("##wizard_name", wizard_name, 160);
+            if (trim(wizard_name).empty()) ImGui::TextColored(text_danger, "Название обязательно.");
+            ImGui::TextColored(text_dim, "Описание");
+            ImGui::SetNextItemWidth(-1.0f);
+            text_area("##wizard_description", wizard_description, 1024);
+            section("Время и погода");
+            if (ImGui::BeginTable("##wizard_time", 2, ImGuiTableFlags_SizingStretchSame)) {
+                ImGui::TableNextColumn();
+                ImGui::TextColored(text_dim, "Время начала");
+                time_edit("##wizard_start", wizard_start_time);
+                ImGui::TableNextColumn();
+                ImGui::TextColored(text_dim, "Длительность");
+                ImGui::SetNextItemWidth(130.0f);
+                ImGui::DragInt("##wizard_duration", &wizard_duration, 1.0f, 5, 24 * 60, "%d мин");
+                ImGui::TableNextColumn();
+                ImGui::TextColored(text_dim, "Сезон");
+                ImGui::SetNextItemWidth(-1.0f);
+                int season = std::clamp(wizard_season, 0, 3);
+                if (ImGui::Combo("##wizard_season", &season, "Весна\0Лето\0Осень\0Зима\0")) wizard_season = season;
+                ImGui::TableNextColumn();
+                ImGui::TextColored(text_dim, "Погода");
+                ImGui::SetNextItemWidth(-1.0f);
+                int weather = std::clamp(wizard_weather, 0, 2);
+                if (ImGui::Combo("##wizard_weather", &weather, "Ясно\0Снег\0Дождь\0")) wizard_weather = weather;
+                ImGui::EndTable();
+            }
+        } else if (wizard_step == 2) {
+            section("Игровой поезд");
+            ImGui::TextColored(text_dim, "Название службы");
+            ImGui::SetNextItemWidth(-1.0f);
+            text_input("##wizard_service", wizard_service_name, 128);
+            ImGui::TextColored(text_dim, "Состав (.con)");
+            ImGui::SetNextItemWidth(-1.0f);
+            list_combo("##wizard_consist", wizard_consist, consists, "нет составов");
+            if (consists.empty())
+                ImGui::TextColored(text_danger, "В CON не найдено ни одного состава — выберите его позже.");
+            ImGui::TextColored(text_dim, "Путь (.pat)");
+            std::vector<std::string> path_names;
+            for (const auto& path : wizard_paths) path_names.push_back(path.file);
+            int path_index = -1;
+            for (std::size_t i = 0; i < path_names.size(); ++i)
+                if (core::fold_case(path_names[i]) == core::fold_case(wizard_path)) path_index = static_cast<int>(i);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (list_combo("##wizard_path", path_index, path_names, "нет путей") && path_index >= 0)
+                wizard_path = path_names[static_cast<std::size_t>(path_index)];
+            if (wizard_paths.empty())
+                ImGui::TextColored(text_dim, "Путь можно создать в редакторе после мастера.");
+            ImGui::TextColored(text_dim, "Максимальная скорость");
+            float kmh = wizard_speed * 3.6f;
+            ImGui::SetNextItemWidth(180.0f);
+            if (ImGui::DragFloat("##wizard_speed", &kmh, 0.5f, 0.0f, 250.0f, "%.0f км/ч"))
+                wizard_speed = std::clamp(kmh / 3.6f, 1.0f, 120.0f);
+            ImGui::Dummy(ImVec2{0.0f, 8.0f});
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(text_dim, "Мастер создаёт игровую службу и поезд. Расстановку на карте и "
+                                         "расписание остановок задайте в редакторе.");
+            ImGui::PopTextWrapPos();
+        } else {
+            section("Что будет создано");
+            if (ImGui::BeginTable("##wizard_summary", 2, ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, 150.0f);
+                ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch);
+                const auto line = [](const char* label, const std::string& value) {
+                    ImGui::TableNextColumn();
+                    ImGui::TextColored(text_dim, "%s", label);
+                    ImGui::TableNextColumn();
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextColored(text_white, "%s", value.empty() ? "—" : value.c_str());
+                    ImGui::PopTextWrapPos();
+                };
+                const char* templates[] = {"Обычный", "Пассажирский", "Грузовой", "Манёвры", "Перегон"};
+                const char* seasons[] = {"Весна", "Лето", "Осень", "Зима"};
+                const char* weather[] = {"Ясно", "Снег", "Дождь"};
+                const std::string route_name =
+                    wizard_route >= 0 && wizard_route < static_cast<int>(routes.size())
+                        ? routes[static_cast<std::size_t>(wizard_route)]
+                        : std::string();
+                const std::string consist_name =
+                    wizard_consist >= 0 && wizard_consist < static_cast<int>(consists.size())
+                        ? consists[static_cast<std::size_t>(wizard_consist)]
+                        : std::string();
+                char speed_text[48];
+                std::snprintf(speed_text, sizeof(speed_text), "%.0f км/ч", static_cast<double>(wizard_speed * 3.6f));
+                line("Маршрут", route_name);
+                line("Тип", templates[std::clamp(wizard_template, 0, 4)]);
+                line("Название", trim(wizard_name));
+                line("Описание", trim(wizard_description));
+                line("Начало", time_text(wizard_start_time));
+                line("Длительность", std::to_string(std::max(1, wizard_duration)) + " мин");
+                line("Сезон", seasons[std::clamp(wizard_season, 0, 3)]);
+                line("Погода", weather[std::clamp(wizard_weather, 0, 2)]);
+                line("Служба", trim(wizard_service_name));
+                line("Состав", consist_name);
+                line("Путь", wizard_path);
+                line("Скорость", speed_text);
+                ImGui::EndTable();
+            }
+            section("Проверка");
+            bool ready = true;
+            if (trim(wizard_name).empty()) {
+                ImGui::TextColored(text_danger, "Нет названия сценария.");
+                ready = false;
+            }
+            if (consists.empty() || wizard_consist < 0) {
+                ImGui::TextColored(text_danger, "Состав не выбран: сценарий откроется с пустым составом.");
+                ready = false;
+            }
+            if (wizard_paths.empty() || wizard_path.empty())
+                ImGui::TextColored(text_dim, "Путь не задан: поезд можно расставить на карте вручную.");
+            if (ready && !wizard_path.empty())
+                ImGui::TextColored(text_good, "Основа готова: сценарий будет создан в памяти и открыт в редакторе.");
+            else if (ready)
+                ImGui::TextColored(text_dim, "Сценарий будет создан в памяти; сохраните его в редакторе.");
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+
+        constexpr float cancel_width = 110.0f;
+        constexpr float back_width = 110.0f;
+        constexpr float next_width = 140.0f;
+        constexpr float gap = 16.0f;
+        dialogs::dialogue_actions(size, cancel_width + gap + back_width + gap + next_width);
+        if (menu_button("Отмена", {cancel_width, 44.0f})) {
+            wizard_active = false;
+            wizard_step = 0;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine(0.0f, gap);
+        ImGui::BeginDisabled(wizard_step == 0);
+        if (menu_button("Назад", {back_width, 44.0f}) && wizard_step > 0) --wizard_step;
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, gap);
+        const bool last = wizard_step == step_count - 1;
+        const bool can_advance = wizard_step != 0 || wizard_route >= 0;
+        const bool name_given = wizard_step != 1 || !trim(wizard_name).empty();
+        ImGui::BeginDisabled(!can_advance || !name_given);
+        if (menu_button(last ? "Создать" : "Далее", {next_width, 44.0f}, true)) {
+            if (last) finish_wizard();
+            else ++wizard_step;
+        }
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+
     void draw_modals() {
+        draw_wizard();
         constexpr ImVec2 dialogue_size{780.0f, 300.0f};
         if (open_discard) {
             ImGui::OpenPopup("Несохранённые изменения");
