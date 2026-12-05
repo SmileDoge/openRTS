@@ -444,6 +444,19 @@ struct ScenarioEditor::Impl {
     std::vector<formats::TrainPath> wizard_paths;
     float wizard_speed = 25.0f;
 
+    // The timetable wizard: a list of stations turned into a .pat, a start
+    // point and a calculated schedule for the selected train.
+    bool timetable_open = false;
+    bool timetable_active = false;
+    std::vector<std::string> timetable_stations;
+    int timetable_pick = 0;
+    int timetable_hour = 8;
+    int timetable_minute = 0;
+    int timetable_dwell_min = 2;
+    float timetable_speed_kmh = 60.0f;
+    bool timetable_events = true;
+    std::string timetable_error;
+
     // Importing an .act of another route: the source list, loaded lazily.
     bool import_open = false;
     bool import_active = false;
@@ -1396,6 +1409,140 @@ struct ScenarioEditor::Impl {
         train->schedule.push_back(stop);
         selected_stop = static_cast<int>(train->schedule.size()) - 1;
         touch();
+    }
+
+    void open_timetable() {
+        auto* train = selected_train_ptr();
+        if (!train) {
+            status = "Сначала выберите поезд.";
+            status_error = true;
+            return;
+        }
+        timetable_open = true;
+        timetable_active = false;
+        timetable_error.clear();
+        timetable_stations.clear();
+        for (const auto& stop : train->schedule) {
+            if (!trim(stop.station).empty()) timetable_stations.push_back(stop.station);
+        }
+        timetable_pick = 0;
+        const int start = train->start_time.value_or(document.start_time);
+        timetable_hour = std::clamp(start / 3600, 0, 23);
+        timetable_minute = std::clamp((start / 60) % 60, 0, 59);
+        timetable_dwell_min = std::clamp(schedule_dwell / 60, 0, 60);
+        timetable_speed_kmh = std::clamp(train->max_speed.value_or(25.0f) * 3.6f, 1.0f, 120.0f);
+        timetable_events = true;
+    }
+
+    void apply_timetable() {
+        timetable_error.clear();
+        auto* service = selected_service_ptr();
+        auto* train = selected_train_ptr();
+        if (!service || !train) {
+            timetable_error = "Сначала выберите службу и поезд.";
+            return;
+        }
+        if (timetable_stations.size() < 2) {
+            timetable_error = "Нужны минимум две станции.";
+            return;
+        }
+        if (!network || !vfs || route_index < 0) {
+            timetable_error = "Путевая сеть или папка игры не загружены.";
+            return;
+        }
+        std::vector<simulation::TrackLocation> locations;
+        for (const auto& name : timetable_stations) {
+            std::optional<simulation::TrackLocation> found;
+            for (const auto& item : network->database().items) {
+                if (item.kind != formats::TrackItemKind::platform || !item.has_position) continue;
+                if (core::fold_case(item.station) != core::fold_case(name)) continue;
+                simulation::TrackPoint point;
+                point.tile_x = item.tile_x;
+                point.tile_z = item.tile_z;
+                point.x = item.x;
+                point.y = item.y;
+                point.z = item.z;
+                const auto located = network->locate(point, 30.0);
+                if (located) {
+                    found = simulation::TrackLocation{located->node, located->offset, true};
+                    break;
+                }
+            }
+            if (!found) {
+                timetable_error = "Станция «" + name + "»: платформа не найдена у путей.";
+                return;
+            }
+            locations.push_back(*found);
+        }
+        simulation::PathPlan plan;
+        plan.name = timetable_stations.front() + " — " + timetable_stations.back();
+        plan.start = locations.front();
+        plan.start.forward = true;
+        for (std::size_t i = 1; i < locations.size(); ++i) {
+            simulation::PlanPoint point;
+            point.kind = i + 1 == locations.size() ? simulation::PlanPointKind::end : simulation::PlanPointKind::via;
+            point.node = locations[i].node;
+            point.offset = locations[i].offset;
+            plan.points.push_back(point);
+        }
+        auto route = simulation::build_route(*network, plan);
+        if (!route.ok()) {
+            plan.start.forward = false;
+            route = simulation::build_route(*network, plan);
+        }
+        if (!route.ok()) {
+            timetable_error = "Путь между станциями не строится: проверьте связность путей.";
+            return;
+        }
+        auto path = simulation::path_from_route(*network, plan, route);
+        std::string stem = sanitise_stem("schedule " + plan.name);
+        const auto taken = [&](const std::string& name) {
+            return std::any_of(paths.begin(), paths.end(), [&](const formats::TrainPath& candidate) {
+                return core::fold_case(candidate.file) == core::fold_case(name);
+            });
+        };
+        std::string unique = stem;
+        for (int suffix = 2; taken(unique); ++suffix) unique = stem + "_" + std::to_string(suffix);
+        stem = unique;
+        path.file = stem;
+        path.id = stem;
+        path.name = "Расписание: " + plan.name;
+        std::string error;
+        const auto directory = root / "ROUTES" /
+                               std::filesystem::u8path(routes[static_cast<std::size_t>(route_index)]) / "PATHS";
+        if (!write_utf16(directory / std::filesystem::u8path(stem + ".pat"), formats::write_train_path(path), error)) {
+            timetable_error = error;
+            return;
+        }
+        if (const auto route_path =
+                core::VirtualPath::parse("ROUTES/" + routes[static_cast<std::size_t>(route_index)]))
+            paths = formats::load_train_paths(*vfs, *route_path);
+        service->path = stem;
+        if (const auto start = network->point(locations.front().node, locations.front().offset)) {
+            train->start = to_activity(*start);
+            const double step = locations.front().forward ? 20.0 : -20.0;
+            if (const auto ahead = network->point(locations.front().node, locations.front().offset + step))
+                train->heading = to_activity(*ahead);
+        }
+        train->start_time = timetable_hour * 3600 + timetable_minute * 60;
+        train->max_speed = std::clamp(timetable_speed_kmh, 1.0f, 120.0f) / 3.6f;
+        train->schedule.clear();
+        for (const auto& name : timetable_stations) {
+            formats::ActivityStop stop;
+            stop.station = name;
+            train->schedule.push_back(stop);
+        }
+        schedule_dwell = std::clamp(timetable_dwell_min, 0, 60) * 60;
+        selected_stop = 0;
+        calculate_schedule();
+        if (timetable_events) generate_schedule_events(*service);
+        touch();
+        status = "Мастер построил путь «" + stem + "» и рассчитал расписание: " +
+                 std::to_string(train->schedule.size()) + " остановок.";
+        status_error = false;
+        timetable_open = false;
+        timetable_active = false;
+        ImGui::CloseCurrentPopup();
     }
 
     // --- map actions -------------------------------------------------------
@@ -3118,6 +3265,10 @@ struct ScenarioEditor::Impl {
                 status_error = true;
             }
         }
+        ImGui::SameLine(0.0f, 6.0f);
+        if (menu_button("Мастер…", {96.0f, 26.0f})) open_timetable();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Мастер расписания: станции, путь и время — автоматически.");
         ImGui::TextColored(text_dim, "Категория поезда для ограничений");
         int category = 0;
         const std::string service_kind = core::fold_case(train->service_type);
@@ -5398,9 +5549,129 @@ struct ScenarioEditor::Impl {
         ImGui::EndPopup();
     }
 
+    void draw_timetable() {
+        if (timetable_open) {
+            ImGui::OpenPopup("Мастер расписания##timetable");
+            timetable_open = false;
+            timetable_active = true;
+        }
+        if (!timetable_active) return;
+        constexpr ImVec2 size{720.0f, 540.0f};
+        bool closed = false;
+        if (!dialogs::begin_dialogue("Мастер расписания##timetable", "Мастер расписания", size, closed)) return;
+        if (closed) {
+            timetable_active = false;
+            ImGui::EndPopup();
+            return;
+        }
+        auto* service = selected_service_ptr();
+        auto* train = selected_train_ptr();
+        if (!service || !train) {
+            dialogs::dialogue_text_wrap(size);
+            ImGui::TextColored(text_danger, "Сначала выберите службу и поезд.");
+            ImGui::PopTextWrapPos();
+            dialogs::dialogue_actions(size, 120.0f);
+            if (menu_button("Закрыть", {120.0f, 44.0f})) {
+                timetable_active = false;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+            return;
+        }
+        dialogs::dialogue_text_wrap(size);
+        ImGui::TextColored(text_dim, "Служба: %s   Поезд: %u", service->name.c_str(), train->id);
+        ImGui::PopTextWrapPos();
+
+        section("Время и ход");
+        ImGui::SetNextItemWidth(76.0f);
+        ImGui::DragInt("##tt_hour", &timetable_hour, 0.2f, 0, 23, "%d ч");
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SetNextItemWidth(76.0f);
+        ImGui::DragInt("##tt_minute", &timetable_minute, 0.2f, 0, 59, "%d мин");
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetNextItemWidth(96.0f);
+        ImGui::DragInt("##tt_dwell", &timetable_dwell_min, 0.2f, 0, 60, "стоянка %d мин");
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetNextItemWidth(116.0f);
+        ImGui::DragFloat("##tt_speed", &timetable_speed_kmh, 0.5f, 1.0f, 120.0f, "%.0f км/ч");
+        ImGui::SameLine(0.0f, 12.0f);
+        ImGui::Checkbox("События прибытия", &timetable_events);
+
+        section("Станции по порядку");
+        const bool has_choice = !stations.empty();
+        ImGui::BeginDisabled(!has_choice);
+        ImGui::SetNextItemWidth(320.0f);
+        if (ImGui::BeginCombo("##tt_pick", has_choice ? stations[static_cast<std::size_t>(
+                                                           std::clamp(timetable_pick, 0,
+                                                                      static_cast<int>(stations.size()) - 1))]
+                                                         .c_str()
+                                                     : "Станции не загружены")) {
+            for (std::size_t i = 0; i < stations.size(); ++i) {
+                if (ImGui::Selectable(stations[i].c_str(), static_cast<int>(i) == timetable_pick))
+                    timetable_pick = static_cast<int>(i);
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::BeginDisabled(!has_choice);
+        if (menu_button("Добавить", {110.0f, 28.0f}) && has_choice) {
+            timetable_pick = std::clamp(timetable_pick, 0, static_cast<int>(stations.size()) - 1);
+            const auto& name = stations[static_cast<std::size_t>(timetable_pick)];
+            const bool known = std::any_of(timetable_stations.begin(), timetable_stations.end(),
+                                           [&](const std::string& station) {
+                                               return core::fold_case(station) == core::fold_case(name);
+                                           });
+            if (!known) timetable_stations.push_back(name);
+        }
+        ImGui::EndDisabled();
+        ImGui::BeginChild("##tt_list", ImVec2{0.0f, 210.0f}, ImGuiChildFlags_Borders);
+        for (std::size_t i = 0; i < timetable_stations.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::Text("%d. %s", static_cast<int>(i) + 1, timetable_stations[i].c_str());
+            ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionAvail().x - 96.0f));
+            bool move_up = false;
+            bool move_down = false;
+            bool remove = false;
+            ImGui::BeginDisabled(i == 0);
+            move_up = ImGui::SmallButton("↑");
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.0f, 2.0f);
+            ImGui::BeginDisabled(i + 1 == timetable_stations.size());
+            move_down = ImGui::SmallButton("↓");
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.0f, 2.0f);
+            remove = ImGui::SmallButton("×");
+            ImGui::PopID();
+            if (move_up) std::swap(timetable_stations[i], timetable_stations[i - 1]);
+            if (move_down) std::swap(timetable_stations[i], timetable_stations[i + 1]);
+            if (remove) timetable_stations.erase(timetable_stations.begin() + static_cast<std::ptrdiff_t>(i));
+            if (move_up || move_down || remove) break;
+        }
+        if (timetable_stations.empty())
+            ImGui::TextColored(text_dim, "Добавьте станции из списка маршрута: путь и время построятся сами.");
+        ImGui::EndChild();
+        if (!timetable_error.empty()) ImGui::TextColored(text_danger, "%s", timetable_error.c_str());
+
+        constexpr float cancel_width = 110.0f;
+        constexpr float build_width = 260.0f;
+        constexpr float gap = 16.0f;
+        dialogs::dialogue_actions(size, cancel_width + gap + build_width);
+        if (menu_button("Отмена", {cancel_width, 44.0f})) {
+            timetable_active = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine(0.0f, gap);
+        ImGui::BeginDisabled(timetable_stations.size() < 2);
+        if (menu_button("Построить путь и расписание", {build_width, 44.0f}, true)) apply_timetable();
+        ImGui::EndDisabled();
+        ImGui::EndPopup();
+    }
+
     void draw_modals() {
         draw_wizard();
         draw_import();
+        draw_timetable();
         constexpr ImVec2 dialogue_size{780.0f, 300.0f};
         if (open_discard) {
             ImGui::OpenPopup("Несохранённые изменения");
