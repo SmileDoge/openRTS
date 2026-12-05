@@ -1,6 +1,7 @@
 # The map editor (plan)
 
-Status: a plan (2026-12-05), nothing built. The order in which openRTS's
+Status: a plan (2026-12-05); built: 2.1, the `scene` module (2026-12-05,
+with the reflection, step 1 of the common order in `roadmap.md` §9). The order in which openRTS's
 map editor is built, on the design in `scene.md` (objects and components,
 scenes in JSON5) and `assets.md` (assets, importing, building). Each stage
 is coded when the user says so. `scene.md`, `assets.md`, `roadmap.md`,
@@ -270,6 +271,17 @@ Steps 2.1 and 2.2 do not depend on stage 1 and can go alongside it.
 - a bad file gives its line and column;
 - the binary form goes there and back;
 - the load time of 10^5 objects.
+
+**Built 2026-12-05:** `reflect/` (`openrts_reflect`: the reflection, JSON5
+and back, a JSON5 tree as bytes) and `scene/` (`openrts_scene`: Object,
+Component, Scene, Registry, the four components, `Unknown`, the scene's
+file JSON5 and built), test `openrts.scene` (the five tests above, and
+more: `scene.md`). Instead of a `Fields` with five implementations, one
+description by `describe()` and the tree between it and the files: the
+writer and reader of JSON5 and of bytes are those of the tree, undo
+keeps a component's bytes. The inspector's side comes with stage 1. 10^5
+objects load in 0.45 s from JSON5, 0.28 s built. The tiles' and the
+route's axes and metres are the converter's (2.5).
 
 ### 2.2 The container and the model of openRTS's own (`assets`)
 

@@ -553,7 +553,8 @@ What the openRTS tier means:
   editor, mods can wait):
   1. The base: the reflection (`describe()`: fields and properties) and
      the `scene` module, the editor's 2.1; the cars' existing components
-     (doors, lights, pantographs, cargo) described with it.
+     (doors, lights, pantographs, cargo) described with it. **Built
+     2026-12-05** (`scene.md`, `openrts.scene`).
   2. The editor's stages 1 and 2: the shell; the representation of its
      own with the render's parity; projects and building; `RouteContent`;
      the converter.

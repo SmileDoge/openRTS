@@ -93,6 +93,11 @@ openrts_configure_target(openrts_car_registry_test)
 target_link_libraries(openrts_car_registry_test PRIVATE openrts_simulation)
 add_test(NAME openrts.car_registry COMMAND openrts_car_registry_test)
 
+add_executable(openrts_scene_test scene_test.cpp)
+openrts_configure_target(openrts_scene_test)
+target_link_libraries(openrts_scene_test PRIVATE openrts_scene openrts_simulation openrts_text)
+add_test(NAME openrts.scene COMMAND openrts_scene_test)
+
 add_executable(openrts_train_test train_test.cpp)
 openrts_configure_target(openrts_train_test)
 target_link_libraries(openrts_train_test PRIVATE openrts_simulation openrts_formats)

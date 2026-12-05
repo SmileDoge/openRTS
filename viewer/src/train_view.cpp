@@ -2651,7 +2651,8 @@ void TrainView::split(const std::size_t unit_index, const std::size_t index, con
     // (step_parted), whoever cut there. Until 2026-12-05 only the car
     // menu's cut was followed: one from Track control's "Uncouple cars",
     // the server's or another player's kept its couplers open for good, and
-    // the parts only pushed (testers: the ТУ2 and the ПВ40 coupled no more).
+    // the parts only pushed (found looking into the testers' 750 mm cars,
+    // whose own case was the coupling Velocity, fixed in v0.58.0).
     if (keep_open && index > 0 && index < unit.cars.size())
         parted_.push_back({unit.cars[index - 1].key, unit.cars[index].key});
     Unit cut;
@@ -2842,8 +2843,29 @@ void TrainView::step_trains() {
                 message_ = tr("buffers: a coupler is held open (the lever on the buffer) or broken");
             else if (off)
                 message_ = tr("buffers: a car off the rails does not couple");
-            else
-                message_ = tr("buffers: the couplers are not both automatic: these couple from the car menu, standing close");
+            else {
+                // By the types, as RTS's car menu decides (docs/reverse/car-menu.md):
+                // two automatic ones couple by touch, the same other type from the
+                // menu, different types not at all. Until 2026-12-05 every case
+                // said "from the car menu" (testers: a ТУ7 with chain platforms,
+                // the menu had no "Couple").
+                const auto name = [](const std::uint8_t type) {
+                    switch (type) {
+                    case 0: return tr("automatic coupler");
+                    case 1: return tr("bar coupler");
+                    case 2: return tr("chain coupler");
+                    default: return tr("unknown coupler");
+                    }
+                };
+                const auto a = result.coupler_types[0];
+                const auto b = result.coupler_types[1];
+                if (a == 0 && b == 0)
+                    message_ = tr("buffers: the couplers did not join");
+                else if (a == b)
+                    message_ = trf("buffers: %s at both ends: they couple from the car menu, standing close", name(a));
+                else
+                    message_ = trf("buffers: %s and %s couple neither by touch nor from the car menu (as in RTS)", name(a), name(b));
+            }
             tell();
             return false;
         }

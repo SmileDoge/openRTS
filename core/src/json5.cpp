@@ -454,4 +454,54 @@ std::string number(const double value, const bool single) {
     return buffer;
 }
 
+std::string key(const std::string_view name, const bool strict) {
+    const auto start = [](const char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$'; };
+    bool bare = !strict && !name.empty() && start(name.front());
+    for (std::size_t i = 1; bare && i < name.size(); ++i) bare = start(name[i]) || (name[i] >= '0' && name[i] <= '9');
+    return bare ? std::string(name) : quote(name);
+}
+
+namespace {
+
+void write_to(std::string& out, const Value& value, const WriteOptions& options) {
+    switch (value.kind) {
+    case Kind::null: out += "null"; return;
+    case Kind::boolean: out += value.boolean ? "true" : "false"; return;
+    case Kind::number:
+        out += options.strict && !std::isfinite(value.number) ? std::string("null") : number(value.number, value.single);
+        return;
+    case Kind::string: out += quote(value.string); return;
+    case Kind::array:
+        out += '[';
+        for (std::size_t i = 0; i < value.items.size(); ++i) {
+            if (i > 0) out += ", ";
+            write_to(out, value.items[i], options);
+        }
+        out += ']';
+        return;
+    case Kind::object:
+        if (value.members.empty()) {
+            out += "{}";
+            return;
+        }
+        out += "{ ";
+        for (std::size_t i = 0; i < value.members.size(); ++i) {
+            if (i > 0) out += ", ";
+            out += key(value.members[i].first, options.strict);
+            out += ": ";
+            write_to(out, value.members[i].second, options);
+        }
+        out += " }";
+        return;
+    }
+}
+
+} // namespace
+
+std::string write(const Value& value, const WriteOptions& options) {
+    std::string out;
+    write_to(out, value, options);
+    return out;
+}
+
 } // namespace openrts::core::json5

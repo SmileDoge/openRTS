@@ -493,6 +493,14 @@ modules, the train, the track's items, a few services. Started with
 fields and properties (the editor needs them anyway), methods and events
 as the API needs them, types as their stage comes.
 
+**Built (2026-12-05):** fields and properties, `reflect/reflect.hpp`
+(`Type<T>`: `name`, `field`, `choice`, `property`, `renamed`;
+`type_of<T>()`; a member's `get` and `set` by `reflect::Value`), the
+scene's components and the cars' (doors, lights, pantographs, cargo)
+described with it (`scene.md`, "The reflection"). `t.version` comes with
+the first change that needs a migration; `t.method`, `t.event` and
+`replicated` in use with the mods and the network's stage 2.
+
 ### Who may change what
 
 - The world's and the trains' state is changed by the server only (in

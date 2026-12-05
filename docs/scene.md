@@ -1,14 +1,16 @@
 # Editor scenes: objects and components (design)
 
-Status: a design (2026-12-04), nothing built; the plan and the order of
-work are in `editor.md` (2026-12-05). The base the openRTS editors
+Status: the model, the reflection and the file are built (2026-12-05,
+step 1 of the common order, `roadmap.md` §9): the `reflect` and `scene`
+modules, the test `openrts.scene`; nothing uses them in the game yet. The
+editor on them and the rest: `editor.md` (2026-12-05). The base the openRTS editors
 (the map editor first, then train and cab: `roadmap.md`, `inspector.md`)
 keep their data in, and the way that data goes to a file and back. The
 files they use are assets (`assets.md`). Modelled on Unity's GameObjects and
 components, kept simple. **Proposed** marks what is suggested; what is
 settled is at the end.
 
-## The model (proposed)
+## The model (built 2026-12-05)
 
 - **Scene:** what one file holds: a list of objects. A route's openRTS layer,
   a car, a cab, a station are each a scene.
@@ -30,7 +32,7 @@ settled is at the end.
   own types to it.
 
 ```cpp
-namespace openrts::scene {
+namespace openrts::scene {           // include/openrts/scene/scene.hpp
 class Object {
 public:
     ObjectId id() const;
@@ -39,19 +41,31 @@ public:
     Object* parent() const;
     std::span<Object* const> children() const;
     Transform& transform();
+    std::span<const std::unique_ptr<Component>> components() const; // the Transform first
+    Component* find(std::string_view type_name) const;  // an unknown type's too
     template <typename T> T* get();  // nullptr when it has none
-    template <typename T> T& add();
-    void remove(Component&);
+    template <typename T> T& add();  // one of each type: the one it has
+    bool remove(const Component&);   // not the Transform
 };
 class Scene {
 public:
-    Object& create(std::string name, Object* parent = nullptr);
+    Object& create(std::string name, Object* parent = nullptr, ObjectId id = 0); // 0: a new random id
     void destroy(Object&);            // with its children
+    bool set_parent(Object&, Object* parent); // under its own subtree: refused
     Object* find(ObjectId);
     std::span<Object* const> roots() const;
+    std::vector<Object*> ordered() const;     // each before its children, as the file has them
 };
 }
 ```
+
+- **Components** (`scene/components.hpp`): `Transform` (position
+  `dvec3`, rotation `quat`, scale `vec3`), `Model` (`file`, an asset's
+  path), `Light` (colour, intensity, reach, half angle, cone or sphere),
+  `MstsLink` (`tile_x`, `tile_z`, `uid`), and `Unknown` for a type not
+  known. `register_scene_components(Registry&)` adds the first four.
+- A component type: `struct Light final : scene::ComponentOf<Light>`
+  with `describe(reflect::Type<Light>&)` beside it.
 
 Not a runtime ECS: the scene is what the editor edits and what is loaded.
 The game builds its own structures from it (the renderer's objects from
@@ -59,49 +73,59 @@ The game builds its own structures from it (the renderer's objects from
 as now from `.w` and `.eng`. The simulation keeps its typed components
 (`car-architecture.md`: "not a general ECS").
 
-## Fields: one function for everything (proposed)
+## The reflection: one description for everything (built 2026-12-05)
 
-A component lists its fields once, in `fields()`. The same list is used to
-write the file, read it back, draw the inspector, keep undo and compare:
-what Unity gets from reflection.
+A type is described once, in a function beside it (the type knows nothing
+of it), and that one description writes the file, reads it back, keeps
+undo and compares; later it draws the inspector, makes the Luau handles,
+the network's replicated fields and MCP's schemas: what Unity gets from
+its reflection. It grew out of the `fields()` this design first had, as
+the plan of the mods' API asked (`scripting.md`, "The reflection").
 
 ```cpp
-struct Light final : scene::Component {
-    OPENRTS_COMPONENT(Light, "Light");
+struct Light final : scene::ComponentOf<Light> {
     glm::vec3 colour{1.0f};
+    float intensity = 1.0f;
     float range = 25.0f;
     float half_angle = 30.0f;
     LightKind kind = LightKind::cone;
-
-    void fields(scene::Fields& f) override {
-        f.field("colour", colour, {.label = "Colour", .colour = true});
-        f.field("range", range, {.label = "Reach", .unit = "m", .min = 0.0f});
-        f.field("half_angle", half_angle, {.label = "Half angle", .unit = "°", .min = 0.0f, .max = 90.0f});
-        f.choice("kind", kind, {{LightKind::cone, "cone"}, {LightKind::sphere, "sphere"}});
-    }
 };
+
+void describe(reflect::Type<Light>& type) {
+    type.name("Light");
+    type.field("colour", &Light::colour, {.label = "Colour", .min = 0.0, .colour = true});
+    type.field("intensity", &Light::intensity, {.label = "Intensity", .min = 0.0});
+    type.field("range", &Light::range, {.label = "Reach", .unit = "m", .min = 0.0});
+    type.field("half_angle", &Light::half_angle, {.label = "Half angle", .unit = "°", .min = 0.0, .max = 90.0});
+    type.choice("kind", &Light::kind, {{LightKind::cone, "cone"}, {LightKind::sphere, "sphere"}}, {.label = "Kind"});
+}
 ```
 
-- `Fields` has a `field` for `bool`, whole numbers, `float`, `double`,
-  `std::string`, `glm` vectors and `quat`, `ObjectRef` (an object, by id),
-  `AssetPath` (a VFS path); `choice` for an enum by names; `list` for a
-  `std::vector` of values or of structs with their own `fields()`.
-- Five `Fields`:
-  - the writer: the file's text (with a strict JSON mode for MCP,
-    `editor.md`);
-  - the reader: from the file;
-  - the inspector: ImGui controls by type, with the label from `tr()`
-    (Russian first) and the unit as text beside it;
-  - undo: a component's fields before and after an edit;
-  - the binary writer and reader: built scenes, the ones the game reads
-    (tags, a string table, enums by name; JSON5 → binary → JSON5 loses
-    nothing).
-- The metadata (label, unit, range) is only for the inspector; the file
-  holds names and values.
-- The plan of the mods' API (2026-12-05) grows `fields()` into one
-  description of a type (fields, properties, methods, events) that the
-  Luau scripts use too, and adds components written in Luau
-  (`scripting.md`, "Mods and their API").
+- **`reflect/reflect.hpp`:** `Type<T>` has `name`, `field` (`bool`,
+  whole numbers of any width, `float`, `double`, `std::string`, `glm`
+  vectors and `quat`, `ObjectRef`, `AssetPath`, `std::optional` of one
+  value, `std::vector` and `std::array` of any of them or of described
+  structs, a described struct), `choice` (an enum by names), `property`
+  (a getter: read only, not in the file; a getter and a setter: in the
+  file) and `renamed` (an old field name still read). `type_of<T>()` makes
+  the description once.
+- **Values:** a member's `get` and `set` by `reflect::Value` (none, bool,
+  whole, real, text, vector): a whole number out of its width, a name not
+  among the choices, a read-only property refused. The inspector, the
+  Luau handles and the network will use them.
+- **The file's side:** `to_json5` and `from_json5` (a float's numbers with
+  as few digits as read back the same float; a wrong value an issue with
+  its place, the default kept; a member not known kept for the caller).
+  `reflect/binary.hpp`: a JSON5 tree as bytes (built scenes, undo's
+  snapshots).
+- **The metadata** (label, unit, range, colour, replicated, the kind of
+  asset) is only for the inspector and the tools; the file holds names and
+  values. The labels and units are English, shown through `tr()`; their
+  Russian is in `ui/src/text_fields.cpp`, and `openrts.scene` checks every
+  described type's.
+- **Described so far:** the scene's components; the cars' doors, lights,
+  pantographs and cargo (`car-architecture.md`). Methods and events come
+  with the mods' API (`scripting.md`).
 
 ## The file
 
@@ -116,20 +140,24 @@ column. `<name>.scene.json5`.
   version: 1,
   objects: [
     { id: 4503599627370517, name: "Станция", components: [
-        { type: "Transform", position: [1024.5, 12.0, -340.25], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+        { type: "Transform", position: [1024.5, 12, -340.25], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
     ]},
     { id: 1125899906842701, name: "Фонарь", parent: 4503599627370517, components: [
         { type: "Transform", position: [3, 0, 5], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
         { type: "Model", file: "ROUTES/Kuban_openrts/SHAPES/lamp.s" },
-        { type: "Light", colour: [1, 0.9, 0.7], range: 25, half_angle: 30, kind: "cone" },
+        { type: "Light", colour: [1, 0.9, 0.7], intensity: 1, range: 25, half_angle: 30, kind: "cone" },
     ]},
   ],
 }
 ```
 
 - **Flat:** the objects in one list, the tree by `parent`, in order (Unity
-  does the same). A change to one object is one place in a diff, and
-  merges stay easy.
+  does the same): each object before its children, in the hierarchy's
+  order. A change to one object is one place in a diff, and merges stay
+  easy. A parent written after its child (a file edited by hand) is still
+  found.
+- **One line per component;** one longer than 160 characters a member per
+  line. `parent` only under a parent, `active` only when `false`.
 - **Every field is written,** defaults too: the file says what it means even
   after a default changes.
 - **Ids** are whole numbers below 2^53, so a JSON5 number holds them
@@ -143,13 +171,24 @@ column. `<name>.scene.json5`.
   plugin missing, a newer build's) and an unknown field are kept as they
   were read and written back as they were (Unity's "missing script").
   The inspector shows them as text that cannot be edited.
-- **Errors:** a bad file does not load, with the line and column; a field
-  of a wrong type is a warning with its place, the default kept.
-- **Version:** `version` for the whole file. A renamed field or type gets a
-  line in an upgrade table when it happens.
+- **Errors:** a bad file does not load, with the line and column (not
+  JSON5, another format, a newer version, an id missing, past 2^53 or
+  twice). Warnings, with the object and the place: a field of a wrong type
+  or out of range (the default kept), a parent not found or under its
+  child (made a root), a component twice or with no type (left out).
+- **Version:** `version` for the whole file; a newer one is refused. A
+  renamed field: `renamed()` in its `describe`; a renamed type:
+  `Registry::renamed()`.
+- **Plain JSON** for MCP (`save_scene(scene, {.strict = true})`): keys
+  quoted, no comment, no comma after the last item; it reads back the same.
 - **Source and built:** the JSON5 file is the source, kept in the project
   (`editor.md`, 2.3). Building turns it into a binary scene
-  (`<name>.scene.json5.orc`), and that is what the game reads.
+  (`<name>.scene.json5.orc`), and that is what the game reads. Built
+  (`build_scene`, `load_built_scene`): the same tree in bytes (`ORTB`, a
+  string table, tags; whole numbers as varints, a float's as 4 bytes),
+  members by name, so a newer build reads an older one's; JSON5 → built →
+  JSON5 gives the same text. 10^5 objects (29 MB of JSON5, 11 MB built)
+  load in about 0.45 s from JSON5 and 0.28 s built (Release, one thread).
 
 ## The map editor (the first one; the user, 2026-12-04)
 

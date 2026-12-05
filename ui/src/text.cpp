@@ -2035,8 +2035,15 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"buffers: a coupler is held open (the lever on the buffer) or broken",
          "буферы: автосцепка открыта (рычаг на буфере) или сломана"},
         {"buffers: a car off the rails does not couple", "буферы: сошедший с рельсов вагон не сцепляется"},
-        {"buffers: the couplers are not both automatic: these couple from the car menu, standing close",
-         "буферы: сцепки не обе автоматические — такие сцепляют через меню вагона, встав вплотную"},
+        {"buffers: the couplers did not join", "буферы: автосцепки не соединились"},
+        {"buffers: %s at both ends: they couple from the car menu, standing close",
+         "буферы: с обеих сторон %s — сцепляют через меню вагона, встав вплотную"},
+        {"buffers: %s and %s couple neither by touch nor from the car menu (as in RTS)",
+         "буферы: %s и %s не сцепляются ни касанием, ни через меню вагона (как в RTS)"},
+        {"automatic coupler", "автосцепка"},
+        {"bar coupler", "жёсткая сцепка"},
+        {"chain coupler", "цепная сцепка"},
+        {"unknown coupler", "неизвестная сцепка"},
         {"derailed: car %u; Esc, the Train tab, \"Put on the path start\" puts the train back", "сход: вагон %u; Esc → вкладка «Поезд» → «Поставить в начало маршрута» вернёт поезд на путь"},
         {"derailed: car %u of a cut", "сход: вагон %u отцепа"},
         {"train damaged: the coupler behind car %zu broke", "поезд повреждён: разорвалась сцепка за вагоном %zu"},
@@ -2903,10 +2910,12 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Enter", "Enter"},
         {"Esc", "Esc"},
     };
-    // The server's messages and log (text_server.cpp, text_console.cpp) and
-    // the game's log (text_log_*.cpp), once.
+    // The server's messages and log (text_server.cpp, text_console.cpp), the
+    // game's log (text_log_*.cpp) and the described types' labels
+    // (text_fields.cpp), once.
     static const bool merged = [] {
-        for (const auto texts : {server_texts(), console_texts(), log_train_texts(), log_net_texts(), log_window_texts(), log_scene_texts()})
+        for (const auto texts : {server_texts(), console_texts(), log_train_texts(), log_net_texts(), log_window_texts(), log_scene_texts(),
+                                  fields_texts()})
             for (const auto& [english, russian] : texts) table.emplace(english, russian);
         return true;
     }();

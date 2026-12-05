@@ -189,9 +189,13 @@ In `openrts_simulation`, no rendering.
   - the driven train's meetings are told in the screen's centre for 4 s and
     in the log: coupled, a collision (kN), or buffers with the reason (too
     slow for the locks, a coupler held open or broken, a car off the rails,
-    couplers not both automatic, which couple from the car menu). Until
+    or the coupler types: the same other type couples from the car menu,
+    an automatic coupler with a chain or bar one neither by touch nor from
+    the menu, as RTS's menu decides, `docs/reverse/car-menu.md`). Until
     2026-12-05 only in the Train window (testers saw no word of why the
-    750 mm cars did not couple).
+    750 mm cars did not couple), and different types were told to couple
+    from the menu, which had no "Couple" for them (testers: a ТУ7 with
+    chain platforms).
 - Changing ends (`Train::turn_around()`): only while standing. The old rear
   becomes the train front facing the other way, the car order reverses and
   every car's `flipped` toggles (each car stays as it is on the track);

@@ -11,6 +11,11 @@
 
 #include <openrts/formats/rolling_stock.hpp>
 
+namespace openrts::reflect {
+template <typename T>
+class Type;
+} // namespace openrts::reflect
+
 namespace openrts::simulation {
 
 // RTS train types as the light conditions read them (train +0).
@@ -55,5 +60,7 @@ struct LightRunner {
     std::size_t state{};    // the State shown
     void step(const formats::LightDefinition& light, bool on, float dt);
 };
+// For the reflection (car_reflect.cpp): level, clock, state.
+void describe(reflect::Type<LightRunner>& type);
 
 } // namespace openrts::simulation

@@ -2723,7 +2723,8 @@ std::vector<ContactResult> resolve_contacts(const std::span<Train* const> trains
                                .survivor = train,
                                .absorbed = other,
                                .force = force,
-                               .held_open = open_a || open_b});
+                               .held_open = open_a || open_b,
+                               .coupler_types = {static_cast<std::uint8_t>(coupler_a.type), static_cast<std::uint8_t>(coupler_b.type)}});
             train->add_velocity(static_cast<float>(change_a));
             other->add_velocity(static_cast<float>(change_b));
             // Each end car takes its share of the impact, the other train's

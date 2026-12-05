@@ -212,10 +212,12 @@ if(OPENRTS_ENABLE_TRACY)
 endif()
 
 add_subdirectory(core)
+add_subdirectory(reflect)
+add_subdirectory(scene)
 # The interface's text in its languages (tr, trf: ui/src/text*.cpp) without
 # ImGui: the server's messages and log use it too, with or without its window.
 add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_server.cpp ui/src/text_console.cpp ui/src/text_log_train.cpp
-    ui/src/text_log_net.cpp ui/src/text_log_window.cpp ui/src/text_log_scene.cpp)
+    ui/src/text_log_net.cpp ui/src/text_log_window.cpp ui/src/text_log_scene.cpp ui/src/text_fields.cpp)
 openrts_configure_target(openrts_text)
 target_link_libraries(openrts_text PUBLIC openrts_core)
 add_subdirectory(script)

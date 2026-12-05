@@ -768,6 +768,9 @@ struct ContactResult {
     // buffers, collision: an end held open (the lever on the buffer) or
     // broken.
     bool held_open = false;
+    // buffers, collision: the meeting ends' coupler types (formats::Coupling
+    // type: 0 automatic, 1 bar, 2 chain, 3 other), the survivor's end first.
+    std::uint8_t coupler_types[2]{};
 };
 
 // Finds trains whose ends will meet within the next step and resolves each
