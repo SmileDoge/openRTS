@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fstream>
 #include <future>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -1417,8 +1418,16 @@ struct ScenarioEditor::Impl {
                     if (stop.departure < stop.arrival) problems.emplace_back(prefix + who + "остановка «" + stop.station + "»: уход раньше прихода.");
             }
         }
+        struct ScopedEvent {
+            const formats::ActivityEvent* event = nullptr;
+            bool global = false;
+            const formats::ActivityService* service = nullptr;
+        };
+        std::vector<ScopedEvent> scoped_events;
         std::set<std::uint32_t> global_event_ids;
+        std::map<std::uint32_t, std::set<std::uint32_t>> service_event_ids;
         for (const auto& event : document.global_events) {
+            scoped_events.push_back({&event, true, nullptr});
             const std::string prefix = "Событие " + std::to_string(event.id) + ": ";
             if (event.id == 0) problems.emplace_back(prefix + "ID не может быть 0.");
             if (!global_event_ids.insert(event.id).second) problems.emplace_back(prefix + "повторяющийся ID события.");
@@ -1429,6 +1438,8 @@ struct ScenarioEditor::Impl {
         for (const auto& service : document.services) {
             std::set<std::uint32_t> event_ids;
             for (const auto& event : service.events) {
+                scoped_events.push_back({&event, false, &service});
+                service_event_ids[service.id].insert(event.id);
                 const std::string prefix =
                     "Служба " + std::to_string(service.id) + ", событие " + std::to_string(event.id) + ": ";
                 if (!event_ids.insert(event.id).second) problems.emplace_back(prefix + "повторяющийся ID события.");
@@ -1436,6 +1447,73 @@ struct ScenarioEditor::Impl {
                 if (event.outcomes.empty()) problems.emplace_back(prefix + "нет результата.");
                 if (!nodes_named(event.conditions) || !nodes_named(event.outcomes))
                     problems.emplace_back(prefix + "блок без имени.");
+            }
+        }
+        for (const auto& scope : scoped_events) {
+            const std::string prefix =
+                scope.global ? "Событие " + std::to_string(scope.event->id) + ": "
+                             : "Служба " + std::to_string(scope.service ? scope.service->id : 0) + ", событие " +
+                                   std::to_string(scope.event->id) + ": ";
+            std::vector<const formats::ActivityNode*> train_refs;
+            collect_named(scope.event->conditions, "TrainID", train_refs);
+            collect_named(scope.event->conditions, "ConjTrainID", train_refs);
+            collect_named(scope.event->outcomes, "TrainID", train_refs);
+            for (const auto* ref : train_refs) {
+                int service = 0;
+                int train = 0;
+                if (!int_value(*ref, 0, service) || !int_value(*ref, 1, train)) {
+                    problems.emplace_back(prefix + "TrainID: нужны ServiceID и TrainID.");
+                    continue;
+                }
+                if (service <= 0) continue;
+                const auto* entry = document.service(static_cast<std::uint32_t>(service));
+                if (!entry) {
+                    problems.emplace_back(prefix + "TrainID ссылается на службу " + std::to_string(service) +
+                                          ", которой нет.");
+                } else if (train > 0 && !entry->train(static_cast<std::uint32_t>(train))) {
+                    problems.emplace_back(prefix + "TrainID ссылается на поезд " + std::to_string(train) +
+                                          ", которого нет в службе " + std::to_string(service) + ".");
+                }
+            }
+            std::vector<const formats::ActivityNode*> wagon_lists;
+            collect_named(scope.event->conditions, "WagonList", wagon_lists);
+            for (const auto* list : wagon_lists) {
+                for (const auto& wagon : list->children) {
+                    const std::string id = wagon.values.empty() ? std::string() : wagon.values.front();
+                    if (id.size() != 14)
+                        problems.emplace_back(prefix + "WagonList: ID вагона «" + id + "» должен быть 14 символов.");
+                }
+            }
+            const std::array<const char*, 6> continuations{"EnableEvent",     "DisableEvent", "ActivateEvent",
+                                                           "SetActivationLevel", "IncreaseActivationLevel",
+                                                           "SetEventCompletion"};
+            for (const char* name : continuations) {
+                std::vector<const formats::ActivityNode*> nodes;
+                collect_named(scope.event->outcomes, name, nodes);
+                for (const auto* node : nodes) {
+                    int service = 0;
+                    int target = 0;
+                    if (!int_value(*node, 0, service) || !int_value(*node, 1, target)) {
+                        problems.emplace_back(prefix + name + ": нужны ServiceID и EventID.");
+                        continue;
+                    }
+                    if (target == static_cast<int>(scope.event->id))
+                        problems.emplace_back(prefix + name + ": событие ссылается на себя.");
+                    const std::set<std::uint32_t>* ids = nullptr;
+                    if (service == -1) {
+                        ids = &global_event_ids;
+                    } else if (service == -2) {
+                        ids = scope.global ? &global_event_ids : &service_event_ids[scope.service->id];
+                    } else if (service > 0) {
+                        const auto found = service_event_ids.find(static_cast<std::uint32_t>(service));
+                        if (found != service_event_ids.end()) ids = &found->second;
+                    }
+                    if (!ids) {
+                        problems.emplace_back(prefix + name + ": служба " + std::to_string(service) + " не найдена.");
+                    } else if (!ids->count(static_cast<std::uint32_t>(target))) {
+                        problems.emplace_back(prefix + name + ": событие " + std::to_string(target) + " не найдено.");
+                    }
+                }
             }
         }
         std::set<std::int32_t> menu_ids;
@@ -3174,6 +3252,155 @@ struct ScenarioEditor::Impl {
         node.children.push_back(std::move(child));
     }
 
+    static formats::ActivityNode* find_node_child(formats::ActivityNode& node, const std::string_view name) {
+        for (auto& child : node.children)
+            if (core::fold_case(child.name) == core::fold_case(name)) return &child;
+        return nullptr;
+    }
+
+    static formats::ActivityNode& ensure_node_child(formats::ActivityNode& node, const std::string& name,
+                                                    const std::initializer_list<const char*> values = {}) {
+        if (auto* child = find_node_child(node, name)) return *child;
+        formats::ActivityNode child;
+        child.name = name;
+        child.values.assign(values.begin(), values.end());
+        node.children.push_back(std::move(child));
+        return node.children.back();
+    }
+
+    static bool node_present(const formats::ActivityNode& node, const std::string_view name) {
+        for (const auto& child : node.children)
+            if (core::fold_case(child.name) == core::fold_case(name)) return true;
+        return false;
+    }
+
+    static void set_node_present(formats::ActivityNode& node, const std::string_view name, const bool present) {
+        node.children.erase(std::remove_if(node.children.begin(), node.children.end(),
+                                           [&](const formats::ActivityNode& child) {
+                                               return core::fold_case(child.name) == core::fold_case(name);
+                                           }),
+                            node.children.end());
+        if (present) {
+            formats::ActivityNode child;
+            child.name = std::string(name);
+            node.children.push_back(std::move(child));
+        }
+    }
+
+    // TrainID / ConjTrainID ( ServiceID TrainID ): a service and a train, with
+    // the document's special values (-1 any, -2 current, -3 uncoupled consist).
+    void draw_train_reference(formats::ActivityNode& node, const char* child_name, const std::string& id,
+                              const int default_service) {
+        formats::ActivityNode* reference = find_node_child(node, child_name);
+        if (!reference) {
+            formats::ActivityNode child;
+            child.name = child_name;
+            child.values = {std::to_string(default_service), "-1"};
+            node.children.push_back(std::move(child));
+            reference = &node.children.back();
+        }
+        while (reference->values.size() < 2) reference->values.push_back("-1");
+        int service = std::atoi(reference->values[0].c_str());
+        int train = std::atoi(reference->values[1].c_str());
+
+        std::vector<std::string> service_labels{"Любая служба (-1)", "Текущая служба (-2)"};
+        std::vector<int> service_values{-1, -2};
+        for (const auto& entry : document.services) {
+            service_labels.push_back("#" + std::to_string(entry.id) + " " + entry.name);
+            service_values.push_back(static_cast<int>(entry.id));
+        }
+        int service_index = -1;
+        for (std::size_t i = 0; i < service_values.size(); ++i)
+            if (service_values[i] == service) service_index = static_cast<int>(i);
+        if (service_index < 0) {
+            service_labels.push_back("Служба " + std::to_string(service));
+            service_values.push_back(service);
+            service_index = static_cast<int>(service_labels.size()) - 1;
+        }
+        ImGui::TextColored(text_dim, "Служба");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo(("##" + id + "_service").c_str(), service_index, service_labels, "служба") &&
+            service_index >= 0) {
+            service = service_values[static_cast<std::size_t>(service_index)];
+            reference->values[0] = std::to_string(service);
+            reference->values[1] = "-1";
+            train = -1;
+            touch();
+        }
+
+        std::vector<std::string> train_labels{"Любой поезд (-1)", "Поезд события (-2)", "Отцепленный состав (-3)"};
+        std::vector<int> train_values{-1, -2, -3};
+        const formats::ActivityService* scope = nullptr;
+        for (const auto& entry : document.services)
+            if (static_cast<int>(entry.id) == service) scope = &entry;
+        if (scope) {
+            for (const auto& entry : scope->trains) {
+                train_labels.push_back("#" + std::to_string(entry.id) +
+                                       (entry.consist.empty() ? std::string() : " " + entry.consist));
+                train_values.push_back(static_cast<int>(entry.id));
+            }
+        }
+        int train_index = -1;
+        for (std::size_t i = 0; i < train_values.size(); ++i)
+            if (train_values[i] == train) train_index = static_cast<int>(i);
+        if (train_index < 0) {
+            train_labels.push_back("Поезд " + std::to_string(train));
+            train_values.push_back(train);
+            train_index = static_cast<int>(train_labels.size()) - 1;
+        }
+        ImGui::TextColored(text_dim, "Поезд");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (list_combo(("##" + id + "_train").c_str(), train_index, train_labels, "поезд") && train_index >= 0) {
+            reference->values[1] = std::to_string(train_values[static_cast<std::size_t>(train_index)]);
+            touch();
+        }
+    }
+
+    void draw_wagon_id(formats::ActivityNode& node, const std::string& id) {
+        const auto* child = find_node_child(node, "WagonID");
+        std::string value = child && !child->values.empty() ? child->values[0] : "";
+        ImGui::TextColored(text_dim, "ID вагона (ssss-tttt-nnnn)");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (text_input(("##" + id + "_wagon_id").c_str(), value, 14)) {
+            set_node_values(node, "WagonID", {value.c_str()});
+            touch();
+        }
+        if (!value.empty() && value.size() != 14)
+            ImGui::TextColored(text_danger, "ID вагона должен содержать 14 символов.");
+    }
+
+    void draw_wagon_list(formats::ActivityNode& node, const std::string& id) {
+        formats::ActivityNode* list = find_node_child(node, "WagonList");
+        if (!list) {
+            if (!menu_button("Указать вагоны списком", {220.0f, 26.0f})) return;
+            list = &ensure_node_child(node, "WagonList");
+            touch();
+        }
+        int erase = -1;
+        for (std::size_t i = 0; i < list->children.size(); ++i) {
+            auto& wagon = list->children[i];
+            ImGui::PushID(static_cast<int>(i));
+            std::string value = wagon.values.empty() ? std::string() : wagon.values[0];
+            ImGui::SetNextItemWidth(-44.0f);
+            if (text_input("##wagon_list_id", value, 14)) {
+                while (wagon.values.empty()) wagon.values.emplace_back();
+                wagon.values[0] = value;
+                touch();
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("×")) erase = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (erase >= 0) {
+            list->children.erase(list->children.begin() + erase);
+            touch();
+        }
+        if (menu_button("+ вагон", {110.0f, 24.0f})) {
+            list->children.push_back(formats::ActivityNode{"Wagon", {""}, {}});
+            touch();
+        }
+    }
+
     // Resolves a condition/outcome tree path (e.g. "global_outcomes/0/1") to its node.
     formats::ActivityNode* node_at_path(const std::string& path) {
         const auto slash = path.find('/');
@@ -3391,6 +3618,116 @@ struct ScenarioEditor::Impl {
                     touch();
                 }
             }
+            if (node.name == "CoupleCars" || node.name == "UncoupleCars" || node.name == "WagonState" ||
+                node.name == "ModifyWagons") {
+                const int default_service = path.rfind("global", 0) == 0 ? -1 : -2;
+                if (node.name == "CoupleCars") {
+                    ImGui::TextColored(text_dim, "Сцепка: состав и состав, с которым сцепляемся.");
+                    draw_train_reference(node, "TrainID", path + "_train", default_service);
+                    draw_train_reference(node, "ConjTrainID", path + "_conj", default_service);
+                    auto& direction = ensure_node_child(node, "Direction", {"0"});
+                    int side = direction.values.empty() ? 0 : std::atoi(direction.values[0].c_str());
+                    ImGui::TextColored(text_dim, "Сторона состава (Direction)");
+                    ImGui::SetNextItemWidth(220.0f);
+                    if (ImGui::Combo(("##" + path + "_direction").c_str(), &side, "0 — по умолчанию\0"
+                                                                                 "1 — другая сторона\0")) {
+                        direction.values.assign(1, std::to_string(side));
+                        touch();
+                    }
+                    bool valves = node_present(node, "OpenValves");
+                    if (ImGui::Checkbox(("Открыть концевые краны##" + path).c_str(), &valves)) {
+                        set_node_present(node, "OpenValves", valves);
+                        touch();
+                    }
+                } else if (node.name == "UncoupleCars") {
+                    ImGui::TextColored(text_dim, "Отцепка: какие вагоны отцепить и что сделать с кранами.");
+                    draw_train_reference(node, "TrainID", path + "_train", default_service);
+                    auto& range = ensure_node_child(node, "WagonRange", {"1", "1"});
+                    while (range.values.size() < 2) range.values.push_back("0");
+                    int first = std::atoi(range.values[0].c_str());
+                    int last = std::atoi(range.values[1].c_str());
+                    ImGui::TextColored(text_dim, "Диапазон вагонов (StartNum EndNum, -1 — крайний)");
+                    ImGui::SetNextItemWidth(110.0f);
+                    if (ImGui::DragInt(("##" + path + "_range_first").c_str(), &first, 0.2f, -1, 999)) {
+                        range.values[0] = std::to_string(first);
+                        touch();
+                    }
+                    ImGui::SameLine(0.0f, 8.0f);
+                    ImGui::SetNextItemWidth(110.0f);
+                    if (ImGui::DragInt(("##" + path + "_range_last").c_str(), &last, 0.2f, -1, 999)) {
+                        range.values[1] = std::to_string(last);
+                        touch();
+                    }
+                    draw_wagon_list(node, path);
+                    bool shut = node_present(node, "ShutValves");
+                    if (ImGui::Checkbox(("Закрыть краны##" + path).c_str(), &shut)) {
+                        set_node_present(node, "ShutValves", shut);
+                        touch();
+                    }
+                    ImGui::SameLine();
+                    bool lock = node_present(node, "LockCouplings");
+                    if (ImGui::Checkbox(("Закрыть замки##" + path).c_str(), &lock)) {
+                        set_node_present(node, "LockCouplings", lock);
+                        touch();
+                    }
+                    ImGui::SameLine();
+                    bool prevent = node_present(node, "PreventRecoupling");
+                    if (ImGui::Checkbox(("Не сцеплять обратно##" + path).c_str(), &prevent)) {
+                        set_node_present(node, "PreventRecoupling", prevent);
+                        touch();
+                    }
+                } else if (node.name == "WagonState") {
+                    ImGui::TextColored(text_dim, "Состояние вагона: проверяется в условии события.");
+                    draw_train_reference(node, "TrainID", path + "_train", default_service);
+                    draw_wagon_id(node, path);
+                    auto& number = ensure_node_child(node, "WagonNum", {"0"});
+                    int wagon = number.values.empty() ? 0 : std::atoi(number.values[0].c_str());
+                    ImGui::TextColored(text_dim, "Номер вагона (WagonNum, 0 — не задан)");
+                    ImGui::SetNextItemWidth(140.0f);
+                    if (ImGui::DragInt(("##" + path + "_wagon_num").c_str(), &wagon, 0.2f, 0, 999)) {
+                        number.values.assign(1, std::to_string(wagon));
+                        touch();
+                    }
+                    bool all = node_present(node, "All");
+                    if (ImGui::Checkbox(("Все вагоны (All)##" + path).c_str(), &all)) {
+                        set_node_present(node, "All", all);
+                        if (all) set_node_present(node, "Any", false);
+                        touch();
+                    }
+                    ImGui::SameLine();
+                    bool any = node_present(node, "Any");
+                    if (ImGui::Checkbox(("Любой вагон (Any)##" + path).c_str(), &any)) {
+                        set_node_present(node, "Any", any);
+                        if (any) set_node_present(node, "All", false);
+                        touch();
+                    }
+                    ImGui::TextColored(text_dim, "Проверки Equal / Above / Below и другие — блоками ниже.");
+                } else {
+                    ImGui::TextColored(text_dim, "Быстрые настройки первой WagonGroup; остальные группы правятся ниже.");
+                    const auto group = [&]() -> formats::ActivityNode& {
+                        auto& parameters = ensure_node_child(node, "WagonParameters");
+                        for (auto& child : parameters.children)
+                            if (core::fold_case(child.name) == "wagongroup") return child;
+                        parameters.children.push_back(formats::ActivityNode{"WagonGroup", {}, {}});
+                        return parameters.children.back();
+                    };
+                    const auto set_valves = [&](const char* name) {
+                        auto& wagon_group = group();
+                        wagon_group.children.erase(
+                            std::remove_if(wagon_group.children.begin(), wagon_group.children.end(),
+                                           [](const formats::ActivityNode& child) {
+                                               const auto key = core::fold_case(child.name);
+                                               return key == "closeendvalves" || key == "openendvalves";
+                                           }),
+                            wagon_group.children.end());
+                        wagon_group.children.push_back(formats::ActivityNode{name, {"3"}, {}});
+                        touch();
+                    };
+                    if (menu_button("Закрыть концевые краны", {200.0f, 26.0f})) set_valves("CloseEndValves");
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (menu_button("Открыть концевые краны", {200.0f, 26.0f})) set_valves("OpenEndValves");
+                }
+            }
             if (node.name == "OnActivationLevel") {
                 std::string threshold = "1";
                 bool above = false;
@@ -3501,6 +3838,14 @@ struct ScenarioEditor::Impl {
         const int item_id = document.menus.empty() || document.menus.front().items.empty()
                                 ? 1
                                 : document.menus.front().items.front().id;
+        int default_service = -1;
+        int default_train = -1;
+        for (const auto& service : document.services) {
+            if (service.trains.empty()) continue;
+            default_service = static_cast<int>(service.id);
+            default_train = static_cast<int>(service.trains.front().id);
+            break;
+        }
         switch (kind) {
         case 1: // Show a menu: the DSP/DNC talks begin here.
             event.conditions.push_back(formats::ActivityNode{"OnStart", {}, {}});
@@ -3547,6 +3892,41 @@ struct ScenarioEditor::Impl {
             signal.children.push_back(formats::ActivityNode{"SetAspect", {"-1", "STOP_AND_PROCEED"}, {}});
             signal.children.push_back(formats::ActivityNode{"SetDrawState", {"-1", "-2"}, {}});
             event.outcomes.push_back(std::move(signal));
+            break;
+        }
+        case 7: { // Coupling: the other train is named explicitly.
+            formats::ActivityNode couple{"CoupleCars", {}, {}};
+            couple.children.push_back(formats::ActivityNode{"TrainID", {"-2", "-2"}, {}});
+            couple.children.push_back(formats::ActivityNode{
+                "ConjTrainID", {std::to_string(default_service), std::to_string(default_train)}, {}});
+            couple.children.push_back(formats::ActivityNode{"Direction", {"0"}, {}});
+            event.conditions.push_back(std::move(couple));
+            formats::ActivityNode message{"ShowMessage", {}, {}};
+            message.children.push_back(formats::ActivityNode{"Text", {"Сцепка выполнена."}, {}});
+            message.children.push_back(formats::ActivityNode{"Title", {"Сцепка"}, {}});
+            event.outcomes.push_back(std::move(message));
+            break;
+        }
+        case 8: { // Uncoupling: the first car of the train by default.
+            formats::ActivityNode uncouple{"UncoupleCars", {}, {}};
+            uncouple.children.push_back(formats::ActivityNode{"TrainID", {"-2", "-2"}, {}});
+            uncouple.children.push_back(formats::ActivityNode{"WagonRange", {"1", "1"}, {}});
+            event.conditions.push_back(std::move(uncouple));
+            formats::ActivityNode message{"ShowMessage", {}, {}};
+            message.children.push_back(formats::ActivityNode{"Text", {"Вагоны отцеплены."}, {}});
+            message.children.push_back(formats::ActivityNode{"Title", {"Отцепка"}, {}});
+            event.outcomes.push_back(std::move(message));
+            break;
+        }
+        case 9: { // A car's state changed: the checks are added below the block.
+            formats::ActivityNode state{"WagonState", {}, {}};
+            state.children.push_back(formats::ActivityNode{"TrainID", {"-2", "-2"}, {}});
+            state.children.push_back(formats::ActivityNode{"WagonNum", {"0"}, {}});
+            event.conditions.push_back(std::move(state));
+            formats::ActivityNode message{"ShowMessage", {}, {}};
+            message.children.push_back(formats::ActivityNode{"Text", {"Состояние вагона изменилось."}, {}});
+            message.children.push_back(formats::ActivityNode{"Title", {"Вагон"}, {}});
+            event.outcomes.push_back(std::move(message));
             break;
         }
         default:
@@ -3619,6 +3999,19 @@ struct ScenarioEditor::Impl {
                 add_event_template(events, selected, 4);
                 ImGui::CloseCurrentPopup();
             }
+            ImGui::Separator();
+            if (ImGui::Selectable("Сцепка с составом (CoupleCars)")) {
+                add_event_template(events, selected, 7);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Отцепка вагонов (UncoupleCars)")) {
+                add_event_template(events, selected, 8);
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::Selectable("Состояние вагона (WagonState)")) {
+                add_event_template(events, selected, 9);
+                ImGui::CloseCurrentPopup();
+            }
             ImGui::EndPopup();
         }
         if (selected < 0) return;
@@ -3656,6 +4049,47 @@ struct ScenarioEditor::Impl {
         ImGui::TextColored(text_grey, "Результаты (Outcome)");
         draw_node_list(event.outcomes, id + "_outcomes", "+ результат", outcome_names.data(),
                        static_cast<int>(outcome_names.size()));
+
+        const int continuation_service = id == "global" ? -1 : -2;
+        const auto add_continuation = [&](const char* name, const std::uint32_t target, const char* extra) {
+            formats::ActivityNode node;
+            node.name = name;
+            node.values = {std::to_string(continuation_service), std::to_string(target)};
+            if (extra) node.values.push_back(extra);
+            event.outcomes.push_back(std::move(node));
+            touch();
+        };
+        ImGui::Dummy(ImVec2{0.0f, 2.0f});
+        ImGui::TextColored(text_grey, "Продолжение");
+        ImGui::SameLine(0.0f, 8.0f);
+        const std::string continuation_popup = "##continuation_" + id;
+        if (menu_button("+ Продолжение…", {160.0f, 26.0f})) ImGui::OpenPopup(continuation_popup.c_str());
+        if (ImGui::BeginPopup(continuation_popup.c_str())) {
+            bool any_target = false;
+            for (auto& target : events) {
+                if (&target == &event) continue;
+                any_target = true;
+                const auto caption = target.conditions.empty() ? std::string("—") : node_caption(target.conditions.front());
+                const std::string label = std::to_string(target.id) + "  " + caption + "###target" +
+                                          std::to_string(target.id);
+                if (ImGui::BeginMenu(label.c_str())) {
+                    if (ImGui::Selectable("Включить (EnableEvent)")) add_continuation("EnableEvent", target.id, nullptr);
+                    if (ImGui::Selectable("Выключить (DisableEvent)")) add_continuation("DisableEvent", target.id, nullptr);
+                    if (ImGui::Selectable("Активировать (ActivateEvent)")) add_continuation("ActivateEvent", target.id, nullptr);
+                    if (ImGui::Selectable("Уровень +1 (IncreaseActivationLevel)"))
+                        add_continuation("IncreaseActivationLevel", target.id, "1");
+                    if (ImGui::Selectable("Уровень −1 (IncreaseActivationLevel)"))
+                        add_continuation("IncreaseActivationLevel", target.id, "-1");
+                    if (ImGui::Selectable("Завершить (SetEventCompletion)"))
+                        add_continuation("SetEventCompletion", target.id, "1");
+                    ImGui::EndMenu();
+                }
+            }
+            if (!any_target) ImGui::TextDisabled("Других событий в этом списке нет.");
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::TextColored(text_dim, "включить или выключить событие этого списка");
     }
 
     // Events for every scheduled stop: the train reaching the platform shows
