@@ -44,6 +44,13 @@ struct CabBrakeNumbers {
     // With the peak: the УР fills from that space through its 1.6 mm hole
     // at (space - УР) / this (s), held at the charge by the reducer.
     float running_hole{};
+    // With the peak: MR in that formula for the УР's filling, the main
+    // reservoir the reducer's opening was set at (0: the main reservoir's
+    // own). The reducer feeds by the УР's shortfall, not by the main
+    // reservoir: the УР fills at one rate whatever the main reservoir holds
+    // (testers 2026-12-05: 30 s at 6 atm, 23 s at 8.5 was wrong); the
+    // space, which the relay follows, stays under the main reservoir.
+    float running_supply{};
     float charging_drop{};    // T: the charging pressure named less this, atm
     float lap_ur_rate{};      // III: the УР down to the pipe
     float slow_service{};     // VЭ (Va): the УР down while the handle rests there
@@ -178,6 +185,10 @@ struct CabBrakeAir {
     bool sensor418_fitted = false;
     float distributor_channel{};
     bool distributor_discharge = false;
+    // With `distributor_known`: another section's 418 tripped (Train:
+    // CarState::sensor418); it lights this cab's lamp ТМ too, but for the
+    // ЭПТ switched on.
+    bool other_sections_418 = false;
 };
 
 // What the devices keep between steps.

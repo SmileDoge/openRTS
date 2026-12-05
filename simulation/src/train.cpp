@@ -9,6 +9,7 @@
 #include <openrts/simulation/auto_mode.hpp>
 
 #include <openrts/simulation/brake_shoes.hpp>
+#include <openrts/simulation/distributor.hpp>
 
 #include <algorithm>
 #include <random>
@@ -91,15 +92,23 @@ using formats::WagonDefinition;
 // adhesion (the 2ES6's 0.9, never reached) and its "once slipping" factor
 // (the 2ES6's 1.3: the slip let go the next step, the wheels hardly
 // turned; testers 2026-11-17). Here:
-//  - the adhesion by the speed (Curtius and Kniffler, 0.33 standing) times
-//    the rails (their state, the treads), a quarter more on sand;
+//  - the adhesion by the speed (Curtius and Kniffler, 0.33 standing; an AC
+//    electric locomotive's by the Правила тяговых расчётов, 0.36) times
+//    the rails (their state for the traction, the treads); sand halves
+//    what the rails lack of a quarter over dry (dry 1.125, wet 1.0, snow
+//    0.875, ice 0.8; until 2026-12-05 a quarter over any rails: wet and
+//    sanded 0.81, testers: the sand did not hold a ВЛ80с on wet rails);
 //  - each axle's weight shifted by the pull: in each bogie the leading axle
 //    lighter by 0.12 of the bogie's force and the trailing one heavier, the
 //    leading bogie lighter by 0.06 of the whole force (a Bo-Bo at its
 //    starting force keeps some 86 % on its lightest axle), so the first
 //    axle of each bogie lets go first;
-//  - an axle over its adhesion slips: it keeps 0.6 of its adhesion, and
-//    grips again once its force is under 0.75 of it;
+//  - an axle over its adhesion slips: what it keeps falls from its
+//    adhesion to 0.6 of it over a second (the wheel spinning up past the
+//    creep's peak), and it grips again once its force is under 0.9 of the
+//    adhesion as it is then (sand put on ends a slip; until 2026-12-05 it
+//    kept 0.6 at once and 0.45 after, gripping again under 0.75 of the
+//    sliding one, testers: the breakaway abrupt, the sand no help);
 //  - the axles' forces: the DLL's motors over the axles each turns
 //    (EngineAxles), else the force shared evenly; NumAxles, else NumWheels,
 //    else 4 axles (at most 8), in bogies of two (three for six).
@@ -109,7 +118,15 @@ using formats::WagonDefinition;
                                   const std::uint32_t slipped) {
     const auto& definition = *car.definition;
     const auto& engine = *definition.engine;
-    const float mu = wheel_rail_adhesion(std::abs(car.velocity) * 3.6f) * rails_grip * (sanded ? 1.25f : 1.0f);
+    const float speed_kmh = std::abs(car.velocity) * 3.6f;
+    // AC: on an AC line now, or working on AC lines alone.
+    const bool ac = engine.kind == formats::EngineKind::electric &&
+                    (car.line_frequency > 0.0f ||
+                     (!engine.line_voltages.empty() &&
+                      std::all_of(engine.line_voltages.begin(), engine.line_voltages.end(),
+                                  [](const formats::LineVoltageRange& r) { return r.max_frequency > 0.0f; })));
+    const float rails = sanded ? rails_grip + 0.5f * (1.25f - rails_grip) : rails_grip;
+    const float mu = (ac ? ac_locomotive_adhesion(speed_kmh) : wheel_rail_adhesion(speed_kmh)) * rails;
     std::size_t axles = engine.num_axles > 0 ? engine.num_axles : definition.wheels >= 2 && definition.wheels <= 12 ? definition.wheels : 4;
     axles = (std::min)(axles, car.slip_ratio.size());
     const std::size_t per_bogie = axles == 6 ? 3 : axles % 2 == 0 ? 2 : axles;
@@ -160,13 +177,19 @@ using formats::WagonDefinition;
     float lost = 0.0f;
     for (std::size_t a = 0; a < axles; ++a) {
         const bool was = (slipped & (1u << a)) != 0;
-        const float grip = mu * load[a] * (was ? 0.75f : 1.0f);
+        const float grip = mu * load[a];
         const float f = axle_force[a];
         car.slip_ratio[a] = grip > 0.0f ? f / grip : 0.0f;
-        if (std::abs(f) <= grip) continue;
+        if (std::abs(f) <= grip * (was ? 0.9f : 1.0f)) {
+            car.slip_time[a] = 0.0f;
+            continue;
+        }
         car.wheelslip |= 1u << a;
-        lost += f - std::copysign(0.6f * grip, f);
+        car.slip_time[a] += static_cast<float>(train_step);
+        const float kept = (std::min)(std::abs(f), grip * (1.0f - 0.4f * (std::min)(car.slip_time[a], 1.0f)));
+        lost += f - std::copysign(kept, f);
     }
+    for (std::size_t a = axles; a < car.slip_time.size(); ++a) car.slip_time[a] = 0.0f;
     car.axles = static_cast<std::uint8_t>(axles);
     return force - lost;
 }
@@ -1408,6 +1431,16 @@ void Train::step() {
     auto& impl = *impl_;
 
     const bool realistic_air = brake_model() == BrakeModel::realistic;
+    // Another section of car i's locomotive (the engines coupled to it on
+    // either side) with its 418 tripped.
+    const auto other_sections_418 = [&](const std::size_t i) {
+        const auto engine = [&](const std::size_t k) { return cars_[k].definition && cars_[k].definition->engine.has_value(); };
+        for (std::size_t k = i; k > 0 && engine(k - 1); --k)
+            if (cars_[k - 1].sensor418) return true;
+        for (std::size_t k = i + 1; k < n && engine(k); ++k)
+            if (cars_[k].sensor418) return true;
+        return false;
+    };
     // 1. Locomotive controllers and their engine part (0x5031D8).
     for (std::size_t i = 0; i < n; ++i) {
         auto& car = cars_[i];
@@ -1438,6 +1471,7 @@ void Train::step() {
             .valve_feed = car.valve_feed,
             .distributor_channel = car.distributor_channel,
             .distributor_discharge = car.distributor_discharge,
+            .other_sections_418 = other_sections_418(i),
             .flipped = car.flipped,
             .definition = car.definition,
             .realistic_air = realistic_air,
@@ -1690,6 +1724,16 @@ void Train::step() {
             car.cylinder = (std::max)(car.cylinder, car.distributor_channel);
         }
         impl.air.step(cars_, air, dt);
+        // Each section's 418 (CarState::sensor418; the ДТЦ at the 0.5 atm
+        // of cab_brakes.cpp's sensor418_dtc).
+        for (auto& car : cars_) {
+            if (!car.definition->engine || !sensor418_fitted(*car.definition)) {
+                car.sensor418 = false;
+                continue;
+            }
+            if (car.distributor_channel >= 0.5f) car.sensor418 = false;
+            else if (car.distributor_discharge) car.sensor418 = true;
+        }
         // An engine releasing its own train brake (EngineFlags 1: the 254 in
         // I) vents its cylinder, as in the RTS model; under the realistic air
         // it stays let off after I until the distributor releases (Крылов

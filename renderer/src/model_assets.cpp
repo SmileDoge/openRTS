@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <map>
 #include <memory>
 #include <string>
@@ -294,13 +295,39 @@ namespace {
     return result;
 }
 
+StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
+                                              const core::VirtualPath& shape,
+                                              const std::vector<core::VirtualPath>& texture_directories,
+                                              TextureDecodeCache* cache,
+                                              const TextureVariant& variant);
+
 } // namespace
 
+// Loaders run on workers and their futures' get() rethrows on the main
+// thread: a throw (no memory, a filesystem error, a parser's) is the
+// model's error, not the game's end (testers 2026-12-05: a crash while a
+// network game loaded, an exception rethrown by a future).
 StreamedModelAsset load_model_asset(const core::Vfs& vfs,
                                     const core::VirtualPath& shape,
                                     const std::vector<core::VirtualPath>& texture_directories,
                                     TextureDecodeCache* cache,
                                     const TextureVariant& variant) {
+    try {
+        return load_model_asset_unguarded(vfs, shape, texture_directories, cache, variant);
+    } catch (const std::exception& e) {
+        return StreamedModelAsset{.source_path = shape, .error = std::string("exception: ") + e.what()};
+    } catch (...) {
+        return StreamedModelAsset{.source_path = shape, .error = "exception"};
+    }
+}
+
+namespace {
+
+StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
+                                              const core::VirtualPath& shape,
+                                              const std::vector<core::VirtualPath>& texture_directories,
+                                              TextureDecodeCache* cache,
+                                              const TextureVariant& variant) {
     if (shape.extension() == ".transfer") return load_transfer_asset(vfs, shape, cache, variant);
     if (shape.extension() == ".dyntrack") return load_dynamic_track_asset(vfs, shape, texture_directories, cache, variant);
     if (shape.extension() == ".forest") return load_forest_asset(vfs, shape, cache, variant);
@@ -399,5 +426,7 @@ StreamedModelAsset load_model_asset(const core::Vfs& vfs,
     load_model_materials(vfs, result, cache);
     return result;
 }
+
+} // namespace
 
 } // namespace openrts::renderer

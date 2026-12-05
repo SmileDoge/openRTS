@@ -518,9 +518,14 @@ further the УР is short of its charge and feeds the space over the piston
 faster than the 1.6 mm hole lets the air on into the УР: the space, and
 the pipe after it, stand over the charging pressure until the УР is there
 (the diagrams of the 394 and the 395-3, Крылов 1980 p. 77, Асадченко 2002
-p. 58). The space is max(T, УР + (MR − УР) × g / (1 + g)), g the УР's
-shortfall in atm; the УР fills from it at (space − УР) / 15 s and is held
-at the charge by the reducer once there. The ВЛ80с (MR 8.7, the charge
+p. 58). The space is max(T, УР + (8.7 − УР) × g / (1 + g)), g the УР's
+shortfall in atm, and no higher than the main reservoir; the УР fills
+from it at (space − УР) / 15 s and is held at the charge by the reducer
+once there. 8.7 is the main reservoir the reducer's opening was set at:
+the reducer feeds by the УР's shortfall, so the УР fills at one rate
+whatever the main reservoir holds (testers 2026-12-05; until then MR stood
+in the formula, the УР from 3.5 to 4.9 in 41 s at MR 6 and 15 s at 8.5,
+now 14 s at either). The ВЛ80с (MR 8.7, the charge
 5.2), the pipe at the head over the charge from empty / let off after a
 step of 0.5 / after a full service: alone +2.0 / +0.7 / +1.5 atm, 5
 wagons +1.7 / +0.6 / +1.2, 20 wagons +0.9 / +0.5 / +0.8, 60 wagons +0.2 /

@@ -285,8 +285,16 @@ void ModelLibrary::update(const std::size_t uploads) {
                 impl.variant_reloads.push_back(asset.source_path);
             }
             Making each{.key = key, .source = asset.source_path, .dependencies = asset.dependency_keys()};
+            // A throw is the model not made (its future's get() would
+            // rethrow it on the main thread).
             each.model = std::async(std::launch::async, [&renderer = impl.renderer, asset = std::move(asset)]() mutable {
-                return renderer.create_model(std::move(asset));
+                const auto source = asset.source_path;
+                try {
+                    return renderer.create_model(std::move(asset));
+                } catch (const std::exception& e) {
+                    std::cout << ui::trf("model '%s': not made: %s", source.str().c_str(), e.what()) << std::endl;
+                    return decltype(renderer.create_model(std::move(asset))){};
+                }
             });
             impl.making_keys.insert(std::move(key));
             impl.making.push_back(std::move(each));

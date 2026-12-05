@@ -141,6 +141,10 @@ struct EngineInputs {
     // Its distributor's ТЦ channel and additional discharge (CarState's).
     float distributor_channel{};
     bool distributor_discharge = false;
+    // Another section of this locomotive (the engines coupled to it) has
+    // its 418 tripped (CarState::sensor418): the sections' 418s light the
+    // one lamp ТМ in the working cab.
+    bool other_sections_418 = false;
     bool flipped = false;   // the car faces the train rear
     const formats::WagonDefinition* definition = nullptr;
     bool realistic_air = false; // the train runs BrakeModel::realistic
@@ -389,6 +393,12 @@ struct CarState {
     // step: the 418's ДТЦ and ДДР (cab_brakes.hpp).
     float distributor_channel{};
     bool distributor_discharge = false;
+    // Realistic air, an engine with the 418 (simulation::sensor418_fitted):
+    // tripped by its 483's additional discharge with its ДТЦ shut, out again
+    // once its ДТЦ opens (cab_brakes.cpp's rule, for every section: testers
+    // 2026-12-05, a ВЛ80с's Т07 with 60 wagons fired the rear section's
+    // 418 only and the lamp in the front cab stayed out).
+    bool sensor418 = false;
     // Realistic air, an engine's 254 let its train brake off in I (Крылов
     // p. 115): its piston 16 stays up, cut off from the distributor, and the
     // cylinder is held at what I left (a whole or a step release) until the
@@ -406,6 +416,9 @@ struct CarState {
     // (0x4F5B34).
     std::uint32_t wheelslip{};
     std::array<float, 8> slip_ratio{};
+    // With the rails other than "as RTS": how long each axle has slipped,
+    // s (0: gripping); what it keeps falls with it (axle_traction).
+    std::array<float, 8> slip_time{};
     // With the rails other than "as RTS" (openRTS's traction limit): every
     // axle's force over its adhesion in slip_ratio, this many of them (0:
     // RTS's limit, slip_ratio for the slipping axles alone).

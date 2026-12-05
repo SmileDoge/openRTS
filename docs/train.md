@@ -556,16 +556,28 @@ built, against the proposal below:
   turned (testers: "it shows, the wheels do not spin"). Instead
   (`axle_traction`, `simulation/src/train.cpp`):
   - The adhesion by the speed (Curtius and Kniffler, 0.33 standing, 0.25 at
-    40 km/h) times the rails (their state, the treads), a quarter more on
-    sand.
+    40 km/h; an AC electric locomotive's, on an AC line or working on AC
+    alone, by the Правила тяговых расчётов, 0.28 + 4 / (50 + 6v) − 0.0006v:
+    0.36 standing, 0.29 at 20 km/h, 0.27 at 40, since 2026-12-05) times the
+    rails (their state, the treads; wet 0.75 for the traction, the brakes
+    keep 0.65). Sand halves what the rails lack of a quarter over dry: dry
+    1.125, wet 1.0, snow 0.875, ice 0.8, leaves 0.775 (until 2026-12-05 a
+    quarter over any rails). Testers 2026-12-05, a ВЛ80с: it let go at
+    about 900 A dry and 600 A (160 kN a section) wet, the real one at about
+    1000 and 700–900, and the sand did not hold it on wet rails.
   - Each axle's weight shifted by the pull: in each bogie the leading axle
     lighter by 0.12 of the bogie's force and the trailing one heavier, the
     leading bogie lighter by 0.06 of the whole force. A Bo-Bo at its
     starting force keeps some 86 % on its lightest axle, so the first axle
     of each bogie lets go first, then the others (as SimRail shows it).
-  - An axle over its adhesion slips: it keeps 0.6 of its adhesion, its
-    wheels spin, and it grips again once its force is under 0.75 of it.
-    The DLL reads the slipping axles in `Engine::Wheelslip` as before.
+  - An axle over its adhesion slips, its wheels spin: what it keeps falls
+    from its adhesion to 0.6 of it over a second (`CarState::slip_time`),
+    and it grips again once its force is under 0.9 of the adhesion as it
+    is then, so sand put on (the DLL's auto-sanding too) ends a slip. Until
+    2026-12-05 it kept 0.6 at once and 0.45 after, and gripped again under
+    0.75 of that (testers: the breakaway abrupt, the sand no help). The DLL
+    reads the slipping axles in `Engine::Wheelslip` as before; the cab's
+    ammeters are the DLL's.
   - The axles' forces: the DLL's motors over the axles each turns
     (`EngineAxles`), else the force shared evenly (the engines without a
     DLL slip too; their controller no longer keeps within RTS's limit).
@@ -585,7 +597,7 @@ built, against the proposal below:
   - The rails: as RTS (no weather), by the weather (rain wet, snow snow), or
     dry, wet, snow, ice, leaves. Their adhesion is a share of the dry one:
     wet 0.65, snow 0.5, ice 0.35, leaves 0.3. With anything but "as RTS" the
-    traction limit (the .eng's `Adheasion`, sand) takes it too.
+    traction limit takes it too (wet 0.75 there, "Wheel slip axle by axle").
   - Dry adhesion by the speed (Curtius and Kniffler): 0.161 + 7.5 / (v + 44),
     0.33 standing, 0.25 at 40 km/h, 0.21 at 100.
   - Wheel slide (юз), per bogie under the realistic air: the wheels lock when
@@ -757,34 +769,44 @@ built, against the proposal below:
 - **Т07, the pipe's continuity check** (testers' note 2026-12-04;
   Инструкция 808-2022 ПКБ ЦВ, приложение К): the train charged, the
   driver's valve in II, the last car's end cock opened for 8–10 s and shut
-  (the Train window's button or the car menu, 7 s: the testers' 5–7 s,
-  what the check needs, the most so that it shows and the 418 lights). It is no emergency of
+  (the Train window's button or the car menu, 10 s since 2026-12-05, the
+  testers': at 7 s the head's fall hardly showed; 7 s from 2026-12-04, the
+  testers' 5–7 s then). It is no emergency of
   the whole train: the tail's pipe empties, the fall comes on towards the
   head, and each 483 brakes by its own pipe, its additional discharge
   carrying the brake wave as in a service application; the 394 keeps
   feeding, so the head's gauge moves much less than the tail's. Measured
   with `openrts-train-check --charge … --realistic` (ВЛ80с, gondolas, the
-  freight locomotives' 483 from the stock pack; the cock open 7 s):
+  freight locomotives' 483 from the stock pack; the cock open 10 s,
+  2026-12-05):
 
-  | Wagons | Head's pipe falls | Wagons braked (ТЦ > 0.3) | Released after the cock is shut |
-  |---|---|---|---|
-  | 15 | 0.32 atm | 15 | 23 s |
-  | 30 | 0.23 atm | 30 | 31 s |
-  | 60 | 0.25 atm | 58 (not the first 2) | 40 s |
-  | 70 | 0.20 atm | 67 (not the first 3) | 41 s |
-  | 80 | 0.24 atm | 76 (not the first 4) | 42 s |
-  | 100 | 0.22 atm | 95 (not the first 5) | 50 s |
+  | Wagons | Head's pipe as the cock shuts | Its lowest, for a moment | Wagons braked (ТЦ > 0.3) | Released after the cock is shut |
+  |---|---|---|---|---|
+  | 15 | −0.32 atm | 0.32 atm (10.5 s) | 15 | 15 s |
+  | 30 | −0.22 atm | 0.27 atm (1.2 s) | 30 | 22 s |
+  | 60 | −0.12 atm | 0.24 atm (2.3 s) | 57 (not the first 3) | 32 s |
+  | 100 | −0.06 atm | 0.27 atm (3.8 s) | 87 (not the first 13) | 36 s |
 
-  With 30 wagons and more the head's pipe is lowest when the wave of the
-  483s' additional discharges reaches the locomotive (1.2 s after the cock
-  opened with 30, 2.7 s with 70, 3.8 s with 100); the open cock's own
-  outflow hardly reaches the head in 7 s. That dip comes of the last few
-  discharges by the head, not of the train's length, so it goes 0.20–0.25
-  in no order of length. With 15 wagons the outflow itself reaches the
-  head, lowest as the cock shuts.
+  The head's needle stands at what the open cock's outflow brings to it:
+  in 10 s it reaches the head of a short train, of 60 wagons hardly. The
+  lowest, for a few tenths of a second, is the locomotive's own 483
+  starting its application with the additional discharge as the wave
+  reaches it, 0.24–0.27 whatever the length; the 394 has the pipe back
+  within 0.06–0.12 at once. Testers 2026-12-05 (ВЛ80с, 60 wagons, the
+  cock 7 s): the needle about 0.1 down where 0.22–0.23 was reckoned, as
+  measured here. The pipe's flow (its friction, the relay's feed) is as
+  the testers' numbers of 2026-12-04 set it; what the head's gauge should
+  show on a long train is asked of them. (2026-12-04's table, the cock
+  7 s, gave the moment's lowest: 0.20–0.25 for 30 to 100 wagons.)
 
-  In each the locomotives' 418 lights: their 483 starts an application
-  with its additional discharge while its ДТЦ is shut (30 wagons too).
+  In each the 418 of both sections lights: their 483s (the freight
+  locomotives' from the stock pack; without it, `--mount` the pack's
+  folder, the ВЛ80с has a 292 and no 418) start an application with the
+  additional discharge while their ДТЦ is shut. Each section's 418 holds
+  until its own ДТЦ opens (`CarState::sensor418`); the lamp ТМ in the
+  working cab lights by any section's (since 2026-12-05; until then by
+  its own section's alone, testers: not lit on a ВЛ80с's Т07). It needs
+  openRTS's cab brakes and the cab's 418 switched on.
 
   Until 2026-12-04 every wagon went into emergency, the head's pipe fell
   by 1.4 atm and the train was not released in 5 minutes. Osipov's
@@ -1262,7 +1284,7 @@ it also prints the emergency, service and release waves as Крылов measures
 them, §10: the train's length over the time from the handle to the last
 car's cylinder starting to fill, or to fall, and the speed along the
 wagons as before 2026-12-04; with `--realistic` also Т07, the last car's
-end cock open 7 s, every 2 s and after it is shut; the freight
+end cock open 10 s, every 2 s and after it is shut, which locomotive cars' 418 lit, and the valve held 30 s in I after a charge; the freight
 locomotives' 483 come from the stock pack, `--mount` a folder with
 `TRAINS/OPENRTS/STOCK/*.luau` from `packs/stock` when the tool runs
 outside the viewer's folder; the table below is of 2026-11-01's air):

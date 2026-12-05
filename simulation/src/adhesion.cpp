@@ -75,12 +75,21 @@ float rail_wetness(const RailCondition rails) noexcept {
     }
 }
 
+float traction_rail_factor(const RailCondition rails) noexcept {
+    return rails == RailCondition::wet ? 0.75f : rail_factor(rails);
+}
+
 RailCondition rails_for_weather(const std::uint8_t weather) noexcept {
     return weather == 2 ? RailCondition::wet : weather == 1 ? RailCondition::snow : RailCondition::dry;
 }
 
 float wheel_rail_adhesion(const float speed_kmh) noexcept {
     return 0.161f + 7.5f / ((std::max)(speed_kmh, 0.0f) + 44.0f);
+}
+
+float ac_locomotive_adhesion(const float speed_kmh) noexcept {
+    const float v = (std::max)(speed_kmh, 0.0f);
+    return (std::max)(0.28f + 4.0f / (50.0f + 6.0f * v) - 0.0006f * v, 0.1f);
 }
 
 float wet_shoe_factor(const formats::BrakeShoe shoe, const float wet) noexcept {

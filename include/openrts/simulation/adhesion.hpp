@@ -17,6 +17,10 @@ enum class RailCondition : std::uint8_t { rts, dry, wet, snow, ice, leaves };
 // The adhesion on such rails as a share of the dry one: wet 0.65, snow 0.5,
 // ice 0.35, leaves 0.3 (rts and dry: 1).
 [[nodiscard]] float rail_factor(RailCondition rails) noexcept;
+// The same for the traction: wet 0.75 (testers 2026-12-05: a ВЛ80с on wet
+// rails let go at about 600 A, the real one at 700-900), the rest as
+// rail_factor. The brakes keep rail_factor (their stopping distances).
+[[nodiscard]] float traction_rail_factor(RailCondition rails) noexcept;
 // How wet such rails make the shoes and wheels in the end (0 .. 1): rain 1,
 // snow and ice 0.8 (the shoes pack with snow and ice), leaves 0.6, dry and
 // rts 0.
@@ -27,6 +31,12 @@ enum class RailCondition : std::uint8_t { rts, dry, wet, snow, ice, leaves };
 // Dry wheel to rail adhesion at `speed_kmh` (Curtius and Kniffler):
 // 0.161 + 7.5 / (v + 44): 0.33 standing, 0.25 at 40 km/h, 0.21 at 100.
 [[nodiscard]] float wheel_rail_adhesion(float speed_kmh) noexcept;
+// An AC electric locomotive's (ВЛ60, ВЛ80; Правила тяговых расчётов,
+// ψк = 0.28 + 4 / (50 + 6v) - 0.0006v): 0.36 standing, 0.29 at 20 km/h,
+// 0.27 at 40, 0.23 at 100; its rectified series motors hold their axles
+// better than the curve above (testers 2026-12-05: a ВЛ80с lets go at
+// about 1000 A on dry rails).
+[[nodiscard]] float ac_locomotive_adhesion(float speed_kmh) noexcept;
 
 // A bogie's shoes and wheel treads: how wet (0 dry .. 1 soaked) and how
 // warm (K above the air) they are, whether its wheels slide (locked, юз).

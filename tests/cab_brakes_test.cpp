@@ -89,6 +89,25 @@ void valve() {
               "II (books): the УР held at the charge against the stabiliser: " + std::to_string(books.out.equalising_kept));
     }
     {
+        // The books': the УР fills in II at one rate whatever the main
+        // reservoir holds (testers 2026-12-05: 30 s at 6, 23 s at 8.5 was
+        // wrong), after a full service 3.5 to 4.9.
+        const auto fill = [](const float main_reservoir) {
+            Rig rig(3.5f);
+            rig.numbers = CabBrakeNumbers::openrts();
+            rig.air.main_reservoir = main_reservoir;
+            float t = 0.0f;
+            while (rig.state.valve.equalising < 4.9f && t < 120.0f) {
+                rig.run(dt);
+                t += dt;
+            }
+            return t;
+        };
+        const float low = fill(6.0f), high = fill(8.5f);
+        check(std::abs(low - high) < 0.5f && low > 5.0f && low < 60.0f,
+              "II (books): the УР fills alike at MR 6 and 8.5: " + std::to_string(low) + " s, " + std::to_string(high) + " s");
+    }
+    {
         // The peak by where the УР starts: from empty the most, let off after
         // a step the least, after a full service between; none at the
         // charge (the УР there, II set again).
@@ -398,6 +417,22 @@ void gauges() {
             rig.controls.ep_on = false;
             rig.run(dt);
             check(rig.out.lamp_pipe, "418: the ЭПТ switched off, the ДДР lights it again");
+        }
+        {
+            // Another section's 418 (testers 2026-12-05: a ВЛ80с's Т07 fired
+            // the rear section's only): the one lamp in the working cab,
+            // but for the ЭПТ switched on; out with that section's.
+            Rig rig = rig418();
+            rig.air.other_sections_418 = true;
+            rig.run(dt);
+            check(rig.out.lamp_pipe, "418: another section's lights the cab's lamp");
+            rig.controls.ep_on = true;
+            rig.run(dt);
+            check(!rig.out.lamp_pipe, "418: another section's, no lamp with the ЭПТ switched on");
+            rig.controls.ep_on = false;
+            rig.air.other_sections_418 = false;
+            rig.run(dt);
+            check(!rig.out.lamp_pipe, "418: out with the other section's");
         }
         {
             // A service application: a flash.

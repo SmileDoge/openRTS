@@ -102,6 +102,7 @@ constexpr TextPair texts[] = {
     // renderer/src/model_renderer.cpp
     {"texture '%s': %s: %s; decoded", "текстура '%s': %s: %s; взята распакованной"},
     {"texture '%s': smoothed BC7 in %d ms", "текстура '%s': сглаженная BC7 за %d мс"},
+    {"model '%s': not made: %s", "модель '%s': не создана: %s"},
     {"texture '%s': as BC7: %s; as BC1", "текстура '%s': в BC7: %s; взята BC1"},
     {"texture '%s': as BC1: %s; as RGBA8", "текстура '%s': в BC1: %s; взята RGBA8"},
     {"texture '%s': %ux%u %s in %d ms", "текстура '%s': %ux%u %s за %d мс"},

@@ -721,6 +721,7 @@ private:
             .sensor418_fitted = inputs.definition && simulation::sensor418_fitted(*inputs.definition),
             .distributor_channel = inputs.distributor_channel,
             .distributor_discharge = inputs.distributor_discharge,
+            .other_sections_418 = inputs.other_sections_418,
         };
         const auto numbers = air_->book_numbers ? simulation::CabBrakeNumbers::openrts() : simulation::CabBrakeNumbers::brakes_dll();
         const auto r = simulation::step_cab_brakes(brakes_state_, controls, air, numbers, static_cast<float>(dt));

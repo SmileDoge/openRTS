@@ -1737,7 +1737,7 @@ private:
     };
     std::optional<Repair> repair_;
     // The pipe's continuity check (testers 2026-12-04; Инструкция 808-2022
-    // ПКБ ЦВ, приложение К gives 8-10 s, the testers 5-7 s): from the
+    // ПКБ ЦВ, приложение К gives 8-10 s; testers 2026-12-05: 10 s): from the
     // Train window or the car menu, the free end's cock shut again when the
     // time is up.
     struct EndCockTest {
@@ -1746,7 +1746,7 @@ private:
         bool front = true;
         float left{};
     };
-    static constexpr float end_cock_test_time = 7.0f; // s (the testers: 5-7, what the check needs, 7 for the 418 to light surely; the norm 8-10)
+    static constexpr float end_cock_test_time = 10.0f; // s (the norm 8-10; testers 2026-12-05: at 7 the head's fall did not show, 0.1 of 0.22)
     std::vector<EndCockTest> end_cock_tests_;
     void step_end_cock_tests(float elapsed);
     // The free end's cock opened for the continuity check (the car menu's item 18

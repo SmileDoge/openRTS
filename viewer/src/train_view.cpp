@@ -7276,7 +7276,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         tr.set_drive_acceleration(v < want ? 0.5f : v > want + 0.05f ? -0.7f : 0.0f);
     }
     // OPENRTS_TEST_END_COCK=<s> (automated runs): the Train window's brake
-    // continuity check (the tail's end cock for 7 s) that long after the train is placed.
+    // continuity check (the tail's end cock for 10 s) that long after the train is placed.
     if (static const char* hook = std::getenv("OPENRTS_TEST_END_COCK"); hook && placed() && !units_.empty() && units_.front().train) {
         static double clock = 0.0;
         static bool done = false;
@@ -9951,7 +9951,7 @@ std::vector<TrainView::CarMenuItem> TrainView::car_menu_items(const CarMenu& men
         items.push_back({9, "Open end valve"});
         // The pipe's continuity check (testers 2026-12-04): the tail car's
         // end cock opened for 7 s and shut again by itself.
-        items.push_back({18, "Open end valve for 7 s (pipe continuity check)"});
+        items.push_back({18, "Open end valve for 10 s (pipe continuity check)"});
     } else if (std::any_of(end_cock_tests_.begin(), end_cock_tests_.end(), [&](const EndCockTest& t) {
                    return t.train == menu.train && t.car == menu.car && t.front == menu.front;
                })) {
@@ -10528,12 +10528,12 @@ void TrainView::do_car_menu_item(const CarMenu& menu, const int id) {
         if (both) break;
         couple_standing(unit_index, menu.car, menu.front);
         break;
-    case 18: { // openRTS: the end cock opened for 7 s (the pipe's continuity check), then shut (step_end_cock_tests)
+    case 18: { // openRTS: the end cock opened for 10 s (the pipe's continuity check), then shut (step_end_cock_tests)
         if (both) break;
         do_car_menu_item(menu, 9);
         std::erase_if(end_cock_tests_, [&](const EndCockTest& t) { return t.train == menu.train && t.car == menu.car && t.front == menu.front; });
         end_cock_tests_.push_back({.train = menu.train, .car = menu.car, .front = menu.front, .left = end_cock_test_time});
-        message_ = tr("the end cock is open for 7 s");
+        message_ = tr("the end cock is open for 10 s");
         break;
     }
     default: break;
@@ -10573,7 +10573,7 @@ void TrainView::draw_end_cock_test(const simulation::Train& train, const std::si
     if (test) {
         ImGui::TextUnformatted(trf("The tail end cock is open for the continuity check: %.0f s more", (std::max)(test->left, 0.0f)).c_str());
     } else if (cars[car].pipe_ends & (tail_front ? simulation::pipe_cock_front : simulation::pipe_cock_rear)) {
-        if (ImGui::Button(tr("Pipe continuity check (the car inspector): open the tail car's end cock for 7 s"))) start_end_cock_test(train.id(), car, tail_front);
+        if (ImGui::Button(tr("Pipe continuity check (the car inspector): open the tail car's end cock for 10 s"))) start_end_cock_test(train.id(), car, tail_front);
     } else {
         ImGui::TextDisabled("%s", tr("The tail car's end cock is open (shut it there or from its car menu)"));
     }

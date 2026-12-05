@@ -9,6 +9,8 @@
 #include <dbghelp.h>
 
 #include <cstdio>
+#include <cstring>
+#include <exception>
 
 namespace openrts::viewer {
 namespace {
@@ -69,6 +71,53 @@ void scan_stack(const HANDLE process, const DWORD64 rsp) {
     }
 }
 
+// MSVC's C++ exception (0xE06D7363) on x64: its ThrowInfo and the types it
+// may be caught as, by image-relative offsets (ehdata.h's layout).
+struct ThrowInfoX64 {
+    DWORD attributes;
+    int unwind;
+    int forward_compat;
+    int catchable_types;
+};
+struct CatchableTypeX64 {
+    DWORD properties;
+    int type;
+    int member_displacement, vbtable_displacement, vbase_displacement;
+    int size;
+    int copy;
+};
+struct TypeDescriptorX64 {
+    const void* vftable;
+    void* spare;
+    char name[1];
+};
+
+// The thrown C++ type's names (".?AVbad_alloc@std@@") and, for a
+// std::exception, its what() (a worker's exception rethrown by a future's
+// get() says nothing else: testers 2026-12-05, a crash in a network game).
+void report_cpp_exception(const EXCEPTION_RECORD* record) {
+    constexpr DWORD cpp_exception = 0xE06D7363;
+    if (record->ExceptionCode != cpp_exception || record->NumberParameters < 4) return;
+    const auto object = record->ExceptionInformation[1];
+    const auto image = record->ExceptionInformation[3];
+    const auto* throw_info = reinterpret_cast<const ThrowInfoX64*>(record->ExceptionInformation[2]);
+    if (!object || !image || !throw_info || !throw_info->catchable_types) return;
+    const auto* types = reinterpret_cast<const int*>(image + static_cast<ULONG_PTR>(throw_info->catchable_types));
+    const int count = types[0];
+    std::fprintf(stderr, "  C++ exception:");
+    const std::exception* as_exception = nullptr;
+    for (int i = 0; i < count && i < 8; ++i) {
+        const auto* type = reinterpret_cast<const CatchableTypeX64*>(image + static_cast<ULONG_PTR>(types[1 + i]));
+        const auto* descriptor = reinterpret_cast<const TypeDescriptorX64*>(image + static_cast<ULONG_PTR>(type->type));
+        std::fprintf(stderr, " %s", descriptor->name);
+        if (!as_exception && std::strcmp(descriptor->name, ".?AVexception@std@@") == 0 && type->vbtable_displacement < 0)
+            as_exception = reinterpret_cast<const std::exception*>(object + static_cast<ULONG_PTR>(type->member_displacement));
+    }
+    std::fprintf(stderr, "\n");
+    if (as_exception) std::fprintf(stderr, "  what(): %s\n", as_exception->what());
+    std::fflush(stderr);
+}
+
 LONG WINAPI report(EXCEPTION_POINTERS* info) {
     static bool reported = false;
     if (reported) return EXCEPTION_CONTINUE_SEARCH;
@@ -80,6 +129,7 @@ LONG WINAPI report(EXCEPTION_POINTERS* info) {
         std::fprintf(stderr, "  %s address %p\n", record->ExceptionInformation[0] ? "writing" : "reading",
                      reinterpret_cast<void*>(record->ExceptionInformation[1]));
     }
+    report_cpp_exception(record);
     const HANDLE process = GetCurrentProcess();
     const HANDLE thread = GetCurrentThread();
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
@@ -113,15 +163,18 @@ LONG WINAPI report(EXCEPTION_POINTERS* info) {
         line.SizeOfStruct = sizeof(line);
         DWORD column = 0;
         char module[MAX_PATH] = "?";
-        if (const auto base = SymGetModuleBase64(process, address)) {
-            GetModuleFileNameA(reinterpret_cast<HMODULE>(base), module, MAX_PATH);
-        }
+        const auto base = SymGetModuleBase64(process, address);
+        if (base) GetModuleFileNameA(reinterpret_cast<HMODULE>(base), module, MAX_PATH);
         const char* file_name = module;
         for (const char* p = module; *p; ++p)
             if (*p == '\\' || *p == '/') file_name = p + 1;
         if (SymGetLineFromAddr64(process, address, &column, &line)) {
             std::fprintf(stderr, "  #%02d %s (%s:%lu) [%s]\n", depth, name, line.FileName, static_cast<unsigned long>(line.LineNumber),
                          file_name);
+        } else if (name[0] == '?' && name[1] == '\0' && base) {
+            // No symbols (no .pdb beside it): the offset in the module, to
+            // look up with the release's .pdb.
+            std::fprintf(stderr, "  #%02d %s+0x%llx\n", depth, file_name, static_cast<unsigned long long>(address - base));
         } else {
             std::fprintf(stderr, "  #%02d %s +0x%llx [%s]\n", depth, name, static_cast<unsigned long long>(displacement), file_name);
         }
