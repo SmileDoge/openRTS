@@ -32,6 +32,7 @@
 #include <openrts/simulation/speed_limits.hpp>
 #include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/fonts.hpp>
+#include <openrts/ui/text.hpp>
 
 namespace openrts::game {
 
@@ -449,6 +450,7 @@ struct ScenarioEditor::Impl {
     int import_route = -1;
     int import_scenario = -1;
     std::vector<formats::ActivityFile> import_files;
+    std::string import_filter;
     std::string import_error;
 
     // --- content -----------------------------------------------------------
@@ -869,6 +871,7 @@ struct ScenarioEditor::Impl {
     void open_import() {
         import_open = true;
         import_active = false;
+        import_filter.clear();
         import_route = route_index >= 0 ? route_index : (routes.empty() ? -1 : 0);
         load_import_files();
     }
@@ -2000,10 +2003,10 @@ struct ScenarioEditor::Impl {
             ImGui::Separator();
         }
         if (rows.empty() && !has_document) ImGui::TextColored(text_dim, "В RTS_ACT нет сценариев.");
-        const std::string query = core::fold_case(scenario_search);
+        const std::string query = ui::search_form(scenario_search);
         for (std::size_t i = 0; i < rows.size(); ++i) {
-            if (!query.empty() && core::fold_case(rows[i].name).find(query) == std::string::npos &&
-                core::fold_case(rows[i].file).find(query) == std::string::npos)
+            if (!query.empty() && ui::search_form(rows[i].name).find(query) == std::string::npos &&
+                ui::search_form(rows[i].file).find(query) == std::string::npos)
                 continue;
             ImGui::PushID(static_cast<int>(i));
             const bool selected = static_cast<int>(i) == scenario_index;
@@ -5305,7 +5308,26 @@ struct ScenarioEditor::Impl {
             load_import_files();
         }
         ImGui::Dummy(ImVec2{0.0f, 6.0f});
-        ImGui::TextColored(text_grey, "Сценарий  (%d)", static_cast<int>(import_files.size()));
+        ImGui::TextColored(text_grey, "Поиск по названию или файлу");
+        ImGui::SetNextItemWidth(-1.0f);
+        text_input("##import_search", import_filter, 64);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Русское или латинское написание: «2ТЭ10» найдётся и как «2te10».");
+        const std::string import_query = ui::search_form(import_filter);
+        const auto import_matches = [&](const formats::ActivityFile& file) {
+            if (import_query.empty()) return true;
+            return ui::search_form(file.activity.name).find(import_query) != std::string::npos ||
+                   ui::search_form(file.file).find(import_query) != std::string::npos;
+        };
+        if (import_scenario >= 0 && static_cast<std::size_t>(import_scenario) < import_files.size() &&
+            !import_matches(import_files[static_cast<std::size_t>(import_scenario)]))
+            import_scenario = -1;
+        int import_visible = 0;
+        for (const auto& file : import_files) {
+            if (import_matches(file)) ++import_visible;
+        }
+        ImGui::Dummy(ImVec2{0.0f, 6.0f});
+        ImGui::TextColored(text_grey, "Сценарий  (%d из %d)", import_visible, static_cast<int>(import_files.size()));
         ImGui::Separator();
         if (!import_error.empty()) {
             ImGui::TextColored(text_danger, "%s", import_error.c_str());
@@ -5313,8 +5335,10 @@ struct ScenarioEditor::Impl {
             ImGui::TextColored(text_dim, "В RTS_ACT этого маршрута нет сценариев.");
         } else {
             ImGui::BeginChild("##import_list", ImVec2{0.0f, 190.0f}, ImGuiChildFlags_Borders);
+            if (import_visible == 0) ImGui::TextColored(text_dim, "Нет совпадений.");
             for (std::size_t i = 0; i < import_files.size(); ++i) {
                 const auto& file = import_files[i];
+                if (!import_matches(file)) continue;
                 const std::string label = file.activity.name.empty() ? file.file : file.activity.name;
                 ImGui::PushID(static_cast<int>(i));
                 if (ImGui::Selectable(label.c_str(), static_cast<int>(i) == import_scenario, ImGuiSelectableFlags_None,
