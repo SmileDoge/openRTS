@@ -186,6 +186,27 @@ struct SceneInput {
     bool click_ctrl = false; // Ctrl held with the click (placements: one more train)
     float scroll{};
     std::vector<KeyEvent> keys;   // every key press and release this frame (not repeats)
+    // The map editor (--editor, docs/editor.md). `editor`: its windows
+    // docked, the inspector always open. `editor_edit`: its Edit tab shown,
+    // the camera given to update() the editor's (it streams the world), the
+    // game's HUD hidden; the trains then drive `game_camera`, the Play
+    // tab's. `editor_pick`: a click in the world chooses (the Select tool).
+    // `editor_focus`: F, the camera to the chosen object. The helper lines
+    // of its "Show" menu: the grid, the tiles' borders, the chosen object's box.
+    bool editor = false;
+    bool editor_edit = false;
+    bool editor_pick = false;
+    bool editor_focus = false;
+    bool editor_deselect = false; // Esc in Edit: nothing chosen
+    ViewerCamera* game_camera = nullptr;
+    ViewerCamera* edit_camera = nullptr; // the Play tab shown: the Edit tab's (its Map draws both)
+    bool editor_grid = false;
+    bool editor_tile_borders = false;
+    bool editor_selection = true;
+    // The Edit bar's tool for the chosen lamp's gizmo: 1 Move, 0 Rotate,
+    // -1 none; its World/Local.
+    int editor_lamp_gizmo = -1;
+    bool editor_world_axes = true;
 };
 
 // Lighting and background colour the scene wants for the current frame.
@@ -351,7 +372,10 @@ public:
     [[nodiscard]] virtual std::string save_game_file(const std::filesystem::path& /*file*/) { return "nothing to save"; }
     // The engineer inside the driven train's cab (seated or on foot there).
     [[nodiscard]] virtual bool viewing_cab() const { return false; }
-    [[nodiscard]] virtual std::string load_game(const std::filesystem::path& /*file*/) { return "nothing to load into"; }
+    // `none_allowed` (the map editor's Stop): a save with no trains is put back too.
+    [[nodiscard]] virtual std::string load_game(const std::filesystem::path& /*file*/, bool /*none_allowed*/ = false) {
+        return "nothing to load into";
+    }
     // A loaded game's clock, once: the window's clock takes it.
     struct SavedClock {
         double time_of_day{};
@@ -365,6 +389,13 @@ public:
     // The shell's pause menu asks the window to lift its own Pause/F1 pause
     // as well, so resuming never leaves the world frozen by panel.paused.
     virtual bool take_resume_request() { return false; }
+    // The map editor (docs/editor.md): the files the scene reads (its Assets
+    // window; null: none), the inspector's chosen object ("": nothing).
+    [[nodiscard]] virtual const core::Vfs* vfs() const { return nullptr; }
+    [[nodiscard]] virtual std::string editor_selection() const { return {}; }
+    // The map editor's Map tab asked the Edit camera to a point (scene
+    // coordinates, y the ground's): once, then nothing till asked again.
+    [[nodiscard]] virtual std::optional<glm::vec3> take_editor_teleport() { return std::nullopt; }
     // The start's loading, as the last update left it.
     [[nodiscard]] virtual SceneLoading loading() const { return {}; }
     // For the Discord profile, asked about once a second; none: nothing shown.

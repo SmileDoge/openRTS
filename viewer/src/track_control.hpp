@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -142,6 +143,18 @@ public:
     // here"; nothing thrown, set, placed or changed (the server's and its
     // dispatchers').
     void set_read_only(bool on) noexcept { read_only_ = on; }
+    // The map editor's "Map" tab (docs/editor.md; the user, 2026-12-05: to
+    // jump about the route): a view only, docked beside its Edit and Play
+    // tabs, always open; a double click (or Ctrl+T) puts the Edit camera
+    // there (take_teleport).
+    // Its Play tab's camera too (set_viewer: the Edit tab's), scene
+    // coordinates as set_viewer's; none: not drawn.
+    void set_game_viewer(const std::optional<std::pair<glm::vec3, glm::vec3>>& eye_forward) noexcept { game_viewer_ = eye_forward; }
+    void set_editor_tab() noexcept {
+        editor_tab_ = true;
+        read_only_ = true;
+        open_ = true;
+    }
     [[nodiscard]] bool read_only() const noexcept { return read_only_; }
     // Selects a train and centres the map on it.
     void show_train(TrainView& trains, std::uint64_t train);
@@ -177,6 +190,7 @@ private:
     glm::vec3 eye_{};
     glm::vec3 forward_{0.0f, 0.0f, -1.0f};
     formats::RoutePosition scene_origin_;
+    std::optional<std::pair<glm::vec3, glm::vec3>> game_viewer_; // the map editor's Play camera: eye, forward
     std::optional<Teleport> teleport_;
     // Map metres (against origin_) of a scene point.
     [[nodiscard]] double map_x(double scene_x) const;
@@ -286,6 +300,7 @@ private:
     void draw_electrification_panel(TrainView& trains);
     NetworkActions network_actions_;
     bool read_only_ = false;
+    bool editor_tab_ = false;
 };
 
 } // namespace openrts::viewer

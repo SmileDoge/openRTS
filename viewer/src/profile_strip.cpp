@@ -1,4 +1,4 @@
-#include "profile_strip.hpp"
+﻿#include "profile_strip.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +8,7 @@
 #include <imgui.h>
 
 #include <openrts/ui/fonts.hpp>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 #include "hud_style.hpp"
@@ -76,7 +77,9 @@ void ProfileStrip::draw(const ProfileView& view) {
     if (!view.profile || view.profile->points.size() < 2) return;
     const auto& profile = *view.profile;
     const auto& io = ImGui::GetIO();
-    const auto display = io.DisplaySize;
+    // Along the top of the game's picture (the window, or the map editor's panel).
+    const auto picture = ui::game_view();
+    const auto display = picture.size;
     if (display.x < 50.0f || display.y < 50.0f) return;
     const float font = ui::hud_text_font() ? ui::hud_text_font()->FontSize : ImGui::GetFontSize();
     const float height = ProfileStrip::height();

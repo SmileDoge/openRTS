@@ -149,7 +149,11 @@ openRTS around a running Brakes.dll, as now, is what this replaces.
   works breaks. Brakes.dll stays the default until testers have had
   openRTS's on the ЭД9М and the ЭП20.
 - **A second setting, its numbers** (the user's, 2026-11-18): "as
-  Brakes.dll" (the default) or "openRTS".
+  Brakes.dll" or "openRTS" (the books'). The books' are the default since
+  2026-12-05 (the user's; testers: with Brakes.dll's the УР charged in II
+  in 20 s, the real valve's 30-40). Every player not on the RTS preset was
+  moved to them once (`brake_defaults` 2), and the server's own trains
+  take them too.
   - With openRTS's brakes it picks the coefficients: the rates, the
     pressures, the times.
   - "As Brakes.dll" takes them from `docs/reverse/brakes-dll.md` §10.
@@ -514,9 +518,14 @@ further the УР is short of its charge and feeds the space over the piston
 faster than the 1.6 mm hole lets the air on into the УР: the space, and
 the pipe after it, stand over the charging pressure until the УР is there
 (the diagrams of the 394 and the 395-3, Крылов 1980 p. 77, Асадченко 2002
-p. 58). The space is max(T, УР + (MR − УР) × g / (1 + g)), g the УР's
-shortfall in atm; the УР fills from it at (space − УР) / 15 s and is held
-at the charge by the reducer once there. The ВЛ80с (MR 8.7, the charge
+p. 58). The space is max(T, УР + (8.7 − УР) × g / (1 + g)), g the УР's
+shortfall in atm, and no higher than the main reservoir; the УР fills
+from it at (space − УР) / 15 s and is held at the charge by the reducer
+once there. 8.7 is the main reservoir the reducer's opening was set at:
+the reducer feeds by the УР's shortfall, so the УР fills at one rate
+whatever the main reservoir holds (testers 2026-12-05; until then MR stood
+in the formula, the УР from 3.5 to 4.9 in 41 s at MR 6 and 15 s at 8.5,
+now 14 s at either). The ВЛ80с (MR 8.7, the charge
 5.2), the pipe at the head over the charge from empty / let off after a
 step of 0.5 / after a full service: alone +2.0 / +0.7 / +1.5 atm, 5
 wagons +1.7 / +0.6 / +1.2, 20 wagons +0.9 / +0.5 / +0.8, 60 wagons +0.2 /
@@ -810,18 +819,53 @@ Brakes.dll's way above.
   routes, all laid; Kievskij_hod: 3653 routes of 58 stations, all laid
   (1495 from a line to a track, 1455 from a track to a line, 524 track to
   track, 164 line to line); Албаши's "Н => НМ1 => 3 путь": Н, НМI, Н3, one
-  facing switch, 43 km/h. The ЭК's search does not take it yet. Routes
+  facing switch, 43 km/h. The ЭК takes its way by it since 2026-12-05
+  (below). Routes
   without a table (ZDS conversions, routes without a route database) have
   none. `openrts-path-check <root> <route> x --station-routes <station|*>`
   prints them ("@<file>" for a name in UTF-8); the log line of the map
   says how many were laid.
+- **The ЭК by the table** (2026-12-05, the testers' station schemes and
+  rules, parks included): at a station with routes in the table the ЭК's
+  way is its routes, whatever way the switches lie and wherever the train
+  goes.
+  - **The chain:** from where the train comes in (the line's end of the
+    station, a track) the routes starting there the way it runs, a route
+    run backwards only where none starts there. Park by park: onto a track
+    of the entered number (the nearest park's, whose routes go on from its
+    end); without one, the default, even trains (a route named Ч…) onto
+    track 2, odd (Н…) onto 1, and from that park's 2 / 1 where its track has
+    none; out of the last park onto the line by the route that keeps the
+    train's parity, onto the main track, not onto the wrong one. Numbers 1
+    and 2 go on to the line; another stops past the route out of its last
+    park.
+  - **Where the train is on it:** by its metres along the chain (from the
+    last frame, within 300 m); else the table's routes the front is on
+    (the one entered past its first signal); else ahead, the switches as
+    they lie, to the first route's start.
+  - **With and without ЭК:** 1 and 2 always with ЭК (on the line before a
+    station as before). Another number: "без ЭК" up to the signal before
+    the one that leads onto the track (its route signal or the entry: with
+    12 from the line at Краснодар-1, from ЧМII on, ЧМ12 next), with ЭК up
+    to the first signal past the track's own (past ЧМ12 the next one; past
+    that "без ЭК", the ЭК leaving the chain onto the line only up to the
+    next signal). Standing on a track of the number: with ЭК at once.
+  - **A number entered on the way** (rule 14) is planned from the start of
+    the route the train is on: 12 entered past ЧМI with 1 gives ЧМ12 at
+    once.
+  - The way's signals are the chain's, its limits the switches its routes
+    take off the straight (43 km/h, as above), then 1.5 km on along
+    MainRoute. Stations without the table, and a train on none of its
+    routes, as before.
 - Not yet: crossings, К280 / К282, manual tables for stations the database names
   otherwise. The log says each change (`КЛУБ ЭК, track 3: target НМ3 in
   1234 m`, `… без ЭК`).
 - Tests: `tests/electronic_map_test.cpp` (Kuban, content: Albashi's tracks
   entered from Староминская, driven through on track 1 to Деревянковка;
   standing on its track 1 with each other track entered, both ways; the
-  station routes' table: every route laid, Албаши's route to track 3),
+  station routes' table: every route laid, Албаши's route to track 3;
+  Pavlovsk_RTS's Краснодар-1 by the table: 12 from the line, 7 from 7, 12
+  entered on the way with 1),
   `tests/klub_test.cpp` (`test_electronic_map`).
 
 ## Open

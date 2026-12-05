@@ -23,6 +23,8 @@
 //       or --lat/--lon: where on the MSTS map (location.hpp; Kyiv when not
 //       given). --signals-from: the RTS route whose signal set the signals
 //       take (Kuban_RTS beside the --env-from route when not given).
+//       --no-scenery: the track only (RTS's dynamic track draws it), a quick
+//       check of the track, its items and the electrification.
 //
 // Only routes Steam installed for this account (the game's own folder, its
 // DLC, its Workshop items) are read; the converter hands nothing on.
@@ -99,7 +101,7 @@ void usage() {
                  "openrts-zds-convert <route name | route folder> [--out <folder>] [--language Russian] [--dump <file>]\n"
                  "                    [--rts <ROUTES folder> [--route-id <name>] [--env-from <RTS route folder>]\n"
                  "                     [--signals-from <RTS route folder> | --no-signals]\n"
-                 "                     [--place kyiv|europe|moscow | --lat <degrees> --lon <degrees>] [--no-shared]]\n"
+                 "                     [--place kyiv|europe|moscow | --lat <degrees> --lon <degrees>] [--no-shared] [--no-scenery]]\n"
                  "openrts-zds-convert --game-content --rts <ROUTES folder>\n";
 }
 
@@ -233,6 +235,7 @@ int main(int argc, char** argv) {
     std::optional<double> latitude, longitude;
     std::string language = "Russian";
     bool shared = true;
+    bool scenery = true;
     for (std::size_t i = 1; i < args.size(); ++i) {
         if (args[i] == "--out" && i + 1 < args.size()) out_folder = utf8_path(args[++i]);
         else if (args[i] == "--language" && i + 1 < args.size()) language = args[++i];
@@ -246,6 +249,7 @@ int main(int argc, char** argv) {
         else if (args[i] == "--lat" && i + 1 < args.size()) latitude = std::atof(args[++i].c_str());
         else if (args[i] == "--lon" && i + 1 < args.size()) longitude = std::atof(args[++i].c_str());
         else if (args[i] == "--no-shared") shared = false;
+        else if (args[i] == "--no-scenery") scenery = false;
         else {
             usage();
             return 2;
@@ -340,6 +344,7 @@ int main(int argc, char** argv) {
                 request.signals_from = zds::default_signal_route(environment_from.parent_path().parent_path());
         }
         request.shared_library = shared;
+        request.scenery = scenery;
         std::optional<zds::Tile> origin;
         if (latitude && longitude) {
             origin = zds::msts_tile(*latitude, *longitude);

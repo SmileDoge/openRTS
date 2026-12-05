@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -46,6 +47,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 #include "key_layout.hpp"
@@ -53,6 +55,7 @@
 #include "rts_config.hpp"
 #include "ui_fonts.hpp"
 #include "ui_text.hpp"
+#include "brake_settings_ui.hpp"
 #include "profile_strip.hpp"
 #include "drive_panel.hpp"
 #include "hud_style.hpp"
@@ -1927,8 +1930,11 @@ void TrainView::load_brake_choices() {
     }
     if (!own_brakes_loaded_) {
         own_brakes_loaded_ = true;
+        // The settings' one-time changes first (the books' numbers after
+        // v0.58.0), as the start menu does: a run without it too.
+        (void)load_brake_settings();
         own_brakes_ = std::clamp(std::atoi(remembered("own_brakes").value_or("1").c_str()), 0, 1);
-        brake_numbers_ = std::clamp(std::atoi(remembered("brake_numbers").value_or("0").c_str()), 0, 1);
+        brake_numbers_ = std::clamp(std::atoi(remembered("brake_numbers").value_or("1").c_str()), 0, 1);
         own_klub_ = std::clamp(std::atoi(remembered("own_klub").value_or("1").c_str()), 0, 1);
         klub_map_ = remembered("klub_map").value_or("1") != "0";
         klub_objects_ = remembered("klub_objects").value_or("0") == "1";
@@ -2636,11 +2642,17 @@ void TrainView::toggle_walk_objects() {
     message_ = walk_objects_ ? trf("On foot: collides with objects again (%s: walk through them)", walk_collision_key_name())
                              : trf("On foot: walks through objects, only the ground and the trains hold him (%s: collide again)",
                                    walk_collision_key_name());
-    walk_note_ = message_;
-#ifdef OPENRTS_HAS_IMGUI
-    walk_note_until_ = ImGui::GetTime() + 3.0;
-#endif
+    show_note(message_);
     std::cout << (walk_objects_ ? tr("walking: collides with objects") : tr("walking: through objects")) << std::endl;
+}
+
+void TrainView::show_note(const std::string& text, const double seconds) {
+    screen_note_ = text;
+#ifdef OPENRTS_HAS_IMGUI
+    screen_note_until_ = ImGui::GetTime() + seconds;
+#else
+    (void)seconds;
+#endif
 }
 
 void TrainView::set_object_collides(const std::int32_t tile_x, const std::int32_t tile_z, const std::uint32_t uid, const bool collides) {
@@ -2740,6 +2752,14 @@ void TrainView::split(const std::size_t unit_index, const std::size_t index, con
     const auto scenario_id = unit.activity_id;
     auto cut_train = unit.train->uncouple(index, close_cocks, keep_open);
     if (!cut_train) return;
+    // Couplers left open close again once the parts are 2 m apart
+    // (step_parted), whoever cut there. Until 2026-12-05 only the car
+    // menu's cut was followed: one from Track control's "Uncouple cars",
+    // the server's or another player's kept its couplers open for good, and
+    // the parts only pushed (found looking into the testers' 750 mm cars,
+    // whose own case was the coupling Velocity, fixed in v0.58.0).
+    if (keep_open && index > 0 && index < unit.cars.size())
+        parted_.push_back({unit.cars[index - 1].key, unit.cars[index].key});
     Unit cut;
     cut.train = std::move(cut_train);
     const auto split_at = unit.cars.begin() + static_cast<std::ptrdiff_t>(index);
@@ -2902,18 +2922,62 @@ void TrainView::step_trains() {
     // earlier unit survives a coupling, so the driven train keeps its place).
     simulation::WorldHooks hooks;
     hooks.met = [this](const simulation::ContactResult& result) {
+        // The driven train's meetings also on the screen and in the log (the
+        // Train window may be closed; testers 2026-12-05 saw no word of why
+        // the 750 mm cars did not couple). The log takes a repeat (an engine
+        // pushing on, every step) after 3 s.
+        const auto* driven_train = units_.empty() ? nullptr : units_.front().train.get();
+        const bool ours = driven_train && (result.survivor == driven_train || result.absorbed == driven_train);
+        const auto tell = [&] {
+            if (!ours) return;
+            show_note(message_, 4.0);
+            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (message_ != met_logged_ || now - met_logged_at_ > 3.0) {
+                std::cout << message_ << std::endl;
+                met_logged_ = message_;
+                met_logged_at_ = now;
+            }
+        };
         if (result.outcome != simulation::ContactOutcome::coupled) {
+            const bool off = (result.survivor && result.survivor->derailed()) || (result.absorbed && result.absorbed->derailed());
             if (result.outcome == simulation::ContactOutcome::collision)
                 message_ = trf("collision: %d kN, over DerailBufferForce", static_cast<int>(result.force / 1000.0));
             else if (result.lock_speed > 0.0f)
                 message_ = trf("buffers: too slow for the couplers to lock (under %.2f km/h)", static_cast<double>(result.lock_speed) * 3.6);
-            else
-                message_ = tr("buffers: the couplers are open or not automatic");
+            else if (result.held_open)
+                message_ = tr("buffers: a coupler is held open (the lever on the buffer) or broken");
+            else if (off)
+                message_ = tr("buffers: a car off the rails does not couple");
+            else {
+                // By the types, as RTS's car menu decides (docs/reverse/car-menu.md):
+                // two automatic ones couple by touch, the same other type from the
+                // menu, different types not at all. Until 2026-12-05 every case
+                // said "from the car menu" (testers: a ТУ7 with chain platforms,
+                // the menu had no "Couple").
+                const auto name = [](const std::uint8_t type) {
+                    switch (type) {
+                    case 0: return tr("automatic coupler");
+                    case 1: return tr("bar coupler");
+                    case 2: return tr("chain coupler");
+                    default: return tr("unknown coupler");
+                    }
+                };
+                const auto a = result.coupler_types[0];
+                const auto b = result.coupler_types[1];
+                if (a == 0 && b == 0)
+                    message_ = tr("buffers: the couplers did not join");
+                else if (a == b)
+                    message_ = trf("buffers: %s at both ends: they couple from the car menu, standing close", name(a));
+                else
+                    message_ = trf("buffers: %s and %s couple neither by touch nor from the car menu (as in RTS)", name(a), name(b));
+            }
+            tell();
             return false;
         }
         const auto survivor = merge_units(result.survivor, result.absorbed, result.absorbed_ahead, result.absorbed_turned);
         if (survivor >= units_.size()) return false;
         message_ = trf("coupled: %zu cars; the hoses and cocks by hand (the car menu at the joint)", units_[survivor].cars.size());
+        tell();
         return true;
     };
     // The traffic trains up against the cars they couple to: coupled, the
@@ -3235,6 +3299,14 @@ std::string TrainView::remove(const std::uint64_t id) {
 std::string TrainView::uncouple_at(const std::uint64_t id, const std::size_t index) {
     auto* unit = find_unit(id);
     if (!unit) return "no such train";
+    // Another player's train (or one the server runs): asked of the game
+    // that runs it, as from the car menu (update_car_menu).
+    if (network_game_ && unit->remote) {
+        if (std::abs(unit->train->speed()) > 0.1) return "stop the train to uncouple";
+        if (index == 0 || index >= unit->cars.size()) return "no coupling there";
+        car_actions_.push_back({.train = id, .car = index, .coupling = true, .front = true, .item = 1});
+        return {};
+    }
     unit->train->set_asleep(false);
     unit->still = 0.0f;
     if (std::abs(unit->train->speed()) > 0.1) return "stop the train to uncouple";
@@ -3908,7 +3980,7 @@ std::string TrainView::save_game() const {
     return out.str();
 }
 
-std::string TrainView::load_game(const std::string& text) {
+std::string TrainView::load_game(const std::string& text, const bool none_allowed) {
     std::vector<PlacedTrain> trains;
     std::vector<SavedTrain> extras;
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> dlls;
@@ -4059,7 +4131,15 @@ std::string TrainView::load_game(const std::string& text) {
     }
     std::erase_if(trains, [](const PlacedTrain& t) { return t.cars.empty(); });
     std::erase_if(extras, [](const SavedTrain& e) { return e.first_key == 0 && e.state.empty() && e.cargo.empty(); });
-    if (trains.empty()) return tr("the save has no trains");
+    if (trains.empty()) {
+        if (!none_allowed) return tr("the save has no trains");
+        // The map editor's Stop with no trains at Play: those put on since go.
+        std::vector<std::uint64_t> ids;
+        for (const auto& unit : units_)
+            if (unit.train && !unit.remote) ids.push_back(unit.train->id());
+        for (const auto id : ids) (void)drop(id);
+        return {};
+    }
     // The saved keys come back as this world's ids: the same when the world
     // has never given them out (a game loaded at the start), else new ones,
     // the trains' state and the DLLs' following them (the keys are never
@@ -5093,6 +5173,12 @@ simulation::Train* TrainView::find_train(const std::uint64_t id) {
 bool TrainView::remove_train(const std::uint64_t id) {
     const auto it = std::find_if(units_.begin(), units_.end(), [id](const Unit& unit) { return unit.train->id() == id; });
     if (it == units_.end() || it == units_.begin() && it->role == Role::driven) return false;
+    // The train the player is at the controls of: out of its cab first (its
+    // cab, his hands and his view are on its unit).
+    if (helping_ && id == helping_) {
+        stop_helping();
+        return remove_train(id);
+    }
     dispatcher_->clear(id);
     it->train->vacate();
     if (follow_id_ == id) follow_id_ = 0;
@@ -6477,7 +6563,9 @@ std::vector<TrainView::PlaceAhead> TrainView::stations_ahead(const Unit& unit) c
 bool TrainView::begin_panel(const char* id, HudPanel& place, const float default_x, const float default_y,
                             const float bg_alpha, const float fixed_width, const float fixed_height) {
 #ifdef OPENRTS_HAS_IMGUI
-    const auto display = ImGui::GetIO().DisplaySize;
+    // The game's picture: the window, or the map editor's panel.
+    const auto view = ui::game_view();
+    const auto display = view.size;
     if (!place.loaded) {
         place.loaded = true;
         place.x = default_x;
@@ -6592,7 +6680,7 @@ void TrainView::draw_hud() {
     const auto* unit = shown_unit();
     if (!unit) return;
     const auto& train = *unit->train;
-    const auto display = ImGui::GetIO().DisplaySize;
+    const auto display = ui::game_view().size;
     if (!profile_strip_on_) profile_strip_on_ = remembered("profile_strip").value_or("0") == "1";
     hud_top_ = *profile_strip_on_ ? ProfileStrip::height() + 4.0f : 0.0f;
     // Default places: 10 px from the side, 60 px from the top.
@@ -7519,7 +7607,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         tr.set_drive_acceleration(v < want ? 0.5f : v > want + 0.05f ? -0.7f : 0.0f);
     }
     // OPENRTS_TEST_END_COCK=<s> (automated runs): the Train window's brake
-    // continuity check (the tail's end cock for 7 s) that long after the train is placed.
+    // continuity check (the tail's end cock for 10 s) that long after the train is placed.
     if (static const char* hook = std::getenv("OPENRTS_TEST_END_COCK"); hook && placed() && !units_.empty() && units_.front().train) {
         static double clock = 0.0;
         static bool done = false;
@@ -7820,8 +7908,6 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         if (std::abs(driven().speed()) > 0.1) {
             message_ = tr("stop the train to uncouple");
         } else {
-            if (!units_.empty() && index > 0 && index < units_.front().cars.size())
-                parted_.push_back({units_.front().cars[index - 1].key, units_.front().cars[index].key});
             split(0, index, true, true);
             message_ = trf("uncoupled before car %zu (end cocks closed)", static_cast<std::size_t>(index + 1));
         }
@@ -7900,6 +7986,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         } else if (keys_were_live_) {
             helper_cab_->release_keys();
         }
+        helper_cab_->return_mouse(elapsed);
     } else if (legacy_) {
         if (keys_live) {
             for (const auto& key : keys) legacy_->key(key, key_eye);
@@ -7907,6 +7994,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         } else if (keys_were_live_) {
             legacy_->release_keys();
         }
+        legacy_->return_mouse(elapsed);
     }
     if (native_ && keys_live) {
         // The native cab's AssignKey keys (presses, and again while held).
@@ -9438,7 +9526,18 @@ void TrainView::pointer(const glm::vec3& eye, const std::optional<glm::vec3>& di
         }
         if (hands->dragging()) return;
     }
-    if (release && hands) hands->release();
+    // A press and its let-go in one frame (a quick click, a slow frame): the
+    // press first, the let-go after it, whichever way this returns (let go
+    // first, the button pressed after stayed down: testers 2026-12-05, the
+    // horn blowing on).
+    struct LetGoAfter {
+        LegacyCab* hands;
+        bool on;
+        ~LetGoAfter() {
+            if (on && hands) hands->release();
+        }
+    } let_go_after{hands, release && click};
+    if (release && hands && !click) hands->release();
     hovered_.reset();
     door_hover_.reset();
     // On foot by the train: the cars' outer doors under the mouse.
@@ -10238,7 +10337,7 @@ std::vector<TrainView::CarMenuItem> TrainView::car_menu_items(const CarMenu& men
         items.push_back({9, "Open end valve"});
         // The pipe's continuity check (testers 2026-12-04): the tail car's
         // end cock opened for 7 s and shut again by itself.
-        items.push_back({18, "Open end valve for 7 s (pipe continuity check)"});
+        items.push_back({18, "Open end valve for 10 s (pipe continuity check)"});
     } else if (std::any_of(end_cock_tests_.begin(), end_cock_tests_.end(), [&](const EndCockTest& t) {
                    return t.train == menu.train && t.car == menu.car && t.front == menu.front;
                })) {
@@ -10282,6 +10381,19 @@ void TrainView::update_car_menu(const glm::vec3& eye) {
         const auto items = car_menu_items(menu);
         if (std::none_of(items.begin(), items.end(), [&](const CarMenuItem& item) { return item.id == *choice; })) return;
         car_menu_.reset();
+        // Another player's train (or one the server runs) uncoupled: its own
+        // openRTS (the server) cuts it, the cut comes back from the server;
+        // cut here alone, the train here was not the one it drives (testers
+        // 2026-12-04: a second driver's uncoupling went nowhere).
+        if (network_game_ && menu.coupling && *choice == 1 && unit->remote) {
+            if (std::abs(unit->train->speed()) > 0.1) {
+                message_ = tr("stop the train to uncouple");
+                return;
+            }
+            car_actions_.push_back({.train = menu.train, .car = menu.car, .coupling = true, .front = menu.front, .item = 1});
+            message_ = tr("Uncoupling: it is done by the game that runs this train.");
+            return;
+        }
         do_car_menu_item(menu, *choice);
         // For the others (the network): the coupling's uncouple and the
         // cargo's information are not (the uncouple goes as a cut).
@@ -10700,13 +10812,12 @@ void TrainView::do_car_menu_item(const CarMenu& menu, const int id) {
         if (behind) train.set_car_flags(*behind, Flags::pipe_ends, front_bit, on);
     };
     switch (id) {
-    case 1: // Uncouple (0x469858 with the cocks as they are and the couplers not held open)
+    case 1: // Uncouple (RTS 0x469858: the cocks as they are, the couplers not held open; here held open till the parts are 2 m apart)
         if (!both) break;
         if (std::abs(train.speed()) > 0.1) {
             message_ = tr("stop the train to uncouple");
             break;
         }
-        parted_.push_back({unit->cars[*ahead].key, unit->cars[*behind].key});
         split(unit_index, *behind, false, true);
         message_ = trf("uncoupled before car %zu", static_cast<std::size_t>(*behind + 1));
         break;
@@ -10823,12 +10934,12 @@ void TrainView::do_car_menu_item(const CarMenu& menu, const int id) {
         if (both) break;
         couple_standing(unit_index, menu.car, menu.front);
         break;
-    case 18: { // openRTS: the end cock opened for 7 s (the pipe's continuity check), then shut (step_end_cock_tests)
+    case 18: { // openRTS: the end cock opened for 10 s (the pipe's continuity check), then shut (step_end_cock_tests)
         if (both) break;
         do_car_menu_item(menu, 9);
         std::erase_if(end_cock_tests_, [&](const EndCockTest& t) { return t.train == menu.train && t.car == menu.car && t.front == menu.front; });
         end_cock_tests_.push_back({.train = menu.train, .car = menu.car, .front = menu.front, .left = end_cock_test_time});
-        message_ = tr("the end cock is open for 7 s");
+        message_ = tr("the end cock is open for 10 s");
         break;
     }
     default: break;
@@ -10868,7 +10979,7 @@ void TrainView::draw_end_cock_test(const simulation::Train& train, const std::si
     if (test) {
         ImGui::TextUnformatted(trf("The tail end cock is open for the continuity check: %.0f s more", (std::max)(test->left, 0.0f)).c_str());
     } else if (cars[car].pipe_ends & (tail_front ? simulation::pipe_cock_front : simulation::pipe_cock_rear)) {
-        if (ImGui::Button(tr("Pipe continuity check (the car inspector): open the tail car's end cock for 7 s"))) start_end_cock_test(train.id(), car, tail_front);
+        if (ImGui::Button(tr("Pipe continuity check (the car inspector): open the tail car's end cock for 10 s"))) start_end_cock_test(train.id(), car, tail_front);
     } else {
         ImGui::TextDisabled("%s", tr("The tail car's end cock is open (shut it there or from its car menu)"));
     }
@@ -11702,6 +11813,19 @@ void TrainView::log_brakes(const double dt) {
     now.reverser = out && out->has_engine ? out->engine.reverse : driver_ ? driver_->reverser : 0;
     std::string event;
     const auto add = [&](const std::string& what) { event += (event.empty() ? "" : ", ") + what; };
+    // Where an emergency front started, and why (testers 2026-12-05: the
+    // pipe "went off by itself" on the move).
+    bool fronts = false;
+    for (const auto& start : units_[u].train->take_emergency_starts()) {
+        using Cause = simulation::Train::EmergencyStart::Cause;
+        const char* why = start.cause == Cause::valve      ? tr("its controller: the driver's valve in VI, the ЭПК or its DLL's vent")
+                          : start.cause == Cause::open_end ? tr("an emergency accelerator at an open end of the pipe")
+                          : start.cause == Cause::script   ? tr("its distributor's script")
+                                                           : tr("in emergency when its state was restored");
+        std::cout << trf("brakes: an emergency front started at car %zu: %s", start.car + 1, why) << std::endl;
+        add("волна экстренного от вагона " + std::to_string(start.car + 1) + ": " + why);
+        fronts = true;
+    }
     if (brake_log_last_.position != -2) {
         if (now.position != brake_log_last_.position) add(std::string("кран ") + (position >= 0 ? valve_positions[position] : "?"));
         if (now.ep != brake_log_last_.ep) add(now.ep ? "ЭПТ вкл" : "ЭПТ выкл");
@@ -11712,7 +11836,7 @@ void TrainView::log_brakes(const double dt) {
     } else {
         add("начало");
     }
-    const bool changed = !(now == brake_log_last_);
+    const bool changed = !(now == brake_log_last_) || fronts;
     brake_log_last_ = now;
     if (!changed && brake_log_due_ > 0.0) return;
     if (brake_log_due_ <= 0.0) brake_log_due_ += 0.5;
@@ -12093,6 +12217,11 @@ void TrainView::apply_default_systems(const SceneInput& input) {
     if (input.bell) {
         bell_ = !bell_;
         post(bell_ ? 10u : 11u, false);
+    }
+    // They blow from the main reservoir (the realistic air).
+    if (driver_) {
+        driver_->horn = horn_;
+        driver_->whistle = bell_;
     }
     if (driver_ && driver_->sanding != input.sander) {
         driver_->sanding = input.sander;
@@ -13032,6 +13161,11 @@ void TrainView::play_wheel_flats(audio::AudioEngine& sound) {
 
 void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, audio::AudioEngine& sound) {
     OPENRTS_ZONE("trains: sound");
+    // The listener where the camera is this frame, before the voices are
+    // set: the Doppler shift is reckoned as they are (the viewer set it
+    // after the scene, a frame behind: 0.5 m at 100 km/h, a percent of
+    // pitch by the frames' times; testers 2026-12-05).
+    sound.set_listener(camera.eye(), camera.forward());
     for (auto& gone : retired_sounds_) gone->stop(sound);
     retired_sounds_.clear();
     if (!bank_) bank_ = std::make_unique<audio::SoundBank>(vfs_);
@@ -13113,6 +13247,8 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
         const auto position = (here.front + here.rear) * 0.5f;
         // Other trains are heard by their outside groups (RTS 0x44AB7C).
         audio::SoundInputs inputs{.camera = u == 0 ? sound_camera() : audio::SoundCamera::external, .position = position};
+        // In the train (its cab or a car): its sounds ride with him.
+        inputs.with_listener = u == 0 && viewing_inside();
         // Every car's sound as heard from the engineer's room (0x44AB7C).
         inputs.gain = outside_gain_;
         // RTS 0x44AB7C: the speed without its sign (fabs of the wagon's), the
@@ -14188,17 +14324,17 @@ void TrainView::draw_overlay() {
     if (legacy_ && panels_shown()) legacy_->draw_window([this] { draw_cab_controls(); });
     draw_shell_asks();
     // The walking collision switched (Num/ or Shift+=): a few seconds' note.
-    if (ImGui::GetTime() < walk_note_until_ && !walk_note_.empty()) {
+    if (ImGui::GetTime() < screen_note_until_ && !screen_note_.empty()) {
         const auto size = ImGui::GetIO().DisplaySize;
-        const auto box = hud::hint_size(walk_note_, 12.0f, 6.0f);
+        const auto box = hud::hint_size(screen_note_, 12.0f, 6.0f);
         const ImVec2 corner{(size.x - box.x) * 0.5f, size.y * 0.72f};
-        hud::hint(ImGui::GetForegroundDrawList(), corner, walk_note_, hud::text_colour, 10.0f, 12.0f, 6.0f);
+        hud::hint(ImGui::GetForegroundDrawList(), corner, screen_note_, hud::text_colour, 10.0f, 12.0f, 6.0f);
     }
     // What Enter does where the engineer stands (unless the hints are off).
     if (key_hints() && engineer_.active() && car_view_ == CarView::off && (!board_prompt_.empty() || !engineer_.prompt().empty())) {
-        const auto size = ImGui::GetIO().DisplaySize;
         // Its keys as pressed (on foot in openRTS's keys E and Shift+E).
         const auto shown = engineer_keys(!board_prompt_.empty() ? board_prompt_ : engineer_.prompt(), engineer_.on_foot());
+        const auto size = ImGui::GetIO().DisplaySize;
         const auto box = hud::hint_size(shown, 12.0f, 6.0f);
         const ImVec2 corner{(size.x - box.x) * 0.5f, size.y * 0.78f};
         hud::hint(ImGui::GetForegroundDrawList(), corner, shown, hud::text_colour, 10.0f, 12.0f, 6.0f);
@@ -14249,8 +14385,8 @@ void TrainView::draw_shell_asks() {
 #ifdef OPENRTS_HAS_IMGUI
     take_shell_asks();
     if (shell_asks_.empty()) return;
-    const auto size = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({size.x * 0.5f, size.y * 0.3f}, ImGuiCond_Appearing, {0.5f, 0.0f});
+    ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.3f), ImGuiCond_Appearing, {0.5f, 0.0f});
+    ui::keep_in_game_view("###dll_shell"); // in the map editor: inside the game's picture
     if (ImGui::Begin(tr("A locomotive's DLL wants to open###dll_shell"), nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         const auto what = shell_asks_.front();

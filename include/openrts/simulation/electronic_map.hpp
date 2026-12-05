@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <span>
@@ -61,8 +62,14 @@
 // one's abreast that faces the way most of its node's do (its block
 // signals, with their backs to the train on a double line), measured from
 // its point abreast.
-// Not yet: the ALSN frequency, the limits, switches and crossings of the
-// map, К280 / К282.
+// At a station with the route database's table of routes (2026-12-05, the
+// testers' rules) the way is its routes instead, park by park from where
+// the train comes in, whatever way the switches lie: onto a track of the
+// entered number, else the default (even 2, odd 1), then out onto the line
+// (update(): table_update). Above 2 the ЭК is on from the last signal before
+// the entered track's route signal (or entry) up to the first signal past
+// the track's own exit; numbers 1 and 2 throughout.
+// Not yet: crossings, К280 / К282.
 namespace openrts::simulation {
 
 class SignalSystem;
@@ -125,6 +132,20 @@ struct EkState {
     // The station with the entered track the front is in: past its entry
     // signal, or on one of its tracks, until it passes a track's signal.
     std::string inside;
+
+    // The ЭК by the station routes' table (ElectronicMap: "The table's
+    // way"): whether it is in use, the route it takes the train to run on
+    // (ElectronicMap::routes(); a parallel one the train runs abreast of
+    // too), the routes it plans from it (`chain`, the first `route`), the
+    // front's metres along `route` (< 0 before its start), the train's
+    // direction (1 even, -1 odd, 0 not known) and, past a station's routes,
+    // the signal on the line its own track's "ЭК" ends at.
+    bool table = false;
+    std::optional<std::size_t> route;
+    std::vector<std::size_t> chain;
+    double along{};
+    int parity = 0;
+    std::optional<std::uint32_t> exit_until;
 };
 
 struct EkTarget {
@@ -178,8 +199,7 @@ struct EkWay {
 // path lists, each at its branch, whatever way they lie; the train signals
 // along it and the switches it passes off the straight. Testers 2026-12-04:
 // the ЭК's way to the entered track to be its station's route to it, not
-// the switches' as they lie; the table is read for that, the ЭК's search
-// does not take it yet.
+// the switches' as they lie (table_update, 2026-12-05).
 struct MapRoute {
     std::size_t route{};       // StationRoutes::routes() index
     bool reverse = false;      // run from its end point to its start
@@ -207,6 +227,15 @@ struct MapRoute {
     };
     std::vector<Turn> turns; // the switches passed off a straight path
     RouteLeg leg;            // the way
+    // The trains' direction it is for, by its name's first letter (its first
+    // signal's literal: Ч even, Н odd; the other run from its end): 1 even,
+    // -1 odd, 0 not known (named by a track).
+    int parity = 0;
+    bool to_wrong_way = false; // ends at a line end of «Неправильный путь»
+    // Its ends: world metres and the way it runs there (TrackPoint heading,
+    // radians). The routes going on from its end point the way it ran on.
+    double start_x{}, start_z{}, start_heading{};
+    double end_x{}, end_z{}, end_heading{};
 };
 
 class ElectronicMap {
@@ -247,6 +276,13 @@ public:
     // m on past it along MainRoute (empty: no such track ahead).
     [[nodiscard]] EkWay way(const TrackNetwork& network, std::uint32_t node, double offset, bool forward, std::uint32_t number,
                             double beyond = 1500.0) const;
+    // The way of the ЭК as update() left `state`: by the table its planned
+    // routes from the front (and `beyond` m on past their end along
+    // MainRoute), else as above.
+    [[nodiscard]] EkWay way(const EkState& state, const TrackNetwork& network, std::uint32_t node, double offset, bool forward,
+                            std::uint32_t number, double beyond = 1500.0) const;
+    // Whether a station has routes in the table (the ЭК takes its way by them).
+    [[nodiscard]] bool table_station(const std::string& station) const { return table_stations_.contains(station); }
 
     // A station track's number: its name's leading digits (1 .. 98), else 0.
     [[nodiscard]] static std::uint32_t track_number(std::string_view name);
@@ -309,6 +345,68 @@ private:
     [[nodiscard]] Found first_block(const TrackNetwork& network, std::uint32_t node, double offset, bool forward,
                                     const std::string& station) const;
 
+    // The table's way (update(): table_update; none: not by the table here,
+    // the search above). `before`: the route the ЭК had when the number
+    // was entered afresh (planned again from its start).
+    [[nodiscard]] std::optional<EkTarget> table_update(EkState& state, const TrackNetwork& network, std::uint32_t node, double offset,
+                                                       bool forward, std::uint32_t number, std::span<const std::uint32_t> passed,
+                                                       std::optional<std::size_t> before) const;
+    // The routes from route point `name` of `station` (the table's, not
+    // shunting, each by its first path) starting the way `heading` runs.
+    [[nodiscard]] std::vector<std::size_t> routes_from(const std::string& station, const std::string& name, double heading) const;
+    // Of `candidates` (from one point), the one the ЭК takes for `number`:
+    // onto a track of the number (the nearest park's), else by default the
+    // even trains' 2, the odd ones' 1 (`parity`), from `track`'s park's track
+    // of that number if not from it, else out onto the line.
+    [[nodiscard]] std::optional<std::size_t> pick(const std::vector<std::size_t>& candidates, std::uint32_t number, int parity,
+                                                  std::optional<std::size_t> track, double heading) const;
+    // The trains' direction the routes are for (their parities' sum's sign).
+    [[nodiscard]] int parity_of(const std::vector<std::size_t>& routes) const;
+    // The front's metres along `route`: on its way, else abreast of it
+    // (within 150 m, running its way; a little past its ends), else none.
+    // `hint`: about where (looked at first).
+    [[nodiscard]] std::optional<double> along_route(const MapRoute& route, const TrackNetwork& network, std::uint32_t node, double offset,
+                                                    bool forward, std::optional<double> hint = std::nullopt) const;
+    // The ЭК's routes from route point `name` of `station` the way `heading`
+    // runs (pick() each, park by park): up to the entered track and the
+    // route out of its last park, else out of the station (or as far as
+    // there are routes).
+    [[nodiscard]] std::vector<std::size_t> plan(const std::string& station, const std::string& name, double heading, std::uint32_t number,
+                                                int parity) const;
+    // Metres from route `a`'s start to `b`'s (b going on from a's end; some
+    // start back on a's track: Краснодар-1's ЧМ1БП => 1А путь 248 m before
+    // its signal).
+    [[nodiscard]] double join(const MapRoute& a, const MapRoute& b) const;
+    // The routes whose ways hold the front (running their way): the one
+    // whose first signal the front passed last, else the one it came on last.
+    struct OnRoute {
+        std::size_t route{};
+        double along{};
+    };
+    [[nodiscard]] std::optional<OnRoute> on_routes(std::uint32_t node, double offset, bool forward) const;
+    // Along the train's way (the junctions as set, or MainRoute) from (node,
+    // offset, forward), `already` m on: the parts, the train signals facing
+    // it and the switches passed off the straight, up to `limit` m or up to
+    // `stop` (a place on the way, met running its way: `stopped` its metres).
+    struct Walk {
+        std::vector<EkWay::Part> parts;
+        std::vector<std::pair<std::uint32_t, double>> signals; // object, m
+        std::vector<EkWay::Turn> turns;
+        std::optional<double> stopped;
+    };
+    [[nodiscard]] Walk walk(const TrackNetwork& network, std::uint32_t node, double offset, bool forward, double already, double limit,
+                            const TrackLocation* stop, bool as_set) const;
+    // The first route start ahead along the train's way (the junctions as
+    // set), within the horizon: the routes from it the way the train runs
+    // and the metres to it; `other`: a station track without the table met
+    // first (or the front on one).
+    struct Starts {
+        std::vector<std::size_t> routes;
+        double distance{};
+        bool other = false;
+    };
+    [[nodiscard]] Starts starts_ahead(const TrackNetwork& network, std::uint32_t node, double offset, bool forward) const;
+
     std::vector<MapTrack> tracks_;
     std::vector<MapRoute> routes_;
     std::size_t table_routes_{};
@@ -329,6 +427,13 @@ private:
     std::unordered_map<std::uint32_t, std::uint32_t> line_numbers_;
     std::unordered_map<std::uint32_t, int> line_ways_; // line node -> its signals' way: 1 forward, -1 back (most of them)
     std::unordered_map<std::uint64_t, std::vector<LinePoint>> line_cells_;
+    // The table's routes (first paths, not shunting): by their start point
+    // (station, name), by the nodes their ways cross, by the node they start
+    // on; the stations that have them.
+    std::map<std::pair<std::string, std::string>, std::vector<std::size_t>> from_point_;
+    std::unordered_map<std::uint32_t, std::vector<std::size_t>> route_nodes_;
+    std::unordered_map<std::uint32_t, std::vector<std::size_t>> start_nodes_;
+    std::set<std::string> table_stations_;
 };
 
 } // namespace openrts::simulation

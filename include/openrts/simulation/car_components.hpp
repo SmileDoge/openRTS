@@ -133,4 +133,14 @@ struct CarComponents {
     CarSounds sounds;
 };
 
+// Described for the reflection (reflect/reflect.hpp; car_reflect.cpp): the
+// files, later the network's replicated fields, the inspector and the Luau
+// handles see them by it. The cab's and the sounds' state not yet (the DLL's
+// and the view's, kept by the car).
+void describe(reflect::Type<CarDoor>& type);
+void describe(reflect::Type<CarDoors>& type);
+void describe(reflect::Type<CarLights>& type);
+void describe(reflect::Type<CarPantographs>& type);
+void describe(reflect::Type<CarComponents>& type); // doors, lights, pantographs
+
 } // namespace openrts::simulation

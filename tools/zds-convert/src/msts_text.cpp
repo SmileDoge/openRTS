@@ -2,10 +2,28 @@
 
 #include <cstdint>
 #include <fstream>
+#include <mutex>
+#include <utility>
 
 #include <zlib.h>
 
 namespace openrts::zds {
+namespace {
+
+std::mutex written_lock;
+std::vector<std::filesystem::path> written_files;
+
+} // namespace
+
+void note_written(const std::filesystem::path& file) {
+    const std::scoped_lock lock(written_lock);
+    written_files.push_back(file);
+}
+
+std::vector<std::filesystem::path> take_written() {
+    const std::scoped_lock lock(written_lock);
+    return std::exchange(written_files, {});
+}
 
 void append_utf16(std::string& out, const std::string_view text) {
     const auto put = [&](const std::uint32_t unit) {
@@ -43,6 +61,7 @@ bool write_unicode(const std::filesystem::path& file, const std::string& text) {
     std::string bytes = "\xFF\xFE";
     append_utf16(bytes, text);
     std::ofstream out(file, std::ios::binary);
+    note_written(file);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     return static_cast<bool>(out);
 }
@@ -62,6 +81,7 @@ bool write_packed(const std::filesystem::path& file, const std::string& text) {
     bytes += "@@@@";
     bytes += packed;
     std::ofstream out(file, std::ios::binary);
+    note_written(file);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     return static_cast<bool>(out);
 }

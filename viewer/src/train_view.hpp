@@ -232,6 +232,8 @@ public:
     // On foot outside: collide with the world's objects or only with the
     // ground and the trains (the Train window's checkbox; Num/ or Shift+=).
     void toggle_walk_objects();
+    // The note in the screen's centre for some seconds.
+    void show_note(const std::string& text, double seconds = 3.0);
     // A world object's collision (its world tile and UiD): off, the engineer
     // walks through it and a sliding car passes it (the inspector; for this
     // session).
@@ -470,8 +472,9 @@ public:
     [[nodiscard]] std::string save_game() const;
     // Puts a save_game() text back: the trains at the next update, their
     // state once their shapes are fitted, the DLLs' once the host has them.
-    // An error, or empty.
-    [[nodiscard]] std::string load_game(const std::string& text);
+    // An error, or empty. `none_allowed` (the map editor's Stop): a save
+    // with no trains takes off the ones put on since.
+    [[nodiscard]] std::string load_game(const std::string& text, bool none_allowed = false);
     // One train's own state for the network (2026-11-21): its cars' air,
     // switches and flags (Train::save_state) and, when its DLLs run here,
     // theirs by car index; put back into the train when it is the player's
@@ -1822,7 +1825,7 @@ private:
     };
     std::optional<Repair> repair_;
     // The pipe's continuity check (testers 2026-12-04; Инструкция 808-2022
-    // ПКБ ЦВ, приложение К gives 8-10 s, the testers 5-7 s): from the
+    // ПКБ ЦВ, приложение К gives 8-10 s; testers 2026-12-05: 10 s): from the
     // Train window or the car menu, the free end's cock shut again when the
     // time is up.
     struct EndCockTest {
@@ -1831,7 +1834,7 @@ private:
         bool front = true;
         float left{};
     };
-    static constexpr float end_cock_test_time = 7.0f; // s (the testers: 5-7, what the check needs, 7 for the 418 to light surely; the norm 8-10)
+    static constexpr float end_cock_test_time = 10.0f; // s (the norm 8-10; testers 2026-12-05: at 7 the head's fall did not show, 0.1 of 0.22)
     std::vector<EndCockTest> end_cock_tests_;
     void step_end_cock_tests(float elapsed);
     // The free end's cock opened for the continuity check (the car menu's item 18
@@ -1880,9 +1883,13 @@ private:
     // (platforms, ballast, bridges), or only with the ground and the trains.
     bool walk_objects_ = true;
     std::set<std::tuple<std::int32_t, std::int32_t, std::uint32_t>> collision_off_; // world objects without collision (tile, UiD)
-    // The hotkey's note on the screen (the panel may be hidden) until then (ImGui time).
-    std::string walk_note_;
-    double walk_note_until_ = -1.0;
+    // A short note on the screen (the panel may be hidden): a hotkey's, a
+    // meeting's; until then (ImGui time).
+    std::string screen_note_;
+    double screen_note_until_ = -1.0;
+    // The last meeting note written to the log, and when (ImGui time).
+    std::string met_logged_;
+    double met_logged_at_ = -1.0;
     struct WalkMesh {
         std::future<std::shared_ptr<CabCollision>> loading;
         std::shared_ptr<CabCollision> mesh; // null while loading or when it does not read
@@ -1966,7 +1973,7 @@ private:
     // (docs/brakes-dll-replacement.md). Remembered as own_brakes and
     // brake_numbers.
     int own_brakes_ = 0;
-    int brake_numbers_ = 0;
+    int brake_numbers_ = 1;
     bool own_brakes_loaded_ = false;
     // The Train window's "КЛУБ": Brakes.dll's (0) or openRTS's (1)
     // (docs/brakes-dll-replacement.md, step 3); remembered as own_klub.

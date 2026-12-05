@@ -455,10 +455,14 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
         if (texel.w <= 0.0) {
             return vec4<f32>(0.0);
         }
-        if (effects.views.x > 6.5) {
+        if (effects.views.x > 6.5 && effects.views.x < 9.5) {
             // Debug views of the shadows by rays (common/ray_shadow).
             let shown = clamp(effects_ray_debug(u32(effects.views.x + 0.5) - 7u, input.clip), vec3<f32>(0.0), vec3<f32>(1.0));
             return vec4<f32>(select(shown, pow(shown, vec3<f32>(2.2)), frame.shading.z > 0.5), texel.w);
+        }
+        // Debug view 10 (the editor's "lighting only"): a mid grey ground.
+        if (effects.views.x > 9.5) {
+            return shade_experimental(input, vec4<f32>(vec3<f32>(0.46), texel.w), bent, orm);
         }
         return shade_experimental(input, texel, bent, orm);
     }

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <openrts/simulation/auto_mode.hpp>
@@ -27,6 +28,17 @@ struct AirCar {
     float kdr{};              // 483: the extra chamber's pressure, atm
     float last_pipe{};        // pipe at the last sub-step (rate detection)
     float wave = -1.0f;       // s until the emergency front reaches this car (< 0: not coming)
+    // The emergency front that reached it last and the one coming (ids, 0
+    // none): a front passes each car once. Testers 2026-12-05: a car of
+    // 483s charged above 3.5 left emergency while its neighbour's
+    // accelerator still vented, which sent it the same front again, and the
+    // train's pipe stood at 3.5-3.7 in II, every wagon braked. Not saved: a
+    // car in emergency when restored starts its own.
+    std::uint32_t front{};
+    std::uint32_t front_coming{};
+    // Its controller asked emergency at the last sub-step (VI, the ЭПК, a
+    // DLL's vent): the front starts as it opens, not again while it holds.
+    bool asked{};
     // s its emergency accelerator still vents the pipe: it opens when the
     // car goes into emergency and closes after a few seconds; the car stays
     // in emergency (its distributor full on) until the pipe is charged again.
@@ -70,6 +82,11 @@ struct AirInputs {
 // else cubic feet as MSTS gives it).
 [[nodiscard]] float main_reservoir_volume(const formats::EngineDefinition& engine);
 
+// Air out of a reservoir at `pressure` (atm, gauge) through an orifice of
+// `bore_mm` to the atmosphere, as an open end cock lets it out (Cd 0.7):
+// m³·atm/s, the air as the volume it takes at 1 atm.
+[[nodiscard]] float orifice_flow(float pressure, float bore_mm);
+
 class RealisticAir {
 public:
     void reset(const std::vector<CarState>& cars);
@@ -79,12 +96,16 @@ public:
     // A saved game: each car's distributor state ("a3.braking" ...).
     void save(StateWriter& out) const;
     void restore(const StateReader& in);
+    // Train::take_emergency_starts.
+    [[nodiscard]] std::vector<Train::EmergencyStart> take_starts() { return std::exchange(starts_, {}); }
 
 private:
     std::vector<AirCar> air_;
     // The pipe's flow between car i and i + 1, m³·atm/s towards i + 1: its
     // air has inertia, so a change goes down the pipe no faster than sound.
     std::vector<float> link_flow_;
+    std::uint32_t fronts_{}; // the last emergency front's id
+    std::vector<Train::EmergencyStart> starts_; // not taken yet (64 at most)
 };
 
 } // namespace openrts::simulation::detail

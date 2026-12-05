@@ -394,6 +394,9 @@ private:
     // What takes switch `index`'s rest-pose surfaces to where they are drawn,
     // its parents posed too (`node_frames`: switch_node_frames()).
     [[nodiscard]] glm::mat4 switch_pose(std::size_t index, const std::vector<float>& node_frames) const;
+    // Whether switch `index` is drawn away from its rest pose: its own frame,
+    // or a parent posed (a door, a window, an animation, another switch).
+    [[nodiscard]] bool switch_moved(std::size_t index, const std::vector<float>& node_frames) const;
     // Each ARROW display's needle (0..1 of its range) on a spring: it swings
     // to what the DLL says, a little past, and bounces off its stops (the
     // ВЛ10's line kilovoltmeter jumped at once; testers 2026-12-02).

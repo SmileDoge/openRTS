@@ -69,7 +69,7 @@ public:
     [[nodiscard]] std::filesystem::path saves_folder() const override;
     [[nodiscard]] std::vector<std::string> saved_games() const override;
     [[nodiscard]] std::string save_game(const std::string& name) override;
-    [[nodiscard]] std::string load_game(const std::filesystem::path& file) override;
+    [[nodiscard]] std::string load_game(const std::filesystem::path& file, bool none_allowed = false) override;
     [[nodiscard]] std::optional<viewer::ViewerScene::SavedClock> take_saved_clock() override;
     [[nodiscard]] bool paused() const override;
     bool take_resume_request() override;

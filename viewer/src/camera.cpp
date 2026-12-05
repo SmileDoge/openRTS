@@ -119,7 +119,7 @@ void ViewerCamera::toggle_fly() {
 void ViewerCamera::move(const FlyMovement& movement, const float seconds) {
     if (!fly) return;
 
-    const float step = (movement.boost ? fly_boost_speed : fly_speed) * seconds;
+    const float step = (movement.boost ? fly_boost_speed : fly_speed) * movement.speed * seconds;
     const auto ahead = forward();
     const glm::vec3 right{ahead.z, 0.0f, -ahead.x};
 

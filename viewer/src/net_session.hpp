@@ -376,6 +376,12 @@ private:
     // has (testers 2026-12-01: his cab lost, the train gone from view).
     std::map<std::uint32_t, net::SnapshotTrain> taken_remotes_;
     bool help_retry_ = false;
+    void out_of_cab_for_now(TrainView& trains);
+    // The car (its uid) we sat in at the controls of another's train when
+    // it was cut: the part with it ours again, we get into that cab (not
+    // the one its DLL picks); 0 none.
+    std::uint32_t cut_seat_ = 0;
+    std::size_t take_cut_seat(const std::vector<net::TrainCar>& cars);
     void hand_over(const net::HandoverAsk& ask, TrainView& trains);
     void handover_part(const net::HandoverPart& part, TrainView& trains);
     void put_handovers(TrainView& trains);

@@ -27,6 +27,7 @@ add_library(openrts_simulation STATIC
     src/train_run.cpp
     src/car_registry.cpp
     src/car_components.cpp
+    src/car_reflect.cpp
     src/realistic_air.cpp
     src/signals.cpp
     src/alsn.cpp
@@ -43,4 +44,4 @@ add_library(openrts_simulation STATIC
     src/cassette_recorder.cpp
     src/cargo.cpp)
 openrts_configure_target(openrts_simulation)
-target_link_libraries(openrts_simulation PUBLIC openrts_core openrts_formats PRIVATE openrts_script)
+target_link_libraries(openrts_simulation PUBLIC openrts_core openrts_formats openrts_reflect PRIVATE openrts_script)

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // A train on the track network, simulated as rts1.exe does (0x424488 train
 // update, 0x505414 / 0x504648 coupler solver, brakes, 0x4F5B34 movement),
@@ -166,6 +166,10 @@ struct EngineInputs {
     // Its distributor's ТЦ channel and additional discharge (CarState's).
     float distributor_channel{};
     bool distributor_discharge = false;
+    // Another section of this locomotive (the engines coupled to it) has
+    // its 418 tripped (CarState::sensor418): the sections' 418s light the
+    // one lamp ТМ in the working cab.
+    bool other_sections_418 = false;
     bool flipped = false;   // the car faces the train rear
     const formats::WagonDefinition* definition = nullptr;
     float cargo_mass{};     // kg, on top of the definition's
@@ -226,6 +230,8 @@ struct DriverHandles {
     float equalising = 5.0f;      // equalising reservoir (УР, Engine::UR), kept by the master's valve, atm
     bool ep_brake = false;        // ЭПТ switched on
     bool sanding = false;         // the sander held (every engine of the unit sands)
+    bool horn = false;            // the horn sounding (its air from the master's main reservoir)
+    bool whistle = false;         // the whistle sounding
     float ep_target = 0.0f;       // ЭПТ cylinder demand (Engine::EPTvalue), kept by the master's valve, atm
 };
 
@@ -251,6 +257,15 @@ struct CompressorRange {
     float off = 9.0f;
 };
 [[nodiscard]] CompressorRange compressor_range(const formats::EngineDefinition* engine) noexcept;
+// What takes air from an engine's main reservoir besides its brakes, under
+// the realistic air: its horn, its whistle, its blowdown valves held open.
+struct AirUse {
+    bool horn = false;
+    bool whistle = false;
+    int blowdowns = 0;
+};
+// Their flow out of the main reservoir, atm/s (0 without the realistic air).
+[[nodiscard]] float air_use_rate(const AirUse& use, const EngineInputs& inputs);
 
 class KeyboardController final : public CarModule {
 public:
@@ -413,6 +428,12 @@ struct CarState {
     // step: the 418's ДТЦ and ДДР (cab_brakes.hpp).
     float distributor_channel{};
     bool distributor_discharge = false;
+    // Realistic air, an engine with the 418 (simulation::sensor418_fitted):
+    // tripped by its 483's additional discharge with its ДТЦ shut, out again
+    // once its ДТЦ opens (cab_brakes.cpp's rule, for every section: testers
+    // 2026-12-05, a ВЛ80с's Т07 with 60 wagons fired the rear section's
+    // 418 only and the lamp in the front cab stayed out).
+    bool sensor418 = false;
     // Realistic air, an engine's 254 let its train brake off in I (Крылов
     // p. 115): its piston 16 stays up, cut off from the distributor, and the
     // cylinder is held at what I left (a whole or a step release) until the
@@ -434,6 +455,9 @@ struct CarState {
     // the slip at the rail, m/s (omega * the wheel's radius - the car's speed).
     std::array<float, 4> axle_omega{};
     std::array<float, 4> axle_slip{};
+    // With the rails other than "as RTS": how long each axle has slipped,
+    // s (0: gripping); what it keeps falls with it (axle_traction).
+    std::array<float, 8> slip_time{};
     // With the rails other than "as RTS" (openRTS's traction limit): every
     // axle's force over its adhesion in slip_ratio, this many of them (0:
     // RTS's limit, slip_ratio for the slipping axles alone).
@@ -746,6 +770,20 @@ public:
     // Cars in emergency under the realistic air (their accelerators fired,
     // the pipe not charged again yet); 0 with RTS's air.
     [[nodiscard]] std::size_t emergency_cars() const noexcept;
+    // Where an emergency front started under the realistic air since the
+    // last call, and why (testers 2026-12-05: "it went off by itself"; the
+    // brake log names it).
+    struct EmergencyStart {
+        enum class Cause : std::uint8_t {
+            valve,    // a controller asked it: the driver's valve in VI, the ЭПК, a DLL's vent
+            open_end, // an emergency accelerator at an open end of the pipe
+            script,   // the car's distributor script
+            restored, // in emergency when a saved state was restored
+        };
+        std::size_t car{};
+        Cause cause{};
+    };
+    [[nodiscard]] std::vector<EmergencyStart> take_emergency_starts();
     void set_distributor_stability(bool on) noexcept { settings_.distributor_stability = on; }
     // TrainSettings::freight_auto_mode.
     void set_freight_auto_mode(bool on) noexcept { settings_.freight_auto_mode = on; }
@@ -807,14 +845,21 @@ struct ContactResult {
     bool absorbed_ahead = false; // coupled: its cars went in front
     bool absorbed_turned = false; // coupled: its car order was reversed
     double force{};              // N, the impact measure RTS compares
-    // buffers: couplers that could lock, met slower than this (their
-    // coupling Velocity, m/s); 0 for other buffers.
+    // buffers: couplers that could lock, met slower than this (the running
+    // train's end's coupling Velocity, m/s); 0 for other buffers.
     float lock_speed{};
+    // buffers, collision: an end held open (the lever on the buffer) or
+    // broken.
+    bool held_open = false;
+    // buffers, collision: the meeting ends' coupler types (formats::Coupling
+    // type: 0 automatic, 1 bar, 2 chain, 3 other), the survivor's end first.
+    std::uint8_t coupler_types[2]{};
 };
 
 // Finds trains whose ends will meet within the next step and resolves each
 // meeting once: couples them when both couplers are automatic and not left
-// open, they close at the couplers' Velocity and the impact is at most both
+// open, they close at the running train's end's coupling Velocity (RTS) and
+// the impact is at most both
 // cars' DerailBufferForce (the earlier train in `trains` survives); such
 // couplers met slower only push the overlap apart (the speeds stay, RTS),
 // others exchange momentum inelastically. The ends meet at the couplers'

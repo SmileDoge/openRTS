@@ -134,6 +134,13 @@ glm::vec3 atmosphere_radiance(const float altitude, const glm::vec3& view_direct
 namespace openrts::renderer {
 namespace {
 
+// How overcast a cover is (0 .. 1 from 0.85 to 0.95: rain, snow, a storm):
+// the sun taken by the clouds all over, not only where the map shows them.
+float overcast_share(const float cover) {
+    const float t = std::clamp((std::clamp(cover, 0.0f, 1.0f) - 0.85f) / 0.1f, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 constexpr std::uint64_t uniform_stride = 512;
 constexpr std::uint32_t uniform_slots = 9; // the frame, six probe faces, the table, the clouds
 constexpr std::uint32_t table_slot = 7;
@@ -871,6 +878,15 @@ void NativeSky::update(const NativeSkyFrame& input) {
         const glm::vec3 view{std::cos(up) * d.x, std::sin(up), std::cos(up) * d.y};
         impl.fog_ring.colours[i] = display(atmosphere_radiance(altitude, view, to_sun) + night_glow);
     }
+    // Overcast: the clear sky's glow towards the sun (its forward scatter)
+    // is not seen under the layer; the haze the same all round (testers
+    // 2026-12-05: with snow the trees towards a low sun glowed orange).
+    if (const float overcast = overcast_share(input.coverage); overcast > 0.0f) {
+        glm::vec3 mean{0.0f};
+        for (const auto& c : impl.fog_ring.colours) mean += c;
+        mean /= static_cast<float>(FogRing::count);
+        for (auto& c : impl.fog_ring.colours) c += (mean - c) * overcast;
+    }
 }
 
 void NativeSky::render_table(const WGPUCommandEncoder encoder) {
@@ -1029,8 +1045,7 @@ CloudShadow NativeSky::cloud_shadow() const noexcept {
     // desk in the rain, testers 2026-11-26), and with the clouds' shadows
     // off the cover itself dims the sun.
     const float cover = std::clamp(impl.frame.clouds[0], 0.0f, 1.0f);
-    const float t = std::clamp((cover - 0.85f) / 0.1f, 0.0f, 1.0f);
-    const float overcast = t * t * (3.0f - 2.0f * t);
+    const float overcast = overcast_share(cover);
     const float set = std::clamp(cloud_shadow_darkness(), 0.0f, 1.0f);
     const float darkness = set + (0.97f - set) * (std::max)(overcast, 0.0f) * (set < 0.97f ? 1.0f : 0.0f);
     const float weight = usable && cloud_shadows() ? impl.shadow_strength : 0.0f;

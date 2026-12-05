@@ -230,10 +230,14 @@ if(OPENRTS_ENABLE_TRACY)
 endif()
 
 add_subdirectory(core)
+add_subdirectory(reflect)
+add_subdirectory(scene)
+# The editor's MCP server (docs/editor.md): JSON-RPC over HTTP, no ImGui.
+add_subdirectory(mcp)
 # The interface's text in its languages (tr, trf: ui/src/text*.cpp) without
 # ImGui: the server's messages and log use it too, with or without its window.
-add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_server.cpp ui/src/text_console.cpp ui/src/text_log_train.cpp
-    ui/src/text_log_net.cpp ui/src/text_log_window.cpp ui/src/text_log_scene.cpp)
+add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_editor.cpp ui/src/text_server.cpp ui/src/text_console.cpp ui/src/text_log_train.cpp
+    ui/src/text_log_net.cpp ui/src/text_log_window.cpp ui/src/text_log_scene.cpp ui/src/text_fields.cpp)
 openrts_configure_target(openrts_text)
 target_link_libraries(openrts_text PUBLIC openrts_core)
 add_subdirectory(script)
@@ -264,7 +268,7 @@ if(OPENRTS_BUILD_VIEWER)
     if(OPENRTS_ENABLE_GLFW AND OPENRTS_ENABLE_WGPU)
         FetchContent_Declare(imgui
             GIT_REPOSITORY https://github.com/ocornut/imgui.git
-            GIT_TAG v1.91.9b
+            GIT_TAG v1.91.9b-docking
             GIT_SHALLOW TRUE)
         FetchContent_MakeAvailable(imgui)
         add_library(openrts_imgui STATIC
@@ -292,6 +296,8 @@ if(OPENRTS_BUILD_VIEWER)
         target_include_directories(openrts_imgui SYSTEM PUBLIC "${imguizmo_SOURCE_DIR}/src")
         add_subdirectory(ui)
         add_subdirectory(trackmap)
+        # The map editor's shell (docs/editor.md, stage 1).
+        add_subdirectory(editor)
         # The server's window (server/src/server_window.cpp: its start form and
         # its map console); without it the server runs at the console. The
         # WebGPU DLL is loaded only when the window opens (--no-window runs

@@ -85,6 +85,9 @@ CabBrakeNumbers CabBrakeNumbers::openrts() {
     // at 5.0 in about 30 s.
     n.running_peak = 1.0f;
     n.running_hole = 15.0f;
+    // ... the УР's rate set at MR 8.7 whatever the main reservoir holds
+    // (testers 2026-12-05: "the rate of filling is always the same").
+    n.running_supply = 8.7f;
     // The reducer holds the УР at the pressure it is set to, within 0.005
     // MPa (§24, p. 100); Brakes.dll holds it 0.1 atm below the one named.
     n.charging_drop = 0.0f;
@@ -236,9 +239,14 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
             const float top = (std::min)(charging, mr);
             const bool hole = n.running_peak > 0.0f && n.running_hole > 0.0f;
             if (ur < top && hole) {
+                // The УР by the reducer's opening alone (running_supply:
+                // not by the main reservoir); the space no higher than the
+                // main reservoir.
+                const float supply = n.running_supply > 0.0f ? (std::max)(n.running_supply, top) : mr;
                 const float k = n.running_peak * (top - ur);
-                piston_space = (std::max)(ur + (mr - ur) * k / (1.0f + k), top);
-                ur = (std::min)(ur + (piston_space - ur) / n.running_hole * dt, top);
+                const float space = (std::max)(ur + (supply - ur) * k / (1.0f + k), top);
+                ur = (std::min)(ur + (space - ur) / n.running_hole * dt, top);
+                piston_space = (std::max)((std::min)(space, mr), top);
             } else if (ur < top) {
                 ur = (std::min)(ur + (std::min)(n.running_ur_gain * (top - ur), n.running_ur_rate) * dt, top);
                 piston_space = top;
@@ -404,7 +412,7 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     }
     if (dt > 0.0f && s.last_pipe >= 0.0f) s.pipe_rise += ((air.pipe - s.last_pipe) / dt - s.pipe_rise) * std::min(1.0f, dt);
     s.last_pipe = air.pipe;
-    out.lamp_pipe = s.sensor418;
+    out.lamp_pipe = s.sensor418 || (c.sensor418 && air.distributor_known && air.other_sections_418 && !c.ep_on);
 
     // The air sounds (docs/reverse/brakes-dll.md §10, "Its air sounds"): a
     // sound starts and stops with its condition, each a bit of the state

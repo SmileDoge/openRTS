@@ -97,8 +97,12 @@ public:
     void click(std::uint32_t id, int direction, bool shift, std::size_t car = SIZE_MAX);
     // Whether car `car` has an interior the host works (its switches answer clicks).
     [[nodiscard]] bool has_cab(std::size_t car) const;
-    // The left button let go: a held button returns to its FixedState.
+    // The left button let go: a held button returns to its FixedState (held
+    // min_hold at least: a quick click is let go by return_mouse).
     void release();
+    // Each frame (whatever the keys): the buttons a quick click let go of
+    // before min_hold, back to their FixedState once it has passed.
+    void return_mouse(float dt);
     // A press on a CONTROLLERX / CONTROLLERY switch takes hold of it instead
     // of clicking it (RTS 0x4121BC; false: not such a switch).
     // `frames_per_state`: CabView::switch_frames_per_state (0: no animated node).
@@ -242,7 +246,8 @@ private:
     // here, or the engineer's for a helper (remote_).
     [[nodiscard]] const dllhost::CarOutput* out_of(std::size_t car) const;
     [[nodiscard]] const formats::CabDescription* cab_of(std::size_t car) const;
-    void apply_operate(std::size_t car, std::uint32_t id, std::uint32_t state);
+    // False: the DLL refused it (a helper's goes over the network: true).
+    bool apply_operate(std::size_t car, std::uint32_t id, std::uint32_t state);
     void apply_drag(std::size_t car, std::uint32_t id, float delta, bool release);
     void take_log();
     [[nodiscard]] bool working() const noexcept { return driver_ != nullptr || remote_.has_value(); }
@@ -269,7 +274,24 @@ private:
     bool start_returned_ = false; // the NONFIXED switches its DLL's Init left pressed sent back (return_released)
     static constexpr double min_hold = 0.2;
     std::map<std::uint64_t, std::uint8_t> going_down_; // ping-pong direction per car << 32 | switch id
-    std::optional<std::pair<std::size_t, std::uint32_t>> held_; // the button the mouse holds down: car, id
+    struct Held {
+        std::size_t car{};
+        std::uint32_t id{};
+        double at{}; // mouse_clock_ at the press
+    };
+    std::optional<Held> held_; // the button the mouse holds down
+    std::vector<Held> letting_go_; // let go before min_hold: return_mouse
+    double mouse_clock_ = 0.0;
+    // car << 32 | id: the NONFIXED switches this cab moved off their
+    // FixedState and has not sent back. A let-go sends them back whatever
+    // the cab's state shows: it lags a press (the DLL's step every 50 ms; a
+    // helper's, the next cab packet, made before the press got there), and
+    // a let-go that read it as back at rest left the horn blowing (testers
+    // 2026-12-05).
+    std::set<std::uint64_t> off_rest_;
+    // Switch `id` of `car` back to its FixedState (it shows off it, or this
+    // cab moved it and has not sent it back).
+    void let_go(std::size_t car, std::uint32_t id);
     struct Drag {
         std::size_t car{};
         std::uint32_t id{};

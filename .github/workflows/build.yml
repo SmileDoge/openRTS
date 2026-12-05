@@ -195,6 +195,16 @@ jobs:
           path: openRTS-windows-x64
           retention-days: 14
 
+      # The programs' .pdb apart from the archive: a player's crash log names
+      # "openrts_viewer.exe+0x..." where it has no symbols (crash_report.cpp),
+      # looked up in these.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openRTS-windows-x64-pdb
+          path: build/**/Release/*.pdb
+          retention-days: 90
+          if-no-files-found: warn
+
   release:
     # The archive of the Windows job as a GitHub release, with the text from
     # .github/scripts/release-notes.sh (what is needed to run, then the

@@ -147,6 +147,12 @@ void report_once(const std::string& message) {
 
 } // namespace
 
+float orifice_flow(const float pressure, const float bore_mm) {
+    // Choked or not, the flow goes with the orifice's area.
+    const float scale = bore_mm / 33.0f;
+    return end_cock_flow(pressure) * scale * scale;
+}
+
 float main_reservoir_volume(const formats::EngineDefinition& engine) {
     // RTS content gives AirBrakesMainResVolume in litres (175 .. 2020 in the
     // MaDaDev install) or, MSTS style, cubic feet (1 .. 84: the ВЛ80Т's 66,
@@ -332,11 +338,13 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             a.last_pipe = p;
             if (!car.definition || !(car.definition->brakes.system & 5)) continue;
             const bool was_emergency = a.emergency;
+            std::uint32_t front = 0; // the front the wave brought this sub-step
             // The emergency accelerator: a fast fall, or the wave arriving.
             if (a.wave >= 0.0f) {
                 a.wave -= h;
                 if (a.wave <= 0.0f) {
                     a.wave = -1.0f;
+                    if (!a.emergency) front = a.front_coming;
                     a.emergency = true;
                 }
             }
@@ -353,13 +361,37 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             // emergency).
             const bool end_open = ((car.pipe_ends & pipe_hose_front) && !(car.pipe_ends & pipe_cock_front)) ||
                                   ((car.pipe_ends & pipe_hose_rear) && !(car.pipe_ends & pipe_cock_rear));
-            if (!a.emergency && end_open && rate <= emergency_rate) a.emergency = true;
-            // A hand-opened emergency valve fires at its car at once: the
-            // accelerators along the train go with it.
-            if (!a.emergency && (car.valves & valve_emergency)) a.emergency = true;
-            // The driver's valve in VI starts the front at its own locomotive.
-            if (!a.emergency && i < inputs.has_controller->size() && (*inputs.has_controller)[i] && demands[i].emergency)
+            const bool accelerator = a.type != DistributorKind::vr483 && car.distributor.plug != DistributorPlug::no_accelerator;
+            using Cause = Train::EmergencyStart::Cause;
+            Cause cause = Cause::restored;
+            if (!a.emergency && accelerator && end_open && rate <= emergency_rate) {
                 a.emergency = true;
+                cause = Cause::open_end;
+            }
+            // The driver's valve in VI starts the front at its own locomotive
+            // as it opens (the ЭПК, a stop valve too). Held open, it starts
+            // no new one each time the car has left emergency: a cab with its
+            // valve off the pipe vents nothing here, and its ЭПК tripped and
+            // held (a КЛУБ left on in the other section's cab) sent a front
+            // down the train again and again (testers 2026-12-05: on the move
+            // the train went into emergency by itself, then the pipe never
+            // charged past 2-3 atm at the tail in II).
+            const bool asked = i < inputs.has_controller->size() && (*inputs.has_controller)[i] && demands[i].emergency;
+            if (!a.emergency && asked && !a.asked) {
+                a.emergency = true;
+                cause = Cause::valve;
+            }
+            a.asked = asked;
+            // Its front: the wave's, else a new one starting here (an open
+            // end, VI; restored in emergency).
+            if (a.emergency && (!was_emergency || a.front == 0)) {
+                if (front != 0) {
+                    a.front = front;
+                } else {
+                    a.front = ++fronts_;
+                    if (starts_.size() < 64) starts_.push_back({.car = i, .cause = cause});
+                }
+            }
             if (a.emergency && a.accelerator > 0.0f) {
                 // The front moves on to the neighbours at the wave speed,
                 // carried by the accelerators while they vent (a car still
@@ -368,8 +400,14 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 const auto delay = [&](const std::size_t j) {
                     return 0.5f * (car_length(car) + car_length(cars[j])) / emergency_wave_speed(air_[j].type);
                 };
-                if (i > 0 && inputs.joined[i - 1] && !air_[i - 1].emergency && air_[i - 1].wave < 0.0f) air_[i - 1].wave = delay(i - 1);
-                if (i + 1 < n && inputs.joined[i] && !air_[i + 1].emergency && air_[i + 1].wave < 0.0f) air_[i + 1].wave = delay(i + 1);
+                const auto send = [&](const std::size_t j) {
+                    auto& next = air_[j];
+                    if (next.emergency || next.wave >= 0.0f || next.front == a.front) return;
+                    next.wave = delay(j);
+                    next.front_coming = a.front;
+                };
+                if (i > 0 && inputs.joined[i - 1]) send(i - 1);
+                if (i + 1 < n && inputs.joined[i]) send(i + 1);
             }
             // The distributor: the car's script, else the built-in one.
             const auto kind = a.type;
@@ -461,14 +499,22 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             a.pipe_low = state.pipe_low;
             a.channel = state.channel;
             // A script may start the emergency front itself.
-            if (state.emergency) a.emergency = true;
+            if (state.emergency && !a.emergency) {
+                a.emergency = true;
+                a.front = ++fronts_;
+                if (starts_.size() < 64) starts_.push_back({.car = i, .cause = Train::EmergencyStart::Cause::script});
+            }
             // Gone into emergency: its accelerator opens for 3 s.
             if (a.emergency && !was_emergency) {
                 a.accelerator = accelerator_time;
                 a.discharge = discharge_483;
             }
-            // Recovery: once the pipe is charged again the car leaves emergency.
-            if (a.emergency && p > 3.5f && rate > 0.0f) a.emergency = false;
+            // Recovery: once the pipe is charged again the car leaves
+            // emergency, not before its accelerator has closed (3 s; a 483
+            // too, its discharge a tenth of a second's: until 2026-12-05 its
+            // pipe filled again from the neighbours at once, and only the
+            // front sent again and again took a train down in VI).
+            if (a.emergency && a.accelerator <= 0.0f && p > 3.5f && rate > 0.0f) a.emergency = false;
             // Its cylinder leaks (wear). A 483 keeps it filled from its ЗР,
             // the ЗР from the pipe, so a braked train's pipe leaks more; a
             // 292 does not (its piston stays in lap: the cylinder falls), a

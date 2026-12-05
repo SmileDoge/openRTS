@@ -27,6 +27,7 @@ struct FlyMovement {
     bool up = false;
     bool down = false;
     bool boost = false;
+    float speed = 1.0f; // times the usual (the map editor's camera: its wheel)
 };
 
 // Orbit camera around `target`, switchable to a free-flying camera at `position`.

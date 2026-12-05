@@ -11,6 +11,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 
 #include <openrts/renderer/cargo_shape.hpp>
 #include <openrts/renderer/model_assets.hpp>
@@ -1008,8 +1009,10 @@ void CargoView::draw_activity() {
     for (auto& a : activity_) a.age += dt;
     std::erase_if(activity_, [](const Activity& a) { return a.age > 3.0f; });
     if (activity_.empty()) return;
-    const auto& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 20.0f, 120.0f), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
+    {
+        const auto view = ui::game_view();
+        ImGui::SetNextWindowPos(view.offset(view.size.x - 20.0f, 120.0f), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
+    }
     ImGui::SetNextWindowBgAlpha(0.8f);
     if (ImGui::Begin((std::string(tr("Cargo loading")) + "###cargo_activity").c_str(), nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing)) {
@@ -1049,11 +1052,11 @@ void CargoView::draw_ui(TrainView& trains) {
         return;
     }
     const auto* description = cargo->description();
-    const auto& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(900.0f, 0.0f), ImGuiCond_Appearing);
     bool open = true;
     const std::string title = std::string(tr("Load cargo")) + " — " + tr(formats::pickup_type_name(place.pickup->description().type)) + "###cargo_window";
+    ui::keep_in_game_view("###cargo_window"); // in the map editor: inside the game's picture
     if (!ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
         if (!open) close_window();

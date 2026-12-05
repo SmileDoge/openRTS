@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -81,6 +82,10 @@ struct BrakeCabControls {
     std::vector<std::int8_t> controller; // the КПТ's, as the valve's
     std::vector<float> reducer;
     std::vector<std::int8_t> combined;
+    // Its blowdown buttons (NONFIXED, the hint «Продувка …»: the ВЛ10's 15
+    // and 16, the 2ЭС6's, the ЭП1М's): held off their FixedState, each lets
+    // the main reservoir's air out (simulation::air_use_rate).
+    std::vector<std::uint32_t> blowdowns;
     // The tables of the locomotive's other cabs (BrakesLibrary::cabs from
     // the second on): the same cab file, their own switches.
     std::vector<BrakeCabControls> more;
@@ -563,12 +568,22 @@ private:
     std::map<std::string, std::int32_t> sound_paths_;
 public:
     // The codes a car's sound scripts start and stop their compressor's
-    // loop by (a stream looping MK*.wav, *kompr*, *compr*): the DLL's
+    // loop by (a stream looping a compressor_sound_file: MK*.wav, *kompr*,
+    // *compr*, komp.wav ...): the DLL's
     // compressor sound, which openRTS's compressor follows as it does
     // MSTS's 12 / 13 (the ЭП1М's 101 / 102: testers 2026-11-29, its sound
     // on for ever, the DLL waiting for more air than the .eng's cut-out).
+    // `elsewhere`: the car's scripts sound no compressor, another car of its
+    // train with the same DLL does (a multiple unit's compressors are on its
+    // head and trailer cars, the ЭР2's, ЭД2Т's, ЭД4М's; its motor cars'
+    // .eng compressor is a stand-in). `peers`: the other cars of its train
+    // with the same DLL (the consist's car indices); a multiple unit's cars
+    // (with seats) with a DLL in the same folder too (the ЭД2Т's ed2t.dll
+    // and ed4m.dll).
     struct CompressorCodes {
         std::vector<std::uint32_t> on, off;
+        bool elsewhere = false;
+        std::vector<std::size_t> peers;
     };
 private:
     std::map<std::string, CompressorCodes> compressor_paths_; // by script path
@@ -609,13 +624,20 @@ bool enter_new_train(LegacyConsist& consist, std::size_t car, simulation::Train&
 // control is taken as I..VI.
 [[nodiscard]] std::vector<std::int8_t> valve_states(const formats::CabSwitch& control);
 
+// Whether a sound file (a stream's loop in a car's .sms) is a compressor's:
+// *kompr*, *compr*, *компр* anywhere, or a word of its name MK, komp or
+// comp with a number or none (MK.wav, mdd_CHS2_x-MK.wav, chs2t_komp.wav,
+// tsrsound_chs4-komp2.wav). LegacyConsist::CompressorCodes come from them.
+[[nodiscard]] bool compressor_sound_file(std::string_view file);
+
 // A controller for car `car` of `outputs` (LegacyConsist::controller makes
 // them; tests make them on outputs of their own). `cab`: its cab's brake
 // controls (brake_cab_controls); empty: the 395's states I..VI, no reducer.
 // `brakes`: its Brakes.dll's parameters, `brakes_library` that library's
 // number in the host (aux_library; -1 none), for DllAirSetting::own_brakes.
+// `compressor`: its scripts' compressor codes (none: its DLL's 12 / 13).
 [[nodiscard]] std::unique_ptr<simulation::CarModule> make_legacy_controller(
     std::weak_ptr<const LegacyConsist::Outputs> outputs, std::size_t car, std::shared_ptr<const DllAirSetting> air,
-    BrakeCabControls cab = {}, BrakesParameters brakes = {}, int brakes_library = -1);
+    BrakeCabControls cab = {}, BrakesParameters brakes = {}, int brakes_library = -1, LegacyConsist::CompressorCodes compressor = {});
 
 } // namespace openrts::trainplugin

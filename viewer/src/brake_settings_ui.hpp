@@ -21,7 +21,7 @@ struct BrakeSettings {
     int condition = 6;         // brake_condition: 0 as the files, 1..10
     int pressing = 100;        // brake_pressing, %
     int own_brakes = 1;        // own_brakes: 1 openRTS's cab brake devices
-    int brake_numbers = 0;     // brake_numbers: 1 the books'
+    int brake_numbers = 1;     // brake_numbers: 1 the books' (the default since 2026-12-05), 0 Brakes.dll's
     int own_klub = 1;          // own_klub: 1 openRTS's КЛУБ
     bool no_brakes_dll = true; // no_brakes_dll: not loaded where all of it is openRTS's (from the next train)
     bool klub_objects = false; // klub_objects

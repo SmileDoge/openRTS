@@ -510,6 +510,23 @@ the others' places, so they stay before, in one thread (or on the pool
 against a copy of the places). On the server a train's DLL host is its own
 process already; its steps are asked in parallel the same way.
 
+### The components described (built 2026-12-05)
+
+For the reflection (`scripting.md`, "The reflection"; step 1 of the common
+order, `roadmap.md` §9): one description of each component that the
+files, later the network's replicated fields (the network's stage 2), the
+editor's inspector and the Luau handles use. `simulation/src/car_reflect.cpp`:
+- `CarDoors` (its `CarDoor`s: name, index, side, opening time, how far
+  open, the wish from outside), `CarLights` (each `LightRunner`: level,
+  clock, State shown; wanted on, sent on), `CarPantographs` (wanted, as the
+  sounds knew them, sent, risen), and `CarComponents` holding the three;
+- `CarCargo`: its loads as a property (`loads()`, `restore()`); how full,
+  the load's mass and its limit read only. A `CarLoad` without how it is
+  seen (`arriving`, `lift`).
+- Not yet: the cab's state and the sounds' (the DLL's and the view's).
+- Nothing changed in how the cars run; `openrts.scene` writes and reads
+  them through JSON5 and the built form.
+
 ## The user's answers (2026-11-24)
 
 1. **Without Legacy:** as far as it can go, without overdoing it. RTS's

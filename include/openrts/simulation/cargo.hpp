@@ -14,6 +14,11 @@
 
 #include <openrts/formats/cargo.hpp>
 
+namespace openrts::reflect {
+template <typename T>
+class Type;
+} // namespace openrts::reflect
+
 namespace openrts::simulation {
 
 class Train;
@@ -34,6 +39,9 @@ struct CarLoad {
     int arriving{};
     float lift{};
 };
+// For the reflection (car_reflect.cpp): what a load is, not how it is seen
+// (arriving, lift).
+void describe(reflect::Type<CarLoad>& type);
 
 // Where the crane puts an object along an area (the "Load cargo" dialog's
 // Placement: Center, Front, Back, Manual).
@@ -97,6 +105,10 @@ private:
     std::array<float, 3> size_{}; // width, height, length
     std::vector<CarLoad> loads_;
 };
+// For the reflection (car_reflect.cpp): the loads (loads(), restore()); read
+// only how full, the load's mass and its limit. Its description and size
+// come from the car's definition, its opening is seen only.
+void describe(reflect::Type<CarCargo>& type);
 
 // A pickup's state (rts1.exe pickup +65): Num3 cycles off, ready, active;
 // Ctrl+Num3 unloads; done and empty are set by the loading.

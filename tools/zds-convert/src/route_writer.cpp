@@ -1,5 +1,6 @@
 #include "route_writer.hpp"
 
+#include "electrification.hpp"
 #include "msts_text.hpp"
 #include "signal_set.hpp"
 
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -842,16 +844,69 @@ WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, c
                                                                  format("\tTrackNodes ( %u\r\n", node_count) + nodes_text + "\t)\r\n" +
                                                                  format("\tTrItemTable ( %zu\r\n", item_list.size()) + items_text + "\t)\r\n)\r\n");
     // The signals' liters: the route database's signal units (RTS reads the
-    // names from it, at each signal item's place).
-    if (!names.signal_units.empty()) {
-        std::string database_error;
-        const auto database = formats::write_route_database({}, names, database_error);
-        if (!database_error.empty()) {
-            result.notes.push_back("the signals' names not written: " + database_error);
-        } else {
-            std::ofstream out(folder / (file_stem + u8".rtsdb"), std::ios::binary);
-            out.write(database.data(), static_cast<std::streamsize>(database.size()));
-            ok = static_cast<bool>(out) && ok;
+    // names from it, at each signal item's place). A database there already
+    // keeps the rest of it (the station routes the player made in RTS's
+    // editor for the dispatcher).
+    {
+        const auto file = folder / (file_stem + u8".rtsdb");
+        std::string original;
+        if (std::ifstream in(file, std::ios::binary); in) original.assign(std::istreambuf_iterator<char>(in), {});
+        if (!names.signal_units.empty() || !original.empty()) {
+            std::string database_error;
+            const auto database = formats::write_route_database(original, names, database_error);
+            if (!database_error.empty()) {
+                result.notes.push_back("the signals' names not written: " + database_error);
+                if (!original.empty()) note_written(file); // left as it was, not removed as an old one
+            } else {
+                std::ofstream out(file, std::ios::binary);
+                note_written(file);
+                out.write(database.data(), static_cast<std::streamsize>(database.size()));
+                ok = static_cast<bool>(out) && ok;
+            }
+        }
+    }
+    // The electrification from ZDS's current of each element.
+    if (options.electrification) {
+        ElectrificationInput input{.origin_tile_x = options.origin_tile_x, .origin_tile_z = options.origin_tile_z};
+        for (std::size_t t = 0; t < 2; ++t) {
+            const auto n = (std::min)(lines[t].size(), route.tracks[t].size());
+            input.along[t] = element_start[t];
+            input.along[t].resize(n + 1, element_start[t].empty() ? 0.0 : element_start[t].back());
+            for (std::size_t e = 0; e < n; ++e) {
+                input.voltage[t].push_back(route.tracks[t][e].voltage);
+                input.ordinate[t].push_back(route.tracks[t][e].ordinate);
+                // An element without sections (under a centimetre): where the one before ends.
+                input.at[t].push_back(!lines[t][e].sections.empty() ? lines[t][e].sections.front().start
+                                      : e > 0                         ? input.at[t].back()
+                                                                      : glm::dvec3{});
+            }
+        }
+        for (const auto& station : route.stations) input.stations.push_back({station.name, {station.forward, station.backward}});
+        for (std::uint32_t index = 1; index < graph.size(); ++index) {
+            const auto& node = graph[index];
+            if (node.kind != Kind::vector) continue;
+            NodeElements list{.node = index, .track = node.track, .length = node_length[index]};
+            for (auto e = node.first; e <= node.last && e < lines[node.track].size(); ++e) {
+                if (node.track == 1 && shared[e]) continue;
+                double length = 0.0;
+                if (drawn(node.track, e))
+                    for (const auto& s : lines[node.track][e].sections) length += s.length;
+                list.elements.push_back({.index = e, .offset = on_node[node.track][e].offset, .length = length});
+            }
+            input.nodes.push_back(std::move(list));
+        }
+        const auto electric = make_electrification(input);
+        if (!electric.empty()) {
+            ok = write_unicode(folder / (file_stem + u8".electrotype"), electric.types) && ok;
+            ok = write_unicode(folder / (file_stem + u8".electrodb"), electric.database) && ok;
+            result.substations = electric.substations;
+            result.electrified_nodes = electric.nodes;
+            result.ac = electric.ac;
+            result.dc = electric.dc;
+            result.notes.push_back(std::string("the electrification from ZDS's current (") +
+                                   (electric.ac && electric.dc ? "25 kV AC and 3 kV DC" : electric.ac ? "25 kV AC" : "3 kV DC") + "): " +
+                                   std::to_string(electric.substations) + " substations, an electrosection each, wire over " +
+                                   std::to_string(electric.nodes) + " track nodes");
         }
     }
     if (result.signals > 0)
@@ -918,6 +973,9 @@ WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, c
         } else {
             fs::copy(source, folder / "ENVFILES", fs::copy_options::recursive | fs::copy_options::overwrite_existing, copy_error);
             if (copy_error) result.notes.push_back("ENVFILES not copied: " + copy_error.message());
+            std::error_code walk_error;
+            for (auto it = fs::recursive_directory_iterator(source, walk_error); !walk_error && it != fs::recursive_directory_iterator(); it.increment(walk_error))
+                if (it->is_regular_file(walk_error)) note_written(folder / "ENVFILES" / it->path().lexically_relative(source));
             trk += "\tEnvironment (\r\n";
             for (const auto& entry : definition.environments) trk += "\t\t" + entry.condition + " ( " + entry.file + " )\r\n";
             trk += "\t)\r\n";
@@ -950,7 +1008,9 @@ WrittenRoute write_route(const formats::ZdsRoute& route, const Layout& layout, c
         path.nodes = {{.flags = 0, .next = 1, .next_siding = formats::PathNode::invalid, .point = 0},
                       {.flags = 0, .next = formats::PathNode::invalid, .next_siding = formats::PathNode::invalid, .point = 1}};
         const auto bytes = formats::write_train_path(path);
-        std::ofstream out(folder / "PATHS" / (file_stem + u8"_" + std::u8string(number.begin(), number.end()) + u8".pat"), std::ios::binary);
+        const auto file = folder / "PATHS" / (file_stem + u8"_" + std::u8string(number.begin(), number.end()) + u8".pat");
+        std::ofstream out(file, std::ios::binary);
+        note_written(file);
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         ok = static_cast<bool>(out) && ok;
     }

@@ -30,9 +30,12 @@ Findings: `docs/reverse/track.md`. Tests: `tests/track_test.cpp`.
 
 Based on the analysis of `rts1.exe` (`0x483694` loader, `0x481AF8` TDB nodes,
 `0x481440`/`0x4882A8` traveller, `0x47ECD0` node transitions and junctions,
-`0x4F5B34` train movement) and on the installed content. All 7 installed
-routes have no `Dyntrack` and no route-local track sections, so those come
-last.
+`0x4F5B34` train movement) and on the installed content. None of the 7
+installed routes has `Dyntrack` or route-local track sections, so those came
+last: both are read and drawn since `v0.53.5` (2026-11-30,
+`reverse/track.md`), checked on the routes the ZDS converter writes. The
+openRTS track editor (splines, the magnet) is planned in `editor.md`,
+stage 4.
 
 ## 1. Reverse notes
 
@@ -223,8 +226,9 @@ Blades then follow `JunctionState`.
 
 ## 6. Later in this area
 
-- **`Dyntrack`:** parse it and build its geometry and TDB sections. No
-  installed route uses it.
+- **openRTS's own track** (splines with transition curves and cant, laid
+  with a magnet in the editor, compiled into the same network): `editor.md`,
+  stage 4.
 - **RTS additions:** track retarders, `.rdb` roads (car spawners). The
   `.electrodb` / `.electrotype` electrification is done
   (`docs/electrification.md`); RTS's own drawing of the wires from the
@@ -239,7 +243,7 @@ Blades then follow `JunctionState`.
 | 3 geometry, graph, traveller, junctions | 2 | large |
 | 4 viewer overlay and probe | 3 | medium |
 | 5 switch blade animation | 3, shape animations | medium |
-| 6 dyntrack, electrification | later | — |
+| 6 dyntrack (`v0.53.5`), electrification | 3 | medium |
 
 Steps 1–4 are the milestone "the network is loaded, drawn and can be driven
 by a probe". Step 3 is what the train (roadmap step 2) builds on.

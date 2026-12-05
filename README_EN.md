@@ -491,6 +491,10 @@ RTS's DLLs.
 - `docs/roadmap.md` — the plan and the current state;
 - `docs/car-architecture.md` — a design: cars as entities, components,
   modules, standard classes;
+- `docs/editor.md` — the map editor's plan: the game in Edit and Play tabs,
+  a project built into a route, the RTS → openRTS converter, terrain,
+  track, the objects on the track, MCP; built on `docs/scene.md` (objects
+  and components) and `docs/assets.md` (importing, hot reload);
 - `docs/train.md`, `docs/track.md`, `docs/signals.md`, `docs/paths.md`,
   `docs/activities.md`, `docs/traffic.md`, `docs/sound.md`,
   `docs/electrification.md` — how the subsystems work;

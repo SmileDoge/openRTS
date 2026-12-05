@@ -1328,8 +1328,13 @@ shone white on them at sunset). Works on both paths
   edges are eaten by a finer cellular 32^3 every 2 km. A 2D map every 65 km
   varies where they gather, 0.3 either way round the cover, so the sky
   over one place differs from another's tens of kilometres off. Cover by
-  the weather: clear 0.42, snow 0.85, rain 0.92; or the player's, «Облачность»
+  the weather: clear 0.42, snow 0.95, rain 0.92; or the player's, «Облачность»
   0..100 % with «Облачность по погоде» off (`cloud_cover()`, 2026-11-09).
+  Snow was 0.85 until 2026-12-05: the overcast's dimming of the sun begins
+  over 0.85 (`overcast_share`, full at 0.95), so a snowy sky had the sun,
+  its light shafts and its glow as a clear one (testers). Overcast, the
+  haze's colours round the horizon (the fog ring) go to their mean as far
+  as it is overcast: no low sun's glow on the trees under the layer.
   The time of day does not change it, only their light. They drift with the
   time of day (2026-11-09; until then with the frame's time, on through the
   time panel's «пауза» and as slow at x3600 as at x1): still while it is

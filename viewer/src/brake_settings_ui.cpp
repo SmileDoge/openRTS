@@ -172,7 +172,7 @@ BrakeSettings load_brake_settings() {
     s.condition = std::clamp(remembered_int("brake_condition", s.realistic ? 6 : 0), 0, 10);
     s.pressing = std::clamp(remembered_int("brake_pressing", 100), 50, 150);
     s.own_brakes = std::clamp(remembered_int("own_brakes", 1), 0, 1);
-    s.brake_numbers = std::clamp(remembered_int("brake_numbers", 0), 0, 1);
+    s.brake_numbers = std::clamp(remembered_int("brake_numbers", 1), 0, 1);
     s.own_klub = std::clamp(remembered_int("own_klub", 1), 0, 1);
     s.no_brakes_dll = remembered_int("no_brakes_dll", 1) != 0;
     s.klub_objects = remembered_int("klub_objects", 0) != 0;
@@ -182,6 +182,18 @@ BrakeSettings load_brake_settings() {
     // On unless turned off (2026-12-03, the developer and testers: players
     // who run into trouble turn it off).
     s.freight_auto_mode = remembered_int("freight_auto_mode", 1) != 0;
+    // After v0.58.0: once, the brake numbers to the books' for every player
+    // (the developer, 2026-12-05; testers: with Brakes.dll's the УР charged
+    // in II in 20 s, the real valve's 30-40, and the setting was hard to
+    // find). Not on the RTS preset: Brakes.dll runs the valve there and the
+    // numbers go unused.
+    if (remembered_int("brake_defaults", 0) < 2) {
+        if (brake_preset_of(s) != BrakePreset::rts && s.brake_numbers != 1) {
+            s.brake_numbers = 1;
+            remember("brake_numbers", "1");
+        }
+        remember("brake_defaults", "2");
+    }
     return s;
 }
 

@@ -5,7 +5,7 @@ RTS knows three weathers, the activity's and the server's `weather`: clear
 (`SummerRain` ...), the seasonal and snow textures, the rain or snow
 falling round the eye (`world_precipitation`, `PrecipitationView`), its
 sound (`rain_ex.sms`, `snow_ex.sms`) and the cover of openRTS's own clouds
-(clear 42 %, snow 85 %, rain 92 %; experimental-effects.md, "openRTS sky").
+(clear 42 %, snow 95 %, rain 92 %; experimental-effects.md, "openRTS sky").
 openRTS's dynamic weather (below) changes it by itself.
 
 ## Thunderstorm (openRTS's own, 2026-11-16)
@@ -196,7 +196,7 @@ strength (0..1). The scene makes of it:
   по погоде» off, still wins), closed ahead of what falls (`sky_cover`): a
   change blends the clouds and the rain at one pace, so by the cover alone
   the rain would begin under some 40 % of clouds; the sky is most of the
-  way grey (75 %) when it begins and all of it (rain 90 %, snow 85 %, a
+  way grey (75 %) when it begins and all of it (rain 90 %, snow 95 %, a
   thunderstorm 97 %) at 12 % of the precipitation;
 - the drops: 0.3 + 1.4 x the precipitation times RTS's density (a light
   rain 0.4, a downpour 1.7, a thunderstorm's as before), its sound 0.3 ..

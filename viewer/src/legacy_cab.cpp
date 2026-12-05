@@ -21,6 +21,7 @@
 #endif
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 #include "key_layout.hpp"
@@ -159,7 +160,13 @@ bool LegacyCab::reconsist(const core::Vfs& vfs, const std::vector<std::vector<Le
     // What the mouse holds in the player's cab stays held (at its car's new
     // place); in another car it is let go.
     const auto player = driver_->consist().player();
-    if (held_ && held_->first == before) held_->first = player; else held_.reset();
+    if (held_ && held_->car == before) held_->car = player; else held_.reset();
+    for (auto& each : letting_go_)
+        if (each.car == before) each.car = player;
+    std::set<std::uint64_t> off_rest;
+    for (const auto k : off_rest_)
+        if ((k >> 32) == before) off_rest.insert((static_cast<std::uint64_t>(player) << 32) | (k & 0xFFFFFFFFu));
+    off_rest_ = std::move(off_rest);
     if (drag_ && drag_->car == before) drag_->car = player; else drag_.reset();
     std::map<std::uint64_t, std::uint8_t> going_down;
     for (const auto& [k, v] : going_down_)
@@ -232,12 +239,12 @@ const formats::CabDescription* LegacyCab::cab_of(const std::size_t car) const {
     return driver_ ? driver_->consist().cab(car) : nullptr;
 }
 
-void LegacyCab::apply_operate(const std::size_t car, const std::uint32_t id, const std::uint32_t state) {
+bool LegacyCab::apply_operate(const std::size_t car, const std::uint32_t id, const std::uint32_t state) {
     if (remote_) {
         if (remote_->operate) remote_->operate(car, id, state);
-        return;
+        return true;
     }
-    if (driver_) driver_->consist().operate(car, id, state);
+    return driver_ && driver_->consist().operate(car, id, state);
 }
 
 void LegacyCab::apply_drag(const std::size_t car, const std::uint32_t id, const float delta, const bool release) {
@@ -346,7 +353,7 @@ void LegacyCab::click(const std::uint32_t id, const int direction, const bool sh
         release();
         const auto next = next_state(id, 1, shift, car);
         if (next != sw.set_state) operate(id, next, car);
-        held_ = std::pair{car, id};
+        held_ = Held{.car = car, .id = id, .at = mouse_clock_};
         return;
     }
     const auto next = next_state(id, direction, shift, car);
@@ -391,7 +398,7 @@ void LegacyCab::drag(const float dx, const float dy, const bool shift) {
     // A NONFIXED one (the EP1M's windscreen blind joysticks) stays there
     // while the button is down and goes back to its FixedState when it is
     // let go (0x4121BC), as a button does.
-    if ((d.flags & formats::cab_non_fixed) != 0) held_ = std::pair{d.car, d.id};
+    if ((d.flags & formats::cab_non_fixed) != 0) held_ = Held{.car = d.car, .id = d.id, .at = mouse_clock_};
 }
 
 void LegacyCab::drag_end() {
@@ -400,10 +407,8 @@ void LegacyCab::drag_end() {
     if (d->frames_per_state > 0.0f) apply_drag(d->car, d->id, 0.0f, true);
     // A NONFIXED switch goes back to its FixedState (0x4121BC).
     if ((d->flags & formats::cab_non_fixed) != 0) {
-        if (const auto* out = out_of(d->car); out && d->id < out->switches.size()) {
-            const auto rest = out->switches[d->id].fixed_state;
-            if (out->switches[d->id].set_state != rest) operate(d->id, rest, d->car);
-        }
+        if (held_ && held_->car == d->car && held_->id == d->id) held_.reset();
+        let_go(d->car, d->id);
     }
     take_log();
 }
@@ -411,18 +416,58 @@ void LegacyCab::drag_end() {
 void LegacyCab::release() {
     const auto held = std::exchange(held_, std::nullopt);
     if (!held || !working()) return;
-    const auto [car, id] = *held;
+    // Held its least yet (a quick click, or the press and the let-go in one
+    // frame): let go once it has been, so the DLL's step sees it pressed.
+    if (mouse_clock_ - held->at < min_hold) {
+        letting_go_.push_back(*held);
+        return;
+    }
+    let_go(held->car, held->id);
+}
+
+void LegacyCab::return_mouse(const float dt) {
+    mouse_clock_ += dt;
+    if (letting_go_.empty()) return;
+    if (!working()) {
+        letting_go_.clear();
+        return;
+    }
+    std::erase_if(letting_go_, [&](const Held& each) {
+        if (mouse_clock_ - each.at < min_hold) return false;
+        let_go(each.car, each.id);
+        return true;
+    });
+}
+
+void LegacyCab::let_go(const std::size_t car, const std::uint32_t id) {
     const auto* out = out_of(car);
     if (!out || id >= out->switches.size()) return;
     // Back to the rest position (RTS: FixedState, then SetState is forced there).
     const auto rest = out->switches[id].fixed_state;
-    if (out->switches[id].set_state != rest) operate(id, rest, car);
+    if (out->switches[id].set_state != rest || off_rest_.contains((static_cast<std::uint64_t>(car_or_player(car)) << 32) | id))
+        operate(id, rest, car);
+    // The player's cab: asked again each frame till it shows at rest (the
+    // DLL may refuse while another is held), as a key's (return_released).
+    if (car_or_player(car) == player()) returning_.insert(id);
 }
 
 void LegacyCab::operate(std::uint32_t id, std::uint32_t state, std::size_t car) {
     if (!working()) return;
+    const auto at = car_or_player(car);
+    const auto* sd = cab_of(at);
+    const auto* spec = sd ? sd->find_switch(id) : nullptr;
+    const auto* out = out_of(at);
+    const bool non_fixed = spec && (spec->flags & formats::cab_non_fixed) != 0 && out && id < out->switches.size();
+    const auto rest = non_fixed ? out->switches[id].fixed_state : 0u;
     // A refusal is the DLL's normal answer (an interlock); nothing to log.
-    apply_operate(car_or_player(car), id, state);
+    const bool allowed = apply_operate(at, id, state);
+    // A NONFIXED switch off its rest by this cab (the DLL let it), or back
+    // (off_rest_).
+    if (non_fixed) {
+        const auto k = (static_cast<std::uint64_t>(at) << 32) | id;
+        if (state == rest) off_rest_.erase(k);
+        else if (allowed) off_rest_.insert(k);
+    }
     take_log();
 }
 
@@ -467,7 +512,9 @@ void LegacyCab::return_released(const float dt) {
     if (!out) return;
     for (auto it = returning_.begin(); it != returning_.end();) {
         const auto id = *it;
-        if (id >= out->switches.size() || key_held(id, 0)) {
+        // Held again, by a key or the mouse: it stays.
+        const bool mouse = held_ && held_->id == id && car_or_player(held_->car) == player();
+        if (id >= out->switches.size() || key_held(id, 0) || mouse) {
             it = returning_.erase(it);
             continue;
         }
@@ -477,7 +524,7 @@ void LegacyCab::return_released(const float dt) {
             continue;
         }
         const auto& sw = out->switches[id];
-        if (sw.set_state == sw.fixed_state) {
+        if (sw.set_state == sw.fixed_state && !off_rest_.contains((static_cast<std::uint64_t>(player()) << 32) | id)) {
             it = returning_.erase(it);
             continue;
         }
@@ -538,7 +585,8 @@ void LegacyCab::key(const KeyEvent& event, const std::optional<glm::vec3>& eye) 
             // its key is let go (RTS steps there one position per key delay);
             // only one this key's press moved.
             const bool moved_by_it = released.contains(b.id);
-            if (non_fixed && moved_by_it && sw.set_state != sw.fixed_state) {
+            const bool off = sw.set_state != sw.fixed_state || off_rest_.contains((static_cast<std::uint64_t>(player()) << 32) | b.id);
+            if (non_fixed && moved_by_it && off) {
                 const auto at = pressed_at_.find(b.id);
                 if (at == pressed_at_.end() || clock_ - at->second >= min_hold) operate(b.id, sw.fixed_state);
                 returning_.insert(b.id); // a quick tap: return_released lets it go once held min_hold
@@ -565,6 +613,7 @@ void LegacyCab::draw_window(const std::function<void()>& extra) {
     if (!driver_) return;
     const auto player = driver_->consist().player();
     ImGui::SetNextWindowSize(ImVec2(560.0f, 620.0f), ImGuiCond_FirstUseEver);
+    ui::keep_in_game_view("###legacy_cab"); // in the map editor: inside the game's picture
     if (!ImGui::Begin(tr("Cab (locomotive DLL)###legacy_cab"))) {
         ImGui::End();
         return;

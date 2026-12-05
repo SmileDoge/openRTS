@@ -79,6 +79,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 namespace openrts::viewer {
@@ -817,7 +818,7 @@ public:
         last_clock_ = clock;
         OPENRTS_ZONE("scene: update");
         if (input.toggle_labels) labels_ = !labels_;
-        rebase_near(camera);
+        rebase_near(camera, input.game_camera);
         // Track control's "Teleport here": the camera at eye height over the
         // point (the track's height, else the ground), free flight.
         if (track_control_) {
@@ -840,6 +841,24 @@ public:
                 camera.target = camera.position + camera.forward() * camera.distance;
             }
         }
+        // The map editor's Map tab: made with the editor, its "go there" for
+        // the Edit camera (window_viewer moves it, the tab switched to Edit).
+        if (input.editor && track_ && !editor_map_) {
+            editor_map_ = std::make_unique<TrackControl>(track_->network(), origin_);
+            editor_map_->set_editor_tab();
+            if (signals_)
+                editor_map_->set_signal_names([signals = signals_.get()](const std::uint32_t object) { return signals->object_name(object); });
+        }
+        if (editor_map_) {
+            if (const auto teleport = editor_map_->take_teleport()) {
+                constexpr double tile = formats::route_tile_size;
+                const auto x = static_cast<float>((teleport->at.tile_x - origin_.tile_x) * tile + teleport->at.x - origin_.x);
+                const auto z = static_cast<float>((teleport->at.tile_z - origin_.tile_z) * tile + teleport->at.z - origin_.z);
+                std::optional<float> ground;
+                if (train_) ground = train_->ground_at({x, 0.0f, z});
+                editor_teleport_ = glm::vec3{x, ground.value_or(camera.eye().y - 25.0f), z};
+            }
+        }
         if (track_) {
             track_->update(input, clock.elapsed);
         }
@@ -847,9 +866,22 @@ public:
         if (input.signal_names) signal_names_ = !signal_names_;
         if (input.place_names) place_names_ = !place_names_;
         cab_labels_ = input.cab_labels;
+        // The map editor: its Edit tab or not, its helper lines; the
+        // inspector docked in it, always open.
+        editor_ = input.editor;
+        editor_edit_ = input.editor_edit;
+        editor_other_camera_ = input.editor_edit ? input.game_camera : input.edit_camera;
+        editor_grid_ = input.editor_grid;
+        editor_tile_borders_ = input.editor_tile_borders;
+        editor_selection_ = input.editor_selection;
+        if (input.editor) inspector_.set_editor(true, input.editor_edit, input.editor_pick, input.editor_lamp_gizmo, input.editor_world_axes);
         // F12 turns "for developers" on and off (window_viewer); the
         // inspector opens and shuts with it, and shuts with its checkbox.
-        if (input.inspector || (inspector_.open() && !developer_mode())) inspector_.set_open(developer_mode());
+        if (!input.editor && (input.inspector || (inspector_.open() && !developer_mode()))) inspector_.set_open(developer_mode());
+        if (input.editor_focus) inspector_.fly_to_chosen(inspector_world());
+        if (input.editor_deselect) inspector_.deselect();
+        // The editor's Edit tab: the trains drive the Play tab's camera.
+        ViewerCamera& train_camera = input.game_camera ? *input.game_camera : camera;
         // A car's light the lamps' editor held on goes back to its rules.
         if (train_ && !inspector_.open()) train_->hold_car_light(0, 0, std::nullopt);
         if (input.tape_window) tape_view_.toggle();
@@ -902,7 +934,7 @@ public:
             }
         }
         if (const auto fly = inspector_.take_fly_to()) {
-            if (train_) {
+            if (train_ && !input.game_camera) {
                 if (train_->walking()) train_->set_walking(false, last_eye_);
                 train_->stop_following();
             }
@@ -945,7 +977,7 @@ public:
             if (input.profile_strip) train_->toggle_profile_strip();
             if (input.activity_journal && activity_) activity_->toggle_journal();
             if (input.activity_menu && activity_) activity_->toggle_menu();
-            if (input.car_view) train_->car_view_key(camera);
+            if (input.car_view) train_->car_view_key(train_camera);
         }
         if (train_) {
             train_->set_signals(signals_ ? signals_->system() : nullptr);
@@ -968,7 +1000,7 @@ public:
             // Placements: a click in the free flight picks trains.
             if (train_->selecting() && input.click && input.pointer && !train_->walking())
                 train_->select_at(last_eye_, last_view_projection_, {input.pointer_x, input.pointer_y}, input.click_ctrl, input.click_shift);
-            train_->update(input, camera, clock.elapsed, *library_, audio_);
+            train_->update(input, train_camera, clock.elapsed, *library_, audio_);
             // --load: the saved game once the world stands (a scenario's
             // trains placed, its start not run: the save has its state).
             if (!content_.load_game().empty() && !start_game_loaded_ && loading_.done
@@ -1086,7 +1118,7 @@ public:
                            : dynamic_weather_                               ? sky_cover(weather_cycle().shown)
                            : storm_                                         ? 0.97f
                            : clock.weather == renderer::rts::Weather::rain ? 0.92f
-                           : clock.weather == renderer::rts::Weather::snow ? 0.85f
+                           : clock.weather == renderer::rts::Weather::snow ? 0.95f
                                                                            : 0.42f;
             glm::vec2 wind{0.0f};
             if (environment_ && !environment_->wind.empty()) {
@@ -1175,6 +1207,8 @@ public:
         if (world_sounds_ && audio_) {
             // Night as the night textures have it (the environment's sunset to sunrise).
             const auto night = sky_state_ ? std::optional<bool>(sky_state_->night) : std::nullopt;
+            // The listener where the camera is this frame (the Doppler shift).
+            audio_->set_listener(camera.eye(), camera.forward());
             world_sounds_->update(clock.elapsed, camera.eye(), audio::SoundCamera::external, *audio_, outside_gain, night);
         }
         if (crossings_) {
@@ -2091,7 +2125,7 @@ public:
         std::cout << trf("saved game: %s", file.string().c_str()) << std::endl;
         return {};
     }
-    [[nodiscard]] std::string load_game(const std::filesystem::path& file) override {
+    [[nodiscard]] std::string load_game(const std::filesystem::path& file, const bool none_allowed = false) override {
         if (net_) return tr("loading is not available in a network game");
         if (!train_ || !track_) return tr("there is no game to load into");
         std::ifstream input(file, std::ios::binary);
@@ -2129,7 +2163,7 @@ public:
             const auto* junction = network.junction(node);
             if (junction && junction->selected != selected && network.throw_junction(node, selected)) ++thrown;
         }
-        if (const auto error = train_->load_game(parts["trains"]); !error.empty()) return error;
+        if (const auto error = train_->load_game(parts["trains"], none_allowed); !error.empty()) return error;
         if (activity_ && parts.contains("activity")) activity_->load(parts["activity"]);
         if (const auto cycle = header.find("weather_cycle"); cycle != header.end()) {
             std::istringstream fields(cycle->second);
@@ -2165,6 +2199,9 @@ public:
     }
     // A server's pause; a scenario's modal message, till its OK.
     [[nodiscard]] bool paused() const override { return (net_ && net_->paused()) || (activity_ && activity_->holds()); }
+    [[nodiscard]] const core::Vfs* vfs() const override { return content_.vfs().get(); }
+    [[nodiscard]] std::string editor_selection() const override { return inspector_.chosen_name(inspector_world()); }
+    [[nodiscard]] std::optional<glm::vec3> take_editor_teleport() override { return std::exchange(editor_teleport_, std::nullopt); }
     [[nodiscard]] bool wants_close() const override { return leave_; }
     [[nodiscard]] int close_code() const override { return leave_ ? exit_code::server_gone : exit_code::success; }
     [[nodiscard]] SceneLoading loading() const override { return loading_; }
@@ -2440,8 +2477,11 @@ public:
         {
             const auto world = inspector_world();
             inspector_.draw(world);
-            inspector_.add_selection_lines(world, pending_lines_);
+            // The editor's marks only in its Edit tab: the Play tab is the game's picture.
+            if (!editor_ || (editor_edit_ && editor_selection_)) inspector_.add_selection_lines(world, pending_lines_);
         }
+        // The map editor's Edit tab: its grid and the tiles' borders.
+        if (editor_edit_) add_editor_lines(camera);
         if (train_) train_->add_placement_lines(pending_lines_);
         if (developer_mode()) {
             if (track_) track_->draw_overlay();
@@ -2451,6 +2491,14 @@ public:
         if (track_control_ && train_) {
             track_control_->set_viewer(camera.eye(), camera.forward(), origin_);
             track_control_->draw(*train_, signals_ ? signals_->system() : nullptr);
+        }
+        if (editor_map_ && train_) {
+            // Both of the editor's cameras: `camera` is the tab shown's.
+            const ViewerCamera* edit = editor_edit_ ? &camera : editor_other_camera_;
+            const ViewerCamera* game = editor_edit_ ? editor_other_camera_ : &camera;
+            if (edit) editor_map_->set_viewer(edit->eye(), edit->forward(), origin_);
+            editor_map_->set_game_viewer(game ? std::optional{std::pair{game->eye(), game->forward()}} : std::nullopt);
+            editor_map_->draw(*train_, signals_ ? signals_->system() : nullptr);
         }
         if (net_ && net_->down()) draw_server_gone();
         if (net_ && net_->console() && train_) console_panel_.draw(*net_, *train_, track_control_.get(), *content_.vfs());
@@ -2465,9 +2513,7 @@ public:
             // No train and nobody to help: what to do (2026-11-28: a player
             // joined as the helper "flew" about, not knowing).
             if (net_->without_train()) {
-                const ImGuiViewport* viewport = ImGui::GetMainViewport();
-                ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, viewport->WorkPos.y + 40.0f),
-                                        ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+                ImGui::SetNextWindowPos(ui::game_view().offset(ui::game_view().size.x * 0.5f, 40.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
                 ImGui::SetNextWindowBgAlpha(0.7f);
                 if (ImGui::Begin("##no_train", nullptr,
                                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
@@ -2486,9 +2532,12 @@ public:
             static const std::filesystem::path none;
             tape_view_.draw(train_ && train_->tape_rolling() ? train_->tape_path() : none, content_.root());
         }
-        if (train_) train_->draw_hud();
-        if (cargo_ && train_) cargo_->draw_ui(*train_);
-        if (activity_) activity_->draw();
+        // The game's HUD: not in the map editor's Edit tab.
+        if (!editor_edit_) {
+            if (train_) train_->draw_hud();
+            if (cargo_ && train_) cargo_->draw_ui(*train_);
+            if (activity_) activity_->draw();
+        }
         if (developer_mode()) content_.draw_overlay(library_.get()); // the content: VFS, hot reload
 #endif
     }
@@ -2510,8 +2559,8 @@ private:
         constexpr double wait = 15.0;
         const double left = wait - (now - *server_gone_at_);
         if (left <= 0.0) leave_ = true;
-        const auto& io = ImGui::GetIO();
-        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.4f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.4f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ui::keep_in_game_view("###server_gone"); // in the map editor: inside the game's picture
         ImGui::Begin(tr("The server is gone###server_gone"), nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextUnformatted(tr("The connection to the server is lost: it stopped, or the network broke."));
@@ -2689,7 +2738,9 @@ private:
         }
     }
 
-    void rebase_near(ViewerCamera& camera) {
+    // `other`: a second camera kept in the same space (the map editor's
+    // Play tab's camera while its Edit tab shows).
+    void rebase_near(ViewerCamera& camera, ViewerCamera* other = nullptr) {
         constexpr float rebase_distance = 1000.0f;
         const auto eye = camera.eye();
         if (std::abs(eye.x) < rebase_distance && std::abs(eye.z) < rebase_distance) return;
@@ -2697,6 +2748,10 @@ private:
         origin_ = renderer::route_position(shift, origin_);
         camera.position -= shift;
         camera.target -= shift;
+        if (other) {
+            other->position -= shift;
+            other->target -= shift;
+        }
         if (streamer_) streamer_->set_origin(origin_);
         if (terrain_) terrain_->set_origin(origin_);
         if (track_) track_->set_origin(origin_);
@@ -2708,6 +2763,75 @@ private:
         if (precipitation_) precipitation_->set_origin_shift(shift);
         if (world_sounds_) world_sounds_->set_origin(origin_);
     }
+    // The map editor (SceneInput::editor...), as the last update said.
+    bool editor_ = false;
+    bool editor_edit_ = false;
+    bool editor_grid_ = false;
+    bool editor_tile_borders_ = false;
+    bool editor_selection_ = true;
+
+    // The ground's height under a point of the scene, else `otherwise`.
+    [[nodiscard]] float ground_or(const float x, const float z, const float otherwise) const {
+        if (train_) {
+            if (const auto ground = train_->ground_at({x, 0.0f, z})) return *ground;
+        }
+        return otherwise;
+    }
+
+    // The map editor's helper lines in the Edit tab: a grid of 5 m round the
+    // camera's foot and the 2048 m tiles' borders near it, laid over the
+    // ground, seen through nothing (drawn with the scene's depth).
+    void add_editor_lines(const ViewerCamera& camera) const {
+        const glm::vec3 eye = camera.eye();
+        const float foot = ground_or(eye.x, eye.z, eye.y - 1.7f);
+        const auto line_on_ground = [&](glm::vec3 a, glm::vec3 b, const float step, const std::uint32_t colour, const float thickness) {
+            const float length = glm::distance(glm::vec2{a.x, a.z}, glm::vec2{b.x, b.z});
+            const int pieces = (std::max)(1, static_cast<int>(std::ceil(length / step)));
+            glm::vec3 from{a.x, ground_or(a.x, a.z, foot) + 0.05f, a.z};
+            for (int i = 1; i <= pieces; ++i) {
+                const float t = static_cast<float>(i) / static_cast<float>(pieces);
+                const float x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+                const glm::vec3 to{x, ground_or(x, z, foot) + 0.05f, z};
+                pending_lines_.push_back({from, to, colour, thickness});
+                from = to;
+            }
+        };
+        if (editor_grid_) {
+            // Up to 100 m round the camera's foot, if the camera is not too high.
+            constexpr float cell = 5.0f, reach = 100.0f;
+            if (eye.y - foot < 400.0f) {
+                const float x0 = std::floor((eye.x - reach) / cell) * cell, z0 = std::floor((eye.z - reach) / cell) * cell;
+                const int count = static_cast<int>(2.0f * reach / cell);
+                for (int i = 0; i <= count; ++i) {
+                    const float x = x0 + static_cast<float>(i) * cell, z = z0 + static_cast<float>(i) * cell;
+                    const std::uint32_t colour = 0x60ffffffu;
+                    line_on_ground({x, 0.0f, z0}, {x, 0.0f, z0 + 2.0f * reach}, cell, colour, 1.0f);
+                    line_on_ground({x0, 0.0f, z}, {x0 + 2.0f * reach, 0.0f, z}, cell, colour, 1.0f);
+                }
+            }
+        }
+        if (editor_tile_borders_) {
+            // The scene's origin in metres of the whole route; a tile's
+            // borders lie at 2048 n + 1024 there.
+            constexpr double tile = formats::route_tile_size;
+            const double origin_x = origin_.tile_x * tile + origin_.x, origin_z = origin_.tile_z * tile + origin_.z;
+            const double eye_x = origin_x + eye.x, eye_z = origin_z + eye.z;
+            const auto nearest = [&](const double at) { return std::floor((at - tile * 0.5) / tile); };
+            constexpr float reach = 1500.0f;
+            const std::uint32_t colour = 0xd000a0ffu; // orange
+            for (double n = nearest(eye_x) - 1.0; n <= nearest(eye_x) + 2.0; n += 1.0) {
+                const auto x = static_cast<float>(n * tile + tile * 0.5 - origin_x);
+                if (std::abs(x - eye.x) > reach) continue;
+                line_on_ground({x, 0.0f, eye.z - reach}, {x, 0.0f, eye.z + reach}, 16.0f, colour, 2.5f);
+            }
+            for (double n = nearest(eye_z) - 1.0; n <= nearest(eye_z) + 2.0; n += 1.0) {
+                const auto z = static_cast<float>(n * tile + tile * 0.5 - origin_z);
+                if (std::abs(z - eye.z) > reach) continue;
+                line_on_ground({eye.x - reach, 0.0f, z}, {eye.x + reach, 0.0f, z}, 16.0f, colour, 2.5f);
+            }
+        }
+    }
+
     mutable bool labels_ = false;
     glm::mat4 last_view_projection_{1.0f};
     glm::vec3 last_eye_{};
@@ -3217,7 +3341,7 @@ private:
             chosen.snow = clock.season == renderer::rts::Season::winter;
             if (clock.weather == renderer::rts::Weather::rain || clock.weather == renderer::rts::Weather::snow) {
                 chosen.snow = clock.weather == renderer::rts::Weather::snow;
-                chosen.cloud = clock.storm ? 0.97f : chosen.snow ? 0.85f : 0.92f;
+                chosen.cloud = clock.storm ? 0.97f : chosen.snow ? 0.95f : 0.92f;
                 chosen.precipitation = clock.storm ? 0.85f : 0.6f;
                 chosen.storm = clock.storm ? 0.9f : 0.0f;
             }
@@ -3334,8 +3458,10 @@ private:
             return;
         }
 #ifdef OPENRTS_HAS_IMGUI
-        const auto size = ImGui::GetIO().DisplaySize;
-        auto* list = ImGui::GetBackgroundDrawList();
+        // On the game's picture (the window, or the map editor's panel).
+        const auto view = ui::game_view();
+        const auto size = view.size;
+        auto* list = ui::game_background();
         constexpr float near_w = 0.1f;
         for (const auto& line : lines) {
             auto a = last_view_projection_ * glm::vec4{line.a, 1.0f};
@@ -3348,7 +3474,7 @@ private:
             };
             const auto sa = screen(a), sb = screen(b);
             if ((sa.x < 0 && sb.x < 0) || (sa.y < 0 && sb.y < 0) || (sa.x > size.x && sb.x > size.x) || (sa.y > size.y && sb.y > size.y)) continue;
-            list->AddLine(sa, sb, line.colour, line.thickness);
+            list->AddLine(view.offset(sa.x, sa.y), view.offset(sb.x, sb.y), line.colour, line.thickness);
         }
 #else
         (void)lines;
@@ -3359,8 +3485,9 @@ private:
     // the background follows the text's alpha.
     void draw_world_labels(std::vector<WorldLabel> labels) const {
 #ifdef OPENRTS_HAS_IMGUI
-        const auto size = ImGui::GetIO().DisplaySize;
-        auto* list = ImGui::GetBackgroundDrawList();
+        const auto view = ui::game_view();
+        const auto size = view.size;
+        auto* list = ui::game_background();
         // An earlier frame's occlusion tests (take_probe_results): a label is
         // hidden when no part of a small square at its depth passed against
         // the solid scene.
@@ -3401,7 +3528,7 @@ private:
                 continue;
             }
             const auto text_size = ImGui::CalcTextSize(label.text.c_str());
-            const ImVec2 corner{anchor.x - text_size.x * 0.5f, anchor.y - text_size.y};
+            const ImVec2 corner = view.offset(anchor.x - text_size.x * 0.5f, anchor.y - text_size.y);
             const auto alpha = static_cast<std::uint32_t>(((label.colour >> 24) & 0xffu) * 0xb0u / 0xffu);
             list->AddRectFilled({corner.x - 3.0f, corner.y - 2.0f}, {corner.x + text_size.x + 3.0f, corner.y + text_size.y + 2.0f},
                                 alpha << 24, 3.0f);
@@ -3435,7 +3562,14 @@ private:
                 .vfs = content_.vfs().get(),
                 .origin = origin_,
                 .trains = train_.get(),
-                .root = content_.root()};
+                .root = content_.root(),
+                .camera_tile = camera_tile()};
+    }
+    // The tile the camera's eye is in (none before the route's origin).
+    [[nodiscard]] std::optional<std::pair<std::int32_t, std::int32_t>> camera_tile() const {
+        if (!track_ && !streamer_) return std::nullopt;
+        const auto at = renderer::route_position(last_eye_, origin_);
+        return std::pair{at.tile_x, at.tile_z};
     }
     // The start's loading screen (update_loading).
     static constexpr double loading_limit = 120.0;
@@ -3456,6 +3590,9 @@ private:
     mutable ConsolePanel console_panel_; // --mp-console: the dispatcher's window
 #endif
     std::unique_ptr<TrackControl> track_control_;
+    std::unique_ptr<TrackControl> editor_map_;      // the map editor's Map tab (a view only)
+    std::optional<glm::vec3> editor_teleport_;      // its double click, for the Edit camera
+    const ViewerCamera* editor_other_camera_ = nullptr; // the tab not shown's camera (window_viewer's, lives on)
     mutable bool signal_names_ = false; // Ctrl+F7
     mutable bool place_names_ = false;  // F7
     bool signal_names_set_ = false;     // the F4 panel has the signals' names

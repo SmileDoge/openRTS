@@ -840,7 +840,11 @@ without compliance and RTS refuses it too.
   under their parents as drawn too (`CabView::switch_pose`; the VL10's sun
   visor `STORM2` hangs on `STORM1`: before 2026-12-03 it was tried under
   `STORM1` at rest, and a visor let down answered only where it had hung
-  at the start; testers). The ray passes through what is not drawn (a
+  at the start; testers). Doors, windows and FreeAnimations count as
+  posed parents too, and a window drawn away from its rest pose is met
+  where it is drawn: the 2ТЭ10М's vent `ftchm` hangs on its sliding window
+  `oktchm`; before 2026-12-05 it answered only where it hung with the
+  window shut (testers). The ray passes through what is not drawn (a
   lamp out), and a display's surfaces lying on a switch's do not take its
   click: the VL10's clock winder key `klzavod` wears its backlight
   `klzavodL`, the same surfaces, a LAMP out by day, and every click went

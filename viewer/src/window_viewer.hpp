@@ -112,6 +112,16 @@ struct WindowOptions {
     std::optional<DebugView> view;
     // A menu (openrts_game): the scene draws the whole interface, no viewer panel.
     bool menu = false;
+    // --editor: the map editor round the game (docs/editor.md, stage 1): its
+    // docked windows, the game's picture in a panel, the Edit and Play tabs.
+    bool editor = false;
+    // --mcp-port, --mcp-token: the editor's MCP server on for this run at
+    // this port (with this token), its settings not changed (scripts, tests).
+    std::uint16_t editor_mcp_port = 0;
+    std::string editor_mcp_token;
+    // --editor-fps: the editor's windows at most this many frames a second
+    // (0: the screen's refresh rate); the game's picture keeps fps_limit.
+    int editor_fps = 0;
     // The key the window's size and place are remembered under (empty: the
     // menu's or the game's).
     std::string placement_key;

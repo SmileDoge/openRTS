@@ -10,6 +10,8 @@
 #include <openrts/formats/block_compression.hpp>
 #include <openrts/formats/bmp_tga.hpp>
 
+#include "msts_text.hpp"
+
 namespace openrts::zds {
 namespace {
 
@@ -123,6 +125,7 @@ TextureResult convert_texture(const fs::path& source, const fs::path& ace, const
     }
     fs::create_directories(ace.parent_path(), ec);
     std::ofstream out(ace, std::ios::binary);
+    note_written(ace);
     out.write(encoded.bytes.data(), static_cast<std::streamsize>(encoded.bytes.size()));
     if (!out) result.error = "cannot write " + ace.string();
     result.ace_bytes = encoded.bytes.size();

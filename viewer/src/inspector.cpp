@@ -1,4 +1,4 @@
-#include "inspector.hpp"
+﻿#include "inspector.hpp"
 
 #include <set>
 #include <algorithm>
@@ -28,6 +28,8 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
+#include <openrts/ui/layout.hpp>
 #endif
 
 namespace openrts::viewer {
@@ -355,6 +357,11 @@ void Inspector::draw(const InspectorWorld& world) {
 #endif
 }
 
+std::string Inspector::chosen_name(const InspectorWorld& world) const {
+    const auto chosen = resolve(world);
+    return chosen ? chosen->name : std::string{};
+}
+
 void Inspector::draw_tree(const InspectorWorld& world) {
 #ifdef OPENRTS_HAS_IMGUI
     ImGui::SetNextWindowPos({16.0f, 96.0f}, ImGuiCond_FirstUseEver);
@@ -395,9 +402,15 @@ void Inspector::draw_tree(const InspectorWorld& world) {
                 });
                 const bool here = chosen_world && selection_.tile_x == tile.first && selection_.tile_z == tile.second;
                 if (scroll_to_selection_ && here) ImGui::SetNextItemOpen(true);
-                const std::string tile_label = trf("Tile %d, %d (%zu)", tile.first, tile.second, objects.size()) + "###tile"
-                    + std::to_string(tile.first) + "_" + std::to_string(tile.second);
-                if (!ImGui::TreeNode(tile_label.c_str())) continue;
+                // The camera's tile in yellow, said in its label too.
+                const bool camera_in = world.camera_tile && *world.camera_tile == tile;
+                const std::string tile_label = (camera_in ? trf("Tile %d, %d (%zu), the camera is here", tile.first, tile.second, objects.size())
+                                                          : trf("Tile %d, %d (%zu)", tile.first, tile.second, objects.size()))
+                    + "###tile" + std::to_string(tile.first) + "_" + std::to_string(tile.second);
+                if (camera_in) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1.0f, 0.85f, 0.25f, 1.0f});
+                const bool tile_open = ImGui::TreeNode(tile_label.c_str());
+                if (camera_in) ImGui::PopStyleColor();
+                if (!tile_open) continue;
                 for (const auto* object : objects) {
                     const bool selected = here && selection_.uid == object->uid;
                     const std::string item = file_name(object->source_path) + "  [" + kind_name(object->kind) + "]##obj"
@@ -474,12 +487,14 @@ void Inspector::draw_properties(const InspectorWorld& world) {
         hud::pop_window_style();
         return;
     }
+    ImGui::PushTextWrapPos(ui::wrap_pos_here());
     ImGui::TextUnformatted(chosen->name.c_str());
-    ImGui::SameLine();
+    ui::same_line_for(tr("Go to"));
     if (ImGui::SmallButton(tr("Go to"))) fly_to(world);
     const auto* model = world.library ? world.library->find(chosen->shape) : nullptr;
-    if (ImGui::BeginTable("##inspector_props", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) {
-        ImGui::TableSetupColumn(tr("Property"), ImGuiTableColumnFlags_WidthFixed, 150.0f);
+    if (ImGui::BeginTable("##inspector_props", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
+                          {ui::visible_width(), 0.0f})) {
+        ImGui::TableSetupColumn(tr("Property"), ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn(tr("Value"), ImGuiTableColumnFlags_WidthStretch);
         const auto row = [](const char* name, const std::string& value) {
             ImGui::TableNextRow();
@@ -507,7 +522,7 @@ void Inspector::draw_properties(const InspectorWorld& world) {
                 ImGui::TextUnformatted(tr("Collision"));
                 ImGui::TableSetColumnIndex(1);
                 bool collides = world.trains->object_collides(instance->world_tile_x, instance->world_tile_z, instance->uid);
-                if (ImGui::Checkbox(tr("on: the engineer on foot and a sliding car stop at it (off: through it, till the game is closed)"), &collides))
+                if (ui::wrapped_checkbox(tr("on: the engineer on foot and a sliding car stop at it (off: through it, till the game is closed)"), &collides))
                     world.trains->set_object_collides(instance->world_tile_x, instance->world_tile_z, instance->uid, collides);
             }
         } else if (selection_.kind == Selection::Kind::car && world.trains) {
@@ -575,7 +590,7 @@ void Inspector::draw_materials(const InspectorWorld& world, const core::VirtualP
     auto& over = edited(world, shape);
     // The whole shape: its night textures (TEXTURES\NIGHT) at night or not.
     bool night = !over.night_textures || *over.night_textures;
-    if (ImGui::Checkbox(tr("Its night textures at night (TEXTURES\\NIGHT)"), &night)) {
+    if (ui::wrapped_checkbox(tr("Its night textures at night (TEXTURES\\NIGHT)"), &night)) {
         over.night_textures = night ? std::nullopt : std::optional<bool>{false};
         dirty_ = true;
         apply_edit(world, shape);
@@ -610,13 +625,16 @@ void Inspector::draw_materials(const InspectorWorld& world, const core::VirtualP
     ImGui::TextUnformatted(trf("%zu textures, %zu parts (primitives)", images.size(), model->primitives().size()).c_str());
     const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY;
     const float height = (std::min)(ImGui::GetTextLineHeightWithSpacing() * (static_cast<float>(groups.size()) + 1.5f), 280.0f);
-    if (ImGui::BeginTable("##inspector_materials", 5, flags, {0.0f, height})) {
+    // The narrow columns as wide as their text; below 480 px the table
+    // scrolls sideways rather than cutting the textures' names.
+    const float shown = ui::visible_width();
+    if (ImGui::BeginTable("##inspector_materials", 5, flags | ImGuiTableFlags_ScrollX, {shown, height}, (std::max)(shown, 480.0f))) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn(tr("Parts"), ImGuiTableColumnFlags_WidthFixed, 90.0f);
+        ImGui::TableSetupColumn(tr("Parts"), ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn(tr("Texture"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Shader"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn(tr("Light"), ImGuiTableColumnFlags_WidthFixed, 110.0f);
-        ImGui::TableSetupColumn(tr("Lit as ordinary"), ImGuiTableColumnFlags_WidthFixed, 110.0f);
+        ImGui::TableSetupColumn(tr("Light"), ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn(tr("Lit as ordinary"), ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableHeadersRow();
         for (const auto& group : groups) {
             const auto& primitive = *group.first;
@@ -660,7 +678,7 @@ void Inspector::draw_materials(const InspectorWorld& world, const core::VirtualP
     ImGui::InputText("##inspector_mod", mod_, sizeof mod_);
     ImGui::BeginDisabled(!dirty_);
     if (ImGui::Button(tr("Save to the mod"))) save_edit(world, shape);
-    ImGui::SameLine();
+    ui::same_line_for(tr("Undo the changes"));
     if (ImGui::Button(tr("Undo the changes"))) {
         renderer::hold_shape_override(shape, std::nullopt);
         if (world.library) world.library->notify_changes({renderer::shape_override_path(shape)});
@@ -668,7 +686,7 @@ void Inspector::draw_materials(const InspectorWorld& world, const core::VirtualP
     }
     ImGui::EndDisabled();
     if (dirty_) {
-        ImGui::SameLine();
+        ui::same_line_for(tr("not saved"));
         ImGui::TextColored({1.0f, 0.75f, 0.3f, 1.0f}, "%s", tr("not saved"));
     }
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
@@ -717,7 +735,7 @@ void Inspector::draw_pbr_material(const InspectorWorld& world, const core::Virtu
         return from;
     };
     const auto map_text = [](const std::optional<formats::MaterialMap>& map) { return map ? map->path : std::string("-"); };
-    if (ImGui::BeginTable("##pbr_material", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+    if (ImGui::BeginTable("##pbr_material", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV, {ui::visible_width(), 0.0f})) {
         ImGui::TableSetupColumn(tr("Field"), ImGuiTableColumnFlags_WidthFixed, 150.0f);
         ImGui::TableSetupColumn(tr("Value"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("From"), ImGuiTableColumnFlags_WidthFixed, 110.0f);
@@ -796,7 +814,7 @@ void Inspector::draw_pbr_material(const InspectorWorld& world, const core::Virtu
     }
     ImGui::BeginDisabled(!material_dirty_);
     if (ImGui::Button(tr("Save the material to the mod"))) save_material(world, shape);
-    ImGui::SameLine();
+    ui::same_line_for(tr("Undo the material's changes"));
     if (ImGui::Button(tr("Undo the material's changes"))) {
         renderer::hold_shape_material(shape, std::nullopt);
         if (world.library) world.library->notify_changes({renderer::shape_material_path(shape)});
@@ -804,7 +822,7 @@ void Inspector::draw_pbr_material(const InspectorWorld& world, const core::Virtu
     }
     ImGui::EndDisabled();
     if (material_dirty_) {
-        ImGui::SameLine();
+        ui::same_line_for(tr("not saved"));
         ImGui::TextColored({1.0f, 0.75f, 0.3f, 1.0f}, "%s", tr("not saved"));
     }
     if (!material_status_.empty()) ImGui::TextWrapped("%s", material_status_.c_str());

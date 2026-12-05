@@ -187,6 +187,9 @@ struct FrameUniform {
     // trains' (except_trains); y the frame's number for the noise.
     float temporal[4];
     float rain_wiped[rain_grid_columns * rain_grid_rows];
+    // view_projection from the eye (placement() in model/interface.wgsl:
+    // the vertices taken from the eye in float32).
+    glm::mat4 view_projection_eye;
 };
 // WebGPU's least maxUniformBufferBindingSize.
 static_assert(sizeof(FrameUniform) <= 65536);
@@ -247,10 +250,19 @@ void fill_fog_ring(Uniform& uniform, const FogRing& ring, const glm::vec3& eye) 
     }
 }
 
+// A view-projection applied to positions taken from `reference` (in
+// double: its translation is where the large numbers cancel).
+[[nodiscard]] glm::mat4 from_reference(const glm::mat4& view_projection, const glm::vec3& reference) {
+    glm::dmat4 m{view_projection};
+    m[3] += m[0] * static_cast<double>(reference.x) + m[1] * static_cast<double>(reference.y) + m[2] * static_cast<double>(reference.z);
+    return glm::mat4{m};
+}
+
 [[nodiscard]] FrameUniform frame_uniform(const ModelLighting& lighting, const glm::mat4& view_projection,
                                          const glm::vec3& eye) {
     FrameUniform result{};
     result.view_projection = view_projection;
+    result.view_projection_eye = from_reference(view_projection, eye);
     result.eye[0] = eye.x;
     result.eye[1] = eye.y;
     result.eye[2] = eye.z;
@@ -438,7 +450,7 @@ void fill_fog_ring(Uniform& uniform, const FogRing& ring, const glm::vec3& eye) 
 }
 
 // The depth passes' uniform: the view-projection and the portals (DepthFrame).
-constexpr std::uint64_t depth_frame_size = sizeof(glm::mat4) * (1 + max_portals) + sizeof(glm::vec4) * max_portals;
+constexpr std::uint64_t depth_frame_size = sizeof(glm::mat4) * (1 + max_portals) + sizeof(glm::vec4) * (max_portals + 1);
 
 [[nodiscard]] WGPURenderPipeline create_depth_pipeline(const WGPUDevice device, const WGPUPipelineLayout layout, const WGPUShaderModule shader,
                                                        const bool shadow, const bool cutout, const bool cull, const bool portal = false) {
@@ -3781,13 +3793,18 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     // and the glass read them; until 2026-11-30 they left out the moving
     // primitives the rays saw).
     {
-        // The view-projection, and for the camera's pass the frame's portals.
+        // The view-projection, and for the camera's pass the frame's portals;
+        // the camera's from its eye as the main pass's (placement(): the
+        // depth there to the bit), the shadows' from 0.
+        const glm::vec3 reference = shadow ? glm::vec3{0.0f} : impl.frame.camera_position;
         struct {
             glm::mat4 view_projection;
             glm::mat4 portals[max_portals];
             glm::vec4 doors[max_portals];
-        } data{view_projection, {}, {}};
+            glm::vec4 reference;
+        } data{shadow ? view_projection : from_reference(view_projection, reference), {}, {}, glm::vec4{reference, 0.0f}};
         static_assert(sizeof(data) == depth_frame_size);
+        static_assert(depth_frame_size <= Impl::depth_stride);
         const auto& portals = impl.frame.lighting.portals;
         for (std::size_t i = 0; !shadow && i < (std::min)(portals.size(), max_portals); ++i) {
             const auto& p = portals[i];

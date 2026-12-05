@@ -56,6 +56,12 @@ public:
         (void)voice;
         return std::nullopt;
     }
+    // The voice rides with the listener (SoundInputs::with_listener): no
+    // Doppler shift for it.
+    virtual void set_with_listener(VoiceId voice, bool on) {
+        (void)voice;
+        (void)on;
+    }
 };
 
 enum class SoundCamera : std::uint8_t { external, cab, passenger };
@@ -97,6 +103,12 @@ struct SoundInputs {
     // frame's travel away from it while the train moves, would be panned
     // and lose up to half its power by turns (miniaudio's spatializer).
     bool at_listener = false;
+    // The source rides with the listener (the train he is in): its voices
+    // get no Doppler shift. The distance to them changes only by the
+    // frames' noise, and a pitch a percent off by turns put the same horn
+    // or loop from the car's outside script out of step with the cab's own
+    // (a flanger, testers 2026-12-05).
+    bool with_listener = false;
     // RTS sound object flag 0x20 (.ws sources and level crossings, 0x41B6D0
     // and 0x4210D9): every stream fades with the distance variable by its
     // Attenuation, the default rule when it has none (0x4A7764), unless its

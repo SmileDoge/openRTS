@@ -81,3 +81,19 @@ permission in `LICENSE-EXCEPTIONS.md`. The log says which:
 `graphics: the models' shaders ready in N s`.
 
 wgpu keeps no pipeline cache on Direct3D 12; with DXC it is not needed.
+
+## Models' vertices from the eye (2026-12-05)
+
+`placement()` (`model/interface`) takes the instance's place from the eye
+(`Frame.eye`) before the primitive's matrix, and the clip is
+`Frame.view_projection_eye` (the view-projection with the eye's
+translation folded in, made in double, `from_reference` in
+`model_renderer.cpp`) times that; `world` is it plus the eye. In float32 a
+kilometre off the route's origin (it moves only every 1000 m) a vertex
+rounds by 0.06 mm, and a cab's lit gauge faces 0.05 mm over their dials
+(a 2ТЭ116's oil and water gauges) swapped places with them in patches
+(testers 2026-12-05: the backlight "torn"); from the eye the rounding is a
+hundredth of that. `model/depth`'s `vs_depth` does the same with
+`DepthFrame.reference` (the camera's pass: the eye, to the bit as the main
+pass; the shadows': 0, as before). A cab by day differs from before in 2 %
+of its pixels by a unit or two.

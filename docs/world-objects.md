@@ -11,8 +11,9 @@ The world loader `0x41B6D0` gives each object a kind (object `+89`): `Static`
 0, `Gantry` 1, `Speedpost` 2, `LevelCr` 3, `Signal` 4, `Pickup` 5, `Telepole`
 6, `TrackObj` 8, `Platform` 9, `Siding` 10, `Hazard` 11, `CarSpawner` 12,
 `Forest` 13, `Dyntrack` 14, `CollideObject`, `Transfer`. openRTS reads
-`Forest`, `LevelCr`, `Pickup` and `CarSpawner` besides the earlier ones
-(`formats::WorldObjectKind`); `Hazard` (deer) and `Dyntrack` are not done.
+`Forest`, `LevelCr`, `Pickup`, `CarSpawner` and `Dyntrack` (drawn since
+`v0.53.5`, `reverse/track.md`) besides the earlier ones
+(`formats::WorldObjectKind`); `Hazard` (deer) is not done.
 
 Across the installed routes:
 

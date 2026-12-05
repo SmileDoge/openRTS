@@ -23,6 +23,8 @@ struct Frame {
     snow_cover: vec4<f32>,  // x how much of the snow maps' snow lies (0..1)
     temporal: vec4<f32>,    // x 1: an alpha test's edge by noise; y the frame's number; z the textures' LOD bias (an upscaler's)
     rain_wiped: array<vec4<f32>, 2048>, // each cell's last wipe (128 x 64, four a vec4)
+    // view_projection from the eye: clip = this x (world - eye) (placement()).
+    view_projection_eye: mat4x4<f32>,
 };
 
 // openRTS: raindrops on the cab's glass (ModelRainGlass). The blended
@@ -466,8 +468,16 @@ struct Placement {
     normal_matrix: mat4x4<f32>,
 };
 
-// World and normal matrix of this primitive for one instance:
-// instance transform times the primitive's (possibly animated) local matrix.
+// The matrix and the normal matrix of this primitive for one instance:
+// the instance's transform times the primitive's (possibly animated) local
+// matrix, its place taken from the eye (frame.eye) first: the vertices come
+// out from the eye (frame.view_projection_eye makes the clip of them; add
+// frame.eye for the world). In float32 a kilometre off the route's origin
+// a vertex rounds by 0.06 mm: a cab's lit gauge faces 0.05 mm over their
+// dials swapped places with them in patches (testers 2026-12-05, a
+// 2ТЭ116's oil and water gauges' backlight torn); near the eye the
+// rounding is a hundredth of that, and the transform's own the whole
+// car's alike. depth.wgsl's vs_depth the same way, to the bit.
 fn placement(instance_index: u32) -> Placement {
     let instance = instances[instance_ids[instance_index].x];
     var local = draw.local;
@@ -477,7 +487,9 @@ fn placement(instance_index: u32) -> Placement {
         local = animated.matrix;
         local_normal = animated.normal;
     }
-    return Placement(instance.transform * local, instance.normal * local_normal);
+    var transform = instance.transform;
+    transform[3] = vec4<f32>(transform[3].xyz - frame.eye.xyz, transform[3].w);
+    return Placement(transform * local, instance.normal * local_normal);
 }
 
 struct VertexIn {

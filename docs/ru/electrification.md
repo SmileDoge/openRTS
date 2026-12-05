@@ -18,7 +18,10 @@
 
 Читает `formats::load_route_electrification`
 (`openrts/formats/electrification.hpp`). `Electrified ( 1 )` из `.trk` —
-это `RouteDefinition::electrified`.
+это `RouteDefinition::electrified`. `SectionElectrification ( n`
+начинается с числа его записей `Section` (Павловск 1125, Кубань 644,
+Новокузнецк 1342; у Чернышевска и Степей Приазовья заявлено на одну
+больше, чем есть); openRTS читает сами записи, а не число.
 
 ## Линия под локомотивом
 

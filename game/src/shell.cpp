@@ -946,8 +946,8 @@ std::string GameShell::save_game(const std::string& name) {
     return state_->session ? state_->session->save_game(name) : std::string("nothing to save");
 }
 
-std::string GameShell::load_game(const fs::path& file) {
-    return state_->session ? state_->session->load_game(file) : std::string("nothing to load into");
+std::string GameShell::load_game(const fs::path& file, const bool none_allowed) {
+    return state_->session ? state_->session->load_game(file, none_allowed) : std::string("nothing to load into");
 }
 
 std::optional<viewer::ViewerScene::SavedClock> GameShell::take_saved_clock() {

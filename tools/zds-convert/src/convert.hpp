@@ -34,10 +34,17 @@ inline constexpr const char* mod_name = "zds_routes";
 [[nodiscard]] bool register_mod(const std::filesystem::path& rts_root, std::string& error);
 
 // What is in a route's folder already: nothing, a route the converter made
-// (it may be replaced) or something else (left alone).
+// (it may be made again) or something else (left alone).
 enum class Existing { none, converted, other };
 [[nodiscard]] Existing existing_route(const std::filesystem::path& folder);
 inline constexpr const char* source_file = "zds-source.txt";
+// The files a conversion made in the route's folder, each with its size and
+// time: made again, the converter removes those of them it no longer makes
+// and nobody changed; every other file stays (the player's: an
+// electrification made in RTS's editor, paths, models). A route made before
+// the list (2026-12-05): its world files, track database, route file,
+// tsection.dat, signal set files and two paths count as the converter's.
+inline constexpr const char* files_list = "zds-files.txt";
 
 // "ZDS-" and the route's name, spaces as '_': not an RTS route's folder.
 [[nodiscard]] std::string default_route_id(const std::string& zds_name);
@@ -85,12 +92,27 @@ struct ConvertResult {
     std::size_t statics{}, shapes{}, textures{}, bc1_textures{}, bc7_textures{}, left_out{}, lamps{};
     std::size_t shared_objects{};     // placed from ZDS_General
     std::size_t signals{}, speed_posts{}, platforms{};
+    // The stopping points among the stations (from the lists and the
+    // scenarios' timetables) and those only the timetables have.
+    std::size_t stops{}, timetable_stops{};
+    // The electrification from ZDS's current: substations (an
+    // electrosection each) and the kinds; none made where the player's own
+    // is there (kept).
+    std::size_t substations{};
+    bool ac = false, dc = false;
+    bool own_electrification = false;
+    // That electrification kept over another track database than the one it
+    // was made on (the converter lays the track otherwise now, or the route
+    // went to another place): it may lie on other track now.
+    bool own_electrification_moved = false;
     bool library_converted = false;   // ZDS_General made (again) first
     bool library_only = false;        // only the game's content was converted (the window's own button)
     std::size_t library_shapes{}, library_textures{};
     std::uintmax_t source_bytes{}, ace_bytes{};
     std::vector<std::string> texture_report; // scenery.hpp's
-    bool replaced = false; // a route made before was there
+    bool replaced = false; // a route made before was there, made again
+    std::size_t removed_files{};         // its old files the converter no longer makes
+    std::vector<std::string> kept_files; // files there the converter did not make, relative ('/')
     std::string error;
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
 };

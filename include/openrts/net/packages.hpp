@@ -156,7 +156,7 @@ enum class Package : std::uint16_t {
     openrts_helper_cars = 0x45E5,
     // Our double traction, kept while the v0.54 owners' model is the rule:
     // a driver's seat in a coupled train and his controls to its owner.
-    openrts_driver_seat = 0x45E9,
+    openrts_driver_seat = 0x45E0,
     openrts_driver_control = 0x45EA,
     // Coupling two players' trains: server -> a train's owner, hand its
     // cars over (net::HandoverAsk); the owner -> server -> their new owner,

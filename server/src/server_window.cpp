@@ -162,12 +162,21 @@ public:
         config_.height = static_cast<std::uint32_t>(height);
         wgpuSurfaceConfigure(surface_, &config_);
     }
-    [[nodiscard]] WGPUTexture acquire() const {
+    [[nodiscard]] WGPUTexture acquire() {
         WGPUSurfaceTexture frame{};
         wgpuSurfaceGetCurrentTexture(surface_, &frame);
         const bool usable = frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal ||
                             frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal;
-        return usable ? frame.texture : nullptr;
+        if (usable) return frame.texture;
+        if (frame.texture) wgpuTextureRelease(frame.texture);
+        // Outdated or lost (minimised, the window given back at the same
+        // size, which configures nothing): configured again, drawn the next
+        // frame. Until 2026-12-05 it was never drawn again till its size
+        // changed (testers: the console stood frozen after it had been
+        // minimised or covered, till it was maximised).
+        if (frame.status == WGPUSurfaceGetCurrentTextureStatus_Outdated || frame.status == WGPUSurfaceGetCurrentTextureStatus_Lost)
+            wgpuSurfaceConfigure(surface_, &config_);
+        return nullptr;
     }
     void present() const { wgpuSurfacePresent(surface_); }
 
@@ -2810,6 +2819,9 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
             int width = 0, height = 0;
             glfwGetFramebufferSize(window, &width, &height);
             surface.resize(width, height);
+            // Minimised: no frame is asked of the surface (asked at no size
+            // it goes out of date), the console runs on a few times a second.
+            const bool hidden = width <= 0 || height <= 0 || glfwGetWindowAttrib(window, GLFW_ICONIFIED) == GLFW_TRUE;
             const auto now = std::chrono::steady_clock::now();
 
             ImGui_ImplWGPU_NewFrame();
@@ -2874,7 +2886,9 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 std::cout << (exit_code == 0 ? "window captured to " : "the capture failed: ") << utf8_path(capture) << std::endl;
                 break;
             }
-            if (const auto frame = surface.acquire()) {
+            if (hidden) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            } else if (const auto frame = surface.acquire()) {
                 const auto encoder = wgpuDeviceCreateCommandEncoder(device.context.device(), nullptr);
                 render_frame(device.context.device(), frame, encoder);
                 const auto commands_buffer = wgpuCommandEncoderFinish(encoder, nullptr);

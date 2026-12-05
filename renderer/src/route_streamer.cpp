@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <deque>
+#include <exception>
 #include <future>
 #include <map>
 #include <set>
@@ -276,8 +277,20 @@ void RouteStreamer::update(const formats::RoutePosition& camera) {
             tile->second.desired = true;
             desired.push_back(key);
             if (inserted) {
+                // A throw on the worker is the tile's error (its future's
+                // get() would rethrow it on the main thread).
                 tile->second.task = std::async(std::launch::async, [impl = impl_.get(), path = file->second] {
-                    return impl->load_tile(path);
+                    try {
+                        return impl->load_tile(path);
+                    } catch (const std::exception& e) {
+                        TileLoadResult failed;
+                        failed.error = std::string("exception: ") + e.what();
+                        return failed;
+                    } catch (...) {
+                        TileLoadResult failed;
+                        failed.error = "exception";
+                        return failed;
+                    }
                 });
             }
         }

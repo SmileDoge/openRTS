@@ -58,7 +58,7 @@ struct WeatherSettings {
 // The cover the sky shows: the mix's clouds, closed ahead of what falls
 // (the rain or snow comes under a grey sky, not out of a fair one while a
 // change blends both at one pace): most of the way by the time it begins
-// to fall, all of it (rain 90 %, snow 85 %, storm 97 %) soon after.
+// to fall, all of it (rain 90 %, snow 95 %, storm 97 %) soon after.
 [[nodiscard]] float sky_cover(const WeatherMix& mix) noexcept;
 // Smoothly between two mixes (t 0..1).
 [[nodiscard]] WeatherMix blend(const WeatherMix& a, const WeatherMix& b, float t) noexcept;

@@ -264,7 +264,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"openRTS water: waves, sky reflection, soft shores (not as in RTS)", "Вода openRTS: волны, отражение неба, мягкий берег (не как в RTS)"},
         {"Signal lights at the lens's size, far off a dot (not as in RTS)", "Огни светофоров размером с линзу, вдали — точкой (не как в RTS)"},
         {"openRTS sky: atmosphere, volumetric clouds (not as in RTS)", "Небо openRTS: атмосфера, объёмные облака (не как в RTS)"},
-        {"Cloud cover by the weather (clear 42 %, snow 85 %, rain 92 %, thunderstorm 97 %)", "Облачность по погоде (ясно 42 %, снег 85 %, дождь 92 %, гроза 97 %)"},
+        {"Cloud cover by the weather (clear 42 %, snow 95 %, rain 92 %, thunderstorm 97 %)", "Облачность по погоде (ясно 42 %, снег 95 %, дождь 92 %, гроза 97 %)"},
         {"Cloud cover", "Облачность"},
         {"Cloud shadows on the ground (experimental renderer)", "Тени облаков на земле (новый рендер)"},
         {"Cloud shadow darkness (the sun a thick cloud takes)", "Темнота тени облаков (сколько солнца забирает плотное облако)"},
@@ -1387,12 +1387,12 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Open end valves", "Открыть концевые краны"},
         {"Close end valve", "Закрыть концевой кран"},
         {"Open end valve", "Открыть концевой кран"},
-        {"Open end valve for 7 s (pipe continuity check)", "Открыть концевой кран на 7 с (проверка целостности ТМ)"},
+        {"Open end valve for 10 s (pipe continuity check)", "Открыть концевой кран на 10 с (проверка целостности ТМ)"},
         {"Close end valve (the continuity check's, shuts by itself)", "Закрыть концевой кран (проверка целостности ТМ, закроется сам)"},
-        {"the end cock is open for 7 s", "концевой кран открыт на 7 с"},
+        {"the end cock is open for 10 s", "концевой кран открыт на 10 с"},
         {"the end cock is shut again", "концевой кран снова закрыт"},
         {"The tail end cock is open for the continuity check: %.0f s more", "Концевой кран хвоста открыт для проверки целостности ТМ: ещё %.0f с"},
-        {"Pipe continuity check (the car inspector): open the tail car's end cock for 7 s", "Проверка целостности ТМ (вагонник): открыть концевой кран хвостового вагона на 7 с"},
+        {"Pipe continuity check (the car inspector): open the tail car's end cock for 10 s", "Проверка целостности ТМ (вагонник): открыть концевой кран хвостового вагона на 10 с"},
         {"The tail car's end cock is open (shut it there or from its car menu)", "Концевой кран хвостового вагона открыт (закрыть — у вагона или из его меню)"},
         {"Disconnect train pipe", "Разъединить тормозные рукава"},
         {"Connect train pipe", "Соединить тормозные рукава"},
@@ -1862,6 +1862,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"backward", "назад"},
         {"the route has no paths: put the train with Track control (Ctrl+Alt+F7)", "у маршрута нет путей: поставьте поезд в «Трек-контроле» (Ctrl+Alt+F7)"},
         {"stop the train to uncouple", "остановите поезд, чтобы расцепить"},
+        {"Uncoupling: it is done by the game that runs this train.", "Расцепка: её выполнит игра, которая ведёт этот поезд."},
         {"%.0f km/h in %.0f m", "%.0f км/ч через %.0f м"},
         {"%s: leg %zu/%zu, %.0f of %.0f m, way reserved for %.0f m", "%s: участок %zu/%zu, %.0f из %.0f м, путь забронирован на %.0f м"},
         {"Last step: %zu chain runs, %zu free runs; %zu heads run every step", "Последний шаг: в цепочках %zu, свободно %zu; каждый шаг считаются %zu голов"},
@@ -2033,7 +2034,18 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"collision: %d kN, over DerailBufferForce", "соударение: %d кН, больше DerailBufferForce"},
         {"buffers: too slow for the couplers to lock (under %.2f km/h)",
          "буферы: автосцепки не замкнулись — слишком медленно (меньше %.2f км/ч)"},
-        {"buffers: the couplers are open or not automatic", "буферы: автосцепки открыты или не автоматические"},
+        {"buffers: a coupler is held open (the lever on the buffer) or broken",
+         "буферы: автосцепка открыта (рычаг на буфере) или сломана"},
+        {"buffers: a car off the rails does not couple", "буферы: сошедший с рельсов вагон не сцепляется"},
+        {"buffers: the couplers did not join", "буферы: автосцепки не соединились"},
+        {"buffers: %s at both ends: they couple from the car menu, standing close",
+         "буферы: с обеих сторон %s — сцепляют через меню вагона, встав вплотную"},
+        {"buffers: %s and %s couple neither by touch nor from the car menu (as in RTS)",
+         "буферы: %s и %s не сцепляются ни касанием, ни через меню вагона (как в RTS)"},
+        {"automatic coupler", "автосцепка"},
+        {"bar coupler", "жёсткая сцепка"},
+        {"chain coupler", "цепная сцепка"},
+        {"unknown coupler", "неизвестная сцепка"},
         {"derailed: car %u; Esc, the Train tab, \"Put on the path start\" puts the train back", "сход: вагон %u; Esc → вкладка «Поезд» → «Поставить в начало маршрута» вернёт поезд на путь"},
         {"derailed: car %u of a cut", "сход: вагон %u отцепа"},
         {"train damaged: the coupler behind car %zu broke", "поезд повреждён: разорвалась сцепка за вагоном %zu"},
@@ -2719,7 +2731,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
          "Собственный мод openRTS (zds_routes, дописывается в openrts.ini): маршрут появится в openRTS, папки самой RTS не меняются."},
         {"Route folder", "Папка маршрута"},
         {"Name in the menu", "Название в меню"},
-        {"A route made before is there: it is made again.", "Там уже лежит маршрут, сделанный раньше: он будет сделан заново."},
+        {"A route made before is there: it is made again; the files the converter did not make stay.",
+         "Там уже лежит маршрут, сделанный раньше: он будет сделан заново, а файлы, которых конвертер не делал, останутся."},
         {"Only routes of ZDSimulator Steam installed for this account. A converted route is for this computer: it is not to be shared, each player converts his own.",
          "Только маршруты ZDSimulator, установленные Steam для этой учётной записи. Переведённый маршрут — для этого компьютера: его не раздают, каждый игрок конвертирует свой."},
         {"Converting...", "Конвертирую..."},
@@ -2728,10 +2741,28 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Not converted: %s", "Не получилось: %s"},
         {"Done: %s", "Готово: %s"},
         {"Open the folder", "Открыть папку"},
-        {"The route made before was replaced.", "Маршрут, сделанный раньше, заменён."},
+        {"The route made before was made again: %zu of its old files it no longer makes removed.",
+         "Маршрут, сделанный раньше, сделан заново; удалено его старых файлов, которых конвертер больше не делает: %zu."},
+        {"Files the converter did not make, kept: %zu (%s).", "Оставлены файлы, которых конвертер не делал: %zu (%s)."},
+        {"Stopping points among them: %zu (found in the scenarios' timetables: %zu)",
+         "Из них остановочных пунктов: %zu (найдено в расписаниях сценариев: %zu)"},
+        {"Platforms: %zu (stopping points among the stations: %zu).", "Платформ: %zu (остановочных пунктов среди станций: %zu)."},
+        {"The route's own electrification (made in RTS's editor) was kept: none made from ZDS.",
+         "Своя электрификация маршрута (сделанная в редакторе RTS) оставлена: из ZDS она не делалась."},
+        {"The route's track is not the one its own electrification was made on (the converter lays it otherwise now, or the route "
+         "has another place): check the electrification in RTS's route extensions editor.",
+         "Путь маршрута уже не тот, на котором делалась его своя электрификация (конвертер теперь укладывает его иначе или у маршрута "
+         "другое место на карте): проверьте электрификацию в редакторе расширений маршрута RTS."},
+        {"25 kV AC and 3 kV DC", "переменный 25 кВ и постоянный 3 кВ"},
+        {"25 kV AC", "переменный 25 кВ"},
+        {"3 kV DC", "постоянный 3 кВ"},
+        {"Electrification from ZDS's current (%s): %zu substations, an electrosection each.",
+         "Электрификация по роду тока ZDS (%s): подстанций %zu, у каждой своя электросекция."},
         {"Lines of the ZDS files skipped: %zu.", "Пропущено строк в файлах ZDS: %zu."},
-        {"Converted now: the main tracks (drivable) and all of route1.map's scenery. Later stages: %zu side tracks, %zu signals.",
-         "Сейчас переводятся главные пути (по ним можно ехать) и весь пейзаж route1.map. На следующих этапах: боковые пути (%zu), светофоры (%zu)."},
+        {"Converted now: the main tracks (drivable), all of route1.map's scenery, their %zu signals, the speed limits, the platforms "
+         "and the electrification. Later stages: %zu side tracks.",
+         "Сейчас переводятся главные пути (по ним можно ехать), весь пейзаж route1.map, их светофоры (%zu), ограничения скорости, платформы "
+         "и электрификация. На следующих этапах: боковые пути (%zu)."},
         {"RTS's own ROUTES folder: RTS lists the route too; its textures then DXT1 or plain and its shapes unpacked (larger).",
          "Папка ROUTES самой RTS: маршрут увидит и RTS; текстуры тогда в DXT1 или без сжатия, модели не упакованы (больше места)."},
         {"Track 1: %.1f km, track 2: %.1f km; %zu track nodes, %zu junctions at single-track stretches.",
@@ -2760,8 +2791,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"The game's content was converted first: %zu models, %zu textures.", "Сначала переведён контент игры: моделей %zu, текстур %zu."},
         {"Objects from the game's content: %zu (ROUTES/ZDS_General, mounted by the route).",
          "Объектов из контента игры: %zu (ROUTES/ZDS_General, маршрут подключает его)."},
-        {"The main tracks and the scenery are converted: the route can be driven. Side tracks and signals come in the next stages.",
-         "Переводятся главные пути и пейзаж — по маршруту можно ехать. Боковые пути и светофоры будут на следующих этапах."},
+        {"The main tracks with their signals and the scenery are converted: the route can be driven. Side tracks come in the next stages.",
+         "Переводятся главные пути со светофорами и пейзаж — по маршруту можно ехать. Боковые пути будут на следующих этапах."},
         {"reading the map", "читаю карту"},
         {"textures", "текстуры"},
         {"night textures", "ночные текстуры"},
@@ -2776,10 +2807,12 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Enter", "Enter"},
         {"Esc", "Esc"},
     };
-    // The server's messages and log (text_server.cpp, text_console.cpp) and
-    // the game's log (text_log_*.cpp), once.
+    // The server's messages and log (text_server.cpp, text_console.cpp), the
+    // game's log (text_log_*.cpp) and the described types' labels
+    // (text_fields.cpp), once.
     static const bool merged = [] {
-        for (const auto texts : {server_texts(), console_texts(), log_train_texts(), log_net_texts(), log_window_texts(), log_scene_texts()})
+        for (const auto texts : {server_texts(), console_texts(), log_train_texts(), log_net_texts(), log_window_texts(), log_scene_texts(),
+                                  fields_texts(), editor_texts()})
             for (const auto& [english, russian] : texts) table.emplace(english, russian);
         return true;
     }();

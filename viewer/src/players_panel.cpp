@@ -6,6 +6,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/ui/game_view.hpp>
 #endif
 
 #include <openrts/formats/route_world.hpp>
@@ -180,9 +181,9 @@ void draw_state_offer(NetSession& net, const TrainView& trains) {
         net.answer_states_offer(std::nullopt);
         return;
     }
-    const auto display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({display.x * 0.5f, display.y * 0.25f}, ImGuiCond_Appearing, {0.5f, 0.0f});
+    ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.25f), ImGuiCond_Appearing, {0.5f, 0.0f});
     ImGui::SetNextWindowBgAlpha(0.9f);
+    ui::keep_in_game_view("###state_offer"); // in the map editor: inside the game's picture
     if (ImGui::Begin(tr("Saved train state###state_offer"), nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::TextUnformatted(tr("This train's state was saved on this computer on this server. Put one back?"));
@@ -208,9 +209,9 @@ void draw_state_offer(NetSession& net, const TrainView& trains) {
 void draw_helper_windows(NetSession& net) {
 #ifdef OPENRTS_HAS_IMGUI
     if (net.asking().empty()) return;
-    const auto display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({display.x * 0.5f, display.y * 0.2f}, ImGuiCond_Appearing, {0.5f, 0.0f});
+    ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.2f), ImGuiCond_Appearing, {0.5f, 0.0f});
     ImGui::SetNextWindowBgAlpha(0.85f);
+    ui::keep_in_game_view("###helper_ask"); // in the map editor: inside the game's picture
     if (ImGui::Begin(tr("Engineer's helper###helper_ask"), nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         // A copy: answering takes the player off the list.

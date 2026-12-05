@@ -1,5 +1,6 @@
 add_executable(openrts_zds_convert src/main.cpp src/steam.cpp src/layout.cpp src/route_writer.cpp src/location.cpp src/convert.cpp
-    src/msts_text.cpp src/textures.cpp src/shape_writer.cpp src/scenery.cpp src/lamps.cpp src/signal_set.cpp)
+    src/msts_text.cpp src/textures.cpp src/shape_writer.cpp src/scenery.cpp src/lamps.cpp src/signal_set.cpp
+    src/electrification.cpp)
 set_target_properties(openrts_zds_convert PROPERTIES OUTPUT_NAME openrts-zds-convert)
 openrts_configure_target(openrts_zds_convert)
 target_link_libraries(openrts_zds_convert PRIVATE openrts_formats openrts_core glm::glm ZLIB::ZLIB)

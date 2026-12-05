@@ -41,6 +41,8 @@ struct InspectorWorld {
     formats::RoutePosition origin{};
     TrainView* trains = nullptr;
     std::filesystem::path root; // the installation (MODS_OPENRTS, openrts.ini)
+    // The tile the camera is in: marked in the tree (2026-12-05).
+    std::optional<std::pair<std::int32_t, std::int32_t>> camera_tile;
 };
 
 // The lamp's ImGuizmo gizmo has the mouse (over it or held), drawn this
@@ -58,7 +60,31 @@ public:
     void set_open(const bool open) noexcept { open_ = open; }
     [[nodiscard]] bool open() const noexcept { return open_; }
     // Clicks in the scene choose an object instead of working it.
-    [[nodiscard]] bool picking() const noexcept { return open_ && picking_; }
+    [[nodiscard]] bool picking() const noexcept { return open_ && (editor_ ? editor_picks_ : picking_); }
+    // The map editor (docs/editor.md, stage 1): the two windows docked as
+    // its Hierarchy and Inspector, always open; a click in the world
+    // chooses in its Edit tab (the Select tool), works the game in its Play
+    // tab. `edit_tab`: its marks (the chosen object's box, the lamps, the
+    // gizmo) drawn, none in the Play tab. The chosen lamp's gizmo is the
+    // Edit bar's tool: `gizmo` 1 its Move (arrows), 0 its Rotate (rings),
+    // -1 none (the other tools); `world_axes` its World/Local.
+    void set_editor(const bool docked, const bool edit_tab, const bool clicks_choose, const int gizmo, const bool world_axes) noexcept {
+        editor_ = docked;
+        editor_edit_ = edit_tab;
+        editor_picks_ = clicks_choose;
+        editor_gizmo_ = gizmo;
+        if (!docked) return;
+        open_ = true;
+        if (gizmo >= 0) gizmo_operation_ = gizmo;
+        gizmo_space_ = world_axes ? 1 : 0;
+    }
+    // The chosen object's name ("" when nothing is chosen).
+    [[nodiscard]] std::string chosen_name(const InspectorWorld& world) const;
+    // The editor's F: the camera to the chosen object, as a double click
+    // in the tree does.
+    void fly_to_chosen(const InspectorWorld& world) { fly_to(world); }
+    // The editor's Esc: nothing chosen.
+    void deselect() noexcept { selection_ = {}; }
     // A click in the scene: the nearest object (world or train car) the ray
     // from `eye` along `direction` meets, by its shape's box.
     void pick(const glm::vec3& eye, const glm::vec3& direction, const InspectorWorld& world);
@@ -149,6 +175,10 @@ private:
 
     bool open_ = false;
     bool picking_ = true;
+    bool editor_ = false;       // docked in the map editor
+    bool editor_picks_ = false; // its Edit tab: a click chooses
+    bool editor_edit_ = false;  // its Edit tab shown
+    int editor_gizmo_ = -1;     // the lamp gizmo its tool asks (1 move, 0 turn, -1 none)
     char filter_[96]{};
     char mod_[64]{};
     Selection selection_;

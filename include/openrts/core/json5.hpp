@@ -23,6 +23,9 @@ struct Value {
     Kind kind = Kind::null;
     bool boolean = false;
     double number = 0.0;
+    // A number made of a float (reflect::to_json5, a built file's 4-byte
+    // one): written with as few digits as read back the same float.
+    bool single = false;
     std::string string;
     std::vector<Value> items;                           // an array's
     std::vector<std::pair<std::string, Value>> members; // an object's, in the file's order
@@ -57,5 +60,17 @@ struct ParseResult {
 // A number as written: whole numbers without a point, others with as few
 // digits as read back the same (single: as the same float).
 [[nodiscard]] std::string number(double value, bool single = false);
+
+struct WriteOptions {
+    // Plain JSON (MCP's, other programs'): every key quoted, NaN and the
+    // infinities as null. Otherwise JSON5: keys bare where they can be.
+    bool strict = false;
+};
+// A value on one line: { key: value, ... }, [a, b], the numbers as number()
+// writes them (single by Value::single).
+[[nodiscard]] std::string write(const Value& value, const WriteOptions& options = {});
+// A key as an object's member is written: bare when it is an identifier
+// (JSON5), quoted otherwise or when strict.
+[[nodiscard]] std::string key(std::string_view name, bool strict = false);
 
 } // namespace openrts::core::json5

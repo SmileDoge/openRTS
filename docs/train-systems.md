@@ -85,6 +85,10 @@ The driven train without a DLL (and without a native plugin):
 | `P` | pantographs down / up | 45 / 46, 66 / 67 |
 | `Y` / `U` | left / right doors (GlobalID 2 / 1), only standing | 48 / 49 |
 
+Under the realistic air the horn and the whistle blow from the master's
+main reservoir (`DriverHandles::horn`, `whistle`; `simulation::air_use_rate`,
+6 mm each, some 39 l/s at 9 atm), since 2026-12-05.
+
 Sand (RTS `0x424488`): adhesion times the `.eng`'s `Adheasion` third value
 while sanding; `MaxSandingTime` seconds of sand (−1 unlimited); the sanded
 rail lasts the engine's length of travel after it stops. A DLL sands with
@@ -145,15 +149,15 @@ offers:
   `FreightAnimShape`, any when it names none). Not drawn before 2026-12-04
   (testers: no cargo on loaded gondolas).
 - **The pipe's continuity check, Т07** (openRTS, testers 2026-12-04;
-  the testers: 5–7 s, what the check needs; Инструкция 808-2022 ПКБ ЦВ,
-  приложение К gives 8–10 s): from the cab, the Train window's Brakes section has "Pipe
+  Инструкция 808-2022 ПКБ ЦВ, приложение К gives 8–10 s; 10 s since
+  2026-12-05, the testers', 7 s before): from the cab, the Train window's Brakes section has "Pipe
   continuity check (the car inspector): open the tail car's end cock for
-  7 s", the car inspector at the tail while the driver watches the
+  10 s", the car inspector at the tail while the driver watches the
   gauges (the tail is the end away from the cab driven); while it is open
   the line says how many seconds are left, and with the tail's cock left
   open it says so. At a train's free end the car menu has "Open end valve
-  for 7 s (pipe continuity check)" too. Either opens the cock and shuts
-  it again after 7 s, as "Close end valve" does, with its sound; while it
+  for 10 s (pipe continuity check)" too. Either opens the cock and shuts
+  it again after 10 s, as "Close end valve" does, with its sound; while it
   is open, "Close end valve" says it shuts by itself. In a network game it
   goes to the others as the car menu's items, and each counts its own
   seconds. What the train does: [train.md](train.md), "Т07". Only from the

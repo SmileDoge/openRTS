@@ -346,8 +346,8 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     }
     // The pipe's continuity (Т07, the testers' note 2026-12-04; Инструкция
     // 808-2022 ПКБ ЦВ, приложение К): charged, the valve in II, the last
-    // car's end cock open for 7 s (as the game's check: the testers 5-7 s,
-    // the norm 8-10) and shut; how far the fall goes, which
+    // car's end cock open for 10 s (as the game's check: the norm 8-10,
+    // testers 2026-12-05 10) and shut; how far the fall goes, which
     // wagons brake and how the train recovers. Nothing here forces an
     // emergency: what brakes comes of the pipe at each car.
     if (realistic) {
@@ -355,19 +355,21 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         driver->brake = simulation::DriverHandles::BrakeHandle::running;
         for (int k = 0; k < static_cast<int>(600.0 / simulation::train_step); ++k) train.step();
         const float head0 = train.cars().front().pipe, tail0 = train.cars().back().pipe;
-        std::printf("Т07, the last car's end cock open 7 s, the valve in II (head %.2f, tail %.2f):\n"
+        std::printf("Т07, the last car's end cock open 10 s, the valve in II (head %.2f, tail %.2f):\n"
                     "     s  head pipe  mid pipe  tail pipe  wagons braked  most wagon cyl\n",
                     head0, tail0);
         float head_low = head0;
         double head_low_at = 0.0; // s after the cock opened
         std::vector<char> braked(n, 0);
         // The 418 (its ДДР): a locomotive's 483 starting an application with
-        // its additional discharge while its ДТЦ is shut (cab_brakes.cpp).
+        // its additional discharge while its ДТЦ is shut (CarState::sensor418;
+        // any section's lights the working cab's lamp).
         bool sensor418 = false;
+        std::vector<char> lit(first, 0); // which locomotive car's (the game's lamp is its cab's car's)
         const auto watch_418 = [&] {
             for (std::size_t c = 0; c < first; ++c) {
                 const auto& car = train.cars()[c];
-                if (car.distributor_discharge && car.distributor_channel < 0.5f) sensor418 = true;
+                if (car.sensor418) sensor418 = lit[c] = 1;
             }
         };
         const auto line = [&](const double t) {
@@ -383,7 +385,7 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         };
         train.set_car_flags(n - 1, Flags::pipe_ends, simulation::pipe_cock_rear, false);
         double t = 0.0;
-        for (int k = 0; k < static_cast<int>(7.0 / simulation::train_step); ++k) {
+        for (int k = 0; k < static_cast<int>(10.0 / simulation::train_step); ++k) {
             train.step();
             t += simulation::train_step;
             if (train.cars().front().pipe < head_low) {
@@ -424,8 +426,30 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
                     last - first + 1);
         if (ever > 0) std::printf(", the foremost the %zu-th from the head", front_most - first + 1);
         std::printf("; the locomotives' 418 %s", sensor418 ? "lit" : "not lit");
+        if (sensor418) {
+            std::printf(" (car");
+            for (std::size_t c = 0; c < first; ++c)
+                if (lit[c]) std::printf(" %zu", c + 1);
+            std::printf(")");
+        }
         std::printf("; every cylinder < 0.4 again at %s\n",
                     released < 0.0 ? "not in 5 min" : (std::to_string(static_cast<int>(released + 0.5)) + " s").c_str());
+        // The valve held in I (testers 2026-12-05: a passenger train's
+        // pipe at the head rose to about 5.8 and stood there): charged in
+        // II, then 30 s in I.
+        driver->brake = simulation::DriverHandles::BrakeHandle::running;
+        for (int k = 0; k < static_cast<int>(600.0 / simulation::train_step); ++k) train.step();
+        std::printf("I held 30 s after a charge in II:\n"
+                    "     s  head pipe  mid pipe  tail pipe    УР     MR\n");
+        driver->brake = simulation::DriverHandles::BrakeHandle::charge;
+        for (int k = 1; k <= static_cast<int>(30.0 / simulation::train_step); ++k) {
+            train.step();
+            const double s = k * simulation::train_step;
+            if (std::fmod(s + 1e-6, 2.0) < simulation::train_step)
+                std::printf("%6.1f  %9.2f  %8.2f  %9.2f  %5.2f  %5.2f\n", s, train.cars().front().pipe, train.cars()[n / 2].pipe,
+                            train.cars().back().pipe, driver->equalising, train.cars().front().main_reservoir);
+        }
+        driver->brake = simulation::DriverHandles::BrakeHandle::running;
     }
     if (condition > 0) std::printf("brakes' condition %d: brake pressing %.0f tf per 100 tf\n", condition, train.brake_pressing());
     return 0;

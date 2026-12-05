@@ -67,7 +67,11 @@ as without the window; the window reads and changes it under a lock, its
 drawing outside it (2026-11-21: until then the game stepped once a frame,
 and a computer without a video card, drawing the window in software, sent
 the players' world seconds apart). On such a computer `--no-window` is
-lighter still.
+lighter still. Minimised, the window draws nothing and its console runs a
+few times a second; a surface gone out of date is configured again
+(2026-12-05: minimised or covered and given back at the same size, the
+window was never drawn again and stood frozen till it was maximised;
+testers).
 
 - **The start form:** the RTS folder (with "Обновить" to list its
   routes again), the route, season, weather, time, port (0: any free

@@ -24,5 +24,9 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> log_net_texts();
 [[nodiscard]] std::span<const TextPair> log_window_texts();
 [[nodiscard]] std::span<const TextPair> log_scene_texts();
+// The described types' labels and units (reflect::Meta; text_fields.cpp).
+[[nodiscard]] std::span<const TextPair> fields_texts();
+// The map editor's (text_editor.cpp).
+[[nodiscard]] std::span<const TextPair> editor_texts();
 
 } // namespace openrts::ui

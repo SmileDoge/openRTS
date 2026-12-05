@@ -1,4 +1,4 @@
-#ifdef OPENRTS_HAS_WGPU
+﻿#ifdef OPENRTS_HAS_WGPU
 #include "track_control.hpp"
 
 #include "console_panel.hpp"
@@ -14,6 +14,8 @@
 #include <map>
 
 #include <openrts/simulation/track_traveller.hpp>
+#include <openrts/ui/game_view.hpp>
+#include <openrts/ui/layout.hpp>
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
@@ -428,7 +430,7 @@ void TrackControl::spawn_options() {
 void TrackControl::draw(TrainView& trains, simulation::SignalSystem* signals) {
 #ifdef OPENRTS_HAS_IMGUI
     if (!open_) return;
-    if (!centred_) {
+    if (!centred_ && !editor_tab_) {
         centred_ = true;
         const auto* driven = trains.train();
         if (driven && driven->placed() && driven->front_end()) map_.centre_on(driven->front_end()->pose());
@@ -439,6 +441,12 @@ void TrackControl::draw(TrainView& trains, simulation::SignalSystem* signals) {
         ImGui::End();
         hud::pop_window_style();
         return;
+    }
+    // The editor's: on its Edit camera when first shown (made while the
+    // route loaded, the camera then nowhere yet).
+    if (!centred_ && editor_tab_) {
+        centred_ = true;
+        map_.centre(map_x(eye_.x), map_z(eye_.z));
     }
     focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     poll_routing();
@@ -696,34 +704,70 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
                           placement_.layout.length, !placement_.fits ? tr(" - does not fit") : !placement_.overlaps.empty() ? tr(" - runs into a train") : "");
             draw->AddText(ImVec2(front.x + 10.0f, front.y + 8.0f), trouble ? IM_COL32(200, 0, 0, 255) : IM_COL32(0, 0, 0, 255), text);
         }
-        // The player (the camera): a figure with a cone the way it looks.
-        const auto p = map_.screen(map_x(eye_.x), map_z(eye_.z));
-        float fx = forward_.x, fy = -forward_.z; // screen: z up the map
-        const float length = std::sqrt(fx * fx + fy * fy);
-        if (length > 1e-3f) {
-            fx /= length;
-            fy /= length;
-            constexpr float spread = 0.55f; // about 30 degrees either side
-            const float c = std::cos(spread), sn = std::sin(spread);
-            const ImVec2 a(p.x + (fx * c - fy * sn) * 46.0f, p.y + (fx * sn + fy * c) * 46.0f);
-            const ImVec2 b(p.x + (fx * c + fy * sn) * 46.0f, p.y + (-fx * sn + fy * c) * 46.0f);
-            draw->AddTriangleFilled(p, a, b, IM_COL32(230, 90, 20, 70));
-            draw->AddLine(p, a, IM_COL32(230, 90, 20, 160), 1.5f);
-            draw->AddLine(p, b, IM_COL32(230, 90, 20, 160), 1.5f);
+        // A camera on the map: a cone the way it looks, and its sign.
+        const auto viewer_cone = [&](const glm::vec3& eye, const glm::vec3& forward, const ImU32 colour) {
+            const auto p = map_.screen(map_x(eye.x), map_z(eye.z));
+            float fx = forward.x, fy = -forward.z; // screen: z up the map
+            const float length = std::sqrt(fx * fx + fy * fy);
+            if (length > 1e-3f) {
+                fx /= length;
+                fy /= length;
+                constexpr float spread = 0.55f; // about 30 degrees either side
+                const float c = std::cos(spread), sn = std::sin(spread);
+                const ImVec2 a(p.x + (fx * c - fy * sn) * 46.0f, p.y + (fx * sn + fy * c) * 46.0f);
+                const ImVec2 b(p.x + (fx * c + fy * sn) * 46.0f, p.y + (-fx * sn + fy * c) * 46.0f);
+                draw->AddTriangleFilled(p, a, b, (colour & 0x00FFFFFFu) | (70u << 24));
+                draw->AddLine(p, a, (colour & 0x00FFFFFFu) | (160u << 24), 1.5f);
+                draw->AddLine(p, b, (colour & 0x00FFFFFFu) | (160u << 24), 1.5f);
+            }
+            return p;
+        };
+        const ImU32 edge = IM_COL32(255, 255, 255, 255);
+        // The player (the game's camera): a little person, head and body, white edged.
+        const auto person = [&](const ImVec2 p, const ImU32 body) {
+            const ImVec2 head(p.x, p.y - 9.0f);
+            draw->AddRectFilled(ImVec2(p.x - 5.5f, p.y - 4.5f), ImVec2(p.x + 5.5f, p.y + 7.0f), edge, 4.0f);
+            draw->AddRectFilled(ImVec2(p.x - 4.0f, p.y - 3.0f), ImVec2(p.x + 4.0f, p.y + 5.5f), body, 3.0f);
+            draw->AddCircleFilled(head, 5.0f, edge);
+            draw->AddCircleFilled(head, 3.6f, body);
+        };
+        // Its name beside it, dark on a light edge (the map is light).
+        const auto name = [&](const ImVec2 p, const char* text, const ImU32 colour) {
+            const ImVec2 at(p.x + 10.0f, p.y - 20.0f);
+            for (const ImVec2 d : {ImVec2(-1, 0), ImVec2(1, 0), ImVec2(0, -1), ImVec2(0, 1)}) draw->AddText(ImVec2(at.x + d.x, at.y + d.y), edge, text);
+            draw->AddText(at, colour, text);
+        };
+        constexpr ImU32 game_colour = IM_COL32(230, 90, 20, 255);
+        if (editor_tab_) {
+            // The map editor's: the Play tab's camera (the person) and the
+            // Edit tab's (a camera), each named (the user, 2026-12-05).
+            if (game_viewer_) {
+                const auto p = viewer_cone(game_viewer_->first, game_viewer_->second, game_colour);
+                person(p, game_colour);
+                name(p, tr("Play camera"), game_colour);
+            }
+            constexpr ImU32 edit_colour = IM_COL32(30, 110, 230, 255);
+            const auto p = viewer_cone(eye_, forward_, edit_colour);
+            draw->AddRectFilled(ImVec2(p.x - 8.5f, p.y - 6.0f), ImVec2(p.x + 6.5f, p.y + 6.0f), edge, 3.0f);
+            draw->AddRectFilled(ImVec2(p.x - 7.0f, p.y - 4.5f), ImVec2(p.x + 5.0f, p.y + 4.5f), edit_colour, 2.0f);
+            draw->AddTriangleFilled(ImVec2(p.x + 4.0f, p.y), ImVec2(p.x + 10.5f, p.y - 5.5f), ImVec2(p.x + 10.5f, p.y + 5.5f), edge);
+            draw->AddTriangleFilled(ImVec2(p.x + 5.5f, p.y), ImVec2(p.x + 9.0f, p.y - 3.0f), ImVec2(p.x + 9.0f, p.y + 3.0f), edit_colour);
+            draw->AddCircleFilled(ImVec2(p.x - 1.0f, p.y), 2.2f, edge);
+            name(p, tr("Edit camera"), edit_colour);
+        } else {
+            person(viewer_cone(eye_, forward_, game_colour), game_colour);
         }
-        // A little person: head and body, white edged.
-        const ImU32 body = IM_COL32(230, 90, 20, 255), edge = IM_COL32(255, 255, 255, 255);
-        const ImVec2 head(p.x, p.y - 9.0f);
-        draw->AddRectFilled(ImVec2(p.x - 5.5f, p.y - 4.5f), ImVec2(p.x + 5.5f, p.y + 7.0f), edge, 4.0f);
-        draw->AddRectFilled(ImVec2(p.x - 4.0f, p.y - 3.0f), ImVec2(p.x + 4.0f, p.y + 5.5f), body, 3.0f);
-        draw->AddCircleFilled(head, 5.0f, edge);
-        draw->AddCircleFilled(head, 3.6f, body);
     };
     const auto frame = map_.draw(signals, ImGui::IsPopupOpen("track_control_menu"));
     map_.overlay = nullptr;
     // Ctrl+T: the camera to the point under the cursor (the menu's
     // "Teleport here" stays; 2026-11-21, the organiser).
     if (frame.hovered && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_T, false)) {
+        const auto picked = map_.pick(frame.mouse, signals);
+        request_teleport(picked.x, picked.z, nullptr);
+    }
+    // The editor's Map tab: a double click there too.
+    if (editor_tab_ && frame.hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         const auto picked = map_.pick(frame.mouse, signals);
         request_teleport(picked.x, picked.z, nullptr);
     }
@@ -1361,13 +1405,24 @@ void TrackControl::draw_signal_window(simulation::SignalSystem* signals) {
 
 void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signals) {
 #ifdef OPENRTS_HAS_IMGUI
-    // The map back to where the camera (the player's figure) is.
-    if (ImGui::Button(tr("Centre on me"))) map_.centre(map_x(eye_.x), map_z(eye_.z));
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", tr("Ctrl+T: teleport to the cursor"));
+    // The map back to where the camera (the player's figure) is; in the
+    // map editor to either of its cameras.
+    if (editor_tab_) {
+        if (ImGui::Button(tr("To the Edit camera"))) map_.centre(map_x(eye_.x), map_z(eye_.z));
+        if (game_viewer_) {
+            ui::same_line_for(tr("To the Play camera"));
+            if (ImGui::Button(tr("To the Play camera"))) map_.centre(map_x(game_viewer_->first.x), map_z(game_viewer_->first.z));
+        }
+        ImGui::TextDisabled("%s", tr("Double click or Ctrl+T: the Edit camera there"));
+    } else {
+        if (ImGui::Button(tr("Centre on me"))) map_.centre(map_x(eye_.x), map_z(eye_.z));
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", tr("Ctrl+T: teleport to the cursor"));
+    }
     if (read_only_) {
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("%s", tr("A view only: the server's dispatcher throws the junctions and sets the signals."));
+        ImGui::TextDisabled("%s", editor_tab_ ? tr("A view only: the trains, junctions and signals as the game has them; the Play tab works them.")
+                                              : tr("A view only: the server's dispatcher throws the junctions and sets the signals."));
         ImGui::PopTextWrapPos();
     }
     if (placement_.active) {

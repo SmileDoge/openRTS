@@ -150,17 +150,30 @@ In `openrts_simulation`, no rendering.
   `0x469ED8` coupling, `0x4FB8CC` pushing apart):
   - `uncouple(index, close_cocks, keep_open)`: the cars from `index` become
     a new train where they stand; hoses at the cut are disconnected. From
-    the menu RTS closes both end cocks (`0x4FECB0`) and keeps the couplers
-    open; a coupler break uncouples with the cocks open, so both parts vent
-    (10 atm/s at an open end) and brake ("Train damaged");
+    the menu RTS closes both end cocks (`0x4FECB0`) and does not hold the
+    couplers open. openRTS holds them open at a cut till the parts are 2 m
+    apart (testers 2026-11-21: a cut coupled again at once as the parts
+    touched), whoever cut: the car menu, Track control's "Uncouple cars",
+    the server, another player. Until 2026-12-05 only the car menu's cut
+    closed them again; the others' stayed open for good and the parts only
+    pushed (testers: the 750 mm ТУ2 and ПВ40). A coupler break uncouples
+    with the cocks open, so both parts vent (10 atm/s at an open end) and
+    brake ("Train damaged");
   - the brake pipe flows only through connected hoses and open cocks
     (`pipe_ends`, ts.h flags byte 2);
   - `resolve_contacts()`: ends meeting within the step couple when both
     couplers are automatic and not left open, the closing speed reaches the
-    coupling `Velocity` and the impact `overlap / dt · (m1 + m2)` (RTS's
+    coupling `Velocity` of the running train's end (RTS; until 2026-12-05
+    the larger of both ends', so a 750 mm platform asking 1 m/s held off an
+    engine asking 0.01) and the impact `overlap / dt · (m1 + m2)` (RTS's
     measure, which depends on where in the step the ends touch) is at most
     both cars' `DerailBufferForce`; otherwise momentum is exchanged
     inelastically and an overlap is pushed apart by the masses;
+  - each end car takes its share of that impact, the other train's mass
+    over both (RTS `0x58A07C`): above its `DerailBufferForce` it comes off,
+    above its coupler's `Break` the coupler breaks. Until 2026-12-05 the
+    whole impact derailed it (testers: the 750 mm cars, 30-40 kN, came off
+    meeting at some 5 km/h and coupled no more);
   - the ends meet at the couplers' slack, `r0 / 2` of each end (`r0` of a
     rigid one), as in RTS, so a coupled joint starts unpressed. Until
     2026-11-26 the ends met body to body and the joint started pressed by
@@ -172,7 +185,17 @@ In `openrts_simulation`, no rendering.
     Until 2026-11-26 the trains took a common speed, so after a gentle touch
     they never coupled;
   - the viewer keeps cuts as further trains (not driven); the driver stays
-    with the part holding the master engine.
+    with the part holding the master engine;
+  - the driven train's meetings are told in the screen's centre for 4 s and
+    in the log: coupled, a collision (kN), or buffers with the reason (too
+    slow for the locks, a coupler held open or broken, a car off the rails,
+    or the coupler types: the same other type couples from the car menu,
+    an automatic coupler with a chain or bar one neither by touch nor from
+    the menu, as RTS's menu decides, `docs/reverse/car-menu.md`). Until
+    2026-12-05 only in the Train window (testers saw no word of why the
+    750 mm cars did not couple), and different types were told to couple
+    from the menu, which had no "Couple" for them (testers: a ТУ7 with
+    chain platforms).
 - Changing ends (`Train::turn_around()`): only while standing. The old rear
   becomes the train front facing the other way, the car order reverses and
   every car's `flipped` toggles (each car stays as it is on the track);
@@ -533,16 +556,28 @@ built, against the proposal below:
   turned (testers: "it shows, the wheels do not spin"). Instead
   (`axle_traction`, `simulation/src/train.cpp`):
   - The adhesion by the speed (Curtius and Kniffler, 0.33 standing, 0.25 at
-    40 km/h) times the rails (their state, the treads), a quarter more on
-    sand.
+    40 km/h; an AC electric locomotive's, on an AC line or working on AC
+    alone, by the Правила тяговых расчётов, 0.28 + 4 / (50 + 6v) − 0.0006v:
+    0.36 standing, 0.29 at 20 km/h, 0.27 at 40, since 2026-12-05) times the
+    rails (their state, the treads; wet 0.75 for the traction, the brakes
+    keep 0.65). Sand halves what the rails lack of a quarter over dry: dry
+    1.125, wet 1.0, snow 0.875, ice 0.8, leaves 0.775 (until 2026-12-05 a
+    quarter over any rails). Testers 2026-12-05, a ВЛ80с: it let go at
+    about 900 A dry and 600 A (160 kN a section) wet, the real one at about
+    1000 and 700–900, and the sand did not hold it on wet rails.
   - Each axle's weight shifted by the pull: in each bogie the leading axle
     lighter by 0.12 of the bogie's force and the trailing one heavier, the
     leading bogie lighter by 0.06 of the whole force. A Bo-Bo at its
     starting force keeps some 86 % on its lightest axle, so the first axle
     of each bogie lets go first, then the others (as SimRail shows it).
-  - An axle over its adhesion slips: it keeps 0.6 of its adhesion, its
-    wheels spin, and it grips again once its force is under 0.75 of it.
-    The DLL reads the slipping axles in `Engine::Wheelslip` as before.
+  - An axle over its adhesion slips, its wheels spin: what it keeps falls
+    from its adhesion to 0.6 of it over a second (`CarState::slip_time`),
+    and it grips again once its force is under 0.9 of the adhesion as it
+    is then, so sand put on (the DLL's auto-sanding too) ends a slip. Until
+    2026-12-05 it kept 0.6 at once and 0.45 after, and gripped again under
+    0.75 of that (testers: the breakaway abrupt, the sand no help). The DLL
+    reads the slipping axles in `Engine::Wheelslip` as before; the cab's
+    ammeters are the DLL's.
   - The axles' forces: the DLL's motors over the axles each turns
     (`EngineAxles`), else the force shared evenly (the engines without a
     DLL slip too; their controller no longer keeps within RTS's limit).
@@ -562,7 +597,7 @@ built, against the proposal below:
   - The rails: as RTS (no weather), by the weather (rain wet, snow snow), or
     dry, wet, snow, ice, leaves. Their adhesion is a share of the dry one:
     wet 0.65, snow 0.5, ice 0.35, leaves 0.3. With anything but "as RTS" the
-    traction limit (the .eng's `Adheasion`, sand) takes it too.
+    traction limit takes it too (wet 0.75 there, "Wheel slip axle by axle").
   - Dry adhesion by the speed (Curtius and Kniffler): 0.161 + 7.5 / (v + 44),
     0.33 standing, 0.25 at 40 km/h, 0.21 at 100.
   - Wheel slide (юз), per bogie under the realistic air: the wheels lock when
@@ -719,6 +754,23 @@ built, against the proposal below:
   could not beat them). A 483 has no accelerator: since 2026-12-04 it
   takes 0.5 atm off its pipe at 5 atm/s (its additional discharge,
   Асадченко 0.05 MPa) and carries the front on as the others.
+  Since 2026-12-05 a front passes each car once, and a car leaves
+  emergency only once its accelerator has closed (3 s, a 483's too) and
+  its pipe is above 3.5 atm and rising (testers: after a coupling a
+  2ТЭ116 with 33 wagons of 483s held its pipe at 3.5-3.7 atm in II, every
+  wagon in emergency and braked, the main reservoir run down: a 483's pipe
+  filled again from its neighbours right after its discharge, it left
+  emergency, and a neighbour's accelerator still open sent it the same
+  front again, back and forth along the train; that front sent again and
+  again was also what took a train of 483s down in VI).
+  A cab's emergency (VI, the ЭПК, a stop valve, a DLL's vent) starts a
+  front as it opens, not again while it holds: an ЭПК tripped and held in
+  the other section's cab (a КЛУБ left on there; its valve off the pipe,
+  it vents nothing) sent a new front each time that section had left
+  emergency, and the tail's pipe stayed at 2-3 atm in II (testers
+  2026-12-05: on the move the train went into emergency by itself and
+  held). The game's log and the brake log name each front's car and
+  cause («волна экстренного от вагона …»).
 - **An open end cock** (2026-12-04, testers' note: a cock opened at the
   trailing section of a 2-section locomotive emptied the leading one's
   pipe with it in a tenth of a second): the 190's bore as an orifice, 33 mm
@@ -734,34 +786,44 @@ built, against the proposal below:
 - **Т07, the pipe's continuity check** (testers' note 2026-12-04;
   Инструкция 808-2022 ПКБ ЦВ, приложение К): the train charged, the
   driver's valve in II, the last car's end cock opened for 8–10 s and shut
-  (the Train window's button or the car menu, 7 s: the testers' 5–7 s,
-  what the check needs, the most so that it shows and the 418 lights). It is no emergency of
+  (the Train window's button or the car menu, 10 s since 2026-12-05, the
+  testers': at 7 s the head's fall hardly showed; 7 s from 2026-12-04, the
+  testers' 5–7 s then). It is no emergency of
   the whole train: the tail's pipe empties, the fall comes on towards the
   head, and each 483 brakes by its own pipe, its additional discharge
   carrying the brake wave as in a service application; the 394 keeps
   feeding, so the head's gauge moves much less than the tail's. Measured
   with `openrts-train-check --charge … --realistic` (ВЛ80с, gondolas, the
-  freight locomotives' 483 from the stock pack; the cock open 7 s):
+  freight locomotives' 483 from the stock pack; the cock open 10 s,
+  2026-12-05):
 
-  | Wagons | Head's pipe falls | Wagons braked (ТЦ > 0.3) | Released after the cock is shut |
-  |---|---|---|---|
-  | 15 | 0.32 atm | 15 | 23 s |
-  | 30 | 0.23 atm | 30 | 31 s |
-  | 60 | 0.25 atm | 58 (not the first 2) | 40 s |
-  | 70 | 0.20 atm | 67 (not the first 3) | 41 s |
-  | 80 | 0.24 atm | 76 (not the first 4) | 42 s |
-  | 100 | 0.22 atm | 95 (not the first 5) | 50 s |
+  | Wagons | Head's pipe as the cock shuts | Its lowest, for a moment | Wagons braked (ТЦ > 0.3) | Released after the cock is shut |
+  |---|---|---|---|---|
+  | 15 | −0.32 atm | 0.32 atm (10.5 s) | 15 | 15 s |
+  | 30 | −0.22 atm | 0.27 atm (1.2 s) | 30 | 22 s |
+  | 60 | −0.12 atm | 0.24 atm (2.3 s) | 57 (not the first 3) | 32 s |
+  | 100 | −0.06 atm | 0.27 atm (3.8 s) | 87 (not the first 13) | 36 s |
 
-  With 30 wagons and more the head's pipe is lowest when the wave of the
-  483s' additional discharges reaches the locomotive (1.2 s after the cock
-  opened with 30, 2.7 s with 70, 3.8 s with 100); the open cock's own
-  outflow hardly reaches the head in 7 s. That dip comes of the last few
-  discharges by the head, not of the train's length, so it goes 0.20–0.25
-  in no order of length. With 15 wagons the outflow itself reaches the
-  head, lowest as the cock shuts.
+  The head's needle stands at what the open cock's outflow brings to it:
+  in 10 s it reaches the head of a short train, of 60 wagons hardly. The
+  lowest, for a few tenths of a second, is the locomotive's own 483
+  starting its application with the additional discharge as the wave
+  reaches it, 0.24–0.27 whatever the length; the 394 has the pipe back
+  within 0.06–0.12 at once. Testers 2026-12-05 (ВЛ80с, 60 wagons, the
+  cock 7 s): the needle about 0.1 down where 0.22–0.23 was reckoned, as
+  measured here. The pipe's flow (its friction, the relay's feed) is as
+  the testers' numbers of 2026-12-04 set it; what the head's gauge should
+  show on a long train is asked of them. (2026-12-04's table, the cock
+  7 s, gave the moment's lowest: 0.20–0.25 for 30 to 100 wagons.)
 
-  In each the locomotives' 418 lights: their 483 starts an application
-  with its additional discharge while its ДТЦ is shut (30 wagons too).
+  In each the 418 of both sections lights: their 483s (the freight
+  locomotives' from the stock pack; without it, `--mount` the pack's
+  folder, the ВЛ80с has a 292 and no 418) start an application with the
+  additional discharge while their ДТЦ is shut. Each section's 418 holds
+  until its own ДТЦ opens (`CarState::sensor418`); the lamp ТМ in the
+  working cab lights by any section's (since 2026-12-05; until then by
+  its own section's alone, testers: not lit on a ВЛ80с's Т07). It needs
+  openRTS's cab brakes and the cab's 418 switched on.
 
   Until 2026-12-04 every wagon went into emergency, the head's pipe fell
   by 1.4 atm and the train was not released in 5 minutes. Osipov's
@@ -965,8 +1027,11 @@ remembered as `brakes_custom` (twelve figures).
 **openRTS's cab brakes over Brakes.dll** (2026-11-18, experimental; the
 Train window's "Brakes: Brakes.dll / openRTS" and "Brake numbers: as
 Brakes.dll / openRTS (from the books)", remembered as `own_brakes` and
-`brake_numbers`, openRTS and "as Brakes.dll" by default (before
-2026-11-22 Brakes.dll); with the
+`brake_numbers`, openRTS and the books' numbers by default (before
+2026-11-22 Brakes.dll; the numbers "as Brakes.dll" before 2026-12-05,
+when every player not on the RTS preset was moved to the books' once,
+and the server's own trains too: testers, the УР charged in II in 20 s,
+the real valve's 30-40); with the
 realistic air and "Trains with DLLs" not as RTS;
 `trainplugin::DllAirSetting::own_brakes`,
 docs/brakes-dll-replacement.md). openRTS's devices
@@ -1153,15 +1218,46 @@ The other two choices take the air after the valve from the model:
   own tells it by the sound codes 12 / 13 (MSTS's compressor on / off): from
   its 12 the compressor runs on to its 13 past the .eng's cut-out, at most
   1 atm over it and 10 atm (2026-11-22: the ВЛ10's DLL posts 12 at 7.5 and
-  13 at 9.0 atm; by the .eng's 8.7 its КТ-6 sounded for good). Since
+  13 at 9.0 atm; by the .eng's 8.7 its КТ-6 sounded for good). RTS's main
+  reservoir has no limit of its own (only the DLL's MainResRate moves it):
+  a DLL whose scripts start its compressor's loop by codes (below) is
+  followed by those codes only (its 12 / 13 may mean something else: the
+  ЧС2's 12 is a hiss, its compressor 103 / 104), past the .eng's cut-out
+  up to a safety valve of 10.5 atm, or 1 atm over the cut-out if higher
+  (2026-12-05: the ЧС4з's DLL stops its compressor at 10.0 atm; held at
+  its .eng's 8.71 + 1, its compressor sounded for good). Since
   2026-12-04 (testers: the compressor charged without its switch or
   converter on) the .eng's governor runs no car whose DLL runs its own:
   one whose sound scripts start a compressor's loop by discrete codes
   (12 / 13, the ЭП1's 101 / 102) charges only while its DLL's code says so,
   and one without such codes that has charged its main reservoir itself
   (MainResRate > 0, RTS's only compressor; the ЧС2's) only while it does.
-  The governor is left for DLLs that show neither (open: the ЭД9М's motor
-  cars, without such codes, still charge by it). An engine releasing its own brake (EngineFlags
+  A car with such codes charges also while its DLL's MainResRate is above
+  0 (the ЭД4М's `ed4m.dll` charges by it in its cab car with the ВУ on, its
+  12 never sounding). A multiple unit's car without such codes whose train
+  has a car with the same DLL that has them (the motor cars of the ЭР2Р,
+  ЭР2Т, ЭД2Т, ЭД4М, ЭД9М: their compressors are on the head and trailer
+  cars, the motor cars' .eng compressor a stand-in) charges only while its
+  own DLL does: since 2026-12-04 (testers: the ЭР2Р's, ЭР2Т's, ЭД2Т's,
+  ЭД4М's main reservoir charged as soon as the pantograph rose, the ВУ off
+  and the compressor silent; `ed4m.dll` sets no main switch). A multiple
+  unit's compressor cars (seats and such codes) run together while the
+  DLL of any car of their train with the same DLL charges, as its
+  governor's train wire has them. The governor is left for DLLs that show
+  none of this. A DLL's MainResRate counts as its charging only while the
+  sum over its car and the cars with the same DLL is above 0: the ВЛ10's
+  `vl10.dll` moves air between its sections by a pair of rates (-0.505 /
+  +0.495 after a hot start, its compressor off), and until 2026-12-05 the
+  section with +0.495 charged silently up to the safety valve. The horn
+  (the DLL's 8 / 9), the whistle (10 / 11) and the cab's blowdown buttons
+  held (NONFIXED, the hint «Продувка …») blow from the main reservoir of
+  the car driven (LocoFlags 1) as orifices to the atmosphere
+  (`simulation::air_use_rate`): the horn and the whistle 6 mm each (some
+  39 l/s at 9 atm; the ВЛ10's DLL takes 37.5 in RTS), a blowdown button
+  24 mm (some 630 l/s, as the 2ЭС4К's and the 2ЭС6's DLLs take). RTS takes
+  them by the DLL's MainResRate, which the realistic air does not; until
+  2026-12-05 they took no air (testers: the ВЛ10's main reservoir stood
+  through a long blowdown, its compressor never starting). An engine releasing its own brake (EngineFlags
   1, the 254 in I) vents its cylinder as in the RTS model, and, as RTS
   (`0x5031D8`), the bit is cleared once the cylinder is empty (bit 2 with
   the independent brake's): the ВЛ80Т's master sets its second section's
@@ -1205,7 +1301,7 @@ it also prints the emergency, service and release waves as Крылов measures
 them, §10: the train's length over the time from the handle to the last
 car's cylinder starting to fill, or to fall, and the speed along the
 wagons as before 2026-12-04; with `--realistic` also Т07, the last car's
-end cock open 7 s, every 2 s and after it is shut; the freight
+end cock open 10 s, every 2 s and after it is shut, which locomotive cars' 418 lit, and the valve held 30 s in I after a charge; the freight
 locomotives' 483 come from the stock pack, `--mount` a folder with
 `TRAINS/OPENRTS/STOCK/*.luau` from `packs/stock` when the tool runs
 outside the viewer's folder; the table below is of 2026-11-01's air):

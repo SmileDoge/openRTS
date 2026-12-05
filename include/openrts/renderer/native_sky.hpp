@@ -31,7 +31,7 @@ inline bool& native_sky() {
 }
 
 // The clouds' cover the player chose (0..1); below 0: the weather's (clear
-// 0.42, snow 0.85, rain 0.92). Read each frame.
+// 0.42, snow 0.95, rain 0.92). Read each frame.
 inline float& cloud_cover() {
     static float cover = -1.0f;
     return cover;

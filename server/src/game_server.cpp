@@ -270,6 +270,8 @@ struct GameServer::Train {
     std::u16string waiting_owner;           // given to this nick when he logs in (a placement put back)
     net::Bytes own_state;                   // its owner's openRTS's state of it (0x45FB), kept and given back
     std::int8_t last_sign = 0;              // the way it last moved (-1 rear first, +1 ahead, 0 never)
+    float motion_speed = 0.0f;              // its speed in its owner's last motion (0x45EE), along its car list
+    double motion_at = -1.0;                // when that came (server clock), -1 never
     std::uint8_t rear_cab = 0xFF;           // its openRTS driver's cab end (0x45EE), 0xFF unknown
     std::uint16_t cab_car = 0xFFFF;         // the car he drives from (0x45EE), 0xFFFF unknown
     // Its other owners (docs/train-owners.md; besides `owner`, whose openRTS
@@ -1570,6 +1572,10 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
                                       : trf("train %u driven from its front cab", static_cast<unsigned>(m->train)));
             }
             if (m->cab_car != 0xFFFF) t->cab_car = m->cab_car;
+            // Its speed now, for a coupling's "who came up" (the position's
+            // comes every 1.5 s).
+            t->motion_speed = m->speed;
+            t->motion_at = impl.now;
             if (std::abs(m->speed) > 0.01f) {
                 t->last_sign = m->speed < 0.0f ? -1 : 1;
                 t->backing_set.reset(); // moving, its way is what it does
@@ -1584,19 +1590,43 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         }
         return;
     }
-    // A car menu item done (0x45FE): to the other openRTS players.
+    // A car menu item done (0x45FE): to the other openRTS players. An
+    // uncoupling (the coupling's item 1) of another's train is asked of the
+    // train's own openRTS, which cuts it as its own cut; a train the server
+    // runs the server cuts here (as the console's cut), a player at its
+    // joint at its controls or not (testers 2026-12-04: a second driver's
+    // uncoupling went nowhere).
     if (id == P(Package::openrts_car_action)) {
+        if (const auto a = net::decode_openrts_car_action(body); a && a->coupling && a->item == 1) {
+            if (auto* t = impl.train(a->train); t && t->by_server) {
+                const std::uint32_t behind = a->front ? a->car : a->car + 1;
+                if (behind > 0 && behind < t->record.cars.size() && !t->moving()) {
+                    impl.note(trf("%s uncouples train %u before car %u", utf8(user->nick).c_str(), static_cast<unsigned>(a->train),
+                                  static_cast<unsigned>(behind + 1)));
+                    (void)cut_train(a->train, behind, 0, 0, 0);
+                }
+                return;
+            }
+        }
         const auto bytes = framed(id, body);
         for (auto& [uid, other] : impl.users)
             if (uid != user->id && other.playing && other.connection && other.openrts) transport_.send(other.connection, bytes);
         return;
     }
-    // A cab's doors from the engineer or a helper (0x45FD): to the other
-    // openRTS players (theirs take it for the train they are on).
+    // A cab's doors from the engineer or a helper (0x45FD): to the others at
+    // that train, only from one at it (its owner, one of its owners, a
+    // helper). To every openRTS player before 2026-12-05: a train's number
+    // given anew (the lowest free) left another player's game on its old
+    // train of that number, and the two cabs told each other their doors,
+    // which flapped two to five times a second (testers).
     if (id == P(Package::openrts_cab_doors)) {
+        const auto doors = net::decode_openrts_cab_doors(body);
+        const auto* t = doors ? impl.train(doors->train) : nullptr;
+        const auto at_train = [&](const User& u) { return t && (t->owner == u.id || t->owner_entry(u.id) || u.helping == doors->train); };
+        if (!t || !at_train(*user)) return;
         const auto bytes = framed(id, body);
         for (auto& [uid, other] : impl.users)
-            if (uid != user->id && other.playing && other.connection && other.openrts) transport_.send(other.connection, bytes);
+            if (uid != user->id && other.playing && other.connection && other.openrts && at_train(other)) transport_.send(other.connection, bytes);
         return;
     }
     // A train's passenger doors from its owner's openRTS (0x45FC): to the
@@ -2912,7 +2942,10 @@ bool GameServer::regroup_dlls(Train& t, const DllStates& states, const bool fres
         }
         auto& consist = t.dlls->consist();
         consist.set_air(trainplugin::DllAir::own_valve);
-        consist.set_own_brakes(true, false);
+        // The books' numbers, the players' default (2026-12-05; testers:
+        // with Brakes.dll's the УР charged in II in 20 s, the real valve's
+        // 30-40).
+        consist.set_own_brakes(true, true);
         consist.set_own_klub(true);
     }
     if (!states.empty()) {
@@ -3857,21 +3890,31 @@ bool GameServer::couple_trains(const std::uint32_t a_id, const std::uint32_t b_i
     auto* a = impl.train(a_id);
     auto* b = impl.train(b_id);
     if (!a || !b || a == b) return false;
-    // Two players' trains: the one that stood takes the other in, whoever's
-    // client told the coupling first (both clients send it, each naming its
-    // own train A); its driver goes on driving (testers 2026-12-02: the
-    // engine that came up from behind took the front one's driver's train).
-    // The sender then hears of it too, as when the other client was first.
-    // Only between openRTS players with the handover: an RTS client took the
-    // other train in itself and knows no way back (rts_server.exe: A takes B).
+    // Two players' trains: the one that came up is taken in by the other,
+    // whoever's client told the coupling first (both clients send it, each
+    // naming its own train A); the other's driver goes on driving (testers
+    // 2026-12-02: the engine that came up from behind took the front one's
+    // driver's train). Who came up: who closed on the coupling faster, each
+    // train's speed towards its coupled end, the freshest known (its
+    // owner's motion, else its position's): a pusher catching a moving
+    // train up came up too, though both move (testers 2026-12-04: a
+    // coupling at walking pace, or on the move, kept the 0.3 m/s rule's
+    // order of the messages). The sender then hears of it too, as when the
+    // other client was first. Only between openRTS players with the
+    // handover: an RTS client took the other train in itself and knows no
+    // way back (rts_server.exe: A takes B).
     const auto handover_player = [&](const std::uint32_t uid) {
         const auto u = impl.users.find(uid);
         return u != impl.users.end() && u->second.openrts && u->second.connection && (u->second.features & net::openrts_feature_handover) != 0;
     };
+    const auto closing = [&](const Train& t, const std::uint8_t end) {
+        float speed = t.record.pos ? t.record.pos->speed : 0.0f;
+        if (t.motion_at >= 0.0 && t.motion_at >= t.placed_at) speed = t.motion_speed;
+        return end == 1 ? speed : -speed;
+    };
     if (a->record.kind == kind_player && b->record.kind == kind_player && a->owner && b->owner && a->owner != b->owner &&
-        handover_player(a->owner) && handover_player(b->owner) && a->record.pos && b->record.pos &&
-        std::abs(a->record.pos->speed) > std::abs(b->record.pos->speed) + 0.3f) {
-        impl.note(trf("train %u stood: it takes in train %u", static_cast<unsigned>(b_id), static_cast<unsigned>(a_id)));
+        handover_player(a->owner) && handover_player(b->owner) && closing(*a, end_a) > closing(*b, end_b) + 0.02f) {
+        impl.note(trf("train %u came up to train %u: it is taken in", static_cast<unsigned>(a_id), static_cast<unsigned>(b_id)));
         return couple_trains(b_id, a_id, end_b, end_a, 0, sims_coupled);
     }
     const auto to_playing = [&](const net::Bytes& bytes, const std::uint32_t except) {
