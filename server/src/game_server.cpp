@@ -2935,7 +2935,10 @@ bool GameServer::regroup_dlls(Train& t, const DllStates& states, const bool fres
         }
         auto& consist = t.dlls->consist();
         consist.set_air(trainplugin::DllAir::own_valve);
-        consist.set_own_brakes(true, false);
+        // The books' numbers, the players' default (2026-12-05; testers:
+        // with Brakes.dll's the УР charged in II in 20 s, the real valve's
+        // 30-40).
+        consist.set_own_brakes(true, true);
         consist.set_own_klub(true);
     }
     if (!states.empty()) {

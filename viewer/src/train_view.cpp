@@ -49,6 +49,7 @@
 #include "rts_config.hpp"
 #include "ui_fonts.hpp"
 #include "ui_text.hpp"
+#include "brake_settings_ui.hpp"
 #include "profile_strip.hpp"
 #include "viewer_state.hpp"
 
@@ -1892,8 +1893,11 @@ void TrainView::load_brake_choices() {
     }
     if (!own_brakes_loaded_) {
         own_brakes_loaded_ = true;
+        // The settings' one-time changes first (the books' numbers after
+        // v0.58.0), as the start menu does: a run without it too.
+        (void)load_brake_settings();
         own_brakes_ = std::clamp(std::atoi(remembered("own_brakes").value_or("1").c_str()), 0, 1);
-        brake_numbers_ = std::clamp(std::atoi(remembered("brake_numbers").value_or("0").c_str()), 0, 1);
+        brake_numbers_ = std::clamp(std::atoi(remembered("brake_numbers").value_or("1").c_str()), 0, 1);
         own_klub_ = std::clamp(std::atoi(remembered("own_klub").value_or("1").c_str()), 0, 1);
         klub_map_ = remembered("klub_map").value_or("1") != "0";
         klub_objects_ = remembered("klub_objects").value_or("0") == "1";
@@ -2643,6 +2647,13 @@ void TrainView::split(const std::size_t unit_index, const std::size_t index, con
     const auto scenario_id = unit.activity_id;
     auto cut_train = unit.train->uncouple(index, close_cocks, keep_open);
     if (!cut_train) return;
+    // Couplers left open close again once the parts are 2 m apart
+    // (step_parted), whoever cut there. Until 2026-12-05 only the car
+    // menu's cut was followed: one from Track control's "Uncouple cars",
+    // the server's or another player's kept its couplers open for good, and
+    // the parts only pushed (testers: the ТУ2 and the ПВ40 coupled no more).
+    if (keep_open && index > 0 && index < unit.cars.size())
+        parted_.push_back({unit.cars[index - 1].key, unit.cars[index].key});
     Unit cut;
     cut.train = std::move(cut_train);
     const auto split_at = unit.cars.begin() + static_cast<std::ptrdiff_t>(index);
@@ -7534,8 +7545,6 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         if (std::abs(driven().speed()) > 0.1) {
             message_ = tr("stop the train to uncouple");
         } else {
-            if (!units_.empty() && index > 0 && index < units_.front().cars.size())
-                parted_.push_back({units_.front().cars[index - 1].key, units_.front().cars[index].key});
             split(0, index, true, true);
             message_ = trf("uncoupled before car %zu (end cocks closed)", static_cast<std::size_t>(index + 1));
         }
@@ -10365,13 +10374,12 @@ void TrainView::do_car_menu_item(const CarMenu& menu, const int id) {
         if (behind) train.set_car_flags(*behind, Flags::pipe_ends, front_bit, on);
     };
     switch (id) {
-    case 1: // Uncouple (0x469858 with the cocks as they are and the couplers not held open)
+    case 1: // Uncouple (RTS 0x469858: the cocks as they are, the couplers not held open; here held open till the parts are 2 m apart)
         if (!both) break;
         if (std::abs(train.speed()) > 0.1) {
             message_ = tr("stop the train to uncouple");
             break;
         }
-        parted_.push_back({unit->cars[*ahead].key, unit->cars[*behind].key});
         split(unit_index, *behind, false, true);
         message_ = trf("uncoupled before car %zu", static_cast<std::size_t>(*behind + 1));
         break;

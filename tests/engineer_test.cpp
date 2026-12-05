@@ -66,6 +66,34 @@ int main(int argc, char** argv) {
     const std::filesystem::path root = std::filesystem::path(argv[1]);
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
+    // The 750 mm ТУ2-155 (32 t, automatic couplers) backing onto a cut of
+    // five ПВ40 (10.5 t, DerailBufferForce 30 kN): it couples at 1-5 km/h
+    // (testers 2026-12-05, the files as theirs: they did not couple, their
+    // couplers left open for good by Track control's uncoupling).
+    if (const auto tu2 = formats::load_wagon(vfs, "750mm_TU2-155", "tu2-155", true),
+        pv40 = formats::load_wagon(vfs, "mdd_750_PV40", "mdd_750_PV40-6804", false);
+        tu2.ok() && pv40.ok()) {
+        for (const float kmh : {1.0f, 5.0f}) {
+            auto network = simulation::straight_test_track(3000.0);
+            simulation::Train cut(std::vector<simulation::CarSetup>(5, simulation::CarSetup{.definition = &pv40}));
+            simulation::Train engine(std::vector<simulation::CarSetup>{{.definition = &tu2}});
+            std::string error;
+            (void)cut.place(*network, 1, 1500.0, true, &error);
+            (void)engine.place(*network, 1, cut.front_end()->offset() + 0.5 + tu2.length, true, &error);
+            engine.add_velocity(-kmh / 3.6f);
+            std::array<simulation::Train*, 2> trains{&engine, &cut};
+            std::optional<simulation::ContactOutcome> outcome;
+            for (int i = 0; i < 600 && !outcome; ++i) {
+                for (const auto& r : simulation::resolve_contacts(trains)) outcome = r.outcome;
+                engine.step();
+                cut.step();
+            }
+            check(outcome == simulation::ContactOutcome::coupled && engine.cars().size() + cut.cars().size() == 6,
+                  kmh < 2.0f ? "ТУ2 backing onto five ПВ40 at 1 km/h: coupled" : "ТУ2 backing onto five ПВ40 at 5 km/h: coupled");
+        }
+    } else {
+        std::printf("no 750mm ТУ2-155 / ПВ40 here: their coupling not checked\n");
+    }
     // The 750 mm engines (gkl ТУ6Д-0318, ТУ6П-0022: automatic couplers,
     // 15 t, DerailBufferForce 40 kN) couple meeting at 2 km/h; at 7 km/h the
     // impact is over 40 kN, a collision, neither off the rails (testers

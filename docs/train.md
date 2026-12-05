@@ -150,9 +150,15 @@ In `openrts_simulation`, no rendering.
   `0x469ED8` coupling, `0x4FB8CC` pushing apart):
   - `uncouple(index, close_cocks, keep_open)`: the cars from `index` become
     a new train where they stand; hoses at the cut are disconnected. From
-    the menu RTS closes both end cocks (`0x4FECB0`) and keeps the couplers
-    open; a coupler break uncouples with the cocks open, so both parts vent
-    (10 atm/s at an open end) and brake ("Train damaged");
+    the menu RTS closes both end cocks (`0x4FECB0`) and does not hold the
+    couplers open. openRTS holds them open at a cut till the parts are 2 m
+    apart (testers 2026-11-21: a cut coupled again at once as the parts
+    touched), whoever cut: the car menu, Track control's "Uncouple cars",
+    the server, another player. Until 2026-12-05 only the car menu's cut
+    closed them again; the others' stayed open for good and the parts only
+    pushed (testers: the 750 mm ТУ2 and ПВ40). A coupler break uncouples
+    with the cocks open, so both parts vent (10 atm/s at an open end) and
+    brake ("Train damaged");
   - the brake pipe flows only through connected hoses and open cocks
     (`pipe_ends`, ts.h flags byte 2);
   - `resolve_contacts()`: ends meeting within the step couple when both
@@ -978,8 +984,11 @@ remembered as `brakes_custom` (twelve figures).
 **openRTS's cab brakes over Brakes.dll** (2026-11-18, experimental; the
 Train window's "Brakes: Brakes.dll / openRTS" and "Brake numbers: as
 Brakes.dll / openRTS (from the books)", remembered as `own_brakes` and
-`brake_numbers`, openRTS and "as Brakes.dll" by default (before
-2026-11-22 Brakes.dll); with the
+`brake_numbers`, openRTS and the books' numbers by default (before
+2026-11-22 Brakes.dll; the numbers "as Brakes.dll" before 2026-12-05,
+when every player not on the RTS preset was moved to the books' once,
+and the server's own trains too: testers, the УР charged in II in 20 s,
+the real valve's 30-40); with the
 realistic air and "Trains with DLLs" not as RTS;
 `trainplugin::DllAirSetting::own_brakes`,
 docs/brakes-dll-replacement.md). openRTS's devices

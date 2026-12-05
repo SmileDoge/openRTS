@@ -149,7 +149,11 @@ openRTS around a running Brakes.dll, as now, is what this replaces.
   works breaks. Brakes.dll stays the default until testers have had
   openRTS's on the ЭД9М and the ЭП20.
 - **A second setting, its numbers** (the user's, 2026-11-18): "as
-  Brakes.dll" (the default) or "openRTS".
+  Brakes.dll" or "openRTS" (the books'). The books' are the default since
+  2026-12-05 (the user's; testers: with Brakes.dll's the УР charged in II
+  in 20 s, the real valve's 30-40). Every player not on the RTS preset was
+  moved to them once (`brake_defaults` 2), and the server's own trains
+  take them too.
   - With openRTS's brakes it picks the coefficients: the rates, the
     pressures, the times.
   - "As Brakes.dll" takes them from `docs/reverse/brakes-dll.md` §10.

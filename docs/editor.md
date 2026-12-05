@@ -356,7 +356,7 @@ from a `.s`:
 
 ```
 <Documents>/openRTS/Projects/<Name>/   by default; any folder will do
-  project.json5   name, route id, first tile, mounts (ORTSAddMountRoutePath), where to build, converted_from
+  project.json5   name, route id, first tile, mounts (ORTSAddMountRoutePath), where to build, converted_from, folders for dropped files by type
   Scenes/         route.scene.json5, tiles/<x>_<z>.scene.json5, (stage 4) track.scene.json5
   Content/        what ROUTES/<id>/ holds: SHAPES, TEXTURES (+seasons/NIGHT), TERRTEX, ENVFILES, SOUND, MATERIALS,
                   own Models/, Textures/, raw MSTS data (TDB, tsection.dat, sigcfg/sigscr, PATHS, ACTIVITIES, TILES …)
@@ -413,7 +413,32 @@ imported when loaded. There is no tool from a built route to a project.
 - outside content (GLOBAL, TRAINS, packs) read-only;
 - import settings edited in the inspector.
 
+**Files dropped in from Explorer** (the user's wish, 2026-12-05;
+`glfwSetDropCallback`):
+- **Onto "Assets":** copied into the folder open there (or the one under
+  the cursor), then imported as any new file. Folders are copied whole.
+  The originals stay where they were.
+- **Together with what they need:** a `.gltf` with its `.bin` and the
+  textures its URIs name (their relative paths kept); a `.s` with its
+  `.sd`, `.openrts` and `.material.json5` and, when asked, the textures
+  it names from the folder's `../TEXTURES`. What is missing is listed in
+  the log; the file is imported anyway.
+- **A name taken:** a window with "Replace", "Keep both" (a number added)
+  and "Skip", and "For all" when several are dropped.
+- **Onto the game view (Edit):** copied into the folder by type
+  (`Content/Models`, `Textures`, `Sounds`, `Scripts`, … as set in the
+  project) and, for a model, placed as one dragged from "Assets": the
+  ghost on the ground under the cursor once its import is done.
+- **From inside the project:** not copied, only chosen in "Assets".
+- **Unknown types:** copied as "Other" (bytes), with a line in the log.
+- The copying and the import go in the background, their progress in
+  the status bar. Placing the model is one undo step; the copied files
+  stay (deleted in "Assets").
+
 **Tests:**
+- a `.gltf` dropped: its `.bin` and textures copied beside it, the model
+  imported;
+- a name taken: "Keep both" gives a numbered copy, "Skip" leaves the old;
 - one file changed: one output built again;
 - a new importer version builds its outputs again;
 - the atomic write survives a killed process;
@@ -564,7 +589,8 @@ TEXTURES with the seasons and night, TERRTEX, ENVFILES, SOUND, MATERIALS.
 - Grouping, F2 renames, "hide" and "lock" (the editor's only), F goes to
   the chosen objects.
 - A model is dragged from "Assets" into the view: a ghost on the ground,
-  let go and it is placed, Esc cancels.
+  let go and it is placed, Esc cancels. One dragged in from Explorer
+  is copied into the project first (2.3, "Files dropped in").
 - An object moved into another tile goes into that tile's scene with the
   same id.
 

@@ -367,7 +367,10 @@ yet. Each stage ends with something that runs and is checked:
    servers make their own panels with simple logic, as Garry's Mod's VGUI:
    a server plugin can send one to a player and get its buttons back as
    events, e.g. role play forms. Client scripts only ever run in a sandbox:
-   no files, no network, never driving the train.
+   no files, no network, never driving the train. Planned in detail
+   (2026-12-05): `scripting.md`, "Windows and screens: RmlUi": windows,
+   the server's forms, and screens on cabs' and the world's surfaces
+   through one client API.
 
 **Still to reverse for it.** Every package is catalogued with its payload
 (2026-11-05, `reverse/multiplayer-protocol.md`). Left UNKNOWN:
@@ -545,6 +548,32 @@ What the openRTS tier means:
   keep RTS's logic (`sigcfg.dat`, `sigscr.dat`); signals of openRTS's own
   come later, as an experiment. GPU grass at any time (it needs no new
   content).
+- **The common order of the editor, the network and the mods** (the user,
+  2026-12-05: the editor first, the mods after it; players ask for the
+  editor, mods can wait):
+  1. The base: the reflection (`describe()`: fields and properties) and
+     the `scene` module, the editor's 2.1; the cars' existing components
+     (doors, lights, pantographs, cargo) described with it.
+  2. The editor's stages 1 and 2: the shell; the representation of its
+     own with the render's parity; projects and building; `RouteContent`;
+     the converter.
+  3. The editor's stage 3: objects and terrain.
+  4. The network's stage 2: replicated fields on the cars' components
+     (`scripting.md`, "Replication"), `openrts_car_view` its first user.
+     It needs only step 1, so it comes earlier if the network game asks
+     for it.
+  5. The editor's stages 4 and 5: track, the objects on the track.
+  6. Mods, stages 1 and 2 (`scripting.md`, "Mods and their API"): the
+     Luau base, server mods.
+  7. Mods, stage 3: client mods and RmlUi (windows, the server's forms,
+     cabs' screens), once the open question of data from others is
+     settled.
+  8. Mods, stage 4: Luau components in the editor's inspector.
+  9. Mods, stage 5: train modules.
+
+  Later: the mods' stage 6, mods in C++, UDP for more than the positions
+  if losses show. The testers' fixes go on between the steps; each step
+  ends in a release.
 
 ## Left to do outside multiplayer (2026-11-04)
 
@@ -601,6 +630,11 @@ loads. LuaJIT, planned before, is dropped. Done so far: the VM with its
 sandbox and time limit, and the first module, the brake distributor
 (`ORTSBrakeDistributor`) with its stand (`openrts-brake-stand`). The text
 below still says LuaJIT where it was written for it; the plan carries over.
+
+**The mods' API as a whole** (2026-12-05): server and client mods, the
+modules (world, trains, track, objects, components, render, ui…), Luau
+components on objects, one description of types in C++ —
+`scripting.md`, "Mods and their API". Train plugins are its stage 5.
 
 **How it fits:**
 - one more implementation of the plugin interface (`train_plugin.h`), as

@@ -1880,7 +1880,7 @@ private:
     // (docs/brakes-dll-replacement.md). Remembered as own_brakes and
     // brake_numbers.
     int own_brakes_ = 0;
-    int brake_numbers_ = 0;
+    int brake_numbers_ = 1;
     bool own_brakes_loaded_ = false;
     // The Train window's "КЛУБ": Brakes.dll's (0) or openRTS's (1)
     // (docs/brakes-dll-replacement.md, step 3); remembered as own_klub.

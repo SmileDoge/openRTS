@@ -98,6 +98,10 @@ struct Light final : scene::Component {
     nothing).
 - The metadata (label, unit, range) is only for the inspector; the file
   holds names and values.
+- The plan of the mods' API (2026-12-05) grows `fields()` into one
+  description of a type (fields, properties, methods, events) that the
+  Luau scripts use too, and adds components written in Luau
+  (`scripting.md`, "Mods and their API").
 
 ## The file
 
