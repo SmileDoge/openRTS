@@ -213,6 +213,14 @@ void test_system() {
     std::string error;
     check(train.place(*network, 1, 500.0, true, &error), "train placed: " + error);
     const simulation::Train* trains[] = {&train};
+    // Just put down, before its first step: taken in by take_new with no
+    // time passing, the signal ahead known at once (the DLLs' first step);
+    // once known, take_new does nothing.
+    check(!system.ahead(train).valid, "a train just put down: no signal ahead before the signals take it");
+    check(system.take_new(trains), "take_new runs for a train it has not seen");
+    check(system.ahead(train).valid && system.ahead(train).object == 0 && system.ahead(train).aspect == SignalAspect::clear_2,
+          "after take_new the train sees the first signal at CLEAR_2");
+    check(!system.take_new(trains), "take_new does nothing for a train it knows");
     system.update(trains, simulation::train_step);
     check(system.heads()[2].aspect() == SignalAspect::approach_1, "last signal: APPROACH_1 (nothing beyond)");
     check(system.heads()[1].aspect() == SignalAspect::clear_2, "middle signal: CLEAR_2");

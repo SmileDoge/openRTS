@@ -62,6 +62,23 @@
 namespace openrts::game {
 namespace {
 
+#ifdef _WIN32
+// MVer = 1 in RTS's registry key (core::registry_mver) by reg.exe with an
+// administrator's rights: Windows asks for them; then a wait for it.
+void set_mver_elevated() {
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof info;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = L"runas";
+    info.lpFile = L"reg.exe";
+    info.lpParameters = L"add \"HKLM\\SOFTWARE\\Microsoft\\Microsoft Games\\Train Simulator\\1.0\" /v MVer /t REG_DWORD /d 1 /f /reg:32";
+    info.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&info) || info.hProcess == nullptr) return;
+    WaitForSingleObject(info.hProcess, 15000);
+    CloseHandle(info.hProcess);
+}
+#endif
+
 // A greyed note under a setting, wrapped at the window's (or the column's)
 // edge: the long ones ran past it (testers 2026-11-30, the start menu and
 // the settings cut at their edges).
@@ -271,6 +288,10 @@ struct Launcher::State {
     viewer::WindowMode window_mode = viewer::WindowMode::windowed; // the game's window ("window_mode"), shared with its panel
     std::string status;
     bool registry_missing = false; // "From the registry" found nothing
+    // MVer = 1 in RTS's registry key (core/installation.hpp), read once;
+    // "Set MVer" pressed and still not 1.
+    std::optional<std::optional<bool>> mver;
+    bool mver_failed = false;
     Tab tab = Tab::single;
     bool select_tab = true; // the tab bar is told to show `tab` on the next frame
     // Network play: the server ("host[:port]", port 800 when none is given),
@@ -1552,6 +1573,20 @@ void Launcher::State::draw_settings(const float height) {
             warning(tr("There is no ROUTES folder here: give the RTS folder."));
         }
         if (registry_missing) warning(tr("Windows's registry names no RTS folder with ROUTES (Microsoft Games\\Train Simulator\\1.0, Path)."));
+#ifdef _WIN32
+        // The game sets MVer at its start where its rights let it; without
+        // them, here, with the ones Windows asks for.
+        if (!mver) mver = core::registry_mver();
+        if (*mver == false) {
+            warning(tr("RTS's registry key has no MVer = 1: without it traction motors trip on some trains."));
+            if (ImGui::Button(tr("Set MVer = 1 (Windows asks for an administrator's rights)"))) {
+                set_mver_elevated();
+                mver = core::registry_mver();
+                mver_failed = *mver != true;
+            }
+            if (mver_failed) warning(tr("MVer was not set (the rights not given?)."));
+        }
+#endif
         ImGui::Spacing();
         ImGui::SeparatorText(tr("Sound"));
         if (begin_form("##sound_form", label_width)) {

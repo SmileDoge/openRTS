@@ -226,6 +226,43 @@ void SoundInstance::stop(VoiceSink& sink) {
     has_previous_ = false;
 }
 
+void SoundInstance::queue_codes(const std::span<const std::uint32_t> codes) {
+    std::vector<std::uint32_t> incoming(codes.begin(), codes.end());
+    incoming.insert(incoming.end(), posted_.begin(), posted_.end());
+    posted_.clear();
+    const auto kept = pass_pairs(incoming);
+    queued_.insert(queued_.end(), kept.begin(), kept.end());
+    if (queued_.size() > 96) queued_.erase(queued_.begin(), queued_.end() - 96);
+}
+
+void SoundInstance::hold(const std::span<const std::uint32_t> codes, VoiceSink& sink) {
+    if (active_) {
+        if (!trace_.empty()) note(SIZE_MAX, "group off (held by its owner)");
+        stop(sink);
+    }
+    // Only the codes this group hears (a discrete trigger's, a pair's): a
+    // DLL's library posting its other codes every step pushed the
+    // whistle's Off out of the 96 places within two seconds. Not so for
+    // an inactive group (update): its passed codes go over the network,
+    // where the other client may pick another group of the script.
+    std::vector<std::uint32_t> heard;
+    for (const auto code : codes) {
+        bool listened = false;
+        for (const auto& stream : streams_) {
+            for (const auto& trigger : stream.definition->triggers)
+                if (trigger.kind == SoundTriggerKind::discrete && trigger.code == code) listened = true;
+            if (listened) break;
+        }
+        for (const auto& pair : group_->trigger_pairs) {
+            if (listened) break;
+            for (const auto* list : {&pair.on, &pair.off, &pair.halt})
+                if (std::find(list->begin(), list->end(), code) != list->end()) listened = true;
+        }
+        if (listened) heard.push_back(code);
+    }
+    queue_codes(heard);
+}
+
 void SoundInstance::activate(const SoundInputs& inputs, VoiceSink& sink) {
     active_ = true;
     activating_ = true;
@@ -732,12 +769,7 @@ void SoundInstance::update_streams(const float dt, const SoundInputs& raw_inputs
             // the queue with repeats in seconds, and a fan started in the cab
             // was gone from it when the engineer stepped out (testers
             // 2026-11-25: no fans outside after turning them off and on).
-            std::vector<std::uint32_t> incoming(inputs.discrete.begin(), inputs.discrete.end());
-            incoming.insert(incoming.end(), posted_.begin(), posted_.end());
-            posted_.clear();
-            const auto kept = pass_pairs(incoming);
-            queued_.insert(queued_.end(), kept.begin(), kept.end());
-            if (queued_.size() > 96) queued_.erase(queued_.begin(), queued_.end() - 96);
+            queue_codes(inputs.discrete);
             return;
         }
         activate(inputs, sink);

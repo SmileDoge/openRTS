@@ -5,6 +5,7 @@
 #include <openrts/net/placement.hpp>
 #include <openrts/core/profile.hpp>
 
+#include <openrts/renderer/car_box_shape.hpp>
 #include <openrts/renderer/photometric.hpp>
 #include <openrts/renderer/route_space.hpp>
 
@@ -166,6 +167,9 @@ struct TrainView::Car {
     std::string file;    // its .eng / .wag stem in the folder (situations)
     bool engine = false; // an .eng
     bool flipped = false;
+    // Its files are not here: a stand-in (formats::stand_in_wagon) drawn as
+    // a dark box (renderer car_box_shape.hpp), a network game's train.
+    bool stand_in = false;
     std::future<renderer::StreamedModelAsset> loading;
     bool requested = false;
     bool fitted = false;
@@ -959,7 +963,8 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
 
 std::string TrainView::make_unit_from(std::string name, const std::vector<formats::ConsistEntry>& entries, Unit& unit,
                                       std::vector<std::unique_ptr<formats::WagonDefinition>>& stock,
-                                      const std::vector<std::uint32_t>& keys) const {
+                                      const std::vector<std::uint32_t>& keys,
+                                      const std::vector<std::array<float, 4>>& stand_ins) const {
     std::vector<Car> cars;
     std::vector<simulation::CarSetup> setups;
     std::vector<std::uint32_t> made_keys; // ids this call gave
@@ -967,6 +972,16 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
     for (const auto& entry : entries) {
         auto wagon = std::make_unique<formats::WagonDefinition>(
             formats::load_wagon(*vfs_, entry.folder, entry.name, entry.engine, stock_rules()));
+        // Not here, in a network game's train: a stand-in of its size.
+        bool stand_in = false;
+        if (const auto k = cars.size(); !wagon->ok() && k < stand_ins.size()) {
+            const auto& size = stand_ins[k];
+            std::cout << trf("train \"%s\" car %zu: %s/%s is not here (%s): a dark box of its size in its place", name.c_str(), k + 1,
+                             entry.folder.c_str(), entry.name.c_str(), wagon->error.c_str())
+                      << std::endl;
+            wagon = std::make_unique<formats::WagonDefinition>(formats::stand_in_wagon(size[0], size[1], size[2], size[3]));
+            stand_in = wagon->ok();
+        }
         if (!wagon->ok()) {
             // Not made: the ids given to its cars so far were never a car's.
             for (const auto key : made_keys) car_registry_.release(simulation::CarId{key});
@@ -1035,6 +1050,11 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
             }
         }
         car.shape = core::VirtualPath::parse("TRAINS/TRAINSET/" + entry.folder + "/" + wagon->shape).value_or(core::VirtualPath{});
+        car.stand_in = stand_in;
+        if (stand_in) {
+            car.shape = core::VirtualPath::parse(renderer::car_box_path(wagon->width, wagon->height, wagon->length))
+                            .value_or(core::VirtualPath{});
+        }
         setups.push_back({.definition = wagon.get(),
                           .id = simulation::CarId{car.key},
                           .flipped = entry.flipped,
@@ -4632,7 +4652,7 @@ std::uint64_t TrainView::add_unit(const PlacedTrain& placed, const bool remote, 
     }
     Unit unit;
     std::vector<std::unique_ptr<formats::WagonDefinition>> stock;
-    if (auto problem = make_unit_from(placed.name, placed.cars, unit, stock, placed.keys); !problem.empty()) {
+    if (auto problem = make_unit_from(placed.name, placed.cars, unit, stock, placed.keys, placed.stand_ins); !problem.empty()) {
         if (error) *error = std::move(problem);
         return 0;
     }
@@ -7080,6 +7100,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     const SceneInput& input = car_menu_ ? menu_input : given_input;
     frame_elapsed_ = elapsed;
     keyboard_ = given_input.keyboard;
+    pad_keys_ = given_input.pad_keys;
     if (helper_enter_pending_ && helping_ && cab_) {
         helper_enter_pending_ = false;
         set_engineer(true);
@@ -7694,6 +7715,9 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     }
     step_end_cock_tests(elapsed);
 
+    // The trains put down by now known to the signals before any steps
+    // (set_signal_intake): also while time stands (the loading screen).
+    if (signal_intake_) signal_intake_(trains());
     accumulator_ += (std::min)(elapsed, 0.25f);
     while (accumulator_ >= simulation::train_step) {
         accumulator_ -= simulation::train_step;
@@ -9565,6 +9589,17 @@ std::string TrainView::air_report() const {
                 std::snprintf(line, sizeof line, " (cab: lamps %d%d%d, ТМ %d, %.0f V %.1f A)", r.lamp_ep_on ? 1 : 0, r.lamp_ep_hold ? 1 : 0,
                               r.lamp_ep_brake ? 1 : 0, r.lamp_pipe ? 1 : 0, r.ep_volts, r.ep_amps);
                 text += line;
+                // The lamp ТМ as the cab shows it (cab_state's displays: BR_LAMPTM).
+                if (unit.train == units_.front().train && c.definition->engine) {
+                    if (const auto* shown = cab_state(i)) {
+                        for (const auto& ids : brakes_parameters_of(*c.definition->engine).cabs) {
+                            if (ids.lamp_pipe < 0 || static_cast<std::size_t>(ids.lamp_pipe) >= shown->displays.size()) continue;
+                            std::snprintf(line, sizeof line, " [shown ТМ %d: %u]", ids.lamp_pipe,
+                                          shown->displays[static_cast<std::size_t>(ids.lamp_pipe)].state);
+                            text += line;
+                        }
+                    }
+                }
             }
         }
     }
@@ -11318,6 +11353,7 @@ void TrainView::feed_world(const Unit& unit) {
     world.day_time = day_time_;
     world.night = night_;
     world.keyboard = keyboard_;
+    world.pad_keys = keyboard_ ? pad_keys_ : std::vector<std::uint8_t>{};
     world.rear_desk = at_rear_desk();
     world.cab_windows.clear();
     if (cab_ && engineer_car_ == cab_car_)
@@ -11946,6 +11982,20 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
                                                                  glm::radians(std::clamp(s.angle, 0.5f, 89.0f)),
                                                                  glm::pow(glm::vec3{r, g, b}, glm::vec3{2.2f}));
             beam.light.photometric = glm::vec4{glm::vec3{photometric} * level, photometric.w};
+            // openRTS: a short light source the content puts well off the
+            // car is a buffer light's pool for RTS's lighting, not a lamp; it
+            // lights surfaces as in RTS, but its beam is not seen in the
+            // falling snow or rain (the VL80s' "луч БФ", reach 10 m, at
+            // 4.9 m high and 6 m ahead of its cab: two cones above the
+            // headlight, testers 2026-12-05). RTS has no lit air. Across
+            // TRAINSET the type 1 lights off the car reach 10..15 m (buffer
+            // lights, 3200) or 90..300 m (headlights put ahead, 3900, kept).
+            if (const auto& d = *car.definition; d.length > 0.0f && s.radius < 30.0f) {
+                constexpr float margin = 1.0f;
+                beam.light.in_air = std::abs(s.position[2]) <= 0.5f * d.length + margin
+                                 && (d.width <= 0.0f || std::abs(s.position[0]) <= 0.5f * d.width + margin)
+                                 && (d.height <= 0.0f || s.position[1] <= d.height + margin);
+            }
             beam.distance = glm::distance(eye, at);
             beams.push_back(beam);
         }
@@ -12911,10 +12961,15 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
     for (auto& aux : car.aux_sounds) {
         const auto& library = libraries[aux.library];
         auto* pending = aux.library < sounds_of(car).aux_triggers.size() ? &sounds_of(car).aux_triggers[aux.library] : nullptr;
+        const auto codes = pending ? std::span<const std::uint32_t>(*pending) : std::span<const std::uint32_t>(none);
         // F3 (the view from the first or last car) of the driven train: the
-        // cab's ЭПК whistle all the same, a little quieter.
+        // cab's ЭПК whistle all the same, a little quieter. Made with the
+        // first update and held (SoundInstance::hold) out of that view, the
+        // codes kept: a whistle started in the cab sounds in F3, and one
+        // released in the cab no longer goes on there (testers 2026-12-05,
+        // the ЭП20's БЛОК: silent in the cab, whistling outside for ever).
         const bool car_view = player_train && car_view_ != CarView::off && i == cab_car_ && library.sound_single_wagon;
-        if (car_view) {
+        if (player_train && library.sound_single_wagon) {
             if (!aux.alerts_tried) {
                 aux.alerts_tried = true;
                 aux.alert_script = epk_alert_script(*aux.script);
@@ -12927,7 +12982,7 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
                                                                         static_cast<std::uint32_t>(7919u * (i + 1) + aux.library));
                 }
             }
-            if (aux.alerts) {
+            if (aux.alerts && car_view) {
                 audio::SoundInputs heard = exterior;
                 heard.camera = audio::SoundCamera::cab;
                 heard.at_listener = true;
@@ -12935,13 +12990,18 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
                 heard.gain = 0.6f;
                 heard[formats::SoundVariable::distance] = 0.0f;
                 heard.events = {};
-                heard.discrete = pending ? std::span<const std::uint32_t>(*pending) : std::span<const std::uint32_t>(none);
+                heard.discrete = codes;
                 aux.alerts->update(elapsed, heard, sound);
+            } else if (aux.alerts) {
+                aux.alerts->hold(codes, sound);
             }
-        } else if (aux.alerts && aux.alerts->active()) {
-            aux.alerts->stop(sound);
         }
-        if (library.sound_single_wagon && !in_car) {
+        // Made before it is first heard: a SingleWagon library's sound with
+        // the camera out of its car is held (SoundInstance::hold), its codes
+        // kept for when he is back, not dropped (an ЭПК whistle released
+        // outside went on in the cab). A train nobody drives or helps on
+        // has none: no one comes into its cab.
+        if (library.sound_single_wagon && !in_car && !player_train && !helped) {
             if (aux.instance && aux.instance->active()) aux.instance->stop(sound);
             if (pending) pending->clear();
             continue;
@@ -12962,6 +13022,11 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
             if (sound_trace())
                 aux.instance->set_trace((u == 0 ? std::string() : "train " + std::to_string(u + 1) + " ") + "car " + std::to_string(i + 1)
                                         + " " + car.definition->name + " library " + library.name);
+        }
+        if (library.sound_single_wagon && !in_car) {
+            aux.instance->hold(codes, sound);
+            if (pending) pending->clear();
+            continue;
         }
         audio::SoundInputs inputs = exterior;
         inputs.camera = player_train || helped ? sound_camera() : audio::SoundCamera::external;
@@ -13140,6 +13205,7 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
     OPENRTS_ZONE("trains: submit");
     screen_batches_.clear();
     screen_planes_.clear();
+    drawn_cars_.clear();
     cab_to_scene_.reset();
     cab_focus_.reset();
     cab_room_.reset();
@@ -13176,6 +13242,10 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                 }
                 continue;
             }
+        }
+        if (model) {
+            const auto box = model->bounds();
+            drawn_cars_.push_back({.key = car.key, .transform = transform, .low = box.min, .high = box.max});
         }
         const auto* inside = viewing_inside() && &unit == &units_.front() && i == engineer_car_ ? engineer_cab() : nullptr;
         if (inside) {

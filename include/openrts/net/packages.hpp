@@ -166,6 +166,13 @@ enum class Package : std::uint16_t {
     // server -> consoles: the routes without a train (the ДСП console's
     // step 4а, net::ConsoleFreeRoute). 2026-12-03.
     openrts_console_free_routes = 0x45E1,
+    // server -> consoles: why the queue's segments wait (the ДСП console's
+    // queue, net::ConsoleSegmentWait). 2026-12-05.
+    openrts_console_segment_waits = 0x45E0,
+    // Chat and voice between openRTS players and dispatchers (net/voice.hpp,
+    // 2026-12-06): both ways through the server.
+    openrts_chat = 0x45DF,
+    openrts_voice = 0x45DE,
     // Between openRTS's server and openRTS players (docs/net.md, "Players
     // and helpers"); a player sends them only after the server's hello.
     openrts_hello = 0x45F4,   // player -> server after the snapshot, the server's answer back: both are openRTS

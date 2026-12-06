@@ -794,27 +794,37 @@ built, against the proposal below:
   carrying the brake wave as in a service application; the 394 keeps
   feeding, so the head's gauge moves much less than the tail's. Measured
   with `openrts-train-check --charge … --realistic` (ВЛ80с, gondolas, the
-  freight locomotives' 483 from the stock pack; the cock open 10 s,
-  2026-12-05):
+  freight locomotives' 483 from the stock pack; the cock open 10 s; the
+  395's relay as stiff as since the evening of 2026-12-05, below):
 
-  | Wagons | Head's pipe as the cock shuts | Its lowest, for a moment | Wagons braked (ТЦ > 0.3) | Released after the cock is shut |
+  | Wagons | Head's pipe as the cock shuts | Its lowest | Wagons braked (ТЦ > 0.3) | Every cylinder below 0.4 again, from the opening |
   |---|---|---|---|---|
-  | 15 | −0.32 atm | 0.32 atm (10.5 s) | 15 | 15 s |
-  | 30 | −0.22 atm | 0.27 atm (1.2 s) | 30 | 22 s |
-  | 60 | −0.12 atm | 0.24 atm (2.3 s) | 57 (not the first 3) | 32 s |
-  | 100 | −0.06 atm | 0.27 atm (3.8 s) | 87 (not the first 13) | 36 s |
+  | 15 | −0.50 atm | 0.50 atm (10.5 s) | 15 | 31 s |
+  | 30 | −0.35 atm | 0.36 atm (11.7 s) | 30 | 39 s |
+  | 60 | −0.19 atm | 0.27 atm (2.3 s, for a moment) | 60 | 48 s |
+  | 100 | −0.09 atm | 0.28 atm (3.7 s, for a moment) | 96 (100 after it) | 64 s |
 
-  The head's needle stands at what the open cock's outflow brings to it:
-  in 10 s it reaches the head of a short train, of 60 wagons hardly. The
+  The head's needle stands at what the open cock's outflow and the 395's
+  relay bring it to: the relay feeds the pipe by its fall below the УР
+  (`relay_gain` in `realistic_air.cpp`, m³/(s·atm)). On a long train the
   lowest, for a few tenths of a second, is the locomotive's own 483
   starting its application with the additional discharge as the wave
-  reaches it, 0.24–0.27 whatever the length; the 394 has the pipe back
-  within 0.06–0.12 at once. Testers 2026-12-05 (ВЛ80с, 60 wagons, the
-  cock 7 s): the needle about 0.1 down where 0.22–0.23 was reckoned, as
-  measured here. The pipe's flow (its friction, the relay's feed) is as
-  the testers' numbers of 2026-12-04 set it; what the head's gauge should
-  show on a long train is asked of them. (2026-12-04's table, the cock
-  7 s, gave the moment's lowest: 0.20–0.25 for 30 to 100 wagons.)
+  reaches it. Testers 2026-12-05 (ВЛ80с, 60 wagons, the cock 7 s): the
+  needle went about 0.1 down; it should fall 0.22–0.23 and stay there
+  while the cock is open, and the 418 did not light. The relay was then
+  stiffer (0.40, till the evening of 2026-12-05): 60 wagons' head stood
+  0.12 down as the cock shut after 10 s, 15 wagons' 0.32, 100 wagons'
+  0.06, and 3 to 13 wagons at the head did not brake. At 0.25 the 60
+  wagons' head is 0.17 down after 7 s and 0.19–0.20 after 10 s (0.27 if
+  the cock is left open half a minute: the fall comes on to the head
+  over seconds as the pipe's friction lets it), the whole train brakes,
+  and the locomotive's 483 starts (its 418 lights) the surer. The rest
+  moves by a few per cent (60 wagons, `--charge`): a service step's last
+  wagon brakes at 4.0 s (3.8), full service fills the last one to 90 %
+  in 24.0 s (22.7), II releases it in 37.5 s (37.3), the tail charges
+  to 4.5 in 322 s (306); the head's pipe from empty to 4.5 in 14 s, not
+  2. (2026-12-04's table, the cock 7 s, gave the moment's lowest:
+  0.20–0.25 for 30 to 100 wagons.)
 
   In each the 418 of both sections lights: their 483s (the freight
   locomotives' from the stock pack; without it, `--mount` the pack's

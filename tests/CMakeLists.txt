@@ -602,6 +602,13 @@ openrts_copy_wgpu_runtime(openrts_handover_merge_test)
 target_link_libraries(openrts_handover_merge_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.handover_merge COMMAND openrts_handover_merge_test)
 
+# The gamepad as the keyboard and the mouse (viewer/src/gamepad.cpp).
+add_executable(openrts_gamepad_test gamepad_test.cpp)
+openrts_configure_target(openrts_gamepad_test)
+openrts_copy_wgpu_runtime(openrts_gamepad_test)
+target_link_libraries(openrts_gamepad_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.gamepad COMMAND openrts_gamepad_test)
+
 add_executable(openrts_savpe_test savpe_test.cpp)
 openrts_configure_target(openrts_savpe_test)
 target_link_libraries(openrts_savpe_test PRIVATE openrts_simulation)
@@ -629,6 +636,12 @@ openrts_configure_target(openrts_dynamic_track_test)
 target_link_libraries(openrts_dynamic_track_test PRIVATE openrts_renderer openrts_formats openrts_core glm::glm)
 add_test(NAME openrts.dynamic_track COMMAND openrts_dynamic_track_test)
 
+# A car whose files are not here: its stand-in and its dark box.
+add_executable(openrts_stand_in_car_test stand_in_car_test.cpp)
+openrts_configure_target(openrts_stand_in_car_test)
+target_link_libraries(openrts_stand_in_car_test PRIVATE openrts_renderer openrts_formats openrts_core glm::glm)
+add_test(NAME openrts.stand_in_car COMMAND openrts_stand_in_car_test)
+
 # The ZDS converter's RTS route: main tracks fitted, written, read back and walked.
 add_executable(openrts_zds_rts_route_test zds_rts_route_test.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/layout.cpp
                ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/route_writer.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/location.cpp
@@ -648,3 +661,8 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_test PRIVATE openrts_editor openrts_mcp openrts_core)
     add_test(NAME openrts.editor COMMAND openrts_editor_test)
 endif()
+
+add_executable(openrts_moving_cars_test moving_cars_test.cpp)
+openrts_configure_target(openrts_moving_cars_test)
+target_link_libraries(openrts_moving_cars_test PRIVATE openrts_renderer)
+add_test(NAME openrts.moving_cars COMMAND openrts_moving_cars_test)

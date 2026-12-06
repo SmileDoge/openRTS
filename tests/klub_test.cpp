@@ -467,6 +467,99 @@ void test_commands() {
     check(!(rig.state.flags & f::train_mode) && near(rig.state.permitted, 60.0), "the МП on Б: the shunting mode, 60");
 }
 
+// The testers' 2026-12-05 rules of the real КЛУБ-У.
+// КЖ only to a train come in the train order: switched on before a
+// prohibiting signal (a shunting one ahead) Б; after a Ж the КЖ is taken.
+void test_train_order() {
+    // A shunting signal (its SHUNTING head alone, flags 4) 100 m ahead, a
+    // train signal at stop beyond it.
+    const KlubSignal shunting{.distance = 100.0f, .aspect = {0, 0, 1, 0}, .flags = 4};
+    const KlubSignal red{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1 | 4};
+    {
+        Rig rig;
+        rig.signals = {red};
+        rig.run(6.0f);
+        check(rig.state.signal.aspect[0] == 1, "switched on before a prohibiting train signal: КЖ (aspect " +
+                                                   std::to_string(rig.state.signal.aspect[0]) + ")");
+    }
+    Rig rig;
+    rig.signals = {shunting, red};
+    rig.run(6.0f);
+    check(!rig.state.train_order && rig.state.signal.aspect[0] == 2,
+          "switched on before a shunting signal: Б (aspect " + std::to_string(rig.state.signal.aspect[0]) + ")");
+    rig.signals = {KlubSignal{.distance = 1500.0f, .aspect = {4, 0, 0, 0}, .flags = 1}};
+    rig.run(6.0f); // past the ALSN delay
+    check(rig.state.train_order && rig.state.signal.aspect[0] == 4, "a Ж: in the train order");
+    rig.signals = {shunting, red};
+    rig.run(6.0f);
+    check(rig.state.signal.aspect[0] == 1, "then a КЖ in the train order: taken, a shunting signal between");
+    rig.powered = false;
+    rig.run(0.5f);
+    rig.powered = true;
+    rig.run(6.0f);
+    check(!rig.state.train_order && rig.state.signal.aspect[0] == 2, "switched off and on before the shunting signal: Б");
+    // Brakes.dll's rules (the shadow): КЖ at once.
+    klub_real_rules() = false;
+    Rig old;
+    old.signals = {shunting, red};
+    old.run(6.0f);
+    check(old.state.signal.aspect[0] == 1, "Brakes.dll's: КЖ at once");
+    klub_real_rules() = true;
+}
+
+// The МП on З (and Ж): the shunting mode without Б first; its 60 whatever
+// the ЭК's limits, no target shown.
+void test_shunting_mode() {
+    Rig rig;
+    rig.track(1);
+    rig.ek = {.given = true, .matched = true, .has_target = true, .distance = 1500.0f};
+    rig.run(6.0f);
+    check(rig.state.signal.aspect[0] == 7 && (rig.state.flags & f::train_mode), "З, the train mode");
+    rig.press(KlubKey::mp);
+    rig.run(0.6f);
+    check(!(rig.state.flags & f::train_mode), "the МП on З: the shunting mode");
+    rig.limit = 43.0f * kmh;
+    rig.next_limit = 25.0f * kmh;
+    rig.next_distance = 200.0f;
+    rig.run(0.6f);
+    check(near(rig.state.permitted, 60.0), "shunting with a track entered: 60 (" + std::to_string(rig.state.permitted) + ")");
+    check(rig.state.target_distance >= 2000.0f, "no target shown");
+    rig.press(KlubKey::mp);
+    rig.run(0.6f);
+    check(rig.state.flags & f::train_mode, "the МП again: the train mode");
+    Rig yellow;
+    yellow.signals = {KlubSignal{.distance = 1500.0f, .aspect = {4, 0, 0, 0}, .flags = 1}};
+    yellow.run(6.0f);
+    yellow.press(KlubKey::mp);
+    yellow.run(0.6f);
+    check(!(yellow.state.flags & f::train_mode), "the МП on Ж: the shunting mode");
+    Rig red;
+    red.signals = {KlubSignal{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1}};
+    red.run(6.0f);
+    red.press(KlubKey::mp);
+    red.run(0.6f);
+    check(red.state.flags & f::train_mode, "the МП on КЖ: refused");
+}
+
+// The acceleration shown: + speeding up the way the cab faces.
+void test_acceleration_sign() {
+    Rig rig;
+    rig.run(25.0f);
+    auto state = rig.state;
+    state.redraw = 0.0f;
+    state.powered_time = 30.0f;
+    KlubScreenInputs in;
+    in.acceleration = -0.5f; // the car's: speeding up towards its back
+    in.direction = -1;       // the cab facing the car's back
+    in.working_cab = true;
+    KlubScreen screen;
+    draw_klub(state, rig.settings, in, screen);
+    check(screen.bil[18].text == u"0.5", "from the cab facing the car's back, speeding up: +0.5");
+    in.direction = 1;
+    draw_klub(state, rig.settings, in, screen);
+    check(screen.bil[18].text == u"-0.5", "from the front cab the same: -0.5");
+}
+
 } // namespace
 
 int main() {
@@ -485,6 +578,9 @@ int main() {
     test_kon();
     test_unpowered();
     test_commands();
+    test_train_order();
+    test_shunting_mode();
+    test_acceleration_sign();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

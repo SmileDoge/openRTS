@@ -58,7 +58,7 @@ void valve() {
     {
         // At most 0.25 atm/s on the way (Brakes.dll's after a full service);
         // the books' through the 1.6 mm hole from the space over the
-        // equalising piston, (space - УР) / 15 s.
+        // equalising piston, (space - УР) / 20 s.
         Rig rig(0.0f);
         rig.run(5.0f);
         check(rig.out.equalising_kept <= 1.26f && rig.out.equalising_kept > 1.2f,
@@ -66,7 +66,7 @@ void valve() {
         Rig books(0.0f);
         books.numbers = CabBrakeNumbers::openrts();
         books.run(5.0f);
-        check(books.out.equalising_kept <= 2.1f && books.out.equalising_kept > 1.85f,
+        check(books.out.equalising_kept <= 1.7f && books.out.equalising_kept > 1.45f,
               "II (books): the УР through the hole: " + std::to_string(books.out.equalising_kept));
         // Meanwhile the relay goes by the space over the equalising piston,
         // at the charging pressure: the pipe charged from empty runs ahead of
@@ -668,7 +668,33 @@ void valve334() {
     }
 }
 
+// The books': the УР from empty to 5 in II in 30-40 s whatever the main
+// reservoir holds (testers 2026-12-05: "30-40 s, from 0 to 5"; it took
+// 20-30, 20 at a high MR).
+void ur_from_empty() {
+    const auto fill = [](const float charge, const float main_reservoir, const float to) {
+        Rig rig(0.0f);
+        rig.numbers = CabBrakeNumbers::openrts();
+        rig.controls.charging = charge;
+        rig.air.main_reservoir = main_reservoir;
+        float t = 0.0f;
+        while (rig.state.valve.equalising < to && t < 300.0f) {
+            rig.run(dt);
+            t += dt;
+        }
+        return t;
+    };
+    for (const float charge : {5.0f, 5.2f})
+        for (const float mr : {6.0f, 7.5f, 9.0f}) {
+            const float to = charge > 5.1f ? 5.0f : 4.95f;
+            const float t = fill(charge, mr, to);
+            check(t >= 30.0f && t <= 40.0f, "II (books): the УР from empty to 5 in 30-40 s: " + std::to_string(t) + " s at charge " +
+                                                std::to_string(charge) + ", MR " + std::to_string(mr));
+        }
+}
+
 int main() {
+    ur_from_empty();
     valve();
     sounds();
     ept();

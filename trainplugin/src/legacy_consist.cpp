@@ -544,18 +544,24 @@ public:
         }
         if (own_brakes) {
             step_own_brakes(dt, inputs, demands, out, ids, cab, vent);
-            // OPENRTS_OWN_BRAKES_TRACE=1: the driven car's cab brakes, once a second.
+            // OPENRTS_OWN_BRAKES_TRACE=1: the driven car's cab brakes, once a
+            // second and when the vent changes, with what the vent comes
+            // from (the DLL's TrainPipeRate and УР, the КЛУБ).
             if (static const bool trace = std::getenv("OPENRTS_OWN_BRAKES_TRACE") != nullptr; trace) {
                 trace_clock_ += dt;
-                if (trace_clock_ >= 1.0) {
+                if (trace_clock_ >= 1.0 || vent != trace_vent_) {
                     trace_clock_ = 0.0;
-                    std::fprintf(stderr, "own brakes: car %zu cab %zu valve id %d state %d position %d pipe %.2f ur %.2f demand ur %.2f emergency %d vent %d\n",
+                    trace_vent_ = vent;
+                    std::fprintf(stderr,
+                                 "own brakes: car %zu cab %zu valve id %d state %d position %d pipe %.2f ur %.2f demand ur %.2f emergency %d vent %d"
+                                 " (dll rate %.2f, dll ur %.2f, its rate %.2f, excess %.2f, cut off %d, klub %d, speed %.2f)\n",
                                  car_ + 1, cab, ids.valve,
                                  ids.valve >= 0 && static_cast<std::size_t>(ids.valve) < out.switches.size()
                                      ? static_cast<int>(out.switches[static_cast<std::size_t>(ids.valve)].state)
                                      : -1,
                                  controls_.position, inputs.train_pipe, brakes_state_.valve.equalising, demands.equalising,
-                                 demands.emergency ? 1 : 0, vent ? 1 : 0);
+                                 demands.emergency ? 1 : 0, vent ? 1 : 0, rate, dll_ur, ur_rate, excess, cut_off ? 1 : 0, klub ? 1 : 0,
+                                 inputs.speed);
                 }
             }
             return;
@@ -795,6 +801,7 @@ private:
     float saut_ur_ = 0.0f; // the УР openRTS's САУТ has taken down to (0: none)
     bool brakes_started_ = false;
     double trace_clock_ = 0.0;
+    bool trace_vent_ = false; // the vent the trace last printed
 };
 
 } // namespace
@@ -1565,6 +1572,7 @@ bool LegacyConsist::step(double dt, const std::vector<const simulation::Train*>&
     request.air_temperature = world.air_temperature;
     request.night = world.night ? 1 : 0;
     request.keyboard = world.keyboard ? 1 : 0;
+    if (world.keyboard) request.pad_keys = world.pad_keys;
     if (!world.cab_windows.empty() && player_ < cars_.size()) {
         request.cab_windows_car = static_cast<std::uint32_t>(player_);
         request.cab_windows = world.cab_windows;
@@ -2173,9 +2181,13 @@ void LegacyConsist::klub_key(const std::size_t at, const std::uint32_t id) {
     if (cab < 0) return;
     if (const auto* press = p.cabs[static_cast<std::size_t>(cab)].key(static_cast<std::int32_t>(id))) found->second->keys.push_back(*press);
     // САУТ's (the working cab's).
-    const auto& saut = p.cabs[static_cast<std::size_t>(cab)].saut_keys;
-    for (std::size_t k = 0; k < saut.size(); ++k)
-        if (saut[k] >= 0 && static_cast<std::uint32_t>(saut[k]) == id) found->second->saut_keys.push_back(static_cast<simulation::SautKey>(k));
+    // САУТ's (the working cab's): its block's keys, and their twins on the
+    // КЛУБ's block.
+    const auto& c = p.cabs[static_cast<std::size_t>(cab)];
+    for (const auto* saut : {&c.saut_keys, &c.klub_saut_keys})
+        for (std::size_t k = 0; k < saut->size(); ++k)
+            if ((*saut)[k] >= 0 && static_cast<std::uint32_t>((*saut)[k]) == id)
+                found->second->saut_keys.push_back(static_cast<simulation::SautKey>(k));
 }
 
 LegacyConsist::KlubCar* LegacyConsist::klub_car(const std::size_t i) {
@@ -2554,7 +2566,7 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             for (std::size_t c = 0; c < p.cabs.size(); ++c)
                 saut_cabs.push_back({.working = static_cast<int>(c) == working,
                                      .on = on(p.cabs[c].saut),
-                                     .os = on(p.cabs[c].saut_os),
+                                     .os = on(p.cabs[c].saut_os) || on(p.cabs[c].klub_saut_os),
                                      .cassette = on(p.cabs[c].cassette),
                                      .turned_on = moved(p.cabs[c].saut) && state_in(out.switches, p.cabs[c].saut) != 0,
                                      .rb_moved = moved(p.cabs[c].rb)});
@@ -2685,7 +2697,9 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
                              in.ek.matched ? 1 : 0, s.saut_rules ? 1 : 0, static_cast<double>(out.engine.milepost));
                 std::string power;
                 for (const auto id : p.power) power += " " + std::to_string(id) + "=" + std::to_string(state_in(car.switches, id));
-                std::fprintf(stderr, "klub trace: powered %d, power switches%s\n", in.powered ? 1 : 0, power.c_str());
+                std::fprintf(stderr, "klub trace: powered %d, power switches%s; ЭПК key %d, timer %.1f, flags 0x%x, device 0x%x, КОН %.1f, ТСКБМ %d %.1f, vent %d\n",
+                             in.powered ? 1 : 0, power.c_str(), in.epk_key ? 1 : 0, s.timer, s.flags, s.device, s.kon_timer, in.tskbm ? 1 : 0,
+                             s.tskbm_timer, car.out.vent ? 1 : 0);
             }
         }
         car.keys.clear();
@@ -2700,7 +2714,10 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         si.pipe = car.last_gauge > 0.0f ? car.last_gauge : (car.last_pipe > 0.0f ? car.last_pipe : input.train_pipe);
         si.cylinder = in.cylinder;
         si.equalising = car.last_ur;
-        si.acceleration = input.acceleration;
+        // The car's own (Wagon::Acceleration, as the speed): the input is
+        // towards the train's front, which a cab change turns away from the
+        // driver (testers 2026-12-05: speeding up read "-" after it).
+        si.acceleration = flipped ? -input.acceleration : input.acceleration;
         si.line_frequency = input.line_frequency;
         si.wheelslip = in.wheelslip;
         si.day_time = request.day_time;
@@ -3153,13 +3170,19 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
         // OPENRTS_RECORDER_TRACE (a check): each second the recorder's ALSN,
         // the train DLL's ALSNOn, the КОН timer and its vent.
         if (static const bool trace = std::getenv("OPENRTS_RECORDER_TRACE") != nullptr; trace) {
-            static double clock = 0.0, next = 0.0;
-            clock += request.dt;
-            if (clock >= next) {
-                next = clock + 1.0;
-                std::printf("recorder %zu: t %.1f SL_SETUP %u powered %d dll ALSNOn %u ALSN %d КОН %.1f vent %d speed %.2f\n", i, clock,
-                            p.settings.setup, ri.powered ? 1 : 0, static_cast<unsigned>(out.engine.alsn_on), car.state.alsn_on ? 1 : 0,
-                            static_cast<double>(car.state.kon_timer), car.out.vent ? 1 : 0, static_cast<double>(ri.speed));
+            // A clock of the steps (the first car's), a second's line for each car.
+            static double clock = 0.0;
+            static std::vector<double> next;
+            if (i == 0) clock += request.dt;
+            if (next.size() <= i) next.resize(i + 1, 0.0);
+            if (clock >= next[i]) {
+                next[i] = clock + 1.0;
+                std::printf("recorder %zu: t %.1f SL_SETUP %u powered %d dll ALSNOn %u ALSN %d КОН %.1f vent %d speed %.2f"
+                            " aspect %u (seen %.0f) periodic %.1f whistle %.0f flags 0x%x\n",
+                            i, clock, p.settings.setup, ri.powered ? 1 : 0, static_cast<unsigned>(out.engine.alsn_on), car.state.alsn_on ? 1 : 0,
+                            static_cast<double>(car.state.kon_timer), car.out.vent ? 1 : 0, static_cast<double>(ri.speed), ri.aspect,
+                            static_cast<double>(car.state.aspect_seen), static_cast<double>(car.state.periodic),
+                            static_cast<double>(car.state.whistle), car.state.flags);
             }
         }
         // Brakes.dll's odometer goes on in its Run all the same: the same.

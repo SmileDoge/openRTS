@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <numbers>
 #include <cstring>
 #include <iostream>
 #include <map>
@@ -17,6 +18,7 @@
 #include <openrts/audio/interior_acoustics.hpp>
 #include <openrts/audio/sound_bank.hpp>
 #include <openrts/audio/sound_instance.hpp>
+#include <openrts/audio/voice.hpp>
 #include <openrts/formats/cab_description.hpp>
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/sound.hpp>
@@ -674,6 +676,57 @@ Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) ) Deactivation ( CabCa
     for (const auto& [id, voice] : sink.voices)
         if (voice.clip == clips["fan.wav"] && sink.playing(id)) fan = true;
     check(fan, "outside again: the fan turned on in the cab sounds");
+}
+
+// A SingleWagon library's sound held by the viewer (SoundInstance::hold:
+// the camera out of the car, or the F3 view's copy back in the cab): the
+// ЭПК whistle released meanwhile is silent when it comes on again, one
+// started meanwhile sounds (testers 2026-12-05, the ЭП20's БЛОК whistled
+// outside for ever: the codes were dropped while it was off, and its loop
+// came back with it).
+void test_held_whistle() {
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(
+Tr_SMS ( ScalabiltyGroup ( 7 Activation ( CabCam ( ) Distance ( 100 ) ) Deactivation ( ExternalCam ( ) PassengerCam ( ) Distance ( 100 ) )
+    Streams ( 1
+    Stream ( Triggers ( 2
+        Discrete_Trigger ( 3956 StartLoopRelease ( 1 File ( "block_epk.wav" -1 ) ) )
+        Discrete_Trigger ( 3957 ReleaseLoopReleaseWithJump ( ) ) ) ) ) ) )"));
+    std::map<std::string, std::shared_ptr<const audio::AudioClip>> clips;
+    clips["block_epk.wav"] = test_clip(1000);
+    audio::SoundInstance sound(script, script->groups.at(0), formats::SoundOwner::player_train,
+                               [&](const std::string& name) { return clips.at(name); }, 3);
+    RecordingSink sink;
+    audio::SoundInputs inputs;
+    inputs.camera = audio::SoundCamera::cab;
+    inputs[SoundVariable::distance] = 0;
+    const std::uint32_t on = 3956, off = 3957;
+    const auto whistling = [&] {
+        for (const auto& [id, voice] : sink.voices)
+            if (sink.playing(id) && !voice.released) return true;
+        return false;
+    };
+    inputs.discrete = std::span(&on, 1);
+    sound.update(0.01f, inputs, sink);
+    inputs.discrete = {};
+    sound.update(0.01f, inputs, sink);
+    check(whistling(), "held whistle: it whistles in the cab");
+    sound.hold({}, sink);
+    check(!sound.active() && !whistling(), "held whistle: silent while held");
+    sound.hold(std::span(&off, 1), sink);
+    sound.update(0.01f, inputs, sink);
+    sink.advance();
+    check(sound.active() && !whistling(), "held whistle: released while held, silent when back");
+    sound.hold(std::span(&on, 1), sink);
+    sound.update(0.01f, inputs, sink);
+    check(whistling(), "held whistle: started while held, it whistles when back");
+    // The library's other codes every step while held (Brakes.dll's): the
+    // Off before them is not pushed out of the 96 places.
+    sound.hold(std::span(&off, 1), sink);
+    const std::vector<std::uint32_t> others{120, 121, 3700};
+    for (int i = 0; i < 200; ++i) sound.hold(others, sink);
+    sound.update(0.01f, inputs, sink);
+    sink.advance();
+    check(sound.active() && !whistling(), "held whistle: its Off kept under the library's other codes");
 }
 
 // A StartLoopRelease's loop (its file's start, then its loop region round
@@ -1572,6 +1625,104 @@ void test_doppler_and_echo() {
     check(cab < 1e-6, "the cab's own sounds get no echo");
 }
 
+// The voice chat's sound (audio/voice.hpp, 2026-12-06): Opus both ways, the
+// radio, and a talk's stream in the offline mixer.
+void test_voice() {
+    using audio::voice_frame;
+    audio::VoiceEncoder encoder;
+    audio::VoiceDecoder decoder;
+    check(encoder.ok() && decoder.ok(), "Opus encoder and decoder");
+    std::vector<float> in(voice_frame), out(voice_frame);
+    double in_energy = 0.0, out_energy = 0.0;
+    std::size_t largest = 0;
+    for (int frame = 0; frame < 25; ++frame) {
+        for (std::size_t i = 0; i < voice_frame; ++i) {
+            const double t = static_cast<double>(frame * voice_frame + i) / audio::voice_rate;
+            in[i] = static_cast<float>(0.3 * std::sin(2.0 * 3.14159265 * 440.0 * t));
+        }
+        const auto opus = encoder.encode(in.data());
+        largest = std::max(largest, opus.size());
+        check(!opus.empty(), "a frame encodes");
+        check(decoder.decode(opus, out.data()), "a frame decodes");
+        if (frame < 5) continue; // the codec's start
+        for (std::size_t i = 0; i < voice_frame; ++i) {
+            in_energy += in[i] * in[i];
+            out_energy += out[i] * out[i];
+        }
+    }
+    check(largest > 0 && largest < 200, "about 24 kbit/s: a frame well below 200 bytes");
+    check(out_energy > in_energy * 0.5 && out_energy < in_energy * 1.5, "the tone comes back about as loud");
+    decoder.conceal(nullptr, out.data());
+    check(std::all_of(out.begin(), out.end(), [](const float v) { return std::isfinite(v) && std::abs(v) <= 1.5f; }), "a lost frame made up");
+    check(!decoder.decode({}, out.data()), "nothing: no frame");
+
+    // The radio: hiss grows as the signal weakens; off, the voice as it is.
+    const auto hiss = [](const float signal) {
+        audio::RadioVoice radio(5);
+        std::vector<float> quiet(voice_frame * 10, 0.0f);
+        for (std::size_t at = 0; at < quiet.size(); at += voice_frame) radio.process(quiet.data() + at, voice_frame, signal, true);
+        double e = 0.0;
+        for (const float v : quiet) e += v * v;
+        return std::sqrt(e / static_cast<double>(quiet.size()));
+    };
+    check(hiss(1.0f) < 0.01 && hiss(0.0f) > hiss(1.0f) * 4.0, "the hiss grows towards the reach");
+    {
+        // The 8 kHz step: a 6 kHz tone folds back to 2 kHz (8 - 6), as a
+        // line of 8 kHz gives it; its own 6 kHz all but gone.
+        audio::RadioVoice radio(5);
+        std::vector<float> tone(voice_frame * 25);
+        for (std::size_t i = 0; i < tone.size(); ++i)
+            tone[i] = 0.3f * static_cast<float>(std::sin(2.0 * std::numbers::pi * 6000.0 * static_cast<double>(i) / audio::voice_rate));
+        for (std::size_t at = 0; at < tone.size(); at += voice_frame) radio.process(tone.data() + at, voice_frame, 1.0f, true);
+        // The amplitude at a frequency over the last 400 ms (Goertzel).
+        const auto at_frequency = [&](const double hz) {
+            const std::size_t from = voice_frame * 5, n = tone.size() - from;
+            const double k = 2.0 * std::cos(2.0 * std::numbers::pi * hz / audio::voice_rate);
+            double s1 = 0.0, s2 = 0.0;
+            for (std::size_t i = from; i < tone.size(); ++i) {
+                const double s0 = tone[i] + k * s1 - s2;
+                s2 = s1;
+                s1 = s0;
+            }
+            return 2.0 * std::sqrt(std::max(0.0, s1 * s1 + s2 * s2 - k * s1 * s2)) / static_cast<double>(n);
+        };
+        const double folded = at_frequency(2000.0), left = at_frequency(6000.0);
+        std::cout << "radio's 8 kHz step: 6 kHz in 0.3, out at 2 kHz " << folded << ", at 6 kHz " << left << '\n';
+        check(folded > 0.02 && folded > left * 10.0, "the radio's 8 kHz step: 6 kHz folds back to 2 kHz");
+    }
+    audio::RadioVoice plain(5);
+    std::vector<float> same = in;
+    plain.process(same.data(), same.size(), 0.0f, false);
+    check(same == in, "radio off: the voice as it is");
+    const auto tail = plain.squelch_tail(0.5f);
+    check(tail.size() == audio::voice_rate * 13 / 100 && audio::voice_peak(tail.data(), tail.size()) > 0.01f, "the squelch's burst");
+
+    // A stream: silent till primed, then the samples, then dry again.
+    audio::AudioEngine engine({.device = false, .channels = 1, .sample_rate = 48000});
+    const auto stream = engine.open_stream(audio::voice_rate, voice_frame * 3);
+    check(stream != 0, "a stream opens");
+    std::vector<float> ones(voice_frame, 0.5f), mixed(voice_frame);
+    check(engine.push_stream(stream, ones.data(), ones.size()), "samples pushed");
+    engine.render(mixed.data(), mixed.size());
+    check(audio::voice_peak(mixed.data(), mixed.size()) == 0.0f, "not primed: silence");
+    for (int i = 0; i < 3; ++i) engine.push_stream(stream, ones.data(), ones.size());
+    engine.render(mixed.data(), mixed.size());
+    check(audio::voice_peak(mixed.data(), mixed.size()) > 0.4f, "primed: it plays");
+    check(engine.stream_queued(stream) == voice_frame * 3, "a frame taken from the stream");
+    engine.set_stream_volume(stream, 0.5f);
+    engine.render(mixed.data(), mixed.size());
+    check(std::abs(audio::voice_peak(mixed.data(), mixed.size()) - 0.25f) < 0.03f, "its volume");
+    engine.end_stream(stream, true);
+    for (int i = 0; i < 3; ++i) engine.render(mixed.data(), mixed.size());
+    check(engine.stream_queued(stream) == 0, "played out");
+    // (the mixer's own chunks may hold the last samples one render more)
+    engine.render(mixed.data(), mixed.size());
+    check(audio::voice_peak(mixed.data(), mixed.size()) == 0.0f, "then silence");
+    engine.close_stream(stream);
+    check(engine.stream_queued(stream) == 0 && !engine.push_stream(stream, ones.data(), ones.size()), "closed");
+    (void)audio::Microphone::devices(); // lists, whatever the computer has
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         test_content_ed9m_cab(argv[1]);
@@ -1593,6 +1744,7 @@ int main(int argc, char** argv) {
     test_day_night();
     test_cab_round_trip();
     test_pairs_queued_in_cab();
+    test_held_whistle();
     test_region_round_trip();
     test_speed_on_the_move();
     test_set_stream_volume_replaces();
@@ -1605,6 +1757,7 @@ int main(int argc, char** argv) {
     test_decoding();
     test_engine();
     test_doppler_and_echo();
+    test_voice();
     if (failures == 0) std::cout << "sound: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

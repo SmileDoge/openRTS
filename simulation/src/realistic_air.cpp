@@ -90,7 +90,14 @@ constexpr float emergency_rate = -2.5f;    // atm/s: only a pipe vented right th
 // the УР within seconds and the train's charging is the pipe's flow and the
 // distributors' (2026-11-13: at 0.02 m³/(s·atm) the ЭД9М's pipe lagged its
 // УР by 2 atm while charging and took minutes).
-constexpr float relay_gain = 0.40f;        // m³/(s·atm)
+// 0.40 till 2026-12-05: against a long train's open tail cock (Т07) the
+// head's pipe then stood 0.12 below the УР with 60 wagons when the cock
+// shut after 10 s (testers: it falls 0.22-0.23 and stays there while the
+// cock is open). At 0.25: 0.17 after 7 s, 0.19-0.20 after 10 s, 0.27 if
+// left open; the locomotive's 483 starts and its 418 lights the surer.
+// The charge, the service and release waves move by a few per cent; a
+// 60-car train's head pipe charges from empty to 4.5 in 14 s, not 2.
+constexpr float relay_gain = 0.25f;        // m³/(s·atm)
 // Its feed at most (0.150 till 2026-12-04): what holds the leading section
 // at 2.8 with the trailing one's end cock open (the testers' 2.5-3.8; with
 // 0.150 it fell to 1.7). No universal curve of the 394's feed is known (the

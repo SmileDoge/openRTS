@@ -144,6 +144,16 @@ int main(int argc, char** argv) {
     // has not got the keyboard (the ЭР9П's horn with the game minimised).
     check(reply.cars[0].engine.alsn_on == 7, "the DLL's GetAsyncKeyState import goes through the host; a display of a cab the host does not "
                                              "know is an empty one, not NULL");
+    // The gamepad's keys (StepRequest::pad_keys) down as the keyboard's, not
+    // without the keyboard.
+    {
+        StepRequest s = step;
+        s.pad_keys = {0xBA};
+        StepReply pressed;
+        check(host->step(s, pressed) && pressed.cars[0].engine.alsn_on == 1007, "a gamepad's key down for the DLL's GetAsyncKeyState");
+        s.keyboard = 0;
+        check(host->step(s, pressed) && pressed.cars[0].engine.alsn_on == 7, "nor the gamepad's without the keyboard");
+    }
     for (const auto t : reply.cars[0].sound_cab)
         if (t == 7) sound = true;
     check(message, "the ShowMessage text came through GlobalMsg");

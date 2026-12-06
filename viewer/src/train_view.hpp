@@ -9,6 +9,7 @@
 #include <future>
 #include <map>
 #include <set>
+#include <span>
 #include <memory>
 #include <cstdint>
 #include <tuple>
@@ -522,6 +523,12 @@ public:
         // comes back finds its DLL as it left it (RTS binds a DLL to its car
         // once, 0x5026FC).
         std::vector<std::uint32_t> keys;
+        // A network game's train: each car's width, height, length (m) and
+        // mass (kg) as the server gives them. A car whose files are not here
+        // is put in as a stand-in of that size, drawn as a dark box (testers
+        // 2026-12-05: the ДСП saw no train whose locomotive he lacked).
+        // Empty: such a train is not made.
+        std::vector<std::array<float, 4>> stand_ins;
     };
     // A new car's key: its CarId in this view's world (car_registry_; never
     // given out before in it).
@@ -852,6 +859,10 @@ public:
     [[nodiscard]] const std::vector<ScreenBatch>& screen_batches() const noexcept { return screen_batches_; }
     // Those screens (the batches' `screen`), in scene coordinates.
     [[nodiscard]] const std::vector<ScreenPlane>& screen_planes() const noexcept { return screen_planes_; }
+    // The cars drawn this frame (filled by submit()), each with its key, the
+    // matrix it was drawn with and its model's box: their moves for the
+    // screen's motion and the rays' light kept (renderer::MovingCars).
+    [[nodiscard]] const std::vector<renderer::MovingCar>& drawn_cars() const noexcept { return drawn_cars_; }
     // The route's paths, then the ones saved from Track control.
     [[nodiscard]] const std::vector<formats::TrainPath>& route_paths() const noexcept { return paths_; }
     [[nodiscard]] const std::vector<std::string>& consist_list();
@@ -1024,6 +1035,10 @@ public:
     void toggle_drive_card();
     // The names of signal objects (the route database's), for the F4 panel.
     void set_signal_names(std::function<std::string(std::uint32_t object)> names) { signal_names_ = std::move(names); }
+    // Called with every train before they step (after this frame's put
+    // down ones are on the track): the signals take the new ones in, so a
+    // train's first step has its signal ahead (SignalView::take_new_trains).
+    void set_signal_intake(std::function<void(std::span<const simulation::Train* const>)> intake) { signal_intake_ = std::move(intake); }
     void draw_hud();
     // Where Track control keeps saved paths: user_paths/<route> in
     // user_data_directory().
@@ -1093,7 +1108,8 @@ private:
     // The same from its cars, front to back.
     [[nodiscard]] std::string make_unit_from(std::string name, const std::vector<formats::ConsistEntry>& entries, Unit& unit,
                                              std::vector<std::unique_ptr<formats::WagonDefinition>>& stock,
-                                             const std::vector<std::uint32_t>& keys) const;
+                                             const std::vector<std::uint32_t>& keys,
+                                             const std::vector<std::array<float, 4>>& stand_ins = {}) const;
     [[nodiscard]] std::string make_unit_from(std::string name, const std::vector<formats::ConsistEntry>& entries, Unit& unit,
                                              std::vector<std::unique_ptr<formats::WagonDefinition>>& stock) const;
     [[nodiscard]] std::string load_situation(const std::filesystem::path& file);
@@ -1422,6 +1438,7 @@ private:
     float hud_top_ = 0.0f; // px the panels keep below (the profile strip's)
     void draw_profile_strip(const Unit& unit);
     std::function<std::string(std::uint32_t)> signal_names_;
+    std::function<void(std::span<const simulation::Train* const>)> signal_intake_;
     bool service_marks_ = false;       // F6 shows the "%n ..." marks too (remembered as f6_service_marks)
     bool service_marks_loaded_ = false;
     // A HUD panel the user can drag: where its pivot corner sits, as a
@@ -1609,6 +1626,7 @@ private:
     glm::vec2 drag_cursor_{};                // where the cursor was when a dragged control last moved
     std::vector<ScreenBatch> screen_batches_; // this frame's cab screens, scene coordinates
     std::vector<ScreenPlane> screen_planes_;  // their screens, scene coordinates
+    std::vector<renderer::MovingCar> drawn_cars_; // this frame's cars as drawn (drawn_cars())
     // The cab shape's placement in the last submitted frame: the mouse ray and
     // the captions use it with that frame's camera, so they keep still on the move.
     std::optional<glm::mat4> cab_to_scene_;
@@ -1655,6 +1673,7 @@ private:
     void update_lights(float elapsed, const glm::vec3& eye);
     bool night_ = false;
     bool keyboard_ = true; // the game has the keyboard (SceneInput::keyboard)
+    std::vector<std::uint8_t> pad_keys_; // the gamepad's keys held (SceneInput::pad_keys)
     float world_lit_ = 1.0f;
     std::uint8_t weather_ = 0;
     std::uint8_t season_ = 1;  // 0 spring, 1 summer, 2 autumn, 3 winter

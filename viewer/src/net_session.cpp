@@ -167,6 +167,17 @@ void NetSession::send_train_names(const std::uint32_t server_train, const std::u
     console_log_.push_back(trf("> train %u: name \"%s\", notes %zu characters", server_train, net::to_utf8(name).c_str(), notes.size()));
 }
 
+void NetSession::send_chat(const net::ChatMessage& message) {
+    if (connection_ && chat_server()) connection_->send(net::id(net::Package::openrts_chat), net::encode_chat(message));
+}
+
+void NetSession::send_voice(const net::VoiceFrame& frame) {
+    if (!connection_ || !voice_server()) return;
+    const auto body = net::encode_voice(frame);
+    if (connection_->datagrams_live() && connection_->send_datagram(net::id(net::Package::openrts_voice), body)) return;
+    connection_->send(net::id(net::Package::openrts_voice), body);
+}
+
 void NetSession::send_command(const std::string_view line) {
     if (!connection_ || line.empty()) return;
     net::WireWriter w;
@@ -575,7 +586,12 @@ void NetSession::position(Remote& remote, const net::TrainPos& pos, simulation::
     if (!timed || !timed->late) remote.record.pos = pos;
     if (remote.train == 0) {
         std::string error;
-        remote.train = trains.add_remote(placed_train(remote.record, *front, trains, record_keys_but(remote.record)), &error);
+        auto placed = placed_train(remote.record, *front, trains, record_keys_but(remote.record));
+        // Another's train: a car whose files are not here stands in as a
+        // dark box of its size (testers 2026-12-05: the ДСП saw no train
+        // whose locomotive he lacked).
+        for (const auto& car : remote.record.cars) placed.stand_ins.push_back({car.width, car.height, car.length, car.mass});
+        remote.train = trains.add_remote(placed, &error);
         if (remote.train == 0) {
             std::cout << trf("net: train %u (%s) does not fit: %s", remote.record.id, net::train_name(remote.record).c_str(), error.c_str())
                       << std::endl;
@@ -1071,6 +1087,12 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
     case P(net::Package::openrts_console_free_routes):
         if (auto free = net::decode_console_free_routes(body)) console_free_routes_ = std::move(*free);
         return;
+    case P(net::Package::openrts_console_segment_waits):
+        if (auto waits = net::decode_console_segment_waits(body)) {
+            segment_waits_.clear();
+            for (auto& w : *waits) segment_waits_[w.segment] = std::move(w);
+        }
+        return;
     case P(net::Package::openrts_console_heads):
         if (auto heads = net::decode_console_heads(body)) {
             console_heads_.clear();
@@ -1141,6 +1163,17 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
             if (owners && !owners_server_) std::cout << tr("net: the server keeps trains' owners (no helpers asked for)") << std::endl;
             owners_server_ = owners;
             free_routes_server_ = (*features & net::openrts_feature_free_routes) != 0;
+            const bool chat = (*features & net::openrts_feature_chat) != 0;
+            const bool voice = (*features & net::openrts_feature_voice) != 0;
+            if (chat != chat_server_ || voice != voice_server_)
+                std::cout << (voice ? tr("net: the server has the chat and the voice") : chat ? tr("net: the server has the chat (the voice off)")
+                                                                                            : tr("net: the server has no chat (an older one)"))
+                          << std::endl;
+            chat_server_ = chat;
+            voice_server_ = voice;
+            const bool recorded = voice && (*features & net::openrts_feature_voice_recorded) != 0;
+            if (recorded && !voice_recorded_) std::cout << tr("net: the server records the voice") << std::endl;
+            voice_recorded_ = recorded;
             if (owners) send_rights();
             const bool fast = (*features & net::openrts_feature_fast_positions) != 0;
             if (fast != fast_positions_)
@@ -1168,6 +1201,21 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
             discord_join_ = DiscordJoin{.address = net::to_utf8(discord->address), .players = discord->players, .places = discord->places};
         } else {
             discord_join_.reset();
+        }
+        return;
+    case P(net::Package::openrts_chat):
+        if (auto message = net::decode_chat(body)) {
+            const auto from = message->kind == net::ChatKind::server ? std::string(tr("the server")) : net::to_utf8(message->from);
+            std::cout << trf("net: chat: %s: %s", from.c_str(), net::to_utf8(message->text).c_str()) << std::endl;
+            chat_in_.push_back(std::move(*message));
+            if (chat_in_.size() > 200) chat_in_.erase(chat_in_.begin());
+        }
+        return;
+    case P(net::Package::openrts_voice):
+        if (auto frame = net::decode_voice(body)) {
+            voice_in_.push_back(std::move(*frame));
+            // Nobody takes them (a loading): the oldest go.
+            if (voice_in_.size() > 500) voice_in_.erase(voice_in_.begin(), voice_in_.begin() + 100);
         }
         return;
     case P(net::Package::player_pos):

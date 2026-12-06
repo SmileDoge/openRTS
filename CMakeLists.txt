@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(openRTS
-    VERSION 0.60.1
+    VERSION 0.61.0
     DESCRIPTION "Modular RTS/MSTS-compatible train simulator"
     LANGUAGES C CXX)
 if(WIN32)
@@ -82,6 +82,21 @@ FetchContent_Declare(miniaudio
     URL_HASH SHA256=bcb07bfb27e6fa94d34da73ba2d5642d4940b208ec2a660dbf4e52e6b7cd492f
     SOURCE_SUBDIR openrts-sources-only)
 FetchContent_MakeAvailable(miniaudio)
+
+# Opus (BSD 3-clause, Xiph.Org): the voice chat's codec (docs/net.md, "Chat
+# and voice"). Its own tests stay out of openRTS's (it turns them on with
+# BUILD_TESTING), as do its install files.
+FetchContent_Declare(opus
+    URL https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz
+    URL_HASH SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1)
+set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(openrts_build_testing ${BUILD_TESTING})
+set(BUILD_TESTING OFF)
+FetchContent_MakeAvailable(opus)
+set(BUILD_TESTING ${openrts_build_testing})
 
 # MikkTSpace (zlib): the tangents normal maps are baked with (Blender,
 # Substance Painter, glTF), for the models with an openRTS normal map

@@ -16,6 +16,7 @@
 #include <openrts/net/packages.hpp>
 #include <openrts/net/play.hpp>
 #include <openrts/net/snapshot.hpp>
+#include <openrts/net/voice.hpp>
 #include <openrts/net/wire.hpp>
 
 #ifdef _WIN32
@@ -630,6 +631,39 @@ void car_cargo_round_trip() {
     check(!decode_openrts_car_cargo(rts.take()), "car_cargo: RTS's own body is not openRTS's");
 }
 
+// The chat and the voice (net/voice.hpp, 2026-12-06).
+void chat_and_voice() {
+    const ChatMessage m{.kind = ChatKind::personal, .dispatcher = true, .from = u"ДСП", .to = u"Машинист", .text = u"Приём, 2104"};
+    check(decode_chat(encode_chat(m)) == m, "chat round trip");
+    ChatMessage longer{.text = std::u16string(1000, u'я')};
+    const auto cut = decode_chat(encode_chat(longer));
+    check(cut && cut->text.size() == chat_longest, "a chat line cut to its longest");
+    auto broken = encode_chat(m);
+    broken[0] = 9;
+    check(!decode_chat(broken) && !decode_chat(Bytes{1}), "a broken chat line: none");
+    const VoiceFrame f{.speaker = 7, .sequence = 65535, .last = true, .dispatcher = true, .nick = u"Bob", .gain = 1.0f, .signal = 0.0f,
+                       .distance = 5680, .opus = Bytes{1, 2, 3, 250}};
+    check(decode_voice(encode_voice(f)) == f, "voice round trip (the distance too)");
+    check(decode_voice(encode_voice({}))->distance == voice_no_distance, "voice: no distance told");
+    const auto half = decode_voice(encode_voice({.gain = 0.5f, .signal = 0.25f}));
+    check(half && std::abs(half->gain - 0.5f) < 0.003f && std::abs(half->signal - 0.25f) < 0.003f && half->opus.empty(),
+          "voice levels in a byte");
+    auto short_voice = encode_voice(f);
+    short_voice.pop_back();
+    check(!decode_voice(short_voice), "a voice frame cut short: none");
+    // The reach: full at the place, a fifth at 10 km, nothing beyond or unknown.
+    const auto at = [](const double d) { return voice_level(d); };
+    check(at(0.0) && std::abs(at(0.0)->gain - 1.0f) < 1e-6f && std::abs(at(0.0)->signal - 1.0f) < 1e-6f, "voice: full near");
+    check(at(5000.0) && std::abs(at(5000.0)->gain - 0.6f) < 1e-5f && std::abs(at(5000.0)->signal - 0.5f) < 1e-5f, "voice: 60% at 5 km");
+    check(at(10000.0) && std::abs(at(10000.0)->gain - voice_far_gain) < 1e-5f, "voice: a fifth at 10 km");
+    check(!at(10000.5) && !at(-1.0), "voice: none beyond 10 km or unknown");
+    check(std::abs(dispatcher_voice_level().gain - 0.7f) < 1e-6f, "the dispatcher at 70%");
+    check(package_name(id(Package::openrts_chat), 0) == "openrts_chat" && package_name(id(Package::openrts_voice), 0) == "openrts_voice",
+          "chat and voice package names");
+    check((openrts_player_features & openrts_feature_chat) != 0 && (openrts_player_features & openrts_feature_voice) != 0,
+          "a player says it has the chat and the voice");
+}
+
 int main(const int argc, char** argv) {
     car_cargo_round_trip();
     if (argc > 1) {
@@ -642,6 +676,7 @@ int main(const int argc, char** argv) {
         broken_snapshot();
         play_packages();
         helper_packages();
+        chat_and_voice();
         connection_loopback();
     }
     if (failures == 0) std::cout << "net tests passed\n";

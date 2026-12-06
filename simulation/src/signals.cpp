@@ -1187,6 +1187,14 @@ std::vector<SignalPass> SignalSystem::take_passes() {
     return std::exchange(impl_->passes, {});
 }
 
+bool SignalSystem::take_new(const std::span<const Train* const> trains) {
+    const bool unknown = std::any_of(trains.begin(), trains.end(), [&](const Train* train) {
+        return train && train->placed() && !impl_->trains.contains(train->id());
+    });
+    if (unknown) update(trains, 0.0);
+    return unknown;
+}
+
 // ---- the RTS server's way (rts_server.exe, UnitMode) ------------------------------
 
 namespace {

@@ -3,10 +3,12 @@
 // and time, a reconnect, flooding; then over real TCP with openRTS's client;
 // with an installation, Kuban's counts against rts_server.exe's and its
 // signals and junctions from the console.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -29,9 +31,11 @@
 #include <openrts/net/placement.hpp>
 #include <openrts/net/play.hpp>
 #include <openrts/net/snapshot.hpp>
+#include <openrts/net/voice.hpp>
 #include <openrts/net/world.hpp>
 #include <openrts/server/console.hpp>
 #include <openrts/server/game_server.hpp>
+#include <openrts/server/voice_recorder.hpp>
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/session.hpp>
 #include <openrts/server/station_routes.hpp>
@@ -996,6 +1000,12 @@ void fast_positions() {
                   (*waiting_back)[0].spans[0].from == 30.5,
               "openrts_console_waiting both ways");
         check(net::decode_console_waiting(net::encode_console_waiting({})).value().empty(), "no route waits: an empty list (clears them)");
+        const std::vector<net::ConsoleSegmentWait> segment_waits{{.segment = 5, .kind = 3, .why = u"стрелка 20 заперта диспетчером"},
+                                                                 {.segment = 6, .kind = 1, .why = u"очередь после участка 5"}};
+        const auto segment_waits_back = net::decode_console_segment_waits(net::encode_console_segment_waits(segment_waits));
+        check(segment_waits_back && segment_waits_back->size() == 2 && (*segment_waits_back)[0].segment == 5 && (*segment_waits_back)[0].kind == 3 &&
+                  (*segment_waits_back)[0].why == segment_waits[0].why && (*segment_waits_back)[1].kind == 1,
+              "openrts_console_segment_waits both ways");
     }
     {
         // A car's whole view (2026-11-29): to the players who take it; they
@@ -1239,6 +1249,84 @@ void station_segments() {
     check(!game.add_segment({.train = 9, .route = 7}, error) && error == "no train 9", "an unknown train refused");
 }
 
+// A segment that cannot be set says why, in the log once and to the
+// consoles under it (2026-12-05: segments waited without a word, their
+// junctions held, and the dispatchers took it for the signalling broken).
+void segment_waits() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    formats::RouteDatabase db;
+    formats::RoutePoint a{.name = "A", .type = 1, .station = "S"};
+    a.point1.position = {.x = 0.0, .z = 60.0};
+    formats::RoutePoint b{.name = "B", .type = 2, .station = "S"};
+    b.point1.position = {.x = 1.5, .z = 120.0};
+    b.point2 = formats::RouteTrackPlace{.position = {.x = 1.5, .z = 150.0}};
+    db.points = {a, b};
+    db.routes = {{.id = 7, .name = "A => B", .station = "S", .start = "A", .end = "B"}};
+    db.paths = {{.route = 7, .priority = 1, .junctions = {{.position = {}, .value = 1}}}};
+    const auto routes = server::StationRoutes::build(*network, db);
+    if (routes.paths().empty() || !routes.paths()[0].forward) {
+        check(false, "the station route laid through junction 20");
+        return;
+    }
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.consoles = true;
+    server::GameServer game(rec, options, *network, nullptr);
+    game.set_station_routes(&routes);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    check(game.add_train(new_train(car, 1, 40.0, 101), error) == 1u, "a train before the route");
+    game.connected(2, "127.0.0.1:2");
+    game.received(2, P(Package::console_login), login(u"DSP"));
+    take_reply(rec, 2);
+    game.received(2, P(Package::snapshot), {});
+    rec.out[2].clear();
+    // The consoles' last word on the segments waiting.
+    const auto told = [&]() -> std::optional<std::vector<net::ConsoleSegmentWait>> {
+        std::optional<std::vector<net::ConsoleSegmentWait>> last;
+        for (const auto& g : take(rec, 2)) {
+            if (g.id == P(Package::openrts_console_segment_waits)) last = net::decode_console_segment_waits(g.body);
+        }
+        return last;
+    };
+    const auto logged = [&](const std::string& part) {
+        bool found = false;
+        for (const auto& line : game.take_log()) found = found || line.find(part) != std::string::npos;
+        return found;
+    };
+
+    // The dispatcher locks junction 20 at its main branch: the segment waits.
+    check(game.set_junction(20, 0, true, error), "junction 20 locked: " + error);
+    (void)game.take_log();
+    const auto id = game.add_segment({.train = 1, .route = 7}, error);
+    check(id.has_value(), "the segment queued: " + error);
+    game.tick(now += 1.1);
+    auto list = game.segments();
+    check(list.size() == 1 && list[0].state == 0 && list[0].waits_kind == 3 && list[0].waits == "junction 20 is locked by the dispatcher",
+          "it waits, and says why: " + (list.empty() ? std::string() : list[0].waits));
+    check(logged("segment " + std::to_string(id.value_or(0)) + " (train 1 (No. 101)) waits: junction 20 is locked by the dispatcher"),
+          "the log says it");
+    // The consoles hear of it with their next state (sent before the step).
+    game.tick(now += 1.1);
+    auto waits = told();
+    check(waits && waits->size() == 1 && (*waits)[0].segment == id.value_or(0) && (*waits)[0].kind == 3 &&
+              (*waits)[0].why == u"junction 20 is locked by the dispatcher",
+          "the console is told why");
+    // Still so: not logged again.
+    check(!logged("waits:"), "the same reason noted once");
+    // Unlocked: set, nothing waits.
+    check(game.set_junction(20, std::nullopt, false, error), "junction 20 unlocked: " + error);
+    game.tick(now += 1.1);
+    list = game.segments();
+    check(list.size() == 1 && list[0].state == 1 && list[0].waits_kind == 0 && list[0].waits.empty(), "set: it waits no more");
+    game.tick(now += 1.1);
+    waits = told();
+    check(waits && waits->empty(), "the console's list cleared");
+}
+
 void hand_route() {
     auto network = switch_track();
     const auto car = car_definition();
@@ -1322,8 +1410,11 @@ void map_routes() {
     server::GameServer game(rec, options, *network, nullptr);
     std::string error;
     game.tick(0.0);
-    // A on node 1 heading for the junction (its head at 45 m, rear at 13 m).
-    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u, "train A: " + error);
+    // A on node 1 heading for the junction (its head at 45 m, rear at 13 m),
+    // a PLAYER train (its driver's places taken).
+    auto a = new_train(car, 1, 45.0, 101);
+    a.kind = 1;
+    check(game.add_train(std::move(a), error) == 1u, "train A: " + error);
     // B on node 2 facing back towards the junction (its head at 60 m).
     auto b = new_train(car, 2, 60.0, 102);
     b.forward = false;
@@ -1392,7 +1483,40 @@ void map_routes() {
     std::string result;
     check(!game.set_requested_route(2, towards, result) && result.find("the other way") != std::string::npos && game.route_junctions(2).empty(),
           "B's route against A's refused: " + result);
-    // A's route cancelled with A just short of its junction (approach
+    // A's route cancelled with A standing just short of its junction
+    // (2026-12-06): A can stop short of it, nothing held.
+    check(game.cancel_route(1, error) && game.route_junctions(1).empty() && game.releasing_routes().empty(),
+          "A standing: its route cancelled, its junction free: " + error);
+    check(game.set_requested_route(1, ahead, result), "A's route set again: " + result);
+    // A going at 5 m/s as its driver says (0x4603), its front 55 m short of
+    // the junction (along its route): within its reach (10 m + 5 m/s × 5 s
+    // + 31 m braking).
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    check(game.assign(1, "Alice", error), "A given to its driver: " + error);
+    game.received(1, P(Package::snapshot), {});
+    rec.out[1].clear();
+    double clock = 0.05;
+    const auto drive = [&](const float speed) {
+        simulation::Train ghost({{.definition = &car}, {.definition = &car}});
+        std::string why;
+        check(ghost.place(*network, 1, 45.0, true, &why), "a place for A: " + why);
+        auto pos = net::position_of(ghost);
+        if (!pos) return;
+        pos->speed = speed;
+        for (auto& c : pos->cars) c.speed = speed;
+        game.received(1, P(Package::train_pos), net::encode_train_pos(1, *pos));
+    };
+    drive(5.0f);
+    {
+        const auto listed = game.trains();
+        const auto it = std::find_if(listed.begin(), listed.end(), [](const auto& t) { return t.id == 1; });
+        check(it != listed.end() && std::abs(it->speed - 5.0f) < 0.01f && it->where.find("at 13.0") != std::string::npos,
+              "A going at 5 m/s on the server, its rear where it was: " +
+                  (it == listed.end() ? std::string("-") : it->where + " " + std::to_string(it->speed)));
+    }
+    // A's route cancelled with A going towards its junction (approach
     // locking, 2026-12-03): its signals closed, its junction held 3 minutes
     // more, its way kept against B's; A's own route laid again over it as
     // it stands takes it back.
@@ -1414,12 +1538,28 @@ void map_routes() {
     check(game.set_requested_route(1, ahead, result) && game.releasing_routes().empty() && !game.route_junctions(1).empty(),
           "A's route again over it as it stands: its own again (" + result + ")");
     check(game.cancel_route(1, error) && game.releasing_routes().size() == 1, "cancelled again: held again");
-    double clock = 0.05;
-    for (int i = 0; i < 300; ++i) game.tick(clock += 0.5);
+    // A still going (its driver saying so each half second, from the same
+    // place): held its 3 minutes.
+    for (int i = 0; i < 300; ++i) {
+        drive(5.0f);
+        game.tick(clock += 0.5);
+    }
     held = game.releasing_routes();
     check(held.size() == 1 && held[0].left < 31.0, "2.5 minutes on: still held");
-    for (int i = 0; i < 70; ++i) game.tick(clock += 0.5);
+    for (int i = 0; i < 70; ++i) {
+        drive(5.0f);
+        game.tick(clock += 0.5);
+    }
     check(game.releasing_routes().empty(), "3 minutes on: free");
+    // Held again, then A stops short of it: free at the next step.
+    check(game.set_requested_route(1, ahead, result) && game.cancel_route(1, error) && game.releasing_routes().size() == 1,
+          "set and cancelled once more, A going: held");
+    drive(0.0f);
+    game.tick(clock += 0.5);
+    check(game.releasing_routes().empty(), "A stopped short of it: free at once");
+    const auto log = game.take_log();
+    check(std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("its junctions free") != std::string::npos; }),
+          "and the log says so");
     check(game.set_requested_route(2, towards, result), "then B's route is set: " + result);
 }
 
@@ -2171,13 +2311,10 @@ void content(const std::filesystem::path& root) {
             check(sim_train && signals->train_settings(*sim_train).mode == simulation::SignalMode::shunt, "the train's signal mode SHUNT");
             check(game.cancel_route(*id, error), "the shunting order freed");
             check(!sim_train || signals->train_settings(*sim_train).mode == simulation::SignalMode::normal, "back to NORMAL");
-            // The train at its start: its junctions held a minute more
-            // (approach locking, a shunting route's delay), then free.
-            bool minute = false;
-            for (const auto& r : game.releasing_routes()) minute = minute || (r.train == *id && r.shunting && r.left > 50.0 && r.left <= 60.0);
-            check(minute, "the shunting order's junctions held a minute more");
-            for (int i = 0; i < 130 && !game.releasing_routes().empty(); ++i) game.tick(now += 0.5);
-            check(game.releasing_routes().empty(), "free a minute on");
+            // The train standing at its start: it can stop short of all of
+            // them, none held (approach locking only for a train that could
+            // still run onto them, 2026-12-06).
+            check(game.releasing_routes().empty(), "the shunting order's junctions free, the train standing");
             take(rec, 1);
             // A route without a train (2026-12-03, the ДСП console's step
             // 4а): from the first main signal on the ED9M's way ahead of it
@@ -2211,12 +2348,9 @@ void content(const std::filesystem::path& root) {
                 check(list.size() == 1 && list[0].train == 0 && list[0].label.rfind("No. ", 0) == 0, "listed, no train yet");
                 // Another way through its junctions the other way: refused.
                 if (number) {
-                    check(game.cancel_free_route(*number, said) && said.find("approaches") != std::string::npos,
-                          "cancelled with the ED9M on its approach: " + said);
-                    const auto held = game.releasing_routes();
-                    check(held.size() == 1 && held[0].train == *id && held[0].left > 170.0, "its junctions held 3 minutes for the ED9M");
-                    for (int i = 0; i < 380 && !game.releasing_routes().empty(); ++i) game.tick(now += 0.5);
-                    check(game.releasing_routes().empty() && game.free_routes().empty(), "free 3 minutes on");
+                    check(game.cancel_free_route(*number, said) && said.find("its junctions free") != std::string::npos,
+                          "cancelled with the ED9M standing on its approach: " + said);
+                    check(game.releasing_routes().empty() && game.free_routes().empty(), "nothing held for a train standing");
                 }
                 const auto again = game.set_free_route(free, said);
                 check(again.has_value(), "set again: " + said);
@@ -3212,6 +3346,323 @@ void owners() {
     check(ids(take(rec, 4)) == std::vector<std::uint16_t>{P(Package::helper_input)}, "guests: his hand reaches Alice");
 }
 
+// The chat and the voice (net/voice.hpp, 2026-12-06): lines to everyone or
+// to one, the history for those who come later; voice by distance, the
+// dispatcher everywhere, at most five talks a listener, switched off.
+void chat_voice() {
+    auto network = switch_track();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.consoles = true;
+    server::GameServer game(rec, options, *network, nullptr);
+    double now = 0.0;
+    game.tick(now);
+    const auto hello = net::encode_openrts_hello(net::openrts_player_features);
+    // A player at tile_x (2048 m each) of the route.
+    const auto join = [&](const server::ConnectionId c, const std::u16string& nick, const std::int16_t tile_x, const float x = 10.0f) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received(c, P(Package::login), login(nick));
+        take_reply(rec, c);
+        game.received(c, P(Package::openrts_hello), hello);
+        game.received(c, P(Package::snapshot), {});
+        net::PlayerPosition p;
+        p.tile_x = tile_x;
+        p.x = x;
+        p.z = 50.0f;
+        game.received(c, P(Package::player_pos), net::encode_player_pos(p));
+    };
+    const auto chats = [&](const server::ConnectionId c) {
+        std::vector<net::ChatMessage> out;
+        for (const auto& g : take(rec, c))
+            if (g.id == P(Package::openrts_chat))
+                if (auto m = net::decode_chat(g.body)) out.push_back(*m);
+        return out;
+    };
+    const auto voices = [&](const server::ConnectionId c) {
+        std::vector<net::VoiceFrame> out;
+        for (const auto& g : take(rec, c))
+            if (g.id == P(Package::openrts_voice))
+                if (auto f = net::decode_voice(g.body)) out.push_back(*f);
+        return out;
+    };
+    join(1, u"Alice", 0);
+    {
+        std::optional<std::uint16_t> features;
+        for (const auto& g : take(rec, 1))
+            if (g.id == P(Package::openrts_hello)) features = net::decode_openrts_hello(g.body);
+        check(features && (*features & net::openrts_feature_chat) && (*features & net::openrts_feature_voice),
+              "chat: the hello's answer has the chat and the voice");
+    }
+    join(2, u"Bob", 2);    // 4096 m from Alice
+    join(3, u"Carol", 8);  // 16 km from Alice
+    game.connected(4, "127.0.0.1:4");
+    game.received(4, P(Package::console_login), login(u"DSP"));
+    take_reply(rec, 4);
+    for (const server::ConnectionId c : {1, 2, 3, 4}) take(rec, c);
+
+    // To everyone: all four, Alice's nick put on, the text trimmed.
+    game.received(1, P(Package::openrts_chat), net::encode_chat({.from = u"Mallory", .text = u"  Привет всем  "}));
+    bool all = true;
+    for (const server::ConnectionId c : {1, 2, 3, 4}) {
+        const auto got = chats(c);
+        all = all && got.size() == 1 && got[0].from == u"Alice" && got[0].text == u"Привет всем" && got[0].kind == net::ChatKind::all;
+    }
+    check(all, "chat: a line to everyone, with its sender's nick");
+    game.received(4, P(Package::openrts_chat), net::encode_chat({.text = u"2104, на 3 путь"}));
+    const auto from_dsp = chats(1);
+    check(from_dsp.size() == 1 && from_dsp[0].dispatcher && from_dsp[0].from == u"DSP", "chat: the dispatcher's line marked");
+    for (const server::ConnectionId c : {2, 3, 4}) take(rec, c);
+    // To one player: he and the sender alone; an unknown one: the server says so.
+    game.received(1, P(Package::openrts_chat), net::encode_chat({.kind = net::ChatKind::personal, .to = u"Bob", .text = u"лично"}));
+    const auto to_bob = chats(2);
+    check(to_bob.size() == 1 && to_bob[0].kind == net::ChatKind::personal && to_bob[0].to == u"Bob" && chats(1).size() == 1 &&
+              chats(3).empty() && chats(4).empty(),
+          "chat: a personal line to him and its sender alone");
+    game.received(1, P(Package::openrts_chat), net::encode_chat({.kind = net::ChatKind::personal, .to = u"Nobody", .text = u"?"}));
+    const auto none = chats(1);
+    check(none.size() == 1 && none[0].kind == net::ChatKind::server && chats(2).empty(), "chat: no such player, the server says");
+    game.received(1, P(Package::openrts_chat), net::encode_chat({.kind = net::ChatKind::server, .text = u"fake"}));
+    game.received(1, P(Package::openrts_chat), net::encode_chat({.text = u"   "}));
+    check(chats(2).empty(), "chat: a player's \"server\" line and an empty one go nowhere");
+    // At most 8 lines in 10 s: Alice has sent 4 (the empty one too, not
+    // the "server" one).
+    for (int i = 0; i < 6; ++i) game.received(1, P(Package::openrts_chat), net::encode_chat({.text = u"много"}));
+    check(chats(2).size() == 4, "chat: lines beyond 8 in 10 s dropped");
+    now = 11.0;
+    game.tick(now);
+    game.received(1, P(Package::openrts_chat), net::encode_chat({.text = u"снова"}));
+    check(chats(2).size() == 1, "chat: the next 10 s take lines again");
+    take(rec, 3);
+    game.chat(u"Сервер перезапустится через 5 минут");
+    const auto server_line = chats(3);
+    check(server_line.size() == 1 && server_line[0].kind == net::ChatKind::server, "chat: the server's own line");
+    for (const server::ConnectionId c : {1, 2, 4}) take(rec, c);
+    // Who comes later gets the last lines.
+    join(5, u"Dave", 0);
+    const auto history = chats(5);
+    check(history.size() == 8 && history.back().kind == net::ChatKind::server && history.front().text == u"Привет всем",
+          "chat: the history for one who came later (lines to everyone and the server's)");
+    game.received(5, P(Package::openrts_hello), hello);
+    check(chats(5).empty(), "chat: the history once (his openRTS says hello again in the game)");
+
+    // The voice: Bob 4 km off hears Alice at 1 - 0.8 * 0.41, Carol 16 km
+    // off not, the dispatcher at 70%, Alice not herself.
+    for (const server::ConnectionId c : {1, 2, 3, 4, 5}) take(rec, c);
+    game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1, 2, 3}}));
+    const auto bob = voices(2);
+    check(bob.size() == 1 && bob[0].speaker == 1 && bob[0].nick == u"Alice" && std::abs(bob[0].gain - 0.672f) < 0.01f &&
+              std::abs(bob[0].signal - 0.59f) < 0.01f && bob[0].opus == net::Bytes({1, 2, 3}) && bob[0].distance == 4096,
+          "voice: Bob 4 km off hears Alice at about 67%, told 4096 m");
+    check(voices(3).empty() && voices(1).empty(), "voice: not beyond 10 km, nor to the speaker");
+    const auto dsp = voices(4);
+    check(dsp.size() == 1 && std::abs(dsp[0].gain - 0.7f) < 0.01f && dsp[0].distance == net::voice_no_distance,
+          "voice: the dispatcher hears at 70%, no distance");
+    check(voices(5).size() == 1, "voice: Dave at Alice's place hears her");
+    game.received(4, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{9}}));
+    const auto carol = voices(3);
+    check(carol.size() == 1 && carol[0].dispatcher && std::abs(carol[0].gain - 0.7f) < 0.01f, "voice: the dispatcher heard 16 km off at 70%");
+    for (const server::ConnectionId c : {1, 2, 5}) take(rec, c);
+    game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    game.received(4, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    for (const server::ConnectionId c : {1, 2, 3, 4, 5}) take(rec, c);
+
+    // Near: Dave at Alice's place hears her radio talk directly, from her
+    // place; Eve 30 m off by radio. Aloud: Dave and Eve directly, Bob 4 km
+    // off and the dispatcher not at all.
+    join(6, u"Eve", 0, 40.0f);
+    for (const server::ConnectionId c : {1, 2, 3, 4, 5, 6}) take(rec, c);
+    game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1}}));
+    const auto dave_radio = voices(5);
+    const auto eve_radio = voices(6);
+    check(dave_radio.size() == 1 && dave_radio[0].place && dave_radio[0].place->x == 10.0f && dave_radio[0].distance == 0 &&
+              dave_radio[0].gain == 1.0f && !dave_radio[0].aloud,
+          "voice: a radio talk within 15 m heard directly, from the speaker's place");
+    check(eve_radio.size() == 1 && !eve_radio[0].place && eve_radio[0].distance == 30, "voice: 30 m off by radio");
+    game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    for (const server::ConnectionId c : {1, 2, 3, 4, 5, 6}) take(rec, c);
+    game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .aloud = true, .opus = net::Bytes{1}}));
+    const auto dave_aloud = voices(5);
+    const auto eve_aloud = voices(6);
+    check(dave_aloud.size() == 1 && dave_aloud[0].place && dave_aloud[0].aloud && eve_aloud.size() == 1 && eve_aloud[0].place &&
+              voices(2).empty() && voices(4).empty() && voices(3).empty(),
+          "voice: aloud heard directly within 50 m, not by radio, not by the dispatcher");
+    game.received(4, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .aloud = true, .opus = net::Bytes{1}}));
+    const auto dsp_aloud = voices(2);
+    check(dsp_aloud.size() == 1 && !dsp_aloud[0].aloud && !dsp_aloud[0].place, "voice: a dispatcher's \"aloud\" goes by radio");
+    game.received(4, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true, .aloud = true}));
+    for (const server::ConnectionId c : {1, 2, 3, 4, 5, 6}) take(rec, c);
+
+    // Five talks at once a listener: six dispatchers talk, Carol hears five;
+    // one ends, the sixth comes through.
+    for (server::ConnectionId c = 10; c < 16; ++c) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received(c, P(Package::console_login), login(u"D" + std::u16string(1, static_cast<char16_t>(u'0' + (c - 10)))));
+        take_reply(rec, c);
+    }
+    now = 12.0;
+    game.tick(now);
+    std::set<std::uint32_t> heard;
+    for (server::ConnectionId c = 10; c < 16; ++c) {
+        game.received(c, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1}}));
+        for (const auto& f : voices(3)) heard.insert(f.speaker);
+    }
+    check(heard.size() == net::voice_channels, "voice: at most five talks at once to a listener");
+    game.received(10, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    take(rec, 3);
+    game.received(15, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .opus = net::Bytes{1}}));
+    check(voices(3).size() == 1, "voice: a talk ended makes room for another");
+    // Talks silent for half a second free their places too: Carol's five
+    // are quiet, D0 talks again.
+    now = 13.0;
+    game.tick(now);
+    game.received(10, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1}}));
+    check(voices(3).size() == 1, "voice: talks gone quiet free their places");
+
+    // Off: the players told, nothing relayed; the chat stays.
+    for (const server::ConnectionId c : {1, 2}) take(rec, c);
+    game.set_voice(false);
+    std::optional<std::uint16_t> off;
+    for (const auto& g : take(rec, 1))
+        if (g.id == P(Package::openrts_hello)) off = net::decode_openrts_hello(g.body);
+    check(off && (*off & net::openrts_feature_chat) && !(*off & net::openrts_feature_voice), "voice off: told in the hello's answer");
+    game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1}}));
+    check(voices(2).empty(), "voice off: nothing relayed");
+    game.received(1, P(Package::openrts_chat), net::encode_chat({.text = u"а чат есть"}));
+    check(chats(2).size() == 1, "voice off: the chat stays");
+}
+
+// The voice recorded (VoiceRecorder, 2026-12-06): the players told, each
+// talk an Ogg Opus file with right pages, a lost frame kept as lost, the
+// table of the talks; a talk whose end was lost ended by the tick.
+void voice_records() {
+    auto network = switch_track();
+    const auto folder = std::filesystem::temp_directory_path() /
+                        ("openrts-voice-records-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        Recorder rec;
+        server::ServerOptions options;
+        options.route_id = "testroute";
+        options.description = server::game_description("TestRoute", 1);
+        options.consoles = true;
+        options.voice_records = folder;
+        server::GameServer game(rec, options, *network, nullptr);
+        double now = 0.0;
+        game.tick(now);
+        const auto hello = net::encode_openrts_hello(net::openrts_player_features);
+        for (const server::ConnectionId c : {1, 2}) {
+            game.connected(c, "127.0.0.1:" + std::to_string(c));
+            game.received(c, P(Package::login), login(c == 1 ? u"Alice" : u"Bob"));
+            take_reply(rec, c);
+            game.received(c, P(Package::openrts_hello), hello);
+            game.received(c, P(Package::snapshot), {});
+            game.received(c, P(Package::player_pos), player_pos());
+        }
+        std::optional<std::uint16_t> features;
+        bool told = false;
+        for (const auto& g : take(rec, 1)) {
+            if (g.id == P(Package::openrts_hello)) features = net::decode_openrts_hello(g.body);
+            if (g.id == P(Package::openrts_chat))
+                if (const auto m = net::decode_chat(g.body); m && m->kind == net::ChatKind::server && m->text.find(u"records") != std::u16string::npos)
+                    told = true;
+        }
+        check(features && (*features & net::openrts_feature_voice_recorded) != 0 && told,
+              "voice records: the players told (the hello's answer, a server line in the chat)");
+        game.connected(3, "127.0.0.1:3");
+        game.received(3, P(Package::console_login), login(u"DSP"));
+        take_reply(rec, 3);
+        bool console_told = false;
+        for (const auto& g : take(rec, 3))
+            if (g.id == P(Package::openrts_chat)) console_told = true;
+        check(console_told, "voice records: the dispatcher told in the chat");
+        check(!std::filesystem::exists(folder), "voice records: no folder before a talk");
+        // Alice: frames 0, 1, 3 (2 lost on the way), the end.
+        game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{0x7B, 1, 2, 3}}));
+        game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .opus = net::Bytes{0x7B, 4, 5}}));
+        game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 3, .opus = net::Bytes{0x7B, 6}}));
+        game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .opus = net::Bytes{0x7B, 9}})); // late
+        game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 4, .last = true}));
+        // Bob: one frame, its end lost; ended a second later.
+        game.received(2, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{0x7B, 7}}));
+        now = 0.5;
+        game.tick(now);
+        now = 2.0;
+        game.tick(now);
+    }
+    // The table: its head and a line a talk.
+    std::vector<std::vector<std::string>> rows;
+    {
+        std::ifstream in(folder / "talks.csv", std::ios::binary);
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::vector<std::string> cells;
+            std::size_t from = 0;
+            for (;;) {
+                const auto semicolon = line.find(';', from);
+                cells.push_back(line.substr(from, semicolon == std::string::npos ? std::string::npos : semicolon - from));
+                if (semicolon == std::string::npos) break;
+                from = semicolon + 1;
+            }
+            rows.push_back(std::move(cells));
+        }
+    }
+    check(rows.size() == 3 && rows[0].size() == 11 && rows[0][0] == "\xEF\xBB\xBF" "date", "voice records: talks.csv, its head and two talks");
+    if (rows.size() == 3 && rows[1].size() == 11 && rows[2].size() == 11) {
+        const auto& alice = rows[1][5] == "Alice" ? rows[1] : rows[2];
+        const auto& bob = rows[1][5] == "Alice" ? rows[2] : rows[1];
+        check(alice[5] == "Alice" && alice[6] == "no" && alice[7] == "by radio" && alice[8] == "2" && alice[9] == "1" && alice[1].size() == 12 && alice[4] == "12:00:00",
+              "voice records: Alice's line (not a dispatcher, heard by Bob and the dispatcher, one frame lost, the time to the ms, the game's)");
+        check(bob[5] == "Bob" && bob[9] == "0", "voice records: Bob's talk, its end lost, ended");
+        // Alice's file: OpusHead, OpusTags, the frames; each page's CRC right.
+        const auto file = folder / alice[10];
+        std::ifstream in(file, std::ios::binary);
+        const net::Bytes bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::size_t at = 0;
+        int pages = 0;
+        bool crcs = true, head = false, tags = false, ended = false;
+        std::uint64_t granule = 0;
+        std::vector<net::Bytes> packets;
+        while (at + 27 <= bytes.size() && std::equal(bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.begin() + static_cast<std::ptrdiff_t>(at) + 4, "OggS")) {
+            const auto segments = bytes[at + 26];
+            std::size_t body = 0;
+            for (std::size_t i = 0; i < segments; ++i) body += bytes[at + 27 + i];
+            const auto size = 27 + segments + body;
+            if (at + size > bytes.size()) break;
+            net::Bytes page(bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.begin() + static_cast<std::ptrdiff_t>(at + size));
+            std::uint32_t stored = 0;
+            for (int i = 0; i < 4; ++i) stored |= static_cast<std::uint32_t>(page[22 + i]) << (8 * i);
+            std::fill(page.begin() + 22, page.begin() + 26, std::uint8_t{0});
+            crcs = crcs && server::ogg_crc(page) == stored;
+            granule = 0;
+            for (int i = 0; i < 8; ++i) granule |= static_cast<std::uint64_t>(page[6 + i]) << (8 * i);
+            std::size_t p = 27 + segments;
+            net::Bytes packet;
+            for (std::size_t i = 0; i < segments; ++i) {
+                packet.insert(packet.end(), page.begin() + static_cast<std::ptrdiff_t>(p), page.begin() + static_cast<std::ptrdiff_t>(p + page[27 + i]));
+                p += page[27 + i];
+                if (page[27 + i] < 255) packets.push_back(std::exchange(packet, {}));
+            }
+            ended = (page[5] & 4) != 0;
+            ++pages;
+            at += size;
+        }
+        if (packets.size() >= 2) {
+            head = packets[0].size() == 19 && std::string(packets[0].begin(), packets[0].begin() + 8) == "OpusHead";
+            const std::string t(packets[1].begin(), packets[1].end());
+            tags = t.starts_with("OpusTags") && t.find("ARTIST=Alice") != std::string::npos && t.find("OPENRTS_GAME_TIME=12:00:00") != std::string::npos;
+        }
+        check(at == bytes.size() && pages == 3 && crcs && head && tags && ended,
+              "voice records: Alice's file is Ogg Opus (its head, its tags, the frames, the CRCs, the end)");
+        check(packets.size() == 6 && packets[4] == net::Bytes{0x78} && packets[5] == net::Bytes({0x7B, 6}) && granule == 4 * 960,
+              "voice records: the frame lost written as a lost one (its TOC alone), the late one dropped");
+    }
+    std::error_code removed;
+    std::filesystem::remove_all(folder, removed);
+}
+
 int main(int argc, char** argv) {
     // The checks read the server's messages in English (they are Russian by
     // default, 2026-12-03).
@@ -3232,10 +3683,13 @@ int main(int argc, char** argv) {
     fast_positions();
     car_identity();
     station_segments();
+    segment_waits();
     hand_route();
     map_routes();
     over_tcp();
     over_udp();
+    chat_voice();
+    voice_records();
     if (failures == 0) std::cout << "server: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -668,6 +668,14 @@ car's sound is made.
   DLL host; the other trains take the external camera, as their exterior
   sounds. `SingleWagon` waits for the engineer in the cab car (RTS: the
   current engine, then the camera rules).
+- openRTS, 2026-12-05: a `SingleWagon` library's sound out of its car,
+  and the copy of its ЭПК whistle streams heard in the F3 view (codes 56,
+  57, 106, 3956, 3957) out of that view, are held
+  (`SoundInstance::hold`): stopped, the codes their group hears kept in
+  its 96-entry queue for when it comes on again, as an inactive group's.
+  They were dropped before: a whistle started in one view and released in
+  the other went on for ever where it had started (testers, the ЭП20's
+  БЛОК whistling in the F3 view, the cab silent).
 
 ## Rooms and sound proofing (2026-11-04)
 

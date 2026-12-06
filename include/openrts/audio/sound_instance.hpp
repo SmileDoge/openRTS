@@ -142,6 +142,14 @@ public:
     // loop each stream was playing is remembered with its position and
     // starts again there when the group activates again (0x4A9BA8).
     void stop(VoiceSink& sink);
+    // Off for the caller's reason (a SingleWagon library's sound with the
+    // camera out of its car, the F3 view's copy of it with the camera
+    // back in the cab): stopped as by a deactivation, and the codes that
+    // come meanwhile kept for the next activation, as an inactive group
+    // keeps them (catch_up). Until 2026-12-05 they were dropped: an ЭПК
+    // whistle started in one view and released in the other went on for
+    // ever where it had started (testers: the ЭП20's БЛОК outside).
+    void hold(std::span<const std::uint32_t> codes, VoiceSink& sink);
     // Fetches every clip the group can play, so the first update does not
     // decode files while voices already started elsewhere keep playing (one
     // car of a train running ahead of the others).
@@ -207,6 +215,9 @@ private:
     void fire(Stream& stream, std::size_t trigger, float volume, const SoundInputs& inputs, VoiceSink& sink);
     // The codes through the trigger pairs (their states kept): those that pass.
     [[nodiscard]] std::vector<std::uint32_t> pass_pairs(const std::vector<std::uint32_t>& incoming);
+    // Codes (and the PostTrigger codes waiting) through the pairs into the
+    // queue an inactive object keeps (RTS: 96 entries).
+    void queue_codes(std::span<const std::uint32_t> codes);
     // Each code to the running streams' enabled discrete triggers.
     void run_codes(const std::vector<std::uint32_t>& codes, const SoundInputs& inputs, VoiceSink& sink);
     // The codes queued while inactive, at the activation: as states only

@@ -114,6 +114,21 @@ int probe(const std::filesystem::path& root, std::string spec) {
             if (track.station.find(part[1]) != std::string::npos) std::cout << track.station << " | " << track.name << " | " << track.number << "\n";
         return 0;
     }
+    // "routes": the station's routes laid (first paths), their ends, signals
+    // and switches off the straight.
+    if (part[2] == "routes") {
+        for (const auto& r : map.routes()) {
+            if (r.station != part[1] || r.alternative != 0) continue;
+            std::cout << (r.reverse ? "  (reverse) " : "  ") << r.name << " | " << r.from << " -> " << r.to << " | parity " << r.parity
+                      << (r.from_line ? " from-line" : "") << (r.to_line ? " to-line" : "") << (r.main_track ? " main" : "")
+                      << (r.shunting ? " shunting" : "") << " | " << static_cast<int>(r.length) << " m |";
+            for (const auto& s : r.signals) std::cout << ' ' << label(s.object) << '@' << static_cast<int>(s.distance);
+            std::cout << " | turns";
+            for (const auto& t : r.turns) std::cout << ' ' << static_cast<int>(t.distance);
+            std::cout << '\n';
+        }
+        return 0;
+    }
     for (const auto& track : map.tracks()) {
         if (track.station != part[1] || track.name != part[2] || track.spans.empty()) continue;
         const auto& span = track.spans[track.spans.size() / 2];
