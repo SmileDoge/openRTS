@@ -27,6 +27,7 @@ add_library(openrts_simulation STATIC
     src/car_reflect.cpp
     src/realistic_air.cpp
     src/signals.cpp
+    src/crossings.cpp
     src/train_route.cpp
     src/dispatcher.cpp
     src/speed_limits.cpp
