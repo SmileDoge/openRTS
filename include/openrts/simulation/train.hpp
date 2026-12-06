@@ -54,8 +54,16 @@ struct TrainSettings {
     // brakes far harder than the real thing.
     bool limit_brake_force = false;
     // openRTS, the realistic air: the shoes' force of every car as a factor
-    // (тормозное нажатие, 0.5 .. 1.5; 1: as the files give it).
+    // (тормозное нажатие, 0.5 .. 1.5) over brake_force_base: 1 is 1.3 times
+    // what the files give.
     float brake_force_factor = 1.0f;
+    // The factor's 1 under the realistic air: 1.3 times the files' force
+    // (testers 2026-12-06: the old 130% gave freight 30-33 tf an axle, as
+    // the rules ask; the old 100%, 28 tf, their lowest; passenger trains and
+    // EMUs short of brakes). A stopgap over the files' forces: the brakes
+    // redone for the new architecture take the stock's real forces and drop
+    // it (the kept settings' scale with it, viewer_state.cpp).
+    static constexpr float brake_force_base = 1.3f;
     // openRTS: the RTS triple valve gets a distributor's stability (мягкость):
     // a slow pipe fall applies nothing (docs/train.md). Off: as RTS, which
     // applies on any fall below the reservoir, the stabiliser's too.

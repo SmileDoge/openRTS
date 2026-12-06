@@ -558,10 +558,13 @@ built, against the proposal below:
   - The adhesion by the speed (Curtius and Kniffler, 0.33 standing, 0.25 at
     40 km/h; an AC electric locomotive's, on an AC line or working on AC
     alone, by the Правила тяговых расчётов, 0.28 + 4 / (50 + 6v) − 0.0006v:
-    0.36 standing, 0.29 at 20 km/h, 0.27 at 40, since 2026-12-05) times the
-    rails (their state, the treads; wet 0.75 for the traction, the brakes
-    keep 0.65). Sand halves what the rails lack of a quarter over dry: dry
-    1.125, wet 1.0, snow 0.875, ice 0.8, leaves 0.775 (until 2026-12-05 a
+    0.36 standing, 0.29 at 20 km/h, 0.27 at 40, since 2026-12-05; a diesel
+    locomotive's by the same rules, 0.118 + 5 / (27.5 + v): 0.30 standing,
+    0.19 at 40, since 2026-12-06) times the
+    rails (their state, the treads; for the traction wet 0.75 and, since
+    2026-12-06, dry 0.85 with no share for the treads; the brakes keep 1
+    and 0.65). Sand halves what the rails lack of a quarter over dry: dry
+    1.05 (1.125 until 2026-12-06), wet 1.0, snow 0.875, ice 0.8, leaves 0.775 (until 2026-12-05 a
     quarter over any rails). Testers 2026-12-05, a ВЛ80с: it let go at
     about 900 A dry and 600 A (160 kN a section) wet, the real one at about
     1000 and 700–900, and the sand did not hold it on wet rails.
@@ -597,7 +600,8 @@ built, against the proposal below:
   - The rails: as RTS (no weather), by the weather (rain wet, snow snow), or
     dry, wet, snow, ice, leaves. Their adhesion is a share of the dry one:
     wet 0.65, snow 0.5, ice 0.35, leaves 0.3. With anything but "as RTS" the
-    traction limit takes it too (wet 0.75 there, "Wheel slip axle by axle").
+    traction limit takes it too (wet 0.75 and dry 0.85 there, "Wheel slip
+    axle by axle").
   - Dry adhesion by the speed (Curtius and Kniffler): 0.161 + 7.5 / (v + 44),
     0.33 standing, 0.25 at 40 km/h, 0.21 at 100.
   - Wheel slide (юз), per bogie under the realistic air: the wheels lock when
@@ -666,8 +670,14 @@ built, against the proposal below:
     (10 - condition) / 9, each car's within ±(0.06 + 0.24 w) of it, each
     figure of a car a draw of its own about the car's (a leaky pipe beside
     a good distributor). From a car's wear x:
-    - its pipe leaks 0.01 + 0.5 x² atm/min by itself at 5 atm (with the
-      pressure), over the file's `TrainPipeLeakRate`;
+    - its pipe leaks 0.01 + 3 x⁴ atm/min by itself at 5 atm (with the
+      pressure), over the file's `TrainPipeLeakRate` (0.01 + 0.5 x² until
+      2026-12-06: testers, a train of 240 axles at 4 had 0.05 atm head to
+      tail, the rules allow 0.3 up to 300 axles). The leaks are fed through
+      the whole pipe, so the tail stands lower: 60 cars in II, 0.003 atm at
+      10, 0.14 at 4, 0.68 at 1 (`train_test`); a minute in III, the tail's
+      pipe falls 0.24 at 6, and a car brakes by itself (cylinder over 0.4)
+      after 6 s at 4, 1 s at 1, never in 3 min at 6;
     - an engine's main reservoir 0.01 + 0.25 x² atm/min at 9 atm;
     - its cylinder 0.005 + 0.4 x² atm/min at 3.8 atm. A 483 keeps it
       filled from its ЗР and the ЗР from the pipe, so a braked train's pipe
@@ -685,11 +695,14 @@ built, against the proposal below:
     (`openrts-train-check --charge 60` ВЛ80к, loaded gondolas, `--condition`):
     a minute in III the pipe falls 0.03 atm at 10, 0.14 at 6 (the rules
     allow 0.2), 0.6 at 1, where the cars brake by themselves (up to 0.9
-    atm); after a service step and a minute in III the cylinders stand at
+    atm; the leaks and the pressing before 2026-12-06); after a service step and a minute in III the cylinders stand at
     0.77, 0.90 and 1.5; the brake pressing 41, 38 and 34 tf per 100 tf.
   - **Brake pressing** (the Train window, remembered as `brake_pressing`,
     50 .. 150 %, `TrainSettings::brake_force_factor`; the realistic air):
-    every car's shoe force as a factor. Shift+F5 and the Train window show
+    every car's shoe force as a factor over 1.3 times the files'
+    (`TrainSettings::brake_force_base`, since 2026-12-06: the old 130 % is
+    the new 100 %, testers: freight 30-33 tf an axle at it, as the rules
+    ask; a value kept from before turned to the new scale once). Shift+F5 and the Train window show
     the train's brake pressing (`Train::brake_pressing`): its cars' full
     shoe force at 40 km/h as cast-iron shoes would need to press for it
     (their design friction 0.27 · 140 / 300 = 0.126 there), in tonnes-force

@@ -508,6 +508,35 @@ void test_brake_condition(const Stock& stock) {
     check(f6 > f10 && f6 < 0.25f, "condition 6: within the rules' 0.2 atm a minute, about");
     check(f1 > 0.3f, "condition 1: the pipe falls fast in III");
 
+    // A train of 60 cars in II: its pipe lower at the tail, the leaks fed
+    // through the whole pipe.
+    const auto gradient = [&](const int condition) {
+        Run r(stock, settings, 2900.0, 60);
+        r.train.set_brake_condition(condition, 11u);
+        r.run(600.0);
+        return r.train.cars().front().pipe - r.train.cars().back().pipe;
+    };
+    const float g10 = gradient(10), g4 = gradient(4), g1 = gradient(1);
+    std::cerr << "  60 cars in II, the pipe head - tail: condition 10 " << g10 << ", 4 " << g4 << ", 1 " << g1 << " atm" << std::endl;
+    // Testers 2026-12-06: at 4 some 0.2 on 240 axles (0.05 before; the
+    // rules allow 0.3 up to 300 axles); these cars are shorter.
+    check(g10 < 0.02f && g4 > 0.1f && g4 < 0.3f && g1 > g4, "60 cars in II: the worse the brakes, the lower the tail's pipe");
+    // The same in III (no feed): how soon a car brakes by itself.
+    const auto self_applied = [&](const int condition) {
+        Run r(stock, settings, 2900.0, 60);
+        r.train.set_brake_condition(condition, 11u);
+        r.run(600.0);
+        r.driver->brake = simulation::DriverHandles::BrakeHandle::lap;
+        for (int s = 1; s <= 180; ++s) {
+            r.run(1.0);
+            for (const auto& car : r.train.cars())
+                if (car.cylinder > 0.4f) return s;
+        }
+        return 0;
+    };
+    std::cerr << "  60 cars in III, a car brakes by itself after: condition 6 " << self_applied(6) << " s, 4 " << self_applied(4) << " s, 1 "
+              << self_applied(1) << " s (0: not in 3 min)" << std::endl;
+
     // A save keeps each car's wear and the train's condition.
     Run a(stock, settings, 1000.0);
     a.train.set_brake_condition(3, 99u);
@@ -718,14 +747,17 @@ void test_brake_shoes(const Stock& stock) {
 // The rails' adhesion, wheel slide and the shoes' warmth (adhesion.hpp).
 void test_adhesion(const Stock& stock) {
     using simulation::RailCondition;
+    check(near(simulation::diesel_locomotive_adhesion(0.0f), 0.3, 0.001) && near(simulation::diesel_locomotive_adhesion(40.0f), 0.192, 0.001),
+          "a diesel's adhesion by the ПТР: 0.30 standing, 0.19 at 40 km/h");
     check(near(simulation::wheel_rail_adhesion(0.0f), 0.3315, 0.001) && near(simulation::wheel_rail_adhesion(100.0f), 0.2131, 0.001),
           "dry adhesion: 0.33 standing, 0.21 at 100 km/h");
     check(simulation::rails_for_weather(2) == RailCondition::wet && simulation::rails_for_weather(1) == RailCondition::snow &&
               simulation::rails_for_weather(0) == RailCondition::dry,
           "the rails by the weather");
     check(near(simulation::traction_rail_factor(RailCondition::wet), 0.75, 1e-6) && near(simulation::rail_factor(RailCondition::wet), 0.65, 1e-6)
-              && near(simulation::traction_rail_factor(RailCondition::ice), simulation::rail_factor(RailCondition::ice), 1e-6),
-          "wet rails: 0.75 for the traction, 0.65 for the brakes; the rest alike");
+              && near(simulation::traction_rail_factor(RailCondition::ice), simulation::rail_factor(RailCondition::ice), 1e-6)
+              && near(simulation::traction_rail_factor(RailCondition::dry), 0.85, 1e-6) && near(simulation::rail_factor(RailCondition::dry), 1.0, 1e-6),
+          "wet rails: 0.75 for the traction, 0.65 for the brakes; dry 0.85 for the traction; the rest alike");
     check(near(simulation::ac_locomotive_adhesion(0.0f), 0.36, 0.001) && simulation::ac_locomotive_adhesion(100.0f) < simulation::ac_locomotive_adhesion(0.0f)
               && simulation::ac_locomotive_adhesion(100.0f) > simulation::wheel_rail_adhesion(100.0f),
           "an AC locomotive's adhesion: 0.36 standing, above the plain curve at 100 km/h");
@@ -861,7 +893,8 @@ void test_adhesion(const Stock& stock) {
         const float engine_plain = plain.train.cars().front().brake_force;
         const float engine_limited = limited.train.cars().front().brake_force;
         const float limit = simulation::shoe_force_limit(formats::BrakeShoe::cast_iron) * 100000.0f * 10.0f *
-                            simulation::shoe_factor(formats::BrakeShoe::cast_iron, 0.0f, 3.0f / 3.79f) * 3.0f / 3.79f;
+                            simulation::shoe_factor(formats::BrakeShoe::cast_iron, 0.0f, 3.0f / 3.79f) * 3.0f / 3.79f *
+                            simulation::TrainSettings::brake_force_base;
         check(engine_limited < engine_plain && near(engine_limited, limit, limit * 0.05),
               "the limit brings the engine's 100 kN down to real stock's");
         check(simulation::shoe_force_limit(formats::BrakeShoe::cast_iron) < simulation::shoe_force_limit(formats::BrakeShoe::composite),
@@ -878,7 +911,8 @@ void test_adhesion(const Stock& stock) {
             r.train.set_brake_model(simulation::BrakeModel::realistic);
             r.driver->independent = 3.0f;
             r.run(10.0);
-            const float expected = share * 50000.0f * simulation::shoe_factor(formats::BrakeShoe::cast_iron, 0.0f, share);
+            const float expected = share * 50000.0f * simulation::shoe_factor(formats::BrakeShoe::cast_iron, 0.0f, share) *
+                                   simulation::TrainSettings::brake_force_base;
             check(near(r.train.cars().front().brake_force, expected, expected * 0.03),
                   limit ? "ORTSBrakeForce stays under the limit" : "the realistic air brakes with ORTSBrakeForce");
         }
@@ -903,7 +937,8 @@ void test_adhesion(const Stock& stock) {
         r.run(20.0);
         const auto& car = r.train.cars()[3];
         const float share = car.cylinder / simulation::brake_force_pressure(empty.wagon);
-        const float expected = share * 24000.0f * simulation::shoe_factor(formats::BrakeShoe::composite, 0.0f, share);
+        const float expected = share * 24000.0f * simulation::shoe_factor(formats::BrakeShoe::composite, 0.0f, share) *
+                              simulation::TrainSettings::brake_force_base;
         std::cerr << "  empty car: cylinder " << car.cylinder << " atm, share " << share << ", force " << car.brake_force / 1000.0f
                   << " kN (expected " << expected / 1000.0f << ")\n";
         check(car.cylinder < 1.7f && share > 0.85f, "an empty car's full service fills its empty mode's cylinder");

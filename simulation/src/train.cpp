@@ -84,7 +84,7 @@ using formats::WagonDefinition;
     const bool own = brakes.realistic_brake_force > 0.0f;
     float full = 0.5f * (own ? brakes.realistic_brake_force : brakes.max_brake_force);
     if (settings.limit_brake_force && !own) full = (std::min)(full, shoe_force_limit(shoe_in_use(car, bogie, settings)) * 0.5f * mass_of(car) * gravity);
-    return full * car.wear.rigging * settings.brake_force_factor;
+    return full * car.wear.rigging * settings.brake_force_factor * TrainSettings::brake_force_base;
 }
 
 // openRTS's traction limit, axle by axle (docs/train.md "Wheel slip"; with
@@ -126,7 +126,10 @@ using formats::WagonDefinition;
                       std::all_of(engine.line_voltages.begin(), engine.line_voltages.end(),
                                   [](const formats::LineVoltageRange& r) { return r.max_frequency > 0.0f; })));
     const float rails = sanded ? rails_grip + 0.5f * (1.25f - rails_grip) : rails_grip;
-    const float mu = (ac ? ac_locomotive_adhesion(speed_kmh) : wheel_rail_adhesion(speed_kmh)) * rails;
+    const float mu = (ac                                          ? ac_locomotive_adhesion(speed_kmh)
+                      : engine.kind == formats::EngineKind::diesel ? diesel_locomotive_adhesion(speed_kmh)
+                                                                   : wheel_rail_adhesion(speed_kmh)) *
+                     rails;
     std::size_t axles = engine.num_axles > 0 ? engine.num_axles : definition.wheels >= 2 && definition.wheels <= 12 ? definition.wheels : 4;
     axles = (std::min)(axles, car.slip_ratio.size());
     const std::size_t per_bogie = axles == 6 ? 3 : axles % 2 == 0 ? 2 : axles;
@@ -757,7 +760,7 @@ void Train::set_brake_condition(const int condition, const std::uint32_t seed) {
         const auto figure = [&] { return own * (0.6f + 0.8f * unit(random)); };
         auto& w = car.wear;
         const float pipe = figure(), reservoir = figure(), cylinder = figure();
-        w.pipe_leak = 0.01f + 0.5f * pipe * pipe;
+        w.pipe_leak = 0.01f + 3.0f * pipe * pipe * pipe * pipe;
         w.reservoir_leak = car.definition && car.definition->engine ? 0.01f + 0.25f * reservoir * reservoir : 0.0f;
         w.cylinder_leak = 0.005f + 0.4f * cylinder * cylinder;
         w.pace = std::clamp(1.0f - 0.35f * own * (unit(random) - 0.25f) - 0.03f * (unit(random) - 0.5f), 0.6f, 1.15f);
@@ -1466,7 +1469,10 @@ void Train::step() {
         float rails_grip = 1.0f;
         if (settings_.rails != RailCondition::rts) {
             const float rails = traction_rail_factor(settings_.rails);
-            rails_grip = 0.5f * (tread_factor(rails, car.shoe_state[0].wet) + tread_factor(rails, car.shoe_state[1].wet));
+            // Dry: the 0.85 as it is (no water the shoes could dry off).
+            rails_grip = settings_.rails == RailCondition::dry
+                             ? rails
+                             : 0.5f * (tread_factor(rails, car.shoe_state[0].wet) + tread_factor(rails, car.shoe_state[1].wet));
         }
         const EngineInputs inputs{
             .speed = car.velocity * direction,
