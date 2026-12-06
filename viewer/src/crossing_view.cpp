@@ -44,7 +44,9 @@ namespace {
 } // namespace
 
 CrossingView::CrossingView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath route, const simulation::TrackNetwork* network)
-    : vfs_(std::move(vfs)), route_(std::move(route)), network_(network), bank_(vfs_) {}
+    : vfs_(std::move(vfs)), route_(std::move(route)), network_(network), bank_(vfs_) {
+    if (network_) crossings_sim_ = std::make_unique<simulation::CrossingSystem>(*network_);
+}
 
 CrossingView::~CrossingView() {
     for (auto& [_, job] : loading_) {
@@ -71,40 +73,6 @@ const formats::WorldObjectPlacement* CrossingView::world_object(const Key& key) 
         if (object.kind == formats::WorldObjectKind::level_crossing && object.uid == std::get<2>(key)) return &object;
     }
     return nullptr;
-}
-
-// rts1.exe 0x508520 for every train: the crossing items ahead of its front
-// (2000 m) while it moves towards them, those behind its rear while it
-// backs, and those under it, each with the distance and the time to them.
-void CrossingView::mark_trains(const std::vector<const simulation::Train*>& trains) {
-    marks_.clear();
-    if (!network_) return;
-    const auto is_crossing = [](const formats::TrackItem& item) { return item.kind == formats::TrackItemKind::level_crossing; };
-    const auto mark = [&](const std::uint32_t item, const float time, const float distance) {
-        auto [it, inserted] = marks_.try_emplace(item, Mark{time, distance});
-        if (inserted) return;
-        if (distance < it->second.distance) it->second = Mark{time, distance};
-    };
-    for (const auto* train : trains) {
-        if (!train || !train->placed() || train->cars().empty()) continue;
-        const float speed = train->cars().front().velocity; // towards the train front
-        if (const auto front = train->front_end()) {
-            const auto ahead = simulation::look_ahead(*network_, front->node(), front->offset(), front->forward(), 2000.0, is_crossing);
-            for (const auto& item : ahead.items) {
-                if (speed <= 0.0f) break;
-                mark(item.item, static_cast<float>(item.distance) / speed, static_cast<float>(item.distance));
-            }
-        }
-        if (const auto rear = train->rear_end()) {
-            const auto behind = simulation::look_ahead(*network_, rear->node(), rear->offset(), !rear->forward(), 2000.0, is_crossing);
-            for (const auto& item : behind.items) {
-                if (speed >= 0.0f) break;
-                mark(item.item, static_cast<float>(item.distance) / -speed, static_cast<float>(item.distance));
-            }
-            const auto under = simulation::look_ahead(*network_, rear->node(), rear->offset(), rear->forward(), train->length(), is_crossing);
-            for (const auto& item : under.items) mark(item.item, 0.0f, -1.0f);
-        }
-    }
 }
 
 void CrossingView::start_sound(Crossing& crossing) {
@@ -138,7 +106,7 @@ void CrossingView::start_sound(Crossing& crossing) {
 
 void CrossingView::update(const float elapsed, const std::vector<renderer::StreamedInstance>& visible,
                           const std::vector<const simulation::Train*>& trains, const glm::vec3& listener, audio::VoiceSink* sink,
-                          const float gain) {
+                          const float gain, const simulation::SpeedLimits* limits) {
     for (auto& [_, crossing] : crossings_) crossing.seen = false;
     for (const auto& instance : visible) {
         if (instance.kind != formats::WorldObjectKind::level_crossing) continue;
@@ -148,49 +116,39 @@ void CrossingView::update(const float elapsed, const std::vector<renderer::Strea
             const auto* object = world_object(key);
             if (!object) continue;
             found = crossings_.emplace(key, Crossing{.object = *object}).first;
+            if (crossings_sim_) crossings_sim_->add(*object);
         }
         found->second.seen = true;
         found->second.position = glm::vec3{instance.transform[3]};
     }
-    // Crossings out of reach go quiet and are forgotten.
-    for (auto it = crossings_.begin(); it != crossings_.end();) {
-        if (it->second.seen) {
-            ++it;
-            continue;
-        }
-        if (it->second.sound && sink) it->second.sound->stop(*sink);
-        it = crossings_.erase(it);
+    // A crossing out of view goes quiet, but its block section stays: the
+    // camera looking away must not open a crossing under a train.
+    for (auto& [_, crossing] : crossings_) {
+        if (crossing.seen) continue;
+        if (crossing.sound && sink) crossing.sound->stop(*sink);
+        crossing.sound.reset();
+        crossing.triggers.clear();
     }
 
-    mark_trains(trains);
-    road_states_.clear();
-    const auto& items = network_ ? network_->database().items : std::vector<formats::TrackItem>{};
+    if (crossings_sim_) {
+        crossings_sim_->set_speed_limits(limits);
+        crossings_sim_->update(trains, elapsed);
+    }
     for (auto& [_, crossing] : crossings_) {
         const auto& object = crossing.object;
-        // 0x422C18: closed when a train arrives within LevelCrParameters'
-        // time or stands closer than its distance; warned when it arrives
-        // within LevelCrTiming's first time.
-        bool closed = false;
-        bool warned = false;
-        for (const auto id : object.rail_items) {
-            if (id >= items.size() || items[id].kind != formats::TrackItemKind::level_crossing) continue;
-            const auto mark = marks_.find(id);
-            if (mark == marks_.end() || mark->second.distance == 0.0f) continue;
-            if (mark->second.time < object.crossing_parameters[0]) closed = true;
-            if (mark->second.distance < object.crossing_parameters[1]) closed = true;
-            if (mark->second.time < object.crossing_timing[0]) warned = true;
-        }
+        const auto* info = crossings_sim_ ? crossings_sim_->info(object.uid) : nullptr;
+        const bool closed = info && info->closed;
+        const bool warned = info && info->warned;
         const bool was = crossing.closed || crossing.warned;
         const bool now = closed || warned;
         if (now && !was) crossing.triggers.push_back(3);
         if (!now && was) crossing.triggers.push_back(4);
         crossing.closed = closed;
         crossing.warned = warned;
-        for (const auto road : object.road_items) road_states_[road] = static_cast<std::uint8_t>((closed ? 1 : 0) + (warned ? 1 : 0));
 
-        // The gates take LevelCrTiming's third value to swing; the lights
-        // swing to and fro in 2 s while warned (0x420E7C, PROBABLE times).
-        const float gate_time = (std::max)(object.crossing_timing[2], 0.1f);
+        // A real barrier takes 7..9 s; the lights swing to and fro in 2 s
+        // while warned (0x420E7C, PROBABLE times).
+        const float gate_time = std::clamp(object.crossing_timing[2], 7.0f, 9.0f);
         const float target = closed ? 1.0f : 0.0f;
         const float step = elapsed / gate_time;
         crossing.gates = crossing.gates < target ? (std::min)(target, crossing.gates + step) : (std::max)(target, crossing.gates - step);
@@ -275,12 +233,15 @@ std::optional<std::vector<renderer::NodeAdjustment>> CrossingView::adjustments(c
 }
 
 std::uint8_t CrossingView::road_state(const std::uint32_t road_item) const {
-    const auto found = road_states_.find(road_item);
-    return found == road_states_.end() ? 0 : found->second;
+    return crossings_sim_ ? static_cast<std::uint8_t>(crossings_sim_->state(road_item)) : 0;
+}
+
+float CrossingView::crossing_half_width(const std::uint32_t road_item) const {
+    return crossings_sim_ ? static_cast<float>(crossings_sim_->half_width(road_item)) : 7.5f;
 }
 
 std::size_t CrossingView::closed() const noexcept {
-    return static_cast<std::size_t>(std::count_if(crossings_.begin(), crossings_.end(), [](const auto& entry) { return entry.second.closed; }));
+    return crossings_sim_ ? crossings_sim_->closed_count() : 0;
 }
 
 } // namespace openrts::viewer
