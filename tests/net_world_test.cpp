@@ -257,6 +257,37 @@ void motion() {
     // An RTS position after them: the samples start anew, untimed.
     braking.add(*net, 5.0, {1, 12.0, true}, 0.0f);
     check(!braking.timed() && near(braking.delay(), 1.5 + net::RemoteMotion::margin), "an RTS position after them: untimed again");
+    // A standing train's place from the server, then its owner's, 0.3 m
+    // apart 0.03 s apart (two clocks): put there, not run at 15 m/s
+    // (testers 2026-12-07: a part given back at a cut, its speed 10 m/s,
+    // derailed against the other's train).
+    for (const bool server_first : {true, false}) {
+        net::RemoteMotion handed;
+        if (server_first) {
+            handed.add(*net, 0.0, {1, 10.0, true}, 0.0f);
+            handed.add_timed(*net, 0.03, {1, 10.3, true}, 0.0f, 0.0f);
+        } else {
+            handed.add_timed(*net, 0.0, {1, 10.3, true}, 0.0f, 0.0f);
+            handed.add(*net, 0.03, {1, 10.0, true}, 0.0f);
+        }
+        handed.set_timed_delay(0.1);
+        float handed_fastest = 0.0f;
+        for (double t = 0.0; t < 3.0; t += 0.005) {
+            handed.tick(t);
+            handed_fastest = (std::max)(handed_fastest, std::abs(handed.speed_at(t)));
+        }
+        check(handed_fastest < 0.5f, std::string("the server's place and its owner's apart: no speed drawn between (") +
+                                         (server_first ? "server first, " : "owner first, ") + std::to_string(handed_fastest) + " m/s)");
+    }
+    // A train moving: the server's place and its owner's join as they did.
+    net::RemoteMotion moving;
+    moving.add(*net, 0.0, {1, 10.0, true}, 10.0f);
+    moving.add_timed(*net, 0.1, {1, 11.0, true}, 10.0f, 0.0f);
+    moving.add_timed(*net, 0.2, {1, 12.0, true}, 10.0f, 0.0f);
+    moving.set_timed_delay(0.1);
+    moving.tick(0.05 + 0.1);
+    const auto moving_at = moving.at(*net, 0.05 + 0.1);
+    check(moving_at && moving_at->offset > 10.1 && moving_at->offset < 10.9, "the server's place and its owner's along: drawn between");
 }
 
 // Our own train the other way: where it stands in RTS's terms, and back.

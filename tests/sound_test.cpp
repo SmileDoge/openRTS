@@ -636,6 +636,69 @@ Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) ) Deactivation ( CabCa
     check(sink.seeks.contains(hum) && sink.seeks[hum] >= 30 && sink.seeks[hum] <= 50, "the hum resumes where it was");
 }
 
+// The variables while the exterior group is off (RTS 0x4A8284 / 0x4A8C00:
+// their triggers' states, after the codes): the ЧМЭ2 started from the cab,
+// its start loop let go and its idle loop started at Variable4 past 190
+// while there, idles outside, its start sound not on for ever (testers
+// 2026-12-07); the same with the diesel stopped and started again in the
+// cab (the order of codes and crossings).
+void test_variables_followed_in_cab() {
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(
+Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) ) Deactivation ( CabCam ( ) ) Streams ( 2
+    Stream ( Triggers ( 3
+        Variable_Trigger ( Variable4_Inc_Past 190 StartLoop ( 1 File ( "idle.wav" -1 ) ) )
+        Variable_Trigger ( Variable4_Dec_Past 150 ReleaseLoopRelease ( ) )
+        Discrete_Trigger ( 104 ReleaseLoopRelease ( ) ) ) )
+    Stream ( Triggers ( 3
+        Discrete_Trigger ( 193 StartLoopRelease ( 1 File ( "start.wav" -1 ) ) )
+        Variable_Trigger ( Variable4_Inc_Past 190 ReleaseLoopReleaseWithJump ( ) )
+        Discrete_Trigger ( 104 ReleaseLoopReleaseWithJump ( ) ) ) ) ) ) ))"));
+    std::map<std::string, std::shared_ptr<const audio::AudioClip>> clips;
+    for (const char* name : {"idle.wav", "start.wav"}) clips[name] = test_clip(1000);
+    // 0: in the cab from the start; 1: outside first, the diesel cold; 2:
+    // outside with the diesel running, stopped and started in the cab.
+    for (const int mode : {0, 1, 2}) {
+        audio::SoundInstance sound(script, script->groups.at(0), formats::SoundOwner::player_train,
+                                   [&](const std::string& name) { return clips.at(name); }, 3);
+        RecordingSink sink;
+        audio::SoundInputs inputs;
+        inputs[SoundVariable::distance] = 0;
+        inputs[SoundVariable::variable4] = 0;
+        const std::uint32_t start = 193, stop = 104;
+        const auto step = [&](const float variable4, const std::uint32_t* code) {
+            inputs[SoundVariable::variable4] = variable4;
+            inputs.discrete = code ? std::span(code, 1) : std::span<const std::uint32_t>{};
+            sound.update(0.01f, inputs, sink);
+            inputs.discrete = {};
+        };
+        inputs.camera = mode == 0 ? audio::SoundCamera::cab : audio::SoundCamera::external;
+        step(0, nullptr);
+        if (mode == 2) {
+            step(350, nullptr);
+            check(sink.live() == 1 && sink.voices.rbegin()->second.clip == clips["idle.wav"], "outside: the diesel idles");
+        }
+        inputs.camera = audio::SoundCamera::cab;
+        step(mode == 2 ? 350.0f : 0.0f, nullptr);
+        check(!sound.active(), "in the cab: the exterior group is off");
+        if (mode == 2) step(0, &stop);
+        step(38, &start);
+        check(sound.passed().size() == 1 && sound.passed()[0] == start, "the group off: its code passed on as it comes (the network)");
+        step(180, nullptr);
+        step(350, nullptr);
+        const auto before = sink.next;
+        inputs.camera = audio::SoundCamera::external;
+        step(350, nullptr);
+        std::vector<std::shared_ptr<const audio::AudioClip>> playing;
+        for (const auto& [id, voice] : sink.voices)
+            if (id >= before && sink.playing(id)) playing.push_back(voice.clip);
+        check(std::find(sound.passed().begin(), sound.passed().end(), start) == sound.passed().end(), "not passed again at the activation");
+        check(playing.size() == 1 && playing[0] == clips["idle.wav"],
+              mode == 0   ? "started from the cab: outside it idles, no start loop"
+              : mode == 1 ? "started from the cab after a look outside: it idles, no start loop"
+                          : "stopped and started again in the cab: it idles, no start loop");
+    }
+}
+
 // A DLL posting its pairs' codes every step while the exterior group is
 // off (the engineer in the cab): the fan turned off and on there sounds
 // outside when he steps out (testers 2026-11-25, the ВЛ60ПК: the repeats
@@ -1744,6 +1807,7 @@ int main(int argc, char** argv) {
     test_day_night();
     test_cab_round_trip();
     test_pairs_queued_in_cab();
+    test_variables_followed_in_cab();
     test_held_whistle();
     test_region_round_trip();
     test_speed_on_the_move();

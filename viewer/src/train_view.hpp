@@ -475,6 +475,29 @@ public:
     // again (the DLLs' once they run). Empty: no such train of ours.
     [[nodiscard]] std::string own_state(std::uint64_t id);
     void restore_own_state(std::uint64_t id, const std::string& text);
+    // A train of ours whose cars came from another computer (a handover):
+    // a free end whose coupler the cut there held open closes once no
+    // train's end is within 2 m, as a cut here (step_parted). Testers
+    // 2026-12-05: the ВЛ10 given back at the double traction's cut only
+    // pushed ever after, "автосцепка открыта", as a pusher too.
+    void watch_open_ends(std::uint64_t id);
+    // The network game's pusher (2026-12-07): our trains' pushes on another
+    // computer's trains since the last take (ContactResult::push), by that
+    // train: its end pushed at (its car list's front or rear) and N s.
+    struct PushOut {
+        std::uint64_t train{};
+        bool front = false;
+        float impulse{};
+    };
+    [[nodiscard]] std::vector<PushOut> take_pushes() {
+        std::vector<PushOut> out;
+        for (auto& [_, p] : pushes_) out.push_back(p);
+        pushes_.clear();
+        return out;
+    }
+    // Another computer's train pushing one of ours at its front end (its car
+    // list's) or rear: the force for the next 0.3 s (Train::set_push).
+    void push_train(std::uint64_t id, bool front, float newtons);
     // The player drives from the cab facing the train's rear (its car
     // turned, or its Cabin ( x 1 ) turned in it): the train runs that way
     // for the cab's devices and the dispatcher (RTS train +4 bit 0x40).
@@ -1497,10 +1520,21 @@ private:
     // so the parts only push, till they are more than 2 m apart; then they
     // close and couple again when run together (testers 2026-11-21: a cut
     // coupled again at once as the parts touched, five times running).
+    // `behind` 0: one side only, `ahead`'s train end `end` (1 its front, 2
+    // its rear): a part that came from another computer with that end held
+    // open by the cut there (watch_open_ends); it closes once no train's end
+    // is within 2 m of it.
     struct PartedJoint {
         std::uint32_t ahead{}, behind{}; // the cars' keys
+        std::uint8_t end = 0;
     };
     std::vector<PartedJoint> parted_;
+    // By car key: its DLL's state when its cars were cut off the train
+    // whose DLLs run (split); own_state gives it for a train not running
+    // them (the part given back at a network cut carried none: its
+    // player's engine went on from a stale state, testers 2026-12-07).
+    std::map<std::uint32_t, std::vector<std::uint8_t>> parted_dlls_;
+    std::map<std::uint64_t, PushOut> pushes_; // take_pushes
     void step_parted();
     // Car i of unit u's outside as the engineer walks it this frame (none:
     // nothing to walk on, or not placed).
@@ -1692,6 +1726,18 @@ private:
     bool start_tape(std::size_t unit, std::size_t car);
     void stop_tape(const char* why = nullptr);
     void update_tape();
+    // The emergency accelerators fired by the pipe's fall (the passenger
+    // train's check from the tail, testers' note 2026-12-06): gathered for
+    // every train, said in the log once none has fired for 3 s, when an end
+    // of the train's pipe was open (the check; not after VI or a break).
+    void report_accelerators();
+    struct FiredAccelerators {
+        std::uint64_t train{};
+        std::vector<std::size_t> cars;
+        double quiet = 0.0;
+        bool end_open = false;
+    };
+    std::vector<FiredAccelerators> accelerators_fired_;
     // A DLL's RTSSetIntegerG(7) from the last step.
     void take_dll_tape();
     [[nodiscard]] simulation::TapeRecord tape_record(std::size_t unit, std::size_t car);

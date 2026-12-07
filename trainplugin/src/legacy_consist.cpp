@@ -146,6 +146,7 @@ struct LegacyConsist::RecorderCar {
     RecorderParameters parameters;
     bool on = false;
     bool started = false;
+    bool resume = false; // a saved state put back: no fresh start
     simulation::RecorderState state;
     simulation::RecorderOutput out;
     std::vector<SwitchState> switches;  // the cab's after the last step
@@ -470,7 +471,8 @@ public:
             if (!codes.empty() || air_trace_time_ >= 1.0f) {
                 air_trace_time_ = 0.0f;
                 std::cout << "air trace: MR " << inputs.main_reservoir << " compressor " << compressor_ << " dll's " << dll_compressor_
-                          << " dll MainResRate " << out.engine.main_reservoir_rate << " panto " << static_cast<int>(out.engine.panto)
+                          << " rate " << demands.main_reservoir_rate << " dll MainResRate " << out.engine.main_reservoir_rate
+                          << " panto " << static_cast<int>(out.engine.panto)
                           << " main switch " << static_cast<int>(out.engine.main_switch) << " air use " << air_use << " codes" << codes
                           << std::endl;
             }
@@ -734,6 +736,7 @@ private:
         if (sounds) sounds->insert(sounds->end(), r.sounds.begin(), r.sounds.end());
         demands.equalising = r.equalising;
         demands.equalising_kept = r.equalising_kept;
+        demands.sensor418_off = !controls.sensor418;
         // openRTS's САУТ's service braking: the УР taken down to the charging
         // pressure less its reduction, at a service rate (0.3 atm/s), as the
         // valve's lap holds it; let go, the valve's own УР again.
@@ -877,17 +880,24 @@ LegacyConsist::CompressorCodes compressor_codes(const formats::SoundScript& scri
                     if (action.kind == Kind::start_loop || action.kind == Kind::start_loop_release)
                         for (const auto& file : action.files) compressor = compressor || compressor_sound_file(file.name);
             if (!compressor) continue;
+            // A trigger that starts the loop is an on code; one that leaves
+            // it or halts the stream (TriggerActions ( HaltPlayback ( )
+            // PlayOneShot ( …compr_end… ) ), the ЭП2К's 111: testers
+            // 2026-12-07, its off code not known, openRTS's compressor ran
+            // on from its DLL's 110 at the start, silent, to 10.5 atm) an
+            // off code.
             for (const auto& trigger : stream.triggers) {
                 if (trigger.kind != formats::SoundTriggerKind::discrete) continue;
+                bool starts = false;
+                bool stops = false;
                 for (const auto& action : trigger.actions) {
-                    auto& codes = action.kind == Kind::start_loop || action.kind == Kind::start_loop_release ? out.on
-                                : action.kind == Kind::release_loop_release || action.kind == Kind::release_loop_release_with_jump
-                                    ? out.off
-                                    : out.on;
-                    if (action.kind == Kind::start_loop || action.kind == Kind::start_loop_release || action.kind == Kind::release_loop_release ||
-                        action.kind == Kind::release_loop_release_with_jump)
-                        if (std::find(codes.begin(), codes.end(), trigger.code) == codes.end()) codes.push_back(trigger.code);
+                    starts = starts || action.kind == Kind::start_loop || action.kind == Kind::start_loop_release;
+                    stops = stops || action.kind == Kind::release_loop_release || action.kind == Kind::release_loop_release_with_jump ||
+                            action.kind == Kind::halt_playback;
                 }
+                if (!starts && !stops) continue;
+                auto& codes = starts ? out.on : out.off;
+                if (std::find(codes.begin(), codes.end(), trigger.code) == codes.end()) codes.push_back(trigger.code);
             }
         }
     return out;
@@ -1477,7 +1487,9 @@ bool LegacyConsist::save_state(std::vector<std::pair<std::uint32_t, std::vector<
     if (!ok) return false;
     for (auto& s : saved) {
         if (s.car >= cars_.size() || cars_[s.car].key == 0) continue;
-        klub_save(cars_[s.car].key, s.bytes); // openRTS's КЛУБ after the DLL's bytes
+        // openRTS's recorder, then its КЛУБ after the DLL's bytes.
+        recorder_save(cars_[s.car].key, s.bytes);
+        klub_save(cars_[s.car].key, s.bytes);
         states.emplace_back(cars_[s.car].key, std::move(s.bytes));
     }
     return true;
@@ -1492,6 +1504,7 @@ bool LegacyConsist::restore_state(const std::vector<std::pair<std::uint32_t, std
             if (cars_[i].key != key) continue;
             auto dll = bytes;
             klub_restore(i, dll);
+            recorder_restore(i, dll);
             by_index.push_back({.car = static_cast<std::uint32_t>(i), .bytes = std::move(dll)});
         }
     }
@@ -1536,12 +1549,17 @@ bool enter_new_train(LegacyConsist& consist, const std::size_t car, simulation::
     const auto charged = [&from](const float reservoir) {
         return from.pipe > 0.5f && reservoir + 0.2f < from.pipe ? from.pipe : reservoir;
     };
+    // Started cold with the pipe empty, the ЗР and the РК are empty too and
+    // the cylinders released: Init leaves the ЗР as given (5), and the
+    // distributors braked from it (testers 2026-12-07: the cold ЭП2К's
+    // cylinders filled to 3.8 atm, its pipe and main reservoir empty).
+    const bool empty = cold && from.pipe < 0.5f;
     for (std::size_t i = 0; i < count; ++i) {
         train.set_air(i, {.pipe = from.pipe,
                           .charging_pipe = from.charging_pipe,
-                          .cylinder = from.cylinder,
-                          .auxiliary = charged(from.auxiliary),
-                          .control = charged(from.control),
+                          .cylinder = empty ? 0.0f : from.cylinder,
+                          .auxiliary = empty ? 0.0f : charged(from.auxiliary),
+                          .control = empty ? 0.0f : charged(from.control),
                           .main_reservoir = cold || air[i].main_reservoir > 0.0f ? air[i].main_reservoir : reservoirs[i]});
     }
     // OPENRTS_TEST_MR=<atm> (automated runs): the engines' main reservoirs
@@ -1856,13 +1874,24 @@ BrakeCabControls brake_cab_controls(const formats::EngineDefinition::BrakesLibra
         }
     }
     // The blowdown buttons: a button (NONFIXED, not dragged) whose hint says
-    // «продув…»; a toggle so named (the 2ЭС6's «АЗВ Продувка ГР», a breaker)
-    // is not one.
+    // «продув…», «Резервуар N» (the ВЛ82М's and the ВЛ80с's three, testers
+    // 2026-12-07: their blowdown took no air) or «Водоотвод гл.
+    // резервуаров» (the ЧС4т's); a toggle so named (the 2ЭС6's «АЗВ
+    // Продувка ГР», a breaker) is not one.
     for (const auto& sw : cab.switches) {
         if ((sw.flags & formats::cab_non_fixed) == 0 ||
             (sw.flags & (formats::cab_controller_x | formats::cab_controller_y | formats::cab_disabled)) != 0)
             continue;
-        if (core::fold_case(sw.hint).find("\xd1\x80\xd0\xbe\xd0\xb4\xd1\x83\xd0\xb2") != std::string::npos) // родув
+        const auto hint = core::fold_case(sw.hint);
+        constexpr std::string_view reservoir = "\xd1\x80\xd0\xb5\xd0\xb7\xd0\xb5\xd1\x80\xd0\xb2\xd1\x83\xd0\xb0\xd1\x80"; // резервуар
+        const auto numbered = [&] {
+            if (hint.rfind(reservoir, 0) != 0) return false;
+            const auto rest = hint.find_first_not_of(' ', reservoir.size());
+            return rest != std::string::npos && hint[rest] >= '0' && hint[rest] <= '9';
+        };
+        if (hint.find("\xd1\x80\xd0\xbe\xd0\xb4\xd1\x83\xd0\xb2") != std::string::npos || // родув
+            hint.find("\xd0\xb2\xd0\xbe\xd0\xb4\xd0\xbe\xd0\xbe\xd1\x82\xd0\xb2\xd0\xbe\xd0\xb4") != std::string::npos || // водоотвод
+            numbered())
             controls.blowdowns.push_back(sw.id);
     }
     return controls;
@@ -2118,6 +2147,9 @@ bool klub_sound(const std::uint16_t code) { return code == 56 || code == 57 || (
 // A saved КЛУБ after the DLL's bytes: its state, its size, the magic.
 constexpr std::uint32_t klub_magic = 0x42554C4Bu;
 static_assert(std::is_trivially_copyable_v<simulation::KlubState>);
+// Its recorder (3СЛ-2м, КПД-3, МУ) the same way, before the КЛУБ.
+constexpr std::uint32_t recorder_magic = 0x43455252u;
+static_assert(std::is_trivially_copyable_v<simulation::RecorderState>);
 
 std::u16string cp1251(const std::string_view text) {
     std::u16string out;
@@ -2936,6 +2968,12 @@ void LegacyConsist::recorder_before(StepRequest& request) {
             continue;
         }
         car->on = true;
+        // Its state put back (a save, the cars handed over in a network
+        // game): on from it, not from a fresh Init.
+        if (car->resume) {
+            car->resume = false;
+            car->started = true;
+        }
         // Brakes.dll without its recorder (SL_SPEED1 −1: its part of Run
         // skipped); sent every step.
         request.aux_parameters.push_back({index, lib, speed1, mu ? static_cast<float>(car->parameters.settings.setup & ~0x10u) : -1.0f});
@@ -3445,6 +3483,38 @@ void LegacyConsist::klub_restore(const std::size_t i, std::vector<std::uint8_t>&
             std::memcpy(&car->state, bytes.data() + at, size);
             car->screens.clear();
             car->switches.clear();
+            car->resume = true;
+        }
+    }
+    bytes.resize(at);
+}
+
+// openRTS's recorder goes with the DLL's state as its КЛУБ does. Until
+// 2026-12-07 it did not: an engine given back at a network cut (or loaded)
+// started its recorder anew, and the ВЛ10 given back vented its pipe by the
+// ЭПК at once.
+void LegacyConsist::recorder_save(const std::uint32_t key, std::vector<std::uint8_t>& bytes) const {
+    const auto found = recorder_.find(key);
+    if (found == recorder_.end() || !found->second || !found->second->on || !found->second->started) return;
+    const auto& state = found->second->state;
+    const auto at = bytes.size();
+    bytes.resize(at + sizeof state + 8);
+    std::memcpy(bytes.data() + at, &state, sizeof state);
+    const auto size = static_cast<std::uint32_t>(sizeof state);
+    std::memcpy(bytes.data() + at + sizeof state, &size, 4);
+    std::memcpy(bytes.data() + at + sizeof state + 4, &recorder_magic, 4);
+}
+
+void LegacyConsist::recorder_restore(const std::size_t i, std::vector<std::uint8_t>& bytes) {
+    std::uint32_t magic = 0, size = 0;
+    if (bytes.size() < 8) return;
+    std::memcpy(&magic, bytes.data() + bytes.size() - 4, 4);
+    std::memcpy(&size, bytes.data() + bytes.size() - 8, 4);
+    if (magic != recorder_magic || size + 8 > bytes.size()) return;
+    const auto at = bytes.size() - 8 - size;
+    if (size == sizeof(simulation::RecorderState)) {
+        if (auto* car = recorder_car(i)) {
+            std::memcpy(&car->state, bytes.data() + at, size);
             car->resume = true;
         }
     }

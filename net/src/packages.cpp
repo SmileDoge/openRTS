@@ -139,6 +139,7 @@ constexpr Named names[] = {
     {0x45E0, "openrts_console_segment_waits"},
     {0x45DF, "openrts_chat"},
     {0x45DE, "openrts_voice"},
+    {0x45DD, "openrts_push"},
     {0x45E5, "openrts_helper_cars"},
     {0x45EB, "openrts_udp_offer"},
     {0x45FB, "openrts_train_state"},

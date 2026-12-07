@@ -469,6 +469,14 @@ built, against the proposal below:
   reduction braked nothing: the ЭП2Д, testers), and then it released at
   0.35 atm/s, or at the 292 plug's rate once the demand was 0 (Д: about
   19 s instead of 8–10).
+- **Couplings and cuts** (2026-12-07): each car's air state (its
+  distributor's control chamber, stage and channel, the pipe's flows)
+  goes with it into the coupled train or the part cut off
+  (`RealisticAir::join`, `cut`; a train turned round, `reverse`). Until
+  then a new car count reset every car's distributor to the pipe of that
+  moment: coupled while the pipe stood low at the joint (the network
+  game's double traction, testers), the control chambers came out low and
+  a service application braked no engine.
 - **Brake shoes** (`simulation/brake_shoes.hpp`, 2026-11-13): the shoes'
   friction changes with the speed and the pressing force by the formulas of
   the Russian traction rules (Правила тяговых расчётов), K the force on one
@@ -750,12 +758,13 @@ built, against the proposal below:
     669 m (329 m without, five cars sliding), wet 680 m; the ВЛ80Т with 90
     loaded freight cars from 60 km/h in 432 m dry (401 m, both sections
     sliding 157 m), 498 m wet, nothing sliding.
-- **Emergency:** the front starts at the driver's valve in VI or at an open
-  pipe end where an emergency accelerator is (a 292's or a 305's, not
-  plugged off; since 2026-12-04, testers' note on Т07: a 483 has none, and
-  until then a 483 at an open end started it too, so a tail end cock
-  opened for the continuity check put the whole train into emergency) and
-  moves from car to car at the speed of the distributor it
+- **Emergency:** the front starts at the driver's valve in VI (the ЭПК, a
+  stop valve too; until 2026-12-06 also at an open pipe end where an
+  emergency accelerator is, a 292's or a 305's not plugged off, and until
+  2026-12-04 a 483's as well, so a tail end cock opened for the
+  continuity check put the whole train into emergency; now each 292's and
+  305's accelerator fires by the fall at its own car and sends no front,
+  below, "The check from the tail") and moves from car to car at the speed of the distributor it
   reaches: 290 m/s to a 483, 190 m/s to a 292 or a 305 (Крылов, table 9
   and §31; 280 m/s for every car until 2026-12-04); the flow model alone
   would carry it faster than sound. Since 2026-11-13 a 292's accelerator
@@ -846,12 +855,46 @@ built, against the proposal below:
   until its own ДТЦ opens (`CarState::sensor418`); the lamp ТМ in the
   working cab lights by any section's (since 2026-12-05; until then by
   its own section's alone, testers: not lit on a ВЛ80с's Т07). It needs
-  openRTS's cab brakes and the cab's 418 switched on.
+  openRTS's cab brakes and the cab's 418 switched on. The working cab's
+  418 unpowered (its switch off, the key reverser at "0", the control
+  circuits off) drops every section's with its own
+  (`EngineDemands::sensor418_off`): until 2026-12-07 the lamp went out at
+  "0" and lit again in the working position from the other section's
+  (testers: the ВЛ82М, ВЛ80, ВЛ85, 2ТЭ10, 2ТЭ116).
 
   Until 2026-12-04 every wagon went into emergency, the head's pipe fell
   by 1.4 atm and the train was not released in 5 minutes. Osipov's
   0.01–0.02 MPa at the head is a guide, not a norm (the note); how many
   wagons brake no norm gives, it comes of the pipe at each.
+- **The check from the tail of a passenger train** (testers' note
+  2026-12-06; Инструкция 808-2022 ПКБ ЦВ, приложение К, the full test of
+  a passenger train's brakes): the train charged, the last car's end cock
+  opened. The instruction asks for air passing to the tail and at least
+  two emergency accelerators fired at the head and two at the tail; it
+  sets no head pressure and no time. Since then each 292's (and 305's)
+  accelerator fires by the fall of the pipe at its own car (Мартынов on
+  the 242: faster than 0.8 kgf/cm² a second):
+  - its accelerator chamber follows the pipe through the 0.4 mm port
+    (τ 0.6 s); once the pipe is 0.5 atm below it (about 0.8 atm/s) and
+    under 4.5 atm, the accelerator opens and the car goes into emergency
+    (the brake log: «ускоритель экстренного: у его вагона ТМ быстро
+    падала»);
+  - it closes by itself once the chamber is within 0.1 atm of the pipe,
+    after 0.5 s at least and 10 s at most, and sends no forced front of
+    its own (a VI's or an ЭПК's front moves as above);
+  - not at an engine whose driver's valve works the pipe: after I the
+    valve lets an overcharge out fast there. The 4.5 atm for the same
+    reason: a ВЛ10's sections let an overcharge out from 8.7 to 5.1 in a
+    second and went into emergency (`tests/data/vl10_compressor_dc.script`).
+
+  The fall comes on from the tail: on 17 cars with 292s
+  (`tests/train_test.cpp`) the last car fires first, 16 of 17 fire, 3
+  among the first four and 4 among the last four; the cock shut, the
+  accelerators close and the train charges again. With an end of the
+  train's pipe open, the game's log sums the firings 3 s after the last
+  («тормоза: ускорители экстренного сработали … продувка с хвоста
+  пройдена»: two or more among the first four cars and among the last
+  four; else «не пройдена»).
 - **Distributor switches** (2026-11-12), set per car in the car menu at a
   bogie (Num3 outside), only with the realistic air; the item's label says
   the position. `CarState::distributor`, `Train::set_distributor_modes`:
@@ -977,9 +1020,24 @@ built, against the proposal below:
   lets nothing out: the pipe at the engine runs ahead of the УР, the
   faster the shorter the train (testers 2026-11-19: on the ЭП1 and the
   ЭД4М it rose with the УР; v0.28.1's 600 / 500 made it leap to the main
-  reservoir even with 60 cars). After 2 s of I: 7 cars' pipe 1.8 atm over
-  the УР, 10 cars' 1.4, 60 cars' 1.4. Every valve: the keyboard's,
-  openRTS's valve for a DLL and openRTS's cab brakes.
+  reservoir even with 60 cars). Until 2026-12-06, after 2 s of I: 7 cars'
+  pipe 1.8 atm over the УР, 10 cars' 1.4, 60 cars' 1.4.
+  A push in I (testers' note 2026-12-06 on the 394): while I is held the
+  pipe at the engine rises over where it stood by at most the note's
+  table, by the length of pipe joined to the engine and the time held
+  (1 s: 0.270 MPa at 50 m, 0.142 at 100, 0.095 at 150, 0.083 from 200;
+  2 s: 0.270 at 50 and 100, 0.190 at 150, 0.142 at 200, 0.114 at 250,
+  0.095 at 300, 0.083 from 350; linear between). The table is for a main
+  reservoir at 0.80 MPa over a pipe at 0.53, so the rise is taken in
+  proportion to this main reservoir's lead over the pipe
+  (`direct_rise_mpa` in `realistic_air.cpp`). Held past 2 s, once the
+  wave is back from the tail (2L / 343 m/s), the limit rises at 2 atm/s:
+  a long hold releases a long train as before. Measured from 5.0 atm
+  (`tests/train_test.cpp`): 2 wagons (60 m, main reservoir 8.7) +2.7 atm
+  in 1 s and up to the main reservoir in 2 s; 10 wagons (220 m, 8.7)
+  +1.1 / +1.7; 60 wagons (1220 m, 7.7) +0.8 at 1 s and at 2 s.
+  Every valve: the keyboard's, openRTS's valve for a DLL and openRTS's cab
+  brakes.
 - **Main reservoir:** the real volume (`AirBrakesMainResVolume` in litres
   when above 100, else cubic feet: the install has 1 .. 84 ft³ and 175 ..
   2020 l; at a border of 50 the ВЛ80Т's 66 ft³ read as 66 l and its
@@ -1006,7 +1064,11 @@ built, against the proposal below:
   leaves them empty cold and sets 8.0 running), openRTS no longer puts 8.5
   back where Init left 0 (testers, 2026-11-16). openRTS's compressors (the
   realistic air with DLLs) wait until a DLL has power: a pantograph up, a
-  diesel running, its own compressor on or traction.
+  diesel running, its own compressor on or traction. Started cold with the
+  pipe empty, the ЗР and the РК are empty too and the cylinders released:
+  Init leaves the ЗР as it was given (5), and until 2026-12-07 the
+  distributors braked from it (testers: the cold ЭП2К's cylinders filled
+  to 4 atm, its pipe and main reservoir empty).
   Twin-pipe stock (`Air_twin_pipe`) has its feed pipe: the engines' main
   reservoirs along the cars whose second pipe is coupled are one volume (a
   multiple unit's compressors on its motor cars feed its cab's valve).
@@ -1164,7 +1226,11 @@ The other two choices take the air after the valve from the model:
   words ("[Vа]", "[VЭ Положение]", "[V торможение]"), else words:
   "экстренное" VI, "замедленным темпом" and "торможение ЭПТ" Va / VЭ,
   "поездное" II, "перекрыша без питания" III, "перекрыша с питанием" IV,
-  "зарядка" / "отпуск" I, "служебное" or a bare "торможение" V. Cabs order
+  "зарядка" / "отпуск" I, "служебное" or a bare "торможение" V. A hint in
+  brackets but not in quotes ("[Торможение ЭПТ]", the ВЛ60's 394) comes
+  as words, joined back up to the bracket's end (`formats` reads the
+  cab so since 2026-12-07; until then the ВЛ60's Va read as V, its V as
+  no position and its VI as V, testers). Cabs order
   them either way, the ЭД9М's I..VI, the ВЛ80С's VI..I (read as I..VI its II
   was a V, so the ВЛ80С braked from the start); without hints a 7-state
   control is I..VI. Until 2026-11-16 a numeral before words and a bare
@@ -1253,6 +1319,10 @@ The other two choices take the air after the valve from the model:
   converter on) the .eng's governor runs no car whose DLL runs its own:
   one whose sound scripts start a compressor's loop by discrete codes
   (12 / 13, the ЭП1's 101 / 102) charges only while its DLL's code says so,
+  its off code the trigger that leaves the loop (ReleaseLoopRelease) or
+  halts the stream (HaltPlayback in TriggerActions: the ЭП2К's 111; until
+  2026-12-07 not known, its compressor ran on from the 110 its DLL posts
+  at the start, silent, up to the safety valve, testers),
   and one without such codes that has charged its main reservoir itself
   (MainResRate > 0, RTS's only compressor; the ЧС2's) only while it does.
   A car with such codes charges also while its DLL's MainResRate is above
@@ -1273,7 +1343,9 @@ The other two choices take the air after the valve from the model:
   +0.495 after a hot start, its compressor off), and until 2026-12-05 the
   section with +0.495 charged silently up to the safety valve. The horn
   (the DLL's 8 / 9), the whistle (10 / 11) and the cab's blowdown buttons
-  held (NONFIXED, the hint «Продувка …») blow from the main reservoir of
+  held (NONFIXED, the hint «Продувка …», «Резервуар N» on the ВЛ82М and
+  the ВЛ80с since 2026-12-07, «Водоотвод гл. резервуаров» on the ЧС4т)
+  blow from the main reservoir of
   the car driven (LocoFlags 1) as orifices to the atmosphere
   (`simulation::air_use_rate`): the horn and the whistle 6 mm each (some
   39 l/s at 9 atm; the ВЛ10's DLL takes 37.5 in RTS), a blowdown button

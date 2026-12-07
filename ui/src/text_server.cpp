@@ -230,6 +230,7 @@ constexpr TextPair texts[] = {
      "поезд %u (вёл сервер) передан игроку %s в поезд %u (%zu байт)"},
     {"train %u took in train %u (%s)", "поезд %u принял поезд %u (%s)"},
     {"train %u cut off with %s's cab: that player's again", "поезд %u отцеплен с кабиной игрока %s: снова у этого игрока"},
+    {"train %u: the cars left with %s's cab are that player's again", "поезд %u: оставшиеся вагоны с кабиной игрока %s снова у этого игрока"},
     {"train %u cut at car %u: part %u (%s)", "поезд %u расцеплен у вагона %u: часть %u (%s)"},
     {"a train with itself", "поезд сам с собой"},
     {"both trains must be on the track", "оба поезда должны стоять на пути"},

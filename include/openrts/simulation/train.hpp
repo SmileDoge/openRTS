@@ -124,6 +124,10 @@ struct EngineDemands {
     // openRTS's cab brake devices in place of a DLL's (cab_brakes.hpp): what
     // they did this step, for the cab's gauges and lamps.
     std::optional<CabBrakeOutput> cab_brakes;
+    // Those devices' 418 is not powered (its switch, the key reverser at
+    // "0", the control circuits off): with this valve working the pipe,
+    // every section's 418 (CarState::sensor418) drops with its own.
+    bool sensor418_off = false;
     // Engine::Sanding: adhesion x the .eng's sanding factor (Adheasion's
     // third value) while the sand lasts (RTS 0x424488).
     bool sanding = false;
@@ -625,6 +629,13 @@ public:
     void shift(double metres);
     // Adds `change` (m/s, towards the train front) to every car's velocity.
     void add_velocity(float change);
+    // Another computer's train pushing this one at an end (the network
+    // game's pusher: its simulation meets ours as a wall and its owner sends
+    // the force, ContactResult::push): `newtons` into the train at its front
+    // end (`front`) or its rear, for `seconds` unless sent again. A train
+    // asleep wakes (step_sleep).
+    void set_push(bool front, float newtons, double seconds);
+    [[nodiscard]] bool pushed() const noexcept { return push_left_ > 0.0; }
     // Total mass, kg.
     [[nodiscard]] double mass() const noexcept;
     // A hit on car `index` (RTS 0x589A14): `force` N along `direction`
@@ -730,6 +741,7 @@ public:
         enum class Cause : std::uint8_t {
             valve,    // a controller asked it: the driver's valve in VI, the ЭПК, a DLL's vent
             open_end, // an emergency accelerator at an open end of the pipe
+            fast_fall, // an emergency accelerator: the pipe fell fast at its car
             script,   // the car's distributor script
             restored, // in emergency when a saved state was restored
         };
@@ -737,6 +749,10 @@ public:
         Cause cause{};
     };
     [[nodiscard]] std::vector<EmergencyStart> take_emergency_starts();
+    // The cars whose emergency accelerator (a 292's, a 305's) fired by the
+    // pipe's fall at them since the last call, in order (the passenger
+    // train's check from the tail, testers' note 2026-12-06).
+    [[nodiscard]] std::vector<std::size_t> take_accelerators_fired();
     void set_distributor_stability(bool on) noexcept { settings_.distributor_stability = on; }
     // TrainSettings::freight_auto_mode.
     void set_freight_auto_mode(bool on) noexcept { settings_.freight_auto_mode = on; }
@@ -781,6 +797,8 @@ private:
     bool asleep_ = false;
     bool kinematic_ = false;
     float drive_acceleration_ = 0.0f;
+    float push_front_ = 0.0f, push_rear_ = 0.0f; // N into the train at its ends (set_push)
+    double push_left_ = 0.0;                     // s the pushes hold
 };
 
 // What happened where two trains meet (RTS train update 0x424488).
@@ -806,6 +824,12 @@ struct ContactResult {
     // buffers, collision: the meeting ends' coupler types (formats::Coupling
     // type: 0 automatic, 1 bar, 2 chain, 3 other), the survivor's end first.
     std::uint8_t coupler_types[2]{};
+    // buffers with a passive train (another computer's): `survivor` is ours,
+    // held at its end as at a wall, `absorbed` the other; the force (N) ours
+    // put into it this step, at its front end (push_front) or rear, for its
+    // owner to apply (Train::set_push).
+    float push{};
+    bool push_front = false;
 };
 
 // Finds trains whose ends will meet within the next step and resolves each

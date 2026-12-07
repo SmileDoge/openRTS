@@ -83,8 +83,10 @@ struct BrakeCabControls {
     std::vector<float> reducer;
     std::vector<std::int8_t> combined;
     // Its blowdown buttons (NONFIXED, the hint «Продувка …»: the ВЛ10's 15
-    // and 16, the 2ЭС6's, the ЭП1М's): held off their FixedState, each lets
-    // the main reservoir's air out (simulation::air_use_rate).
+    // and 16, the 2ЭС6's, the ЭП1М's; «Резервуар N»: the ВЛ82М's, the
+    // ВЛ80с's; «Водоотвод гл. резервуаров»: the ЧС4т's): held off their
+    // FixedState, each lets the main reservoir's air out
+    // (simulation::air_use_rate).
     std::vector<std::uint32_t> blowdowns;
     // The tables of the locomotive's other cabs (BrakesLibrary::cabs from
     // the second on): the same cab file, their own switches.
@@ -500,6 +502,8 @@ private:
     KlubCar* klub_car(std::size_t at);
     void klub_save(std::uint32_t key, std::vector<std::uint8_t>& bytes) const;
     void klub_restore(std::size_t at, std::vector<std::uint8_t>& bytes);
+    void recorder_save(std::uint32_t key, std::vector<std::uint8_t>& bytes) const;
+    void recorder_restore(std::size_t at, std::vector<std::uint8_t>& bytes);
     // By the car's key; nullptr: no КЛУБ of Brakes.dll that openRTS's can take.
     std::unordered_map<std::uint32_t, std::unique_ptr<KlubCar>> klub_;
     // openRTS's speed recorder and ALSN vigilance in place of Brakes.dll's

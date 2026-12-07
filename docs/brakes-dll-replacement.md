@@ -346,9 +346,11 @@ scenarios run with Brakes.dll and with openRTS side by side
    ALSN off on the move, the РБ and the РБС, the clock), with its own run
    (`..._own`). Not openRTS's yet: the КПД-3 (`SL_KPDSPD1`: ВЛ60к, ВЛ60пк,
    2ВЛ60к, ВЛ80С), the УКБМ (`SL_SETUP` 8: 2ТЭ10У, 2ТЭ10В, 3ТЭ10У, 2М62У),
-   the МУ blocks (`SL_SETUP` `0x10`: no content of the installation); the
-   recorder's state in a saved game (it starts afresh); openRTS's tape
-   (docs/tape.md) from it. The ALSN's state each step starts from
+   the МУ blocks (`SL_SETUP` `0x10`: no content of the installation);
+   openRTS's tape (docs/tape.md) from it. Its state goes with the DLL's
+   state, before its КЛУБ's (a saved game, cars handed over in a network
+   game; 2026-12-07: until then it started afresh, and a ВЛ10 given back at
+   a network cut vented its pipe by the ЭПК at once). The ALSN's state each step starts from
    `Engine::ALSNOn` as the train's DLL left it (2026-11-30): Brakes.dll reads
    the shared field. The ТУ2's tu2.dll keeps it 1 and its recorder
    (`SL_SETUP` `0x20`, no ЭПК key) leaves it so: the "ALSN off on the move"

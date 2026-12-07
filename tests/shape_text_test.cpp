@@ -498,6 +498,23 @@ int main() {
         check(cab.switches.size() == 2 && cab.switches[1].name == "next", "the next switch reads on");
     }
 
+    // StateHints in brackets but not in quotes (the ВЛ60's 394,
+    // "[Торможение ЭПТ]"): one hint per state, the words joined back; a
+    // bracket left open keeps the words as they came.
+    {
+        const auto cab = parse_cab_description(utf16_file(
+            "SIMISA@@@@@@@@@@JINX0t1t______\nShape ( cab.s\n ESD_Interior ( Switches ( 2\n"
+            " Switch ( ID ( 3 ) Name ( C_394 ) StateHints ( 7 [Charge] [Running] \"[Lap no feed]\" \"[Lap with feed]\""
+            " [Service slow rate] [Service] [Emergency] ) States ( 7 6 ) )\n"
+            " Switch ( ID ( 4 ) Name ( odd ) StateHints ( 2 [a b ) States ( 2 0 ) ) ) ) )"));
+        check(cab.ok() && cab.switches.size() == 2, "a cab with unquoted bracket hints parses");
+        const std::vector<std::string> hints{"[Charge]", "[Running]", "[Lap no feed]", "[Lap with feed]", "[Service slow rate]", "[Service]",
+                                             "[Emergency]"};
+        check(cab.switches.size() == 2 && cab.switches[0].state_hints == hints, "the ВЛ60's 394: seven hints, the words joined back");
+        check(cab.switches.size() == 2 && cab.switches[1].state_hints == std::vector<std::string>{"[a", "b"},
+              "a bracket left open: the words as they came");
+    }
+
     // CopySubObjects (the ЭП20's second cab, RTS 0x529F00): a screen takes
     // another's objects, all of them with NumObjects 0, or a slice before
     // its own; parents move with the objects.

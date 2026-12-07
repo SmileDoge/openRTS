@@ -835,7 +835,11 @@ make couplings and cuts exact:
   showed. A second coupling naming a train gone does nothing;
 - `0x460E` (a cut): the part gets the lowest free id, keeps the kind, owner,
   number and state; the sender gets `0x4610` (its local id → the server's),
-  the others `0x460E` with the new id and the part's `0x4603`.
+  the others `0x460E` with the new id and the part's `0x4603`, then (since
+  2026-12-07, openRTS's own) the train's own `0x4603` where the server
+  knows it: openRTS drops its view of both parts at a cut and waits for
+  their places, and the cars left could be given back to another player
+  (net.md, the handover).
 - Standing trains grow cold as on RTS's server: `0x4605` "Включен" 480 s
   after they stopped, "Холодный" 1 200 s after.
 

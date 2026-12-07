@@ -56,7 +56,8 @@
 namespace {
 
 void print_banner() {
-    std::cout << "openRTS viewer skeleton\n"
+    // The version first: a player's log says which build wrote it.
+    std::cout << "openRTS " << openrts::core::version_text() << '\n'
               << "assets: " << openrts::assets::module_name() << '\n'
               << "renderer backend: " << openrts::renderer::backend_name() << '\n';
 }

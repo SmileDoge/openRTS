@@ -1,6 +1,6 @@
 # openRTS
 
-[Русская версия](README.md) · **[Installing and running](INSTALL_EN.md)** · [Discord](https://discord.gg/NGTU7mKJXZ)
+[Русская версия](README.md) · **[Installing and running](INSTALL_EN.md)** · [Discord](https://discord.gg/NGTU7mKJXZ) · [Contributing](CONTRIBUTING_EN.md)
 
 **openRTS** is an open, independent implementation of the RTrainSim (RTS)
 train simulator. The goal is to run existing RTS and MSTS content (routes and

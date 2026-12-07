@@ -2376,6 +2376,69 @@ void test_horn_air(const Stock& stock) {
     check(simulation::air_use_rate({.horn = true, .whistle = true, .blowdowns = 1}, rts) == 0.0f, "RTS air: the horn takes none");
 }
 
+// The working cab's 418 unpowered (the key reverser at "0", the control
+// circuits off) drops the other section's with its own (testers 2026-12-07:
+// on two-section engines the lamp ТМ went out at "0" and lit again in the
+// working position, from the other section's 418).
+void test_sections_418(const Stock& base) {
+    struct Valve final : simulation::CarModule {
+        bool off = false;
+        [[nodiscard]] std::string_view name() const override { return "valve"; }
+        void step(double, const simulation::EngineInputs&, simulation::EngineDemands& demands) override {
+            demands = {};
+            demands.equalising = 5.0f;
+            demands.sensor418_off = off;
+        }
+    };
+    using Flags = simulation::Train::CarFlags;
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    Stock stock = base;
+    stock.engine.brakes.distributor = formats::BrakeDistributor::vr483;
+    stock.wagon.brakes.distributor = formats::BrakeDistributor::vr483;
+    auto cars = stock.cars(40);
+    cars.insert(cars.begin() + 1, simulation::CarSetup{.definition = &stock.engine});
+    const auto network = simulation::straight_test_track(3000.0);
+    simulation::Train train(cars, settings);
+    std::string error;
+    check(train.place(*network, 1, 2500.0, true, &error), "sections' 418: placed: " + error);
+    auto made = std::make_unique<Valve>();
+    auto* valve = made.get();
+    train.set_module(0, std::move(made));
+    const auto run = [&](const double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds / simulation::train_step); ++i) train.step();
+    };
+    const auto tripped = [&] { return train.cars()[0].sensor418 || train.cars()[1].sensor418; };
+    run(300.0);
+    const auto last = train.cars().size() - 1;
+    train.set_car_flags(last, Flags::pipe_ends, simulation::pipe_cock_rear, false);
+    bool trip = false;
+    for (int k = 0; k < 400 && !trip; ++k) {
+        run(0.05);
+        trip = tripped();
+    }
+    check(trip, "sections' 418: a break at the tail trips a section's 418");
+    valve->off = true;
+    run(1.0);
+    check(!tripped(), "sections' 418: the working cab's 418 unpowered drops both sections'");
+    // Testers 2026-12-07: the lamp stays out until a new trip, though the
+    // tripped state (the distributors braking, the pipe still open) is
+    // still there; only a new application lights it.
+    valve->off = false;
+    run(5.0);
+    check(!tripped(), "sections' 418: powered again with the break still open, neither section's 418 lights by itself");
+    train.set_car_flags(last, Flags::pipe_ends, simulation::pipe_cock_rear, true);
+    run(300.0);
+    check(!tripped(), "sections' 418: recharged and released, still out");
+    train.set_car_flags(last, Flags::pipe_ends, simulation::pipe_cock_rear, false);
+    trip = false;
+    for (int k = 0; k < 400 && !trip; ++k) {
+        run(0.05);
+        trip = tripped();
+    }
+    check(trip, "sections' 418: a new break lights it again");
+}
+
 void test_end_cock(const Stock& base) {
     using Flags = simulation::Train::CarFlags;
     simulation::TrainSettings settings;
@@ -2432,6 +2495,38 @@ void test_end_cock(const Stock& base) {
         r.run(3.0);
         check(r.train.cars()[1].cylinder > 0.5f, "realistic, 292s: the tail's end cock opened, the emergency front brakes the first wagon in 3 s (" +
                                                      std::to_string(r.train.cars()[1].cylinder) + ")");
+    }
+    {
+        // The check from the tail (testers' note 2026-12-06): each 292's
+        // accelerator fires by the fall at its own car, from the tail on,
+        // two at least among the first four cars and the last four; the
+        // cock shut, the accelerators closed, the train charges again.
+        Stock passenger = base;
+        passenger.wagon.brakes.distributor = formats::BrakeDistributor::vr292;
+        Run r(passenger, settings, 2500.0, 16);
+        r.run(300.0);
+        const auto count = r.train.cars().size();
+        r.train.set_car_flags(count - 1, Flags::pipe_ends, simulation::pipe_cock_rear, false);
+        std::vector<std::size_t> fired;
+        for (int k = 0; k < 100; ++k) {
+            r.run(0.05);
+            const auto now = r.train.take_accelerators_fired();
+            fired.insert(fired.end(), now.begin(), now.end());
+        }
+        std::size_t head = 0, tail = 0;
+        for (const auto car : fired) {
+            if (car < 4) ++head;
+            if (car + 4 >= count) ++tail;
+        }
+        std::cerr << "  292s, the check from the tail: " << fired.size() << " of " << count << " accelerators fired, " << head << " in the head, "
+                  << tail << " in the tail, the first at car " << (fired.empty() ? 0 : fired.front() + 1) << std::endl;
+        check(!fired.empty() && fired.front() + 4 >= count && head >= 2 && tail >= 2,
+              "realistic, 292s: the check from the tail, the accelerators from the tail on, two or more at each end");
+        r.train.set_car_flags(count - 1, Flags::pipe_ends, simulation::pipe_cock_rear, true);
+        r.run(240.0);
+        check(r.train.cars().back().pipe > 4.5f && r.train.emergency_cars() == 0,
+              "realistic, 292s: the tail's cock shut, the accelerators closed, the train charged again (" +
+                  std::to_string(r.train.cars().back().pipe) + ")");
     }
 }
 
@@ -2558,6 +2653,155 @@ void test_charge_by_length(const Stock& stock) {
                   "realistic, 60 wagons: in I the pipe does not leap to the main reservoir (" + std::to_string(head) + ")");
     }
     check(rise[0] > rise[1] && rise[1] > rise[2], "realistic: in I the longer the train the slower the pipe rises");
+
+    // A push in I from II for 1 or 2 s (testers' note 2026-12-06 on the
+    // 394): the pipe at the engine rises at most by the note's table, by the
+    // train's length, as the main reservoir leads it (the table: 0.80 over
+    // 0.53 MPa).
+    float pushed[3][2]{};
+    int which = 0;
+    for (const std::size_t wagons : {std::size_t{2}, std::size_t{10}, std::size_t{60}}) {
+        for (const double held : {1.0, 2.0}) {
+            Run r(stock, settings, 2900.0, wagons);
+            r.run(wagons > 20 ? 600.0 : 200.0);
+            const auto& head = r.train.cars().front();
+            const float before = head.pipe;
+            const float lead = (head.main_reservoir - before) / ((0.80f - 0.53f) / 0.0980665f);
+            float length = 0.0f;
+            for (const auto& car : r.train.cars()) length += car.definition && car.definition->length > 1.0f ? car.definition->length : 14.0f;
+            float most = before;
+            r.driver->brake = Handle::charge;
+            for (int s = 0; s < static_cast<int>(held / simulation::train_step + 0.5); ++s) {
+                r.train.step();
+                most = (std::max)(most, r.train.cars().front().pipe);
+            }
+            r.driver->brake = Handle::running;
+            for (int s = 0; s < static_cast<int>(5.0 / simulation::train_step); ++s) {
+                r.train.step();
+                most = (std::max)(most, r.train.cars().front().pipe);
+            }
+            // From 350 m the table's 0.083 MPa for 1 and 2 s.
+            const float table = length >= 350.0f ? 0.083f / 0.0980665f * lead : -1.0f;
+            pushed[which / 2][which % 2] = most - before;
+            ++which;
+            std::cerr << "  I for " << held << " s, " << wagons << " wagons (" << length << " m): the pipe at the engine " << before << " -> "
+                      << most << " atm (the table: +" << table << ")" << std::endl;
+            check(most - before > 0.3f, "a push in I raises the pipe at the engine");
+            if (table > 0.0f)
+                check(most - before < table + 0.05f && most - before > 0.6f * table,
+                      "a push in I: the pipe at the engine rises about by the table, " + std::to_string(wagons) + " wagons");
+        }
+    }
+    check(pushed[0][1] > pushed[1][1] && pushed[1][1] > pushed[2][1] && pushed[1][1] > pushed[1][0] + 0.2f &&
+              (std::abs)(pushed[2][1] - pushed[2][0]) < 0.05f,
+          "a push in I: the shorter the train and the longer held, the higher (a long train's alike at 1 and 2 s)");
+}
+
+// The distributors go with their cars (RealisticAir::cut, join): a coupling
+// made while the pipe stood low at the joint kept the 483s' РК as they were
+// (until 2026-12-07 every car's was reset to the pipe of that moment, and a
+// network double traction's service application braked no engine).
+void test_air_carried_over_couplings(const Stock& stock) {
+    Run r(stock, {}, 1500.0, 4);
+    r.train.set_brake_model(simulation::BrakeModel::realistic);
+    r.run(240.0);
+    const float charged = r.train.cars()[2].control;
+    check(charged > 4.5f, "carried air: the wagons' РК charged (" + std::to_string(charged) + ")");
+    // A cut put behind, its air empty.
+    std::vector<simulation::CarSetup> setups(3, simulation::CarSetup{.definition = &stock.wagon});
+    simulation::Train cut(setups);
+    cut.set_brake_model(simulation::BrakeModel::realistic);
+    std::string error;
+    check(cut.place(*r.network, 1, r.train.rear_end()->offset() - 0.5, true, &error), "carried air: the cut placed: " + error);
+    // The pipe low at the moment of the coupling (the network game's).
+    for (std::size_t i = 1; i < r.train.cars().size(); ++i) {
+        const auto& c = r.train.cars()[i];
+        r.train.set_air(i, {.pipe = 1.0f, .charging_pipe = c.charging_pipe, .cylinder = c.cylinder, .auxiliary = c.auxiliary,
+                            .control = c.control, .main_reservoir = c.main_reservoir});
+    }
+    check(r.train.couple(cut, false, true, 0.0), "carried air: coupled");
+    r.train.step();
+    check(r.train.cars().size() == 8, "carried air: eight cars");
+    check(r.train.cars()[2].control > charged - 0.2f,
+          "carried air: a wagon's РК kept through the coupling (" + std::to_string(r.train.cars()[2].control) + ")");
+    // A cut keeps them too.
+    const float before = r.train.cars()[2].control;
+    auto rear = r.train.uncouple(3, true, false);
+    check(rear != nullptr, "carried air: cut again");
+    r.train.step();
+    rear->step();
+    check(near(r.train.cars()[2].control, before, 0.2), "carried air: the front part's wagon keeps its РК");
+}
+
+// The network game's pusher (2026-12-07): ours meeting another computer's
+// train (passive) stops at it as at a wall and tells the force; the other
+// is not moved here; the force put on a train (Train::set_push) moves it.
+void test_pusher(const Stock& stock) {
+    auto network = simulation::straight_test_track(3000.0);
+    std::vector<simulation::CarSetup> setups(5, simulation::CarSetup{.definition = &stock.wagon});
+    simulation::Train far(setups);
+    simulation::Train own(std::vector<simulation::CarSetup>{{.definition = &stock.engine}});
+    std::string error;
+    check(far.place(*network, 1, 1500.0, true, &error), "pusher: the cars placed: " + error);
+    check(own.place(*network, 1, far.rear_end()->offset() - 0.3, true, &error), "pusher: the engine placed: " + error);
+    // Its coupler held open: it only pushes.
+    own.set_car_flags(0, simulation::Train::CarFlags::coupler_open, simulation::coupler_open_front, true);
+    own.add_velocity(0.5f);
+    const double far_rear = far.rear_end()->offset();
+    std::array<simulation::Train*, 2> trains{&own, &far};
+    const std::array<std::uint8_t, 2> passive{0, 1};
+    float pushed = 0.0f;
+    bool front_end = true;
+    for (int i = 0; i < 100; ++i) {
+        for (const auto& result : simulation::resolve_contacts(trains, passive)) {
+            if (result.survivor == &own && result.absorbed == &far && result.push > 0.0f) {
+                pushed = (std::max)(pushed, result.push);
+                front_end = result.push_front;
+            }
+        }
+        own.step();
+    }
+    check(pushed > 0.0f && !front_end, "pusher: ours pushed the other at its rear end (" + std::to_string(pushed) + " N)");
+    check(near(far.rear_end()->offset(), far_rear, 1e-6), "pusher: the other train is not moved here (its owner moves it)");
+    check(own.speed() < 0.05, "pusher: ours stands at it as at a wall");
+    check(own.front_end()->offset() < far_rear + 0.05, "pusher: ours did not run into it");
+    // The other's place put a little into ours (its owner's and the server's
+    // a few tenths of a metre apart): no impact, both standing (testers
+    // 2026-12-07: a part given back at a cut derailed against it).
+    simulation::Train shown(setups);
+    simulation::Train under(std::vector<simulation::CarSetup>{{.definition = &stock.engine}});
+    check(shown.place(*network, 1, 600.0, true, &error), "pusher: the shown cars placed: " + error);
+    check(under.place(*network, 1, shown.rear_end()->offset() + 0.25, true, &error), "pusher: ours placed into them: " + error);
+    std::array<simulation::Train*, 2> overlapping{&under, &shown};
+    bool collided = false;
+    for (int i = 0; i < 20; ++i) {
+        for (const auto& result : simulation::resolve_contacts(overlapping, passive))
+            if (result.outcome == simulation::ContactOutcome::collision) collided = true;
+        under.step();
+    }
+    check(!collided && !under.derailed(), "pusher: the other's place already into ours is no collision");
+    // The force on a train: it moves towards its front while pushed at its
+    // rear, and the push lapses without a new one.
+    simulation::Train pushed_train(setups);
+    check(pushed_train.place(*network, 1, 2500.0, true, &error), "pusher: placed: " + error);
+    for (int i = 0; i < 20; ++i) {
+        pushed_train.set_push(false, 200000.0f, 0.3);
+        pushed_train.step();
+    }
+    const double moving = pushed_train.speed();
+    check(moving > 0.05, "pusher: pushed at its rear it moves on (" + std::to_string(moving) + " m/s)");
+    // The last push holds 0.3 s, then none: the cars' mean speed (their
+    // springs pass it on among them) no longer grows.
+    const auto mean = [&] {
+        double sum = 0.0;
+        for (const auto& car : pushed_train.cars()) sum += car.velocity;
+        return sum / static_cast<double>(pushed_train.cars().size());
+    };
+    for (int i = 0; i < 8; ++i) pushed_train.step();
+    const double lapsed = mean();
+    for (int i = 0; i < 20; ++i) pushed_train.step();
+    check(!pushed_train.pushed() && mean() <= lapsed + 1e-4,
+          "pusher: no more pushes, no more force (" + std::to_string(lapsed) + " -> " + std::to_string(mean()) + " m/s)");
 }
 
 int main() {
@@ -2565,6 +2809,7 @@ int main() {
     const Stock stock;
     test_charge_by_length(stock);
     test_end_cock(stock);
+    test_sections_418(stock);
     test_emergency_front_once(stock);
     test_held_emergency_once(stock);
     test_horn_air(stock);
@@ -2589,6 +2834,8 @@ int main() {
     test_uncouple(stock);
     test_contacts(stock);
     test_light_contacts();
+    test_air_carried_over_couplings(stock);
+    test_pusher(stock);
     test_step_world(stock);
     test_car_ids(stock);
     test_ept();

@@ -311,6 +311,13 @@ compressor) starts on it (`audio::SoundInstance::restore`; an inactive sound
 keeps it for when it wakes, as RTS `0x4A8C00`). openRTS answers with its own
 trains' streams the same way.
 
+While a car's exterior group is off at its owner's (the engineer in the
+cab), its triggers go out as they come, and its streams are not sent (not
+known there, as with the sound off). Until 2026-12-07 the triggers waited
+for the group's next activation and the streams went as all silent: another
+player heard the ЧМЭ2's diesel stop within 5 s of starting, and its prelube
+and start when the engineer stepped out (testers).
+
 **Couplings and cuts** (`0x460F`, `0x460E`, `0x4610`):
 - **Another client's:** the records follow (`net::coupled_cars`,
   `net::cut_cars`) and the trains come back with their next positions, the
@@ -353,12 +360,57 @@ trains' streams the same way.
     traction, its 367 set as he sets it);
   - a later cut whose part holds B's cab gives that part back to him: A
     hands its cars over the same way (why 2), A's part is taken away, B
-    helps no more and the part is his to drive;
+    helps no more and the part is his to drive. Since 2026-12-07 the other
+    way round too (testers' double traction): when the part cut off holds
+    A's own cab (`cab_car` of A's motion) and the cars left B's, those go
+    back to B and the part stays A's. A part given back with its coupler
+    held open (cut by "Расцепить" on it) closes it once nothing stands at
+    that end within 2 m (`TrainView::watch_open_ends`). The cars handed
+    back carry their DLLs' states also when A's computer ran them as a
+    part cut off its host train (saved at the cut; until 2026-12-07 they
+    went without: the 2ТЭ116 came back with zeros on its instruments and
+    "РУЧНОЙ ТОРМОЗ 100%"), and the train given back offers no states kept
+    from before ("Сохранённое состояние поезда": its state is the one just
+    handed over). Its place: the server sends both parts' (`0x4603`) before
+    it gives the train back;
+  - the cars' air goes with them through a coupling and a cut: each
+    distributor keeps its control chamber and its state
+    (`RealisticAir::join`, `cut`, `reverse`). Until 2026-12-07 a new car
+    count reset all of them to the pipe of that moment, and a double
+    traction coupled while the pipe stood low at the joint gave no service
+    braking on either engine;
   - without it on either side, B loses the train as in RTS. Checked
     2026-11-30 on one computer (server and two players on TestRoute_RTS):
     a ЧС2 backed into another, then two `mdd VL80s-001`: B's two sections
     with their 2 DLL states went into A's train (1 KB), B sat in his front
     section's cab, the server's cut gave them back with A's state.
+
+- **A train pushing another player's (the pusher, 2026-12-07,
+  openRTS's own).** Each computer moves only its own trains; another's is
+  shown where its owner says. Until then a pusher ran into a standing
+  train as into a wall of the same mass and the standing one, its owner
+  knowing nothing of it, stayed where it was ("как будто стоит на
+  тормозах"); the other player saw the pusher apart from his train.
+  Now `simulation::resolve_contacts` with the other's train passive
+  stops ours at its buffers as at a wall and tells the force it puts in
+  (`ContactResult::push`, from the speed taken off ours, at most its
+  mass times 3 m/s²). The pusher's openRTS sends it 10 times a second
+  (`0x45DD openrts_push`: u32 the pushed train, u32 the uid of its end car
+  pushed at, f32 the force in N over that time); the server sends it on to
+  the train's owner, or puts it on a train it runs itself (its own trains
+  do not meet players' trains in its step yet: those meet them on the
+  player's computer). The owner's simulation
+  puts that force on the end car for 0.3 s (`Train::set_push`; an asleep
+  standing train wakes), so his train moves off by its own brakes and
+  mass, and the pusher follows it at its buffers. An older openRTS on
+  either side: as before. Against another's shown train only the speed
+  closing in is an impact: its place already a few tenths of a metre
+  into ours (a late package) is none. The server's place of a train and
+  its owner's next one, a few hundredths of a second apart on two
+  clocks, are joined only if the way between them fits their speeds;
+  otherwise the train is put there (`RemoteMotion`; until 2026-12-07 the
+  0.3 m between them was drawn at 10..15 m/s, and a part given back at
+  a cut ran with it into the other's train and derailed).
 
 **The rest of the server's world:**
 - **Pause** (`0x4616`): time and trains stand; nothing is sent, as RTS.
@@ -614,7 +666,10 @@ to 0.25 s behind instead of 1.75 to 2.6 s, every frame's way within 0.07
 m/s of the speed drawn, no frame back. The hooks for such runs:
 `OPENRTS_NET_DRIVE=<m/s>:<from s>:<to s>` speeds the player's first train
 up at 0.5 m/s² and stops it at 1 m/s²; `OPENRTS_NET_TRACE=1` prints each
-remote train's way, speed and delay each frame and each motion sent.
+remote train's way, speed and delay each frame and each motion sent;
+`OPENRTS_CONTACT_TRACE=1` (2026-12-07) prints both trains of a collision:
+own or another's, their ends' places, their cars' speeds, the gaps at their
+ends and the force.
 
 Since the same day an RTS position after the train stood measures no
 interval (a train that stood a minute is not sent every minute: the delay
@@ -668,7 +723,8 @@ for each player (testers 2026-11-28; "since RTS").
   layout is u32 train, u32 car and u8 flags, where bit 0 means the periodic
   whole. Then come u16 lights with a bit each (light k in byte k/8, bit k%8:
   on), then u16 streams with a u16 each: the exterior sound's streams, the
-  trigger whose loop plays + 1, 0 silent. Since 0.53.1 then u8 the car's
+  trigger whose loop plays + 1, 0 silent; none while the owner's exterior
+  group is off (his camera in the cab). Since 0.53.1 then u8 the car's
   brake pipe ends (`pipe_hose_*`, `pipe_cock_*`, the cables' bits): a train
   taken in by a coupling is made anew on the other computers with every
   inner joint joined, so its hoses showed joined there while the owner's

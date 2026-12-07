@@ -566,7 +566,8 @@ void game() {
         check(change->first == 100244 && change->second == 2, "local 100244 -> 2");
     }
     got = take(rec, 2);
-    check(ids(got) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos)}, "Bob: the cut with the new id, the part's place");
+    check(ids(got) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos), P(Package::train_pos)},
+          "Bob: the cut with the new id, both parts' places");
     {
         const auto trains = game.trains();
         check(trains.size() == 2 && trains[0].cars == 2 && trains[1].cars == 2 && trains[1].owner == "Alice", "two trains of two cars, both Alice's");
@@ -579,10 +580,11 @@ void game() {
     {
         check(game.cut(1, 1, error), "the server cuts train 1 before car 1: " + error);
         got = take(rec, 1);
-        check(ids(got) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos)}, "Alice, the owner, gets the server's cut");
+        check(ids(got) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos), P(Package::train_pos)},
+              "Alice, the owner, gets the server's cut");
         const auto cut = got.empty() ? std::nullopt : net::decode_uncouple(got[0].body);
         check(cut && cut->train == 1 && cut->car == 1 && cut->side == 0 && cut->part != 0, "the cut names her train and the part");
-        check(ids(take(rec, 2)) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos)}, "Bob gets it too");
+        check(ids(take(rec, 2)) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos), P(Package::train_pos)}, "Bob gets it too");
         const auto part = cut ? cut->part : 0u;
         check(game.trains().size() == 3, "three trains");
         check(game.couple(1, part, error), "the server joins them again: " + error);
@@ -2986,6 +2988,66 @@ void car_identity() {
     check(!reused, "ids: a new train's cars never take an old id");
 }
 
+// The other way round (testers 2026-12-07, a double traction cut): the part
+// cut off holds the owner's own cab, the cars left the cab of the player he
+// took in; those go back to that player, the part stays the owner's. Until
+// then both stayed Alice's and Bob helped in an engine nobody drove.
+void handover_cut_owner_part() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    game.tick(0.0);
+    const auto hello = net::encode_openrts_hello(net::openrts_features | net::openrts_feature_handover);
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    game.received(1, P(Package::openrts_hello), hello);
+    game.connected(2, "127.0.0.1:2");
+    game.received(2, P(Package::login), login(u"Bob"));
+    take_reply(rec, 2);
+    game.received(2, P(Package::openrts_hello), hello);
+    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u && game.add_train(new_train(car, 2, 60.0, 102), error) == 2u,
+          "owner's part: two trains: " + error);
+    check(game.assign(1, "Alice", error) && game.assign(2, "Bob", error), "owner's part: Alice's and Bob's: " + error);
+    game.received(1, P(Package::snapshot), {});
+    game.received(2, P(Package::snapshot), {});
+    // Alice's front to Bob's rear: his cars 0 and 1, hers 2 and 3.
+    game.received(1, P(Package::couple), net::encode_couple({.a = 1, .b = 2, .end_a = 1, .end_b = 0}));
+    const auto seat = (102u << 18) | 0u;
+    for (const auto& part : net::encode_handover(1, seat, net::Bytes(100, 7))) game.received(2, P(Package::openrts_handover), part);
+    // She drives from her own first car (her motion says so).
+    game.received(1, P(Package::openrts_train_motion), net::encode_openrts_motion({.train = 1, .rear_cab = 0, .cab_car = 2}));
+    rec.out[1].clear();
+    rec.out[2].clear();
+    // The cut before car 2, the rear part (hers, with her cab) cut off.
+    check(game.cut(1, 2, error), "owner's part: cut: " + error);
+    const auto alice = take(rec, 1);
+    bool asked = false;
+    for (const auto& g : alice)
+        if (g.id == P(Package::openrts_handover_ask))
+            if (const auto ask = net::decode_handover_ask(g.body)) asked = ask->train == 1 && ask->into == 1 && ask->why == 2;
+    check(asked, "owner's part: Alice hands train 1 (the cars left, Bob's cab) back to Bob");
+    // His view of the train went at the cut: its place comes before it is
+    // his, or he has nothing to drive.
+    bool bobs = false, placed = false;
+    for (const auto& g : take(rec, 2)) {
+        if (g.id == P(Package::train_pos))
+            if (const auto pos = net::decode_train_pos(g.body); pos && pos->train == 1 && !bobs) placed = true;
+        if (g.id == P(Package::train_assign) && g.body.size() > 4 && g.body[4] == 1) bobs = true;
+    }
+    check(bobs, "owner's part: Bob is told train 1 is his");
+    check(placed, "owner's part: Bob gets train 1's place before it");
+    const auto trains = game.trains();
+    check(trains.size() == 2, "owner's part: two trains");
+    for (const auto& t : trains)
+        check(t.owner == (t.id == 1 ? "Bob" : "Alice"), "owner's part: train " + std::to_string(t.id) + " is " + t.owner + "'s");
+}
+
 // Coupling two openRTS players' trains (the handover, 2026-11-30): Bob,
 // taken in, hands his cars over and goes on as Alice's helper; the part
 // with his cab cut off is his again, Alice handing it back.
@@ -3066,9 +3128,10 @@ void handover() {
     if (const auto ask = got.size() > 1 ? net::decode_handover_ask(got[1].body) : std::nullopt)
         check(ask->train == part && ask->into == part && ask->why == 2, "the part, given to its cab's player");
     got = take(rec, 2);
-    check(ids(got) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos), P(Package::helper), P(Package::train_assign)},
-          "Bob: the cut, its place, helping no more, the part is his");
-    check(got.size() == 4 && got[3].body.size() > 4 && got[3].body[4] == 1, "Bob's 0x4601 says his");
+    check(ids(got) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos), P(Package::train_pos), P(Package::helper),
+                                                 P(Package::train_assign)},
+          "Bob: the cut, both parts' places, helping no more, the part is his");
+    check(got.size() == 5 && got[4].body.size() > 4 && got[4].body[4] == 1, "Bob's 0x4601 says his");
     game.received(1, P(Package::openrts_handover), net::encode_handover(part, 0, net::Bytes(100, 3)).front());
     check(ids(take(rec, 2)) == std::vector<std::uint16_t>{P(Package::openrts_handover)}, "Bob gets the part's cars");
     {
@@ -3678,6 +3741,7 @@ int main(int argc, char** argv) {
     game();
     helpers();
     handover();
+    handover_cut_owner_part();
     came_up();
     owners();
     fast_positions();

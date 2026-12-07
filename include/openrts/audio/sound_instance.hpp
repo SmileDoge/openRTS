@@ -217,7 +217,28 @@ private:
     [[nodiscard]] std::vector<std::uint32_t> pass_pairs(const std::vector<std::uint32_t>& incoming);
     // Codes (and the PostTrigger codes waiting) through the pairs into the
     // queue an inactive object keeps (RTS: 96 entries).
-    void queue_codes(std::span<const std::uint32_t> codes);
+    // Returns the codes that passed the pairs.
+    std::vector<std::uint32_t> queue_codes(std::span<const std::uint32_t> codes);
+    // An inactive group's update: its codes queued, then the variable
+    // triggers its values crossed since the last update (crossings()).
+    // Its codes are passed() as they come (the network sends them then,
+    // RTS 0x424488), not at the activation: until 2026-12-07 another
+    // player heard the ЧМЭ2's prelube and start when its engineer stepped
+    // out of the cab, long after.
+    void follow_off(const SoundInputs& inputs);
+    // The variable triggers (but Distance's) the values crossed since the
+    // group last saw them, into the queue after the codes as states to take
+    // at the activation (RTS 0x4A8284 runs an object's variable triggers
+    // after its codes; for one that is off 0x4A8C00 takes their states
+    // only). Until 2026-12-07 an inactive group did not follow its
+    // variables: the ЧМЭ2 started from the cab, its exterior start loop
+    // (code 193, let go at Variable4 past 190) went on for ever when the
+    // engineer stepped out, its idle loops (Variable4 past 190) silent
+    // (testers).
+    void crossings(const SoundInputs& inputs);
+    // The queue held within its sizes: 96 codes (RTS), 192 crossings; the
+    // oldest go first.
+    void trim_queue();
     // Each code to the running streams' enabled discrete triggers.
     void run_codes(const std::vector<std::uint32_t>& codes, const SoundInputs& inputs, VoiceSink& sink);
     // The codes queued while inactive, at the activation: as states only
@@ -247,6 +268,13 @@ private:
     // 96-entry queue and runs them at its next active update; openRTS takes
     // only the states they leave (catch_up).
     std::vector<std::uint32_t> queued_;
+    // In queued_, a variable trigger crossed while off: this bit, the
+    // stream << 16, the trigger (crossings()).
+    static constexpr std::uint32_t crossed_mark = 0x80000000u;
+    // The variables as the group last saw them while off (from the last
+    // active update when it went off); none before its first update.
+    std::array<float, formats::sound_variable_count> off_previous_{};
+    bool off_tracked_ = false;
     bool catching_up_ = false; // fire(): states only, no sound
     bool activating_ = false;  // fire() from activate(): the loops found going on
     float activated_at_ = -1.0e9f; // clock_ when the group last came on

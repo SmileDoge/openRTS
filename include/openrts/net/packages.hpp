@@ -173,6 +173,12 @@ enum class Package : std::uint16_t {
     // 2026-12-06): both ways through the server.
     openrts_chat = 0x45DF,
     openrts_voice = 0x45DE,
+    // A train pushing another computer's (the pusher, 2026-12-07): the
+    // pusher's openRTS -> server -> the pushed train's owner, or on the
+    // train the server runs. u32 the pushed train, u32 the uid of its end
+    // car pushed at, f32 the force (N) over the last tenth of a second; 10
+    // times a second while pushing (simulation::ContactResult::push).
+    openrts_push = 0x45DD,
     // Between openRTS's server and openRTS players (docs/net.md, "Players
     // and helpers"); a player sends them only after the server's hello.
     openrts_hello = 0x45F4,   // player -> server after the snapshot, the server's answer back: both are openRTS

@@ -3890,6 +3890,17 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     }
     // VR: the eyes' textures are shared with Vulkan only.
     if (options.vr && !options.editor) backend = renderer::GraphicsBackend::vulkan;
+    // Said, so a log shows a chosen API apart from the automatic one (a
+    // tester's log had OpenGL and no word of the others: chosen, not tried).
+    {
+        const auto key = renderer::graphics_backend_key(backend.value_or(renderer::GraphicsBackend::automatic));
+        std::cout << trf("Graphics API asked: %s (%s)", std::string(key).c_str(),
+                         options.vr && !options.editor ? "VR"
+                         : options.backend            ? tr("--backend")
+                         : backend                    ? tr("chosen in the settings")
+                                                      : tr("the automatic choice"))
+                  << std::endl;
+    }
     auto context = renderer::create_wgpu_device(backend.value_or(renderer::GraphicsBackend::automatic));
     if (!context.ok()) {
         std::cerr << trf("WebGPU device failed: %s", context.error.c_str()) << '\n';

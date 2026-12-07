@@ -354,6 +354,7 @@ private:
     std::uint32_t next_local_ = 100000; // ids of parts we cut off, until the server's (rts1.exe: 100244, ...)
     [[nodiscard]] std::uint32_t driven_id(const TrainView& trains) const;
     void send_own(TrainView& trains, double now);
+    double last_push_ = -1.0; // the pushes sent last (send_own)
     void send_look(std::uint32_t id, Owned& own, TrainView& trains, bool all);
     // Its cars' lights and looping sounds as a whole (openrts_car_view), to
     // a server that relays them; `whole`: every car now (asked, or due).

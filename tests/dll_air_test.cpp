@@ -540,6 +540,27 @@ EngExtended ( NumAxles ( 4 ) NumEngines ( 2 EngineAxles ( 2 0 1 ) EngineAxles ( 
         }
     }
 
+    // The blowdown buttons by their hints (testers 2026-12-07: the ВЛ82М's
+    // and the ВЛ80с's «Резервуар 1/2/3» took no air): «Продувка …»,
+    // «Резервуар N», «Водоотвод гл. резервуаров» held (NONFIXED); not a
+    // toggle so named, not «Резервуар» without its number, not «АЗВ резерв».
+    {
+        formats::CabDescription cab;
+        const auto button = [](const std::uint32_t id, const std::string& hint, const bool held) {
+            formats::CabSwitch s;
+            s.id = id;
+            s.hint = hint;
+            s.flags = held ? formats::cab_non_fixed : 0u;
+            return s;
+        };
+        cab.switches = {button(1, "Продувка резервуара 1", true), button(2, "Резервуар 1 ", true), button(3, "Резервуар 3", false),
+                        button(4, "Водоотвод гл. резервуаров", true), button(5, "Резервуар", true), button(6, "АЗВ резерв", true),
+                        button(7, "АЗВ Продувка ГР", false)};
+        const auto controls = trainplugin::brake_cab_controls({.present = true}, cab);
+        check(controls.blowdowns == std::vector<std::uint32_t>{1, 2, 4},
+              "blowdown buttons: «Продувка …», «Резервуар 1», «Водоотвод …» held; not a toggle, not «Резервуар» alone, not «АЗВ резерв»");
+    }
+
     // The ВЛ80С's cab: the 395 (VI..I), the reducer (BR_REDID1 32, "[4.0]" ..
     // "[5.9]"), the combined valve (BR_KKID1 33).
     {
