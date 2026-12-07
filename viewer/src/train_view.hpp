@@ -983,6 +983,8 @@ public:
     // prints its branch and the prompt shown.
     void stand_at_hand_switch();
     void report_hand_switch() const;
+    // --capture-screen-click: as a mouse click on that screen object of the driven cab.
+    void click_screen(std::uint32_t display, std::size_t object);
     // A test (--capture-passage): the engineer on foot in car `car`'s cab or
     // salon, at its passage door towards the next car, the door opened.
     void stand_at_passage(std::size_t car);

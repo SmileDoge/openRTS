@@ -2332,6 +2332,9 @@ public:
     void stand_at_hand_switch() override {
         if (train_) train_->stand_at_hand_switch();
     }
+    void click_screen(const std::uint32_t display, const std::size_t object) override {
+        if (train_) train_->click_screen(display, object);
+    }
     void report_hand_switch() const override {
         if (train_) train_->report_hand_switch();
     }

@@ -472,7 +472,12 @@ openRTS (x64)                                    openrts-dllhost32.exe (x86, sta
   its own), go to the DLL log.
 - **Paths**: DLLs are loaded from their real files (`Vfs::real_path`, so
   packs are extracted to the cache); the RTS program folder is the DLL
-  directory (for `bass.dll` and `CC3260MT.DLL`).
+  directory (for `bass.dll` and `CC3260MT.DLL`). It is looked for by the
+  content root: the root, its `RTS`, any folder right under the root with
+  `rts1.exe`; else one of them with `bass.dll`; else openRTS's own folder
+  with `bass.dll` beside it (until 2026-12-07 only the root and `RTS`:
+  testers' ЧМЭ3, its `chme3.dll` imports `bass.dll`, LoadLibrary error
+  126). The log says which folder was taken, or that none was found.
 - **MVer** (2026-12-06): `MVer` = 1 (a DWORD) in RTS's registry key,
   beside `Path` and `EXEPath` (`HKLM\SOFTWARE\WOW6432Node\Microsoft\Microsoft
   Games\Train Simulator\1.0`): without it traction motors trip on some

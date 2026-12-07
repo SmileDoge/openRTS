@@ -658,6 +658,12 @@ void chat_and_voice() {
     check(at(10000.0) && std::abs(at(10000.0)->gain - voice_far_gain) < 1e-5f, "voice: a fifth at 10 km");
     check(!at(10000.5) && !at(-1.0), "voice: none beyond 10 km or unknown");
     check(std::abs(dispatcher_voice_level().gain - 0.7f) < 1e-6f, "the dispatcher at 70%");
+    // Heard directly: full within 15 m, 30% at 50 m.
+    check(direct_voice_gain(0) == 1.0f && direct_voice_gain(15) == 1.0f && direct_voice_gain(voice_no_distance) == 1.0f,
+          "a voice heard directly: full within 15 m");
+    check(std::abs(direct_voice_gain(50) - voice_direct_far_gain) < 1e-6f && direct_voice_gain(30) < 1.0f
+              && direct_voice_gain(30) > voice_direct_far_gain && direct_voice_gain(500) == voice_direct_far_gain,
+          "a voice heard directly: down to 30% at 50 m");
     check(package_name(id(Package::openrts_chat), 0) == "openrts_chat" && package_name(id(Package::openrts_voice), 0) == "openrts_voice",
           "chat and voice package names");
     check((openrts_player_features & openrts_feature_chat) != 0 && (openrts_player_features & openrts_feature_voice) != 0,

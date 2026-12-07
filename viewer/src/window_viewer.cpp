@@ -4258,6 +4258,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     int capture_minimise_frames = 0;
     double capture_minimise_clock = 0.0;
     int capture_board_step = 0; // --capture-board: 1 at the door, then the presses of Enter
+    bool capture_screen_clicked = false;
     int capture_hand_step = 0;  // --capture-hand-switch: 1 by it, 2 reported, 3 Enter, 4 reported
     bool capture_passed = false; // --capture-passage done
     double capture_reported = 0.0; // --capture-report: the last pick
@@ -4976,6 +4977,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 default: scene.report_hand_switch(); break;
                 }
             }
+        }
+        if (capture && options.capture_screen_click && !capture_screen_clicked &&
+            glfwGetTime() - capture_start >= (std::max)(options.capture_at - 10.0, 0.0)) {
+            scene.click_screen(options.capture_screen_click->first, options.capture_screen_click->second);
+            capture_screen_clicked = true;
         }
         if (capture && options.capture_ok) scene.close_activity_message();
         if (capture && options.capture_report && glfwGetTime() - capture_start >= options.capture_at * 0.5

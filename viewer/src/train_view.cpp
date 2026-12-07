@@ -1922,7 +1922,7 @@ void TrainView::load_brake_choices() {
         own_klub_ = std::clamp(std::atoi(remembered("own_klub").value_or("1").c_str()), 0, 1);
         klub_map_ = remembered("klub_map").value_or("1") != "0";
         klub_objects_ = remembered("klub_objects").value_or("0") == "1";
-        simulation::ek_switch_limits() = remembered("ek_switches").value_or("1") == "1";
+        simulation::ek_switch_limits() = remembered("ek_switches").value_or("0") == "1";
         simulation::overcharge_removal_seconds() =
             static_cast<float>(std::clamp(std::atoi(remembered("overcharge_removal").value_or("100").c_str()), 50, 200));
         no_brakes_dll_ = remembered("no_brakes_dll").value_or("1") == "1";
@@ -8769,6 +8769,12 @@ void TrainView::stand_at_hand_switch() {
               << " m from the first car), branch " << network_->junction(test_hand_switch_)->selected << std::endl;
 }
 
+void TrainView::click_screen(const std::uint32_t display, const std::size_t object) {
+    if (!legacy_) return;
+    legacy_->click_screen(display, object);
+    std::cout << trf("the engineer clicks object %zu of the screen %u with the mouse (as asked)", object, display) << std::endl;
+}
+
 void TrainView::report_hand_switch() const {
     const auto* state = network_ && test_hand_switch_ ? network_->junction(test_hand_switch_) : nullptr;
     if (!state) return;
@@ -9367,6 +9373,25 @@ void TrainView::pointer(const glm::vec3& eye, const std::optional<glm::vec3>& di
                           << std::endl;
             }
             return;
+        }
+    }
+    // A screen's sub-object under the mouse, nearer than any control: a click
+    // works it (RTS 0x4121BC -> 0x43823C), on a screen the DLL keeps dark too
+    // (the ЧМЭ3эко's monitor comes on with its «ВКЛ БИ», testers 2026-12-08).
+    if (click && !(native_ && engineer_car_ == native_car_)) {
+        LegacyCab* through = helping_ ? helper_cab_.get() : legacy_.get();
+        const bool own = helping_ || engineer_car_ == cab_car_;
+        const auto car = helping_ ? engineer_car_ : own ? SIZE_MAX : engineer_car_;
+        if (const auto* layout = cab->screen_layout(); layout && through && (own || through->has_cab(engineer_car_))) {
+            const auto hit = layout->pick(through->output_of(car), origin, along, 4.0f);
+            // A display's own node is the screen itself; a switch before it wins.
+            if (hit && (!hovered_ || !hovered_->control || hit->distance < hovered_->distance + 0.005f)) {
+                through->click_screen(hit->display, hit->object, car);
+                std::cout << trf("the engineer clicks object %zu of the screen %u (ID %d) with the mouse", hit->object, hit->display,
+                                 hit->id)
+                          << std::endl;
+                return;
+            }
         }
     }
     // The wheel turns handles only (CONTROLLERX / CONTROLLERY, the ones a

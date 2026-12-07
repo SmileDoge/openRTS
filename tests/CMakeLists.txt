@@ -428,6 +428,13 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.dll_er9p_334 COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_ER9P-199 mdd_ER9P_01 mdd_ER9P_02 mdd_ER9P_03 mdd_ER9P_09! --brakes openrts
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/er9p_334.script" --seconds 18)
+    # The ЧС2's compressors at its DLL's rate: both, then one (its rate halved).
+    add_test(NAME openrts.content.dll_chs2_compressors_both COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll tsrLoco_CHS2-077 tsrLoco_chs2-077 --start on --brakes openrts
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/chs2_compressors_both.script" --seconds 31)
+    add_test(NAME openrts.content.dll_chs2_compressors_one COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll tsrLoco_CHS2-077 tsrLoco_chs2-077 --start on --brakes openrts
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/chs2_compressors_one.script" --seconds 31)
     # The EP20's two cabs: openRTS's valve takes the working one's handle.
     add_test(NAME openrts.content.dll_ep20_cabs COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP20-063 mdd_EP20-063 --start on --air own

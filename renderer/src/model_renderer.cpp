@@ -3088,23 +3088,37 @@ void ModelRenderer::prepare() {
         // (0x4B042C); nothing is sorted.
         for (const int object_pass_number : {rts::transfer_pass, rts::terrain_pass, rts::global_pass, rts::opaque_pass,
                                              rts::translucent_pass, rts::last_pass}) {
-            for (std::size_t instance = 0; instance < impl_->queue.size(); ++instance) {
-                const auto& queued = impl_->queue[instance];
-                if (queued.shadow_only || queued.last_pass != (object_pass_number == rts::last_pass)) continue;
-                const auto& model = *queued.model;
-                const auto object_pass = queued.transfer ? rts::transfer_pass : rts::object_pass(model.model_flags, queued.static_flags);
-                for (const auto index : model.draws_at(queued.level)) {
-                    const auto& draw = model.draws[index];
-                    if (impl_->hides(queued, draw)) continue;
-                    if (object_pass_number != rts::last_pass
-                        && !rts::draws_in_pass(object_pass_number, object_pass, model.model_flags, draw.material.flags,
-                                               queued.static_flags)) {
-                        continue;
+            // The cab (pass 3). RTS draws it in the shape's order, and its
+            // glass (BlendATexDiff, z_buf_mode 1) writes depth: what the shape
+            // has after it behind a window (the ЧМЭ3эко's walkway and hood)
+            // shows there only by RTS's alpha-to-coverage ("4x MSAA +Alpha":
+            // the glass's alpha of about 0.3 writes few samples). openRTS
+            // draws its opaque and alpha-tested primitives first, then the
+            // blended ones, each in the shape's order: what lies behind the
+            // glass is there without MSAA too (TAA, DLSS), the glass over it
+            // (testers 2026-12-07: the walkway seen through, or gone).
+            const bool cab = object_pass_number == rts::last_pass;
+            for (const bool blended_part : {false, true}) {
+                if (blended_part && !cab) break;
+                for (std::size_t instance = 0; instance < impl_->queue.size(); ++instance) {
+                    const auto& queued = impl_->queue[instance];
+                    if (queued.shadow_only || queued.last_pass != cab) continue;
+                    const auto& model = *queued.model;
+                    const auto object_pass = queued.transfer ? rts::transfer_pass : rts::object_pass(model.model_flags, queued.static_flags);
+                    for (const auto index : model.draws_at(queued.level)) {
+                        const auto& draw = model.draws[index];
+                        if (impl_->hides(queued, draw)) continue;
+                        if (!cab
+                            && !rts::draws_in_pass(object_pass_number, object_pass, model.model_flags, draw.material.flags,
+                                                   queued.static_flags)) {
+                            continue;
+                        }
+                        const auto state = rts::apply_material(draw.material);
+                        if (cab && state.blend != blended_part) continue;
+                        emit(instance, draw,
+                             {.blend = state.blend, .depth_write = draw.material.depth_write, .alpha_test = state.alpha_test},
+                             object_pass_number);
                     }
-                    const auto state = rts::apply_material(draw.material);
-                    emit(instance, draw,
-                         {.blend = state.blend, .depth_write = draw.material.depth_write, .alpha_test = state.alpha_test},
-                         object_pass_number);
                 }
             }
         }
@@ -3147,20 +3161,24 @@ void ModelRenderer::prepare() {
             // through the glass.
             emit(item.instance, *item.draw, {.blend = true, .depth_write = item.draw->material.depth_write, .alpha_test = false}, 2);
         }
-        // The cab last, in its shape's order (RTS pass 3).
-        for (std::size_t instance = 0; instance < impl_->queue.size(); ++instance) {
-            const auto& submitted = impl_->queue[instance];
-            if (!submitted.last_pass || submitted.shadow_only) continue;
-            for (const auto index : submitted.model->draws_at(submitted.level)) {
-                const auto& draw = submitted.model->draws[index];
-                if (impl_->hides(submitted, draw)) continue;
-                const auto& material = draw.material;
-                const bool blend_shader = material.shader == rts::NamedShader::blend_a_tex
-                    || material.shader == rts::NamedShader::blend_a_tex_diff;
-                emit(instance, draw,
-                     {.blend = blend_shader && !material.alpha_test_mode, .depth_write = material.depth_write,
-                      .alpha_test = blend_shader && material.alpha_test_mode},
-                     rts::last_pass);
+        // The cab last (RTS pass 3): its opaque and alpha-tested primitives,
+        // then the blended ones, each in the shape's order (as the RTS path
+        // above: what lies behind its glass is drawn before the glass).
+        for (const bool blended_part : {false, true}) {
+            for (std::size_t instance = 0; instance < impl_->queue.size(); ++instance) {
+                const auto& submitted = impl_->queue[instance];
+                if (!submitted.last_pass || submitted.shadow_only) continue;
+                for (const auto index : submitted.model->draws_at(submitted.level)) {
+                    const auto& draw = submitted.model->draws[index];
+                    if (impl_->hides(submitted, draw)) continue;
+                    const auto& material = draw.material;
+                    const bool blend_shader = material.shader == rts::NamedShader::blend_a_tex
+                        || material.shader == rts::NamedShader::blend_a_tex_diff;
+                    const bool blended = blend_shader && !material.alpha_test_mode;
+                    if (blended != blended_part) continue;
+                    emit(instance, draw, {.blend = blended, .depth_write = material.depth_write, .alpha_test = blend_shader && material.alpha_test_mode},
+                         rts::last_pass);
+                }
             }
         }
     }

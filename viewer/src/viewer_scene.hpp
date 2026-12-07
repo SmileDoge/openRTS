@@ -425,6 +425,8 @@ public:
     // to the driven train; the report prints its branch.
     virtual void stand_at_hand_switch() {}
     virtual void report_hand_switch() const {}
+    // --capture-screen-click: a click on object `object` of the screen of display `display` in the driven cab.
+    virtual void click_screen(std::uint32_t /*display*/, std::size_t /*object*/) {}
     // --capture-passage: the engineer at the passage door of car `index`.
     virtual void stand_at_passage(std::size_t) {}
     // How closed in the listener is, for the sounds' echo (openRTS, the

@@ -225,6 +225,9 @@ struct WindowOptions {
     // branch and the prompt go to the log, at 0.5 Enter is pressed, at 0.7
     // the branch goes to the log again.
     bool capture_hand_switch = false;
+    // --capture-screen-click <display>:<object>: 10 s before the capture, a
+    // click on that object of that display's screen in the driven cab.
+    std::optional<std::pair<std::uint32_t, std::size_t>> capture_screen_click;
     // --capture-passage <index>: at 0.3 of capture_at the engineer stands in
     // the cab or salon of car `index` (from 0) of the driven train, at its
     // passage door to the next car, the door opened (the next car's room

@@ -1757,6 +1757,27 @@ void test_voice() {
     std::vector<float> same = in;
     plain.process(same.data(), same.size(), 0.0f, false);
     check(same == in, "radio off: the voice as it is");
+    {
+        // A voice not through the radio as loud as the radio's near: a soft
+        // 1 kHz tone through both, the last 400 ms.
+        std::vector<float> tone(voice_frame * 25);
+        for (std::size_t i = 0; i < tone.size(); ++i)
+            tone[i] = 0.1f * static_cast<float>(std::sin(2.0 * std::numbers::pi * 1000.0 * static_cast<double>(i) / audio::voice_rate));
+        auto radioed = tone, plained = tone;
+        audio::RadioVoice near_radio(5);
+        for (std::size_t at = 0; at < tone.size(); at += voice_frame) {
+            near_radio.process(radioed.data() + at, voice_frame, 1.0f, true);
+            audio::plain_voice(plained.data() + at, voice_frame);
+        }
+        const auto rms = [&](const std::vector<float>& v) {
+            double e = 0.0;
+            for (std::size_t i = voice_frame * 5; i < v.size(); ++i) e += v[i] * v[i];
+            return std::sqrt(e / static_cast<double>(v.size() - voice_frame * 5));
+        };
+        std::cout << "a soft 1 kHz tone: in " << rms(tone) << ", the radio near " << rms(radioed) << ", plain " << rms(plained) << '\n';
+        check(rms(plained) > rms(radioed) * 0.7 && rms(plained) < rms(radioed) * 1.4, "a voice heard directly as loud as the radio's near");
+        check(rms(plained) > rms(tone) * 1.5, "a voice heard directly louder than the microphone's own");
+    }
     const auto tail = plain.squelch_tail(0.5f);
     check(tail.size() == audio::voice_rate * 13 / 100 && audio::voice_peak(tail.data(), tail.size()) > 0.01f, "the squelch's burst");
 

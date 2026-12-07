@@ -201,11 +201,13 @@ void ChatWindow::hear(NetSession& net, audio::AudioEngine* sound, const double n
     const bool deaf = talking_ && !talking_aloud_;
     const auto put = [&](Talk& t, const float signal) {
         if (t.place) {
-            // As it is.
+            audio::plain_voice(samples, audio::voice_frame);
         } else if (deaf) {
             std::fill(std::begin(samples), std::end(samples), 0.0f);
+        } else if (radio_) {
+            t.radio->process(samples, audio::voice_frame, signal, true);
         } else {
-            t.radio->process(samples, audio::voice_frame, signal, radio_);
+            audio::plain_voice(samples, audio::voice_frame);
         }
         sound->push_stream(t.stream, samples, audio::voice_frame);
     };
@@ -285,11 +287,13 @@ void ChatWindow::hear(NetSession& net, audio::AudioEngine* sound, const double n
     }
     // A talk whose frames stopped without its end (lost, gone): what came
     // plays out; one silent for a while gives its place up. Each frame: its
-    // loudness, and a voice heard directly from the speaker's place in the
-    // scene (the listener moves).
+    // loudness (a voice heard directly by the server's distance,
+    // net::direct_voice_gain), and its side from the speaker's place in the
+    // scene (the listener turns).
     for (auto it = talks_.begin(); it != talks_.end();) {
         auto& t = it->second;
-        sound->set_stream_volume(t.stream, t.gain * static_cast<float>(voice_volume_) / 100.0f);
+        const float direct = t.place ? net::direct_voice_gain(t.distance) : 1.0f;
+        sound->set_stream_volume(t.stream, t.gain * direct * static_cast<float>(voice_volume_) / 100.0f);
         std::optional<glm::vec3> at;
         if (t.place && origin_) {
             constexpr double tile = 2048.0;

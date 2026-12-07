@@ -785,7 +785,10 @@ Brakes.dll's way above.
   600 m 43, from 600 m 83 (1/18), from 1100 m 123 (1/22): each + 3 km/h,
   as the routes' speed posts give their limits (testers 2026-11-29). No
   lower one: the 25 of a slip ("Slip" in the shape's file name) came also
-  where there was no English switch.
+  where there was no English switch. Off by default since 2026-12-07 (the
+  КЛУБ settings, once for every player) until the ЭК's way is fixed:
+  testers had 40 km/h on Pavlovsk_RTS from Сеченово to Ильичёвск-1, an
+  even train on track 1 taken as going off the straight.
   The way goes by the switches as they lie where it can (0.53.1): a
   facing junction passed against its position counts 1 km more in the
   search, so a crossover onto the other main track a metre shorter is not

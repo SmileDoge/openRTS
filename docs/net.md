@@ -884,10 +884,17 @@ sixth sample, straight lines back up, the low pass again: what lies above
 TeamSpeak radio did it), then the band 300..3000 Hz, a limiter, a hiss from barely there
 near to plain at the reach, short drop-outs near the reach, and the
 squelch's burst when the talk ends. A voice heard directly is not the
-radio's: it plays as it is from the speaker's place in the scene
-(`AudioEngine::set_stream_place`: panned by its side, full within 2 m,
-falling off as 2 / distance beyond). The others' voices have a volume of
-their own (0..200 %), within the game's sound volume.
+radio's: its full band, as loud as the radio's near (the same gain and
+limiter, `audio::plain_voice`; so is a radio talk with the radio's sound
+off), panned by its side from the speaker's place in the scene
+(`AudioEngine::set_stream_place`). Its loudness goes by the frame's
+distance, the server's between the two players' places (full within 15 m,
+down to 30 % at 50 m, `net::direct_voice_gain`), not by the listener's own
+camera against the speaker's place: that place lags a moving train by up
+to a quarter of a second and the way here, metres at speed, and with
+2 / distance from 2 m (as it was until 2026-12-07) the helper in the same
+cab was all but unheard. The others' voices have a volume of their own
+(0..200 %), within the game's sound volume.
 
 The radio is simplex, as a train radio: while the player holds the
 radio's key, the talks heard by radio go silent (decoded on, so each goes

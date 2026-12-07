@@ -1341,7 +1341,21 @@ The other two choices take the air after the valve from the model:
   sum over its car and the cars with the same DLL is above 0: the ВЛ10's
   `vl10.dll` moves air between its sections by a pair of rates (-0.505 /
   +0.495 after a hot start, its compressor off), and until 2026-12-05 the
-  section with +0.495 charged silently up to the safety valve. The horn
+  section with +0.495 charged silently up to the safety valve. How fast:
+  by the .eng's capacity (`compressor_delivery`), but a DLL alone in its
+  train that charges its main reservoir itself charges it at its own
+  MainResRate (atm/s, as RTS adds it) under openRTS's cab brake devices
+  (the default): its compressors as its switches have them. Since
+  2026-12-07 (testers: the ЧС2 in RTS from 0 to 9 atm in some 50 s with
+  both compressors and 90 s with one, its DLL's rate halving; openRTS
+  took the .eng's capacity whatever the switches, 7 to 9 in 55 s): the
+  ЧС2-077 from 7 to 9 in 25 s with both, 50 s with one
+  (`tests/data/chs2_compressors_*.script`). Not under Brakes.dll's
+  devices (they take the pipe's charging off the rate, which the
+  realistic air takes itself: -0.1 atm/s while the ЧС2's pipe charged)
+  and not with another car of the same DLL in the train (sections, a
+  double traction: such DLLs move air between the cars by pairs of rates,
+  the ВЛ10's ±0.5 atm/s, so a car's rate is not its compressor's). The horn
   (the DLL's 8 / 9), the whistle (10 / 11) and the cab's blowdown buttons
   held (NONFIXED, the hint «Продувка …», «Резервуар N» on the ВЛ82М and
   the ВЛ80с since 2026-12-07, «Водоотвод гл. резервуаров» on the ЧС4т)
