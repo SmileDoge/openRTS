@@ -114,7 +114,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work) {
                           {0.0f, -log_height})) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Source (Content/)"), ImGuiTableColumnFlags_WidthStretch, 0.55f);
-        ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthStretch, 0.45f);
+        ImGui::TableSetupColumn(tr("Build state"), ImGuiTableColumnFlags_WidthStretch, 0.45f);
         ImGui::TableHeadersRow();
         for (std::size_t i = 0; i < browser.sources.size(); ++i) {
             const auto& source = browser.sources[i];

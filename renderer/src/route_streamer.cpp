@@ -15,6 +15,7 @@
 #include <utility>
 
 #include <openrts/assets/content_resolver.hpp>
+#include <openrts/assets/route_content.hpp>
 #include <openrts/renderer/route_space.hpp>
 
 #include "dynamic_track_shape.hpp"
@@ -58,6 +59,8 @@ struct RouteStreamer::Impl {
     formats::RoutePosition origin;
     int radius{};
     std::map<TileKey, core::VirtualPath> world_files;
+    // The route's shared tiles (docs/editor.md, 2.4).
+    std::shared_ptr<assets::RouteContent> content;
     std::map<TileKey, TileState> tiles;
     std::map<std::string, std::future<StreamedModelAsset>> model_tasks;
     std::set<std::string> requested_models;
@@ -94,7 +97,9 @@ struct RouteStreamer::Impl {
     // Worker-thread job: read a world file and resolve the shapes it places.
     [[nodiscard]] TileLoadResult load_tile(const core::VirtualPath& file) const {
         TileLoadResult result;
-        const auto tile = formats::load_world_tile(*vfs, file);
+        const auto shared_tile = content ? content->world_tile(file)
+                                         : std::make_shared<const formats::WorldTile>(formats::load_world_tile(*vfs, file));
+        const auto& tile = *shared_tile;
         if (!tile.ok()) {
             result.error = tile.error;
             return result;
@@ -243,6 +248,7 @@ RouteStreamer::RouteStreamer(std::shared_ptr<const core::Vfs> vfs,
     }
     impl_->origin = origin;
     impl_->radius = (std::max)(radius, 0);
+    impl_->content = assets::RouteContent::open(*impl_->vfs, impl_->route);
     impl_->index_world_files();
 }
 

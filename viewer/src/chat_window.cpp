@@ -82,6 +82,7 @@ void ChatWindow::load_settings() {
 }
 
 void ChatWindow::add_line(net::ChatMessage message, const double now) {
+    if (message.kind == net::ChatKind::server && message.dispatcher) server_message_ = net::to_utf8(message.text);
     lines_.push_back({.message = std::move(message), .time = clock_now(), .at = now});
     while (lines_.size() > lines_kept) lines_.pop_front();
     ++lines_added_;
@@ -591,6 +592,19 @@ void ChatWindow::draw(NetSession& net, audio::AudioEngine* sound, const double n
         }
     }
     if (settings_open_) draw_settings(now);
+    if (!server_message_.empty()) {
+        const auto view = ui::game_view();
+        ImGui::SetNextWindowPos(view.offset(view.size.x * 0.5f, view.size.y * 0.3f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Appearing);
+        const std::string title = std::string(tr("Message from the server")) + "###server_message";
+        bool shown = true;
+        if (ImGui::Begin(title.c_str(), &shown, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing)) {
+            ui::wrapped_text(server_message_.c_str());
+            if (ImGui::Button((std::string(tr("OK")) + "##server_message").c_str())) shown = false;
+        }
+        ImGui::End();
+        if (!shown) server_message_.clear();
+    }
 }
 
 void ChatWindow::draw_settings(const double now) {

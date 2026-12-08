@@ -87,6 +87,10 @@ public:
     // (console_route): its answer comes in take_route_answer().
     void send_console_route(const net::ConsoleRouteAsk& ask);
     [[nodiscard]] std::optional<net::ConsoleRouteAnswer> take_route_answer() { return std::exchange(route_answer_, std::nullopt); }
+    // The build hash of the server's route when it is built from an openRTS
+    // project (its hello's answer; docs/editor.md, 2.4).
+    [[nodiscard]] const std::optional<net::RouteHash>& server_route_hash() const noexcept { return server_route_hash_; }
+    [[nodiscard]] bool hello_answered() const noexcept { return hello_answered_; }
     [[nodiscard]] const std::optional<net::ConsoleNext>& next_routes() const noexcept { return next_routes_; }
     // The game's weather as the server last told it (openrts_weather), and
     // how many times it has: nothing from an older server.
@@ -536,6 +540,8 @@ private:
     std::vector<PowerReport> power_reports_; // the relayed 0x4649 of the last seconds
     std::optional<net::ConsoleNext> next_routes_;
     std::optional<net::ConsoleRouteAnswer> route_answer_;
+    std::optional<net::RouteHash> server_route_hash_;
+    bool hello_answered_ = false;
     std::vector<std::string> console_log_;
 };
 

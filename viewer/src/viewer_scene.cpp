@@ -1,5 +1,6 @@
 #include "viewer_scene.hpp"
 
+#include <openrts/assets/route_content.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/profile.hpp>
@@ -2576,7 +2577,10 @@ public:
         }
         if (net_ && net_->down()) draw_server_gone();
         // The chat and the radio, the players' and the dispatcher's.
-        if (net_ && !net_->down()) chat_.frame(*net_, audio_, origin_);
+        if (net_ && !net_->down()) {
+            check_route_build();
+            chat_.frame(*net_, audio_, origin_);
+        }
         if (net_ && net_->console() && train_) console_panel_.draw(*net_, *train_, track_control_.get(), *content_.vfs());
         if (net_ && !net_->console() && train_) {
             if (draw_players_section(*net_, *train_, camera.eye(), origin_, player_names_)) {
@@ -2622,6 +2626,28 @@ private:
     static constexpr int tile_radius = 1;
 
 #ifdef OPENRTS_HAS_IMGUI
+    // A route built from an openRTS project (docs/editor.md, 2.4): its
+    // build here and the server's compared once the server answered the
+    // hello; another build is said in the chat (the world may differ).
+    void check_route_build() const {
+        if (route_build_checked_ || !net_->hello_answered()) return;
+        route_build_checked_ = true;
+        const auto here = assets::read_route_manifest(*content_.vfs(), route_);
+        const auto& there = net_->server_route_hash();
+        std::string line;
+        if (here && there && here->hash != *there)
+            line = trf("The route %s here is another build than the server's (here build %u): update it to play the same world.",
+                       here->id.c_str(), here->build);
+        else if (here && !there)
+            line = trf("The route %s here is built from an openRTS project, the server's is not.", here->id.c_str());
+        else if (!here && there)
+            line = tr("The server's route is built from an openRTS project, the one here is not.");
+        if (line.empty()) return;
+        std::cout << line << std::endl;
+        chat_.note(line, ImGui::GetTime());
+    }
+    mutable bool route_build_checked_ = false;
+
     // The server of the network game is gone (it stopped, or the connection
     // broke): a window says so in the middle of the screen; the game goes
     // back to the menu in 15 s, or at once, or stays to look round the world.

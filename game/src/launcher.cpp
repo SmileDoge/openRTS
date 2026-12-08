@@ -34,6 +34,7 @@
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/activity.hpp>
+#include <openrts/assets/route_content.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
@@ -579,7 +580,10 @@ struct Launcher::State {
                     shown = formats::load_route_definition(*vfs, entry.path).name;
                 } catch (const std::exception&) {
                 }
-                route_names.push_back(shown.empty() ? routes.back() : shown);
+                if (shown.empty()) shown = routes.back();
+                // A route built from an openRTS project (docs/editor.md, 2.4).
+                if (assets::read_route_manifest(*vfs, entry.path)) shown += tr(" (openRTS)");
+                route_names.push_back(shown);
             }
         }
         std::set<std::string> seen;

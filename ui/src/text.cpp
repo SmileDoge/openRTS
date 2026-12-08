@@ -356,6 +356,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Dispatching", "Диспетчеризация"},
         {"Trains and placement", "Поезда и расстановка"},
         {"Server", "Сервер"},
+        {"Message from the server", "Сообщение сервера"},
         {"moves", "едет"},
         {"route set", "маршрут задан"},
         {"route waits", "маршрут ждёт"},

@@ -57,8 +57,9 @@ struct BuildOptions {
     std::filesystem::path output;       // overrides the project's
     unsigned jobs = 0;                  // 0: the processor's threads
     std::string version;                // openRTS's, in the manifest
-    // Builds only these sources (relative to Content/, '/'), then the
-    // manifest; empty: every file (the hot reload's partial build).
+    // Builds only these sources (relative to Content/, '/'; a folder: the
+    // files in it), then the manifest; empty: every file (the hot
+    // reload's partial build).
     std::vector<std::string> only;
     // Builds `only`'s sources even when nothing changed ("Import again").
     bool rebuild = false;

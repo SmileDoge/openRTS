@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 
 namespace openrts::editor {
@@ -155,6 +156,7 @@ ProjectWork::~ProjectWork() {
 }
 
 void ProjectWork::say(std::string line) {
+    std::cout << line << std::endl;
     log.push_back(std::move(line));
     if (log.size() > 200) log.erase(log.begin(), log.begin() + 50);
 }
@@ -261,6 +263,14 @@ void ProjectWork::update() {
                 stale_.erase(s.source);
             }
             for (const auto& d : finished->deleted) states_.erase(d);
+            // What the watcher named that is no file to build (a folder, a
+            // file gone) is not "changed" any more.
+            std::error_code ec;
+            const auto content = project_->content();
+            for (auto it = stale_.begin(); it != stale_.end();) {
+                if (!fs::is_regular_file(content / from_utf8(*it), ec)) it = stale_.erase(it);
+                else ++it;
+            }
         }
         for (const auto& s : finished->sources)
             if (s.state == project::SourceState::State::failed) say(trf("build: %s: %s", s.source.c_str(), s.message.c_str()));

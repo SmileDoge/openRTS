@@ -296,6 +296,22 @@ struct Host::Impl {
             .call = [this](const json5::Value&, const mcp::Reply& reply) { reply(mcp::text_result(state_json())); },
         });
         endpoint->add_tool({
+            .name = "build_route",
+            .title = "Build the project",
+            .description = "Builds the open project into its route (docs/editor.md, 2.3), as Route > Build (Ctrl+B) does: in the "
+                           "background, the unchanged files skipped; editor_state's project.last_build tells the result once "
+                           "project.building is false. rebuild: true builds every file again.",
+            .input_schema = object_schema({{"rebuild", typed_schema("boolean", "Build every file again.")}}),
+            .call =
+                [this](const json5::Value& arguments, const mcp::Reply& reply) {
+                    if (!project.project()) return reply(mcp::text_result("no project is open (File > Open project)", true));
+                    if (project.building()) return reply(mcp::text_result("a build runs already", true));
+                    const auto* rebuild = arguments.find("rebuild");
+                    project.build({}, rebuild && rebuild->is_boolean() && rebuild->boolean);
+                    reply(mcp::text_result("the build started"));
+                },
+        });
+        endpoint->add_tool({
             .name = "log_tail",
             .title = "Game log",
             .description = "The last lines of the game's log (what its console shows), oldest first.",
@@ -507,6 +523,26 @@ struct Host::Impl {
             {"view_size", mcp::array_value({number(target_width), number(target_height)})},
             {"camera_speed", number(camera_speed)},
         });
+        if (const auto& p = project.project()) {
+            const auto report = project.last_report();
+            auto built = mcp::object_value({
+                {"id", mcp::string_value(p->id)},
+                {"folder", mcp::string_value(utf8_path(p->root))},
+                {"output", mcp::string_value(utf8_path(project.output()))},
+                {"building", mcp::boolean_value(project.building())},
+                {"status", mcp::string_value(project.status())},
+            });
+            if (report) {
+                mcp::set_member(built, "last_build", mcp::object_value({
+                    {"built", number(static_cast<double>(report->built))},
+                    {"unchanged", number(static_cast<double>(report->skipped))},
+                    {"failed", number(static_cast<double>(report->failed))},
+                    {"deleted", number(static_cast<double>(report->deleted.size()))},
+                    {"error", mcp::string_value(report->error)},
+                }));
+            }
+            mcp::set_member(state, "project", built);
+        }
         if (bridge.state) {
             const auto game = json5::parse(bridge.state());
             if (game.ok()) mcp::set_member(state, "game", *game.value);

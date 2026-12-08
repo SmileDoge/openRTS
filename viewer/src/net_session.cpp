@@ -1000,6 +1000,9 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         if (const auto text = net::decode_message(body)) {
             std::cout << trf("net: message: %s", net::to_utf8(*text).c_str()) << std::endl;
             console_log_.push_back(net::to_utf8(*text));
+            // The player sees it in the chat and in a window (it went only
+            // to the dispatcher console's log before).
+            if (!console_) chat_in_.push_back({.kind = net::ChatKind::server, .dispatcher = true, .text = *text});
         }
         return;
     case P(net::Package::openrts_clock):
@@ -1197,6 +1200,8 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         }
         if (net::openrts_hello_storm(body) && !server_storm_) std::cout << tr("net: the server's weather is a thunderstorm") << std::endl;
         server_storm_ = net::openrts_hello_storm(body);
+        server_route_hash_ = net::openrts_hello_route_hash(body);
+        hello_answered_ = true;
         if (const auto discord = net::openrts_hello_discord(body)) {
             if (!discord_join_) std::cout << tr("net: the server may be joined from Discord") << std::endl;
             discord_join_ = DiscordJoin{.address = net::to_utf8(discord->address), .players = discord->players, .places = discord->places};

@@ -596,6 +596,27 @@ still read as files.
   the test route, and on installed routes when there are any);
 - `server_test` on a small built route.
 
+**Built 2026-12-08:** `assets::RouteContent` (`assets/route_content.*`):
+one object per VFS and route (`open`, `for_world_file`), thread safe; the
+route's kind (msts, or openrts when it has `route.orc`), the manifest
+and the build hash, the description, the world tiles and their files,
+the track database. A world tile is read once and kept (the last 192
+used, read again when its file changed; two threads asking for one wait
+for the one read): the streamer holds the route's object, and the
+dynamic track, forests, transfers, crossings, speed posts, cargo and
+road traffic take their tiles from it instead of reading the `.w` again
+(dynamic track, forests and transfers read the whole file for each
+object before). Pictures the same (render-check). The launcher shows a
+built route with " (openRTS)". The server reads the manifest of its route
+and sends its build hash in the answer to `openrts_hello` (docs/net.md);
+a player whose route is another build, or not a built one, is told so in
+the chat. The editor's MCP: `build_route`, and `editor_state` tells the
+project and its last build. Not yet: the bridge from scenes (2.5 makes
+them; a built route carries its `.w`, `.trk` and TDB as they are), the
+signals' and the server's whole-route walks read the tiles themselves,
+a route built for the first time while the game runs is mounted at the
+next start.
+
 ### 2.5 The converter: RTS → an openRTS project
 
 **Code:** `tools/route-convert/`, the `openrts_route_convert` library and

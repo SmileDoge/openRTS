@@ -1,0 +1,93 @@
+#pragma once
+
+// A route's content as the game and the server read it (docs/editor.md,
+// 2.4): its description (.trk), its world tiles (WORLD/w-*.w), its track
+// database, and for a route built from an openRTS project its manifest
+// (route.orc) and the build's hash. One object per route and VFS, shared
+// by every reader (RouteContent::open hands out the same one while it
+// lives): a world tile read once serves the streamer, the dynamic track,
+// forests and transfers, signals, crossings, speed posts, cargo and road
+// traffic. Thread safe.
+//
+// A built route still carries the .trk, the .w files and the TDB as they
+// are (the converter, 2.5, makes them scenes; its bridge then lands here),
+// so both kinds read the same files today.
+
+#include <openrts/core/hash.hpp>
+#include <openrts/core/vfs.hpp>
+#include <openrts/formats/route_world.hpp>
+#include <openrts/formats/track_database.hpp>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace openrts::assets {
+
+// The manifest of a route built from a project (route.orc at its root).
+struct RouteManifestInfo {
+    std::string id, name, version;
+    std::uint32_t build = 0;
+    core::Hash128 hash{};
+};
+// Nullopt: not a built route (or a manifest of another version, `error`).
+[[nodiscard]] std::optional<RouteManifestInfo> read_route_manifest(const core::Vfs& vfs, const core::VirtualPath& route,
+                                                                   std::string* error = nullptr);
+
+class RouteContent {
+public:
+    enum class Kind : std::uint8_t { msts, openrts };
+    using TileKey = std::pair<std::int32_t, std::int32_t>;
+
+    // The route's shared content: the same object while one lives for this
+    // VFS and route. `vfs` must outlive it.
+    [[nodiscard]] static std::shared_ptr<RouteContent> open(const core::Vfs& vfs, const core::VirtualPath& route);
+    // The route a WORLD file belongs to (ROUTES/<name>/WORLD/w-...w):
+    // the shared content of ROUTES/<name>.
+    [[nodiscard]] static std::shared_ptr<RouteContent> for_world_file(const core::Vfs& vfs, const core::VirtualPath& file);
+
+    ~RouteContent();
+    RouteContent(const RouteContent&) = delete;
+    RouteContent& operator=(const RouteContent&) = delete;
+
+    [[nodiscard]] const core::VirtualPath& route() const noexcept;
+    [[nodiscard]] Kind kind() const;
+    [[nodiscard]] const std::optional<RouteManifestInfo>& manifest() const;
+    // The build's hash for a built route; for an MSTS route nothing (the
+    // multiplayer check compares it when both have one).
+    [[nodiscard]] std::optional<core::Hash128> content_hash() const;
+
+    [[nodiscard]] std::shared_ptr<const formats::RouteDefinition> definition() const;
+    // The world tiles there are, and their files.
+    [[nodiscard]] std::map<TileKey, core::VirtualPath> world_tiles() const;
+    [[nodiscard]] std::optional<core::VirtualPath> world_tile_file(std::int32_t tile_x, std::int32_t tile_z) const;
+    // A tile, read once and kept (the last ones used; read again when its
+    // file changed). Nullptr when the route has no such tile; a tile that
+    // did not parse comes back with its error.
+    [[nodiscard]] std::shared_ptr<const formats::WorldTile> world_tile(std::int32_t tile_x, std::int32_t tile_z) const;
+    [[nodiscard]] std::shared_ptr<const formats::WorldTile> world_tile(const core::VirtualPath& file) const;
+    [[nodiscard]] formats::TrackDatabase track_database() const;
+
+    // How many tiles were read and how many came from the cache.
+    struct Stats {
+        std::uint64_t read = 0, cached = 0;
+    };
+    [[nodiscard]] Stats stats() const;
+
+    // Tiles kept (the least recently used go first).
+    static constexpr std::size_t tiles_kept = 192;
+
+private:
+    RouteContent(const core::Vfs& vfs, core::VirtualPath route);
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// A world file's name, w-012345+014567.w (MSTS: x then z, signed, 6 digits).
+[[nodiscard]] std::string world_file_name(std::int32_t tile_x, std::int32_t tile_z);
+
+} // namespace openrts::assets

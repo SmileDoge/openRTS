@@ -12,6 +12,7 @@
 
 #include <openrts/assets/container.hpp>
 #include <openrts/assets/model_loader.hpp>
+#include <openrts/assets/route_content.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
@@ -132,6 +133,12 @@ void build_checks(const fs::path& work) {
     options.only = {"TEXTURES/a.png"};
     r = project::build_project(p, options);
     check(r.sources.size() == 1 && r.built == 1 && fs::exists(out / "TEXTURES" / "b.png.orc"), "a partial build touches only its file");
+    // A folder named: the files in it.
+    write(content / "TEXTURES" / "a.png", formats::encode_png(1, 1, {2, 2, 2, 255}));
+    options.only = {"TEXTURES"};
+    r = project::build_project(p, options);
+    // b.png too: its last build failed (the wrong setting), now it is right.
+    check(r.sources.size() == 2 && r.built == 2, "a folder named builds its files (" + std::to_string(r.built) + ")");
     options.only.clear();
     // Library deleted: everything built again, nothing lost.
     fs::remove_all(p.library());
@@ -152,6 +159,40 @@ void atomic_checks(const fs::path& work) {
     for (const auto& e : fs::directory_iterator(work / "atomic"))
         if (e.path().filename().string().find(".tmp-") != std::string::npos) ++temporaries;
     check(temporaries == 0, "no temporary file left");
+}
+
+// A route's shared content (docs/editor.md, 2.4).
+void route_content_checks(const fs::path& work) {
+    const auto root = work / "content-install";
+    const std::string tile_text = "SIMISA@@@@@@@@@@JINX0w0t______\n\nTr_Worldfile (\n)\n";
+    write(root / "ROUTES" / "Plain" / "Plain.trk", "SIMISA@@@@@@@@@@JINX0r1t______\nTr_RouteFile ( RouteID ( Plain ) Name ( \"Plain\" ) )\n");
+    write(root / "ROUTES" / "Plain" / "WORLD" / "w-000001+000002.w", tile_text);
+    std::string error;
+    auto p = *project::create_project(work / "content-project", "Built", "Built_route", error);
+    write(p.content() / "Built_route.trk", "SIMISA@@@@@@@@@@JINX0r1t______\nTr_RouteFile ( RouteID ( Built_route ) Name ( \"Built\" ) )\n");
+    const auto built = project::build_project(p, {.installation = root});
+    check(built.ok(), "the content's route built: " + built.error);
+
+    core::Vfs vfs;
+    core::mount_installation(vfs, root, core::load_installation_config(root));
+    vfs.build_index();
+    const auto plain_path = *core::VirtualPath::parse("ROUTES/Plain");
+    const auto plain = assets::RouteContent::open(vfs, plain_path);
+    check(plain == assets::RouteContent::open(vfs, *core::VirtualPath::parse("routes/plain")), "one shared object per route");
+    check(plain->kind() == assets::RouteContent::Kind::msts && !plain->content_hash(), "an RTS route has no build hash");
+    check(plain->world_tiles().size() == 1 && plain->world_tile_file(-1, 2), "its world tiles listed");
+    const auto first = plain->world_tile(-1, 2);
+    const auto again = plain->world_tile(-1, 2);
+    check(first && first == again && plain->stats().read == 1 && plain->stats().cached == 1, "a tile is read once");
+    const auto file = *core::VirtualPath::parse("ROUTES/Plain/WORLD/w-000001+000002.w");
+    check(assets::RouteContent::for_world_file(vfs, file) == plain, "a world file finds its route");
+    check(!plain->world_tile(5, 5), "no tile, nothing");
+
+    const auto other = assets::RouteContent::open(vfs, *core::VirtualPath::parse("ROUTES/Built_route"));
+    check(other->kind() == assets::RouteContent::Kind::openrts && other->content_hash() == built.hash, "a built route: its manifest's hash");
+    check(other->manifest() && other->manifest()->id == "Built_route" && other->manifest()->build == 1, "its manifest's id and build");
+    const auto definition = other->definition();
+    check(definition && definition->name == "Built", "its description: " + (definition ? definition->name : std::string("none")));
 }
 
 void mount_checks(const fs::path& work) {
@@ -210,6 +251,7 @@ int main(const int argc, char* argv[]) {
     build_checks(work);
     atomic_checks(work);
     mount_checks(work);
+    route_content_checks(work);
     if (argc > 1) content_checks(work, argv[1]);
     fs::remove_all(work);
     if (failures) {

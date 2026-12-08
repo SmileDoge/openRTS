@@ -1,4 +1,6 @@
 #include <openrts/server/game_server.hpp>
+
+#include <openrts/assets/route_content.hpp>
 #include <openrts/server/voice_recorder.hpp>
 
 #include <openrts/net/datagram.hpp>
@@ -401,6 +403,9 @@ struct GameServer::Impl {
     // the world their step reads (made with the first), the step's clock.
     const core::Vfs* vfs = nullptr;
     core::VirtualPath route;
+    // The build hash of a route built from an openRTS project (its
+    // route.orc), told to the players in the hello's answer.
+    std::optional<net::RouteHash> route_hash;
     std::unique_ptr<simulation::SpeedLimits> limits;
     std::unique_ptr<simulation::Dispatcher> dispatcher;
     // The line for them on a route without sections (as a client's openRTS
@@ -3102,6 +3107,16 @@ void GameServer::set_content(const core::Vfs* vfs, core::VirtualPath route, cons
     impl_->vfs = vfs;
     impl_->route = std::move(route);
     impl_->route_database = database;
+    impl_->route_hash.reset();
+    if (vfs) {
+        std::string error;
+        if (const auto manifest = assets::read_route_manifest(*vfs, impl_->route, &error)) {
+            impl_->route_hash = manifest->hash;
+            impl_->note(trf("the route is built from an openRTS project (build %u)", manifest->build));
+        } else if (!error.empty()) {
+            impl_->note(trf("the route's manifest: %s", error.c_str()));
+        }
+    }
 }
 
 // The cars of a train the server runs into its DLL host: anew (`fresh`: its
@@ -6086,7 +6101,7 @@ net::Bytes GameServer::hello_answer() const {
                                                      (options_.fast_positions ? net::openrts_feature_fast_positions : 0) |
                                                      net::openrts_feature_chat | (options_.voice ? net::openrts_feature_voice : 0) |
                                                      (options_.voice && impl_->recorder.on() ? net::openrts_feature_voice_recorded : 0));
-    return framed(P(Package::openrts_hello), net::encode_openrts_hello(features, options_.storm, discord));
+    return framed(P(Package::openrts_hello), net::encode_openrts_hello(features, options_.storm, discord, impl_->route_hash));
 }
 
 void GameServer::offer_udp(User& user) {

@@ -387,7 +387,18 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     std::set<std::string> only(options.only.begin(), options.only.end());
     std::vector<Job> wanted;
     for (const auto& job : jobs)
-        if (only.empty() || only.contains(job.source)) wanted.push_back(job);
+        if (only.empty() || only.contains(job.source) || [&] {
+                // A folder named (the watcher tells a folder whose files
+                // changed): everything in it.
+                for (std::string folder = job.source; !folder.empty();) {
+                    const auto slash = folder.rfind('/');
+                    if (slash == std::string::npos) break;
+                    folder.resize(slash);
+                    if (only.contains(folder)) return true;
+                }
+                return false;
+            }())
+            wanted.push_back(job);
 
     std::vector<Result> results(wanted.size());
     std::atomic<std::size_t> next{0}, done{0};

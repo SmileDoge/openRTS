@@ -505,7 +505,11 @@ an owner's openRTS does.
   server lets its game be joined from Discord, `u8` 1, the address for
   the others, `text_u16`, empty: the one each player connected to, `u16`
   the players connected and `u16` its places, 0: no limit; the server
-  sends this answer again whenever the players' number changes). The client sends it right after its login. `rts_server.exe`
+  sends this answer again whenever the players' number changes; since
+  0.66.0 then, when the server's route is built from an openRTS project,
+  `u8` 1 and its build hash, 4 `u32` low word first, the Discord part's
+  `u8` 0 before it when there is none: a player whose route is another
+  build is told so in the chat, docs/editor.md 2.4). The client sends it right after its login. `rts_server.exe`
   leaves an id it does not know to its main thread
   (`reverse/multiplayer.md`, "Routing"). openRTS's server answers it, and
   only then does the client send the packages below. An openRTS player on

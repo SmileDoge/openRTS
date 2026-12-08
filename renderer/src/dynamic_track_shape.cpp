@@ -1,5 +1,6 @@
 #include "dynamic_track_shape.hpp"
 
+#include <openrts/assets/route_content.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -32,7 +33,9 @@ DynamicTrackObject find_dynamic_track(const core::Vfs& vfs, const core::VirtualP
         return result;
     }
     result.world_file = *world_file;
-    const auto tile = formats::load_world_tile(vfs, *world_file);
+    // Through the route's shared tiles: read once for every object of it.
+    const auto shared_tile = assets::RouteContent::for_world_file(vfs, *world_file)->world_tile(*world_file);
+    const auto& tile = *shared_tile;
     if (!tile.ok()) {
         result.error = tile.error;
         return result;

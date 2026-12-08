@@ -40,6 +40,8 @@ public:
     // The game ends (or its sound goes): the talks' streams closed, the
     // microphone too.
     void stop(audio::AudioEngine* sound);
+    // A line of the game's own (the server's word) in the chat.
+    void note(const std::string& text, double now);
 
 private:
     struct Line {
@@ -66,7 +68,6 @@ private:
 
     void load_settings();
     void add_line(net::ChatMessage message, double now);
-    void note(const std::string& text, double now);
     void send(NetSession& net, double now);
     void hear(NetSession& net, audio::AudioEngine* sound, double now);
     void talk(NetSession& net, audio::AudioEngine* sound, double now);
@@ -88,6 +89,9 @@ private:
     int last_frame_ = -1;
     std::deque<Line> lines_;
     std::size_t lines_added_ = 0, lines_shown_ = 0;
+    // The server's message to the player (its window's "To the player" /
+    // "To everyone"), shown in a window of its own as RTS does.
+    std::string server_message_;
     char input_[512]{};
     bool focus_input_ = false;
     bool settings_open_ = false;

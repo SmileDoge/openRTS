@@ -12,6 +12,18 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 #include <openrts/core/installation.hpp>
 #include <openrts/project/build.hpp>
@@ -28,6 +40,28 @@ std::string utf8(const fs::path& path) {
     return std::string(text.begin(), text.end());
 }
 
+// The C runtime's argv is in the ANSI code page (a Cyrillic name would be
+// spoiled): the wide command line as UTF-8.
+std::vector<std::string> arguments(const int argc, char** argv) {
+    std::vector<std::string> out;
+#ifdef _WIN32
+    int count = 0;
+    if (wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 1; i < count; ++i) {
+            const int length = WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, nullptr, 0, nullptr, nullptr);
+            std::string text(static_cast<std::size_t>(length > 0 ? length : 1), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, text.data(), length, nullptr, nullptr);
+            text.resize(text.empty() ? 0 : text.size() - 1);
+            out.push_back(std::move(text));
+        }
+        LocalFree(wide);
+        return out;
+    }
+#endif
+    for (int i = 1; i < argc; ++i) out.emplace_back(argv[i]);
+    return out;
+}
+
 void usage() {
     std::cout << "usage:\n"
                  "  openrts-build <project folder> [--root <installation>] [--output <folder>] [--jobs N] [--pack]\n"
@@ -41,9 +75,11 @@ int main(int argc, char* argv[]) {
     std::string id, name;
     unsigned jobs = 0;
     bool pack = false;
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view a = argv[i];
-        const auto next = [&]() -> std::string_view { return i + 1 < argc ? std::string_view(argv[++i]) : std::string_view{}; };
+    const auto args = arguments(argc, argv);
+    const int n = static_cast<int>(args.size());
+    for (int i = 0; i < n; ++i) {
+        const std::string_view a = args[i];
+        const auto next = [&]() -> std::string_view { return i + 1 < n ? std::string_view(args[++i]) : std::string_view{}; };
         if (a == "--root") root = to_path(next());
         else if (a == "--output") output = to_path(next());
         else if (a == "--jobs") jobs = static_cast<unsigned>(std::stoul(std::string(next())));

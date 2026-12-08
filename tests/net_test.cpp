@@ -550,6 +550,19 @@ void connection_loopback() {
 // openRTS's own packages: players and helpers (docs/net.md).
 void helper_packages() {
     check(decode_openrts_hello(encode_openrts_hello()) == openrts_features, "openrts_hello round trip");
+    // The route's build hash (docs/editor.md, 2.4), with and without the
+    // Discord part before it; an older answer has none.
+    {
+        const RouteHash hash{0x0123456789abcdefull, 0xfedcba9876543210ull};
+        const OpenrtsDiscord discord{.address = u"host:1", .players = 3, .places = 8};
+        const auto both = encode_openrts_hello(openrts_features, true, discord, hash);
+        const auto alone = encode_openrts_hello(openrts_features, false, std::nullopt, hash);
+        check(openrts_hello_route_hash(both) == hash && openrts_hello_discord(both) == discord && openrts_hello_storm(both),
+              "openrts_hello: the route hash after the Discord part");
+        check(openrts_hello_route_hash(alone) == hash && !openrts_hello_discord(alone), "openrts_hello: the route hash alone");
+        check(!openrts_hello_route_hash(encode_openrts_hello(openrts_features, false, discord)) && !openrts_hello_route_hash(encode_openrts_hello()),
+              "openrts_hello: no route hash");
+    }
     const HelperNote note{.kind = HelperKind::helping, .train = 7, .user = 3, .value = static_cast<std::uint8_t>(HelperState::helping),
                           .nick = u"Машинист"};
     const auto back = decode_helper_note(encode_helper_note(note));
