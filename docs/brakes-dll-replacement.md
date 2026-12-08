@@ -868,6 +868,18 @@ Brakes.dll's way above.
   - **A number entered on the way** (rule 14) is planned from the start of
     the route the train is on: 12 entered past ЧМI with 1 gives ЧМ12 at
     once.
+  - **Another track of the station entered** (testers 2026-12-05): the
+    train on a track of another number, its park having a track of the
+    entered number, is taken to stand on that track abreast of itself,
+    the chain starting there. This holds also short of the route out of
+    its track (Chernyshevsk's Дачная: the routes out by Ч4–Ч7 start 5 m
+    before them) and running onto the track through a throat the table has
+    no routes of; there the ЭК starts at the signal before the one that
+    leads onto the track. At Немцово, on 2 at ЧМ2: 4 gives ЧМ4, 1 gives
+    ЧМ1, not "без ЭК" or ЧМ2. At Дачная, on 5 anywhere: 6 gives Ч6, then
+    ПЧ past Ч6 abreast (it stands 46 m short of Ч5), not "без ЭК" or Ч5.
+    In the throat past the track's signal the routes from the train's own
+    track (rule 14).
   - The way's signals are the chain's, its limits the switches its routes
     take off the straight (43 km/h, as above), then 1.5 km on along
     MainRoute. Stations without the table, and a train on none of its
@@ -880,7 +892,10 @@ Brakes.dll's way above.
   standing on its track 1 with each other track entered, both ways; the
   station routes' table: every route laid, Албаши's route to track 3;
   Pavlovsk_RTS's Краснодар-1 by the table: 12 from the line, 7 from 7, 12
-  entered on the way with 1),
+  entered on the way with 1; Немцово: 4, 1 and 2 entered on 2 at ЧМ2, the
+  run along 2 out onto the line with 4, and with 2 then 4 or 1;
+  Chernyshevsk_RTS's Дачная: 4-7 entered on 5 400 m short of Ч5, the run
+  along 5 with 6, and with 5 then 7),
   `tests/klub_test.cpp` (`test_electronic_map`).
 
 ## Open

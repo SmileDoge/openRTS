@@ -1550,9 +1550,37 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
         }
         return false;
     };
+    // The front before route `r` starting on a station track of another
+    // number, its park having a track of the number (the train on that
+    // track short of the route's start, Chernyshevsk's Дачная: on 5 far from
+    // Ч5, its route out from 5 m before it, 6 entered; or running onto the
+    // track through a throat the table has no routes of): planned from the
+    // entered track, the train taken to run on it abreast of the one it is
+    // on; the signals up to there by the way it runs.
+    const auto arrive_instead = [&](const std::size_t r, const int parity) {
+        const auto& onto = routes_[r];
+        if (!onto.from_track || tracks_[*onto.from_track].number == number) return false;
+        const auto& track = tracks_[*onto.from_track];
+        const auto start = onto.leg.at(0.0);
+        if (!start) return false;
+        for (const auto& other : tracks_) {
+            if (other.station != track.station || other.park != track.park || other.number != number) continue;
+            auto planned = plan(other.station, other.name, onto.start_heading, number, parity);
+            if (planned.empty()) continue;
+            auto way = walk(network, node, offset, forward, 0.0, horizon, &*start, true);
+            if (!way.stopped) return false;
+            // Where the start of the track it runs onto lies along the entered one's route.
+            const auto beside = along_route(routes_[planned.front()], network, start->node, start->offset, start->forward, std::nullopt, 150.0);
+            chain = std::move(planned);
+            prefix = std::move(way);
+            along = beside.value_or(0.0) - *prefix.stopped;
+            return true;
+        }
+        return false;
+    };
     // A number entered afresh: planned again from the start of the route the
     // train is on (testers' rule 14: past ЧМ4Б 12 entered, from 4Б).
-    if (before && !entered_instead(*before, state.parity)) {
+    if (before && !entered_instead(*before, state.parity) && !arrive_instead(*before, state.parity)) {
         const auto& from = routes_[*before];
         chain = plan(from.station, from.from, from.start_heading, number, state.parity);
         if (!chain.empty()) {
@@ -1620,7 +1648,8 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
     // before its exit).
     if (chain.empty()) {
         const auto ahead = starts_ahead(network, node, offset, forward);
-        if (!ahead.other && !ahead.routes.empty() && !entered_instead(ahead.routes.front(), state.parity)) {
+        if (!ahead.other && !ahead.routes.empty() && !entered_instead(ahead.routes.front(), state.parity)
+            && !arrive_instead(ahead.routes.front(), state.parity)) {
             const auto& first = routes_[ahead.routes.front()];
             chain = plan(first.station, first.from, first.start_heading, number, state.parity);
             if (!chain.empty() && !up_to_first()) along = -ahead.distance;
@@ -1739,6 +1768,10 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
                 if (signal.distance < into.length - track_length + 1.0) s = signal.object;
             if (!s && !into.signals.empty()) s = into.signals.front().object;
             if (s) s_at = index_of(*s);
+        } else if (*along < 0.0 && !prefix.signals.empty()) {
+            // Before the track, its routes the first: S the last signal on
+            // the way up to it (the entry it runs onto the track past).
+            s_at = index_of(prefix.signals.back().first);
         }
         std::optional<std::size_t> e_at;
         const auto out_of = static_cast<std::size_t>(last_onto + 1);
@@ -1753,7 +1786,9 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
         const bool from_s = !s_at || next >= *s_at;
         const bool before_x = !x_at || list[*x_at].distance > 0.0;
         state.matched = from_s && before_x;
-        if (state.matched && x_at && list[*x_at].part == -2) state.exit_until = list[*x_at].object;
+        // Kept for the line past the chain once the train is on it (before
+        // its start the chain is found again each frame).
+        if (state.matched && x_at && list[*x_at].part == -2 && *along >= 0.0) state.exit_until = list[*x_at].object;
     }
     EkTarget out;
     out.matched = state.matched;
