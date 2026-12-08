@@ -114,6 +114,16 @@ else()
     target_compile_options(openrts_mikktspace PRIVATE -w)
 endif()
 
+# xxHash (BSD 2-clause): the keys of built and cached assets (xxh3-128) and
+# the .orc containers' section checksums (xxh64), core/hash.hpp. Header only.
+FetchContent_Declare(xxhash
+    GIT_REPOSITORY https://github.com/Cyan4973/xxHash.git
+    GIT_TAG v0.8.3
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR openrts-sources-only)
+FetchContent_MakeAvailable(xxhash)
+set(OPENRTS_XXHASH_INCLUDE_DIR "${xxhash_SOURCE_DIR}")
+
 # Luau (MIT): the scripting language of openRTS's own modules (a brake
 # distributor now; train plugins later, docs/scripting.md). Its VM and
 # compiler only.

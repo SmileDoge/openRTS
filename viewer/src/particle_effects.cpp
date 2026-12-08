@@ -7,6 +7,7 @@
 
 #include <glm/geometric.hpp>
 
+#include <openrts/assets/texture.hpp>
 #include <openrts/formats/ace_file.hpp>
 
 #include "ui_text.hpp"
@@ -28,7 +29,7 @@ constexpr float drop_size = 4.0f;
 }
 
 [[nodiscard]] std::uint32_t upload(renderer::GlowSpriteRenderer& sprites, const core::Vfs& vfs, const core::VirtualPath& path) {
-    const auto decoded = formats::decode_ace_rgba(vfs, path);
+    const auto decoded = assets::load_texture_image(vfs, path);
     if (!decoded.ok()) {
         std::cout << trf("effect texture %s: %s", path.str().c_str(), decoded.error.c_str()) << '\n';
         return 0;

@@ -5,6 +5,7 @@
 //
 //   openrts_engineer_test <RTS root>
 
+#include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/renderer/model_renderer.hpp>
 #include <openrts/dllhost/protocol.hpp>
 #include <openrts/formats/shape_binary.hpp>
@@ -834,7 +835,7 @@ int main(int argc, char** argv) {
         const auto bytes = shape ? vfs.read(*shape) : std::nullopt;
         const auto body = formats::load_binary_shape_body(std::string_view(bytes ? *bytes : std::string()));
         if (cab6 && bytes && body.ok()) {
-            const auto rig = formats::parse_binary_shape_model(*body.body);
+            const auto rig = assets::import_msts_shape(formats::parse_binary_shape_model(*body.body));
             cab6->bind(rig);
             const auto& nodes = cab6->signal_light_nodes();
             check(nodes.size() == 5 && std::all_of(nodes.begin(), nodes.end(), [](const std::int32_t n) { return n >= 0; }),
@@ -886,7 +887,7 @@ int main(int argc, char** argv) {
                 if (core::fold_case(cab7->description().switches[i].name) == "ftchm") vent = i;
         const auto window = cab7 ? cab7->find_window("oktchm") : std::nullopt;
         if (cab7 && cab7->collision() && bytes && body.ok() && vent && window) {
-            const auto rig = formats::parse_binary_shape_model(*body.body);
+            const auto rig = assets::import_msts_shape(formats::parse_binary_shape_model(*body.body));
             cab7->bind(rig);
             std::vector<renderer::NodeAdjustment> out;
             cab7->adjustments(nullptr, out);
@@ -924,11 +925,11 @@ int main(int argc, char** argv) {
         const auto bytes = shape ? vfs.read(*shape) : std::nullopt;
         const auto body = formats::load_binary_shape_body(std::string_view(bytes ? *bytes : std::string()));
         if (cab7 && bytes && body.ok()) {
-            const auto rig = formats::parse_binary_shape_model(*body.body);
+            const auto rig = assets::import_msts_shape(formats::parse_binary_shape_model(*body.body));
             cab7->bind(rig);
             std::int32_t dials = -1;
-            for (std::size_t m = 0; m < rig.matrices.size(); ++m) {
-                std::string name = rig.matrices[m].name;
+            for (std::size_t m = 0; m < rig.nodes.size(); ++m) {
+                std::string name = rig.nodes[m].name;
                 for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (name == "manom_1") dials = static_cast<std::int32_t>(m);
             }

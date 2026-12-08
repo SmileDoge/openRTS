@@ -1,6 +1,7 @@
 add_library(openrts_core STATIC
     src/core.cpp
     src/directory_watcher.cpp
+    src/hash.cpp
     src/installation.cpp
     src/json5.cpp
     src/user_data.cpp
@@ -18,3 +19,4 @@ target_link_libraries(openrts_core PUBLIC openrts_profile PRIVATE ZLIB::ZLIB ${O
 if(OPENRTS_ZSTD_INCLUDE_DIR)
     target_include_directories(openrts_core SYSTEM PRIVATE "${OPENRTS_ZSTD_INCLUDE_DIR}")
 endif()
+target_include_directories(openrts_core SYSTEM PRIVATE "${OPENRTS_XXHASH_INCLUDE_DIR}")

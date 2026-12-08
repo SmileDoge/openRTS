@@ -1,4 +1,5 @@
 #include <mutex>
+#include <openrts/assets/texture.hpp>
 #include <openrts/renderer/model_renderer.hpp>
 #include <openrts/renderer/bc7.hpp>
 #include <chrono>
@@ -213,13 +214,13 @@ static_assert(sizeof(FrameUniform) <= 65536);
 
 // Accumulates the matrix chain from `index` up to the hierarchy root. The visit
 // counter guards against cyclic hierarchies in malformed shapes.
-[[nodiscard]] glm::mat4 world_matrix(const formats::ShapeModel& model, std::int32_t index) {
+[[nodiscard]] glm::mat4 world_matrix(const assets::Model& model, std::int32_t index) {
     glm::mat4 result{1.0f};
     std::size_t visited = 0;
-    while (index >= 0 && static_cast<std::size_t>(index) < model.matrices.size()
-           && visited++ <= model.matrices.size()) {
-        result = shape_matrix(model.matrices[index]) * result;
-        index = model.hierarchy[index];
+    while (index >= 0 && static_cast<std::size_t>(index) < model.nodes.size()
+           && visited++ <= model.nodes.size()) {
+        result = shape_matrix(model.nodes[index]) * result;
+        index = model.parents[index];
     }
     return result;
 }
@@ -1023,7 +1024,7 @@ struct GpuTexture {
 // and released once the GPU no longer uses it.
 struct RenderModel::Impl {
     struct Draw {
-        formats::ShapeDrawRange range;
+        assets::Draw range;
         rts::PrimitiveMaterial material;
         WGPUBindGroup binding = nullptr;
         WGPUTextureView view = nullptr; // the texture `binding` samples
@@ -1094,7 +1095,7 @@ struct RenderModel::Impl {
     std::vector<std::string> material_messages; // what was wrong with its material files
     // Matrices, hierarchy and animations, kept when the shape is animated so
     // instances can be drawn at their own frame.
-    std::shared_ptr<const formats::ShapeModel> rig;
+    std::shared_ptr<const assets::Model> rig;
     // RenderModel::wheel: per node (formats::shape_wheels).
     std::vector<formats::ShapeWheel> wheels;
     std::shared_ptr<const GpuGeometry> geometry;
@@ -1193,7 +1194,7 @@ std::vector<std::string> RenderModel::dependency_keys() const {
     return impl_ ? impl_->dependencies : std::vector<std::string>{};
 }
 
-const formats::ShapeModel* RenderModel::rig() const noexcept {
+const assets::Model* RenderModel::rig() const noexcept {
     return impl_ ? impl_->rig.get() : nullptr;
 }
 
@@ -1462,7 +1463,7 @@ struct ModelRenderer::Impl {
     // Whether a queued instance leaves this draw out (a hidden node's own primitive).
     [[nodiscard]] bool hides(const QueuedModel& queued, const RenderModel::Impl::Draw& draw) const {
         for (std::uint32_t k = 0; k < queued.hidden_count; ++k) {
-            if (frame_hidden[queued.hidden + k] == draw.range.matrix_index) return true;
+            if (frame_hidden[queued.hidden + k] == draw.range.node) return true;
         }
         return false;
     }
@@ -1474,7 +1475,7 @@ struct ModelRenderer::Impl {
             .local_normal = glm::transpose(glm::inverse(draw.world)),
             .light_material = light_material,
             .named_shader = static_cast<std::int32_t>(draw.material.shader_uniform),
-            .matrix_index = draw.range.matrix_index,
+            .matrix_index = draw.range.node,
             .lod_bias = draw.material.lod_bias,
             .surface = {surface.roughness, surface.metallic, surface.reflectance, surface.specular},
             .base_color = {draw.base_color.x, draw.base_color.y, draw.base_color.z, draw.base_color.w},
@@ -1503,7 +1504,7 @@ struct ModelRenderer::Impl {
         }
         bool unlit = false;
         for (std::uint32_t k = 0; k < queued.unlit_count && !unlit; ++k) {
-            unlit = frame_unlit[queued.unlit + k] == draw.range.matrix_index;
+            unlit = frame_unlit[queued.unlit + k] == draw.range.node;
         }
         if (!texture && !unlit) return draw.binding;
         const auto& model = *queued.model;
@@ -1538,7 +1539,7 @@ struct ModelRenderer::Impl {
         const auto& model = *queued.model;
         if (!model.unlit_range.page) return draw.slot;
         for (std::uint32_t k = 0; k < queued.unlit_count; ++k) {
-            if (frame_unlit[queued.unlit + k] == draw.range.matrix_index)
+            if (frame_unlit[queued.unlit + k] == draw.range.node)
                 return model.unlit_range.base + (draw.slot - model.material_range.base);
         }
         return draw.slot;
@@ -1660,8 +1661,7 @@ struct ModelRenderer::Impl {
     [[nodiscard]] std::shared_ptr<const GpuTexture> material_texture(const MaterialMapAsset& map);
     // Texture a primitive samples, or nullopt when RTS-equivalent drawing skips it.
     [[nodiscard]] std::optional<WGPUTextureView> primitive_texture(const RenderModel::Impl& gpu,
-                                                                   const formats::ShapeModel& model,
-                                                                   const formats::ShapePrimitiveState& state) const;
+                                                                   const assets::Material& state) const;
 };
 
 void ModelRenderer::Impl::ensure_capacity(const std::uint64_t instances,
@@ -1886,12 +1886,12 @@ TextureAvailability ModelRenderer::Impl::texture_for(const StreamedTextureAsset&
 }
 
 std::optional<WGPUTextureView> ModelRenderer::Impl::primitive_texture(const RenderModel::Impl& gpu,
-                                                                      const formats::ShapeModel& model,
-                                                                      const formats::ShapePrimitiveState& state) const {
+                                                                      const assets::Material& state) const {
     // A primitive without textures samples texture name 0, which reads black.
-    if (state.texture_count == 0 || state.texture_index >= model.textures.size()) return black_view;
+    const auto* drawn = state.drawn_texture();
+    if (!drawn) return black_view;
 
-    const auto image = model.textures[state.texture_index].image_index;
+    const auto image = drawn->image;
     if (image >= gpu.availability.size()) return black_view;
     switch (gpu.availability[image]) {
     case TextureAvailability::uploaded:
@@ -1936,7 +1936,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::material_texture(const Ma
 // it lies on a surface; a window has nothing behind it but its frame at its
 // edges.
 template <typename Draw>
-void mark_labels(const formats::ShapeModel& model, std::vector<Draw>& draws) {
+void mark_labels(const assets::Model& model, std::vector<Draw>& draws) {
     struct Triangle {
         glm::vec3 a, b, c, low, high;
     };
@@ -2035,13 +2035,13 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
     BoundsAccumulator bounds;
     std::vector<WGPUTextureView> views; // per kept draw
     for (const auto& range : model.draws) {
-        if (range.primitive_state_index >= model.primitive_states.size()) continue;
-        const auto& state = model.primitive_states[range.primitive_state_index];
+        if (range.material >= model.materials.size()) continue;
+        const auto& state = model.materials[range.material];
 
         RenderModel::Impl::Draw draw{
             .range = range,
-            .material = rts::classify_primitive(model, state),
-            .world = world_matrix(model, range.matrix_index),
+            .material = rts::classify_primitive(state),
+            .world = world_matrix(model, range.node),
         };
 
         glm::vec3 local_sum{};
@@ -2076,18 +2076,17 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             draw.extent = size.y; // the middle one
         }
 
-        auto view = primitive_texture(gpu, model, state);
+        auto view = primitive_texture(gpu, state);
         if (!view) continue;
-        if (state.texture_count > 0 && state.texture_index < model.textures.size())
-            draw.image = model.textures[state.texture_index].image_index;
+        if (const auto* drawn = state.drawn_texture()) draw.image = drawn->image;
         // Its cut-off and how it casts the ray shadows (formats::shadow_caster):
         // RTS's, or openRTS's material's.
         const auto fixed = rts::apply_material(draw.material);
         const bool blend_shader =
             draw.material.shader == rts::NamedShader::blend_a_tex || draw.material.shader == rts::NamedShader::blend_a_tex_diff;
         const formats::Material* own_material =
-            range.primitive_state_index < asset.materials.size() && !asset.materials[range.primitive_state_index].layers.empty()
-            ? &asset.materials[range.primitive_state_index].material
+            range.material < asset.materials.size() && !asset.materials[range.material].layers.empty()
+            ? &asset.materials[range.material].material
             : nullptr;
         // A blended one (BlendATexDiff) without its alpha test: the depth
         // passes cut it out at a nearly opaque alpha (depth.wgsl).
@@ -2189,8 +2188,8 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             }
 #endif
         }
-        if (range.primitive_state_index < asset.materials.size() && !asset.materials[range.primitive_state_index].layers.empty()) {
-            const auto& m = asset.materials[range.primitive_state_index];
+        if (range.material < asset.materials.size() && !asset.materials[range.material].layers.empty()) {
+            const auto& m = asset.materials[range.material];
             const auto& f = m.material;
             draw.has_material = true;
             draw.surface = {.roughness = f.roughness, .metallic = f.metallic, .reflectance = f.reflectance, .specular = f.specular};
@@ -2430,23 +2429,22 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
 
     auto gpu = std::make_shared<RenderModel::Impl>();
     gpu->source = asset.source_path;
-    gpu->alternative_texture = asset.alternative_texture;
+    gpu->alternative_texture = model.description.alternative_texture;
     gpu->texture_folders = asset.texture_folders;
     gpu->texture_key = asset.texture_key;
-    gpu->lights = asset.lights;
-    gpu->pickup = asset.pickup;
+    gpu->lights = model.description.lights;
+    gpu->pickup = model.description.pickup;
     gpu->dependencies = asset.dependency_keys();
     gpu->material_messages = asset.material_messages;
-    gpu->primitives.reserve(model.primitive_states.size());
-    for (std::size_t i = 0; i < model.primitive_states.size(); ++i) {
-        const auto& state = model.primitive_states[i];
-        ModelPrimitive p{.index = static_cast<std::uint32_t>(i), .image = formats::primitive_image(model, static_cast<std::uint32_t>(i))};
-        if (state.shader_index < model.shader_names.size()) p.shader = model.shader_names[state.shader_index];
-        if (state.vertex_state_index >= 0 && static_cast<std::size_t>(state.vertex_state_index) < model.vertex_states.size()) {
-            const auto& vertex_state = model.vertex_states[static_cast<std::size_t>(state.vertex_state_index)];
-            p.light_material = vertex_state.light_material_index;
-            if (vertex_state.matrix_index >= 0 && static_cast<std::size_t>(vertex_state.matrix_index) < model.matrices.size())
-                p.matrix = model.matrices[static_cast<std::size_t>(vertex_state.matrix_index)].name;
+    gpu->primitives.reserve(model.materials.size());
+    for (std::size_t i = 0; i < model.materials.size(); ++i) {
+        const auto& state = model.materials[i];
+        ModelPrimitive p{.index = static_cast<std::uint32_t>(i), .image = assets::material_image(model, static_cast<std::uint32_t>(i))};
+        p.shader = state.shader;
+        if (state.vertex_state) {
+            p.light_material = state.light_material;
+            if (state.node >= 0 && static_cast<std::size_t>(state.node) < model.nodes.size())
+                p.matrix = model.nodes[static_cast<std::size_t>(state.node)].name;
         }
         p.shape_light_material = i < asset.original_light.size() ? asset.original_light[i] : p.light_material;
         // openRTS's material (PBR stage 4) and where its fields came from.
@@ -2458,37 +2456,38 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
             p.material = rts_material(p.light_material);
         }
         for (const auto& draw : model.draws)
-            if (draw.primitive_state_index == i) ++p.draws;
+            if (draw.material == i) ++p.draws;
         gpu->primitives.push_back(std::move(p));
     }
     {
         // Kept for every model: animations, and posing named nodes (bogies,
         // wheels) of rolling stock.
-        auto rig = std::make_shared<formats::ShapeModel>();
-        rig->matrices = model.matrices;
-        rig->hierarchy = model.hierarchy;
+        auto rig = std::make_shared<assets::Model>();
+        rig->nodes = model.nodes;
+        rig->parents = model.parents;
         rig->animations = model.animations;
+        rig->wheels = model.wheels;
         // The pantographs' own geometry (the nearest level's primitives on a
         // PANTOGRAPH* node or under one): where each one's head is when up,
         // for its arcs (the viewer's fit_shapes).
         {
             const auto pantograph = [&](std::int32_t node) {
-                for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.matrices.size() && guard <= model.matrices.size();
+                for (std::size_t guard = 0; node >= 0 && static_cast<std::size_t>(node) < model.nodes.size() && guard <= model.nodes.size();
                      ++guard) {
-                    const auto& name = model.matrices[static_cast<std::size_t>(node)].name;
+                    const auto& name = model.nodes[static_cast<std::size_t>(node)].name;
                     if (name.size() >= 10) {
                         std::string head = name.substr(0, 10);
                         for (auto& c : head) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
                         if (head == "PANTOGRAPH") return true;
                     }
-                    node = static_cast<std::size_t>(node) < model.hierarchy.size() ? model.hierarchy[static_cast<std::size_t>(node)] : -1;
+                    node = static_cast<std::size_t>(node) < model.parents.size() ? model.parents[static_cast<std::size_t>(node)] : -1;
                 }
                 return false;
             };
             std::unordered_map<std::uint32_t, std::uint32_t> kept;
             for (const auto& draw : model.draws) {
-                if (draw.level != 0 || draw.matrix_index < 0 || !pantograph(draw.matrix_index)) continue;
-                formats::ShapeDrawRange range = draw;
+                if (draw.level != 0 || draw.node < 0 || !pantograph(draw.node)) continue;
+                assets::Draw range = draw;
                 range.first_index = static_cast<std::uint32_t>(rig->indices.size());
                 range.index_count = 0;
                 for (std::uint32_t k = 0; k < draw.index_count && draw.first_index + k < model.indices.size(); ++k) {
@@ -2504,7 +2503,7 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         }
         gpu->rig = std::move(rig);
         // The WHEELS* nodes' drawn wheels (RenderModel::wheel).
-        gpu->wheels = formats::shape_wheels(model);
+        gpu->wheels = model.wheels;
     }
 
     std::vector<GpuVertex> vertices;
@@ -2521,7 +2520,7 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
     auto geometry = std::make_shared<GpuGeometry>();
     // In a shared page (ModelPools); a normal-mapped model keeps its own,
     // its tangents beside its vertices.
-    const bool tangents = asset.tangents.size() == model.vertices.size();
+    const bool tangents = model.tangents.size() == model.vertices.size();
     if (!tangents) {
         if (const auto range = impl_->pools->place_geometry(vertices.data(), vertices.size(), sizeof(GpuVertex), model.indices.data(),
                                                             model.indices.size())) {
@@ -2541,9 +2540,9 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
     geometry->bytes = vertices.size() * sizeof(GpuVertex) + model.indices.size() * sizeof(std::uint32_t);
     geometry->vertex_count = vertices.size();
     if (tangents) {
-        geometry->tangents = create_buffer(impl_->device, WGPUBufferUsage_Vertex, asset.tangents.size() * sizeof(asset.tangents[0]),
-                                           asset.tangents.data());
-        if (geometry->tangents) geometry->bytes += asset.tangents.size() * sizeof(asset.tangents[0]);
+        geometry->tangents = create_buffer(impl_->device, WGPUBufferUsage_Vertex, model.tangents.size() * sizeof(model.tangents[0]),
+                                           model.tangents.data());
+        if (geometry->tangents) geometry->bytes += model.tangents.size() * sizeof(model.tangents[0]);
     }
     geometry->train = asset.source_path.key().rfind("trains/", 0) == 0;
     live_geometry_bytes += geometry->bytes;
@@ -2558,7 +2557,7 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
     const auto has = [](const std::vector<std::string>& list, const char* item) {
         return std::find(list.begin(), list.end(), item) != list.end();
     };
-    gpu->night_unlit = (asset.alternative_texture & 0x100u) != 0 && has(asset.texture_folders, "NIGHT");
+    gpu->night_unlit = (model.description.alternative_texture & 0x100u) != 0 && has(asset.texture_folders, "NIGHT");
 
     impl_->create_draws(*gpu, asset);
     if (gpu->draws.empty()) return result;
@@ -2699,7 +2698,7 @@ std::string ModelRenderer::draw_report(const std::size_t top) const {
         for (const auto& draw : model->draws) {
             if (draw.range.level != 0) continue;
             ++all_parts;
-            states.insert(draw.range.primitive_state_index);
+            states.insert(draw.range.material);
         }
         all_states += states.size();
     }
@@ -2712,7 +2711,7 @@ std::string ModelRenderer::draw_report(const std::size_t top) const {
             for (const auto& draw : row.model->draws) {
                 if (draw.range.level != 0) continue;
                 ++parts;
-                states.insert(draw.range.primitive_state_index);
+                states.insert(draw.range.material);
             }
         }
         out << "  " << row.calls << " calls, " << row.instances << " instances, " << row.singles << " single, " << row.translucent
@@ -2865,11 +2864,11 @@ void ModelRenderer::submit(RenderModel& model, const ModelTransform& transform, 
         return;
     }
     // World matrices of every node at this frame, through the hierarchy.
-    const auto animated = formats::animate_matrices(*rig, 0, frame);
+    const auto animated = assets::animate_nodes(*rig, 0, frame);
     std::vector<glm::mat4> local(animated.size());
     for (std::size_t index = 0; index < animated.size(); ++index) local[index] = shape_matrix(animated[index]);
     const auto first = static_cast<std::ptrdiff_t>(impl_->frame_locals.size());
-    append_locals(impl_->frame_locals, local, rig->hierarchy);
+    append_locals(impl_->frame_locals, local, rig->parents);
     submit(model, transform);
     impl_->queue.back().matrices = first;
     impl_->queue.back().matrix_count = local.size();
@@ -2897,7 +2896,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::texture(const core::Vfs& vfs, c
             if (auto texture = it->second.lock()) return texture;
         }
     }
-    const auto decoded = formats::decode_ace_rgba(vfs, path);
+    const auto decoded = assets::load_texture_image(vfs, path);
     if (!decoded.ok()) return nullptr;
     auto texture = impl_->upload(path, *decoded.image);
     const std::lock_guard lock(impl_->shared_mutex);
@@ -2934,20 +2933,20 @@ void ModelRenderer::submit_posed(RenderModel& model, const ModelTransform& trans
         submit(model, transform);
         return;
     }
-    const auto count = rig->matrices.size();
+    const auto count = rig->nodes.size();
     std::vector<glm::mat4> local(count);
-    for (std::size_t index = 0; index < count; ++index) local[index] = shape_matrix(rig->matrices[index]);
+    for (std::size_t index = 0; index < count; ++index) local[index] = shape_matrix(rig->nodes[index]);
     for (const auto& adjustment : adjustments) {
         if (adjustment.matrix < 0 || static_cast<std::size_t>(adjustment.matrix) >= count) continue;
         const auto m = static_cast<std::size_t>(adjustment.matrix);
         // A node posed at its own animation frame (pantographs, cab switches).
         if (adjustment.frame >= 0.0f && !rig->animations.empty()) {
-            local[m] = shape_matrix(formats::animate_matrix(*rig, 0, m, adjustment.frame));
+            local[m] = shape_matrix(assets::animate_node(*rig, 0, m, adjustment.frame));
         }
         local[m] *= adjustment.local;
     }
     const auto first = static_cast<std::ptrdiff_t>(impl_->frame_locals.size());
-    append_locals(impl_->frame_locals, local, rig->hierarchy);
+    append_locals(impl_->frame_locals, local, rig->parents);
     submit(model, transform);
     impl_->queue.back().matrices = first;
     impl_->queue.back().matrix_count = local.size();
@@ -3673,7 +3672,7 @@ void ModelRenderer::build_ray_scene() {
                 if (state != 1) continue;
                 // The world from the primitive's own: as placement() in model/interface.
                 glm::mat4 local = draw.world;
-                const auto matrix = draw.range.matrix_index;
+                const auto matrix = draw.range.node;
                 if (queued.matrices >= 0 && matrix >= 0 && static_cast<std::size_t>(matrix) < queued.matrix_count) {
                     const auto at = static_cast<std::size_t>(queued.matrices) + static_cast<std::size_t>(matrix);
                     if (at < impl_->frame_locals.size()) local = impl_->frame_locals[at].matrix;

@@ -134,7 +134,7 @@ void test_content(const std::filesystem::path& root) {
     const auto day = renderer::load_model_asset(vfs, *shape, {*textures}, nullptr, {.night = false});
     const auto night = renderer::load_model_asset(vfs, *shape, {*textures}, nullptr, {.night = true});
     check(day.ok() && night.ok(), "lamp loads");
-    check(day.alternative_texture == 257 && day.lights.size() == 1, "lamp's .sd read by the loader");
+    check(day.model.description.alternative_texture == 257 && day.model.description.lights.size() == 1, "lamp's .sd read by the loader");
     const auto day_path = source(day, "JKU15_2.ace");
     const auto night_path = source(night, "JKU15_2.ace");
     check(!day_path.empty() && day_path.find("NIGHT") == std::string::npos, "by day the lamp's image is the plain one: " + day_path);
@@ -145,7 +145,7 @@ void test_content(const std::filesystem::path& root) {
     if (const auto backdrop = core::VirtualPath::parse("ROUTES/Kuban_RTS/SHAPES/Fon_Rostov.s"); backdrop && vfs.exists(*backdrop)) {
         const auto by_day = renderer::load_model_asset(vfs, *backdrop, {*textures}, nullptr, {.night = false});
         const auto by_night = renderer::load_model_asset(vfs, *backdrop, {*textures}, nullptr, {.night = true});
-        check(by_night.alternative_texture == 256, "Fon_Rostov: flag 256 read");
+        check(by_night.model.description.alternative_texture == 256, "Fon_Rostov: flag 256 read");
         const auto night_rostov = source(by_night, "Rostov.ace");
         check(night_rostov.find("NIGHT") != std::string::npos, "Fon_Rostov at night from TEXTURES/NIGHT: " + night_rostov);
         check(source(by_day, "Rostov.ace").find("NIGHT") == std::string::npos, "Fon_Rostov by day: the plain texture");
@@ -252,7 +252,7 @@ void test_content(const std::filesystem::path& root) {
                 check(clockwise, "transfer faces clockwise from above");
                 check(in_texture, "transfer UVs within the texture");
             }
-            check(asset.model.textures.size() == 1 && asset.model.textures[0].mipmap_lod_bias == -3.0f, "transfer mip bias -3");
+            check(asset.model.materials.size() == 1 && asset.model.materials[0].textures.size() == 1 && asset.model.materials[0].textures[0].mip_bias == -3.0f, "transfer mip bias -3");
             check(asset.textures.size() == 1 && asset.textures[0].image.has_value(), "transfer texture decodes");
             bool on_ground = !asset.model.vertices.empty();
             for (const auto& vertex : asset.model.vertices) on_ground = on_ground && std::abs(vertex.position[1]) < 30.0f;

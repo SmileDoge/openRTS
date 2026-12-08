@@ -408,6 +408,30 @@ from a `.s`:
 - the importer's version must be part of the cache key;
 - discipline with the container's versions.
 
+**Built 2026-12-08 (models):** `assets/container.*` (the `.orc` container,
+xxHash in `core/hash.*`), `assets::Model` (`assets/model.*`), the
+`msts_shape` importer (also for the models openRTS makes: transfers,
+forests, cargo, the car box; dyntrack bends a `Model`), the load order in
+`assets/model_loader.*` (`<file>.orc`, the user data's `cache/assets/`,
+the importer). The renderer, the cab, signals, crossings, cargo and the
+cars' rigs take `assets::Model`. The gate: `openrts.content.asset_model`
+compares all 11 206 `.s` of Kuban_RTS and GLOBAL with their former fields
+and round-trips them through `.orc` and the cache; render-check (rts, pbr)
+gives the same images as before (the scenes that change from run to run
+did so before too); the load time is 4 % lower, video memory the same.
+Textures (2026-12-08): `assets::Texture` (`assets/texture.*`, the image as
+the renderer takes it: RGBA8, an ACE's own levels, DXT1 and openRTS's
+blocks), the `ace` and `image` (PNG, BMP, TGA) importers, its `.orc`
+form; every texture read (models, material maps, terrain, sky, signals,
+particles) goes through `assets::load_texture_image`, a built
+`<file>.orc` first. The test compares all 1 694 ACE of Kuban_RTS's and
+GLOBAL's TEXTURES with the former decoder and round-trips them. Imported
+textures are not cached (decoding an ACE is quicker than reading its
+RGBA8; the renderer keeps its BC7 cache). The `.sd`'s pickup is kept in
+`.orc` too (section PICK, model container version 2), and its
+`ESD_Dyntrack` (in DESC, version 3); the dynamic track takes its piece's
+length and cut step from the model's description.
+
 ### 2.3 Projects, importing, building
 
 ```

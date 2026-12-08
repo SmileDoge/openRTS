@@ -40,7 +40,7 @@ namespace {
 }
 
 // The last key frame of a node's animation (its open, tipped pose).
-[[nodiscard]] float last_frame(const formats::ShapeModel& rig, const std::int32_t matrix) {
+[[nodiscard]] float last_frame(const assets::Model& rig, const std::int32_t matrix) {
     float last = 0.0f;
     for (const auto& animation : rig.animations) {
         for (const auto& node : animation.nodes) {
@@ -218,8 +218,8 @@ void cargo_node_adjustments(const simulation::CarCargo& cargo, const renderer::R
     for (const auto& animation : description->animations) {
         if (!(animation.loading_unloading & cargo.opening_for)) continue;
         for (const auto& name : animation.nodes) {
-            for (std::size_t m = 0; m < rig->matrices.size(); ++m) {
-                if (!same_name(rig->matrices[m].name, name)) continue;
+            for (std::size_t m = 0; m < rig->nodes.size(); ++m) {
+                if (!same_name(rig->nodes[m].name, name)) continue;
                 const float last = animation.frame >= 0 ? static_cast<float>(animation.frame) : last_frame(*rig, static_cast<std::int32_t>(m));
                 adjustments.push_back({.matrix = static_cast<std::int32_t>(m), .frame = cargo.opening * last});
             }
@@ -768,8 +768,8 @@ std::optional<std::vector<renderer::NodeAdjustment>> CargoView::adjustments(cons
     const float across = glm::dot(target, across_axis);
     const float drop = target.y + place.crane_hook - nodes->hook_height;
     std::vector<renderer::NodeAdjustment> out;
-    for (std::size_t m = 0; m < rig->matrices.size(); ++m) {
-        const auto& name = rig->matrices[m].name;
+    for (std::size_t m = 0; m < rig->nodes.size(); ++m) {
+        const auto& name = rig->nodes[m].name;
         glm::vec3 move{0.0f};
         if (!nodes->bridge.empty() && same_name(name, nodes->bridge)) move = along_axis * along;
         else if (!nodes->cabin.empty() && same_name(name, nodes->cabin)) move = across_axis * across;

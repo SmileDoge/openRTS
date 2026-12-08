@@ -23,7 +23,7 @@ namespace {
 }
 
 // The last key frame of matrix `m`'s tracks in the shape's first animation.
-[[nodiscard]] float last_frame(const formats::ShapeModel& rig, const std::int32_t m) {
+[[nodiscard]] float last_frame(const assets::Model& rig, const std::int32_t m) {
     float last = 0.0f;
     if (rig.animations.empty()) return last;
     for (const auto& node : rig.animations.front().nodes) {
@@ -249,8 +249,8 @@ std::optional<std::vector<renderer::NodeAdjustment>> CrossingView::adjustments(c
     const auto* rig = model ? model->rig() : nullptr;
     if (!rig) return std::nullopt;
     std::vector<renderer::NodeAdjustment> nodes;
-    for (std::size_t m = 0; m < rig->matrices.size(); ++m) {
-        const auto& name = rig->matrices[m].name;
+    for (std::size_t m = 0; m < rig->nodes.size(); ++m) {
+        const auto& name = rig->nodes[m].name;
         // 0x420E7C: nodes named gate* are the gates, signal* the lights.
         const bool gate = starts_with_ignoring_case(name, "gate");
         const bool light = !gate && starts_with_ignoring_case(name, "signal");

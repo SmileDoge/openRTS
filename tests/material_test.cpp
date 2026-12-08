@@ -9,6 +9,7 @@
 #include <iterator>
 #include <string>
 
+#include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/material.hpp>
@@ -248,7 +249,7 @@ void selector_checks() {
 // A quad in the xy plane facing +z, the texture's top (v 0) at its top: the
 // tangent along +x (u), the bitangent up the image (+y), sign +1. With a
 // second quad mirrored in u sharing an edge, the shared vertices are split.
-formats::ShapeModel quad_model(const bool mirrored_half) {
+formats::ShapeModel quad_shape(const bool mirrored_half) {
     formats::ShapeModel model;
     model.images = {"body.ace"};
     model.textures = {{.image_index = 0}};
@@ -274,6 +275,8 @@ formats::ShapeModel quad_model(const bool mirrored_half) {
     model.draws = {{.first_index = 0, .index_count = static_cast<std::uint32_t>(model.indices.size()), .primitive_state_index = 0, .matrix_index = 0}};
     return model;
 }
+
+assets::Model quad_model(const bool mirrored_half) { return assets::import_msts_shape(quad_shape(mirrored_half)); }
 
 void tangent_checks() {
     auto model = quad_model(false);
@@ -344,7 +347,7 @@ void loading_checks() {
             check(image && image->ok() && image->image->pixels[1] == 55 && image->image->pixels[5] == 155, "a green-down normal map flipped");
         }
     }
-    check(asset.tangents.size() == asset.model.vertices.size(), "tangents for the normal map");
+    check(asset.model.tangents.size() == asset.model.vertices.size(), "tangents for the normal map");
     const auto keys = asset.dependency_keys();
     check(std::find(keys.begin(), keys.end(), core::VirtualPath::parse("SHAPES/body.material.json5")->key()) != keys.end()
               && std::find(keys.begin(), keys.end(), core::VirtualPath::parse("SHAPES/body_n.png")->key()) != keys.end(),

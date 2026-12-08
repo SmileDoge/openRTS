@@ -1650,7 +1650,7 @@ private:
     // A car shape's surfaces and matrices (its doors under the mouse), read aside.
     struct CarMeshData {
         CabCollision mesh;
-        formats::ShapeModel rig; // matrices, hierarchy, animations (no vertices)
+        assets::Model rig; // matrices, hierarchy, animations (no vertices)
     };
     struct CarMesh {
         std::future<std::shared_ptr<const CarMeshData>> loading;

@@ -1,5 +1,6 @@
 #include <cstdio>
 
+#include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/formats/shape_binary.hpp>
 #include <openrts/renderer/rts_material.hpp>
 
@@ -32,6 +33,12 @@ using openrts::formats::ShapePrimitiveState;
             .alpha_test_mode = alpha_test, .z_buffer_mode = z_mode};
 }
 
+// The primitive state as the importer makes it a material.
+[[nodiscard]] rts::PrimitiveMaterial classify(ShapeModel model, const ShapePrimitiveState& s) {
+    model.primitive_states = {s};
+    return rts::classify_primitive(openrts::assets::import_msts_shape(model).materials.at(0));
+}
+
 } // namespace
 
 int main() {
@@ -44,21 +51,21 @@ int main() {
 
     // Lit TexDiff keeps its shader; HalfBright, Tex and prim flag 0x100 go unlit.
     const auto lit = model_with("TexDiff", -5);
-    const auto lit_material = rts::classify_primitive(lit, state(0, 1));
+    const auto lit_material = classify(lit, state(0, 1));
     check(lit_material.shader_uniform == rts::NamedShader::tex_diff, "lit texdiff uniform");
     check(lit_material.filter == rts::TextureFilter::linear_mip_linear && lit_material.lod_bias == -3.0f, "texture filter");
-    check(rts::classify_primitive(model_with("TexDiff", -11), state(0, 1)).shader_uniform == rts::NamedShader::blend_a_tex,
+    check(classify(model_with("TexDiff", -11), state(0, 1)).shader_uniform == rts::NamedShader::blend_a_tex,
           "half bright forced unlit");
-    check(rts::classify_primitive(model_with("Tex", -5), state(0, 1)).shader_uniform == rts::NamedShader::blend_a_tex,
+    check(classify(model_with("Tex", -5), state(0, 1)).shader_uniform == rts::NamedShader::blend_a_tex,
           "tex forced unlit");
-    check(rts::classify_primitive(lit, state(0, 1, 0x100)).shader_uniform == rts::NamedShader::blend_a_tex,
+    check(classify(lit, state(0, 1, 0x100)).shader_uniform == rts::NamedShader::blend_a_tex,
           "prim flag 0x100 forced unlit");
 
     // Pass flags: blend without alpha test is translucent, z_buf_mode 3 has no depth write.
     const auto blend = model_with("BlendATexDiff", -5);
-    const auto translucent = rts::classify_primitive(blend, state(0, 1));
-    const auto masked = rts::classify_primitive(blend, state(1, 1));
-    const auto no_depth = rts::classify_primitive(lit, state(0, 3));
+    const auto translucent = classify(blend, state(0, 1));
+    const auto masked = classify(blend, state(1, 1));
+    const auto no_depth = classify(lit, state(0, 3));
     check(translucent.flags == rts::primitive_translucent, "translucent flag");
     check(masked.flags == 0, "alpha-tested blend is opaque-pass");
     check(no_depth.flags == rts::primitive_no_depth_write && !no_depth.depth_write, "no depth write flag");

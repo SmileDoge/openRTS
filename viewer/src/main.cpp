@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/assets.hpp>
 #include <openrts/renderer/renderer.hpp>
 
@@ -1007,6 +1008,9 @@ int main(const int argc, char* argv[]) {
     openrts::viewer::start_log_capture();
     openrts::viewer::install_crash_report();
     print_banner();
+    // Imported models are kept between runs (assets/model_loader.hpp); the
+    // key holds the file's size and time and the importer's version.
+    openrts::assets::set_model_cache_directory(openrts::viewer::user_data_directory() / "cache" / "assets");
 
 #ifdef OPENRTS_HAS_WGPU
 #ifdef _WIN32

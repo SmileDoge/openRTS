@@ -1,5 +1,6 @@
 #include "viewer_scene.hpp"
 
+#include <openrts/assets/texture.hpp>
 #include <openrts/core/profile.hpp>
 #include "rts_config.hpp"
 
@@ -380,7 +381,7 @@ public:
     }
 
 private:
-    static void frame_vertices(ViewerCamera& camera, const formats::ShapeModel& model) {
+    static void frame_vertices(ViewerCamera& camera, const assets::Model& model) {
         const auto position = [](const formats::ShapeMeshVertex& vertex) {
             return glm::vec3{vertex.position[0], vertex.position[1], vertex.position[2]};
         };
@@ -1979,7 +1980,7 @@ public:
     std::uint32_t post_texture(const core::VirtualPath& path) {
         if (const auto it = post_textures_.find(path.key()); it != post_textures_.end()) return it->second;
         std::uint32_t id = 0;
-        const auto decoded = formats::decode_ace_rgba(*content_.vfs(), path);
+        const auto decoded = assets::load_texture_image(*content_.vfs(), path);
         if (decoded.ok()) {
             const auto& image = *decoded.image;
             id = post_digits_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips});
@@ -3237,7 +3238,7 @@ private:
         const auto it = train_glow_textures_.find(path.key());
         if (it != train_glow_textures_.end()) return it->second;
         std::uint32_t id = 0;
-        const auto decoded = formats::decode_ace_rgba(*content_.vfs(), path);
+        const auto decoded = assets::load_texture_image(*content_.vfs(), path);
         if (decoded.ok()) {
             const auto& image = *decoded.image;
             id = train_glows_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips});
@@ -3254,7 +3255,7 @@ private:
         const auto it = screen_textures_.find(key);
         if (it != screen_textures_.end()) return it->second;
         std::uint32_t id = 0;
-        const auto decoded = formats::decode_ace_rgba(*content_.vfs(), path);
+        const auto decoded = assets::load_texture_image(*content_.vfs(), path);
         if (decoded.ok()) {
             const auto& image = *decoded.image;
             id = screens_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips},

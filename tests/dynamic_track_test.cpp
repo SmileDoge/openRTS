@@ -8,6 +8,7 @@
 #include <iostream>
 #include <string>
 
+#include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/route_world.hpp>
@@ -151,7 +152,7 @@ SectionIdx ( 1
     piece.primitive_states.resize(1);
     piece.draws = {{.first_index = 0, .index_count = 6, .primitive_state_index = 0, .matrix_index = 0, .level = 0}};
 
-    const auto bent = renderer::bend_dynamic_track(piece, track->dynamic_track, 20.0f, 5.0f);
+    const auto bent = renderer::bend_dynamic_track(assets::import_msts_shape(piece), track->dynamic_track, 20.0f, 5.0f);
     check(bent.ok(), "the piece bends: " + bent.error);
     // 30 m + a quarter circle of 50 m (78.54 m): the line ends 50 m to the
     // right of x 0 and 80 m on, running along +x.
@@ -176,7 +177,7 @@ SectionIdx ( 1
     check(near(far_x, 50.0, 0.05), "and 50 m to the right: " + std::to_string(far_x));
     // 108.54 m: five whole pieces and a cut one, each cut every 5 m.
     check(bent.indices.size() / 3 >= 2u * 21u, "cut every 5 m: " + std::to_string(bent.indices.size() / 3) + " triangles");
-    check(bent.draws.size() == 1 && bent.matrices.size() == 1, "one draw, one node");
+    check(bent.draws.size() == 1 && bent.nodes.size() == 1, "one draw, one node");
 
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

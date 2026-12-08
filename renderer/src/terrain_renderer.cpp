@@ -1,3 +1,4 @@
+#include <openrts/assets/texture.hpp>
 #include <openrts/renderer/terrain_renderer.hpp>
 
 #include <openrts/core/profile.hpp>
@@ -675,7 +676,7 @@ struct TerrainRenderer::Impl {
         auto [it, inserted] = textures.try_emplace(path->key());
         auto& texture = it->second;
         if (inserted) {
-            texture.decoding = std::async(std::launch::async, [vfs = vfs, path = *path] { return formats::decode_ace_rgba(*vfs, path); });
+            texture.decoding = std::async(std::launch::async, [vfs = vfs, path = *path] { return assets::load_texture_image(*vfs, path); });
         }
         if (is_ready(texture.decoding)) {
             auto decoded = texture.decoding.get();

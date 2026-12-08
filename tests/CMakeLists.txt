@@ -673,3 +673,13 @@ add_executable(openrts_moving_cars_test moving_cars_test.cpp)
 openrts_configure_target(openrts_moving_cars_test)
 target_link_libraries(openrts_moving_cars_test PRIVATE openrts_renderer)
 add_test(NAME openrts.moving_cars COMMAND openrts_moving_cars_test)
+
+# openRTS's own model (docs/editor.md, 2.2): the .orc container, the MSTS
+# shape importer, the import cache.
+add_executable(openrts_asset_model_test asset_model_test.cpp)
+openrts_configure_target(openrts_asset_model_test)
+target_link_libraries(openrts_asset_model_test PRIVATE openrts_assets openrts_formats openrts_core)
+add_test(NAME openrts.asset_model COMMAND openrts_asset_model_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.asset_model COMMAND openrts_asset_model_test "${OPENRTS_TEST_ROOT}")
+endif()

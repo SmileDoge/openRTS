@@ -1,5 +1,7 @@
 #ifdef OPENRTS_HAS_WGPU
 #include "train_view.hpp"
+
+#include <openrts/assets/model_loader.hpp>
 #include "cargo_view.hpp"
 
 #include <openrts/net/placement.hpp>
@@ -1365,9 +1367,9 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
         const auto& rig = *model->rig();
         const auto node_height = [&](std::size_t m) {
             float y = 0.0f;
-            for (std::size_t guard = 0; m < rig.matrices.size() && guard <= rig.matrices.size(); ++guard) {
-                y += rig.matrices[m].values[10];
-                const auto parent = m < rig.hierarchy.size() ? rig.hierarchy[m] : -1;
+            for (std::size_t guard = 0; m < rig.nodes.size() && guard <= rig.nodes.size(); ++guard) {
+                y += rig.nodes[m].values[10];
+                const auto parent = m < rig.parents.size() ? rig.parents[m] : -1;
                 if (parent < 0) break;
                 m = static_cast<std::size_t>(parent);
             }
@@ -1383,9 +1385,9 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
         // rails, testers 2026-11-29). The nearest level's come first.
         std::vector<std::string> wheel_names;
         std::optional<float> lowest_axle, lowest_any;
-        std::size_t axle_node = rig.matrices.size();
-        for (std::size_t m = 0; m < rig.matrices.size(); ++m) {
-            const auto name = lower(rig.matrices[m].name);
+        std::size_t axle_node = rig.nodes.size();
+        for (std::size_t m = 0; m < rig.nodes.size(); ++m) {
+            const auto name = lower(rig.nodes[m].name);
             if (name.starts_with("wheels")) {
                 car.wheels.push_back(static_cast<std::int32_t>(m));
                 const float y = node_height(m);
@@ -1413,11 +1415,11 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                     number >= 1 && number <= static_cast<int>(simulation::pantograph_count) ? number : 1);
                 car.pantograph_nodes.emplace_back(static_cast<std::int32_t>(m), n);
                 if (name.find("bottom") != std::string::npos || car.pantograph_z[n - 1] == 0.0f) {
-                    car.pantograph_z[n - 1] = rig.matrices[m].values[11];
+                    car.pantograph_z[n - 1] = rig.nodes[m].values[11];
                 }
             }
             if (name.starts_with("bogie")) {
-                const float z = rig.matrices[m].values[11];
+                const float z = rig.nodes[m].values[11];
                 if (bogies == 0) {
                     front_z = rear_z = z;
                 } else {
@@ -1429,33 +1431,33 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             }
         }
         for (auto& [matrix, front] : car.bogies) {
-            front = rig.matrices[static_cast<std::size_t>(matrix)].values[11] >= (front_z + rear_z) * 0.5f;
+            front = rig.nodes[static_cast<std::size_t>(matrix)].values[11] >= (front_z + rear_z) * 0.5f;
         }
         {
             // The rest matrices, as the renderer chains them (row vectors
             // stored: each row an axis's image).
             const auto rest_of = [&](std::size_t m) {
                 glm::mat4 result{1.0f};
-                for (std::size_t guard = 0; m < rig.matrices.size() && guard <= rig.matrices.size(); ++guard) {
-                    const auto& v = rig.matrices[m].values;
+                for (std::size_t guard = 0; m < rig.nodes.size() && guard <= rig.nodes.size(); ++guard) {
+                    const auto& v = rig.nodes[m].values;
                     glm::mat4 node{1.0f};
                     node[0] = glm::vec4{v[0], v[1], v[2], 0.0f};
                     node[1] = glm::vec4{v[3], v[4], v[5], 0.0f};
                     node[2] = glm::vec4{v[6], v[7], v[8], 0.0f};
                     node[3] = glm::vec4{v[9], v[10], v[11], 1.0f};
                     result = node * result;
-                    const auto parent = m < rig.hierarchy.size() ? rig.hierarchy[m] : -1;
+                    const auto parent = m < rig.parents.size() ? rig.parents[m] : -1;
                     if (parent < 0) break;
                     m = static_cast<std::size_t>(parent);
                 }
                 return result;
             };
             const auto under_bogie = [&](std::size_t m) {
-                for (std::size_t guard = 0; m < rig.hierarchy.size() && guard <= rig.matrices.size(); ++guard) {
-                    const auto parent = rig.hierarchy[m];
-                    if (parent < 0 || static_cast<std::size_t>(parent) >= rig.matrices.size()) return false;
+                for (std::size_t guard = 0; m < rig.parents.size() && guard <= rig.nodes.size(); ++guard) {
+                    const auto parent = rig.parents[m];
+                    if (parent < 0 || static_cast<std::size_t>(parent) >= rig.nodes.size()) return false;
                     m = static_cast<std::size_t>(parent);
-                    if (lower(rig.matrices[m].name).starts_with("bogie")) return true;
+                    if (lower(rig.nodes[m].name).starts_with("bogie")) return true;
                 }
                 return false;
             };
@@ -1483,25 +1485,25 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             // A node's origin in the shape (row vectors: p * R + T, up the parents).
             const auto shape_point = [&](std::size_t m) {
                 float p[3] = {0.0f, 0.0f, 0.0f};
-                for (std::size_t guard = 0; m < rig.matrices.size() && guard <= rig.matrices.size(); ++guard) {
-                    const auto& v = rig.matrices[m].values;
+                for (std::size_t guard = 0; m < rig.nodes.size() && guard <= rig.nodes.size(); ++guard) {
+                    const auto& v = rig.nodes[m].values;
                     const float x = p[0] * v[0] + p[1] * v[3] + p[2] * v[6] + v[9];
                     const float y = p[0] * v[1] + p[1] * v[4] + p[2] * v[7] + v[10];
                     const float z = p[0] * v[2] + p[1] * v[5] + p[2] * v[8] + v[11];
                     p[0] = x;
                     p[1] = y;
                     p[2] = z;
-                    const auto parent = m < rig.hierarchy.size() ? rig.hierarchy[m] : -1;
+                    const auto parent = m < rig.parents.size() ? rig.parents[m] : -1;
                     if (parent < 0) break;
                     m = static_cast<std::size_t>(parent);
                 }
                 return p[2];
             };
             const auto base_of = [&](std::size_t m) {
-                for (std::size_t guard = 0; guard <= rig.matrices.size(); ++guard) {
-                    const auto parent = m < rig.hierarchy.size() ? rig.hierarchy[m] : -1;
-                    if (parent < 0 || static_cast<std::size_t>(parent) >= rig.matrices.size()) break;
-                    if (!lower(rig.matrices[static_cast<std::size_t>(parent)].name).starts_with("pantograph")) break;
+                for (std::size_t guard = 0; guard <= rig.nodes.size(); ++guard) {
+                    const auto parent = m < rig.parents.size() ? rig.parents[m] : -1;
+                    if (parent < 0 || static_cast<std::size_t>(parent) >= rig.nodes.size()) break;
+                    if (!lower(rig.nodes[static_cast<std::size_t>(parent)].name).starts_with("pantograph")) break;
                     m = static_cast<std::size_t>(parent);
                 }
                 return m;
@@ -1514,7 +1516,7 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                 const float z = shape_point(base);
                 if (number <= 2) {
                     const std::uint8_t by_place = z < 0.0f ? 1 : 2;
-                    if (by_place != number) moved += " " + rig.matrices[static_cast<std::size_t>(matrix)].name + "->" + std::to_string(by_place);
+                    if (by_place != number) moved += " " + rig.nodes[static_cast<std::size_t>(matrix)].name + "->" + std::to_string(by_place);
                     number = by_place;
                 }
                 z_sum[number - 1] += z;
@@ -1525,7 +1527,7 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             if (static const bool probe = std::getenv("OPENRTS_PANTO_PROBE") != nullptr; probe) {
                 std::cout << "panto probe " << car.shape.str() << ":";
                 for (const auto& [matrix, number] : car.pantograph_nodes)
-                    std::cout << " " << rig.matrices[static_cast<std::size_t>(matrix)].name << "#" << int(number) << " z " << shape_point(static_cast<std::size_t>(matrix))
+                    std::cout << " " << rig.nodes[static_cast<std::size_t>(matrix)].name << "#" << int(number) << " z " << shape_point(static_cast<std::size_t>(matrix))
                               << " base z " << shape_point(base_of(static_cast<std::size_t>(matrix)));
                 std::cout << std::endl;
             }
@@ -1559,14 +1561,14 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             car.pantograph_head_z = car.pantograph_z;
             std::array<float, simulation::pantograph_count> node_head_z = car.pantograph_z; // its highest node's (the probe)
             if (!rig.animations.empty() && car.pantograph_frames >= 2) {
-                const auto down = formats::animate_matrices(rig, 0, 0.0f);
-                const auto up = formats::animate_matrices(rig, 0, static_cast<float>(car.pantograph_frames - 1u));
+                const auto down = assets::animate_nodes(rig, 0, 0.0f);
+                const auto up = assets::animate_nodes(rig, 0, static_cast<float>(car.pantograph_frames - 1u));
                 const auto point = [&](const std::vector<formats::ShapeMatrix>& local, std::size_t m, glm::vec3 p = glm::vec3{0.0f}) {
                     for (std::size_t guard = 0; m < local.size() && guard <= local.size(); ++guard) {
                         const auto& v = local[m].values;
                         p = {p.x * v[0] + p.y * v[3] + p.z * v[6] + v[9], p.x * v[1] + p.y * v[4] + p.z * v[7] + v[10],
                              p.x * v[2] + p.y * v[5] + p.z * v[8] + v[11]};
-                        const auto parent = m < rig.hierarchy.size() ? rig.hierarchy[m] : -1;
+                        const auto parent = m < rig.parents.size() ? rig.parents[m] : -1;
                         if (parent < 0) break;
                         m = static_cast<std::size_t>(parent);
                     }
@@ -1600,27 +1602,27 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                 std::array<int, simulation::pantograph_count> z_count{};
                 top_y.fill(-1e9f);
                 const auto number_of = [&](std::size_t m) -> int {
-                    for (std::size_t guard = 0; m < rig.hierarchy.size() && guard <= rig.hierarchy.size(); ++guard) {
+                    for (std::size_t guard = 0; m < rig.parents.size() && guard <= rig.parents.size(); ++guard) {
                         for (const auto& [matrix, number] : car.pantograph_nodes)
                             if (static_cast<std::size_t>(matrix) == m) return number;
-                        const auto parent = rig.hierarchy[m];
+                        const auto parent = rig.parents[m];
                         if (parent < 0) break;
                         m = static_cast<std::size_t>(parent);
                     }
                     return 0;
                 };
                 std::vector<std::pair<int, glm::vec3>> points;
-                std::vector<int> numbers(rig.matrices.size(), -1);
+                std::vector<int> numbers(rig.nodes.size(), -1);
                 for (const auto& draw : rig.draws) {
-                    if (draw.level != 0 || draw.matrix_index < 0 || static_cast<std::size_t>(draw.matrix_index) >= numbers.size()) continue;
-                    auto& number = numbers[static_cast<std::size_t>(draw.matrix_index)];
-                    if (number < 0) number = number_of(static_cast<std::size_t>(draw.matrix_index));
+                    if (draw.level != 0 || draw.node < 0 || static_cast<std::size_t>(draw.node) >= numbers.size()) continue;
+                    auto& number = numbers[static_cast<std::size_t>(draw.node)];
+                    if (number < 0) number = number_of(static_cast<std::size_t>(draw.node));
                     if (number <= 0 || number > static_cast<int>(simulation::pantograph_count)) continue;
                     for (std::uint32_t k = draw.first_index; k < draw.first_index + draw.index_count && k < rig.indices.size(); ++k) {
                         const auto index = rig.indices[k];
                         if (index >= rig.vertices.size()) continue;
                         const auto& v = rig.vertices[index].position;
-                        const auto at = point(up, static_cast<std::size_t>(draw.matrix_index), glm::vec3{v[0], v[1], v[2]});
+                        const auto at = point(up, static_cast<std::size_t>(draw.node), glm::vec3{v[0], v[1], v[2]});
                         points.emplace_back(number, at);
                         top_y[static_cast<std::size_t>(number - 1)] = (std::max)(top_y[static_cast<std::size_t>(number - 1)], at.y);
                     }
@@ -1663,18 +1665,18 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             // is at by its place in the shape, z > 0 the front.
             const auto node_z = [&](std::size_t m) {
                 float z = 0.0f;
-                for (std::size_t guard = 0; m < rig.matrices.size() && guard <= rig.matrices.size(); ++guard) {
-                    z += rig.matrices[m].values[11];
-                    const auto parent = m < rig.hierarchy.size() ? rig.hierarchy[m] : -1;
+                for (std::size_t guard = 0; m < rig.nodes.size() && guard <= rig.nodes.size(); ++guard) {
+                    z += rig.nodes[m].values[11];
+                    const auto parent = m < rig.parents.size() ? rig.parents[m] : -1;
                     if (parent < 0) break;
                     m = static_cast<std::size_t>(parent);
                 }
                 return z;
             };
             const auto under = [&](std::size_t m, const std::size_t top) {
-                for (std::size_t guard = 0; m < rig.matrices.size() && guard <= rig.matrices.size(); ++guard) {
+                for (std::size_t guard = 0; m < rig.nodes.size() && guard <= rig.nodes.size(); ++guard) {
                     if (m == top) return true;
-                    const auto parent = m < rig.hierarchy.size() ? rig.hierarchy[m] : -1;
+                    const auto parent = m < rig.parents.size() ? rig.parents[m] : -1;
                     if (parent < 0) return false;
                     m = static_cast<std::size_t>(parent);
                 }
@@ -1706,11 +1708,11 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                     continue;
                 }
                 for (const auto& name : object.nodes) {
-                    for (std::size_t m = 0; m < rig.matrices.size(); ++m) {
-                        if (lower(rig.matrices[m].name) != lower(name)) continue;
+                    for (std::size_t m = 0; m < rig.nodes.size(); ++m) {
+                        if (lower(rig.nodes[m].name) != lower(name)) continue;
                         const float z = node_z(m);
                         const bool shape_front = z != 0.0f ? z > 0.0f : object.kind == "draga";
-                        for (std::size_t c = 0; c < rig.matrices.size(); ++c) {
+                        for (std::size_t c = 0; c < rig.nodes.size(); ++c) {
                             if (under(c, m)) car.chock_nodes.push_back({static_cast<std::int32_t>(c), shape_front});
                         }
                         break;
@@ -1718,9 +1720,9 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                 }
             }
             for (const auto& name : details.interior_parts) {
-                for (std::size_t m = 0; m < rig.matrices.size(); ++m) {
-                    if (lower(rig.matrices[m].name) != lower(name)) continue;
-                    for (std::size_t c = 0; c < rig.matrices.size(); ++c)
+                for (std::size_t m = 0; m < rig.nodes.size(); ++m) {
+                    if (lower(rig.nodes[m].name) != lower(name)) continue;
+                    for (std::size_t c = 0; c < rig.nodes.size(); ++c)
                         if (under(c, m)) car.interior_part_nodes.push_back(static_cast<std::int32_t>(c));
                     break;
                 }
@@ -1732,8 +1734,8 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             for (std::size_t k = 0; k < details.door_details.size(); ++k) {
                 const auto& door = details.door_details[k];
                 doors.groups.push_back(door.global_id);
-                for (std::size_t m = 0; m < rig.matrices.size(); ++m) {
-                    if (lower(rig.matrices[m].name) != lower(door.name)) continue;
+                for (std::size_t m = 0; m < rig.nodes.size(); ++m) {
+                    if (lower(rig.nodes[m].name) != lower(door.name)) continue;
                     doors.doors.push_back({.name = door.name,
                                            .index = k,
                                            .group = door.global_id,
@@ -1754,7 +1756,7 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
         // 2026-12-03). The tread leaves out the flange and planes with a
         // wheel's picture (the ВЛ80С's 0.688 m half height).
         float radius = car.definition->wheel_radius;
-        if (const auto wheel = axle_node < rig.matrices.size() ? model->wheel(axle_node) : std::nullopt) {
+        if (const auto wheel = axle_node < rig.nodes.size() ? model->wheel(axle_node) : std::nullopt) {
             if (const auto on_rails = formats::rail_radius(*wheel, radius); on_rails.drawn) {
                 std::cout << trf("train: car %zu %s: WheelRadius %g m, the drawn wheel's %g m: the drawn one puts it on the rails", i + 1,
                                  car.definition->name.c_str(), static_cast<double>(radius), static_cast<double>(on_rails.radius))
@@ -8200,7 +8202,7 @@ void TrainView::update_engineer(const SceneInput& input, ViewerCamera& camera, c
             const auto* data = car_mesh(car.shape);
             if (body && data) {
                 std::vector<glm::vec3> lo, hi;
-                data->mesh.node_bounds(data->rig.matrices.size(), lo, hi);
+                data->mesh.node_bounds(data->rig.nodes.size(), lo, hi);
                 std::cout << "door pick, outer doors" << (door_pick_stage_ == 2 ? ", clicked" : ", after") << ":\n";
                 const auto& car_doors = doors_of(car).doors;
                 for (std::size_t k = 0; k < car_doors.size() && k < car.door_nodes.size(); ++k) {
@@ -9139,9 +9141,7 @@ const TrainView::CarMeshData* TrainView::car_mesh(const core::VirtualPath& shape
     if (it == car_meshes_.end()) {
         CarMesh entry;
         entry.loading = std::async(std::launch::async, [vfs = vfs_, shape]() -> std::shared_ptr<const CarMeshData> {
-            const auto body = formats::load_binary_shape_body(*vfs, shape);
-            if (!body.ok()) return nullptr;
-            auto model = formats::parse_binary_shape_model(*body.body);
+            auto model = assets::load_msts_shape(*vfs, shape).model;
             if (!model.ok()) return nullptr;
             auto data = std::make_shared<CarMeshData>();
             data->mesh = CabCollision::build(model);
@@ -9193,8 +9193,8 @@ void TrainView::outer_door_pointer(const glm::vec3& eye, const glm::vec3& direct
                 std::vector<std::int32_t> nodes{node};
                 for (bool grew = true; grew;) {
                     grew = false;
-                    for (std::size_t n = 0; n < rig.hierarchy.size(); ++n) {
-                        const auto parent = rig.hierarchy[n];
+                    for (std::size_t n = 0; n < rig.parents.size(); ++n) {
+                        const auto parent = rig.parents[n];
                         if (parent < 0 || std::find(nodes.begin(), nodes.end(), parent) == nodes.end()) continue;
                         if (std::find(nodes.begin(), nodes.end(), static_cast<std::int32_t>(n)) != nodes.end()) continue;
                         nodes.push_back(static_cast<std::int32_t>(n));
@@ -9204,7 +9204,7 @@ void TrainView::outer_door_pointer(const glm::vec3& eye, const glm::vec3& direct
                 return nodes;
             };
             std::vector<std::vector<std::int32_t>> door_nodes;
-            std::vector<std::uint8_t> skip(rig.matrices.size(), 0);
+            std::vector<std::uint8_t> skip(rig.nodes.size(), 0);
             for (std::size_t a = 0; a < car_doors.size() && a < car.door_nodes.size(); ++a) {
                 const auto& drawn = car.door_nodes[a];
                 door_nodes.push_back(drawn.node >= 0 ? nodes_of(drawn.node) : std::vector<std::int32_t>{});

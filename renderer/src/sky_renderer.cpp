@@ -1,3 +1,4 @@
+#include <openrts/assets/texture.hpp>
 #include <openrts/renderer/sky_renderer.hpp>
 #include <openrts/renderer/gpu_pass_timer.hpp>
 
@@ -292,7 +293,7 @@ struct SkyRenderer::Impl {
             std::cout << ui::trf("sky texture '%s': not found", shader.texture.c_str()) << '\n';
             return false;
         }
-        auto decoded = formats::decode_ace_rgba(vfs, *path);
+        auto decoded = assets::load_texture_image(vfs, *path);
         if (!decoded.ok()) {
             std::cout << ui::trf("sky texture '%s': %s", shader.texture.c_str(), decoded.error.c_str()) << '\n';
             return false;

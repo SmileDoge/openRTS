@@ -15,6 +15,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
+#include <openrts/assets/model.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/ace_file.hpp>
@@ -353,7 +354,7 @@ public:
     // The shape's first animation (switch blades, doors, ...).
     [[nodiscard]] ModelAnimationInfo animation() const noexcept;
     // Matrices (with names), hierarchy and animations of the shape.
-    [[nodiscard]] const formats::ShapeModel* rig() const noexcept;
+    [[nodiscard]] const assets::Model* rig() const noexcept;
     // A WHEELS* node's wheel as drawn (formats::shape_wheels: its height and
     // its rim); none for other nodes or one that draws nothing. Rolling
     // stock puts the drawn wheel on the rails with it where the file's
