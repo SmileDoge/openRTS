@@ -1,6 +1,7 @@
 #ifdef OPENRTS_HAS_WGPU
 #include "signal_view.hpp"
 
+#include <openrts/assets/route_content.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/assets/model_loader.hpp>
 
@@ -71,12 +72,11 @@ SignalView::SignalView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath r
             }
         }
         // Every world signal of the route (the streamer only loads tiles near the camera).
-        if (const auto world = route.resolve(std::string_view("WORLD"))) {
-            for (const auto& entry : vfs->list(*world)) {
-                if (entry.directory) continue;
-                const auto file = std::string(entry.path.filename());
-                if (file.empty() || (file.back() != 'w' && file.back() != 'W')) continue;
-                const auto tile = formats::load_world_tile(*vfs, entry.path);
+        // Through the route's content: a built route's tiles are scenes.
+        {
+            const auto content = assets::RouteContent::open(*vfs, route);
+            for (const auto& [_, file] : content->world_tiles()) {
+                const auto tile = content->read_world_tile(file);
                 for (const auto& object : tile.objects) {
                     if (object.kind == formats::WorldObjectKind::signal) loaded->signals.push_back(object);
                 }

@@ -692,3 +692,12 @@ add_test(NAME openrts.project_build COMMAND openrts_project_build_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.project_build COMMAND openrts_project_build_test "${OPENRTS_TEST_ROOT}")
 endif()
+
+# A world tile as a scene and back (docs/editor.md, 2.5).
+add_executable(openrts_world_scene_test world_scene_test.cpp)
+openrts_configure_target(openrts_world_scene_test)
+target_link_libraries(openrts_world_scene_test PRIVATE openrts_assets)
+add_test(NAME openrts.world_scene COMMAND openrts_world_scene_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.world_scene COMMAND openrts_world_scene_test "${OPENRTS_TEST_ROOT}")
+endif()

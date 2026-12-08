@@ -31,9 +31,12 @@ namespace openrts::project {
 inline constexpr std::uint32_t model_rule_version = 1;
 inline constexpr std::uint32_t texture_rule_version = 1;
 inline constexpr std::uint32_t copy_rule_version = 1;
+inline constexpr std::uint32_t scene_rule_version = 1;
 inline constexpr std::uint32_t manifest_version = 1;
 
-enum class Rule : std::uint8_t { model, texture, copy, settings };
+// scene: Scenes/**/*.scene.json5, built into the route's Scenes/ (a tile's
+// scene is what the game reads for its WORLD tile, assets/world_scene.hpp).
+enum class Rule : std::uint8_t { model, texture, copy, settings, scene };
 [[nodiscard]] Rule rule_for(const std::filesystem::path& file);
 
 // A file's import settings (<file>.import.json5), only what differs from

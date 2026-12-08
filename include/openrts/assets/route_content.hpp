@@ -9,9 +9,10 @@
 // forests and transfers, signals, crossings, speed posts, cargo and road
 // traffic. Thread safe.
 //
-// A built route still carries the .trk, the .w files and the TDB as they
-// are (the converter, 2.5, makes them scenes; its bridge then lands here),
-// so both kinds read the same files today.
+// A route converted and built (2.5) has its tiles as built scenes,
+// Scenes/tiles/<x>_<z>.scene.json5.orc: they are listed under their WORLD
+// names and read through the bridge (world_scene.hpp), the readers do not
+// see the difference. The .trk and the TDB are still carried as they are.
 
 #include <openrts/core/hash.hpp>
 #include <openrts/core/vfs.hpp>
@@ -70,6 +71,9 @@ public:
     // did not parse comes back with its error.
     [[nodiscard]] std::shared_ptr<const formats::WorldTile> world_tile(std::int32_t tile_x, std::int32_t tile_z) const;
     [[nodiscard]] std::shared_ptr<const formats::WorldTile> world_tile(const core::VirtualPath& file) const;
+    // A tile read and not kept (a walk over the whole route: the signals,
+    // the server), from its built scene on a built route.
+    [[nodiscard]] formats::WorldTile read_world_tile(const core::VirtualPath& file) const;
     [[nodiscard]] formats::TrackDatabase track_database() const;
 
     // How many tiles were read and how many came from the cache.

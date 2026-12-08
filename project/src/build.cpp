@@ -9,6 +9,8 @@
 #include <sstream>
 #include <thread>
 
+#include <openrts/assets/world_scene.hpp>
+#include <openrts/scene/scene_file.hpp>
 #include <openrts/assets/container.hpp>
 #include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/assets/texture.hpp>
@@ -192,6 +194,7 @@ struct Result {
 Rule rule_for(const fs::path& file) {
     const auto name = lower(utf8(file.filename()));
     if (ends_with(name, settings_suffix)) return Rule::settings;
+    if (ends_with(name, ".scene.json5")) return Rule::scene;
     const auto extension = lower(utf8(file.extension()));
     if (extension == ".s") return Rule::model;
     if (extension == ".ace" || extension == ".png" || extension == ".bmp" || extension == ".tga") return Rule::texture;
@@ -366,12 +369,15 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     std::vector<Job> jobs;
     std::map<std::string, std::string> settings_text; // by the source they belong to (lower case)
     std::set<std::string> present;
-    for (auto it = fs::recursive_directory_iterator(content, fs::directory_options::skip_permission_denied, ec);
-         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+    // Content/ as the route's folder; Scenes/ under Scenes/ (scenes only).
+    for (const auto& [root, prefix] : {std::pair{content, std::string()}, std::pair{project.scenes(), std::string("Scenes/")}})
+    for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+         fs::exists(root) && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
-        const auto relative = utf8(fs::relative(it->path(), content, ec));
-        if (relative.empty() || relative.find(".tmp-") != std::string::npos) continue;
+        const auto relative = prefix + utf8(fs::relative(it->path(), root, ec));
+        if (relative.size() == prefix.size() || relative.find(".tmp-") != std::string::npos) continue;
         const auto rule = rule_for(it->path());
+        if (!prefix.empty() && rule != Rule::scene) continue;
         if (rule == Rule::settings) {
             if (auto text = read_file(it->path())) {
                 const auto target = lower(relative.substr(0, relative.size() - std::string(settings_suffix).size()));
@@ -442,6 +448,8 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 .add(std::uint64_t{assets::ace_importer_version})
                 .add(std::uint64_t{assets::image_importer_version})
                 .add(std::uint64_t{assets::texture_container_version});
+        } else if (job.rule == Rule::scene) {
+            key.add(std::uint64_t{scene_rule_version});
         } else {
             key.add(std::uint64_t{copy_rule_version});
         }
@@ -456,6 +464,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             return r;
         }
         std::string written;
+        std::string extra_output; // a route scene's .trk, at the route's root
         if (job.rule == Rule::model) {
             const auto body = formats::load_binary_shape_body(std::string_view(*bytes));
             if (!body.ok()) {
@@ -508,6 +517,31 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             texture.origin.source = lower(job.source);
             texture.origin.key = r.key;
             written = assets::write_container(assets::texture_container(texture));
+        } else if (job.rule == Rule::scene) {
+            const auto loaded = scene::load_scene(*bytes, assets::world_registry());
+            if (!loaded.ok()) {
+                r.state.state = SourceState::State::failed;
+                r.state.message = loaded.error;
+                return r;
+            }
+            const auto built = scene::build_scene(*loaded.scene);
+            assets::Container c;
+            c.type = assets::AssetType::scene;
+            c.type_version = scene::scene_format_version;
+            c.importer = "scene";
+            c.importer_version = scene_rule_version;
+            c.key = r.key;
+            c.sections.push_back({assets::fourcc("SCEN"), std::string(built.begin(), built.end())});
+            written = assets::write_container(c);
+            // The route's own values: the .trk the game reads.
+            if (const auto trk = assets::scene_route_file(*loaded.scene)) {
+                if (!write_file_atomically(report.output / from_utf8(trk->file), trk->bytes)) {
+                    r.state.state = SourceState::State::failed;
+                    r.state.message = trk->file + ": cannot be written";
+                    return r;
+                }
+                extra_output = trk->file;
+            }
         } else {
             written = *bytes;
         }
@@ -518,6 +552,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         }
         r.state.state = job.rule == Rule::copy ? SourceState::State::carried : SourceState::State::built;
         r.state.outputs = {output_name};
+        if (!extra_output.empty()) r.state.outputs.push_back(extra_output);
         return r;
     };
     const auto worker = [&] {
@@ -607,10 +642,21 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         const auto name = source.substr(source.rfind('/') + 1);
         if (folder == "world")
             if (const auto tile = world_tile(name)) m.tiles.push_back(*tile);
+        if (lower(source).starts_with("scenes/tiles/"))
+            if (const auto tile = assets::parse_tile_scene_name(name)) m.tiles.push_back(*tile);
         if (slash == std::string::npos && m.description.empty() && ends_with(lower(source), ".trk"))
             if (const auto text = read_file(content / from_utf8(source))) m.description = *text;
     }
+    // A converted route's .trk is made of its route scene.
+    if (m.description.empty())
+        for (const auto& entry : fs::directory_iterator(report.output, ec))
+            if (entry.is_regular_file(ec) && ends_with(lower(utf8(entry.path().filename())), ".trk"))
+                if (const auto text = read_file(entry.path())) {
+                    m.description = *text;
+                    break;
+                }
     std::sort(m.tiles.begin(), m.tiles.end());
+    m.tiles.erase(std::unique(m.tiles.begin(), m.tiles.end()), m.tiles.end());
     if (!write_file_atomically(report.output / "route.orc", manifest_bytes(m))) report.error = utf8(report.output / "route.orc") + ": cannot be written";
     return report;
 }

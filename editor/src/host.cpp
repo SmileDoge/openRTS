@@ -170,7 +170,12 @@ struct Host::Impl {
     AssetsBrowser assets;
     ProjectWork project;
     // File > New / Open project.
-    bool new_open = false, open_open = false;
+    bool new_open = false, open_open = false, convert_open = false;
+    // File > Convert an RTS route.
+    std::vector<std::string> convert_routes;
+    int convert_route = -1;
+    char convert_id[64]{}, convert_folder[512]{};
+    bool convert_mods = false;
     char new_name[128]{}, new_id[64]{}, new_folder[512]{}, open_folder[512]{};
     std::string project_error;
 
@@ -587,7 +592,7 @@ struct Host::Impl {
                 if (chosen) open_project(*chosen);
             }
             if (ImGui::MenuItem(tr("Close the project"), nullptr, false, project.project().has_value())) project.close();
-            ImGui::MenuItem(tr("Convert an RTS route (stage 2)"), nullptr, false, false);
+            if (ImGui::MenuItem(tr("Convert an RTS route..."), nullptr, false, !project.building() && !project.converting())) convert_open = true;
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Save the windows' layout"))) ImGui::SaveIniSettingsToDisk(layout_text.c_str());
             ImGui::Separator();
@@ -943,6 +948,51 @@ struct Host::Impl {
                 } else {
                     project_error = error;
                 }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        if (std::exchange(convert_open, false)) {
+            convert_routes = project.installed_routes();
+            if (!convert_folder[0]) {
+                const auto base = utf8_path(project::default_projects_folder());
+                std::snprintf(convert_folder, sizeof convert_folder, "%s", base.c_str());
+            }
+            project_error.clear();
+            ImGui::OpenPopup("###convert_route");
+        }
+        const std::string convert_title = std::string(tr("Convert an RTS route")) + "###convert_route";
+        if (ImGui::BeginPopupModal(convert_title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted(tr("The route becomes an openRTS project: its world tiles scenes, its other files sources."));
+            ImGui::TextUnformatted(tr("The original is only read; then the project is opened and built."));
+            const char* shown = convert_route >= 0 && convert_route < static_cast<int>(convert_routes.size())
+                                    ? convert_routes[static_cast<std::size_t>(convert_route)].c_str()
+                                    : tr("(choose)");
+            ImGui::SetNextItemWidth(360.0f);
+            if (ImGui::BeginCombo(tr("Route"), shown)) {
+                for (std::size_t i = 0; i < convert_routes.size(); ++i)
+                    if (ImGui::Selectable(convert_routes[i].c_str(), static_cast<int>(i) == convert_route)) {
+                        convert_route = static_cast<int>(i);
+                        std::snprintf(convert_id, sizeof convert_id, "%s_openrts", convert_routes[i].c_str());
+                    }
+                ImGui::EndCombo();
+            }
+            if (convert_routes.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", tr("no routes in ROUTES"));
+            ImGui::InputText(tr("Route id (a folder name: letters, digits, _ -)"), convert_id, sizeof convert_id);
+            ImGui::InputText(tr("Into the folder"), convert_folder, sizeof convert_folder);
+            ImGui::Checkbox(tr("With the mods (the route as the game shows it)"), &convert_mods);
+            const std::string id = convert_id;
+            const auto folder = std::filesystem::path(std::u8string(convert_folder, convert_folder + std::strlen(convert_folder)))
+                                / std::filesystem::path(std::u8string(id.begin(), id.end()));
+            ImGui::TextDisabled("%s", trf("the project: %s", utf8_path(folder).c_str()).c_str());
+            if (!id.empty() && !project::valid_route_id(id)) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", tr("the id is not a valid folder name"));
+            const bool ready = convert_route >= 0 && project::valid_route_id(id);
+            ImGui::BeginDisabled(!ready);
+            if (ImGui::Button(tr("Convert"))) {
+                project.convert(convert_routes[static_cast<std::size_t>(convert_route)], folder, id, convert_mods);
+                ImGui::CloseCurrentPopup();
             }
             ImGui::EndDisabled();
             ImGui::SameLine();

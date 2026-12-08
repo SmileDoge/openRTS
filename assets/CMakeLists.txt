@@ -6,6 +6,7 @@ add_library(openrts_assets STATIC
     src/model_loader.cpp
     src/msts_shape_import.cpp
     src/route_content.cpp
+    src/world_scene.cpp
     src/texture.cpp)
 openrts_configure_target(openrts_assets)
-target_link_libraries(openrts_assets PUBLIC openrts_core openrts_formats)
+target_link_libraries(openrts_assets PUBLIC openrts_core openrts_formats openrts_scene)

@@ -83,7 +83,12 @@ struct RouteStreamer::Impl {
 
     explicit Impl(std::shared_ptr<const core::Vfs> shared) : vfs(shared), resolver(std::move(shared)) {}
 
+    // The route's tiles (a built route's are scenes: their WORLD names).
     void index_world_files() {
+        if (content) {
+            world_files = content->world_tiles();
+            return;
+        }
         const auto world = route.resolve(std::string_view("WORLD"));
         if (!world) return;
         for (const auto& entry : vfs->list(*world)) {

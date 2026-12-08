@@ -1,6 +1,8 @@
 #include "project_work.hpp"
 
+#include <openrts/route_convert/route_convert.hpp>
 #include <openrts/core/json5.hpp>
+#include <openrts/core/virtual_path.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -245,7 +247,62 @@ void ProjectWork::build(std::vector<std::string> only, const bool rebuild) {
     });
 }
 
+void ProjectWork::convert(const std::string& route, const fs::path& folder, const std::string& id, const bool with_mods) {
+    if (running_ || converting_) return;
+    if (thread_.joinable()) thread_.join();
+    converting_ = true;
+    running_ = true;
+    done_ = 0;
+    total_ = 0;
+    say(trf("converting ROUTES/%s into %s", route.c_str(), utf8(folder).c_str()));
+    route_convert::Options options{.root = installation_, .route = route, .project = folder, .id = id, .with_mods = with_mods};
+    options.progress = [this](std::size_t done, std::size_t total) {
+        done_ = done;
+        total_ = total;
+    };
+    thread_ = std::jthread([this, options] {
+        const auto report = route_convert::convert_route(options);
+        const std::lock_guard lock(mutex_);
+        converted_ = Converted{options.project, report.error, report.tiles, report.objects, report.copied, report.carried_tiles};
+        running_ = false;
+    });
+}
+
+std::vector<std::string> ProjectWork::installed_routes() const {
+    std::vector<std::string> routes;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(installation_ / "ROUTES", ec)) {
+        if (!entry.is_directory(ec)) continue;
+        bool trk = false;
+        for (const auto& file : fs::directory_iterator(entry.path(), ec))
+            if (file.is_regular_file(ec) && core::fold_case(utf8(file.path().extension())) == ".trk") trk = true;
+        if (trk) routes.push_back(utf8(entry.path().filename()));
+    }
+    std::sort(routes.begin(), routes.end());
+    return routes;
+}
+
 void ProjectWork::update() {
+    // A conversion done: its project opened and built.
+    std::optional<Converted> converted;
+    {
+        const std::lock_guard lock(mutex_);
+        converted = std::exchange(converted_, std::nullopt);
+    }
+    if (converted) {
+        if (thread_.joinable()) thread_.join();
+        converting_ = false;
+        for (const auto& t : converted->carried_tiles) say(trf("converting: carried as it is: %s", t.c_str()));
+        if (!converted->error.empty()) {
+            say(trf("converting: %s", converted->error.c_str()));
+        } else {
+            say(trf("converted: %zu tiles (%zu objects) made scenes, %zu files carried", converted->tiles, converted->objects,
+                    converted->copied));
+            std::string error;
+            if (open(converted->folder, error)) build();
+            else say(trf("converting: %s", error.c_str()));
+        }
+    }
     std::optional<project::BuildReport> finished;
     std::vector<std::string> next;
     {
@@ -301,6 +358,11 @@ void ProjectWork::update() {
 }
 
 std::string ProjectWork::status() const {
+    if (converting_) {
+        const auto total = total_.load();
+        if (total == 0) return tr("converting the route");
+        return trf("converting the route %zu / %zu", done_.load(), total);
+    }
     if (!project_) return tr("build: no project");
     if (running_) {
         const auto total = total_.load();

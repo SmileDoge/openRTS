@@ -1,6 +1,8 @@
 #include <openrts/assets/route_content.hpp>
 
 #include <openrts/assets/container.hpp>
+#include <openrts/assets/world_scene.hpp>
+#include <openrts/scene/scene_file.hpp>
 #include <openrts/core/json5.hpp>
 
 #include <condition_variable>
@@ -58,6 +60,36 @@ std::map<std::pair<const core::Vfs*, std::string>, std::weak_ptr<RouteContent>>&
     return map;
 }
 
+// A built tile scene as the placements the game reads.
+formats::WorldTile load_tile_scene(const core::Vfs& vfs, const core::VirtualPath& file, const std::pair<std::int32_t, std::int32_t> key) {
+    formats::WorldTile tile;
+    tile.tile_x = key.first;
+    tile.tile_z = key.second;
+    std::string error;
+    const auto bytes = vfs.read(file, &error);
+    if (!bytes) {
+        tile.error = file.str() + ": " + error;
+        return tile;
+    }
+    const auto c = read_container(*bytes, error);
+    if (!c) {
+        tile.error = file.str() + ": " + error;
+        return tile;
+    }
+    const auto* section = c->type == AssetType::scene ? c->find(fourcc("SCEN")) : nullptr;
+    if (!section) {
+        tile.error = file.str() + ": not a built scene";
+        return tile;
+    }
+    const auto loaded = scene::load_built_scene(
+        std::span(reinterpret_cast<const std::uint8_t*>(section->bytes.data()), section->bytes.size()), world_registry());
+    if (!loaded.ok()) {
+        tile.error = file.str() + ": " + loaded.error;
+        return tile;
+    }
+    return scene_to_world_tile(*loaded.scene, key.first, key.second);
+}
+
 } // namespace
 
 std::string world_file_name(const std::int32_t tile_x, const std::int32_t tile_z) {
@@ -111,6 +143,9 @@ struct RouteContent::Impl {
     mutable std::shared_ptr<const formats::RouteDefinition> definition;
     mutable FileStamp definition_stamp;
     mutable std::map<TileKey, core::VirtualPath> files;
+    // A built route's tiles as built scenes (Scenes/tiles/<x>_<z>.scene.json5.orc):
+    // `files` then names WORLD/w-...w for the readers, none of which is there.
+    mutable std::map<TileKey, core::VirtualPath> scenes;
 
     struct Kept {
         std::shared_ptr<const formats::WorldTile> tile;
@@ -129,12 +164,26 @@ struct RouteContent::Impl {
         scanned = true;
         scanned_generation = generation;
         files.clear();
-        if (const auto world = route.resolve(std::string_view("WORLD"))) {
+        scenes.clear();
+        const auto world = route.resolve(std::string_view("WORLD"));
+        if (const auto tiles = route.resolve(std::string_view("Scenes/tiles"))) {
+            for (const auto& entry : vfs->list(*tiles)) {
+                if (entry.directory || !std::string_view(entry.path.filename()).ends_with(".orc")) continue;
+                if (const auto key = parse_tile_scene_name(entry.path.filename())) scenes.emplace(*key, entry.path);
+            }
+        }
+        if (world) {
             for (const auto& entry : vfs->list(*world)) {
                 if (entry.directory) continue;
                 if (const auto key = formats::parse_world_tile_name(entry.path.filename())) files.emplace(*key, entry.path);
             }
         }
+        // A scene's tile under its WORLD name (no such file: the readers
+        // ask RouteContent, which reads the scene).
+        const auto world_name = world ? world : route.resolve(std::string_view("WORLD"));
+        for (const auto& [key, _] : scenes)
+            if (world_name)
+                if (const auto name = world_name->resolve(world_file_name(key.first, key.second))) files.insert_or_assign(key, *name);
         manifest = read_route_manifest(*vfs, route);
     }
 
@@ -233,10 +282,15 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
     }
     const auto key = *parsed_key;
     std::unique_lock lock(impl.mutex);
+    impl.scan();
+    // A built route's tile: its built scene.
+    std::optional<core::VirtualPath> scene_file;
+    if (const auto it = impl.scenes.find(key); it != impl.scenes.end()) scene_file = it->second;
+    const auto& source = scene_file ? *scene_file : file;
     for (;;) {
         // Another thread reading it: its result.
         impl.loaded.wait(lock, [&] { return !impl.reading.contains(key); });
-        const auto now = stamp(*impl.vfs, file);
+        const auto now = stamp(*impl.vfs, source);
         if (const auto it = impl.tiles.find(key); it != impl.tiles.end()) {
             if (it->second.stamp == now) {
                 impl.touch(key, it->second);
@@ -250,7 +304,8 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
         lock.unlock();
         std::shared_ptr<const formats::WorldTile> tile;
         try {
-            tile = std::make_shared<const formats::WorldTile>(formats::load_world_tile(*impl.vfs, file));
+            tile = std::make_shared<const formats::WorldTile>(scene_file ? load_tile_scene(*impl.vfs, *scene_file, key)
+                                                                          : formats::load_world_tile(*impl.vfs, file));
         } catch (...) {
             lock.lock();
             impl.reading.erase(key);
@@ -269,6 +324,19 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
         impl.loaded.notify_all();
         return tile;
     }
+}
+
+formats::WorldTile RouteContent::read_world_tile(const core::VirtualPath& file) const {
+    auto& impl = *impl_;
+    const auto key = formats::parse_world_tile_name(file.filename());
+    std::optional<core::VirtualPath> scene_file;
+    if (key) {
+        const std::lock_guard lock(impl.mutex);
+        impl.scan();
+        if (const auto it = impl.scenes.find(*key); it != impl.scenes.end()) scene_file = it->second;
+    }
+    if (scene_file) return load_tile_scene(*impl.vfs, *scene_file, *key);
+    return formats::load_world_tile(*impl.vfs, file);
 }
 
 formats::TrackDatabase RouteContent::track_database() const { return formats::load_track_database(*impl_->vfs, impl_->route); }

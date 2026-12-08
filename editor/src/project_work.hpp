@@ -59,6 +59,13 @@ public:
     bool create(const std::filesystem::path& folder, const std::string& name, const std::string& id, std::string& error);
     void close();
 
+    // File > Convert an RTS route: the route made a project in `folder` in
+    // the background (route_convert), then opened and built.
+    void convert(const std::string& route, const std::filesystem::path& folder, const std::string& id, bool with_mods);
+    [[nodiscard]] bool converting() const noexcept { return converting_.load(); }
+    // The installation's routes (ROUTES' folders with a .trk).
+    [[nodiscard]] std::vector<std::string> installed_routes() const;
+
     // Starts a build (none while one runs): every source, or `only`'s.
     void build(std::vector<std::string> only = {}, bool rebuild = false);
     [[nodiscard]] bool building() const noexcept { return running_.load(); }
@@ -97,7 +104,14 @@ private:
     std::string version_;
     std::optional<project::Project> project_;
     std::jthread thread_;
-    std::atomic<bool> running_{false}, cancel_{false};
+    std::atomic<bool> running_{false}, cancel_{false}, converting_{false};
+    struct Converted {
+        std::filesystem::path folder;
+        std::string error;
+        std::size_t tiles = 0, objects = 0, copied = 0;
+        std::vector<std::string> carried_tiles;
+    };
+    std::optional<Converted> converted_;
     std::atomic<std::size_t> done_{0}, total_{0};
     mutable std::mutex mutex_;
     std::optional<project::BuildReport> report_, finished_;

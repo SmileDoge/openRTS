@@ -7,7 +7,7 @@ add_library(openrts_editor STATIC
     src/assets_window.cpp
     src/project_work.cpp)
 openrts_configure_target(openrts_editor)
-target_link_libraries(openrts_editor PUBLIC openrts_ui openrts_mcp openrts_project openrts_core)
+target_link_libraries(openrts_editor PUBLIC openrts_ui openrts_mcp openrts_project openrts_route_convert openrts_core)
 if(WIN32)
     target_link_libraries(openrts_editor PRIVATE shell32)
 endif()

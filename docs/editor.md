@@ -669,6 +669,38 @@ TEXTURES with the seasons and night, TERRTEX, ENVFILES, SOUND, MATERIALS.
 - `..` references out of the route;
 - build time (ACE carried as it is keeps it short);
 - the UiD links kept right.
+**Built 2026-12-08:** `assets/world_scene.*`: the MSTS components
+(`MstsObject` kind and flags, `MstsSignal`, `MstsTransfer`, `Forest`,
+`MstsLevelCrossing`, `MstsCarSpawner`, `MstsSpeedPost`, `MstsPickup`,
+`MstsDyntrack`; with `Transform`, `MstsLink`, `Model`) and the bridge both
+ways, `world_tile_to_scene` / `scene_to_world_tile`. The build compiles
+`Scenes/**/*.scene.json5` into the route's `Scenes/…scene.json5.orc`
+(container type `scene`, section `SCEN`); `RouteContent` reads a tile from
+its built scene when there is one (`world_tile`, and `read_world_tile` for
+walks over the whole route), under its WORLD name, so every reader stays as
+it was. Moved onto `RouteContent` as well: the viewer's signals, the
+server's route, `signal-check`, `track-check`, `path-check`, `net-dump`.
+`ContentResolver` finds a built `<file>.orc`. JSON5 writes `-0` (a
+rotation's conjugate keeps its bits).
+`tools/route-convert/` (`openrts_route_convert`, `openrts-route-convert
+--root --route --project [--id] [--build]`): each parsed `.w` becomes a
+tile scene, every other file goes into `Content/` as it is (a `.w` that
+does not parse is carried too). Checked on Kuban_RTS (195 tiles, 45,553
+objects, 7105 files; 19 s to convert, 20 s to build): every tile through
+`RouteContent` equal field by field and bit for bit; `signal-check --run`,
+`track-check` and `path-check` print the same; `render-check` captures
+differ from the original by 1-9 pixels, as much as two runs of the original
+do; the server starts with the same 1953 heads. The bridge's test runs
+every tile of the installed routes (3865 tiles, 842,609 objects).
+Then, the same day: the `.trk` becomes the `Route` component of
+`Scenes/route.scene.json5` (the build writes the `.trk` of it, the blocks
+the game does not read kept as they were; all 12 installed `.trk` files
+read back the same); `.w` blocks and fields openRTS does not read
+(`VDbIdCount`, `ViewDbSphere`, `VDbId`, `StaticDetailLevel`, kinds it does
+not place) are kept as text (`MstsWorldFile`, `MstsObject.other`), the
+parser reading the same objects as before; `--with-mods` converts the route
+as the VFS shows it; "File → Convert an RTS route..." in the editor
+converts in the background, then opens and builds the project.
 
 ## Stage 3: objects and terrain together
 

@@ -1,4 +1,5 @@
 #include <openrts/assets/content_resolver.hpp>
+#include <openrts/assets/model_loader.hpp>
 
 #include <openrts/core/installation.hpp>
 
@@ -72,7 +73,7 @@ ResolutionResult ContentResolver::resolve(const AssetKind kind,
         if (!directory) continue;
         const auto candidate = directory->resolve(requested_path);
         if (!candidate) continue;
-        const bool found = vfs_->exists(*candidate);
+        const bool found = assets::exists(*vfs_, *candidate); // a built route: <file>.orc
         result.attempts.push_back({.candidate = *candidate, .found = found});
         if (found) {
             result.resolved_path = *candidate;
@@ -88,7 +89,7 @@ ResolutionResult ContentResolver::resolve_relative_to_directory(const AssetKind 
     ResolutionResult result{.requested_path = std::string(requested_path), .kind = kind};
     const auto candidate = directory.resolve(requested_path);
     if (!candidate) return result;
-    const bool found = vfs_->exists(*candidate);
+    const bool found = assets::exists(*vfs_, *candidate); // a built route: <file>.orc
     result.attempts.push_back({.candidate = *candidate, .found = found});
     if (found) result.resolved_path = *candidate;
     return result;
