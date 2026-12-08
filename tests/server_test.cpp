@@ -41,6 +41,7 @@
 #include <openrts/server/station_routes.hpp>
 #include <openrts/ui/text.hpp>
 #include <openrts/server/transport.hpp>
+#include <openrts/simulation/retarders.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
 
@@ -1327,6 +1328,77 @@ void segment_waits() {
     game.tick(now += 1.1);
     waits = told();
     check(waits && waits->empty(), "the console's list cleared");
+}
+
+// Track retarders (docs/track.md): set by the server, a console's 0x464B
+// taken (a player's not), each change to everyone, the settings in the
+// snapshot of one who joins later.
+void retarders() {
+    auto network = simulation::straight_test_track(2000.0);
+    formats::RouteRetarders route;
+    formats::RouteRetarder r;
+    r.id = 4;
+    r.name = "hump";
+    r.position = formats::RoutePosition{.z = 300.0};
+    r.max_force = 40000.0f;
+    r.points.push_back({.radius = 10.0f, .decline = 5000.0f});
+    r.points.push_back({.z = 20.0f, .radius = 10.0f, .decline = 5000.0f});
+    r.initial = {0.0f, 0.0f};
+    route.retarders.push_back(r);
+    network->set_retarders(simulation::Retarders::build(route, *network));
+    const auto setting = [&](const std::uint32_t point) { return network->retarders()->point(4, point)->setting; };
+    const auto told = [&](const std::vector<Got>& got, const std::uint32_t point, const float value) {
+        for (const auto& g : got)
+            if (g.id == P(Package::track_object_value))
+                if (const auto v = net::decode_track_object_value(g.body); v && v->object == 4 && v->index == point && v->value == value) return true;
+        return false;
+    };
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.consoles = true;
+    server::GameServer game(rec, options, *network, nullptr);
+    game.tick(0.0);
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    game.received(1, P(Package::openrts_hello), net::encode_openrts_hello());
+    game.connected(2, "127.0.0.1:2");
+    game.received(2, P(Package::console_login), login(u"DSP"));
+    take_reply(rec, 2);
+    game.received(1, P(Package::snapshot), {});
+    game.received(2, P(Package::snapshot), {});
+    rec.out[1].clear();
+    rec.out[2].clear();
+
+    std::string error;
+    check(game.set_retarder(4, 0, 75.0f, error) && setting(0) == 75.0f && setting(1) == 0.0f, "the server sets a point");
+    check(told(take(rec, 1), 0, 75.0f) && told(take(rec, 2), 0, 75.0f), "0x464B to the player and the console");
+    check(game.set_retarder(4, -1, 140.0f, error) && setting(0) == 100.0f && setting(1) == 100.0f, "every point, held to 100 %");
+    take(rec, 1);
+    take(rec, 2);
+    check(!game.set_retarder(5, 0, 10.0f, error) && !game.set_retarder(4, 2, 10.0f, error), "no such retarder or point");
+    // The console's hand (RTS's 0x464B), a player's refused.
+    game.received(2, P(Package::track_object_value), net::encode_track_object_value({.object = 4, .index = 1, .value = 30.0f}));
+    check(setting(1) == 30.0f && told(take(rec, 1), 1, 30.0f), "the console's 0x464B set and sent on");
+    take(rec, 2);
+    game.received(1, P(Package::track_object_value), net::encode_track_object_value({.object = 4, .index = 1, .value = 90.0f}));
+    check(setting(1) == 30.0f && take(rec, 1).empty() && take(rec, 2).empty(), "a player's refused");
+    // One who joins later: the snapshot has them.
+    game.connected(3, "127.0.0.1:3");
+    game.received(3, P(Package::login), login(u"Bob"));
+    take_reply(rec, 3);
+    game.received(3, P(Package::openrts_hello), net::encode_openrts_hello());
+    rec.out[3].clear();
+    game.received(3, P(Package::snapshot), {});
+    const auto read = net::read_snapshot(rec.out[3]);
+    rec.out[3].clear();
+    std::size_t found = 0;
+    for (const auto& raw : read.snapshot.other)
+        if (raw.id == P(Package::track_object_value))
+            if (const auto v = net::decode_track_object_value(raw.body); v && v->object == 4)
+                found += (v->index == 0 && v->value == 100.0f) || (v->index == 1 && v->value == 30.0f) ? 1 : 0;
+    check(read.ok() && found == 2, "the snapshot has both points as set");
 }
 
 void hand_route() {
@@ -3748,6 +3820,7 @@ int main(int argc, char** argv) {
     car_identity();
     station_segments();
     segment_waits();
+    retarders();
     hand_route();
     map_routes();
     over_tcp();

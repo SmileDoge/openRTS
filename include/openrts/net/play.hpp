@@ -353,6 +353,18 @@ struct SoundState {
 [[nodiscard]] Bytes encode_section_source(const SectionSource& source);
 [[nodiscard]] std::optional<PieceSupply> decode_piece_supply(ByteView body);
 
+// 0x464B track_object_value (RTS: both ways; from a dispatcher, to
+// everyone): a track retarder's point set (docs/reverse/track.md, "Track
+// retarders"): the .objectindex ref's ID, the point's index, its setting in
+// percent. The snapshot carries the points set (Snapshot::other).
+struct TrackObjectValue {
+    std::uint32_t object{};
+    std::uint32_t index{};
+    float value{};
+};
+[[nodiscard]] std::optional<TrackObjectValue> decode_track_object_value(ByteView body);
+[[nodiscard]] Bytes encode_track_object_value(const TrackObjectValue& value);
+
 // 0x4649 substation_load (14 bytes), to the dispatchers: what a train drew
 // from a substation phase over a window of about 2 s (rts1.exe 0x5B6030).
 struct SubstationLoadReport {

@@ -199,6 +199,19 @@ openrts_configure_target(openrts_electrification_test)
 target_link_libraries(openrts_electrification_test PRIVATE openrts_simulation openrts_formats)
 add_test(NAME openrts.electrification COMMAND openrts_electrification_test)
 
+add_executable(openrts_retarder_test retarder_test.cpp)
+openrts_configure_target(openrts_retarder_test)
+target_link_libraries(openrts_retarder_test PRIVATE openrts_simulation openrts_formats)
+add_test(NAME openrts.retarders COMMAND openrts_retarder_test)
+
+# The track map's retarder layer: pick, drag (ImGui without a window).
+if(TARGET openrts_trackmap)
+    add_executable(openrts_retarder_map_test retarder_map_test.cpp)
+    openrts_configure_target(openrts_retarder_map_test)
+    target_link_libraries(openrts_retarder_map_test PRIVATE openrts_trackmap)
+    add_test(NAME openrts.retarder_map COMMAND openrts_retarder_map_test)
+endif()
+
 add_executable(openrts_train_lights_test train_lights_test.cpp)
 openrts_configure_target(openrts_train_lights_test)
 target_link_libraries(openrts_train_lights_test PRIVATE openrts_simulation openrts_formats)
@@ -559,6 +572,12 @@ endif()
 # Chernyshevsk DC.
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.electrification COMMAND openrts_electrification_test "${OPENRTS_TEST_ROOT}")
+endif()
+
+# The installed routes' track retarders (Novokuznetsk, Stepy_Priazovya):
+# every point on the track.
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.retarders COMMAND openrts_retarder_test "${OPENRTS_TEST_ROOT}")
 endif()
 
 # The engineer on foot in the VL10k's cab: sits, stands, walks through the

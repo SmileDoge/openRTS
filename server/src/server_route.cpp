@@ -144,6 +144,13 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     if (!electrification.error.empty()) r.notes_.push_back(trf("electrification: %s", electrification.error.c_str()));
     if (electrification.has_types && electrification.has_database)
         r.electrification_ = std::make_unique<simulation::Electrification>(electrification, *r.network_);
+    // The hump's retarders (.objectindex): the server's trains feel them,
+    // the dispatchers set them.
+    if (const auto retarders = simulation::load_retarders(r.vfs_, r.route_, *r.network_); !retarders.error.empty()) {
+        r.notes_.push_back(trf("track retarders: %s", retarders.error.c_str()));
+    } else if (retarders.retarders) {
+        r.notes_.push_back(trf("track retarders: %zu, their points %zu (not on the track %zu)", retarders.retarders, retarders.points, retarders.unplaced));
+    }
 
     // The signals with their scripts; without them the server still runs
     // (the heads keep what the clients show by themselves).

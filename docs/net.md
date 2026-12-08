@@ -422,6 +422,10 @@ and start when the engineer stepped out (testers).
   `simulation::Electrification`; our electric trains' draw goes to the
   dispatchers every 2 s window as `0x4649` (substation, phase, energy,
   seconds; 14 bytes as `rts1.exe` sends them).
+- **Track retarders:** the snapshot's and play's `0x464B` (a retarder's
+  point: its `.objectindex` ref ID, the point, the setting in percent) set
+  `simulation::Retarders`; a dispatcher's console sends its own as RTS's
+  does (`track.md`, "Track retarders").
 
 **Checked against a live server** (2026-11-06, the ChS4z "1337" driven in
 openRTS, an ED9M in `rts1.exe`): the ChS4z moves, stops, raises its

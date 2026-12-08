@@ -1610,6 +1610,26 @@ std::optional<PieceSupply> decode_piece_supply(const ByteView body) {
     return x;
 }
 
+std::optional<TrackObjectValue> decode_track_object_value(const ByteView body) {
+    TrackObjectValue x;
+    if (!parse_body(body, [&](WireReader& r) {
+            x.object = r.u32();
+            x.index = r.u32();
+            x.value = r.f32();
+        })) {
+        return std::nullopt;
+    }
+    return x;
+}
+
+Bytes encode_track_object_value(const TrackObjectValue& value) {
+    WireWriter w;
+    w.u32(value.object);
+    w.u32(value.index);
+    w.f32(value.value);
+    return w.take();
+}
+
 Bytes encode_substation_load(const SubstationLoadReport& load) {
     WireWriter w;
     w.u32(load.substation);

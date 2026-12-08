@@ -172,6 +172,9 @@ public:
     // The console's: a train's name and notes for the server (0x461A), which
     // sends them to everyone.
     void send_train_names(std::uint32_t server_train, const std::u16string& name, const std::u16string& notes);
+    // The console's: a track retarder's point set (0x464B, RTS's own), which
+    // the server sends to everyone.
+    void send_retarder(std::uint32_t retarder, std::uint32_t point, float setting);
     // The TrainView train a server train is drawn as (0 none), and back.
     [[nodiscard]] std::uint64_t view_train(std::uint32_t server_train) const;
     [[nodiscard]] std::uint32_t server_train(std::uint64_t view_train) const;

@@ -748,6 +748,11 @@ public:
                                 net->send_command("substation " + std::to_string(substation) + (off ? " off" : " on"));
                             },
                             [net = net_.get()] { return net->power_loads(); });
+                        // The track retarders: the console's drag goes to the server (0x464B).
+                        if (content_.console()) track_control_->set_retarder_action(
+                            [net = net_.get()](const std::uint32_t retarder, const std::uint32_t point, const float setting) {
+                                net->send_retarder(retarder, point, setting);
+                            });
                     }
                 } else {
                     apply_snapshot(*snapshot, track_->network(), *train_);
@@ -2140,6 +2145,11 @@ public:
         for (std::uint32_t node = 0; node < network.node_count(); ++node) {
             if (const auto* junction = network.junction(node)) out << "junction=" << node << ' ' << junction->selected << '\n';
         }
+        // The track retarders' settings (%), every point.
+        if (const auto* retarders = network.retarders()) {
+            out << "@@ retarders\n";
+            for (const auto& p : retarders->points()) out << "retarder=" << p.retarder << ' ' << p.index << ' ' << p.setting << '\n';
+        }
         out << "@@ trains\n" << train_->save_game();
         if (activity_) out << "@@ activity\n" << activity_->save();
         std::ofstream output(file, std::ios::binary | std::ios::trunc);
@@ -2185,6 +2195,19 @@ public:
             if (!(fields >> node >> selected)) continue;
             const auto* junction = network.junction(node);
             if (junction && junction->selected != selected && network.throw_junction(node, selected)) ++thrown;
+        }
+        // The track retarders as saved (a save without them: as the route
+        // file has them).
+        if (auto* retarders = network.retarders()) {
+            retarders->reset();
+            std::istringstream lines(parts["retarders"]);
+            for (std::string line; std::getline(lines, line);) {
+                if (!line.starts_with("retarder=")) continue;
+                std::istringstream fields(line.substr(9));
+                std::uint32_t id{}, point{};
+                float setting{};
+                if (fields >> id >> point >> setting) retarders->set(id, point, setting);
+            }
         }
         if (const auto error = train_->load_game(parts["trains"], none_allowed); !error.empty()) return error;
         if (activity_ && parts.contains("activity")) activity_->load(parts["activity"]);
@@ -3864,6 +3887,14 @@ SceneLoadResult load_route_scene(SceneContent content, const core::VirtualPath& 
     std::string track_error;
     auto network = simulation::TrackNetwork::load(*content.vfs, route, &track_error);
     if (!network) std::cout << trf("track network not loaded: %s", track_error.c_str()) << '\n';
+    if (network) {
+        // The hump's retarders (.objectindex).
+        const auto retarders = simulation::load_retarders(*content.vfs, route, *network);
+        if (!retarders.error.empty()) std::cout << trf("track retarders: %s", retarders.error.c_str()) << '\n';
+        if (retarders.retarders)
+            std::cout << trf("track retarders: %zu, their points %zu (not on the track %zu)", retarders.retarders, retarders.points, retarders.unplaced)
+                      << '\n';
+    }
     return {.scene = std::make_unique<RouteScene>(std::move(content), route, *definition.start, definition.environments,
                                                   std::move(network))};
 }

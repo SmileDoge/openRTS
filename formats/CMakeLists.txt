@@ -15,6 +15,7 @@ add_library(openrts_formats STATIC
     src/rolling_stock.cpp
     src/cab_description.cpp
     src/electrification.cpp
+    src/object_index.cpp
     src/signal_config.cpp
     src/signal_script.cpp
     src/train_path.cpp

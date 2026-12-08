@@ -168,6 +168,12 @@ void NetSession::send_train_names(const std::uint32_t server_train, const std::u
     console_log_.push_back(trf("> train %u: name \"%s\", notes %zu characters", server_train, net::to_utf8(name).c_str(), notes.size()));
 }
 
+void NetSession::send_retarder(const std::uint32_t retarder, const std::uint32_t point, const float setting) {
+    if (!connection_) return;
+    connection_->send(net::id(net::Package::track_object_value),
+                      net::encode_track_object_value({.object = retarder, .index = point, .value = setting}));
+}
+
 void NetSession::send_chat(const net::ChatMessage& message) {
     if (connection_ && chat_server()) connection_->send(net::id(net::Package::openrts_chat), net::encode_chat(message));
 }
@@ -340,6 +346,13 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
         started_ = true;
         std::size_t junctions = 0;
         for (const auto& j : snapshot_.junctions) junctions += net::set_junction(network, j) ? 1 : 0;
+        // The track retarders as the dispatchers set them.
+        if (auto* retarders = network.retarders()) {
+            for (const auto& raw : snapshot_.other) {
+                if (raw.id != P(net::Package::track_object_value)) continue;
+                if (const auto v = net::decode_track_object_value(raw.body)) retarders->set(v->object, v->index, v->value);
+            }
+        }
         // The line as the server keeps it (the console's "Электроснабжение").
         auto& line = trains.electrification();
         for (const auto& s : snapshot_.substations) line.set_substation(s.id, (s.flags & 1u) != 0, s.voltage);
@@ -1147,6 +1160,12 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         return;
     case P(net::Package::piece_supply):
         if (const auto p = net::decode_piece_supply(body)) trains.electrification().set_piece_supply(p->node, p->piece, p->source);
+        return;
+    case P(net::Package::track_object_value):
+        // A dispatcher's hand on a track retarder (its point's setting).
+        if (const auto v = net::decode_track_object_value(body)) {
+            if (auto* retarders = network.retarders()) retarders->set(v->object, v->index, v->value);
+        }
         return;
     case P(net::Package::pause):
         if (const auto paused = net::decode_pause(body)) {

@@ -41,6 +41,8 @@ constexpr TextPair texts[] = {
     {"world: %zu models of tiles left behind let go (%zu in all; the route keeps %zu, the library %zu)",
      "мир: отпущено моделей оставшихся позади тайлов: %zu (всего %zu; маршрут держит %zu, библиотека %zu)"},
     {"cab screen texture %s: %s", "текстура экрана кабины %s: %s"},
+    {"track retarders: %s", "вагонные замедлители: %s"},
+    {"track retarders: %zu, their points %zu (not on the track %zu)", "вагонных замедлителей: %zu, их точек %zu (не на пути %zu)"},
     {"track network not loaded: %s", "путевая сеть не загружена: %s"},
 
     // viewer/src/activity_view.cpp

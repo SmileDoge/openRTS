@@ -1698,6 +1698,27 @@ void Train::step() {
             }
         }
     }
+    // Track retarders (retarders.hpp) at each car's centre: their beams
+    // squeeze the wheels' sides, friction the car feels with its brakes;
+    // after the wheels' grip above (a retarder does not stand the wheels
+    // or wear flats on them).
+    {
+        const auto* retarders = network_ ? network_->retarders() : nullptr;
+        if (retarders && retarders->active() && impl.tail) {
+            TrackTraveller at = *impl.tail;
+            const double first = length_of(cars_.back()) * 0.5;
+            double moved = 0.0;
+            for (std::size_t i = n; i-- > 0;) {
+                const double want = first + cars_[i].offset;
+                at.move(want - moved);
+                moved = want;
+                cars_[i].retarder_force = retarders->force_at(at.node(), at.offset());
+                cars_[i].brake_force += cars_[i].retarder_force;
+            }
+        } else {
+            for (auto& car : cars_) car.retarder_force = 0.0f;
+        }
+    }
 
     // 3. Air: realistic pneumatics (openRTS), or RTS's pipe and triple valves.
     if (realistic_air) {
