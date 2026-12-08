@@ -7,8 +7,11 @@
 #include <openrts/core/vfs.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
+
+#include <openrts/editor/host.hpp>
 
 namespace openrts::editor {
 
@@ -31,7 +34,31 @@ struct AssetsBrowser {
     // build or a change.
     std::vector<std::string> sources;
     std::uint64_t sources_listed_at = 0;
+    bool sources_building = false; // a build ran at the last listing
     char source_filter[128]{};
+    std::string chosen_source; // relative to Content/
+    // The project tab: a folder of Content/ at a time ("" Content itself),
+    // or (a search, "only these") the matching files of the whole project.
+    std::string source_folder;
+    bool only_problems = false;
+    std::vector<std::uint8_t> source_status; // per sources[i] (assets_window.cpp's SourceStatus)
+    std::size_t source_failed = 0, source_waiting = 0;
+    std::uint64_t sources_version = 0; // a new listing
+    struct SourceRow {
+        std::string name;
+        bool folder = false;
+        int index = -1;                      // a file's, in `sources`
+        std::size_t failed = 0, waiting = 0; // a folder's files with problems
+    };
+    std::vector<SourceRow> source_rows;
+    std::string source_rows_key; // what they were made for
+    // The chosen file's picture (3.1): the game's (Bridge::thumbnail).
+    std::function<Thumbnail(const std::string& path)> thumbnail;
+    bool previews = true;
+    float preview_width = 180.0f; // the picture's pane, dragged by its splitter
+    // A file to show in the game's files tab (MCP's asset_picture): its
+    // folder opened, it chosen, the tab brought to the front.
+    std::string reveal;
 };
 
 // With a project open: its sources (state, import again, Explorer) in a

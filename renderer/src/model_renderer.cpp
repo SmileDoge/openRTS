@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -454,7 +455,8 @@ void fill_fog_ring(Uniform& uniform, const FogRing& ring, const glm::vec3& eye) 
 constexpr std::uint64_t depth_frame_size = sizeof(glm::mat4) * (1 + max_portals) + sizeof(glm::vec4) * (max_portals + 1);
 
 [[nodiscard]] WGPURenderPipeline create_depth_pipeline(const WGPUDevice device, const WGPUPipelineLayout layout, const WGPUShaderModule shader,
-                                                       const bool shadow, const bool cutout, const bool cull, const bool portal = false) {
+                                                       const bool shadow, const bool cutout, const bool cull, const bool portal = false,
+                                                       const bool pick = false) {
     const std::array<WGPUVertexAttribute, 2> attributes{{
         {.format = WGPUVertexFormat_Float32x3, .offset = offsetof(GpuVertex, position), .shaderLocation = 0},
         {.format = WGPUVertexFormat_Float32x2, .offset = offsetof(GpuVertex, uv), .shaderLocation = 2},
@@ -485,8 +487,11 @@ constexpr std::uint64_t depth_frame_size = sizeof(glm::mat4) * (1 + max_portals)
         .depthBiasSlopeScale = shadow ? 2.0f : 0.0f,
         .depthBiasClamp = 0.0f,
     };
-    const char* entry = portal ? (cutout ? "fs_cutout_portal" : "fs_portal") : "fs_cutout";
-    const WGPUFragmentState fragment{.module = shader, .entryPoint = wgsl_name(entry), .targetCount = 0, .targets = nullptr};
+    const char* entry = pick ? (cutout ? "fs_pick_cutout" : "fs_pick") : portal ? (cutout ? "fs_cutout_portal" : "fs_portal") : "fs_cutout";
+    // The pick's id target (DepthPassKind::pick).
+    const WGPUColorTargetState id_target{.format = pick_format, .writeMask = WGPUColorWriteMask_All};
+    const WGPUFragmentState fragment{
+        .module = shader, .entryPoint = wgsl_name(entry), .targetCount = pick ? 1u : 0u, .targets = pick ? &id_target : nullptr};
     const WGPURenderPipelineDescriptor descriptor{
         .layout = layout,
         .vertex = {.module = shader, .entryPoint = wgsl_name("vs_depth"), .bufferCount = 1, .buffers = &vertex_layout},
@@ -495,7 +500,7 @@ constexpr std::uint64_t depth_frame_size = sizeof(glm::mat4) * (1 + max_portals)
                       .cullMode = cull ? WGPUCullMode_Back : WGPUCullMode_None},
         .depthStencil = &depth,
         .multisample = {.count = 1, .mask = ~0u, .alphaToCoverageEnabled = false},
-        .fragment = cutout || portal ? &fragment : nullptr,
+        .fragment = cutout || portal || pick ? &fragment : nullptr,
     };
     return wgpuDeviceCreateRenderPipeline(device, &descriptor);
 }
@@ -642,6 +647,53 @@ constexpr std::size_t shading_path_count = 2;
     return buffer;
 }
 
+// The nearest level's drawn triangles in the shape's space, at rest: what
+// a ray is tested against to choose an object by its mesh, not its box
+// (RenderModel::ray_hit). Equal points are shared: a shape repeats a point
+// for each normal and UV it has there.
+struct PickMeshBuilder {
+    struct Key {
+        std::uint32_t x{}, y{}, z{};
+        bool operator==(const Key&) const = default;
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key& k) const noexcept {
+            std::uint64_t h = k.x * 0x9E3779B97F4A7C15ull;
+            h ^= (h >> 29) + k.y * 0xBF58476D1CE4E5B9ull;
+            h ^= (h >> 31) + k.z * 0x94D049BB133111EBull;
+            return static_cast<std::size_t>(h ^ (h >> 32));
+        }
+    };
+    std::vector<glm::vec3> points;
+    std::vector<std::uint32_t> triangles;
+    std::unordered_map<Key, std::uint32_t, KeyHash> known;
+
+    std::uint32_t point(const glm::vec3& p) {
+        const Key key{std::bit_cast<std::uint32_t>(p.x + 0.0f), std::bit_cast<std::uint32_t>(p.y + 0.0f), std::bit_cast<std::uint32_t>(p.z + 0.0f)};
+        const auto [at, fresh] = known.try_emplace(key, static_cast<std::uint32_t>(points.size()));
+        if (fresh) points.push_back(p);
+        return at->second;
+    }
+
+    void add(const assets::Model& model, const assets::Draw& range, const glm::mat4& world) {
+        const auto end = (std::min)(range.first_index + range.index_count, static_cast<std::uint32_t>(model.indices.size()));
+        for (auto index = range.first_index; index + 3 <= end; index += 3) {
+            std::uint32_t corner[3];
+            bool ok = true;
+            for (int k = 0; k < 3; ++k) {
+                const auto vertex = model.indices[index + static_cast<std::uint32_t>(k)];
+                if (vertex >= model.vertices.size()) {
+                    ok = false;
+                    break;
+                }
+                corner[k] = point(glm::vec3{world * glm::vec4{to_vec3(model.vertices[vertex].position), 1.0f}});
+            }
+            if (!ok || corner[0] == corner[1] || corner[1] == corner[2] || corner[0] == corner[2]) continue;
+            triangles.insert(triangles.end(), std::begin(corner), std::end(corner));
+        }
+    }
+};
+
 struct BoundsAccumulator {
     glm::vec3 min{};
     glm::vec3 max{};
@@ -750,6 +802,8 @@ private:
 // The model generations' vertex and index buffers alive (ModelRendererStats).
 std::atomic<std::uint64_t> live_geometry_bytes{0};
 std::atomic<std::uint64_t> live_train_geometry_bytes{0};
+// The models' meshes kept for picking (RenderModel::ray_hit), in memory.
+std::atomic<std::uint64_t> live_pick_bytes{0};
 
 // openRTS (2026-11-20): the models' vertices, indices and materials in
 // shared pages, so draws of different models with the same textures share
@@ -1121,6 +1175,11 @@ struct RenderModel::Impl {
     std::uint32_t slot_count = 0;
     std::uint16_t model_flags = 0;
     ModelBounds bounds{};
+    // The nearest level's triangles in the shape's space, at rest
+    // (PickMeshBuilder): RenderModel::ray_hit.
+    std::vector<glm::vec3> pick_points;
+    std::vector<std::uint32_t> pick_triangles;
+    std::uint64_t pick_bytes = 0;
     // Distance levels (ShapeModel::level_distances); empty: one level.
     std::vector<float> level_distances;
 
@@ -1169,6 +1228,7 @@ struct RenderModel::Impl {
             if (!material_own) pools->free_materials(material_range);
             if (!unlit_own) pools->free_materials(unlit_range);
         }
+        live_pick_bytes -= pick_bytes;
     }
 };
 
@@ -1196,6 +1256,37 @@ std::vector<std::string> RenderModel::dependency_keys() const {
 
 const assets::Model* RenderModel::rig() const noexcept {
     return impl_ ? impl_->rig.get() : nullptr;
+}
+
+bool RenderModel::has_pick_mesh() const noexcept {
+    return impl_ && !impl_->pick_triangles.empty();
+}
+
+std::optional<float> RenderModel::ray_hit(const glm::vec3& origin, const glm::vec3& direction) const noexcept {
+    if (!impl_) return std::nullopt;
+    const auto& points = impl_->pick_points;
+    const auto& triangles = impl_->pick_triangles;
+    // Möller-Trumbore, both faces (a shape's single-sided parts are seen
+    // from either side through the camera as often as not).
+    std::optional<float> nearest;
+    for (std::size_t i = 0; i + 2 < triangles.size(); i += 3) {
+        const auto& a = points[triangles[i]];
+        const glm::vec3 ab = points[triangles[i + 1]] - a;
+        const glm::vec3 ac = points[triangles[i + 2]] - a;
+        const glm::vec3 p = glm::cross(direction, ac);
+        const float det = glm::dot(ab, p);
+        if (std::abs(det) < 1e-12f) continue;
+        const float inverse = 1.0f / det;
+        const glm::vec3 s = origin - a;
+        const float u = glm::dot(s, p) * inverse;
+        if (u < 0.0f || u > 1.0f) continue;
+        const glm::vec3 q = glm::cross(s, ab);
+        const float v = glm::dot(direction, q) * inverse;
+        if (v < 0.0f || u + v > 1.0f) continue;
+        const float t = glm::dot(ac, q) * inverse;
+        if (t >= 0.0f && (!nearest || t < *nearest)) nearest = t;
+    }
+    return nearest;
 }
 
 std::optional<formats::ShapeWheel> RenderModel::wheel(const std::size_t node) const noexcept {
@@ -1367,6 +1458,7 @@ struct ModelRenderer::Impl {
     // Whether depth passes are wanted this frame (set_depth_passes), and the
     // workers for the frame's per-instance data (set_task_pool).
     bool depth_passes = true;
+    bool pick_wanted = false; // set_pick
     TaskPool* pool = nullptr;
 
     // Depth-only passes: a view-projection per slot (dynamic offset).
@@ -1385,10 +1477,11 @@ struct ModelRenderer::Impl {
     WGPUBindGroup depth_binding = nullptr;
     // Shadow opaque, shadow cut-out; camera opaque, cut-out (culled), then
     // two-sided; then the camera's four again for instances seen through a
-    // portal (set_portal).
-    std::array<WGPURenderPipeline, 10> depth_pipelines{};
-    [[nodiscard]] WGPURenderPipeline depth_pipeline(const bool shadow, const bool cutout, const bool portal = false) const {
+    // portal (set_portal); then the editor's pick's four (DepthPassKind::pick).
+    std::array<WGPURenderPipeline, 14> depth_pipelines{};
+    [[nodiscard]] WGPURenderPipeline depth_pipeline(const bool shadow, const bool cutout, const bool portal = false, const bool pick = false) const {
         if (shadow) return depth_pipelines[cutout ? 1 : 0];
+        if (pick) return depth_pipelines[10 + (cutout ? 1 : 0) + (face_culling ? 0 : 2)];
         return depth_pipelines[2 + (cutout ? 1 : 0) + (face_culling ? 0 : 2) + (portal ? 4 : 0)];
     }
 
@@ -2033,6 +2126,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
     gpu.level_distances = model.level_distances;
 
     BoundsAccumulator bounds;
+    PickMeshBuilder pick;
     std::vector<WGPUTextureView> views; // per kept draw
     for (const auto& range : model.draws) {
         if (range.material >= model.materials.size()) continue;
@@ -2217,10 +2311,17 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             const bool v_inside = v_low >= -slack && v_high <= 1.0f + slack;
             draw.height.w = (u_inside ? 1.0f : 0.0f) + (v_inside ? 2.0f : 0.0f);
         }
+        if (range.level == 0) pick.add(model, range, draw.world);
         gpu.draws.push_back(draw);
         views.push_back(*view);
     }
     gpu.bounds = bounds.sphere();
+    gpu.pick_points = std::move(pick.points);
+    gpu.pick_triangles = std::move(pick.triangles);
+    gpu.pick_points.shrink_to_fit();
+    gpu.pick_triangles.shrink_to_fit();
+    gpu.pick_bytes = gpu.pick_points.size() * sizeof(glm::vec3) + gpu.pick_triangles.size() * sizeof(std::uint32_t);
+    live_pick_bytes += gpu.pick_bytes;
     if (gpu.draws.empty()) return;
     mark_labels(model, gpu.draws);
 
@@ -2372,6 +2473,10 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
         p[7] = create_depth_pipeline(device, depth_pipeline_layout, shader, false, true, true, true);
         p[8] = create_depth_pipeline(device, depth_pipeline_layout, shader, false, false, false, true);
         p[9] = create_depth_pipeline(device, depth_pipeline_layout, shader, false, true, false, true);
+        p[10] = create_depth_pipeline(device, depth_pipeline_layout, shader, false, false, true, false, true);
+        p[11] = create_depth_pipeline(device, depth_pipeline_layout, shader, false, true, true, false, true);
+        p[12] = create_depth_pipeline(device, depth_pipeline_layout, shader, false, false, false, false, true);
+        p[13] = create_depth_pipeline(device, depth_pipeline_layout, shader, false, true, false, false, true);
         wgpuShaderModuleRelease(shader);
         wgpuPipelineLayoutRelease(depth_pipeline_layout);
     }
@@ -2743,6 +2848,7 @@ ModelRendererStats ModelRenderer::stats() const {
         .rgba8_texture_bytes = rgba8_bytes,
         .geometry_bytes = live_geometry_bytes.load(),
         .train_geometry_bytes = live_train_geometry_bytes.load(),
+        .pick_mesh_bytes = live_pick_bytes.load(),
         .retired_pending = impl_->retired.pending(),
         .completed_frame = impl_->retired.completed_frame(),
         .instances = impl_->last_instances,
@@ -2999,7 +3105,7 @@ void ModelRenderer::prepare() {
     // the queue and takes each draw's own binding (binding_for may make new
     // ones, on this thread only), so a texture override does not reach a
     // cut-out's shadow.
-    const bool build_depth_batches = impl_->shading == ShadingPath::experimental && impl_->depth_passes;
+    const bool build_depth_batches = (impl_->shading == ShadingPath::experimental && impl_->depth_passes) || impl_->pick_wanted;
     const auto build_depth = [this] {
         OPENRTS_ZONE("models: depth draws");
         auto& scratch = impl_->depth_scratch;
@@ -3804,7 +3910,8 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     OPENRTS_ZONE("models: depth pass");
     if (!impl_->uploaded || impl_->depth_batches.empty() || !impl_->depth_binding) return;
     auto& impl = *impl_;
-    const bool shadow = kind != DepthPassKind::camera;
+    const bool pick = kind == DepthPassKind::pick;
+    const bool shadow = kind != DepthPassKind::camera && !pick;
     // The untraced cascades (shadows by rays): what the rays do not see
     // alone. The sun's other cascades take everything (the light shafts
     // and the glass read them; until 2026-11-30 they left out the moving
@@ -3851,15 +3958,16 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
         if ((casters == DepthCasters::still && batch.moving) || (casters == DepthCasters::moving && !batch.moving)
             || (casters == DepthCasters::trains && !batch.train))
             continue;
-        // The camera's pass: the instances without a portal, then those with one.
-        for (int with_portal = 0; with_portal < (shadow ? 1 : 2); ++with_portal) {
+        // The camera's pass: the instances without a portal, then those with
+        // one; the pick's: every one whole.
+        for (int with_portal = 0; with_portal < (shadow || pick ? 1 : 2); ++with_portal) {
             const auto first = ids.size();
             for (std::uint32_t k = batch.first; k < batch.first + batch.count; ++k) {
                 const auto instance = impl.depth_instances[k];
                 if (skip_owner != 0 && instance < impl.instance_owners.size() && impl.instance_owners[instance] == skip_owner) continue;
                 const std::int32_t code = instance < impl.instance_portals.size() ? impl.instance_portals[instance] : 0;
                 if (shadow && code > 8) continue; // his car's gangway: no shadow
-                const bool portal = !shadow && code != 0;
+                const bool portal = !shadow && !pick && code != 0;
                 if (portal != (with_portal == 1)) continue;
                 const auto& sphere = impl.instance_spheres[instance];
                 if (frustum.intersects_sphere(glm::vec3{sphere}, sphere.w)) ids.push_back({instance, batch.draw->slot});
@@ -3952,7 +4060,7 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     };
     for (std::size_t i = 0; i < runs.size(); ++i) {
         const auto& batch = *runs[i].batch;
-        const auto pipeline = impl.depth_pipeline(shadow, batch.alpha_test, runs[i].portal);
+        const auto pipeline = impl.depth_pipeline(shadow, batch.alpha_test, runs[i].portal, pick);
         if (!pipeline) {
             flush();
             continue;
@@ -3980,6 +4088,10 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     flush();
 }
 
+std::vector<std::uint32_t> ModelRenderer::instance_owners() const {
+    return impl_ ? impl_->instance_owners : std::vector<std::uint32_t>{};
+}
+
 void ModelRenderer::submit_shadow_caster(RenderModel& model, const ModelTransform& transform) {
     if (!impl_ || !model.impl_) return;
     submit(model, transform);
@@ -3988,6 +4100,10 @@ void ModelRenderer::submit_shadow_caster(RenderModel& model, const ModelTransfor
 
 void ModelRenderer::set_effects(const WGPUBindGroup effects) {
     if (impl_) impl_->effects_binding = effects;
+}
+
+void ModelRenderer::set_pick(const bool wanted) {
+    if (impl_) impl_->pick_wanted = wanted;
 }
 
 void ModelRenderer::set_depth_passes(const bool wanted) {

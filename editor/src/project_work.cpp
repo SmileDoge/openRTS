@@ -299,8 +299,12 @@ void ProjectWork::update() {
             say(trf("converted: %zu tiles (%zu objects) made scenes, %zu files carried", converted->tiles, converted->objects,
                     converted->copied));
             std::string error;
-            if (open(converted->folder, error)) build();
-            else say(trf("converting: %s", error.c_str()));
+            if (open(converted->folder, error)) {
+                build();
+                converted_now_ = true;
+            } else {
+                say(trf("converting: %s", error.c_str()));
+            }
         }
     }
     std::optional<project::BuildReport> finished;

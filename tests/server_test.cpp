@@ -44,6 +44,7 @@
 #include <openrts/simulation/retarders.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
+#include "test_temp.hpp"
 
 namespace {
 
@@ -1937,9 +1938,18 @@ void route_database() {
 void content(const std::filesystem::path& root) {
     std::string error;
     // The server's own folder for the route database it saves.
-    const auto data = std::filesystem::temp_directory_path() / "openrts_server_test";
+    const auto data = openrts::tests::test_temp_folder("openrts_server_test");
     std::error_code fs_error;
     std::filesystem::remove_all(data, fs_error);
+    // Gone when the test ends, however it ends (its name is the run's own):
+    // declared before the route, so removed after the route lets it go.
+    struct Clean {
+        std::filesystem::path folder;
+        ~Clean() {
+            std::error_code e;
+            std::filesystem::remove_all(folder, e);
+        }
+    } clean{data};
     auto route = server::ServerRoute::load(root, "kuban_rts", error, data);
     if (!route) {
         std::cout << "server content: Kuban_RTS not installed (" << error << "), skipped\n";
@@ -2726,7 +2736,7 @@ void content(const std::filesystem::path& root) {
 void session(const std::filesystem::path& root) {
     std::string error;
     std::vector<std::string> lines;
-    const auto data = std::filesystem::temp_directory_path() / "openrts_server_session_test";
+    const auto data = openrts::tests::test_temp_folder("openrts_server_session_test");
     check(!server::ServerSession::start({.root = root, .route = "no such route", .data = data, .port = 0, .local = true}, error, lines) &&
               !error.empty(),
           "a session refuses a route that is not there");

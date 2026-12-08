@@ -94,6 +94,12 @@ private:
     std::string server_message_;
     char input_[512]{};
     bool focus_input_ = false;
+    // Hidden by its window's cross (remembered, "chat_hidden"): only the
+    // last 15 s of lines and who talks show; Tab shows it again.
+    bool hidden_ = false;
+    // When it was hidden (or the game began with it hidden; < 0 not yet):
+    // "Tab: the chat" stays 10 s after it even with no lines.
+    double hidden_since_ = -1.0;
     bool settings_open_ = false;
     bool button_held_ = false;       // "Talk on the radio" held (last frame)
     bool aloud_button_held_ = false; // "Talk aloud" held

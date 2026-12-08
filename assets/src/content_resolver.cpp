@@ -55,6 +55,10 @@ ResolutionResult ContentResolver::resolve(const AssetKind kind,
     case AssetKind::shape:
         if (context.route_name) folders.push_back(folder("ROUTES", *context.route_name, "SHAPES"));
         folders.push_back(folder("GLOBAL", "SHAPES"));
+        // A route's model elsewhere in it (an openRTS project's Models/
+        // glTF: "Models/house.glb"), by its path from the route's root.
+        if (context.route_name && requested_path.find_first_of("/\\") != std::string_view::npos)
+            folders.push_back(folder("ROUTES", *context.route_name));
         break;
     case AssetKind::texture:
         if (context.route_name) folders.push_back(folder("ROUTES", *context.route_name, "TEXTURES"));

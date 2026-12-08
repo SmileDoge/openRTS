@@ -44,6 +44,12 @@ openrts_copy_wgpu_runtime(openrts_lightning_test)
 target_link_libraries(openrts_lightning_test PRIVATE openrts_renderer)
 add_test(NAME openrts.lightning COMMAND openrts_lightning_test)
 
+add_executable(openrts_snow_eddies_test snow_eddies_test.cpp)
+openrts_configure_target(openrts_snow_eddies_test)
+openrts_copy_wgpu_runtime(openrts_snow_eddies_test)
+target_link_libraries(openrts_snow_eddies_test PRIVATE openrts_renderer)
+add_test(NAME openrts.snow_eddies COMMAND openrts_snow_eddies_test)
+
 add_executable(openrts_frustum_test frustum_test.cpp)
 openrts_configure_target(openrts_frustum_test)
 openrts_copy_wgpu_runtime(openrts_frustum_test)
@@ -686,6 +692,12 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_test)
     target_link_libraries(openrts_editor_test PRIVATE openrts_editor openrts_mcp openrts_core)
     add_test(NAME openrts.editor COMMAND openrts_editor_test)
+    # Its live world (docs/editor.md 3.1): steps, undo, paste, lights.
+    add_executable(openrts_editor_world_test editor_world_test.cpp)
+    openrts_configure_target(openrts_editor_world_test)
+    target_link_libraries(openrts_editor_world_test PRIVATE openrts_editor openrts_project openrts_assets openrts_scene openrts_core)
+    target_include_directories(openrts_editor_world_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_world COMMAND openrts_editor_world_test)
 endif()
 
 add_executable(openrts_moving_cars_test moving_cars_test.cpp)
@@ -702,6 +714,12 @@ add_test(NAME openrts.asset_model COMMAND openrts_asset_model_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.asset_model COMMAND openrts_asset_model_test "${OPENRTS_TEST_ROOT}")
 endif()
+
+# The glTF importer (docs/editor.md 3.1): a small glTF made by the test.
+add_executable(openrts_gltf_import_test gltf_import_test.cpp)
+openrts_configure_target(openrts_gltf_import_test)
+target_link_libraries(openrts_gltf_import_test PRIVATE openrts_assets openrts_formats openrts_core)
+add_test(NAME openrts.gltf_import COMMAND openrts_gltf_import_test)
 
 # Projects and building them into routes (docs/editor.md, 2.3).
 add_executable(openrts_project_build_test project_build_test.cpp)

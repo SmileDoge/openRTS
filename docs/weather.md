@@ -349,6 +349,24 @@ sprites) draws its own (`renderer::WeatherParticleRenderer`):
   own, carried by the environment's lowest wind layer; on the move drawn
   out into streaks along their speed against the camera (a 1/60 s
   exposure, at most 0.8 m): at speed they fly at the eye.
+- **Snow in the wind's eddies** (2026-12-08, the World tab: "Snow whirls in
+  the wind's eddies", off by default; `--snow-eddies` for one run). Each
+  flake keeps its place and speed on the GPU (a compute pass before the
+  frame, `renderer/shaders/world/weather_flow.wgsl`; 32 bytes a flake) and
+  follows the air where it is: the wind in gusts of up to 45 % (a 64 m
+  noise carried with it), plus eddies some 8 m and 2 m across, as strong
+  as 0.3 + 0.25 × the wind and 0.15 + 0.1 × the wind m/s, carried by the
+  wind and drifting slowly so they change. The eddies are curl noise
+  (`renderer::eddy_noise`: the curl of three repeating gradient noises in
+  a 32³ texture), so the air neither gathers nor thins and the flakes do
+  not clump. Each flake catches up with the air in 0.15–0.45 s (its own
+  weight) and still tumbles a little: the flakes cross each other's paths
+  and swirl instead of all sliding one way. The field is the world's (the
+  box wraps round the eye as before; the scene's origin moving keeps them
+  in place). Some 0.02 ms of the GPU at RTS's density on an RTX 4070 Ti
+  SUPER (the GPU passes: "snow in the wind's eddies"); a blizzard's
+  300 000 at the widest reach more. Off: the flakes made from their index
+  and the clock, as above.
 - **The lamps' beams.** The nearest four cones (headlights, searchlights,
   a mast's floodlight; `extra_light_cone`, reach at least 5 m) whose beam
   reaches the box light the drops and flakes inside them in their colour,

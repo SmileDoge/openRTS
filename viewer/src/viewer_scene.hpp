@@ -5,10 +5,13 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 #include <string_view>
 
+#include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -21,6 +24,7 @@
 #include <openrts/net/connection.hpp>
 #include <openrts/net/snapshot.hpp>
 #include <openrts/renderer/model_renderer.hpp>
+#include <openrts/renderer/route_streamer.hpp>
 #include <openrts/renderer/rts_sky.hpp>
 #include <openrts/renderer/light_shafts.hpp>
 #include <openrts/renderer/scene_effects.hpp>
@@ -28,6 +32,14 @@
 #include "key_repeat.hpp"
 
 #include "camera.hpp"
+
+namespace openrts::editor {
+class UndoStack;
+}
+
+namespace openrts::assets {
+class RouteContent;
+}
 
 namespace openrts::viewer {
 
@@ -101,6 +113,25 @@ struct WorldLine {
 };
 
 // Keys the scene reacts to this frame (edges are "pressed this frame").
+
+// A world object the scene draws: its world file's tile and UiD.
+struct EditorObjectId {
+    std::int32_t tile_x{};
+    std::int32_t tile_z{};
+    std::uint32_t uid{};
+};
+
+// A chosen object's frame (the map editor's, 3.1): a world object's box by
+// its model, else a small cross at its place.
+struct EditorMark {
+    std::int32_t tile_x{};
+    std::int32_t tile_z{};
+    std::uint32_t uid{}; // 0: not a world object
+    formats::RoutePosition place;
+    glm::quat rotation = glm::identity<glm::quat>();
+    glm::vec3 scale{1.0f};
+    bool active = false;
+};
 
 struct SceneInput {
     // The eye the train's lights are seen from (--capture-camera, whose
@@ -205,6 +236,15 @@ struct SceneInput {
     // -1 none; its World/Local.
     int editor_lamp_gizmo = -1;
     bool editor_world_axes = true;
+    // The editor's live world (docs/editor.md 3.1): its own Hierarchy and
+    // Inspector (the inspector's tree off, its properties the Model window
+    // of `editor_active_object`), the chosen objects' frames.
+    bool editor_objects = false;
+    std::optional<std::tuple<std::int32_t, std::int32_t, std::uint32_t>> editor_active_object;
+    // Its undo stack (the inspector's lamps' steps on it too); none without
+    // a project.
+    editor::UndoStack* editor_undo = nullptr;
+    std::vector<EditorMark> editor_marks;
 };
 
 // Lighting and background colour the scene wants for the current frame.
@@ -388,10 +428,26 @@ public:
     // The map editor (docs/editor.md): the files the scene reads (its Assets
     // window; null: none), the inspector's chosen object ("": nothing).
     [[nodiscard]] virtual const core::Vfs* vfs() const { return nullptr; }
+    // The same, shared (a worker thread reading it keeps it).
+    [[nodiscard]] virtual std::shared_ptr<const core::Vfs> shared_vfs() const { return nullptr; }
     [[nodiscard]] virtual std::string editor_selection() const { return {}; }
     // The map editor's Map tab asked the Edit camera to a point (scene
     // coordinates, y the ground's): once, then nothing till asked again.
     [[nodiscard]] virtual std::optional<glm::vec3> take_editor_teleport() { return std::nullopt; }
+    // The map editor's live world (docs/editor.md 3.1): the route's shared
+    // content (its live tiles the editor's), the editor's changes to the
+    // world's objects (the streamer moves, adds or removes them; generated
+    // models built again), the objects drawn by index (a pick's owner - 1),
+    // the ground's height under a point, the track nearest one (its point
+    // and heading), a world object's model box (its own axes).
+    [[nodiscard]] virtual std::shared_ptr<assets::RouteContent> editor_route_content() const { return nullptr; }
+    virtual void apply_editor_changes(std::span<const renderer::StreamedChange>) {}
+    [[nodiscard]] virtual std::vector<EditorObjectId> editor_object_ids() const { return {}; }
+    [[nodiscard]] virtual std::optional<float> editor_ground(const glm::vec3& /*local*/) const { return std::nullopt; }
+    [[nodiscard]] virtual std::optional<std::pair<glm::vec3, float>> editor_track_near(const glm::vec3& /*local*/, float /*metres*/) const {
+        return std::nullopt;
+    }
+    [[nodiscard]] virtual std::optional<std::pair<glm::vec3, glm::vec3>> editor_model_box(const EditorObjectId&) const { return std::nullopt; }
     // The start's loading, as the last update left it.
     [[nodiscard]] virtual SceneLoading loading() const { return {}; }
     // For the Discord profile, asked about once a second; none: nothing shown.

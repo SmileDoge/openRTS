@@ -1,4 +1,5 @@
 #include <openrts/assets/model_loader.hpp>
+#include <openrts/assets/gltf_import.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -101,12 +102,15 @@ std::optional<core::Hash128> msts_shape_key(const core::Vfs& vfs, const core::Vi
 
 LoadedModel load_msts_shape(const core::Vfs& vfs, const core::VirtualPath& shape) {
     LoadedModel result;
+    const auto kind = core::fold_case(shape.extension());
+    const bool gltf = kind == ".gltf" || kind == ".glb";
     // 1. Built beside it.
     if (const auto built = locate(vfs, shape); built != shape) {
         std::string error;
         if (const auto bytes = vfs.read(built)) {
             if (const auto c = read_container(*bytes, error);
-                c && c->importer == "msts_shape" && c->importer_version == msts_shape_importer_version) {
+                c && ((c->importer == "msts_shape" && c->importer_version == msts_shape_importer_version)
+                      || (c->importer == "gltf" && c->importer_version == gltf_importer_version))) {
                 if (auto model = model_from_container(*c, error); model && model->ok()) {
                     result.model = std::move(*model);
                     result.from = LoadedModel::From::built;
@@ -114,6 +118,24 @@ LoadedModel load_msts_shape(const core::Vfs& vfs, const core::VirtualPath& shape
                 }
             }
         }
+    }
+    // A glTF not built: imported as it is (its .bin and images beside it;
+    // the images it carries are not drawn until a build writes them out).
+    if (gltf) {
+        const auto bytes = vfs.read(shape);
+        if (!bytes) {
+            result.model.error = "cannot read " + shape.str();
+            return result;
+        }
+        const auto folder = shape.parent();
+        auto imported = import_gltf(*bytes, shape.filename(), [&](const std::string_view uri) -> std::optional<std::string> {
+            const auto path = folder.resolve(uri);
+            if (!path) return std::nullopt;
+            return vfs.read(*path);
+        });
+        result.model = std::move(imported.model);
+        result.model.origin.source = shape.key();
+        return result;
     }
     // 2. The cache.
     const auto directory = model_cache_directory();

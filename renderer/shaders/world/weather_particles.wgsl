@@ -13,8 +13,11 @@ struct Uniform {
     origin: vec4<f32>,
     lamps: array<vec4<f32>, 24>, // per lamp: apex, reach; axis, tangent (< 0: a sphere); colour
     lamp_count: vec4<f32>,
+    mode: vec4<f32>, // x 1: snow in the wind's eddies, its flakes kept (weather_flow.wgsl)
 };
 @group(0) @binding(0) var<uniform> u: Uniform;
+// Snow in the wind's eddies: each flake's place (w 1 once made) and speed.
+@group(0) @binding(1) var<storage, read> flakes: array<vec4<f32>>;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
@@ -65,7 +68,20 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
         v.y = v.y - (7.0 + 2.5 * h.w);
     }
     let raw = h.xyz * box + v * t + drift - u.origin.xyz;
-    let p = u.eye.xyz + (fract((raw - u.eye.xyz) / box) - vec3<f32>(0.5)) * box;
+    var p = u.eye.xyz + (fract((raw - u.eye.xyz) / box) - vec3<f32>(0.5)) * box;
+    // Snow in the wind's eddies: where the air has carried it, at its speed
+    // (its tumbling in it).
+    if (snow && u.mode.x > 0.5) {
+        let kept = flakes[2u * i];
+        if (kept.w < 0.5) {
+            out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+            out.alpha = 0.0;
+            return out;
+        }
+        p = kept.xyz;
+        v = flakes[2u * i + 1u].xyz;
+        drift_v = vec3<f32>(0.0);
+    }
     let rel = v - u.eye_vel.xyz;
     // Fading in near the eye and out at the box's edge.
     let away = length(p - u.eye.xyz);

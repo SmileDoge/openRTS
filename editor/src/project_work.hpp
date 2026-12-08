@@ -63,6 +63,8 @@ public:
     // the background (route_convert), then opened and built.
     void convert(const std::string& route, const std::filesystem::path& folder, const std::string& id, bool with_mods);
     [[nodiscard]] bool converting() const noexcept { return converting_.load(); }
+    // A conversion just ended with its project open (once).
+    [[nodiscard]] bool take_converted() noexcept { return std::exchange(converted_now_, false); }
     // The installation's routes (ROUTES' folders with a .trk).
     [[nodiscard]] std::vector<std::string> installed_routes() const;
 
@@ -112,6 +114,7 @@ private:
         std::vector<std::string> carried_tiles;
     };
     std::optional<Converted> converted_;
+    bool converted_now_ = false;
     std::atomic<std::size_t> done_{0}, total_{0};
     mutable std::mutex mutex_;
     std::optional<project::BuildReport> report_, finished_;

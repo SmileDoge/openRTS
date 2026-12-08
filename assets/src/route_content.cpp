@@ -156,6 +156,19 @@ struct RouteContent::Impl {
     mutable std::list<TileKey> uses; // the latest first
     mutable std::set<TileKey> reading;
     mutable Stats stats;
+    // The editor's live tiles (set_live).
+    bool live = false;
+    std::map<TileKey, std::shared_ptr<const formats::WorldTile>> live_tiles;
+    std::uint64_t revision = 0;
+
+    // A live tile's WORLD name listed.
+    void list_live() const {
+        const auto world_name = route.resolve(std::string_view("WORLD"));
+        if (!world_name) return;
+        for (const auto& [key, _] : live_tiles)
+            if (!files.contains(key))
+                if (const auto name = world_name->resolve(world_file_name(key.first, key.second))) files.emplace(key, *name);
+    }
 
     // The listing and the manifest, again when the VFS changed.
     void scan() const {
@@ -185,6 +198,7 @@ struct RouteContent::Impl {
             if (world_name)
                 if (const auto name = world_name->resolve(world_file_name(key.first, key.second))) files.insert_or_assign(key, *name);
         manifest = read_route_manifest(*vfs, route);
+        list_live();
     }
 
     void touch(const TileKey key, Kept& kept) const {
@@ -223,7 +237,41 @@ std::shared_ptr<RouteContent> RouteContent::for_world_file(const core::Vfs& vfs,
 
 const core::VirtualPath& RouteContent::route() const noexcept { return impl_->route; }
 
-RouteContent::Kind RouteContent::kind() const { return manifest() ? Kind::openrts : Kind::msts; }
+RouteContent::Kind RouteContent::kind() const {
+    if (live()) return Kind::live;
+    return manifest() ? Kind::openrts : Kind::msts;
+}
+
+void RouteContent::set_live(const bool on) {
+    const std::lock_guard lock(impl_->mutex);
+    if (impl_->live == on) return;
+    impl_->live = on;
+    if (!on) impl_->live_tiles.clear();
+    impl_->scanned = false;
+    ++impl_->revision;
+}
+
+void RouteContent::set_live_tile(const std::int32_t tile_x, const std::int32_t tile_z, std::shared_ptr<const formats::WorldTile> tile) {
+    const std::lock_guard lock(impl_->mutex);
+    if (!impl_->live) return;
+    impl_->scan();
+    if (tile) impl_->live_tiles[{tile_x, tile_z}] = std::move(tile);
+    else impl_->live_tiles.erase({tile_x, tile_z});
+    impl_->list_live();
+    ++impl_->revision;
+}
+
+void RouteContent::clear_live() { set_live(false); }
+
+bool RouteContent::live() const {
+    const std::lock_guard lock(impl_->mutex);
+    return impl_->live;
+}
+
+std::uint64_t RouteContent::revision() const {
+    const std::lock_guard lock(impl_->mutex);
+    return impl_->revision;
+}
 
 const std::optional<RouteManifestInfo>& RouteContent::manifest() const {
     const std::lock_guard lock(impl_->mutex);
@@ -283,6 +331,9 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
     const auto key = *parsed_key;
     std::unique_lock lock(impl.mutex);
     impl.scan();
+    // The editor's own.
+    if (impl.live)
+        if (const auto it = impl.live_tiles.find(key); it != impl.live_tiles.end()) return it->second;
     // A built route's tile: its built scene.
     std::optional<core::VirtualPath> scene_file;
     if (const auto it = impl.scenes.find(key); it != impl.scenes.end()) scene_file = it->second;
@@ -333,6 +384,8 @@ formats::WorldTile RouteContent::read_world_tile(const core::VirtualPath& file) 
     if (key) {
         const std::lock_guard lock(impl.mutex);
         impl.scan();
+        if (impl.live)
+            if (const auto it = impl.live_tiles.find(*key); it != impl.live_tiles.end()) return *it->second;
         if (const auto it = impl.scenes.find(*key); it != impl.scenes.end()) scene_file = it->second;
     }
     if (scene_file) return load_tile_scene(*impl.vfs, *scene_file, *key);

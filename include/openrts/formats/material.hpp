@@ -100,7 +100,7 @@ struct MaterialPatch {
 };
 
 // Where a field of a primitive's material came from.
-enum class MaterialLayer : std::uint8_t { rts, texture, texture_variant, shape, inspector };
+enum class MaterialLayer : std::uint8_t { rts, texture, texture_variant, shape, inspector, model };
 [[nodiscard]] const char* layer_name(MaterialLayer layer) noexcept;
 
 // A primitive's material, every field set.

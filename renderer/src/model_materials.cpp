@@ -179,7 +179,7 @@ std::optional<Rgba> decode_map(const core::Vfs& vfs, const core::VirtualPath& fi
         return std::nullopt;
     }
     // Through openRTS's textures (a built route keeps only `<file>.orc`).
-    if (extension == ".png" || extension == ".ace") {
+    if (extension == ".png" || extension == ".ace" || extension == ".jpg" || extension == ".jpeg" || extension == ".tga" || extension == ".bmp") {
         auto ace = assets::load_texture_image(vfs, file);
         if (!ace.ok()) {
             error = file.str() + ": " + ace.error;
@@ -187,7 +187,7 @@ std::optional<Rgba> decode_map(const core::Vfs& vfs, const core::VirtualPath& fi
         }
         return Rgba{ace.image->width, ace.image->height, std::move(ace.image->pixels)};
     }
-    error = file.str() + ": a map is read from PNG or ACE (" + std::string(file.extension()) + " is not read yet)";
+    error = file.str() + ": a map is read from PNG, JPEG, TGA, BMP or ACE (" + std::string(file.extension()) + " is not read yet)";
     return std::nullopt;
 }
 
@@ -595,8 +595,18 @@ void load_model_materials(const core::Vfs& vfs, StreamedModelAsset& asset, Textu
         }
     }
 
+    // The model's own (a glTF's metallic-roughness): its maps named from
+    // the model's file.
+    std::vector<formats::MaterialPatch> own(model.material_patches.size());
+    for (std::size_t p = 0; p < own.size(); ++p) {
+        own[p] = model.material_patches[p];
+        for (auto* map : {&own[p].base_color, &own[p].orm, &own[p].ao_map, &own[p].roughness_map, &own[p].metallic_map, &own[p].normal,
+                          &own[p].emissive, &own[p].height, &own[p].snow})
+            if (*map && (*map)->from.empty()) (*map)->from = asset.source_path.str();
+    }
     const bool any = std::any_of(by_image.begin(), by_image.end(), [](const auto& layers) { return !layers.empty(); })
-        || std::any_of(entries_of.begin(), entries_of.end(), [](const auto& list) { return !list.empty(); });
+        || std::any_of(entries_of.begin(), entries_of.end(), [](const auto& list) { return !list.empty(); })
+        || std::any_of(own.begin(), own.end(), [](const auto& patch) { return !patch.empty(); });
     if (any) {
         asset.materials.resize(model.materials.size());
         std::map<std::string, std::int32_t> map_index;
@@ -633,9 +643,10 @@ void load_model_materials(const core::Vfs& vfs, StreamedModelAsset& asset, Textu
         for (std::size_t p = 0; p < model.materials.size(); ++p) {
             auto& out = asset.materials[p];
             const auto& signature = signatures[p];
+            if (p < own.size() && !own[p].empty()) out.layers.emplace_back(formats::MaterialLayer::model, own[p]);
             if (const auto* drawn = model.materials[p].drawn_texture()) {
                 const auto image = drawn->image;
-                if (image < by_image.size()) out.layers = by_image[image];
+                if (image < by_image.size()) out.layers.insert(out.layers.end(), by_image[image].begin(), by_image[image].end());
             }
             for (const auto e : entries_of[p])
                 out.layers.emplace_back(held ? formats::MaterialLayer::inspector : formats::MaterialLayer::shape, shape_file.primitives[e].patch);

@@ -37,6 +37,7 @@ const char* gpu_pass_name(const GpuPass pass) noexcept {
     case GpuPass::ray_sky: return "sky by rays";
     case GpuPass::ray_sky_denoise: return "rays' denoiser";
     case GpuPass::light_kept: return "light kept for rays";
+    case GpuPass::snow_eddies: return "snow in the wind's eddies";
     case GpuPass::count: break;
     }
     return "";

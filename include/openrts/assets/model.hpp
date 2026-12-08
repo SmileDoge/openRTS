@@ -118,6 +118,11 @@ struct Model {
     // materials with a normal map; empty without one.
     std::vector<std::array<float, 4>> tangents;
     ModelDescription description;
+    // The model's own PBR materials by material (a glTF's metallic-roughness;
+    // empty for an MSTS shape): the lowest layer over RTS's, under the
+    // texture's and the shape's material files. A map's `from` empty: the
+    // model's own file names it (its folder resolves the path).
+    std::vector<formats::MaterialPatch> material_patches;
     ModelOrigin origin;
     std::string error;
 

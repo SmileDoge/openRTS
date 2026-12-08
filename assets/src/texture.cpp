@@ -40,6 +40,7 @@ Texture import_image(const std::string_view bytes, const std::string_view extens
     if (kind == ".png") decoded = formats::decode_png(bytes);
     else if (kind == ".bmp") decoded = formats::decode_bmp(bytes);
     else if (kind == ".tga") decoded = formats::decode_tga(bytes);
+    else if (kind == ".jpg" || kind == ".jpeg") decoded = formats::decode_jpeg(bytes);
     else {
         texture.error = "not an image openRTS reads: " + std::string(extension);
         return texture;
@@ -56,7 +57,7 @@ Texture import_image(const std::string_view bytes, const std::string_view extens
 
 bool texture_source(const std::string_view extension) {
     const auto kind = lower(extension);
-    return kind == ".ace" || kind == ".png" || kind == ".bmp" || kind == ".tga";
+    return kind == ".ace" || kind == ".png" || kind == ".bmp" || kind == ".tga" || kind == ".jpg" || kind == ".jpeg";
 }
 
 Texture load_texture(const core::Vfs& vfs, const core::VirtualPath& path) {
@@ -75,9 +76,9 @@ Texture load_texture(const core::Vfs& vfs, const core::VirtualPath& path) {
         failed.error = error.empty() ? "cannot read " + path.str() : error;
         return failed;
     }
-    // PNG, BMP, TGA by their names; anything else is read as ACE, as before.
+    // PNG, BMP, TGA, JPEG by their names; anything else is read as ACE, as before.
     const auto kind = lower(path.extension());
-    auto texture = kind == ".png" || kind == ".bmp" || kind == ".tga" ? import_image(*bytes, kind) : import_ace(*bytes);
+    auto texture = kind == ".png" || kind == ".bmp" || kind == ".tga" || kind == ".jpg" || kind == ".jpeg" ? import_image(*bytes, kind) : import_ace(*bytes);
     texture.origin.source = path.key();
     return texture;
 }

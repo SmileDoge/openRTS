@@ -1,8 +1,12 @@
 #include <openrts/assets/world_scene.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <sstream>
+
+#include <glm/trigonometric.hpp>
 
 namespace openrts::assets {
 
@@ -322,19 +326,63 @@ formats::WorldTile scene_to_world_tile(const scene::Scene& scene, const std::int
     for (const auto* object : objects) {
         if (const auto* file = object->get<MstsWorldFile>())
             tile.other_blocks.insert(tile.other_blocks.end(), file->other.begin(), file->other.end());
-        const auto* msts = object->get<MstsObject>();
-        if (!msts || !object->active) continue;
+        if (auto p = placement_of(*object, tile_x, tile_z)) tile.objects.push_back(std::move(*p));
+    }
+    return tile;
+}
+
+bool tied_to_track(const WorldObjectKind kind) noexcept {
+    switch (kind) {
+    case WorldObjectKind::track:
+    case WorldObjectKind::signal:
+    case WorldObjectKind::speed_post:
+    case WorldObjectKind::level_crossing:
+    case WorldObjectKind::pickup:
+    case WorldObjectKind::car_spawner:
+    case WorldObjectKind::dynamic_track:
+        return true;
+    default:
+        return false;
+    }
+}
+
+formats::ShapeLight shape_light(const scene::Light& light, const std::string& name) {
+    formats::ShapeLight lamp;
+    const float reach = (std::max)(light.range, 0.1f);
+    const bool cone = light.kind == scene::LightKind::cone;
+    // A cone along the object's +Z; a sphere's reach below it.
+    lamp.points_to = cone ? std::array{0.0f, 0.0f, reach} : std::array{0.0f, -reach, 0.0f};
+    const float spread = cone ? reach * std::tan(glm::radians(std::clamp(light.half_angle, 0.5f, 89.0f))) : reach;
+    lamp.radius = {spread, spread};
+    const auto byte = [&](const float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v * light.intensity, 0.0f, 1.0f) * 255.0f)); };
+    lamp.colour = 0xFF000000u | byte(light.colour.r) << 16 | byte(light.colour.g) << 8 | byte(light.colour.b);
+    lamp.flags = cone ? "light_cone running" : "light_sphere running";
+    lamp.name = name;
+    return lamp;
+}
+
+std::optional<WorldObjectPlacement> placement_of(const scene::Object& object, const std::int32_t tile_x, const std::int32_t tile_z) {
+    const auto* msts = object.get<MstsObject>();
+    const auto* light = object.get<scene::Light>();
+    if ((!msts && !light) || !object.active_in_hierarchy()) return std::nullopt;
+    {
         WorldObjectPlacement p;
-        p.kind = msts->kind;
-        p.static_flags = msts->static_flags;
-        p.collide_flags = msts->collide_flags;
-        p.other_fields = msts->other;
-        const auto& t = object->transform();
-        p.position.x = t.position.x;
-        p.position.y = t.position.y;
-        p.position.z = t.position.z;
-        p.rotation = {-t.rotation.x, -t.rotation.y, -t.rotation.z, t.rotation.w};
-        if (const auto* link = object->get<scene::MstsLink>()) {
+        if (msts) {
+            p.kind = msts->kind;
+            p.static_flags = msts->static_flags;
+            p.collide_flags = msts->collide_flags;
+            p.other_fields = msts->other;
+        }
+        if (light) p.lights.push_back(shape_light(*light, object.name));
+        // A root's own transform, to the bit; under a parent, with its.
+        const auto pose = object.parent() ? scene::world_pose(object)
+                                          : scene::Pose{object.transform().position, object.transform().rotation, object.transform().scale};
+        p.position.x = pose.position.x;
+        p.position.y = pose.position.y;
+        p.position.z = pose.position.z;
+        p.rotation = {-pose.rotation.x, -pose.rotation.y, -pose.rotation.z, pose.rotation.w};
+        p.scale = {pose.scale.x, pose.scale.y, pose.scale.z};
+        if (const auto* link = object.get<scene::MstsLink>()) {
             p.position.tile_x = link->tile_x;
             p.position.tile_z = link->tile_z;
             p.uid = link->uid;
@@ -342,16 +390,16 @@ formats::WorldTile scene_to_world_tile(const scene::Scene& scene, const std::int
             p.position.tile_x = tile_x;
             p.position.tile_z = tile_z;
         }
-        if (const auto* model = object->get<scene::Model>()) p.shape_file = from_utf8(model->file.path);
-        if (const auto* s = object->get<MstsSignal>()) {
+        if (const auto* model = object.get<scene::Model>(); model && msts) p.shape_file = from_utf8(model->file.path);
+        if (const auto* s = object.get<MstsSignal>()) {
             p.signal_sub_objects = s->sub_objects;
             for (const auto& u : s->units) p.signal_units.push_back({u.sub_object, u.track_item});
         }
-        if (const auto* s = object->get<MstsTransfer>()) {
+        if (const auto* s = object.get<MstsTransfer>()) {
             p.transfer_width = s->width;
             p.transfer_height = s->height;
         }
-        if (const auto* s = object->get<Forest>()) {
+        if (const auto* s = object.get<Forest>()) {
             p.tree_texture = s->tree_texture;
             p.forest_area = s->area;
             p.scale_range = s->scale_range;
@@ -359,7 +407,7 @@ formats::WorldTile scene_to_world_tile(const scene::Scene& scene, const std::int
             p.tree_size = s->tree_size;
             p.forest_complete = s->complete;
         }
-        if (const auto* s = object->get<MstsLevelCrossing>()) {
+        if (const auto* s = object.get<MstsLevelCrossing>()) {
             p.crossing_parameters = s->parameters;
             p.crash_probability = s->crash_probability;
             p.crossing_flags = s->flags;
@@ -368,29 +416,28 @@ formats::WorldTile scene_to_world_tile(const scene::Scene& scene, const std::int
             p.rail_items = s->rail_items;
             p.road_items = s->road_items;
         }
-        if (const auto* s = object->get<MstsCarSpawner>()) {
+        if (const auto* s = object.get<MstsCarSpawner>()) {
             p.car_frequency = s->frequency;
             p.car_average_speed = s->average_speed;
             p.road_items = s->road_items;
         }
-        if (const auto* s = object->get<MstsSpeedPost>()) {
+        if (const auto* s = object.get<MstsSpeedPost>()) {
             p.speed_digit_texture = s->digit_texture;
             for (const auto& sign : s->signs) p.speed_signs.push_back({sign.x, sign.y, sign.z, sign.turn});
             p.speed_text_size = s->text_size;
         }
-        if (const auto* s = object->get<MstsPickup>()) {
+        if (const auto* s = object.get<MstsPickup>()) {
             p.pickup_type = s->type;
             p.pickup_type_value = s->type_value;
             p.pickup_speed_range = s->speed_range;
             p.pickup_capacity = s->capacity;
         }
-        if (const auto* s = object->get<MstsDyntrack>()) {
+        if (const auto* s = object.get<MstsDyntrack>()) {
             for (const auto& d : s->sections) p.dynamic_track.push_back({d.curved, d.section, d.a, d.b});
             p.elevation = s->elevation;
         }
-        tile.objects.push_back(std::move(p));
+        return p;
     }
-    return tile;
 }
 
 std::string tile_scene_name(const std::int32_t tile_x, const std::int32_t tile_z) {
@@ -449,6 +496,7 @@ bool same_placement(const WorldObjectPlacement& a, const WorldObjectPlacement& b
     check(a.position.tile_x == b.position.tile_x && a.position.tile_z == b.position.tile_z, "tile");
     check(bits(a.position.x, b.position.x) && bits(a.position.y, b.position.y) && bits(a.position.z, b.position.z), "position");
     check(bits(a.rotation, b.rotation), "rotation");
+    check(bits(a.scale, b.scale), "scale");
     check(a.signal_sub_objects == b.signal_sub_objects, "signal_sub_objects");
     check(a.signal_units.size() == b.signal_units.size()
               && std::equal(a.signal_units.begin(), a.signal_units.end(), b.signal_units.begin(),
@@ -478,6 +526,7 @@ bool same_placement(const WorldObjectPlacement& a, const WorldObjectPlacement& b
               && bits(a.elevation, b.elevation),
           "dynamic_track");
     check(a.other_fields == b.other_fields, "other_fields");
+    check(a.lights == b.lights, "lights");
     if (what) *what = diff.str();
     return diff.tellp() == 0;
 }

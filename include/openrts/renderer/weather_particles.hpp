@@ -10,7 +10,9 @@
 //   Far, a streak thinner than a pixel keeps one pixel and its light shrinks
 //   with it (no shimmer).
 // - Snow: soft round flakes, tumbling as they fall slowly, carried by the
-//   wind; on the move drawn out into streaks (a 1/60 s exposure).
+//   wind; on the move drawn out into streaks (a 1/60 s exposure). With
+//   snow_eddies() each flake is kept on the GPU instead and moved by the
+//   wind's eddies (update(), weather_flow.wgsl).
 //
 // Both lit by the scene's light and the nearest headlights' beams, depth-tested without writing depth (a cab's
 // walls, a tunnel's roof hide them), blended over the frame.
@@ -20,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -45,6 +48,22 @@ inline float& precipitation_reach() {
     static float reach = 30.0f;
     return reach;
 }
+// Snow carried by the wind's eddies (off by default; the World tab): each
+// flake keeps its place and speed on the GPU and follows the air where it
+// is, the wind in gusts that travel with it and eddies of some 8 m and 2 m
+// (curl noise: the air neither gathers nor thins, so the flakes do not
+// clump), each flake catching up with the air at its own pace. Off: the
+// flakes are made from their index and the clock, all carried alike.
+inline bool& snow_eddies() {
+    static bool on = false;
+    return on;
+}
+
+// The eddies' field (snow_eddies), `size`³ texels a side, repeating: each
+// texel's xyz the air's eddying speed (the curl of three gradient noises:
+// no divergence; its mean square 1), w the gusts' noise (-1..1).
+// Its texel is 1 m for the large eddies; the renderer packs it to 8 bits.
+[[nodiscard]] std::vector<glm::vec4> eddy_noise(std::uint32_t size);
 
 // A headlight's or searchlight's beam lighting the falling drops and
 // flakes (ExtraLightCone, its colour as the light's, display 0..1); or a
@@ -59,6 +78,7 @@ struct ParticleLamp {
 struct WeatherParticles {
     float amount{};          // 0..3: RTS's density 1, a storm more, a blizzard 3
     bool snow = false;
+    bool eddies = false;     // snow_eddies() this frame (snow only)
     glm::vec3 wind{};        // m/s, world
     glm::vec3 eye{};         // scene
     glm::vec3 eye_velocity{}; // m/s, the camera's (a train's cab moving with it)
@@ -87,6 +107,10 @@ public:
     WeatherParticleRenderer& operator=(const WeatherParticleRenderer&) = delete;
 
     [[nodiscard]] bool ready() const noexcept;
+    // Snow in the wind's eddies (weather.eddies): the flakes moved by the
+    // time since the last call (a compute pass into `encoder`, before the
+    // frame's passes that draw them). Nothing for rain or without eddies.
+    void update(WGPUCommandEncoder encoder, const WeatherParticles& weather);
     // `single_sample`: into a one-sample frame of the target format over
     // the camera's depth pre-pass (an upscaler's output: DLAA), not the
     // scene's pass.

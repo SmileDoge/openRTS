@@ -38,6 +38,9 @@ public:
     // `amount` 0..2 (RTS's precipitation density 1; a thunderstorm's more); `light` the scene's
     // light on a surface facing up (RGBA).
     void update(float elapsed, const glm::vec3& eye, const glm::vec3& right, float amount, const glm::vec4& light);
+    // Before the frame's passes: snow in the wind's eddies moved
+    // (renderer::snow_eddies; nothing otherwise).
+    void simulate(WGPUCommandEncoder encoder);
     // `single_sample`: openRTS's own drops over DLAA's output (one sample,
     // the camera's depth pre-pass); RTS's sprites never so.
     void render(WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view, float viewport_height,

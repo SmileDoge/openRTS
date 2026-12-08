@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <openrts/core/vfs.hpp>
+#include <openrts/formats/shape_description.hpp>
 
 namespace openrts::formats {
 
@@ -99,6 +100,9 @@ struct WorldObjectPlacement {
     std::filesystem::path shape_file;
     RoutePosition position;
     std::array<float, 4> rotation{0.f, 0.f, 0.f, 1.f};
+    // Its scale along its own axes: 1 in MSTS's files (no Matrix3x3 read);
+    // an openRTS scene's object may set it (docs/editor.md, 3.1).
+    std::array<float, 3> scale{1.f, 1.f, 1.f};
     // Signals: SignalSubObj (bit n = sub-object n shown) and the heads.
     std::uint32_t signal_sub_objects{};
     std::vector<WorldSignalUnit> signal_units;
@@ -153,6 +157,10 @@ struct WorldObjectPlacement {
     // The object's fields openRTS does not read (VDbId, StaticDetailLevel,
     // ...), as the file has them: kept by the converter's scenes.
     std::vector<std::string> other_fields;
+    // openRTS's own: the object's lamps (an openRTS scene's Light
+    // components, docs/editor.md 3.1), in its space; a .w has none. With no
+    // shape_file the object is its lamps alone.
+    std::vector<ShapeLight> lights;
 };
 
 struct WorldTile {

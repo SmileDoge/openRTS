@@ -31,7 +31,8 @@ namespace openrts::project {
 inline constexpr std::uint32_t model_rule_version = 1;
 inline constexpr std::uint32_t texture_rule_version = 1;
 inline constexpr std::uint32_t copy_rule_version = 1;
-inline constexpr std::uint32_t scene_rule_version = 1;
+// 2: the editor's own components (EditorState) left out.
+inline constexpr std::uint32_t scene_rule_version = 2;
 inline constexpr std::uint32_t manifest_version = 1;
 
 // scene: Scenes/**/*.scene.json5, built into the route's Scenes/ (a tile's
@@ -45,6 +46,7 @@ struct ImportSettings {
     // Models.
     float scale = 1.0f;
     std::vector<float> lod_distances; // empty: the file's
+    bool mirror_z = true;             // glTF: its right-handed axes made MSTS's (false: as they are)
     // Textures.
     std::uint32_t max_size = 0; // 0: as it is; else halved until no side is larger
     bool mipmaps = true;        // false: none kept (the renderer makes its own)

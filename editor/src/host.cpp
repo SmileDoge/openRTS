@@ -1,8 +1,10 @@
 #include <openrts/editor/host.hpp>
 
 #include "assets_window.hpp"
+#include "objects.hpp"
 #include "project_work.hpp"
 
+#include <openrts/assets/route_content.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/mcp/http_server.hpp>
 #include <openrts/ui/game_view.hpp>
@@ -147,6 +149,7 @@ struct Host::Impl {
     Tab tab = Tab::edit;
     std::optional<Tab> wanted_tab;
     bool wanted_map = false; // the Map tab (the viewer's window "###editor_map") to the front
+    std::string wanted_window; // a docked window's id ("###console" ...) to the front of its tabs
     Tool tool = Tool::select;
     ShowFlags show;
     Snapping snap;
@@ -171,6 +174,7 @@ struct Host::Impl {
     ProjectWork project;
     // File > New / Open project.
     bool new_open = false, open_open = false, convert_open = false;
+    bool converted_popup = false;
     // File > Convert an RTS route.
     std::vector<std::string> convert_routes;
     int convert_route = -1;
@@ -195,6 +199,37 @@ struct Host::Impl {
     std::mutex jobs_mutex;
     std::deque<std::function<void()>> jobs;
     Bridge bridge;
+    // MCP's asset_picture: answered when the file's picture is made.
+    struct PictureWait {
+        std::string path;
+        mcp::Reply reply;
+        int frames = 0;
+    };
+    std::vector<PictureWait> pictures_waiting;
+
+    // Each frame: the pictures asked for (asked again, so they are made).
+    void answer_pictures() {
+        for (auto it = pictures_waiting.begin(); it != pictures_waiting.end();) {
+            const auto shown = bridge.thumbnail ? bridge.thumbnail(it->path) : Thumbnail{.state = Thumbnail::State::failed};
+            if (shown.state == Thumbnail::State::waiting && ++it->frames < 1800) {
+                ++it;
+                continue;
+            }
+            if (shown.state == Thumbnail::State::ready && shown.png && !shown.png->empty()) {
+                it->reply(mcp::ToolResult{.content = {mcp::image_item(mcp::base64(*shown.png), "image/png"),
+                                                      mcp::text_item(it->path + ": its picture, " + std::to_string(shown.size) + " px")}});
+            } else if (shown.state == Thumbnail::State::waiting) {
+                it->reply(mcp::text_result(it->path + ": its picture took too long", true));
+            } else {
+                it->reply(mcp::text_result(it->path + ": no picture" + (shown.error.empty() ? std::string() : ": " + shown.error), true));
+            }
+            it = pictures_waiting.erase(it);
+        }
+    }
+    // The live world's objects (3.1).
+    ObjectsEditor objects;
+    bool build_after_save = false; // Ctrl+S during a build: built again after it
+    bool model_tab_seen = false;   // the viewer's Model window docked beside the Inspector
 
     void load_settings() {
         std::ifstream in(options.settings_file, std::ios::binary);
@@ -227,6 +262,10 @@ struct Host::Impl {
                     mcp.read_only = bool_of(m->find("read_only"), false);
                 }
                 assets_open = bool_of(v.find("assets_open"), assets_open);
+                if (const auto* a = v.find("assets_preview"); a && a->is_object()) {
+                    assets.previews = bool_of(a->find("on"), assets.previews);
+                    assets.preview_width = static_cast<float>(number_of(a->find("width"), assets.preview_width));
+                }
                 if (const auto* r = v.find("recent_projects"); r && r->is_array())
                     for (const auto& item : r->items)
                         if (item.is_string()) project.recent.push_back(item.string);
@@ -260,6 +299,7 @@ struct Host::Impl {
             << "  mcp: {enabled: " << (mcp.enabled ? "true" : "false") << ", port: " << mcp.port << ", token: " << json5::quote(mcp.token)
             << ", read_only: " << (mcp.read_only ? "true" : "false") << "},\n"
             << "  assets_open: " << (assets_open ? "true" : "false") << ",\n"
+            << "  assets_preview: {on: " << (assets.previews ? "true" : "false") << ", width: " << json5::number(assets.preview_width, true) << "},\n"
             << "  mcp_open: " << (mcp_open ? "true" : "false") << ",\n"
             << "  recent_projects: [" << [&] {
                    std::string list;
@@ -282,8 +322,11 @@ struct Host::Impl {
             .instructions =
                 "openRTS map editor (a train simulator's map editor running inside the game). Tools show the editor's and the game's "
                 "state, the log, a snapshot of the game's view, move the Edit camera (route coordinates: tile_x, tile_z, metres in "
-                "the 2048 m tile, MSTS axes, y up), switch preview modes, and play, pause or stop the game session. Object, terrain "
-                "and track editing tools come with the editor's later stages.",
+                "the 2048 m tile, MSTS axes, y up), switch preview modes, and play, pause or stop the game session. While the game "
+                "shows the open project's built route the live world's objects are edited (objects_tree, object_read, "
+                "object_create, object_set, objects_edit, objects_choose, objects_history): each change one step of the undo, "
+                "saved with objects_history save; asset_picture shows a model's or an image's picture before it is placed. Terrain and "
+                "track editing tools come with the editor's later stages.",
         };
         endpoint = std::make_unique<mcp::Endpoint>(info, mcp.token, mcp.port);
         endpoint->set_post([this](std::function<void()> job) { post(std::move(job)); });
@@ -422,6 +465,25 @@ struct Host::Impl {
                 },
         });
         endpoint->add_tool({
+            .name = "show_window",
+            .title = "Show a window",
+            .description = "Brings a docked window to the front of its tabs (a snapshot of the whole editor window then shows it): "
+                           "log (the Log, its kinds' ticks), assets (opened if closed), hierarchy, inspector.",
+            .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector"}, "Which window.")}}, {"window"}),
+            .changes = false,
+            .call =
+                [this](const json5::Value& args, const mcp::Reply& reply) {
+                    const auto* which = args.find("window");
+                    const std::string name = which && which->is_string() ? which->string : std::string();
+                    if (name == "log") wanted_window = "###console";
+                    else if (name == "assets") wanted_window = assets_window, assets_open = true;
+                    else if (name == "hierarchy") wanted_window = "###inspector_tree";
+                    else if (name == "inspector") wanted_window = "###inspector_properties";
+                    else return reply(mcp::text_result("window: log, assets, hierarchy or inspector", true));
+                    reply(mcp::text_result("window: " + name + " (in front with the next frame)"));
+                },
+        });
+        endpoint->add_tool({
             .name = "switch_tab",
             .title = "Switch tab",
             .description = "Shows the Edit tab (the editor's camera, the world paused), the Play tab (the game's camera) or the "
@@ -456,9 +518,60 @@ struct Host::Impl {
                                   || y->number < 0.0 || y->number > 1.0))
                         return reply(mcp::text_result("x and y: numbers 0..1, both or neither", true));
                     wanted_tab = Tab::edit;
+                    // The live world: its objects by the GPU's ids.
+                    if (objects.active() && bridge.pick) {
+                        if (none) {
+                            objects.world().choose_none();
+                            return reply(mcp::text_result("nothing chosen"));
+                        }
+                        const auto fx = static_cast<float>(x->number), fy = static_cast<float>(y->number);
+                        objects.pick_and_choose(fx - 0.004f, fy - 0.004f, fx + 0.004f, fy + 0.004f, ChooseMode::replace, false,
+                                                [reply](const std::string& chosen) { reply(mcp::text_result(chosen)); });
+                        return;
+                    }
                     const auto error = bridge.select(none ? 0.0 : x->number, none ? 0.0 : y->number, none);
                     reply(error.empty() ? mcp::text_result(none ? "nothing chosen" : "clicked: editor_state says what is chosen")
                                         : mcp::text_result(error, true));
+                },
+        });
+        endpoint->add_tool({
+            .name = "asset_picture",
+            .title = "A file's picture",
+            .description = "A small picture (PNG, 256 px) of a model (.s, .gltf, .glb) or an image (.ace, .png, .jpg, .tga, .bmp, .dds) "
+                           "as the game reads it: a model drawn from the front right and above, lit, its textures on. path is the "
+                           "game's file path (VFS), e.g. ROUTES/<route>/SHAPES/x.s or a project's built Models/x.glb as "
+                           "ROUTES/<route id>/Models/x.glb. The Assets window shows the same file chosen.",
+            .input_schema = object_schema({{"path", typed_schema("string", "The file's VFS path.")}}, {"path"}),
+            .call =
+                [this](const json5::Value& args, const mcp::Reply& reply) {
+                    const auto* path = args.find("path");
+                    if (!path || !path->is_string()) return reply(mcp::text_result("path: the file's VFS path", true));
+                    const auto parsed = core::VirtualPath::parse(path->string);
+                    if (!parsed) return reply(mcp::text_result("not a path: " + path->string, true));
+                    if (!bridge.thumbnail) return reply(mcp::text_result("no pictures here", true));
+                    assets_open = true;
+                    assets.reveal = parsed->str();
+                    pictures_waiting.push_back({parsed->str(), reply});
+                },
+        });
+        endpoint->add_tool({
+            .name = "open_project_route",
+            .title = "Open the project's route",
+            .description = "When the game shows another route than the open project's built one (an RTS route after a conversion), "
+                           "objects are not edited: this closes the editor and starts it again on the project's built route with the "
+                           "project open (the same flags; the MCP server back on the same port and token in a few seconds).",
+            .input_schema = object_schema({}),
+            .changes = true,
+            .call =
+                [this](const json5::Value&, const mcp::Reply& reply) {
+                    if (!project.project()) return reply(mcp::text_result("no project is open", true));
+                    const auto* shown = frame.route_content.get();
+                    if (shown && shown->manifest() && shown->manifest()->id == project.project()->id)
+                        return reply(mcp::text_result("the game shows the project's route already"));
+                    if (project.building()) return reply(mcp::text_result("the project is being built: ask again when it ends", true));
+                    if (!project_route_built()) return reply(mcp::text_result("the project's route is not built: build_route first", true));
+                    open_project_route();
+                    reply(mcp::text_result("starting again on " + project.project()->id + ": the server answers again in a few seconds"));
                 },
         });
         endpoint->add_tool({
@@ -480,6 +593,7 @@ struct Host::Impl {
                     reply(mcp::text_result("tool: select, move, rotate or scale", true));
                 },
         });
+        objects.add_tools(*endpoint);
         endpoint->add_resource({
             .uri = "openrts://editor/state",
             .name = "Editor state",
@@ -548,6 +662,16 @@ struct Host::Impl {
             }
             mcp::set_member(state, "project", built);
         }
+        {
+            auto& world = const_cast<ObjectsEditor&>(objects).world();
+            mcp::set_member(state, "objects", mcp::object_value({
+                {"active", mcp::boolean_value(objects.active())},
+                {"status", mcp::string_value(objects.status())},
+                {"chosen", number(static_cast<double>(world.choice().size()))},
+                {"unsaved_scenes", number(static_cast<double>(world.unsaved().size()))},
+                {"undo_next", mcp::string_value(world.undo().undo_name())},
+            }));
+        }
         if (bridge.state) {
             const auto game = json5::parse(bridge.state());
             if (game.ok()) mcp::set_member(state, "game", *game.value);
@@ -571,6 +695,7 @@ struct Host::Impl {
         ImGui::DockBuilderDockWindow("###editor_map", centre); // the viewer's track map (track_control.cpp)
         ImGui::DockBuilderDockWindow("###inspector_tree", left);
         ImGui::DockBuilderDockWindow("###inspector_properties", right);
+        ImGui::DockBuilderDockWindow("###inspector_model", right);
         ImGui::DockBuilderDockWindow("###viewer", right);
         ImGui::DockBuilderDockWindow("###console", bottom);
         ImGui::DockBuilderDockWindow(assets_window, bottom);
@@ -600,10 +725,32 @@ struct Host::Impl {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("Edit"))) {
-            ImGui::MenuItem(tr("Undo (stage 3)"), "Ctrl+Z", false, false);
-            ImGui::MenuItem(tr("Redo (stage 3)"), "Ctrl+Y", false, false);
+            {
+                auto& world = objects.world();
+                auto& undo = world.undo();
+                const std::string undo_label = undo.can_undo() ? trf("Undo: %s", undo.undo_name().c_str()) : std::string(tr("Undo"));
+                const std::string redo_label = undo.can_redo() ? trf("Redo: %s", undo.redo_name().c_str()) : std::string(tr("Redo"));
+                if (ImGui::MenuItem(undo_label.c_str(), "Ctrl+Z", false, undo.can_undo() && !world.stepping())) undo.undo();
+                if (ImGui::MenuItem(redo_label.c_str(), "Ctrl+Y", false, undo.can_redo() && !world.stepping())) undo.redo();
+                const auto unsaved = world.unsaved().size();
+                if (ImGui::MenuItem(unsaved ? trf("Save the scenes (%zu changed)", unsaved).c_str() : tr("Save the scenes"), "Ctrl+S", false, unsaved > 0)) {
+                    std::string error;
+                    objects.save(error);
+                }
+            }
             ImGui::Separator();
-            if (ImGui::MenuItem(tr("Choose nothing"), "Esc", false, tab == Tab::edit && !frame.selection.empty())) commands.deselect = true;
+            if (objects.active()) {
+                const bool any = !objects.world().choice().empty();
+                std::vector<ObjectKey> choice(objects.world().choice().begin(), objects.world().choice().end());
+                if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D", false, any)) objects.world().duplicate(choice);
+                if (ImGui::MenuItem(tr("Delete"), "Delete", false, any)) objects.world().destroy(choice);
+                if (ImGui::MenuItem(tr("Group"), "Ctrl+G", false, any)) objects.world().group(choice, tr("Group"));
+                if (ImGui::MenuItem(tr("Choose the same models"), nullptr, false, any)) objects.world().choose_same_model();
+                if (ImGui::MenuItem(tr("Choose all in these scenes"), "Ctrl+A", false, any)) objects.world().choose_all();
+                if (ImGui::MenuItem(tr("Choose nothing"), "Esc", false, any)) objects.world().choose_none();
+            } else if (ImGui::MenuItem(tr("Choose nothing"), "Esc", false, tab == Tab::edit && !frame.selection.empty())) {
+                commands.deselect = true;
+            }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("View"))) {
@@ -683,7 +830,9 @@ struct Host::Impl {
                 ImGui::TextDisabled("|");
                 ImGui::TextUnformatted(frame.camera_place.c_str());
                 ImGui::TextDisabled("|");
-                ImGui::TextUnformatted(frame.selection.empty() ? tr("nothing chosen") : trf("chosen: %s", frame.selection.c_str()).c_str());
+                if (!objects.active() && !objects.why_off().empty()) ImGui::TextUnformatted(tr("objects: not edited here (why: over the Edit picture)"));
+                else if (const auto objects_line = objects.status(); !objects_line.empty()) ImGui::TextUnformatted(objects_line.c_str());
+                else ImGui::TextUnformatted(frame.selection.empty() ? tr("nothing chosen") : trf("chosen: %s", frame.selection.c_str()).c_str());
                 ImGui::TextDisabled("|");
                 ImGui::TextUnformatted(project.status().c_str());
                 ImGui::TextDisabled("|");
@@ -766,7 +915,7 @@ struct Host::Impl {
             ImGui::SetNextItemWidth(220.0f);
             int surface = static_cast<int>(snap.surface);
             if (ImGui::Combo(tr("Put onto"), &surface, surfaces, 4)) snap.surface = static_cast<SurfaceSnap>(surface);
-            ImGui::TextDisabled("%s", tr("(objects are moved from stage 3)"));
+            ImGui::TextDisabled("%s", tr("Ctrl held while dragging: the snapping the other way"));
             ImGui::EndPopup();
         }
         divider();
@@ -802,7 +951,11 @@ struct Host::Impl {
         if (ImGui::BeginPopup("##camera_popup")) {
             ImGui::SetNextItemWidth(200.0f);
             ImGui::SliderFloat(tr("Speed (the wheel in Edit)"), &camera_speed, 0.05f, 50.0f, "x%.2f", ImGuiSliderFlags_Logarithmic);
-            if (ImGui::MenuItem(tr("To the chosen object"), "F", false, !frame.selection.empty())) commands.focus = true;
+            if (objects.active()) {
+                if (ImGui::MenuItem(tr("To the chosen object"), "F", false, !objects.world().choice().empty())) objects.focus();
+            } else if (ImGui::MenuItem(tr("To the chosen object"), "F", false, !frame.selection.empty())) {
+                commands.focus = true;
+            }
             ImGui::TextDisabled("%s", tr("Saved views: Ctrl+F6 saves one (debug_views)"));
             ImGui::EndPopup();
         }
@@ -832,11 +985,12 @@ struct Host::Impl {
                 const float left = start.x + ImGui::GetStyle().ItemSpacing.x;
                 ImGui::SetCursorPos({left, start.y + ImGui::GetStyle().ItemSpacing.y * 0.5f});
                 edit_bar(left);
+                route_notice(left);
                 ImGui::SetCursorPosX(start.x);
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y * 0.5f);
             }
             if (tab == which) {
-                picture(focused);
+                picture(focused, which);
             } else {
                 ImGui::TextDisabled("%s", tr("The other tab is active: click here to switch."));
                 if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) wanted_tab = which;
@@ -848,8 +1002,63 @@ struct Host::Impl {
 
     [[nodiscard]] bool other_visible(const Tab which) const { return visible_[which == Tab::edit ? 1 : 0]; }
 
+    // Whether the open project's built route is there to be shown.
+    [[nodiscard]] bool project_route_built() const {
+        std::error_code ec;
+        return project.project() && std::filesystem::exists(project.output() / "route.orc", ec);
+    }
+
+    // The open project's route instead of the one shown: the editor started
+    // again on it (its windows, settings and flags kept).
+    void open_project_route() {
+        if (!project.project() || !project_route_built() || project.building()) return;
+        commands.restart_route = project.project()->id;
+        commands.restart_project = utf8_path(project.project()->root);
+    }
+
+    // Over the Edit picture: why the objects are not edited here, in plain
+    // words, and the way to edit them.
+    void route_notice(const float left) {
+        if (frame.loading || objects.active() || !frame.route_content) return;
+        const auto& manifest = frame.route_content->manifest();
+        std::string text;
+        bool offer = false;
+        if (const auto& open = project.project()) {
+            if (!manifest) {
+                text = trf("The game shows the RTS route %s, and the project %s is open: objects are edited on the project's built route.",
+                           frame.route.c_str(), open->id.c_str());
+                offer = true;
+            } else if (manifest->id != open->id) {
+                text = trf("The game shows the route %s, and the project %s is open: objects are edited on the project's built route.",
+                           manifest->id.c_str(), open->id.c_str());
+                offer = true;
+            } else if (const auto why = objects.why_off(); !why.empty()) {
+                text = trf("Objects are not edited: %s", why.c_str());
+            }
+        } else if (!manifest) {
+            text = tr("An RTS route is only looked at here: to edit it, convert it into a project (File > Convert an RTS route...).");
+        } else {
+            text = tr("A built route: to edit it, open its project (File > Open project... or File > Recent projects).");
+        }
+        if (text.empty()) return;
+        ImGui::SetCursorPosX(left);
+        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::TextColored({1.0f, 0.82f, 0.4f, 1.0f}, "%s", text.c_str());
+        ImGui::PopTextWrapPos();
+        if (!offer) return;
+        ImGui::SetCursorPosX(left);
+        const bool ready = project_route_built() && !project.building();
+        ImGui::BeginDisabled(!ready);
+        if (ImGui::Button(trf("Open the project's route %s (the editor starts again)", project.project()->id.c_str()).c_str())) open_project_route();
+        ImGui::EndDisabled();
+        if (!ready) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", project.building() ? tr("after the build") : tr("build the project first (Ctrl+B)"));
+        }
+    }
+
     // The game's picture in the window being drawn, its rectangle kept.
-    void picture(const bool focused) {
+    void picture(const bool focused, const Tab which) {
         ImVec2 at = ImGui::GetCursorScreenPos();
         at = {std::floor(at.x), std::floor(at.y)};
         ImVec2 size = ImGui::GetContentRegionAvail();
@@ -876,6 +1085,8 @@ struct Host::Impl {
         target_width = w;
         target_height = h;
         ui::set_game_view({.pos = at, .size = size}, ImGui::GetWindowDrawList());
+        // The live world's objects: the button the last item (a drop from the Assets).
+        if (which == Tab::edit) objects.draw_in_picture(at, size, game_hovered);
     }
 
     void maximized_panel(ImGuiViewport* viewport) {
@@ -887,7 +1098,7 @@ struct Host::Impl {
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking
                          | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PopStyleVar(2);
-        picture(ImGui::IsWindowFocused());
+        picture(ImGui::IsWindowFocused(), tab);
         ImGui::End();
     }
 
@@ -915,6 +1126,28 @@ struct Host::Impl {
 
     // File > New project / Open project.
     void project_dialogs() {
+        // A route just converted: its built route offered at once.
+        if (project.take_converted()) converted_popup = true;
+        if (std::exchange(converted_popup, false)) ImGui::OpenPopup("###converted_route");
+        const std::string converted_title = std::string(tr("The route is converted")) + "###converted_route";
+        if (ImGui::BeginPopupModal(converted_title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            const auto id = project.project() ? project.project()->id : std::string();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+            const auto text = trf("The project %s is made. Its objects are edited on its built route: the editor opens it, starting again (a few seconds). The RTS route stays as it was.", id.c_str());
+            ImGui::TextUnformatted(text.c_str());
+            ImGui::PopTextWrapPos();
+            const bool ready = project_route_built() && !project.building();
+            if (!ready) ImGui::TextDisabled("%s", tr("Building the route..."));
+            ImGui::BeginDisabled(!ready);
+            if (ImGui::Button(tr("Open the project's route"))) {
+                open_project_route();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Later"))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
         if (std::exchange(new_open, false)) {
             if (!new_folder[0]) {
                 const auto base = utf8_path(project::default_projects_folder());
@@ -1026,16 +1259,20 @@ struct Host::Impl {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && project.project()) project.build();
         // Esc in Edit: the choice dropped, whichever of its windows has the
         // keys (an open menu or popup takes it first, to close).
-        if (tab == Tab::edit && !frame.selection.empty() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)
-            && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-            commands.deselect = true;
+        const bool escape = tab == Tab::edit && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        if (escape && objects.active()) objects.escape();
+        else if (escape && !frame.selection.empty()) commands.deselect = true;
+        objects.shortcuts(game_focused || game_hovered);
         // The tools and F: in Edit, over the picture, the view not being
         // turned (then W A S D Q E fly it).
         if (tab != Tab::edit || !game_focused || ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyCtrl || io.KeyAlt) return;
         static constexpr ImGuiKey keys[] = {ImGuiKey_Q, ImGuiKey_W, ImGuiKey_E, ImGuiKey_R};
         for (int i = 0; i < 4; ++i)
             if (ImGui::IsKeyPressed(keys[i], false)) tool = static_cast<Tool>(i);
-        if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !frame.selection.empty()) commands.focus = true;
+        if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+            if (objects.active()) objects.focus();
+            else if (!frame.selection.empty()) commands.focus = true;
+        }
     }
 
     void mcp_panel() {
@@ -1115,6 +1352,12 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->project.set_version(impl_->options.version);
     if (!impl_->options.project.empty()) impl_->open_project(Impl::utf8_path(impl_->options.project));
     impl_->dock_class = ImHashStr("openrts_editor");
+    // Saved scenes built (a build under way: once it ends).
+    impl_->objects.set_saved_callback([impl = impl_.get()] {
+        if (!impl->project.project()) return;
+        if (impl->project.building()) impl->build_after_save = true;
+        else impl->project.build();
+    });
     ui::set_dock_class(impl_->dock_class);
     impl_->apply_mcp();
 }
@@ -1129,6 +1372,12 @@ Host::~Host() {
 void Host::begin_frame(const FrameState& state) {
     auto& impl = *impl_;
     impl.frame = state;
+    impl.objects.update({.frame = &impl.frame,
+                         .bridge = &impl.bridge,
+                         .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                         .tab = impl.tab,
+                         .tool = impl.tool,
+                         .snap = &impl.snap});
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     impl.menu_bar();
     impl.toolbar(viewport);
@@ -1154,6 +1403,10 @@ void Host::begin_frame(const FrameState& state) {
     }
     impl.wanted_tab.reset();
     if (std::exchange(impl.wanted_map, false)) ImGui::SetWindowFocus("###editor_map");
+    if (!impl.wanted_window.empty() && ImGui::FindWindowByName(impl.wanted_window.c_str())) {
+        ImGui::SetWindowFocus(impl.wanted_window.c_str());
+        impl.wanted_window.clear();
+    }
     impl.shortcuts();
 }
 
@@ -1161,10 +1414,28 @@ void Host::end_frame(const core::Vfs* vfs) {
     auto& impl = *impl_;
     impl.project_dialogs();
     impl.project.update();
+    if (impl.build_after_save && impl.project.project() && !impl.project.building()) {
+        impl.build_after_save = false;
+        impl.project.build();
+    }
     if (impl.maximized) return;
+    impl.objects.draw_windows();
+    // The viewer's Model window (lamps, materials) beside the Inspector, the
+    // first time it shows.
+    if (impl.objects.active() && !ImGui::FindWindowByName("###inspector_model") && !ImGui::FindWindowSettingsByID(ImHashStr("###inspector_model")))
+        if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockId)
+            ImGui::DockBuilderDockWindow("###inspector_model", inspector->DockId);
+    // Its tab, new in the Inspector's tab bar, took the front: the
+    // Inspector's put back there, once.
+    if (auto* model = ImGui::FindWindowByName("###inspector_model"); !impl.model_tab_seen && model && model->DockNode && model->DockNode->TabBar) {
+        impl.model_tab_seen = true;
+        if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockNode == model->DockNode)
+            model->DockNode->TabBar->NextSelectedTabId = inspector->TabId;
+    }
     if (impl.assets_open) {
         ui::dockable_next_window();
         const std::string title = std::string(tr("Assets")) + assets_window;
+        impl.assets.thumbnail = impl.bridge.thumbnail;
         draw_assets_window(title.c_str(), &impl.assets_open, impl.assets, vfs, &impl.project);
     }
     if (impl.mcp_open) impl.mcp_panel();
@@ -1183,6 +1454,7 @@ void Host::poll() {
         jobs.swap(impl_->jobs);
     }
     for (auto& job : jobs) job();
+    impl_->answer_pictures();
 }
 
 Tab Host::tab() const noexcept {
@@ -1256,6 +1528,30 @@ bool Host::maximized() const noexcept {
 
 Commands Host::take_commands() {
     return std::exchange(impl_->commands, {});
+}
+
+bool Host::objects_active() const noexcept {
+    return impl_->objects.active();
+}
+
+std::vector<PlacementChange> Host::take_world_changes() {
+    return impl_->objects.world().take_changes();
+}
+
+std::vector<ObjectMark> Host::object_marks() const {
+    return impl_->objects.marks();
+}
+
+bool Host::objects_have_mouse() const noexcept {
+    return impl_->objects.has_mouse();
+}
+
+bool Host::unsaved_objects() const {
+    return !impl_->objects.world().unsaved().empty();
+}
+
+UndoStack* Host::shared_undo() noexcept {
+    return impl_->objects.active() ? &impl_->objects.world().undo() : nullptr;
 }
 
 void Host::set_bridge(Bridge bridge) {

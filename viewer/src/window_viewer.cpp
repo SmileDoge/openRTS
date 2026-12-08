@@ -1,6 +1,8 @@
 #include "window_viewer.hpp"
 #include "vr_session.hpp"
 #include "inspector.hpp"
+#include "editor_pick.hpp"
+#include "editor_thumbnails.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -59,6 +61,7 @@
 #include "weather_cycle.hpp"
 #include <openrts/renderer/gpu_pass_timer.hpp>
 #include <openrts/renderer/video_memory.hpp>
+#include <openrts/renderer/weather_particles.hpp>
 #include "key_layout.hpp"
 #include "mouse_look.hpp"
 #include "ui_fonts.hpp"
@@ -3773,6 +3776,70 @@ void report_reshade_depth(const renderer::WgpuDeviceContext& context, const Fram
                compass_degrees(camera));
 }
 
+// The live world's points (docs/editor.md 3.1): a route place in the scene's
+// metres from its origin.
+[[nodiscard]] glm::vec3 editor_scene_point(const formats::RoutePosition& origin, const formats::RoutePosition& place) {
+    constexpr double tile_size = formats::route_tile_size;
+    return {static_cast<float>((place.tile_x - origin.tile_x) * tile_size + place.x - origin.x), static_cast<float>(place.y - origin.y),
+            static_cast<float>((place.tile_z - origin.tile_z) * tile_size + place.z - origin.z)};
+}
+
+// The ground at a scene point: its height and normal (by its heights half a
+// metre round it).
+[[nodiscard]] std::optional<editor::SurfaceHit> editor_ground_hit(const ViewerScene& scene, const formats::RoutePosition& origin,
+                                                                  const glm::vec3& local) {
+    const auto height = scene.editor_ground(local);
+    if (!height) return std::nullopt;
+    editor::SurfaceHit hit;
+    hit.place = renderer::route_position({local.x, *height, local.z}, origin);
+    const auto east = scene.editor_ground(local + glm::vec3{0.5f, 0.0f, 0.0f});
+    const auto west = scene.editor_ground(local - glm::vec3{0.5f, 0.0f, 0.0f});
+    const auto north = scene.editor_ground(local + glm::vec3{0.0f, 0.0f, 0.5f});
+    const auto south = scene.editor_ground(local - glm::vec3{0.0f, 0.0f, 0.5f});
+    if (east && west && north && south) hit.normal = glm::normalize(glm::vec3{*west - *east, 1.0f, *south - *north});
+    return hit;
+}
+
+// The ground under a point of the Edit picture (0..1 from its top left): its
+// ray from the Edit camera as last drawn, marched to the ground and halved.
+[[nodiscard]] std::optional<editor::SurfaceHit> editor_ground_under(const ViewerScene& scene, const editor::EditCamera& camera, const float x,
+                                                                    const float y) {
+    if (!camera.valid) return std::nullopt;
+    const float half = std::tan(camera.fov * 0.5f);
+    const glm::vec3 seen{(x * 2.0f - 1.0f) * half * camera.aspect, (1.0f - y * 2.0f) * half, -1.0f};
+    const glm::mat4 to_scene = glm::inverse(camera.view);
+    const glm::vec3 eye{to_scene[3]};
+    const glm::vec3 direction = glm::normalize(glm::vec3{to_scene * glm::vec4{seen, 0.0f}});
+    const auto above = [&](const float t) -> std::optional<bool> {
+        const auto at = eye + direction * t;
+        const auto ground = scene.editor_ground(at);
+        if (!ground) return std::nullopt;
+        return at.y > *ground;
+    };
+    float last = 0.0f;
+    for (float t = 0.25f; t < 6000.0f; t += 0.25f + t * 0.02f) {
+        const auto over = above(t);
+        if (!over) {
+            last = t;
+            continue;
+        }
+        if (*over) {
+            last = t;
+            continue;
+        }
+        // Between `last` (over or unknown) and `t` (under): halved.
+        float a = last, b = t;
+        for (int i = 0; i < 24; ++i) {
+            const float m = (a + b) * 0.5f;
+            const auto o = above(m);
+            if (o && !*o) b = m;
+            else a = m;
+        }
+        return editor_ground_hit(scene, camera.origin, eye + direction * b);
+    }
+    return std::nullopt;
+}
+
 // The game's state for MCP (a JSON object): the route, the cameras' places,
 // the inspector's choice, the clock.
 [[nodiscard]] std::string editor_game_state(const ViewerScene& scene, const ViewerCamera& shown, const ViewerCamera& edit_camera,
@@ -3878,6 +3945,14 @@ void editor_orbit_pan(ViewerCamera& camera, const bool orbit, const bool pan, co
     camera.target = camera.position + camera.forward() * camera.distance;
 }
 #endif
+
+namespace {
+std::optional<EditorRestart> editor_restart_wanted;
+} // namespace
+
+std::optional<EditorRestart> take_editor_restart() {
+    return std::exchange(editor_restart_wanted, std::nullopt);
+}
 
 int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // The interface language chosen last time (Russian by default), before
@@ -4464,6 +4539,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::string session_note;
     bool editor_focus = false, editor_labels = false, editor_deselect = false; // asked by the editor, for the next update
     std::optional<glm::vec2> editor_select_at; // MCP's select: a Select click there (NDC), in the Edit tab
+    // The live world (3.1): the GPU's pick of the Edit picture, the Edit
+    // camera as its last frame drew it.
+    std::unique_ptr<EditorPick> editor_pick;
+    std::unique_ptr<EditorThumbnails> editor_thumbnails;
+    editor::EditCamera edit_camera_seen;
     std::vector<mcp::Reply> snapshots_waiting;        // MCP's snapshot tool: the next frame's picture
     // Its pace (docs/editor.md, 1.3): its windows at the screen's refresh
     // rate (--editor-fps), the game's picture in the Play tab at the game's
@@ -4494,6 +4574,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             editor_host->drop_files(files);
         });
         editor_host = editor.get();
+        editor_pick = std::make_unique<EditorPick>(device);
+        editor_thumbnails = std::make_unique<EditorThumbnails>(device);
         // The world stands till Play.
         panel.paused = false;
         editor->set_bridge({
@@ -4520,6 +4602,39 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     }
                     return std::string{};
                 },
+            .pick =
+                [&](const float x0, const float y0, const float x1, const float y1, editor::PickReply reply) {
+                    if (!editor_pick || !scene.loading().done) {
+                        if (reply) reply({});
+                        return;
+                    }
+                    editor_pick->ask(x0, y0, x1, y1, [reply = std::move(reply)](const PickAnswer& answer) {
+                        editor::PickResult result{.done = answer.done, .ground = answer.ground};
+                        for (const auto& o : answer.objects) result.objects.push_back({o.tile_x, o.tile_z, o.uid});
+                        if (reply) reply(result);
+                    });
+                },
+            .ground_under = [&](const float x, const float y) { return editor_ground_under(scene, edit_camera_seen, x, y); },
+            .ground_at =
+                [&](const formats::RoutePosition& place) -> std::optional<editor::SurfaceHit> {
+                    const auto origin = scene.origin();
+                    if (!origin) return std::nullopt;
+                    return editor_ground_hit(scene, *origin, editor_scene_point(*origin, place));
+                },
+            .track_near =
+                [&](const formats::RoutePosition& place, const double metres) -> std::optional<editor::SurfaceHit> {
+                    const auto origin = scene.origin();
+                    if (!origin) return std::nullopt;
+                    const auto found = scene.editor_track_near(editor_scene_point(*origin, place), static_cast<float>(metres));
+                    if (!found) return std::nullopt;
+                    editor::SurfaceHit hit;
+                    hit.place = renderer::route_position(found->first, *origin);
+                    hit.heading = found->second;
+                    hit.track = true;
+                    return hit;
+                },
+            .model_box = [&](const editor::PickedObject& object) { return scene.editor_model_box({object.tile_x, object.tile_z, object.uid}); },
+            .thumbnail = [&](const std::string& path) { return editor_thumbnails->get(path); },
         });
     }
     struct EditorGone {
@@ -4792,6 +4907,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // The map editor's windows for this frame, the game's picture in its
         // panel; `follow_panel`: its target made at the panel's size (not
         // between the game's frames: the last picture is shown as it is).
+        // The live world's picks read back; none drawn while the Edit tab is
+        // not shown or the route still loads.
+        if (editor_pick) {
+            editor_pick->poll();
+            if (editor_thumbnails) editor_thumbnails->poll(loading.done ? scene.shared_vfs() : nullptr);
+            if (editor_pick->wanted() && (!cameras_swapped || !loading.done)) editor_pick->fail_waiting();
+        }
         const auto editor_windows = [&](const bool follow_panel, const bool time_of_day_applies) {
             // The picture's textures at the size its panel asked last frame:
             // drawn into below, shown by this frame's panel.
@@ -4815,11 +4937,19 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 .preview_note = !tone || !panel.experimental_supported
                                     ? std::string(tr("The material views need the new renderer, and it does not run on OpenGL: choose Vulkan or DirectX 12 (Graphics API) and restart."))
                                     : std::string{},
+                .edit_camera = edit_camera_seen,
+                .route_content = loading.done ? scene.editor_route_content() : nullptr,
             };
             overlay.build(scene, camera, renderer, clock, time_of_day_applies, panel, editor.get(), &game);
             // What the editor asked: play, pause, stop (docs/editor.md, 1.7).
             const auto commands = editor->take_commands();
             if (commands.quit) glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
+            // The open project's built route: the editor closes and starts
+            // again on it (main.cpp, once everything here is let go).
+            if (!commands.restart_route.empty()) {
+                editor_restart_wanted = EditorRestart{commands.restart_route, commands.restart_project};
+                glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
+            }
             if (commands.play && loading.done) {
                 if (!session) {
                     // The game as it is now saved: Stop puts it back.
@@ -5103,6 +5233,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 }
                 edit.editor_lamp_gizmo = editor->tool() == editor::Tool::move ? 1 : editor->tool() == editor::Tool::rotate ? 0 : -1;
                 edit.editor_world_axes = editor->snapping().space == editor::Space::world;
+                // The live world: the editor's own choice, gizmo and clicks.
+                if (editor->objects_active()) {
+                    edit.editor_pick = false;
+                    edit.editor_lamp_gizmo = -1;
+                    edit.held = false;
+                    edit.release = false;
+                }
+                if (editor->objects_have_mouse()) frame_input.click = false;
                 edit.click = frame_input.click && edit.editor_pick;
                 edit.keyboard = false;
                 edit.editor_edit = true;
@@ -5120,6 +5258,30 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             frame_input.editor_grid = editor->show().grid;
             frame_input.editor_tile_borders = editor->show().tile_borders;
             frame_input.editor_selection = editor->show().selection;
+            // The live world (3.1): its changes to the streamer, its chosen
+            // objects' frames, the Model window of its active one.
+            if (const auto changes = editor->take_world_changes(); !changes.empty()) {
+                std::vector<renderer::StreamedChange> streamed;
+                streamed.reserve(changes.size());
+                for (const auto& change : changes) streamed.push_back({change.tile_x, change.tile_z, change.uid, change.placement});
+                scene.apply_editor_changes(streamed);
+            }
+            frame_input.editor_objects = editor->objects_active();
+            frame_input.editor_undo = editor->shared_undo();
+            if (frame_input.editor_objects) {
+                for (const auto& mark : editor->object_marks()) {
+                    EditorMark m;
+                    m.tile_x = mark.tile_x;
+                    m.tile_z = mark.tile_z;
+                    m.uid = mark.uid;
+                    m.place = {mark.pose.tile_x, mark.pose.tile_z, mark.pose.position.x, mark.pose.position.y, mark.pose.position.z};
+                    m.rotation = mark.pose.rotation;
+                    m.scale = mark.pose.scale;
+                    m.active = mark.active;
+                    if (m.active && m.uid != 0) frame_input.editor_active_object = std::tuple{m.tile_x, m.tile_z, m.uid};
+                    frame_input.editor_marks.push_back(m);
+                }
+            }
         }
 #endif
         if (const auto time = scene.take_time_of_day()) clock.time_of_day = *time;
@@ -5178,6 +5340,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
 #ifdef OPENRTS_HAS_IMGUI
         const auto origin_before = scene.origin();
 #endif
+        if (options.snow_eddies) renderer::snow_eddies() = true;
         scene.update(renderer, camera, scene_clock, frame_input);
 #ifdef OPENRTS_HAS_IMGUI
         // The Play tab shown: the Edit tab's camera kept, moved with the
@@ -5528,6 +5691,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         frame.pool = &recording_pool;
         renderer.set_effects(frame.effects);
         renderer.set_depth_passes(effects.wants_depth());
+#ifdef OPENRTS_HAS_IMGUI
+        renderer.set_pick(editor_pick && editor_pick->wanted() && cameras_swapped);
+#endif
         renderer.begin_frame({
             .view_projection = frame.projection * frame.view,
             .camera_position = frame.eye,
@@ -5555,6 +5721,22 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                   renderer::lamp_skips_own_model() ? effects.depth_slot_owner(slot) : 0u, casters);
         };
         scene.prepare_depth();
+#ifdef OPENRTS_HAS_IMGUI
+        // The map editor's pick (3.1): what a rectangle of the Edit picture
+        // shows, by the instances' ids; the Edit camera as drawn.
+        if (editor && cameras_swapped && view_index == 0) {
+            const glm::mat4 steady = frame.steady_projection.value_or(frame.projection);
+            edit_camera_seen = {.valid = true,
+                                .view = frame.view,
+                                .fov = 2.0f * std::atan(1.0f / steady[1][1]),
+                                .aspect = steady[1][1] / steady[0][0],
+                                .eye = frame.eye,
+                                .origin = scene.origin().value_or(formats::RoutePosition{})};
+            if (editor_pick && editor_pick->wanted())
+                editor_pick->draw(encoder, renderer, scene, steady * frame.view, static_cast<std::uint32_t>(output_width),
+                                  static_cast<std::uint32_t>(output_height));
+        }
+#endif
         // Nothing moving moved: the shadow maps may stay as they are.
         effects.set_moving_signature(renderer.moving_signature(), renderer.moving_signature(false));
         // The trains' cars as drawn: their moves since the last frame (once
@@ -6003,6 +6185,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (const auto timing = pass_timer.finish()) submitted.push_back(timing);
         const auto queue = wgpuDeviceGetQueue(device);
         wgpuQueueSubmit(queue, submitted.size(), submitted.data());
+#ifdef OPENRTS_HAS_IMGUI
+        if (editor_pick) editor_pick->submitted();
+#endif
         if (const auto report = effects.shadow_cache_check_report(context.context.instance()); !report.empty()) std::cout << report << std::flush;
         for (const auto buffer : submitted)
             if (buffer != commands) wgpuCommandBufferRelease(buffer);
@@ -6133,7 +6318,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 std::cout << "perf memory: " << memory.usage / 1048576 << " of " << memory.budget / 1048576 << " MB budget (card "
                           << memory.total / 1048576 << " MB), shared " << memory.shared_usage / 1048576 << " MB"
                           << (memory.over_budget() ? " OVER BUDGET" : "") << "; textures " << renderer.stats().texture_bytes / 1048576
-                          << " MB, uncompressed " << renderer.stats().rgba8_texture_bytes / 1048576 << " MB" << std::endl;
+                          << " MB, uncompressed " << renderer.stats().rgba8_texture_bytes / 1048576 << " MB; meshes kept to choose by "
+                          << renderer.stats().pick_mesh_bytes / 1048576 << " MB" << std::endl;
             }
             const auto& times = panel.stats.stage_ms();
             double work = 0.0;

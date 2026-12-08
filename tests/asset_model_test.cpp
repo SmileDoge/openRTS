@@ -21,6 +21,7 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/shape_animation.hpp>
 #include <openrts/formats/shape_file.hpp>
+#include "test_temp.hpp"
 
 using namespace openrts;
 
@@ -274,7 +275,7 @@ void small_checks() {
 // The cache: imported once, then read from it; a changed file imported anew.
 void cache_checks() {
     namespace fs = std::filesystem;
-    const auto work = fs::temp_directory_path() / "openrts-asset-model-test";
+    const auto work = openrts::tests::test_temp_folder("openrts-asset-model-test");
     fs::remove_all(work);
     fs::create_directories(work / "content" / "SHAPES");
     const auto shape_file = work / "content" / "SHAPES" / "small.s";
@@ -316,7 +317,7 @@ void content_checks(const std::filesystem::path& root) {
     namespace fs = std::filesystem;
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
-    const auto cache = fs::temp_directory_path() / "openrts-asset-model-cache";
+    const auto cache = openrts::tests::test_temp_folder("openrts-asset-model-cache");
     fs::remove_all(cache);
     assets::set_model_cache_directory(cache);
     std::size_t shapes = 0, failed = 0, cached = 0;
@@ -381,7 +382,7 @@ void texture_checks() {
     check(assets::texture_source(".ACE") && assets::texture_source(".tga") && !assets::texture_source(".s"), "texture sources");
     // A built texture beside an ACE wins over it.
     namespace fs = std::filesystem;
-    const auto work = fs::temp_directory_path() / "openrts-asset-texture-test";
+    const auto work = openrts::tests::test_temp_folder("openrts-asset-texture-test");
     fs::remove_all(work);
     fs::create_directories(work / "TEXTURES");
     std::ofstream(work / "TEXTURES" / "a.ace", std::ios::binary) << "not an ace";

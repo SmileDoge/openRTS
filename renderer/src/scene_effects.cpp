@@ -684,7 +684,8 @@ struct SceneEffects::Impl {
     static constexpr std::uint32_t moving_slot = check_slot + max_cascades;
     // The untraced cascades (shadows by rays), one slot each.
     static constexpr std::uint32_t untraced_slot = moving_slot + 1;
-    static_assert(untraced_slot + max_cascades == ModelRenderer::depth_slots, "the renderers' depth slots");
+    // The last: the map editor's pick (ModelRenderer::pick_slot).
+    static_assert(untraced_slot + max_cascades + 1 == ModelRenderer::depth_slots, "the renderers' depth slots");
     // Their map: half the cascades' size (a few cut-outs, mostly soft), drawn
     // every frame with the cascades' matrices; 1 x 1 without rays.
     Texture untraced;

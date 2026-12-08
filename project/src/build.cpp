@@ -10,8 +10,10 @@
 #include <thread>
 
 #include <openrts/assets/world_scene.hpp>
+#include <openrts/scene/components.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/assets/container.hpp>
+#include <openrts/assets/gltf_import.hpp>
 #include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/json5.hpp>
@@ -196,8 +198,9 @@ Rule rule_for(const fs::path& file) {
     if (ends_with(name, settings_suffix)) return Rule::settings;
     if (ends_with(name, ".scene.json5")) return Rule::scene;
     const auto extension = lower(utf8(file.extension()));
-    if (extension == ".s") return Rule::model;
-    if (extension == ".ace" || extension == ".png" || extension == ".bmp" || extension == ".tga") return Rule::texture;
+    if (extension == ".s" || extension == ".gltf" || extension == ".glb") return Rule::model;
+    if (extension == ".ace" || extension == ".png" || extension == ".bmp" || extension == ".tga" || extension == ".jpg" || extension == ".jpeg")
+        return Rule::texture;
     return Rule::copy;
 }
 
@@ -227,6 +230,9 @@ std::optional<ImportSettings> parse_import_settings(const std::string_view text,
                 if (!d.is_number()) return bad(d, "lod_distances: a number expected");
                 s.lod_distances.push_back(static_cast<float>(d.number));
             }
+        } else if (key == "mirror_z") {
+            if (!value.is_boolean()) return bad(value, "mirror_z: true or false expected");
+            s.mirror_z = value.boolean;
         } else if (key == "max_size") {
             if (!value.is_number() || value.number < 0) return bad(value, "max_size: a size in texels expected");
             s.max_size = static_cast<std::uint32_t>(value.number);
@@ -433,9 +439,29 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             settings = *parsed;
             key.add(std::string_view(settings.text));
         }
-        // What it depends on: a shape's .sd.
+        // What it depends on: a shape's .sd; a glTF's buffers.
         fs::path description;
-        if (job.rule == Rule::model) {
+        const auto model_kind = lower(utf8(job.file.extension()));
+        const bool gltf = job.rule == Rule::model && (model_kind == ".gltf" || model_kind == ".glb");
+        std::vector<std::string> gltf_files; // its .bin files, relative to Content/
+        if (gltf) {
+            key.add(std::uint64_t{model_rule_version})
+                .add(std::uint64_t{assets::gltf_importer_version})
+                .add(std::uint64_t{assets::model_container_version});
+            if (model_kind == ".gltf") {
+                if (const auto parsed = json5::parse(*bytes); parsed.ok() && parsed.value->is_object()) {
+                    if (const auto* buffers = parsed.value->find("buffers"); buffers && buffers->is_array()) {
+                        for (const auto& buffer : buffers->items) {
+                            const auto* uri = buffer.find("uri");
+                            if (!uri || !uri->is_string() || uri->string.rfind("data:", 0) == 0) continue;
+                            const auto file = job.file.parent_path() / from_utf8(uri->string);
+                            if (const auto bin = read_file(file)) key.add(core::hash128(*bin));
+                            gltf_files.push_back(lower(utf8(file.lexically_relative(content))));
+                        }
+                    }
+                }
+            }
+        } else if (job.rule == Rule::model) {
             key.add(std::uint64_t{model_rule_version})
                 .add(std::uint64_t{assets::msts_shape_importer_version})
                 .add(std::uint64_t{assets::model_container_version});
@@ -465,7 +491,51 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         }
         std::string written;
         std::string extra_output; // a route scene's .trk, at the route's root
-        if (job.rule == Rule::model) {
+        std::vector<std::string> more_outputs; // a glTF's images it carries
+        if (gltf) {
+            const auto folder = job.file.parent_path();
+            const auto name = utf8(job.file.filename());
+            assets::GltfImportOptions gltf_options;
+            gltf_options.scale = settings.scale;
+            gltf_options.lod_distances = settings.lod_distances;
+            gltf_options.mirror_z = settings.mirror_z;
+            auto imported = assets::import_gltf(*bytes, name, [&](const std::string_view uri) { return read_file(folder / from_utf8(std::string(uri))); },
+                                                gltf_options);
+            if (!imported.model.ok()) {
+                r.state.state = SourceState::State::failed;
+                r.state.message = imported.model.error;
+                return r;
+            }
+            // The images it carries, beside it as built textures.
+            const auto source_folder = job.source.rfind('/') == std::string::npos ? std::string() : job.source.substr(0, job.source.rfind('/') + 1);
+            for (const auto& image : imported.embedded) {
+                auto texture = assets::import_image(image.bytes, image.extension);
+                if (!texture.ok()) {
+                    imported.warnings.push_back(image.name + ": " + texture.error);
+                    continue;
+                }
+                limit_texture(texture.image, settings.max_size);
+                texture.origin.source = lower(source_folder + image.name);
+                texture.origin.key = r.key;
+                const auto image_output = source_folder + image.name + ".orc";
+                if (!write_file_atomically(report.output / from_utf8(image_output), assets::write_container(assets::texture_container(texture)))) {
+                    r.state.state = SourceState::State::failed;
+                    r.state.message = image_output + ": cannot be written";
+                    return r;
+                }
+                more_outputs.push_back(image_output);
+            }
+            auto& model = imported.model;
+            model.origin.source = lower(job.source);
+            model.origin.key = r.key;
+            model.origin.dependencies = gltf_files;
+            written = assets::write_container(assets::model_container(model));
+            if (!imported.warnings.empty()) {
+                std::string joined;
+                for (const auto& w : imported.warnings) joined += (joined.empty() ? "" : "; ") + w;
+                r.state.message = joined;
+            }
+        } else if (job.rule == Rule::model) {
             const auto body = formats::load_binary_shape_body(std::string_view(*bytes));
             if (!body.ok()) {
                 r.state.state = SourceState::State::failed;
@@ -524,6 +594,8 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 r.state.message = loaded.error;
                 return r;
             }
+            // What only the editor reads stays in the project.
+            scene::strip_editor_only(*loaded.scene);
             const auto built = scene::build_scene(*loaded.scene);
             assets::Container c;
             c.type = assets::AssetType::scene;
@@ -553,6 +625,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         r.state.state = job.rule == Rule::copy ? SourceState::State::carried : SourceState::State::built;
         r.state.outputs = {output_name};
         if (!extra_output.empty()) r.state.outputs.push_back(extra_output);
+        r.state.outputs.insert(r.state.outputs.end(), more_outputs.begin(), more_outputs.end());
         return r;
     };
     const auto worker = [&] {

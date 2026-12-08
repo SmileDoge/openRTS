@@ -215,6 +215,31 @@ void level_checks() {
           "its levels' distances, 600 and 1100 m (not 0: the coarsest level drawn near)");
 }
 
+// An empty triangle list (exporters leave them: a route's Vishka.s has one in
+// its far level) is read as nothing to draw, not as a broken shape.
+void empty_list_checks() {
+    using namespace openrts::formats;
+    std::string text = two_level_shape;
+    const auto replace_all = [&](const std::string& from, const std::string& to) {
+        std::size_t found = 0;
+        for (auto at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()), ++found)
+            text.replace(at, from.size(), to);
+        return found;
+    };
+    const auto counts = replace_all("primitives ( 2 prim_state_idx ( 0 )", "primitives ( 4 prim_state_idx ( 0 )");
+    const auto lists = replace_all("flags ( 1 00000000 ) ) ) ) )",
+                                   "flags ( 1 00000000 ) ) prim_state_idx ( 0 ) indexed_trilist ( vertex_idxs ( 0 ) normal_idxs ( 0 ) flags ( 0 ) ) ) ) )");
+    check(counts == 2 && lists == 2, "the test shape gets an empty list in both levels");
+    const auto bytes = utf16_file(text);
+    const auto body = load_binary_shape_body(std::string_view(bytes));
+    check(body.ok(), "a shape with empty lists transcodes");
+    if (!body.ok()) return;
+    const auto model = parse_binary_shape_model(*body.body);
+    check(model.ok(), "and parses");
+    if (!model.ok()) std::cerr << model.error << '\n';
+    check(model.level_distances.size() == 2, "both levels kept");
+}
+
 } // namespace
 
 // The inspector's override (formats/shape_override.hpp): written and read
@@ -402,6 +427,7 @@ int main() {
     override_checks();
     light_array_checks();
     level_checks();
+    empty_list_checks();
     wheel_checks();
     using namespace openrts::formats;
     const auto bytes = utf16_file(quad_shape);

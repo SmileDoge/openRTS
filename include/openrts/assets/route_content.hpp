@@ -41,7 +41,8 @@ struct RouteManifestInfo {
 
 class RouteContent {
 public:
-    enum class Kind : std::uint8_t { msts, openrts };
+    // live: a built route the editor works on (set_live).
+    enum class Kind : std::uint8_t { msts, openrts, live };
     using TileKey = std::pair<std::int32_t, std::int32_t>;
 
     // The route's shared content: the same object while one lives for this
@@ -75,6 +76,17 @@ public:
     // the server), from its built scene on a built route.
     [[nodiscard]] formats::WorldTile read_world_tile(const core::VirtualPath& file) const;
     [[nodiscard]] formats::TrackDatabase track_database() const;
+
+    // The editor's live world (docs/editor.md, 3.1): while it works on this
+    // route's project, a tile set here is what every reader gets instead of
+    // its file (a tile the route did not have is listed too), till
+    // clear_live(). The readers that keep tiles read one again when
+    // revision() grew.
+    void set_live(bool on);
+    void set_live_tile(std::int32_t tile_x, std::int32_t tile_z, std::shared_ptr<const formats::WorldTile> tile);
+    void clear_live();
+    [[nodiscard]] bool live() const;
+    [[nodiscard]] std::uint64_t revision() const;
 
     // How many tiles were read and how many came from the cache.
     struct Stats {

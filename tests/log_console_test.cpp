@@ -63,6 +63,17 @@ int main() {
     check(classify_log_line("модель «x.s»: ФАЙЛ НЕ НАЙДЕН") == LogLevel::warning, "\"НЕ НАЙДЕН\" (capitals) is a warning");
     check(classify_log_line("сценарий: загружен, ошибок 0") == LogLevel::info, "\"ошибок 0\" is no error");
     check(classify_log_line("Ёлка: неизвестный ключ") == LogLevel::warning, "Ё and \"неизвестн\"");
+    // The kinds the window shows or hides (performance reports hidden at first).
+    check(classify_log_category("perf: 30 fps, 33 ms avg") == LogCategory::performance && classify_log_category("perf gpu: frame 5 ms") == LogCategory::performance,
+          "perf lines: performance");
+    check(classify_log_category("сборка: собрано 0, без изменений 7125") == LogCategory::project, "a build: the project's");
+    check(classify_log_category("материал: GLOBAL/SHAPES/a.s: ...") == LogCategory::content
+              && classify_log_category("  основа: openrts-rails.zip") == LogCategory::content, "materials, packs: content");
+    check(classify_log_category("видеокарта: NVIDIA") == LogCategory::graphics, "the card: graphics");
+    check(classify_log_category("геймпад: нет") == LogCategory::general, "the rest: general");
+    LogConsole console;
+    check(!console.categories[static_cast<std::size_t>(LogCategory::performance)] && console.categories[static_cast<std::size_t>(LogCategory::general)],
+          "performance hidden at first, the rest shown");
     if (failures == 0) std::cerr << "log console: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

@@ -928,7 +928,12 @@ default or a chosen one, its gain 0..300 %) opens at the first talk and
 stays open for the game, but nothing is sent unless the key is held; the
 last 60 ms before the key and 0.2 s after it go with the talk. Tab goes to
 the chat's line, Enter sends it to everyone, `/л <nick> <text>` (or `/w`)
-to one player. Settings: `viewer_state.ini`'s `voice_*`.
+to one player. The window's cross hides the chat (remembered,
+`chat_hidden`; testers could not get rid of its folded bar): then only the
+last 15 s of lines and who talks show in its corner, with "Tab: the
+chat" (that alone for 10 s after hiding it or after a start with it
+hidden), and Tab shows the window again. Settings: `viewer_state.ini`'s
+`voice_*`.
 
 A server may record the talks (server.md, "Voice records"): its hello's
 answer then has `openrts_feature_voice_recorded` (512), the chat window

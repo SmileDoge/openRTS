@@ -32,6 +32,7 @@ const char* layer_name(const MaterialLayer layer) noexcept {
     case MaterialLayer::texture_variant: return "texture variant";
     case MaterialLayer::shape: return "shape";
     case MaterialLayer::inspector: return "inspector";
+    case MaterialLayer::model: return "model";
     }
     return "RTS";
 }

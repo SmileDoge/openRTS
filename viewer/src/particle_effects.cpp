@@ -119,6 +119,7 @@ void PrecipitationView::update(const float elapsed, const glm::vec3& eye, const 
         drops_.resize(count, eye);
         weather_.amount = amount;
         weather_.snow = precipitation_->snow;
+        weather_.eddies = renderer::snow_eddies();
         weather_.wind = {};
         if (!wind_.empty()) {
             const auto& layer = wind_.front();
@@ -213,6 +214,10 @@ void PrecipitationView::render(const WGPURenderPassEncoder pass, const glm::mat4
     }
     if (single_sample || !drawn_ || drops_.empty()) return;
     sprites_->render(pass, projection, view, viewport_height, renderer::GlowBlend::over);
+}
+
+void PrecipitationView::simulate(const WGPUCommandEncoder encoder) {
+    if (particles_) particles_->update(encoder, own_drawn_ ? weather_ : renderer::WeatherParticles{});
 }
 
 bool PrecipitationView::render_mask(const WGPURenderPassEncoder pass) {

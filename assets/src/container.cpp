@@ -220,6 +220,136 @@ constexpr auto sec_pickup = fourcc("PICK"); // the .sd's ESD_Pickup_Object, when
 constexpr auto sec_misc = fourcc("MISC"); // level distances, wheels, bounds, tangents
 constexpr auto sec_description = fourcc("DESC");
 constexpr auto sec_origin = fourcc("ORIG");
+// The model's own PBR materials (a glTF's), when it has them: an older
+// model has no such section and reads as none.
+constexpr auto sec_patches = fourcc("PBRM");
+
+// A material patch: a mask of the fields set, then each set one in order.
+void put_patch(Writer& w, const formats::MaterialPatch& p) {
+    std::uint32_t mask = 0;
+    const auto bit = [&](const int i, const bool on) {
+        if (on) mask |= 1u << i;
+    };
+    bit(0, p.base_color_factor.has_value());
+    bit(1, p.base_color.has_value());
+    bit(2, p.orm.has_value());
+    bit(3, p.layout.has_value());
+    bit(4, p.ao_map.has_value());
+    bit(5, p.roughness_map.has_value());
+    bit(6, p.metallic_map.has_value());
+    bit(7, p.roughness.has_value());
+    bit(8, p.metallic.has_value());
+    bit(9, p.reflectance.has_value());
+    bit(10, p.specular.has_value());
+    bit(11, p.ao_strength.has_value());
+    bit(12, p.normal.has_value());
+    bit(13, p.normal_y.has_value());
+    bit(14, p.normal_strength.has_value());
+    bit(15, p.emissive.has_value());
+    bit(16, p.emissive_factor.has_value());
+    bit(17, p.emissive_strength.has_value());
+    bit(18, p.height.has_value());
+    bit(19, p.height_scale.has_value());
+    bit(20, p.height_reference.has_value());
+    bit(21, p.snow.has_value());
+    bit(22, p.alpha_mode.has_value());
+    bit(23, p.alpha_cutoff.has_value());
+    bit(24, p.shadow_mode.has_value());
+    bit(25, p.shadow_transmission.has_value());
+    bit(26, p.double_sided.has_value());
+    bit(27, p.wet.has_value());
+    w.put(mask);
+    const auto map = [&](const std::optional<formats::MaterialMap>& m) {
+        if (!m) return;
+        w.text(m->path);
+        w.text(m->from);
+    };
+    const auto number = [&](const std::optional<float>& f) {
+        if (f) w.put(*f);
+    };
+    const auto byte = [&](const auto& e) {
+        if (e) w.put(static_cast<std::uint8_t>(*e));
+    };
+    if (p.base_color_factor) w.put(*p.base_color_factor);
+    map(p.base_color);
+    map(p.orm);
+    byte(p.layout);
+    map(p.ao_map);
+    map(p.roughness_map);
+    map(p.metallic_map);
+    number(p.roughness);
+    number(p.metallic);
+    number(p.reflectance);
+    number(p.specular);
+    number(p.ao_strength);
+    map(p.normal);
+    byte(p.normal_y);
+    number(p.normal_strength);
+    map(p.emissive);
+    if (p.emissive_factor) w.put(*p.emissive_factor);
+    number(p.emissive_strength);
+    map(p.height);
+    number(p.height_scale);
+    number(p.height_reference);
+    map(p.snow);
+    byte(p.alpha_mode);
+    number(p.alpha_cutoff);
+    byte(p.shadow_mode);
+    if (p.shadow_transmission) w.put(*p.shadow_transmission);
+    byte(p.double_sided);
+    byte(p.wet);
+}
+
+formats::MaterialPatch get_patch(Reader& r) {
+    formats::MaterialPatch p;
+    const auto mask = r.get<std::uint32_t>();
+    const auto has = [&](const int i) { return (mask & (1u << i)) != 0; };
+    const auto map = [&](const int i, std::optional<formats::MaterialMap>& m) {
+        if (!has(i)) return;
+        formats::MaterialMap read;
+        read.path = r.text();
+        read.from = r.text();
+        m = std::move(read);
+    };
+    const auto number = [&](const int i, std::optional<float>& f) {
+        if (has(i)) f = r.get<float>();
+    };
+    const auto byte = [&](const int i, auto& e, const std::uint8_t limit) {
+        if (!has(i)) return;
+        const auto v = r.get<std::uint8_t>();
+        if (v > limit) r.bad = true;
+        else e = static_cast<typename std::remove_reference_t<decltype(e)>::value_type>(v);
+    };
+    if (has(0)) p.base_color_factor = r.get<std::array<float, 4>>();
+    map(1, p.base_color);
+    map(2, p.orm);
+    byte(3, p.layout, 2);
+    map(4, p.ao_map);
+    map(5, p.roughness_map);
+    map(6, p.metallic_map);
+    number(7, p.roughness);
+    number(8, p.metallic);
+    number(9, p.reflectance);
+    number(10, p.specular);
+    number(11, p.ao_strength);
+    map(12, p.normal);
+    byte(13, p.normal_y, 1);
+    number(14, p.normal_strength);
+    map(15, p.emissive);
+    if (has(16)) p.emissive_factor = r.get<std::array<float, 3>>();
+    number(17, p.emissive_strength);
+    map(18, p.height);
+    number(19, p.height_scale);
+    number(20, p.height_reference);
+    map(21, p.snow);
+    byte(22, p.alpha_mode, 2);
+    number(23, p.alpha_cutoff);
+    byte(24, p.shadow_mode, 4);
+    if (has(25)) p.shadow_transmission = r.get<std::array<float, 3>>();
+    if (has(26)) p.double_sided = r.get<std::uint8_t>() != 0;
+    if (has(27)) p.wet = r.get<std::uint8_t>() != 0;
+    return p;
+}
 
 struct PackedDraw {
     std::uint32_t first_index, index_count, material;
@@ -389,6 +519,12 @@ Container model_container(const Model& m) {
             w.put(static_cast<std::uint32_t>(p->from_world ? 1u : 0u));
         }
         c.sections.push_back({sec_pickup, std::move(w.out)});
+    }
+    if (!m.material_patches.empty()) {
+        Writer w;
+        w.put(static_cast<std::uint32_t>(m.material_patches.size()));
+        for (const auto& p : m.material_patches) put_patch(w, p);
+        c.sections.push_back({sec_patches, std::move(w.out)});
     }
     {
         Writer w;
@@ -584,6 +720,13 @@ std::optional<Model> model_from_container(const Container& c, std::string& error
             p.from_world = r.get<std::uint32_t>() != 0;
             m.description.pickup = std::move(p);
         }
+        finish(r);
+    }
+    if (c.find(sec_patches)) {
+        Reader r(section(sec_patches));
+        const auto n = r.get<std::uint32_t>();
+        if (n > 1u << 20) r.bad = true;
+        for (std::uint32_t i = 0; i < n && !r.bad; ++i) m.material_patches.push_back(get_patch(r));
         finish(r);
     }
     {

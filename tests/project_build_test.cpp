@@ -20,6 +20,7 @@
 #include <openrts/formats/shape_description.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/project/project.hpp>
+#include "test_temp.hpp"
 
 using namespace openrts;
 namespace fs = std::filesystem;
@@ -146,6 +147,16 @@ void build_checks(const fs::path& work) {
     check(r.ok() && r.built == 4, "without Library everything is built again");
 }
 
+// A glTF's axes (3.1): mirrored unless its settings say.
+void import_settings_checks() {
+    std::string error;
+    const auto plain = project::parse_import_settings("{ scale: 2 }", error);
+    check(plain && plain->mirror_z && plain->scale == 2.0f, "mirrored by default");
+    const auto kept = project::parse_import_settings("{ mirror_z: false }", error);
+    check(kept && !kept->mirror_z, "mirror_z: false keeps the axes");
+    check(!project::parse_import_settings("{ mirror_z: 1 }", error) && error.find("mirror_z") != std::string::npos, "a wrong mirror_z refused");
+}
+
 void atomic_checks(const fs::path& work) {
     const auto file = work / "atomic" / "x.orc";
     check(project::write_file_atomically(file, "first"), "written");
@@ -244,12 +255,13 @@ void content_checks(const fs::path& work, const fs::path& rts) {
 } // namespace
 
 int main(const int argc, char* argv[]) {
-    const auto work = fs::temp_directory_path() / "openrts-project-test";
+    const auto work = openrts::tests::test_temp_folder("openrts-project-test");
     fs::remove_all(work);
     fs::create_directories(work);
     project_file_checks(work);
     build_checks(work);
     atomic_checks(work);
+    import_settings_checks();
     mount_checks(work);
     route_content_checks(work);
     if (argc > 1) content_checks(work, argv[1]);

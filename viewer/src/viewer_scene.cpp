@@ -82,6 +82,7 @@
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
 #include <openrts/ui/game_view.hpp>
+#include <openrts/ui/layout.hpp>
 #endif
 
 namespace openrts::viewer {
@@ -905,6 +906,12 @@ public:
         editor_tile_borders_ = input.editor_tile_borders;
         editor_selection_ = input.editor_selection;
         if (input.editor) inspector_.set_editor(true, input.editor_edit, input.editor_pick, input.editor_lamp_gizmo, input.editor_world_axes);
+        // The editor's live world: its Hierarchy and Inspector; this one's
+        // properties the Model window of its active object.
+        if (input.editor) inspector_.set_objects_mode(input.editor_objects, input.editor_active_object);
+        inspector_.set_shared_undo(input.editor ? input.editor_undo : nullptr);
+        editor_objects_ = input.editor_objects;
+        editor_marks_ = input.editor_marks;
         // F12 turns "for developers" on and off (window_viewer); the
         // inspector opens and shuts with it, and shuts with its checkbox.
         if (!input.editor && (input.inspector || (inspector_.open() && !developer_mode()))) inspector_.set_open(developer_mode());
@@ -2037,6 +2044,8 @@ public:
     // openRTS's own sky's clouds for this frame's view (half its size); the
     // cab screens' images (supersampled).
     void before_main_pass(const WGPUCommandEncoder encoder, const FrameView& frame) override {
+        // Snow in the wind's eddies: the flakes moved before they are drawn.
+        if (precipitation_) precipitation_->simulate(encoder);
         if (screens_ && train_ && !train_->screen_batches().empty()) {
             set_screens();
             screens_->prepare(encoder);
@@ -2246,6 +2255,7 @@ public:
     // A server's pause; a scenario's modal message, till its OK.
     [[nodiscard]] bool paused() const override { return (net_ && net_->paused()) || (activity_ && activity_->holds()); }
     [[nodiscard]] const core::Vfs* vfs() const override { return content_.vfs().get(); }
+    [[nodiscard]] std::shared_ptr<const core::Vfs> shared_vfs() const override { return content_.vfs(); }
     [[nodiscard]] std::string editor_selection() const override { return inspector_.chosen_name(inspector_world()); }
     [[nodiscard]] std::optional<glm::vec3> take_editor_teleport() override { return std::exchange(editor_teleport_, std::nullopt); }
     [[nodiscard]] bool wants_close() const override { return leave_; }
@@ -2536,6 +2546,13 @@ public:
         ImGui::SetNextItemWidth(160.0f);
         if (ImGui::SliderFloat(tr("Rain and snow reach"), &renderer::precipitation_reach(), 18.0f, 60.0f, tr("%.0f m")))
             remember("world_precipitation_reach", std::to_string(renderer::precipitation_reach()));
+        {
+            // Beside the reach while it fits, else on its own line.
+            const char* label = tr("Snow whirls in the wind's eddies (each flake on its own path)");
+            ui::same_line_if_fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x);
+        }
+        if (ImGui::Checkbox(tr("Snow whirls in the wind's eddies (each flake on its own path)"), &renderer::snow_eddies()))
+            remember("world_snow_eddies", renderer::snow_eddies() ? "1" : "0");
         ImGui::EndDisabled();
         {
             const char* strengths[] = {tr("as the weather"), tr("drizzle"), tr("rain##strength"), tr("downpour"), tr("my own##strength"), tr("blizzard")};
@@ -2576,7 +2593,8 @@ public:
             const auto world = inspector_world();
             inspector_.draw(world);
             // The editor's marks only in its Edit tab: the Play tab is the game's picture.
-            if (!editor_ || (editor_edit_ && editor_selection_)) inspector_.add_selection_lines(world, pending_lines_);
+            if (!editor_ || (editor_edit_ && editor_selection_ && !editor_objects_)) inspector_.add_selection_lines(world, pending_lines_);
+            if (editor_edit_ && editor_selection_ && editor_objects_) add_editor_marks();
         }
         // The map editor's Edit tab: its grid and the tiles' borders.
         if (editor_edit_) add_editor_lines(camera);
@@ -2894,6 +2912,8 @@ private:
     bool editor_grid_ = false;
     bool editor_tile_borders_ = false;
     bool editor_selection_ = true;
+    bool editor_objects_ = false;           // the editor's live world
+    std::vector<EditorMark> editor_marks_; // its chosen objects
 
     // The ground's height under a point of the scene, else `otherwise`.
     [[nodiscard]] float ground_or(const float x, const float z, const float otherwise) const {
@@ -2906,6 +2926,115 @@ private:
     // The map editor's helper lines in the Edit tab: a grid of 5 m round the
     // camera's foot and the 2048 m tiles' borders near it, laid over the
     // ground, seen through nothing (drawn with the scene's depth).
+    // The live world's chosen objects (docs/editor.md 3.1): a world object's
+    // box by its model, the active one brighter; one without a model a cross.
+    void add_editor_marks() const {
+        if (!streamer_ || !library_) return;
+        const auto& visible = streamer_->visible_instances();
+        constexpr double tile_size = formats::route_tile_size;
+        static constexpr int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        for (const auto& mark : editor_marks_) {
+            const std::uint32_t colour = mark.active ? 0xff20e0ffu : 0xffffa040u;
+            const float width = mark.active ? 2.5f : 1.8f;
+            const renderer::StreamedInstance* instance = nullptr;
+            if (mark.uid != 0)
+                for (const auto& v : visible)
+                    if (v.uid == mark.uid && v.world_tile_x == mark.tile_x && v.world_tile_z == mark.tile_z) {
+                        instance = &v;
+                        break;
+                    }
+            auto* model = instance ? library_->find(instance->source_path) : nullptr;
+            if (model && model->bounds().radius > 0.0f) {
+                const auto bounds = model->bounds();
+                glm::vec3 corners[8];
+                for (int k = 0; k < 8; ++k) {
+                    const glm::vec3 local{(k & 1) ? bounds.max.x : bounds.min.x, (k & 2) ? bounds.max.y : bounds.min.y, (k & 4) ? bounds.max.z : bounds.min.z};
+                    corners[k] = glm::vec3{instance->transform * glm::vec4{local, 1.0f}};
+                }
+                for (const auto& edge : edges) pending_lines_.push_back({corners[edge[0]], corners[edge[1]], colour, width});
+                continue;
+            }
+            // A cross of its axes, a metre each way.
+            const glm::vec3 at{static_cast<float>((mark.place.tile_x - origin_.tile_x) * tile_size + mark.place.x - origin_.x),
+                               static_cast<float>(mark.place.y - origin_.y),
+                               static_cast<float>((mark.place.tile_z - origin_.tile_z) * tile_size + mark.place.z - origin_.z)};
+            for (int axis = 0; axis < 3; ++axis) {
+                glm::vec3 d{0.0f};
+                d[axis] = 1.0f;
+                d = mark.rotation * d;
+                pending_lines_.push_back({at - d, at + d, colour, width});
+            }
+        }
+    }
+
+    // The editor's live world.
+    [[nodiscard]] std::shared_ptr<assets::RouteContent> editor_route_content() const override {
+        if (!streamer_ || !content_.vfs()) return nullptr;
+        return assets::RouteContent::open(*content_.vfs(), route_);
+    }
+
+    void apply_editor_changes(const std::span<const renderer::StreamedChange> changes) override {
+        if (!streamer_ || changes.empty()) return;
+        streamer_->apply(changes);
+        // A forest, a transfer, a dynamic track: their models built again.
+        if (library_) {
+            const auto rebuilt = streamer_->take_rebuilt_models();
+            if (!rebuilt.empty()) library_->notify_changes(rebuilt);
+        }
+        // The grass's blockers and the models' cache looked for again.
+        grass_blockers_generation_ = ~std::uint64_t{0};
+        model_cache_generation_ = ~std::uint64_t{0};
+    }
+
+    [[nodiscard]] std::vector<EditorObjectId> editor_object_ids() const override {
+        std::vector<EditorObjectId> ids;
+        if (!streamer_) return ids;
+        const auto& visible = streamer_->visible_instances();
+        ids.reserve(visible.size());
+        for (const auto& v : visible) ids.push_back({v.world_tile_x, v.world_tile_z, v.uid});
+        return ids;
+    }
+
+    [[nodiscard]] std::optional<float> editor_ground(const glm::vec3& local) const override {
+        if (!train_) return std::nullopt;
+        return train_->ground_at(local);
+    }
+
+    [[nodiscard]] std::optional<std::pair<glm::vec3, float>> editor_track_near(const glm::vec3& local, const float metres) const override {
+        if (!track_) return std::nullopt;
+        constexpr double tile_size = formats::route_tile_size;
+        auto& network = const_cast<TrackView&>(*track_).network();
+        const double x = origin_.x + local.x, z = origin_.z + local.z;
+        const auto tx = static_cast<std::int32_t>(std::floor((x + tile_size * 0.5) / tile_size));
+        const auto tz = static_cast<std::int32_t>(std::floor((z + tile_size * 0.5) / tile_size));
+        simulation::TrackPoint target;
+        target.tile_x = origin_.tile_x + tx;
+        target.tile_z = origin_.tile_z + tz;
+        target.x = x - tx * tile_size;
+        target.y = origin_.y + local.y;
+        target.z = z - tz * tile_size;
+        const auto found = network.locate(target, metres);
+        if (!found) return std::nullopt;
+        const auto point = network.point(found->node, found->offset);
+        if (!point) return std::nullopt;
+        const glm::vec3 at{static_cast<float>((point->tile_x - origin_.tile_x) * tile_size + point->x - origin_.x),
+                           static_cast<float>(point->y - origin_.y),
+                           static_cast<float>((point->tile_z - origin_.tile_z) * tile_size + point->z - origin_.z)};
+        return std::pair{at, point->heading};
+    }
+
+    [[nodiscard]] std::optional<std::pair<glm::vec3, glm::vec3>> editor_model_box(const EditorObjectId& id) const override {
+        if (!streamer_ || !library_) return std::nullopt;
+        for (const auto& v : streamer_->visible_instances()) {
+            if (v.uid != id.uid || v.world_tile_x != id.tile_x || v.world_tile_z != id.tile_z) continue;
+            auto* model = library_->find(v.source_path);
+            if (!model) return std::nullopt;
+            const auto bounds = model->bounds();
+            return std::pair{bounds.min, bounds.max};
+        }
+        return std::nullopt;
+    }
+
     void add_editor_lines(const ViewerCamera& camera) const {
         const glm::vec3 eye = camera.eye();
         const float foot = ground_or(eye.x, eye.z, eye.y - 1.7f);
@@ -3152,22 +3281,26 @@ private:
             const auto& visible = streamer_->visible_instances();
             for (std::size_t index = 0; index < visible.size(); ++index) {
                 const auto& instance = visible[index];
-                const auto* model = library_->find(instance.source_path);
-                if (!model || model->lights().empty()) continue;
-                const auto centre = glm::vec3{instance.transform * glm::vec4{model->bounds().center, 1.0f}};
+                const auto* model = instance.source_path.empty() ? nullptr : library_->find(instance.source_path);
+                const bool own = instance.lights && !instance.lights->empty();
+                if ((!model || model->lights().empty()) && !own) continue;
+                const auto centre = model ? glm::vec3{instance.transform * glm::vec4{model->bounds().center, 1.0f}} : glm::vec3{instance.transform[3]};
                 // The experimental path from the shape's near side, not its
                 // middle: a platform 200 m long keeps its far lamps (each
                 // lamp's Distance is then its own, below).
                 const float scale = glm::length(glm::vec3{instance.transform[0]});
-                const float object_distance = experimental_
+                const float object_distance = experimental_ && model
                     ? (std::max)(glm::distance(eye, centre) - model->bounds().radius * scale, 0.0f)
                     : glm::distance(eye, centre);
                 if (object_distance > object_limit) continue;
-                auto& fades = lamp_fades_[instance.source_path.key()];
-                fades.resize(model->lights().size());
-                for (std::size_t k = 0; k < model->lights().size(); ++k) {
-                    const auto& lamp = model->lights()[k];
-                    const bool held_here = held && held->index == k && held->uid == instance.uid && held->tile_x == instance.world_tile_x
+                // The model's lamps (fading together, one fade a shape, as
+                // RTS), then the object's own (its scene's Light components:
+                // its own fades).
+                const auto take = [&](const std::vector<formats::ShapeLight>& list, std::vector<LampFade>& fades, const bool can_hold) {
+                fades.resize(list.size());
+                for (std::size_t k = 0; k < list.size(); ++k) {
+                    const auto& lamp = list[k];
+                    const bool held_here = can_hold && held && held->index == k && held->uid == instance.uid && held->tile_x == instance.world_tile_x
                                         && held->tile_z == instance.world_tile_z;
                     if (!held_here && lamp.distance > 0.0f && object_distance > lamp.distance * distance_scale) continue;
                     // A shape's lamps fade together (one fade a shape, as RTS);
@@ -3237,6 +3370,13 @@ private:
                     }
                     ++lamps;
                 }
+                };
+                if (model && !model->lights().empty()) take(model->lights(), lamp_fades_[instance.source_path.key()], true);
+                if (own)
+                    take(*instance.lights,
+                         lamp_fades_["own:" + std::to_string(instance.world_tile_x) + ":" + std::to_string(instance.world_tile_z) + ":"
+                                     + std::to_string(instance.uid)],
+                         false);
             }
         }
         scenery_lamps_lit_ = lamps;
@@ -3819,6 +3959,7 @@ private:
         renderer::own_precipitation() = remembered("world_own_precipitation").value_or("1") != "0";
         renderer::precipitation_reach() =
             std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_reach").value_or("30").c_str())), 18.0f, 60.0f);
+        renderer::snow_eddies() = remembered("world_snow_eddies").value_or("0") == "1";
         return effects;
     }();
     std::size_t drawn_instances_ = 0;

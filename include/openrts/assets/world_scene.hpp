@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -187,6 +188,14 @@ void register_world_components(scene::Registry& registry);
 // MstsObject is not a placement and is left out).
 [[nodiscard]] std::unique_ptr<scene::Scene> world_tile_to_scene(const formats::WorldTile& tile);
 [[nodiscard]] formats::WorldTile scene_to_world_tile(const scene::Scene& scene, std::int32_t tile_x, std::int32_t tile_z);
+// One object's placement as scene_to_world_tile makes it: its pose with its
+// parents' (a root's its own, to the bit), its scale; nullopt when it is no
+// placement (no MstsObject, or it or a parent not active).
+[[nodiscard]] std::optional<formats::WorldObjectPlacement> placement_of(const scene::Object& object, std::int32_t tile_x,
+                                                                         std::int32_t tile_z);
+// The kinds the track database (or the road one) refers to: their objects
+// stay where they are till the editor's track stages (docs/editor.md, 3.1).
+[[nodiscard]] bool tied_to_track(formats::WorldObjectKind kind) noexcept;
 
 // Scenes/tiles/<x>_<z>.scene.json5: the tile's scene file name, and the
 // tile of a name.

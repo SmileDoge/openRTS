@@ -1,8 +1,9 @@
 # The map editor (plan)
 
-Status: a plan (2026-12-05); built: 2.1, the `scene` module (2026-12-05,
-with the reflection, step 1 of the common order in `roadmap.md` §9), and
-stage 1, the shell (2026-12-05, "Built" under it). The order in which openRTS's
+Status: a plan (2026-12-05); built: stage 1, the shell (2026-12-05);
+stage 2: 2.1, the `scene` module (2026-12-05, with the reflection, step 1
+of the common order in `roadmap.md` §9), 2.2–2.5 (2026-12-08); 3.1,
+objects (2026-12-08). Each has "Built" under it. The order in which openRTS's
 map editor is built, on the design in `scene.md` (objects and components,
 scenes in JSON5) and `assets.md` (assets, importing, building). Each stage
 is coded when the user says so. `scene.md`, `assets.md`, `roadmap.md`,
@@ -528,8 +529,8 @@ imported when loaded. There is no tool from a built route to a project.
 (`openrts-project/1`, unknown fields are errors), making a project with its
 folders; the build (`project/build.hpp`): `.s` with its `.sd` and
 `.ace`/`.png`/`.bmp`/`.tga` to `<file>.orc`, `<file>.import.json5`
-(scale, lod_distances, max_size, mipmaps; kind and compression kept for
-later), everything else carried; keys by xxh3 with the rule's, importer's
+(scale, lod_distances, mirror_z for glTF (3.1), max_size, mipmaps; kind
+and compression kept for later), everything else carried; keys by xxh3 with the rule's, importer's
 and container's versions; `Library/build.db` skips the unchanged; worker
 threads, atomic writes, the outputs of removed sources deleted, `route.orc`
 (the manifest) last; `pack_built_route` makes `<id>.zip`.
@@ -722,7 +723,9 @@ converts in the background, then opens and builds the project.
 - Read back asynchronously, 1–2 frames late.
 - Exact for big objects, the terrain and decals; choosing by a box comes
   free with it.
-- In the game itself, picking stays a ray against boxes.
+- In the game itself (and the F12 inspector on routes not edited), picking
+  is a ray against the models' triangles (since 2026-12-08; before, their
+  boxes): see inspector.md.
 
 **The choice:** a set of (scene, id) and the active object.
 - A click; Ctrl toggles; Shift adds; a box.
@@ -792,6 +795,118 @@ build writes them back as the shape's lamps where the model is MSTS's.
 - pasting between scenes;
 - picking ids at known pixels;
 - Khronos samples: Box, BoxTextured, DamagedHelmet.
+
+**Built 2026-12-08:**
+- **The live world**, `editor::World` (`editor/world.*`): the open
+  project's scenes in memory over its built route, when the game shows
+  that route. A tile's scene is read when first asked for. An edit goes
+  to the game at once: `RouteContent` takes the tile's placements (live
+  tiles), the streamer the changes object by object (`PlacementChange`, by
+  tile and UiD). An object moved into another tile goes into that tile's
+  scene with its id; a new one gets a UiD above the tile's highest. Ctrl+S
+  writes the changed scenes, the project builds them in the background.
+  Objects tied to the TDB (track objects, signals ...) are fixed until
+  stages 4–5.
+- **Picking** (`viewer/editor_pick.*`): the models' depth pass drawn again
+  into an R32Uint target the rectangle's size (its view-projection
+  narrowed to it), each instance's index + 1, the ground an id of its own
+  (`renderer::pick_terrain`); read back a frame or two later. A click,
+  Ctrl toggles, Shift adds, a box; "Choose the same models", "Choose all in
+  these scenes". Checked live: a model's centre gives it, the sky and the
+  ground nothing.
+- **The gizmo** (ImGuizmo): moving, turning, scaling; Local/World; the
+  pivot the active object's, the centre or each one's own; snap steps,
+  Ctrl the other way; onto the ground, along its normal or onto the track
+  (`TrackNetwork::locate`); Shift + drag copies.
+- **Commands:** Ctrl+D, Delete, Ctrl+C/V (JSON5 on the clipboard, new ids,
+  onto the ground under the cursor), Ctrl+G groups, F2, hide, lock, F; a
+  model dragged from "Assets" is a ghost on the ground until let go, Esc
+  cancels.
+- **Undo**, `editor::UndoStack` (`editor/undo.*`): a step is its two ways
+  and its size; the limit is 256 MB, the oldest steps go first. The
+  world's steps keep each object's JSON5 before and after (`touch`,
+  `changed`, `commit`), so making, changing and deleting undo alike; edits
+  merge while an ImGui item is active. In the editor the F12 inspector's
+  lamp editor puts its steps on the same stack ("Change the lamps"; its
+  Undo/Redo buttons name the shared stack's steps).
+- **The inspector** (`editor/field_ui.*`): the components the chosen
+  objects share, rows from the reflection, labels in Russian
+  (`ui/src/text_fields.cpp`); a value that differs shows "—", an edit sets
+  it on all; "Add a component" from the registry, "Remove the component".
+- **glTF** (`assets/gltf_import.*`, cgltf; `.gltf` with its `.bin` and
+  images, or `.glb`):
+  - taken: the nodes with their names and matrices; triangles with
+    positions, normals (made when missing), uv0, COLOR_0; `_LOD<n>` levels
+    (100 m × 4ⁿ unless the import settings say, the last never cut off);
+    metallic-roughness as the model's own PBR layer, the base colour
+    texture drawn, a double-sided material's triangles drawn from behind
+    too; translation and rotation animations at 30 frames a second.
+    Tangents are made by MikkTSpace as for every model.
+  - left out with a warning: uv1, skins, morph targets, scale animation;
+    a file requiring an extension other than `KHR_materials_emissive_strength`,
+    `KHR_texture_transform` and `KHR_materials_unlit` is refused.
+  - Z is mirrored and the winding reversed (`mirror_z: false` in its
+    `.import.json5` keeps the axes as they are).
+  - Images the file carries (a `.glb`'s, data URIs) are written by the build
+    beside the model as `<file>.imageN.<ext>`. A material without a
+    texture gets `<file>.colourN.png`, its base colour: RTS's light draws a
+    part without a texture black.
+  - JPEG is read by `formats/jpeg_file` (stb_image). The game also reads an
+    unbuilt `.gltf` or `.glb` straight from the VFS.
+  - Checked on the Khronos samples Box, BoxTextured, BoxAnimated and
+    DamagedHelmet (kept out of the repository).
+- **`Light`**: a lamp of openRTS's own, a cone along its +Z or a sphere;
+  colour × intensity, reach, half angle; always lit. An object with a
+  `Light` (alone, or a child of a model, a lamp post's) is built into its
+  placement's lamps (`WorldObjectPlacement::lights`) and lit as a shape's
+  lamps are. Not yet: the converter making children of the shapes' lamps
+  (`.sd`, `.openrts`); those stay the F12 lamp editor's.
+- **Thumbnails** (`assets/thumbnail.*`, on the processor): a model's
+  nearest level seen from the front right and above, twice supersampled,
+  its textures on, lit; an image fitted. Made one at a time on a worker
+  thread (`viewer/editor_thumbnails.*`), the latest asked first, 256 px,
+  at most 192 kept, made again when the files change. "Assets" shows the
+  chosen file's picture at its right in both tabs ("Pictures" turns it
+  off), its width set by dragging the bar between; a picture also shows
+  over a model or an image the mouse is on. A built route's `x.glb.orc`
+  is shown as its source `x.glb`.
+- **Plain words** (testers found the first build confusing):
+  - The project's tab in "Assets" goes by folders from "Content (the
+    project's files)", with a way up; a summary line ("Files in the
+    project: N. All are in the route." or how many failed or wait, with
+    "Show only these"); the search goes through the whole project. Its
+    column "In the route" says yes, waiting or the error, a folder its
+    errors and waiting files.
+  - The world is edited only on the open project's built route. When the
+    game shows another one (an RTS route after converting it), a line
+    over the Edit picture says why objects are not edited and a button
+    "Open the project's route" starts the editor again on it, the same
+    flags and the project open (`viewer/main.cpp` `start_editor_again`).
+    The status bar only says "objects: not edited here".
+  - After "Convert an RTS route" and its build a window says the project
+    is made and offers the same restart.
+  - The Log sorts its lines into kinds by their first words: other
+    messages, content loading, graphics, project and building, network,
+    performance (`perf`). Each has a tick with its count; performance is
+    off at first. A hidden kind's warnings and errors still show.
+- A binary `.s` with an empty triangle list (an exporter's leftover in a
+  far level) is read as nothing to draw, no longer as a broken shape.
+- **MCP:** `objects_tree`, `object_read`, `object_create`, `object_set`
+  (fields, name, place, `add_component`, `remove_component`),
+  `objects_edit` (delete, duplicate, group, parent, hide, lock),
+  `objects_choose`, `objects_history` (undo, redo, save); `select` picks
+  by the GPU's ids; `asset_picture` gives a file's thumbnail as a PNG and
+  chooses it in "Assets"; `show_window` brings the Log, "Assets", the
+  hierarchy or the inspector to the front; `open_project_route` restarts
+  the editor on the project's built route. Each changing call is one step
+  of the undo, "MCP: <command>".
+- **Tests:** `editor_world` (a project built and attached; making, moving
+  with undo and redo, a duplicate's UiD, two objects scaled in one step,
+  pasting into another tile, a `Light` under a model as its placement's
+  lamp, an object moved into another tile, deleting and undoing, saving
+  and reading back; the MCP tools as a client calls them) and
+  `gltf_import` (a glTF made in the test, mirrored and not, scaled, the
+  colour image, the thumbnail).
 
 ### 3.2 Terrain: the format and the renderer
 

@@ -692,6 +692,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             }
             options.season = static_cast<openrts::renderer::rts::Season>(it - std::begin(seasons));
             season_given = true;
+        } else if (flags[i] == "--snow-eddies") {
+            options.snow_eddies = true;
         } else if (flags[i] == "--weather" && has_value) {
             const auto value = flags[++i];
             // storm: openRTS's thunderstorm, rain with lightning.
@@ -995,6 +997,81 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     if (connection) report_status("playing");
     return openrts::viewer::run_window_viewer(*loaded.scene, options);
 }
+
+#ifdef _WIN32
+// One argument for CreateProcess's command line (the C runtime's rules:
+// quotes around it, a quote and the backslashes before it escaped).
+std::wstring command_argument(const std::wstring& text) {
+    if (!text.empty() && text.find_first_of(L" \t\"") == std::wstring::npos) return text;
+    std::wstring out = L"\"";
+    for (std::size_t i = 0;; ++i) {
+        std::size_t slashes = 0;
+        while (i < text.size() && text[i] == L'\\') {
+            ++slashes;
+            ++i;
+        }
+        if (i == text.size()) {
+            out.append(slashes * 2, L'\\');
+            break;
+        }
+        if (text[i] == L'"') {
+            out.append(slashes * 2 + 1, L'\\');
+        } else {
+            out.append(slashes, L'\\');
+        }
+        out += text[i];
+    }
+    out += L'"';
+    return out;
+}
+
+std::wstring wide_text(const std::string_view text) {
+    if (text.empty()) return {};
+    const int units = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<std::size_t>((std::max)(units, 0)), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), units);
+    return out;
+}
+#endif
+
+// The map editor once more, on its project's built route (the Edit panel's
+// "Open the project's route"): the same flags, the route and the project
+// replaced, the log going on where this one's went.
+void start_editor_again(const openrts::viewer::EditorRestart& again, const std::vector<std::string_view>& flags) {
+#ifdef _WIN32
+    std::vector<std::string> args{"--editor", "--route", again.route};
+    for (std::size_t i = 0; i < flags.size(); ++i) {
+        if (flags[i] == "--project" && i + 1 < flags.size()) {
+            ++i;
+            continue;
+        }
+        args.emplace_back(flags[i]);
+    }
+    args.insert(args.end(), {"--project", again.project});
+    std::wstring exe(32768, L'\0');
+    exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
+    std::wstring line = command_argument(exe);
+    for (const auto& a : args) line += L" " + command_argument(wide_text(a));
+    STARTUPINFOW startup{};
+    startup.cb = sizeof startup;
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION info{};
+    // Without a console of its own (started by the menu): none for the new one either.
+    const DWORD creation = GetConsoleWindow() ? 0 : CREATE_NO_WINDOW;
+    if (CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, TRUE, creation, nullptr, nullptr, &startup, &info)) {
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+    } else {
+        std::cerr << trf("The editor could not start again (error %lu).", static_cast<unsigned long>(GetLastError())) << '\n';
+    }
+#else
+    static_cast<void>(again);
+    static_cast<void>(flags);
+#endif
+}
 #endif
 
 } // namespace
@@ -1075,9 +1152,12 @@ int main(const int argc, char* argv[]) {
             return exit_code::content_failed;
         }
         openrts::viewer::remember("editor_route", route);
+        const std::vector<std::string_view> flags = rest;
         rest.emplace_back("--editor");
         // The strings live on in `route` and `args` till the window closes.
-        return run_window("--route", route, rest);
+        const int code = run_window("--route", route, rest);
+        if (const auto again = openrts::viewer::take_editor_restart()) start_editor_again(*again, flags);
+        return code;
     }
 #else
     static_cast<void>(argc);

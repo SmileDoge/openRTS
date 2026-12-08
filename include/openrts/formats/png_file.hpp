@@ -27,6 +27,8 @@ struct PngDecodeResult {
 };
 
 [[nodiscard]] PngDecodeResult decode_png(std::string_view bytes);
+// A JPEG (baseline or progressive; stb_image) as RGBA8, alpha 255.
+[[nodiscard]] PngDecodeResult decode_jpeg(std::string_view bytes);
 [[nodiscard]] PngDecodeResult decode_png_path(const std::filesystem::path& file);
 // An RGBA8 image as PNG bytes (empty when the sizes do not match the pixels).
 [[nodiscard]] std::string encode_png(std::uint32_t width, std::uint32_t height, const std::vector<std::uint8_t>& rgba);
