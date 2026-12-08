@@ -26,7 +26,7 @@ plug in without rework.
     brakes;
   - car movement by travellers `0x4F5B34`;
   - wagon type parser `0x44247C` with the coupling block and defaults.
-- **Schema:** `docs/RTSFileFormat.dat`, the RTS file schema: 803 node types
+- **Schema:** `RTS\RTSFileFormat.dat` (comes with RTS), the RTS file schema: 803 node types
   with parents, parameters and descriptions, including Coupling, Friction,
   brakes, TrainCfg, EngineData. It is the field reference for the parsers.
   It has no `MaxPower`: RTS leaves traction to the locomotive DLL.

@@ -555,11 +555,16 @@ DLL RTS.
 
 ## Правовое
 
-openRTS не связан с авторами RTrainSim и MSTS. Маршруты, подвижной состав и
-другой контент в репозиторий не входят. Для работы нужна своя установка RTS.
-Файлы `docs/RTSFileFormat.dat`, `docs/RTSFileReference.html`, `docs/export.pdf`
-и `docs/ext.pdf` — документация RTS, права на неё принадлежат её авторам; под
-лицензию openRTS они не подпадают.
+RTrainSim (RTS) — разработка В. Скворцова, все права на RTS принадлежат её
+правообладателю. Скачать RTS — у автора:
+<https://bobstar.online/RTS/download.php>; обсуждение RTS на форуме:
+<https://www.trainsim.ru/forum/showthread.php?t=15633>. openRTS — отдельная
+программа, написанная с нуля: в ней нет кода RTS, и она не изменяет RTS.
+openRTS не связан с авторами RTrainSim и MSTS. Маршруты, подвижной состав,
+документация и другие файлы RTS в репозиторий и релизы не входят; для работы
+нужна своя законно установленная копия RTS. Документация RTS, на которую
+ссылаются документы openRTS (`RTSFileFormat.dat`, `RTSFileReference.html`,
+`export.pdf`, `ext.pdf`), идёт с игрой, в папке `RTS\` установки.
 
 Звуки грома (пак `openrts-thunder`, `packs/thunder`) нарезаны из записей с
 Freesound.org: «Thunder, Very Close, No Rain, C.wav» и «Thunder, Very Close,

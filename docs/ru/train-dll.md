@@ -17,9 +17,9 @@ DLL), игра запускает локомотивы с `ORTSTrainPlugin`, а 
 - `TRAINS/TRAINSET/tsrLoco_VL80k-125/CAB/ts.h`, заголовок, который RTS
   поставляет авторам DLL (TS_VERSION 104);
 - исходник ВЛ10к (`tsrLoco_VL10k-1461/cab/vl10k_main.cpp`);
-- `docs/export.pdf` («Создание кабин для RTrainSim», v0.43, глава
+- `RTS\export.pdf` (идёт с RTS) («Создание кабин для RTrainSim», v0.43, глава
   «DLL-модуль»);
-- `docs/ext.pdf` («Расширенные настройки дополнений RTS 0.43»,
+- `RTS\ext.pdf` (идёт с RTS) («Расширенные настройки дополнений RTS 0.43»,
   «DLL-библиотеки локомотивов», AuxLibraries);
 - экспорты `rts1.exe` и установленных DLL.
 

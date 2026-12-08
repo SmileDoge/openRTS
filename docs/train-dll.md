@@ -14,8 +14,8 @@ are in `docs/reverse/train-dll.md`. Sources:
 - `TRAINS/TRAINSET/tsrLoco_VL80k-125/CAB/ts.h`, the header RTS ships for DLL
   authors (TS_VERSION 104);
 - the VL10k source (`tsrLoco_VL10k-1461/cab/vl10k_main.cpp`);
-- `docs/export.pdf` ("Создание кабин для RTrainSim", v0.43, chapter "DLL-модуль");
-- `docs/ext.pdf` ("Расширенные настройки дополнений RTS 0.43", "DLL-библиотеки
+- `RTS\export.pdf` (comes with RTS) ("Создание кабин для RTrainSim", v0.43, chapter "DLL-модуль");
+- `RTS\ext.pdf` (comes with RTS) ("Расширенные настройки дополнений RTS 0.43", "DLL-библиотеки
   локомотивов", AuxLibraries);
 - the exports of `rts1.exe` and of the installed DLLs.
 

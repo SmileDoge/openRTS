@@ -558,12 +558,17 @@ to its Russian copy in the same change.
 
 ## Legal
 
+RTrainSim (RTS) is the work of V. Skvortsov; all rights to RTS belong to its
+right holder. RTS is downloaded from its author:
+<https://bobstar.online/RTS/download.php>; RTS on the forum:
+<https://www.trainsim.ru/forum/showthread.php?t=15633>. openRTS is a separate
+program written from scratch: it holds no RTS code and does not modify RTS.
 openRTS is not affiliated with the authors of RTrainSim or MSTS. Routes,
-rolling stock and other content are not part of this repository; you need
-your own RTS installation. `docs/RTSFileFormat.dat`,
-`docs/RTSFileReference.html`, `docs/export.pdf` and `docs/ext.pdf` are RTS's
-documentation and belong to its authors; openRTS's licence does not cover
-them.
+rolling stock, documentation and other RTS files are not part of this
+repository or its releases; you need your own lawfully installed copy of RTS.
+The RTS documentation openRTS's documents refer to (`RTSFileFormat.dat`,
+`RTSFileReference.html`, `export.pdf`, `ext.pdf`) comes with the game, in the
+installation's `RTS\` folder.
 
 The thunder (the `openrts-thunder` pack, `packs/thunder`) is cut from
 Freesound.org recordings: "Thunder, Very Close, No Rain, C.wav" and
