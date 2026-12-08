@@ -1308,7 +1308,8 @@ by stage 3 (when the tools edit):
 **Tools by stage:**
 - stage 1: the editor's state, the log (its tail, filtered), a capture of
   the Edit or Play tab (PNG), the camera and focus, the preview mode,
-  Play/Pause/Stop. Built: `editor_state`, `log_tail`, `snapshot`,
+  Play/Pause/Stop. Built: `editor_state`, `log_tail`,
+  `renderer_capabilities` (the graphics device, docs/renderer-capabilities.md), `snapshot`,
   `set_camera`, `set_preview`, `play_control`, `switch_tab` (Edit, Play
   or Map), `select` (a
   Select click at a point of the Edit picture, or nothing chosen),

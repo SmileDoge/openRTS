@@ -3,6 +3,7 @@
 #ifdef OPENRTS_HAS_WGPU
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -321,6 +322,10 @@ public:
                             renderer::DepthPassKind /*kind*/) {}
     // Called once before the depth passes, which may run on several threads.
     virtual void prepare_depth() {}
+    // After prepare_depth(), on this thread: the snow's shelters drawn from
+    // above when due (renderer::snow_wind_volume): `draw` puts the still
+    // world's depth into the pass (ModelRenderer::cover_slot, a shadow pass).
+    virtual void draw_cover(WGPUCommandEncoder, const std::function<void(WGPURenderPassEncoder, const glm::mat4&)>& /*draw*/) {}
     // Outside any pass, just before the main pass begins (after the
     // experimental path's depth passes): what the main pass reads.
     virtual void before_main_pass(WGPUCommandEncoder, const FrameView&) {}

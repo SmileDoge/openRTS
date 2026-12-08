@@ -1270,6 +1270,16 @@ public:
                 const float amount = weather_precipitation();
                 precipitation_->set_room(train_ ? train_->light_shaft_room() : std::nullopt);
                 precipitation_->set_lamps(lighting.light_rings.all, camera.eye());
+                // The air round the eye: the cars it flows round, the snow
+                // thrown up from under them (instead of the puffs below).
+                if (precipitation_->air_on()) {
+                    std::vector<renderer::SnowDustEmitter> dust;
+                    if (train_) train_->snow_dust_emitters(dust, snow_cover_, effects_.snow_dust, camera.eye());
+                    precipitation_->set_air(snow_cover_, moving_cars(), std::move(dust),
+                                            renderer::snow_dust_rate * (effects_.snow_dust >= 2 ? 1.0f : 0.5f));
+                } else {
+                    precipitation_->set_air(snow_cover_, {}, {}, renderer::snow_dust_rate);
+                }
                 precipitation_->update(clock.elapsed, camera.eye(), right, effects_.precipitation ? amount : 0.0f, opaque);
             }
             if (smoke_) {
@@ -1280,7 +1290,9 @@ public:
             // The lying snow blown up from under the wheels.
             if (snow_dust_) {
                 std::vector<ExhaustSource> sources;
-                if (train_) train_->collect_snow_dust(sources, snow_cover_, effects_.snow_dust, camera.eye());
+                // With the air round the eye its own grains instead (PrecipitationView).
+                if (train_ && !(precipitation_ && precipitation_->air_on()))
+                    train_->collect_snow_dust(sources, snow_cover_, effects_.snow_dust, camera.eye());
                 snow_dust_->update(clock.elapsed, sources, opaque);
             }
         }
@@ -1464,6 +1476,10 @@ public:
         if (terrain_) terrain_->prepare_depth();
     }
 
+    void draw_cover(const WGPUCommandEncoder encoder, const std::function<void(WGPURenderPassEncoder, const glm::mat4&)>& draw) override {
+        if (precipitation_) precipitation_->draw_cover(encoder, draw);
+    }
+
     void submit(ModelRenderer& renderer, const FrameView& frame) override {
         OPENRTS_ZONE("scene: submit");
         // The terrain is drawn before (draw_background): it takes the path from the next frame.
@@ -1479,6 +1495,11 @@ public:
         last_viewport_height_ = frame.viewport_height;
         last_vertical_fov_ = frame.vertical_fov;
         const auto frustum = renderer::Frustum::from_view_projection(frame.projection * frame.view);
+        // The snow's shelters drawn from above this frame (draw_cover): the
+        // still world round the eye wanted then, out of view too.
+        const bool cover = precipitation_ && precipitation_->cover_wanted();
+        renderer.set_cover(cover);
+        const float caster_range = (std::max)(frame.shadow_range, cover ? precipitation_->cover_range() : 0.0f);
 
         update_grass_blockers(frame.eye);
         drawn_instances_ = 0;
@@ -1505,7 +1526,7 @@ public:
                 if (culling_ && beyond_draw_distance(center, bounds.radius, frame.eye)) continue;
                 if (culling_ && !frustum.intersects_sphere(center, bounds.radius)) {
                     // Out of view but near: it may still cast a shadow into it.
-                    if (frame.shadow_range > 0.0f && glm::distance(center, frame.eye) - bounds.radius < frame.shadow_range)
+                    if (caster_range > 0.0f && glm::distance(center, frame.eye) - bounds.radius < caster_range)
                         picks_[k].kind = Pick::shadow;
                     continue;
                 }
@@ -2553,6 +2574,12 @@ public:
         }
         if (ImGui::Checkbox(tr("Snow whirls in the wind's eddies (each flake on its own path)"), &renderer::snow_eddies()))
             remember("world_snow_eddies", renderer::snow_eddies() ? "1" : "0");
+        // The air round the eye: with the eddies only.
+        ImGui::BeginDisabled(!renderer::snow_eddies());
+        if (ui::wrapped_checkbox(tr("The wind flows round the trains and shelters: the snow drifts along the ground, the wheels' snow is carried (with the eddies)"),
+                                 &renderer::snow_wind_volume()))
+            remember("world_snow_volume", renderer::snow_wind_volume() ? "1" : "0");
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         {
             const char* strengths[] = {tr("as the weather"), tr("drizzle"), tr("rain##strength"), tr("downpour"), tr("my own##strength"), tr("blizzard")};
@@ -2764,12 +2791,18 @@ private:
             terrain_->set_water(environment_->water ? &*environment_->water : nullptr,
                                 {child(envfiles, "TEXTURES"), *core::VirtualPath::parse("GLOBAL/TEXTURES")});
         }
+        // The wind near the ground: the environment's, or --wind's speed.
+        auto wind = environment_->wind;
+        if (renderer::wind_override() >= 0.0f) {
+            if (wind.empty()) wind.push_back({.max_height = 1000.0f, .direction = {1.0f, 0.0f, 0.0f}});
+            for (auto& layer : wind) layer.speed = renderer::wind_override();
+        }
         if (precipitation_) {
-            precipitation_->set_environment(environment_->precipitation ? &*environment_->precipitation : nullptr, environment_->wind,
+            precipitation_->set_environment(environment_->precipitation ? &*environment_->precipitation : nullptr, wind,
                                             {child(envfiles, "TEXTURES"), *core::VirtualPath::parse("GLOBAL/TEXTURES")});
         }
-        if (smoke_) smoke_->set_wind(environment_->wind);
-        if (snow_dust_) snow_dust_->set_wind(environment_->wind);
+        if (smoke_) smoke_->set_wind(wind);
+        if (snow_dust_) snow_dust_->set_wind(wind);
         if (sky_renderer_) {
             sky_renderer_->load(*environment_, *content_.vfs(),
                                 {child(envfiles, "TEXTURES"), *core::VirtualPath::parse("GLOBAL/TEXTURES")});
@@ -3960,6 +3993,7 @@ private:
         renderer::precipitation_reach() =
             std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_reach").value_or("30").c_str())), 18.0f, 60.0f);
         renderer::snow_eddies() = remembered("world_snow_eddies").value_or("0") == "1";
+        renderer::snow_wind_volume() = remembered("world_snow_volume").value_or("0") == "1";
         return effects;
     }();
     std::size_t drawn_instances_ = 0;

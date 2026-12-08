@@ -159,6 +159,14 @@ constexpr std::uint64_t placement_owner = 0;
         || input.brake_less || input.independent_more || input.independent_less || input.toggle_ep;
 }
 
+// Whether a click goes to the screen's object under the mouse rather than to
+// the control: a switch before the screen wins (a display's own node is the
+// screen itself), and so does one under an object the click would not change
+// (a lit overlay over a keypad: the ЭП20's БЛОК, testers 2026-12-08).
+[[nodiscard]] bool screen_takes_click(const CabScreens::Picked& screen, const std::optional<CabView::Picked>& control) {
+    return !control || !control->control || (screen.works && screen.distance < control->distance + 0.005f);
+}
+
 } // namespace
 
 struct TrainView::Car {
@@ -3531,6 +3539,56 @@ void TrainView::collect_snow_dust(std::vector<ExhaustSource>& out, const float c
             }
         }
     }
+}
+
+void TrainView::snow_dust_emitters(std::vector<renderer::SnowDustEmitter>& out, const float cover, const int level, const glm::vec3& eye) const {
+    if (cover < 0.05f || level <= 0) return;
+    const float reach = level >= 2 ? 350.0f : 150.0f;
+    for (const auto& unit : units_) {
+        if (!unit.train || unit.current.empty()) continue;
+        const auto& states = unit.train->cars();
+        // The car that leads by the motion: the one furthest along it.
+        std::optional<renderer::SnowDustEmitter> plough;
+        float ahead_most = -std::numeric_limits<float>::infinity();
+        for (std::size_t i = 0; i < unit.cars.size() && i < states.size() && i < unit.current.size(); ++i) {
+            const auto& state = states[i];
+            const float speed = std::fabs(state.velocity);
+            // From some 10 km/h, fully from some 70.
+            if (speed < 3.0f || !state.definition) continue;
+            const auto body = body_pose(unit, i, false);
+            if (!body) continue;
+            const glm::vec3 middle{body->transform[3]};
+            if (glm::length(middle - eye) > reach + state.definition->length) continue;
+            const glm::vec3 along = glm::normalize(glm::vec3{body->transform[2]});
+            const glm::vec3 velocity = along * (state.velocity * (state.flipped ? -1.0f : 1.0f));
+            const glm::vec3 heading = glm::normalize(velocity);
+            glm::vec3 across{body->transform[0]};
+            across = glm::length(across) > 1e-4f ? glm::normalize(across) : glm::vec3{1.0f, 0.0f, 0.0f};
+            const float strength = std::clamp((speed - 3.0f) / 17.0f, 0.0f, 1.0f) * std::clamp(cover, 0.0f, 1.0f);
+            const auto key = (static_cast<std::uint64_t>(unit.train->id()) << 32) | (static_cast<std::uint64_t>(i) << 8);
+            for (std::size_t b = 0; b < 2; ++b) {
+                const float z = (b == 0 ? 1.0f : -1.0f) * 0.3f * state.definition->length;
+                out.push_back({.key = key | (0xE0u + b),
+                               .position = glm::vec3{body->transform * glm::vec4{0.0f, 0.0f, z, 1.0f}},
+                               .velocity = velocity,
+                               .across = across,
+                               .strength = strength});
+            }
+            // Its front along the motion: the snow ploughed aside there.
+            const float front = glm::dot(middle, heading) + 0.5f * state.definition->length;
+            if (front > ahead_most) {
+                ahead_most = front;
+                plough = renderer::SnowDustEmitter{.key = key | 0xEFu,
+                                                   .position = middle + heading * (0.5f * state.definition->length + 0.3f),
+                                                   .velocity = velocity,
+                                                   .across = across,
+                                                   .strength = strength,
+                                                   .plough = true};
+            }
+        }
+        if (plough) out.push_back(*plough);
+    }
+    std::sort(out.begin(), out.end(), [&](const auto& a, const auto& b) { return glm::length(a.position - eye) < glm::length(b.position - eye); });
 }
 
 void TrainView::apply_brake_settings(const BrakeSettings& s) {
@@ -7342,7 +7400,14 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
                 const glm::mat4 to_scene = cab_to_scene_ ? *cab_to_scene_ : body->transform * cab->placement();
                 eye = glm::vec3{glm::inverse(to_scene) * glm::vec4{*camera_eye_, 1.0f}};
             }
-            if (glm::distance(eye, cab->eye()) > 3.0f) { // the camera not at its seat yet: later
+            // The camera not in the cab yet, or the control out of the mouse's
+            // reach (a cab shape with both ends: the other end's): later.
+            if (glm::distance(eye, *point) > 4.0f) {
+                if (static std::size_t told = SIZE_MAX; told != index) {
+                    told = index;
+                    std::fprintf(stderr, "[test] %.1f s: pick %s waits: the control %.1f m from the eye\n", since, name.c_str(),
+                                 glm::distance(eye, *point));
+                }
                 next = index;
                 break;
             }
@@ -7353,6 +7418,16 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
                          : !picked->control             ? "a display"
                          : picked->index < switches.size() ? switches[picked->index].name.c_str()
                                                            : "?");
+            // A screen's object over it takes the click as the mouse's would.
+            if (const auto* layout = cab->screen_layout()) {
+                if (const auto screen = layout->pick(legacy_->output(legacy_->player()), eye, glm::normalize(*point - eye), 4.0f)) {
+                    const bool takes = screen_takes_click(*screen, picked);
+                    std::fprintf(stderr, "[test] %.1f s: pick %s: object %zu of the screen %u over it (it %s) %s the click\n", since,
+                                 name.c_str(), screen->object, screen->display, screen->works ? "works" : "does nothing",
+                                 takes ? "takes" : "leaves");
+                    if (takes) continue;
+                }
+            }
             if (!picked || !picked->control || picked->index >= switches.size()) continue;
             const auto id = cab->description().root_switch(switches[picked->index].id);
             std::size_t root = picked->index;
@@ -7370,6 +7445,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
                 legacy_->click(id, 0, false);
                 release_at = since + 0.5;
             }
+            later.emplace_back(since + 0.25, id); // a button still held
             later.emplace_back(since + 2.0, id);
             const auto& lines = legacy_->log_lines();
             for (auto line = lines.size() > 3 ? lines.end() - 3 : lines.begin(); line != lines.end(); ++line)
@@ -9384,8 +9460,7 @@ void TrainView::pointer(const glm::vec3& eye, const std::optional<glm::vec3>& di
         const auto car = helping_ ? engineer_car_ : own ? SIZE_MAX : engineer_car_;
         if (const auto* layout = cab->screen_layout(); layout && through && (own || through->has_cab(engineer_car_))) {
             const auto hit = layout->pick(through->output_of(car), origin, along, 4.0f);
-            // A display's own node is the screen itself; a switch before it wins.
-            if (hit && (!hovered_ || !hovered_->control || hit->distance < hovered_->distance + 0.005f)) {
+            if (hit && screen_takes_click(*hit, hovered_)) {
                 through->click_screen(hit->display, hit->object, car);
                 std::cout << trf("the engineer clicks object %zu of the screen %u (ID %d) with the mouse", hit->object, hit->display,
                                  hit->id)
@@ -13849,15 +13924,17 @@ void TrainView::draw_overlay() {
 #ifdef OPENRTS_HAS_IMGUI
     if (legacy_ && panels_shown()) legacy_->draw_window([this] { draw_cab_controls(); });
     draw_shell_asks();
-    // A few seconds' note (the walking collision switched, a meeting).
+    // A few seconds' note (the walking collision switched, a meeting, what
+    // say() tells), wrapped within 80 % of the view.
     if (ImGui::GetTime() < screen_note_until_ && !screen_note_.empty()) {
         const auto view = ui::game_view();
-        const auto text_size = ImGui::CalcTextSize(screen_note_.c_str());
+        const float wrap = (std::max)(view.size.x * 0.8f, 200.0f);
+        const auto text_size = ImGui::CalcTextSize(screen_note_.c_str(), nullptr, false, wrap);
         const ImVec2 corner = view.offset((view.size.x - text_size.x) * 0.5f, view.size.y * 0.72f);
         auto* list = ui::game_foreground();
         list->AddRectFilled({corner.x - 8.0f, corner.y - 4.0f}, {corner.x + text_size.x + 8.0f, corner.y + text_size.y + 4.0f},
                             0xa0000000u, 4.0f);
-        list->AddText(corner, 0xffe0e0e0u, screen_note_.c_str());
+        list->AddText(ImGui::GetFont(), ImGui::GetFontSize(), corner, 0xffe0e0e0u, screen_note_.c_str(), nullptr, wrap);
     }
     // What Enter does where the engineer stands (unless the hints are off).
     if (key_hints() && engineer_.active() && car_view_ == CarView::off && (!board_prompt_.empty() || !engineer_.prompt().empty())) {

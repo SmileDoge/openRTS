@@ -1,5 +1,7 @@
 #include <mutex>
 #include <openrts/assets/texture.hpp>
+#include <openrts/renderer/webgpu_context.hpp>
+#include <openrts/renderer/renderer_capabilities.hpp>
 #include <openrts/renderer/model_renderer.hpp>
 #include <openrts/renderer/bc7.hpp>
 #include <chrono>
@@ -1107,6 +1109,14 @@ struct RenderModel::Impl {
         // triangles' UVs (u, v of each corner) and its texture's mask layer.
         std::vector<float> ray_uvs;
         std::int64_t ray_mask = -1;
+        // The surface a ray meets (effects/ray_hit): each triangle's normal
+        // in the mesh's own space (detail::pack_hit_normal); its texture's
+        // mean in linear light times its base colour, and its glow (its
+        // material's emission); known: a texture was there to take it from.
+        std::vector<std::uint32_t> ray_normals;
+        glm::vec3 hit_colour{0.0f};
+        glm::vec3 hit_glow{0.0f};
+        bool hit_known = false;
         // How it casts the shadows by rays (formats::shadow_caster) and a
         // cut-out's alpha a texel passes over (cutoff_byte); the drawing's
         // and the depth passes' cut-off (0: not cut out).
@@ -1201,6 +1211,13 @@ struct RenderModel::Impl {
     std::uint32_t level_custom = 0;            // its table entries' first (the level BLAS)
     std::vector<std::uint32_t> blas_custom;    // each primitive BLAS's entry
     std::vector<std::int64_t> ray_uv_first;    // each cut-out draw's UVs' first (-1 not yet, -2 none)
+    std::uint32_t level_entries = 0;           // the level BLAS's entries (from level_custom)
+    // The surfaces rays meet: each draw's normals in the BLAS's own space,
+    // as the level BLAS has them (its rest pose) and as its own BLAS (the
+    // mesh's) has them (-1 not yet, -2 none); its draws' materials, one
+    // each in a row (-1 not yet, -2 none).
+    std::vector<std::int64_t> hit_normals_level, hit_normals_own;
+    std::int64_t hit_material_first = -1;
     // Each cut-out draw's opacity micromap (opacity_micromap.hpp; none: not
     // made, or not a mask), and whether it was tried.
     std::vector<WGPUOpacityMicromap> ray_omm;
@@ -1222,6 +1239,19 @@ struct RenderModel::Impl {
         for (const auto o : ray_omm) {
             if (o) wgpuOpacityMicromapRelease(o);
         }
+        // Its ranges of the ray scene's tables back (after the GPU is done:
+        // a retired model goes once its frames are).
+        auto& scene = detail::RayScene::get();
+        for (std::size_t i = 0; i < draws.size(); ++i) {
+            const auto triangles = static_cast<std::uint32_t>(draws[i].ray_normals.size());
+            if (i < ray_uv_first.size() && ray_uv_first[i] >= 0)
+                scene.release_uvs(static_cast<std::uint32_t>(ray_uv_first[i]), static_cast<std::uint32_t>(draws[i].ray_uvs.size() / 2));
+            if (i < hit_normals_level.size() && hit_normals_level[i] >= 0) scene.release_normals(static_cast<std::uint32_t>(hit_normals_level[i]), triangles);
+            if (i < hit_normals_own.size() && hit_normals_own[i] >= 0) scene.release_normals(static_cast<std::uint32_t>(hit_normals_own[i]), triangles);
+            if (i < blas_custom.size() && blas_custom[i] != 0) scene.release_entries(blas_custom[i], 1);
+        }
+        if (level_custom != 0) scene.release_entries(level_custom, level_entries);
+        if (hit_material_first >= 0) scene.release_materials(static_cast<std::uint32_t>(hit_material_first), static_cast<std::uint32_t>(draws.size()));
 #endif
         // Its slots back to the pages (a queue write after the frames using them).
         if (pools) {
@@ -1459,6 +1489,7 @@ struct ModelRenderer::Impl {
     // workers for the frame's per-instance data (set_task_pool).
     bool depth_passes = true;
     bool pick_wanted = false; // set_pick
+    bool cover_wanted = false; // set_cover
     TaskPool* pool = nullptr;
 
     // Depth-only passes: a view-projection per slot (dynamic offset).
@@ -1674,7 +1705,15 @@ struct ModelRenderer::Impl {
         entries[2].offset = 0;
         entries[2].size = page->slots * material_stride;
         const WGPUBindGroupDescriptor descriptor{.layout = material_layout, .entryCount = entries.size(), .entries = entries.data()};
-        return wgpuDeviceCreateBindGroup(device, &descriptor);
+        // An invalid one (a resource in it not made: the video memory short)
+        // is not kept: a frame with it could not be submitted.
+        const GpuErrorCheck check;
+        WGPUBindGroup group = wgpuDeviceCreateBindGroup(device, &descriptor);
+        if (group && check.failed()) {
+            wgpuBindGroupRelease(group);
+            group = nullptr;
+        }
+        return group;
         });
         if (!shared) return nullptr;
         model.bindings.emplace(key, shared);
@@ -1746,6 +1785,10 @@ struct ModelRenderer::Impl {
     enum class MapUse : std::uint8_t { colour, normal, height };
     [[nodiscard]] std::shared_ptr<const GpuTexture> upload(const core::VirtualPath& path, const formats::AceRgbaImage& image,
                                                            MapUse use = MapUse::colour) const;
+    // One try at most `limit` texels a side (0: as given); `short_of_memory`
+    // set when the video memory did not take it.
+    [[nodiscard]] std::shared_ptr<const GpuTexture> upload_at(const core::VirtualPath& path, const formats::AceRgbaImage& image,
+                                                              MapUse use, std::uint32_t limit, bool& short_of_memory) const;
     // Texture of one shape image: the cached generation, or a fresh upload.
     [[nodiscard]] TextureAvailability texture_for(const StreamedTextureAsset& asset,
                                                   std::shared_ptr<const GpuTexture>& texture);
@@ -1850,10 +1893,39 @@ namespace {
 
 std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::VirtualPath& path, const formats::AceRgbaImage& given,
                                                               const MapUse use) const {
-    // The Graphics panel's limit on the textures' size.
-    const auto smaller = limited(given, texture_size_limit());
+    // The Graphics panel's limit on the textures' size; the video memory
+    // short (an integrated card's share of the memory): half the size, twice
+    // at most and not under 256, else none (drawn without it, not a crash).
+    std::uint32_t limit = texture_size_limit();
+    for (int attempt = 0;; ++attempt) {
+        bool short_of_memory = false;
+        auto texture = upload_at(path, given, use, limit, short_of_memory);
+        if (texture || !short_of_memory) return texture;
+        const auto side = limit == 0 ? (std::max)(given.width, given.height) : (std::min)(limit, (std::max)(given.width, given.height));
+        static std::atomic<int> told{0};
+        if (attempt == 2 || side <= 256) {
+            if (told++ < 20)
+                std::cout << ui::trf("texture '%s': not enough video memory, left out", path.str().c_str()) << '\n';
+            return nullptr;
+        }
+        limit = side / 2;
+        if (told++ < 20)
+            std::cout << ui::trf("texture '%s': not enough video memory, trying %u texels a side", path.str().c_str(),
+                                 static_cast<unsigned>(limit))
+                      << '\n';
+    }
+}
+
+std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload_at(const core::VirtualPath& path, const formats::AceRgbaImage& given,
+                                                                 const MapUse use, const std::uint32_t limit, bool& short_of_memory) const {
+    const auto smaller = limited(given, limit);
     const formats::AceRgbaImage& image = smaller ? *smaller : given;
     auto texture = std::make_shared<GpuTexture>();
+    // Out of video memory: no larger fallback (RGBA8 is 4 to 8 times BC's).
+    const auto short_now = [&](const WgpuTextureUploadResult& result) {
+        if (result.out_of_memory) short_of_memory = true;
+        return short_of_memory;
+    };
     // An openRTS ACE of blocks (DXT3, DXT5, BC4, BC5, BC7: formats/ace_file.hpp):
     // its levels as they are.
     if (!image.blocks.empty() && bc_textures) {
@@ -1868,7 +1940,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
                                                      formats::block_bytes(format));
         if (texture->texture.ok()) {
             for (const auto& level : image.blocks) texture->bytes += level.size();
-        } else {
+        } else if (!short_now(texture->texture)) {
             std::cout << ui::trf("texture '%s': %s: %s; decoded", path.str().c_str(), std::string(formats::block_format_name(format)).c_str(),
                                  texture->texture.error.c_str())
                       << '\n';
@@ -1877,7 +1949,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
     // A train's DXT1 without its blocks' squares, kept in BC7 (renderer/bc7.hpp;
     // the Graphics panel's choice, openRTS's own).
     const auto path_key = path.key();
-    if (!texture->texture.ok() && !image.bc1.empty() && bc_textures && smooth_train_textures()
+    if (!texture->texture.ok() && !short_of_memory && !image.bc1.empty() && bc_textures && smooth_train_textures()
         && path_key.rfind("trains/trainset/", 0) == 0) {
         const auto started = std::chrono::steady_clock::now();
         if (const auto levels = smoothed_bc7_levels(image.width, image.height, image.pixels, image.bc1.front())) {
@@ -1888,17 +1960,17 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
             texture->texture = upload_bc7_texture(device, image.width, image.height, *levels, std::string(path.filename()));
             if (texture->texture.ok()) {
                 for (const auto& level : *levels) texture->bytes += level.size();
-            } else {
+            } else if (!short_now(texture->texture)) {
                 std::cout << ui::trf("texture '%s': as BC7: %s; as BC1", path.str().c_str(), texture->texture.error.c_str()) << '\n';
             }
         }
     }
     // A DXT1 ACE as its blocks (8x less than RGBA8, RTS's own way), else RGBA8.
-    if (!texture->texture.ok() && !image.bc1.empty() && bc_textures) {
+    if (!texture->texture.ok() && !short_of_memory && !image.bc1.empty() && bc_textures) {
         texture->texture = upload_bc1_texture(device, image.width, image.height, image.bc1, std::string(path.filename()));
         if (texture->texture.ok()) {
             for (const auto& level : image.bc1) texture->bytes += level.size();
-        } else {
+        } else if (!short_now(texture->texture)) {
             std::cout << ui::trf("texture '%s': as BC1: %s; as RGBA8", path.str().c_str(), texture->texture.error.c_str()) << '\n';
         }
     }
@@ -1907,7 +1979,8 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
     // quarter (BC4 an eighth) of RGBA8's memory (renderer/bc7.hpp; the
     // Graphics panel's choice, openRTS's own).
     const auto compression = texture_compression();
-    if (!texture->texture.ok() && image.bc1.empty() && image.blocks.empty() && bc_textures && compression != TextureCompression::off
+    if (!texture->texture.ok() && !short_of_memory && image.bc1.empty() && image.blocks.empty() && bc_textures
+        && compression != TextureCompression::off
         && image.width >= 8 && image.height >= 8 && image.width % 4 == 0 && image.height % 4 == 0) {
         const auto format = use == MapUse::normal ? BlockFormat::bc5 : use == MapUse::height ? BlockFormat::bc4 : BlockFormat::bc7;
         const auto started = std::chrono::steady_clock::now();
@@ -1927,11 +2000,12 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
                                                          formats::block_bytes(format));
             if (texture->texture.ok()) {
                 for (const auto& level : *levels) texture->bytes += level.size();
-            } else {
+            } else if (!short_now(texture->texture)) {
                 std::cout << ui::trf("texture '%s': compressed: %s; as RGBA8", path.str().c_str(), texture->texture.error.c_str()) << '\n';
             }
         }
     }
+    if (short_of_memory) return nullptr;
     if (!texture->texture.ok()) {
         texture->texture = upload_rgba8_texture(device,
                                                 {.width = image.width, .height = image.height, .pixels = &image.pixels,
@@ -1942,6 +2016,7 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::upload(const core::Virtua
         texture->rgba8 = true;
     }
     if (!texture->texture.ok()) {
+        if (short_now(texture->texture)) return nullptr;
         std::cout << ui::trf("texture '%s': upload failed (%s)", path.str().c_str(), texture->texture.error.c_str()) << '\n';
         return nullptr;
     }
@@ -2304,6 +2379,52 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             draw.snow_view = map_view(m.snow);
             if (const auto base = map_view(m.base_color)) view = base;
         }
+#ifdef OPENRTS_HAS_RAY_QUERY
+        // The surface a ray meets (effects/ray_hit): its triangles' normals
+        // (the mesh's own space; the level BLAS's turned by its rest pose in
+        // build_ray_scene), and the drawn texture's mean in linear light (the
+        // material's base colour map where it has one; a cut-out's holes
+        // left out) times its base colour, as the main pass takes them
+        // (model/experimental.wgsl: to_linear(texel) * base_color); its glow
+        // the material's emission (times its map's mean).
+        if (ray_queries()) {
+            const auto last = (std::min)(range.first_index + range.index_count, static_cast<std::uint32_t>(model.indices.size()));
+            draw.ray_normals.reserve(last > range.first_index ? (last - range.first_index) / 3 : 0);
+            for (auto t = range.first_index; t + 2 < last; t += 3) {
+                glm::vec3 corner[3]{};
+                for (std::uint32_t k = 0; k < 3; ++k) {
+                    const auto vertex = model.indices[t + k];
+                    if (vertex < model.vertices.size()) corner[k] = to_vec3(model.vertices[vertex].position);
+                }
+                draw.ray_normals.push_back(detail::pack_hit_normal(glm::cross(corner[1] - corner[0], corner[2] - corner[0])));
+            }
+            const PrimitiveMaterialAsset* own =
+                range.material < asset.materials.size() && !asset.materials[range.material].layers.empty() ? &asset.materials[range.material] : nullptr;
+            const auto map_image = [&](const std::int32_t index) -> const MaterialMapAsset* {
+                if (index < 0 || static_cast<std::size_t>(index) >= asset.material_maps.size()) return nullptr;
+                const auto& map = asset.material_maps[static_cast<std::size_t>(index)];
+                return map.image && map.image->image && map.image->image->width > 0 ? &map : nullptr;
+            };
+            auto& rays = detail::RayScene::get();
+            const std::uint8_t cutoff = draw.alpha_cutoff > 0.0f ? draw.ray_cutoff : std::uint8_t{0};
+            const auto mean_of = [&](const std::string& key, const formats::AceRgbaImage& image, const std::uint8_t cut) {
+                return rays.texture_mean(key, cut, image.width, image.height, image.pixels.data());
+            };
+            if (const auto* base = own ? map_image(own->base_color) : nullptr) {
+                draw.hit_colour = mean_of(base->key, *base->image->image, cutoff);
+                draw.hit_known = true;
+            } else if (draw.image < asset.textures.size() && asset.textures[draw.image].image && asset.textures[draw.image].image->width > 0
+                       && asset.textures[draw.image].source_path) {
+                draw.hit_colour = mean_of(asset.textures[draw.image].source_path->key(), *asset.textures[draw.image].image, cutoff);
+                draw.hit_known = true;
+            }
+            draw.hit_colour *= glm::vec3{draw.base_color};
+            draw.hit_glow = glm::vec3{draw.emissive};
+            if (draw.emissive.w > 0.5f) {
+                if (const auto* glow = own ? map_image(own->emissive) : nullptr) draw.hit_glow *= mean_of(glow->key, *glow->image->image, 0);
+            }
+        }
+#endif
         // The axes whose UVs stay within the image (keep_inside).
         if (point_count > 0) {
             constexpr float slack = 1e-3f;
@@ -3105,7 +3226,8 @@ void ModelRenderer::prepare() {
     // the queue and takes each draw's own binding (binding_for may make new
     // ones, on this thread only), so a texture override does not reach a
     // cut-out's shadow.
-    const bool build_depth_batches = (impl_->shading == ShadingPath::experimental && impl_->depth_passes) || impl_->pick_wanted;
+    const bool build_depth_batches =
+        (impl_->shading == ShadingPath::experimental && impl_->depth_passes) || impl_->pick_wanted || impl_->cover_wanted;
     const auto build_depth = [this] {
         OPENRTS_ZONE("models: depth draws");
         auto& scratch = impl_->depth_scratch;
@@ -3555,22 +3677,83 @@ void ModelRenderer::build_ray_scene() {
     const auto traced = [](const RenderModel::Impl& model, const std::size_t index, const GpuGeometry& geometry) {
         return in_rays(model, index) && geometry.vertex_count > 0;
     };
+    // The draws' materials as the rays read them (effects/ray_hit), one each
+    // in a row: its first, or none. Unlit as the main pass has it
+    // (model/experimental.wgsl: shaders 1, 3, 6, light materials -8 and -16,
+    // a night texture's model): no light given back, its texture's colour
+    // its own light. The per-instance unlit nodes (NodeAdjustment) not.
+    const auto materials_of = [&](RenderModel::Impl& model) -> std::uint32_t {
+        if (model.hit_material_first == -1) {
+            std::vector<std::uint32_t> words;
+            words.reserve(model.draws.size() * 4);
+            for (const auto& draw : model.draws) {
+                const auto shader = draw.material.shader_uniform;
+                const bool unlit = shader == rts::NamedShader::tex || shader == rts::NamedShader::blend_a_tex ||
+                                   shader == rts::NamedShader::add_a_tex || draw.material.light_material == -8 || model.night_unlit;
+                const glm::vec3 albedo = unlit ? glm::vec3{0.0f} : glm::min(draw.hit_colour, glm::vec3{0.95f});
+                const glm::vec3 emission = (unlit ? draw.hit_colour : glm::vec3{0.0f}) + draw.hit_glow;
+                auto packed = detail::pack_hit_material(albedo, emission);
+                packed[3] = draw.hit_known ? 1u : 0u;
+                words.insert(words.end(), packed.begin(), packed.end());
+            }
+            const auto first = scene.add_materials(impl_->device, words.data(), model.draws.size());
+            model.hit_material_first = first ? static_cast<std::int64_t>(*first) : -2;
+        }
+        return model.hit_material_first >= 0 ? static_cast<std::uint32_t>(model.hit_material_first) : detail::RayScene::none;
+    };
+    // A draw's triangles' normals in its BLAS's space: the level BLAS's (its
+    // rest pose: the normals turned by draw.world's inverse transpose) or
+    // its own BLAS's (the mesh's); their first, or none.
+    const auto normals_of = [&](RenderModel::Impl& model, const std::size_t index, const bool level) -> std::uint32_t {
+        auto& firsts = level ? model.hit_normals_level : model.hit_normals_own;
+        if (firsts.size() != model.draws.size()) firsts.assign(model.draws.size(), -1);
+        if (firsts[index] == -1) {
+            const auto& draw = model.draws[index];
+            std::optional<std::uint32_t> first;
+            if (!draw.ray_normals.empty()) {
+                if (level) {
+                    const glm::mat3 turn = glm::transpose(glm::inverse(glm::mat3{draw.world}));
+                    std::vector<std::uint32_t> turned(draw.ray_normals.size());
+                    for (std::size_t t = 0; t < turned.size(); ++t)
+                        turned[t] = detail::pack_hit_normal(turn * detail::unpack_hit_normal(draw.ray_normals[t]));
+                    first = scene.add_normals(impl_->device, turned.data(), turned.size());
+                } else {
+                    first = scene.add_normals(impl_->device, draw.ray_normals.data(), draw.ray_normals.size());
+                }
+            }
+            firsts[index] = first ? static_cast<std::int64_t>(*first) : -2;
+        }
+        return firsts[index] >= 0 ? static_cast<std::uint32_t>(firsts[index]) : detail::RayScene::none;
+    };
     // A geometry's entry in the cut-outs' table: (its UVs' first, its mask
-    // layer), or opaque (a solid one, or the buffer full).
-    const auto entry_of = [&](RenderModel::Impl& model, const std::size_t index, std::uint32_t& flags) -> std::array<std::uint32_t, 4> {
+    // layer), or opaque (a solid one, or the buffer full); then the surface
+    // a ray meets (its normals, its material).
+    const auto entry_of = [&](RenderModel::Impl& model, const std::size_t index, std::uint32_t& flags,
+                              const bool level) -> std::array<std::uint32_t, detail::RayScene::entry_words> {
         auto& draw = model.draws[index];
+        const auto material = materials_of(model);
+        const std::uint32_t hit_material = material == detail::RayScene::none ? material : material + static_cast<std::uint32_t>(index);
+        const auto normals = normals_of(model, index, level);
         flags = WGPUAccelerationStructureGeometryFlag_Opaque;
-        if (draw.ray_mask < 0 || draw.ray_uvs.empty()) return {0u, detail::RayScene::opaque_layer, 0u, 0u};
+        const std::array<std::uint32_t, detail::RayScene::entry_words> opaque{
+            0u, detail::RayScene::opaque_layer, 0u, 0u, normals, hit_material, 0u, 0u};
+        if (draw.ray_mask < 0 || draw.ray_uvs.empty()) return opaque;
         if (model.ray_uv_first.size() != model.draws.size()) model.ray_uv_first.assign(model.draws.size(), -1);
-        if (model.ray_uv_first[index] < 0) {
+        if (model.ray_uv_first[index] == -1) {
             const auto first = scene.add_uvs(impl_->device, draw.ray_uvs.data(), draw.ray_uvs.size() / 2);
             model.ray_uv_first[index] = first ? static_cast<std::int64_t>(*first) : -2;
         }
-        if (model.ray_uv_first[index] < 0) return {0u, detail::RayScene::opaque_layer, 0u, 0u};
+        if (model.ray_uv_first[index] < 0) return opaque;
         flags = 0; // not opaque: its candidates go to the shader
         const std::uint32_t kind = draw.ray_kind == formats::ShadowCaster::Kind::transmission ? 1u : 0u;
         return {static_cast<std::uint32_t>(model.ray_uv_first[index]),
-                static_cast<std::uint32_t>(draw.ray_mask) | (static_cast<std::uint32_t>(draw.ray_cutoff) << 16) | (kind << 24), draw.ray_tint, 0u};
+                static_cast<std::uint32_t>(draw.ray_mask) | (static_cast<std::uint32_t>(draw.ray_cutoff) << 16) | (kind << 24),
+                draw.ray_tint,
+                0u,
+                normals,
+                hit_material,
+                0u,
+                0u};
     };
     // A cut-out's opacity micromap (its mask's; none for an opaque geometry,
     // a transmission, or without the device's).
@@ -3612,7 +3795,9 @@ void ModelRenderer::build_ray_scene() {
             .indices = baked.indices.data(),
             .indexCount = baked.indices.size(),
         };
+        const GpuErrorCheck check;
         model.ray_omm[index] = wgpuDeviceCreateOpacityMicromap(impl_->device, &descriptor);
+        if (model.ray_omm[index] && !check.failed()) mark_capability_verified(Capability::opacity_micromaps, "a micromap made");
         return model.ray_omm[index];
     };
     const auto queue_handle = wgpuDeviceGetQueue(impl_->device);
@@ -3648,7 +3833,7 @@ void ModelRenderer::build_ray_scene() {
                         const auto& draw = model.draws[index];
                         if (!traced(model, index, geometry)) continue;
                         std::uint32_t flags = 0;
-                        const auto entry = entry_of(model, index, flags);
+                        const auto entry = entry_of(model, index, flags, true);
                         entries.insert(entries.end(), entry.begin(), entry.end());
                         omms.push_back(micromap_of(model, index, flags, omm_pending));
                         const WGPUBlasTriangleGeometrySize size{
@@ -3703,6 +3888,7 @@ void ModelRenderer::build_ray_scene() {
                             model.level_state[level] = 1;
                             const auto first = scene.add_entries(impl_->device, entries.data(), entries.size() / detail::RayScene::entry_words);
                             model.level_custom = first ? *first : 0u;
+                            model.level_entries = first ? static_cast<std::uint32_t>(entries.size() / detail::RayScene::entry_words) : 0u;
                             if (!first) {
                                 // The table full: every geometry taken as opaque is
                                 // not possible after the build's flags; it reads entry 0.
@@ -3730,18 +3916,18 @@ void ModelRenderer::build_ray_scene() {
                     }
                     if (made >= most_new) continue;
                     std::uint32_t flags = 0;
-                    const auto entry = entry_of(model, index, flags);
+                    const auto entry = entry_of(model, index, flags, false);
                     // Its micromap not baked yet: tried again next frame.
                     bool omm_pending = false;
                     const auto omm = micromap_of(model, index, flags, omm_pending);
                     if (omm_pending) continue;
                     ++made;
                     if (model.blas_custom.size() != model.draws.size()) model.blas_custom.assign(model.draws.size(), 0u);
-                    if (flags == 0) {
-                        const auto first = scene.add_entries(impl_->device, entry.data(), 1);
-                        if (first) model.blas_custom[index] = *first;
-                        else flags = WGPUAccelerationStructureGeometryFlag_Opaque;
-                    }
+                    // An entry of its own, opaque too (its surface for the
+                    // rays); none left: entry 0's (opaque, nothing known).
+                    const auto first = scene.add_entries(impl_->device, entry.data(), 1);
+                    if (first) model.blas_custom[index] = *first;
+                    else flags = WGPUAccelerationStructureGeometryFlag_Opaque;
                     const WGPUBlasTriangleGeometrySize size{
                         .vertexFormat = WGPUVertexFormat_Float32x3,
                         .vertexCount = static_cast<std::uint32_t>(geometry.vertex_count),
@@ -4100,6 +4286,10 @@ void ModelRenderer::submit_shadow_caster(RenderModel& model, const ModelTransfor
 
 void ModelRenderer::set_effects(const WGPUBindGroup effects) {
     if (impl_) impl_->effects_binding = effects;
+}
+
+void ModelRenderer::set_cover(const bool wanted) {
+    if (impl_) impl_->cover_wanted = wanted;
 }
 
 void ModelRenderer::set_pick(const bool wanted) {

@@ -367,6 +367,56 @@ sprites) draws its own (`renderer::WeatherParticleRenderer`):
   SUPER (the GPU passes: "snow in the wind's eddies"); a blizzard's
   300 000 at the widest reach more. Off: the flakes made from their index
   and the clock, as above.
+- **The air round the eye** (2026-12-08, the World tab: "The wind flows
+  round the trains and shelters…", under the eddies and only with them,
+  off by default; `--snow-volume` for one run, the eddies with it;
+  `renderer::snow_wind_volume`, `include/openrts/renderer/snow_wind.hpp`).
+  - *The volume.* 64 × 32 × 64 cells of 1 m round the eye (12 below it),
+    wrapping as it moves (a cell keeps its texel while it stays inside; one
+    coming in starts as the weather's air). Each frame on the GPU
+    (`renderer/shaders/world/wind_volume.wgsl`): the weather's air pulled
+    towards over 2 s, the wind slower near the surface below (a logarithmic
+    profile over snow: half at 0.5 m, the whole at 10 m); still and solid
+    under the shelters; inside a train's car moving with it, within 2 m of
+    a moving car dragged along at 0.6 of its speed; carried by itself
+    (semi-Lagrangian), then its pressure solved (16 Jacobi steps from the
+    last frame's) and taken out, so the air flows round the cars and the
+    shelters, neither gathering nor thinning. The cars: the trains' drawn
+    cars in and near the volume (at most 32), their speed from their
+    moves. Some 0.25–0.35 ms of the GPU on an RTX 4070 Ti SUPER ("the air
+    round the eye").
+  - *The shelters.* The still world (the ground, buildings, roofs,
+    bridges, platforms' canopies; no trains) drawn from above round the eye
+    into a 512² depth map (`ModelRenderer::cover_slot`, a shadow pass of
+    the still casters, the objects out of view too), its topmost surface's
+    height a texel, opened (`snow_cover.wgsl`: the least height round each
+    texel, then the most of those) so wires, masts and lamps go and wide
+    things stay. Drawn again when the eye has moved 12 m, the reach changed
+    or 3 s passed; a few µs ("the snow's shelters").
+  - *The flakes.* Each follows the volume's air near the eye (the
+    weather's further out, blended over three cells at its edges). One
+    that lands on the ground or a roof, falls under a shelter or into a
+    car is caught and shown nowhere until it comes in again at the box's
+    top, so none fall under a canopy or in a tunnel and the density stays
+    as it was; behind a train or a building on the lee side fewer fall.
+  - *Drifting snow* ("позёмка"): with snow lying and the wind past 4 m/s
+    (fully from 11; `WeatherParticleRenderer::drift_strength`), without a
+    snowfall too, grains hop along the surface within 0.4–2 m of it
+    (`cs_drift`, after the flakes in their buffer; some 5 a square metre of
+    the box), drawn as soft wisps 0.3–1.2 m long along their flight. Not
+    in rain.
+  - *The snow from under the wheels.* Instead of the puffs of "Snow from
+    under the wheels" (the CPU's), each bogie of a running car and the
+    leading car's front (ploughing it aside) throw up grains and soft puffs
+    (one in four) on the GPU (`cs_powder`, a ring of 65 536;
+    `TrainView::snow_dust_emitters`, the nearest 64 to the eye): 600 a
+    second a bogie at full strength (from 10 km/h, fully from some 70, as
+    much as the snow lying; half at "little"), carried by the same air, the
+    puffs rising with the wake to the windows and thinning over 1–2.4 s,
+    the grains settling.
+  - `--wind <m/s>`: the wind near the ground this run (every layer of the
+    environment's wind so strong, its direction kept); the clouds keep the
+    weather's.
 - **The lamps' beams.** The nearest four cones (headlights, searchlights,
   a mast's floodlight; `extra_light_cone`, reach at least 5 m) whose beam
   reaches the box light the drops and flakes inside them in their colour,

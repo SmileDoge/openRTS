@@ -339,6 +339,8 @@ The game can also be started directly:
 | `--season spring\|summer\|autumn\|winter` | season |
 | `--weather clear\|snow\|rain` | weather |
 | `--snow-eddies` | snow whirls in the wind's eddies this run (the World setting stays as it was) |
+| `--snow-volume` | the wind flows round the trains and shelters, the snow drifts along the ground, the wheels' snow is carried, this run (the eddies with it) |
+| `--wind <m/s>` | the wind near the ground this run (its direction the environment's) |
 | `--no-sound`, `--volume 0..1` | no sound, volume |
 | `--msaa 1\|2\|4\|8`, `--no-vsync`, `--no-batching` | graphics settings |
 | `--fps-limit <30..500 \| 0>` | the FPS limit for this run (0: none), not remembered |

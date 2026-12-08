@@ -141,6 +141,13 @@ rts1.exe; findings from the decompiled code, on a copy of the database.
   with `dllhost::screen_click_flag` (the switches' road, the server's
   helpers too), `Host::screen_click`. Not done: held (dragged) objects
   and LINK.
+- openRTS (2026-12-08, testers: the ЭП20's БЛОК keypad did not answer):
+  an object the click would not change (DISABLED, a LINK, dragged, or
+  without frames: the ЭП20's lit overlay `DISP3` / `DISP4` over the
+  keypad's `block*` buttons) leaves the click to a control under it
+  (`CabScreens::Picked::works`, `screen_takes_click`); with no control
+  there it goes to the screen as before. RTS gets the same by its depth
+  test (its keys work).
 
 ## openRTS
 

@@ -545,10 +545,11 @@ public:
                       std::uint32_t skip_owner = 0, DepthCasters casters = DepthCasters::all);
     // Depth slots: the cascades, the camera, the focus, 8 lamps, the shadow
     // cache's pieces (8 a cascade), its check (a cascade each), the moving
-    // models' camera depth, the untraced cascades (one each) and the map
-    // editor's pick (the last).
-    static constexpr std::uint32_t depth_slots = 56;
+    // models' camera depth, the untraced cascades (one each), the snow's
+    // shelters seen from above (snow_wind.hpp) and the map editor's pick (the last).
+    static constexpr std::uint32_t depth_slots = 57;
     static constexpr std::uint32_t pick_slot = depth_slots - 1;
+    static constexpr std::uint32_t cover_slot = depth_slots - 2;
     // The last frame's instances' owners (set_owner) by index, for a pick
     // (its ids are instance indices + 1): copied when the pick is drawn.
     [[nodiscard]] std::vector<std::uint32_t> instance_owners() const;
@@ -563,6 +564,9 @@ public:
     // The map editor's pick this frame (DepthPassKind::pick): the depth
     // passes' draws made though no other depth pass is wanted (the RTS path).
     void set_pick(bool wanted);
+    // The snow's shelters drawn from above this frame (cover_slot, a shadow
+    // pass of the still casters): the depth draws made on the RTS path too.
+    void set_cover(bool wanted);
     // Workers prepare() may spread the per-instance data over (nullptr: none).
     void set_task_pool(TaskPool* pool);
     void draw(WGPURenderPassEncoder pass, RenderModel& model, const ModelFrameContext& frame);

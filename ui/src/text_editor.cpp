@@ -111,6 +111,9 @@ constexpr TextPair texts[] = {
     {"Rays: the sun's shadows", "Лучи: тени солнца"},
     {"Rays: the lamps' shadows", "Лучи: тени фонарей"},
     {"Rays: whose pixel", "Лучи: чей пиксель"},
+    {"Rays meet: albedo", "Попадание луча: альбедо"},
+    {"Rays meet: own light", "Попадание луча: собственный свет"},
+    {"Rays meet: normal", "Попадание луча: нормаль"},
     {"The material views need the new renderer, and it does not run on OpenGL: choose Vulkan or DirectX 12 (Graphics API) and restart.",
      "Виды материалов работают только в новом рендере, а он не работает на OpenGL: выберите Vulkan или DirectX 12 (графический API) и перезапустите."},
     // The help.

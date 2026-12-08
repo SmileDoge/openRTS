@@ -165,6 +165,9 @@ struct Thumbnail {
 struct Bridge {
     std::function<std::string()> state; // the game's state, a JSON object
     std::function<std::string(int lines, int level, const std::string& filter)> log_tail;
+    // The graphics device: its features (offered, enabled, seen to work)
+    // and limits, a JSON object (renderer::capabilities_json).
+    std::function<std::string()> capabilities;
     std::function<void(mcp::Reply)> snapshot; // the next frame's picture of the game, a PNG
     std::function<std::string(const mcp::json5::Value& place)> set_camera; // "" done, else why not
     // A click of the Select tool in the Edit picture at x, y (0..1 from its

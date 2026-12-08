@@ -12,7 +12,10 @@
 // - Snow: soft round flakes, tumbling as they fall slowly, carried by the
 //   wind; on the move drawn out into streaks (a 1/60 s exposure). With
 //   snow_eddies() each flake is kept on the GPU instead and moved by the
-//   wind's eddies (update(), weather_flow.wgsl).
+//   wind's eddies (update(), weather_flow.wgsl); with snow_wind_volume()
+//   by the air round the eye too (snow_wind.hpp): round the trains, still
+//   under shelters; then the drifting snow and the snow thrown up from
+//   under the trains are its particles as well.
 //
 // Both lit by the scene's light and the nearest headlights' beams, depth-tested without writing depth (a cab's
 // walls, a tunnel's roof hide them), blended over the frame.
@@ -21,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -32,6 +36,8 @@
 #include <webgpu/webgpu.h>
 
 #include <openrts/renderer/model_renderer.hpp>
+#include <openrts/renderer/moving_cars.hpp>
+#include <openrts/renderer/snow_wind.hpp>
 
 namespace openrts::renderer {
 
@@ -57,6 +63,14 @@ inline float& precipitation_reach() {
 inline bool& snow_eddies() {
     static bool on = false;
     return on;
+}
+
+// The wind near the ground this run (--wind, m/s; < 0: the weather's): every
+// layer of the environment's wind blowing so, its direction kept (none: along
+// x). The rain, the snow, the smoke take it; the clouds keep the weather's.
+inline float& wind_override() {
+    static float speed = -1.0f;
+    return speed;
 }
 
 // The eddies' field (snow_eddies), `size`³ texels a side, repeating: each
@@ -97,6 +111,15 @@ struct WeatherParticles {
     static constexpr std::size_t max_lamps = 8;
     std::array<ParticleLamp, max_lamps> lamps{};
     std::size_t lamp_count = 0;
+    // The air round the eye (snow_wind_volume(), snow_wind.hpp) this frame:
+    // the snow lying (0..1; the drifting snow's), the trains' cars (scene)
+    // the air flows round, the snow thrown up from under them (the nearest
+    // first) and how much a bogie throws up a second at full strength.
+    bool volume = false;
+    float snow_cover = 0.0f;
+    std::vector<MovingCar> cars;
+    std::vector<SnowDustEmitter> dust;
+    float dust_rate = snow_dust_rate;
 };
 
 class WeatherParticleRenderer {
@@ -107,9 +130,27 @@ public:
     WeatherParticleRenderer& operator=(const WeatherParticleRenderer&) = delete;
 
     [[nodiscard]] bool ready() const noexcept;
+    // The air round the eye (weather.volume): whether the snow's shelters
+    // are drawn again this frame (draw_cover), the renderer's still casters
+    // wanted this far round the eye then (m; the shadow casters' choice).
+    [[nodiscard]] bool cover_wanted(const WeatherParticles& weather) const;
+    [[nodiscard]] static float cover_range(const WeatherParticles& weather) noexcept;
+    // Draws them when wanted: `draw` puts the still world's depth (a shadow
+    // pass: ModelRenderer::cover_slot, DepthCasters::still) into the pass
+    // with the view-projection given.
+    using CoverDraw = std::function<void(WGPURenderPassEncoder, const glm::mat4& view_projection)>;
+    void draw_cover(WGPUCommandEncoder encoder, const WeatherParticles& weather, const CoverDraw& draw);
+    // Whether there is anything to draw besides the falling drops and
+    // flakes: the drifting snow, the snow thrown up (this frame's weather).
+    [[nodiscard]] bool wind_drawn(const WeatherParticles& weather) const;
+    // Whether the air round the eye is wanted at all: weather.volume and
+    // the flakes kept, the drifting snow or the snow thrown up.
+    [[nodiscard]] bool air_wanted(const WeatherParticles& weather) const;
     // Snow in the wind's eddies (weather.eddies): the flakes moved by the
     // time since the last call (a compute pass into `encoder`, before the
-    // frame's passes that draw them). Nothing for rain or without eddies.
+    // frame's passes that draw them); with weather.volume the air solved
+    // first, the drifting snow and the snow thrown up moved too. Nothing
+    // for rain or without eddies.
     void update(WGPUCommandEncoder encoder, const WeatherParticles& weather);
     // `single_sample`: into a one-sample frame of the target format over
     // the camera's depth pre-pass (an upscaler's output: DLAA), not the
@@ -123,6 +164,9 @@ public:
     bool render_mask(WGPURenderPassEncoder pass);
     // How many particles a frame draws at `amount` (tests, the report).
     [[nodiscard]] static std::uint32_t count(float amount, bool snow) noexcept;
+    // How strong the drifting snow is (0..1): the wind's speed past 4 m/s
+    // (fully from 11) and the snow lying; none in rain or without the air.
+    [[nodiscard]] static float drift_strength(const WeatherParticles& weather) noexcept;
 
 private:
     struct Impl;

@@ -10,3 +10,5 @@ openrts.log
 .git-rewrite/
 build-vr/
 scratch/
+
+/*-zds/

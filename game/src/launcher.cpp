@@ -2019,6 +2019,10 @@ void Launcher::State::draw_graphics(const float height) {
             ImGui::BeginDisabled(!e.ray_bounce);
             group_row(tr("Light thrown back's strength"), Load::none, Load::none);
             viewer::slider_with_input("##sky_bounce_strength", &e.ray_bounce_strength, 0.0f, 2.0f, "%.2f", "%.2f");
+            group_row(tr("Light from what is off the screen or hidden (kept in the world)"), Load::negligible,
+                      e.ray_bounce && e.ray_bounce_world ? Load::medium : Load::none);
+            ImGui::Checkbox("##sky_bounce_world", &e.ray_bounce_world);
+            row_note(tr("The light of what the rays meet is kept in cells of the world: a lamp, a lit platform, the sunlit ballast go on lighting what is near them when they are off the screen or behind something, and what was never seen is lit by its cell's own rays. Off: only what the last frame showed throws light."));
             ImGui::EndDisabled();
             ImGui::EndDisabled();
             ImGui::EndTable();

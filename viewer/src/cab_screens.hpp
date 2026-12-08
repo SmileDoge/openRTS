@@ -76,6 +76,11 @@ public:
         std::size_t object{};    // in its objects
         std::int32_t id{};       // the object's ID: 0 none (the DLL hears nothing)
         float distance{};
+        // Whether the click changes it (the host's rule, Host::screen_click):
+        // not DISABLED, not a LINK, not dragged, with frames. One that does
+        // nothing (a lit overlay over a keypad: the ЭП20's БЛОК, testers
+        // 2026-12-08) leaves the click to the cab's controls under it.
+        bool works{};
     };
     [[nodiscard]] std::optional<Picked> pick(const dllhost::CarOutput* state, const glm::vec3& origin, const glm::vec3& direction,
                                              float reach) const;

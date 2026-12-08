@@ -49,6 +49,9 @@ constexpr PreviewMode modes[] = {
     {7, "ray_sun", "Rays: the sun's shadows"},
     {8, "ray_lamps", "Rays: the lamps' shadows"},
     {9, "ray_owner", "Rays: whose pixel"},
+    {11, "hit_albedo", "Rays meet: albedo"},
+    {12, "hit_emission", "Rays meet: own light"},
+    {13, "hit_normal", "Rays meet: normal"},
 };
 
 // The tools: their labels (English, for tr()), their names for MCP, their keys.
@@ -374,6 +377,19 @@ struct Host::Impl {
                     const int which = level && level->is_string() ? (level->string == "errors" ? 2 : level->string == "warnings" ? 1 : 0) : 0;
                     const auto* filter = args.find("filter");
                     reply(mcp::text_result(bridge.log_tail(lines, which, filter && filter->is_string() ? filter->string : std::string{})));
+                },
+        });
+        endpoint->add_tool({
+            .name = "renderer_capabilities",
+            .title = "Graphics device capabilities",
+            .description = "The graphics device: adapter, backend, driver; each capability (ray queries, binding arrays, subgroups, "
+                           "f16, int64, ...) as the adapter offers it, as the device was made with it, and whether openRTS has seen "
+                           "it work; the device's limits as the adapter has them and as the device got them.",
+            .input_schema = object_schema({}),
+            .call =
+                [this](const json5::Value&, const mcp::Reply& reply) {
+                    if (!bridge.capabilities) return reply(mcp::text_result("no graphics device here", true));
+                    reply(mcp::text_result(bridge.capabilities()));
                 },
         });
         endpoint->add_tool({

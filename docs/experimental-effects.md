@@ -660,6 +660,7 @@ its own: off, 2x, 4x, 8x; 2x and 8x where the video card takes them, else
 | shadows by rays | as chosen | as chosen | as chosen | as chosen | on |
 | the sky's light by rays | off | off | off | off | 2 rays a pixel, 100 m |
 | the light thrown back by rays | off | off | off | off | on |
+| its light kept in the world (off the screen, hidden) | on | on | on | on | on |
 
 "Watt-burning" (2026-12-02, its name bold and red in the menu and the
 panel): everything at its most, for the strongest video cards; the rays
@@ -1359,6 +1360,30 @@ game (LICENSE-EXCEPTIONS.md); without them the panel says why and TAA stays.
   wgpu took: what is on the card, the budget, what spilled to shared
   memory), with a warning in red past the budget, and how much of the
   textures is uncompressed. The log has it every 10 s (`perf memory:`).
+- **The video memory short** (2026-12-08; testers: an Intel HD 620 with
+  8 GB of memory, a share of it the card's, crashed loading a cab's
+  textures at Chernyshevsk). wgpu-native gives back an invalid handle for
+  a texture it could not make and reports the error at once on the calling
+  thread; a frame using it then aborts the game at its submit. Now:
+  - the errors are counted a thread (`renderer::GpuErrorCheck`); a texture
+    refused is released, nothing written to it (`wgpu_texture.cpp`);
+  - a model's texture refused for want of memory is not tried in RGBA8
+    (larger) but at half its size, twice at most and not under 256, else
+    left out (drawn as a missing texture); a bind group that failed is
+    not kept;
+  - commands that failed to finish are not submitted
+    (`renderer::finish_commands`; the frame left out, said in the log);
+  - the viewer takes the models' textures a size down (the Graphics
+    choice «Наибольшая сторона текстур»: 1024, 512, 256) for the run, every 10 s
+    at most, when one was refused or the process uses over 95 % of the
+    budget Windows gives it (not remembered);
+  - out-of-memory errors past the first 8 are counted in the log, not
+    printed each; the GPU line at the start says whether it takes BC
+    textures (`BC textures: yes/no`).
+  `OPENRTS_TEST_VIDEO_MEMORY_MB=<n>` (automated runs): past n MB of
+  textures, each is asked at a size the device refuses, as if the memory
+  ran out (at 150 MB the moving ЭД9М at Kuban runs on, its textures
+  smaller).
 
 ## openRTS sky (atmosphere, volumetric clouds)
 

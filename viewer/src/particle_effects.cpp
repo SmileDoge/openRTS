@@ -113,12 +113,17 @@ void PrecipitationView::update(const float elapsed, const glm::vec3& eye, const 
     drawn_ = false;
     own_drawn_ = false;
     // openRTS's look: the particles' frame (the drops' count kept for those
-    // who ask whether it falls).
-    if (renderer::own_precipitation() && particles_ && precipitation_ && amount > 0.0f) {
-        const auto count = static_cast<std::size_t>(static_cast<float>(precipitation_->density) * std::clamp(amount, 0.0f, 2.0f));
+    // who ask whether it falls). With the air round the eye, the drifting
+    // snow and the snow thrown up from under the trains without a snowfall too.
+    const bool falling = precipitation_ && amount > 0.0f;
+    const bool air = air_on();
+    weather_.volume = air;
+    if (renderer::own_precipitation() && particles_ && (falling || air)) {
+        const auto count =
+            falling ? static_cast<std::size_t>(static_cast<float>(precipitation_->density) * std::clamp(amount, 0.0f, 2.0f)) : std::size_t{0};
         drops_.resize(count, eye);
-        weather_.amount = amount;
-        weather_.snow = precipitation_->snow;
+        weather_.amount = falling ? amount : 0.0f;
+        weather_.snow = precipitation_ && precipitation_->snow;
         weather_.eddies = renderer::snow_eddies();
         weather_.wind = {};
         if (!wind_.empty()) {
@@ -136,9 +141,11 @@ void PrecipitationView::update(const float elapsed, const glm::vec3& eye, const 
         weather_.eye = eye;
         weather_.light = light;
         weather_.time += elapsed;
-        own_drawn_ = count > 0;
+        own_drawn_ = count > 0 || particles_->wind_drawn(weather_);
         return;
     }
+    weather_.cars.clear();
+    weather_.dust.clear();
     if (!precipitation_ || amount <= 0.0f || texture_ == 0) {
         drops_.clear();
         return;
@@ -218,6 +225,30 @@ void PrecipitationView::render(const WGPURenderPassEncoder pass, const glm::mat4
 
 void PrecipitationView::simulate(const WGPUCommandEncoder encoder) {
     if (particles_) particles_->update(encoder, own_drawn_ ? weather_ : renderer::WeatherParticles{});
+}
+
+bool PrecipitationView::air_on() const noexcept {
+    return particles_ && renderer::own_precipitation() && renderer::snow_eddies() && renderer::snow_wind_volume();
+}
+
+void PrecipitationView::set_air(const float snow_cover, const std::span<const renderer::MovingCar> cars,
+                                std::vector<renderer::SnowDustEmitter> dust, const float dust_rate) {
+    weather_.snow_cover = snow_cover;
+    weather_.cars.assign(cars.begin(), cars.end());
+    weather_.dust = std::move(dust);
+    weather_.dust_rate = dust_rate;
+}
+
+bool PrecipitationView::cover_wanted() const {
+    return own_drawn_ && particles_ && particles_->cover_wanted(weather_);
+}
+
+float PrecipitationView::cover_range() const {
+    return renderer::WeatherParticleRenderer::cover_range(weather_);
+}
+
+void PrecipitationView::draw_cover(const WGPUCommandEncoder encoder, const renderer::WeatherParticleRenderer::CoverDraw& draw) {
+    if (own_drawn_ && particles_) particles_->draw_cover(encoder, weather_, draw);
 }
 
 bool PrecipitationView::render_mask(const WGPURenderPassEncoder pass) {

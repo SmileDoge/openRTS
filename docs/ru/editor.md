@@ -1303,7 +1303,8 @@ GeoTIFF и HGT — в «Потом».
 **Инструменты по этапам:**
 - этап 1: состояние редактора, журнал (его хвост, с фильтром), снимок
   вкладки Edit или Play (PNG), камера и фокус, режим предпросмотра,
-  Play/Pause/Stop. Сделано: `editor_state`, `log_tail`, `snapshot`,
+  Play/Pause/Stop. Сделано: `editor_state`, `log_tail`,
+  `renderer_capabilities` (видеоустройство, docs/ru/renderer-capabilities.md), `snapshot`,
   `set_camera`, `set_preview`, `play_control`, `switch_tab` («Мир»,
   «Игра» или «Карта»), `select`
   (щелчок «Выбора» в точке картинки «Мира» или снятие выбора),

@@ -13,17 +13,30 @@ struct Uniform {
     origin: vec4<f32>,
     lamps: array<vec4<f32>, 24>, // per lamp: apex, reach; axis, tangent (< 0: a sphere); colour
     lamp_count: vec4<f32>,
-    mode: vec4<f32>, // x 1: snow in the wind's eddies, its flakes kept (weather_flow.wgsl)
+    // x 1: snow in the wind's eddies, its flakes kept (weather_flow.wgsl);
+    // y 1: the drifting snow drawn, z its first grain, w its strength.
+    mode: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniform;
-// Snow in the wind's eddies: each flake's place (w 1 once made) and speed.
+// Snow in the wind's eddies: each flake's place (w 1 flying, 2 caught: not
+// shown) and speed; the drifting snow's grains after them.
 @group(0) @binding(1) var<storage, read> flakes: array<vec4<f32>>;
+// The snow thrown up from under the trains (weather_flow.wgsl's Grain).
+struct Grain {
+    place: vec4<f32>,
+    speed: vec4<f32>,
+    look: vec4<f32>,
+};
+@group(0) @binding(2) var<storage, read> grains: array<Grain>;
+
+// Vertices from this one on are the thrown-up snow's (WeatherParticleRenderer).
+const powder_base: u32 = 0x08000000u;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) alpha: f32,
-    @location(2) @interpolate(flat) snow: f32,
+    @location(2) @interpolate(flat) snow: f32, // 0 rain, 1 snow, 2 a soft puff
     @location(3) lamp: vec3<f32>, // the headlights' light on it (display)
 };
 
@@ -39,15 +52,25 @@ fn hash(n: u32) -> vec4<f32> {
     return r;
 }
 
+fn hidden() -> Out {
+    var out: Out;
+    out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    out.alpha = 0.0;
+    return out;
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
-    var out: Out;
     let i = vertex / 6u;
     let corner = vertex % 6u;
+    if (i >= powder_base) {
+        return powder_vertex(i - powder_base, corner);
+    }
+    // The drifting snow's grains: small, along the ground (weather_flow.wgsl's cs_drift).
+    let drifting = u.mode.y > 0.5 && i >= u32(u.mode.z);
     let h = hash(i);
     let h2 = hash(i + 7919u);
-    let snow = u.flow.w > 0.5;
-    out.snow = select(0.0, 1.0, snow);
+    let snow = u.flow.w > 0.5 || drifting;
     let t = u.eye.w;
     let half = vec3<f32>(u.params.x, u.params.y, u.params.x);
     let box = half * 2.0;
@@ -71,12 +94,10 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
     var p = u.eye.xyz + (fract((raw - u.eye.xyz) / box) - vec3<f32>(0.5)) * box;
     // Snow in the wind's eddies: where the air has carried it, at its speed
     // (its tumbling in it).
-    if (snow && u.mode.x > 0.5) {
+    if (snow && (u.mode.x > 0.5 || drifting)) {
         let kept = flakes[2u * i];
-        if (kept.w < 0.5) {
-            out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-            out.alpha = 0.0;
-            return out;
+        if (kept.w < 0.5 || kept.w > 1.5) {
+            return hidden();
         }
         p = kept.xyz;
         v = flakes[2u * i + 1u].xyz;
@@ -93,10 +114,11 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
             fade = 0.0;
         }
     }
+    if (drifting) {
+        fade = fade * u.mode.w;
+    }
     if (fade <= 0.0) {
-        out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.alpha = 0.0;
-        return out;
+        return hidden();
     }
 
     let right = vec3<f32>(u.view[0][0], u.view[1][0], u.view[2][0]);
@@ -104,6 +126,13 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
     var a: vec3<f32>;
     var b: vec3<f32>;
     var width: f32;
+    if (drifting) {
+        // A wisp of snow blown along the ground: soft, drawn out along its
+        // flight (some 0.3 .. 1.2 m), a little brighter than the snow lying.
+        let along = select(right, normalize(rel), length(rel) > 0.1);
+        let half_length = 0.15 + 0.45 * h.y;
+        return quad(p + along * half_length, p - along * half_length, 0.06 + 0.1 * h2.y, fade * 0.35, corner, 2.0, p);
+    }
     if (snow) {
         // Finer than they were (1.2 .. 2.8 cm; testers 2026-11-23).
         let r = 0.007 + 0.01 * h2.y;
@@ -140,12 +169,19 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
         b = p - trail;
         width = 0.004 + 0.003 * h2.y; // wider than a drop: its blur
     }
+    return quad(a, b, width, fade, corner, select(0.0, 1.0, snow), p);
+}
+
+// A streak from `a` to `b` so wide (m; at least a pixel, its light shrinking
+// with it), lit where `p` is by the scene's light and the beams.
+fn quad(a: vec3<f32>, b: vec3<f32>, width: f32, alpha: f32, corner: u32, kind: f32, p: vec3<f32>) -> Out {
+    var out: Out;
+    out.snow = kind;
+    var fade = alpha;
     let ca = u.view_projection * vec4<f32>(a, 1.0);
     let cb = u.view_projection * vec4<f32>(b, 1.0);
     if (ca.w < 0.05 || cb.w < 0.05) {
-        out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-        out.alpha = 0.0;
-        return out;
+        return hidden();
     }
     let na = ca.xy / ca.w;
     let nb = cb.xy / cb.w;
@@ -202,12 +238,60 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
     return out;
 }
 
+// The snow thrown up from under the trains: grains streaked by their speed
+// as the flakes, soft puffs growing as they thin; gone at their life's end.
+fn powder_vertex(k: u32, corner: u32) -> Out {
+    let g = grains[k];
+    let age = g.place.w;
+    let life = g.speed.w;
+    if (age >= life || life <= 0.0) {
+        return hidden();
+    }
+    let p = g.place.xyz;
+    let t = age / life;
+    let puff = g.look.z > 0.5;
+    let away = length(p - u.eye.xyz);
+    var fade = clamp((away - 0.35) / 0.6, 0.0, 1.0);
+    if (u.room_lower.w > 0.5) {
+        let r = (u.to_room * vec4<f32>(p, 1.0)).xyz;
+        if (all(r > u.room_lower.xyz - vec3<f32>(0.05)) && all(r < u.room_upper.xyz + vec3<f32>(0.05))) {
+            fade = 0.0;
+        }
+    }
+    let strength = g.look.y;
+    let up = vec3<f32>(u.view[0][1], u.view[1][1], u.view[2][1]);
+    if (puff) {
+        // Growing from its size to some four times it, thinning out.
+        let r = g.look.x * (1.0 + 3.0 * sqrt(t));
+        fade = fade * clamp((away - r) / (r + 1.0), 0.0, 1.0) * strength * 0.4 * (1.0 - t) * (1.0 - t) * min(age / 0.12, 1.0);
+        if (fade <= 0.002) {
+            return hidden();
+        }
+        return quad(p + up * r, p - up * r, r * 2.0, fade, corner, 2.0, p);
+    }
+    fade = fade * strength * pow(1.0 - t, 1.5) * min(age / 0.08, 1.0);
+    if (fade <= 0.002) {
+        return hidden();
+    }
+    let r = g.look.x;
+    let flight = g.speed.xyz - u.eye_vel.xyz;
+    let along = select(up, normalize(flight), length(flight) > 0.1);
+    let stretch = min(length(flight) * (1.0 / 60.0), 0.8);
+    return quad(p + along * r, p - along * (r + stretch), r * 2.0, fade, corner, 1.0, p);
+}
+
 fn encode(colour: vec3<f32>) -> vec3<f32> {
     return select(colour, pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2)), u.light.w > 0.5);
 }
 
 // How much of the pixel the flake or drop covers.
 fn particle_alpha(input: Out) -> f32 {
+    if (input.snow > 1.5) {
+        // A soft puff: thickest in its middle, nothing at its edge.
+        let r = length(input.uv);
+        let soft = 1.0 - smoothstep(0.0, 1.0, r);
+        return soft * soft * input.alpha;
+    }
     if (input.snow > 0.5) {
         // A soft disk.
         let r = length(input.uv);

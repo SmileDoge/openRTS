@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -41,6 +42,19 @@ public:
     // Before the frame's passes: snow in the wind's eddies moved
     // (renderer::snow_eddies; nothing otherwise).
     void simulate(WGPUCommandEncoder encoder);
+    // The air round the eye (renderer::snow_wind_volume with the eddies,
+    // openRTS's look): on this frame.
+    [[nodiscard]] bool air_on() const noexcept;
+    // Its frame (before update()): the snow lying (0..1), the trains' cars,
+    // the snow thrown up from under them (the nearest first) and how much a
+    // bogie throws up a second at full strength.
+    void set_air(float snow_cover, std::span<const renderer::MovingCar> cars, std::vector<renderer::SnowDustEmitter> dust, float dust_rate);
+    // The snow's shelters drawn from above this frame (before the frame's
+    // passes; renderer::WeatherParticleRenderer::draw_cover): wanted, the
+    // still casters wanted so far round the eye then (m).
+    [[nodiscard]] bool cover_wanted() const;
+    [[nodiscard]] float cover_range() const;
+    void draw_cover(WGPUCommandEncoder encoder, const renderer::WeatherParticleRenderer::CoverDraw& draw);
     // `single_sample`: openRTS's own drops over DLAA's output (one sample,
     // the camera's depth pre-pass); RTS's sprites never so.
     void render(WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view, float viewport_height,

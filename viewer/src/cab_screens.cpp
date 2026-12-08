@@ -560,7 +560,12 @@ std::optional<CabScreens::Picked> CabScreens::pick(const dllhost::CarOutput* sta
                 v <= (std::max)(r.y0, r.y1))
                 hit = k; // the last drawn over the point wins (RTS: the stencil's count)
         }
-        if (hit) best = Picked{.display = source_id, .object = *hit, .id = defs[*hit].id, .distance = t};
+        if (hit) {
+            const auto& def = defs[*hit];
+            const bool works = (def.flags & formats::cab_disabled) == 0 && def.type != ScreenObjectType::link && (def.flags & 3u) == 0 &&
+                               !def.frames.empty();
+            best = Picked{.display = source_id, .object = *hit, .id = def.id, .distance = t, .works = works};
+        }
     }
     return best;
 }

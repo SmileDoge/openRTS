@@ -1,5 +1,9 @@
 // The cut-outs' masks for the rays (renderer/ray_scene.hpp, coverage_mask):
 // made smaller, a texture keeps its share of solid texels against its cut-off.
+// The surface a ray meets (2026-12-08): the normals and materials packed as
+// effects/ray_hit unpacks them, a texture's mean in linear light, the
+// tables' free ranges.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -8,6 +12,8 @@
 #include <vector>
 
 #include <openrts/renderer/ray_scene.hpp>
+
+#include <glm/geometric.hpp>
 
 namespace {
 
@@ -110,6 +116,53 @@ int main() {
     {
         const auto mask = coverage_mask(64, 64, small.data(), 76, 512);
         check(mask[0] == 0 && mask[32] == 255, "small texture: its checker in place");
+    }
+
+    // The surface a ray meets: normals through the octahedral packing.
+    {
+        using openrts::renderer::detail::pack_hit_normal;
+        using openrts::renderer::detail::unpack_hit_normal;
+        double worst = 0.0;
+        for (int i = 0; i < 2000; ++i) {
+            const double a = i * 2.399963, z = 1.0 - 2.0 * (i + 0.5) / 2000.0, r = std::sqrt(1.0 - z * z);
+            const glm::vec3 n{static_cast<float>(r * std::cos(a)), static_cast<float>(z), static_cast<float>(r * std::sin(a))};
+            const auto back = unpack_hit_normal(pack_hit_normal(n * 3.0f));
+            worst = (std::max)(worst, static_cast<double>(glm::length(back - n)));
+        }
+        check(worst < 1e-3, "hit normals: packed and back within 1e-3 (" + std::to_string(worst) + ")");
+        check(glm::length(unpack_hit_normal(pack_hit_normal({0.0f, 0.0f, -1.0f})) - glm::vec3{0.0f, 0.0f, -1.0f}) < 1e-4f, "hit normals: -z");
+    }
+    // Materials as f16 halves: (albedo r g, albedo b emission r, emission g b, 0).
+    {
+        const auto m = openrts::renderer::detail::pack_hit_material({0.5f, 0.25f, 1.0f}, {2.0f, 0.0f, 100.0f});
+        check(m[0] == (0x3800u | (0x3400u << 16)), "hit material: albedo r g");
+        check(m[1] == (0x3C00u | (0x4000u << 16)), "hit material: albedo b, emission r");
+        check(m[2] == (0x0000u | (0x5640u << 16)), "hit material: emission g b");
+        check(m[3] == 0u, "hit material: its last word 0");
+    }
+    // A texture's mean in linear light, its holes left out.
+    {
+        std::vector<std::uint8_t> rgba(16 * 16 * 4, 0);
+        for (std::size_t i = 0; i < 256; ++i) {
+            const bool opaque = i % 2 == 0;
+            rgba[i * 4 + 0] = opaque ? 255 : 0;
+            rgba[i * 4 + 1] = 188; // 0.5 in linear light, near enough
+            rgba[i * 4 + 2] = 0;
+            rgba[i * 4 + 3] = opaque ? 255 : 0;
+        }
+        const auto all = openrts::renderer::detail::linear_mean(16, 16, rgba.data());
+        const auto kept = openrts::renderer::detail::linear_mean(16, 16, rgba.data(), 76);
+        check(std::abs(all.r - 0.5f) < 1e-3f && std::abs(all.g - 0.5029f) < 2e-3f, "texture mean: linear, all texels");
+        check(std::abs(kept.r - 1.0f) < 1e-4f, "texture mean: the holes left out");
+    }
+    // The tables' free ranges: taken, given back, joined, taken again.
+    {
+        openrts::renderer::detail::RangeList ranges(100);
+        const auto a = ranges.take(40), b = ranges.take(40), c = ranges.take(40);
+        check(a == 0u && b == 40u && !c, "ranges: first fit, full");
+        ranges.give_back(0, 40);
+        ranges.give_back(40, 40);
+        check(ranges.used() == 0 && ranges.take(100) == 0u, "ranges: given back and joined");
     }
 
     std::cout << (failures ? "FAILED" : "ray masks: all passed") << std::endl;

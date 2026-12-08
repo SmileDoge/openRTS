@@ -39,6 +39,7 @@
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/renderer/lightning.hpp>
+#include <openrts/renderer/snow_wind.hpp>
 #include <openrts/renderer/frustum.hpp>
 #include <openrts/renderer/model_assets.hpp>
 #include <openrts/renderer/model_library.hpp>
@@ -278,6 +279,10 @@ public:
     // (openRTS): `cover` the snow lying (0..1), `level` 1 little, 2 normal;
     // cars beyond `reach` metres from `eye` none (the frame rate).
     void collect_snow_dust(std::vector<ExhaustSource>& out, float cover, int level, const glm::vec3& eye) const;
+    // The same with the air round the eye (renderer::snow_wind_volume): each
+    // bogie of a running car, and the leading car's front ploughing the snow
+    // aside, as the GPU's grains take them; the nearest to `eye` first.
+    void snow_dust_emitters(std::vector<renderer::SnowDustEmitter>& out, float cover, int level, const glm::vec3& eye) const;
     // A traveller at the end of the train that leads (by the motion, else
     // the reverser), facing away from the train.
     [[nodiscard]] std::optional<simulation::TrackTraveller> ahead() const;
@@ -763,8 +768,14 @@ public:
         std::vector<CarDerail> cars;
     };
     [[nodiscard]] DerailLook derail_of(std::uint64_t id) const;
-    // A line for the player (the message strip).
-    void say(std::string text) { message_ = std::move(text); }
+    // A line for the player: on the screen a while (show_note) and in the
+    // Train panel's message strip. Until 2026-12-08 the panel's only, unseen
+    // in play (testers: Num3 on a pickup said nothing, «Пункт погрузки
+    // готов» stayed in the hidden panel).
+    void say(std::string text) {
+        show_note(text);
+        message_ = std::move(text);
+    }
     // The tape (simulation/tape.hpp, RTS 0x414B40): Ctrl+Num5 starts it on
     // the locomotive he drives and stops it; Num5 says which one it rolls
     // on. Its files go to RTS_TAPES in user_data_directory().

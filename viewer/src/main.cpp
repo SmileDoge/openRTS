@@ -653,8 +653,9 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.ground_bounce = static_cast<float>(std::atof(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--material-view" && has_value) {
             const std::string view(flags[++i]);
-            const char* names[] = {"none", "base", "roughness", "metallic", "normal", "ao", "emissive", "rays-sun", "rays-lamps", "rays-pick"};
-            for (int k = 0; k < 10; ++k) {
+            const char* names[] = {"none",     "base",       "roughness",  "metallic",     "normal",      "ao",        "emissive",
+                                   "rays-sun", "rays-lamps", "rays-pick",  "lighting",     "hit-albedo",  "hit-emission", "hit-normal"};
+            for (int k = 0; k < 14; ++k) {
                 if (view == names[k]) options.material_view = k;
             }
         } else if (flags[i] == "--auto-exposure" && has_value) {
@@ -694,6 +695,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             season_given = true;
         } else if (flags[i] == "--snow-eddies") {
             options.snow_eddies = true;
+        } else if (flags[i] == "--snow-volume") {
+            options.snow_volume = true;
+        } else if (flags[i] == "--wind" && has_value) {
+            options.wind = std::clamp(static_cast<float>(std::atof(std::string(flags[++i]).c_str())), 0.0f, 40.0f);
         } else if (flags[i] == "--weather" && has_value) {
             const auto value = flags[++i];
             // storm: openRTS's thunderstorm, rain with lightning.

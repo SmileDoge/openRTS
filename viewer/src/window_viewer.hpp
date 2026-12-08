@@ -72,6 +72,12 @@ struct WindowOptions {
     bool storm = false; // --weather storm: a thunderstorm (the weather rain)
     // --snow-eddies: snow in the wind's eddies this run (renderer::snow_eddies), not remembered.
     bool snow_eddies = false;
+    // --snow-volume: the wind round the trains and shelters, the drifting
+    // snow, the wheels' snow carried this run (renderer::snow_wind_volume,
+    // the eddies with it), not remembered.
+    bool snow_volume = false;
+    // --wind <m/s>: the wind near the ground this run (renderer::wind_override; < 0 the weather's).
+    float wind = -1.0f;
     bool vsync = true;
     // The FPS limit: 30..500 frames per second, 0 none (--fps-limit; else
     // the remembered "fps_limit", the start menu's and the panel's setting).
