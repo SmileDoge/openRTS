@@ -119,6 +119,8 @@ struct WindowOptions {
     // this port (with this token), its settings not changed (scripts, tests).
     std::uint16_t editor_mcp_port = 0;
     std::string editor_mcp_token;
+    // --project: the editor's project opened at start.
+    std::filesystem::path editor_project;
     // --editor-fps: the editor's windows at most this many frames a second
     // (0: the screen's refresh rate); the game's picture keeps fps_limit.
     int editor_fps = 0;

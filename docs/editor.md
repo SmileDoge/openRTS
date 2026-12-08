@@ -524,6 +524,27 @@ imported when loaded. There is no tool from a built route to a project.
 - the atomic write survives a killed process;
 - the manifest goes there and back.
 
+**Built 2026-12-08:** `project/` (`openrts_project`): `project.json5`
+(`openrts-project/1`, unknown fields are errors), making a project with its
+folders; the build (`project/build.hpp`): `.s` with its `.sd` and
+`.ace`/`.png`/`.bmp`/`.tga` to `<file>.orc`, `<file>.import.json5`
+(scale, lod_distances, max_size, mipmaps; kind and compression kept for
+later), everything else carried; keys by xxh3 with the rule's, importer's
+and container's versions; `Library/build.db` skips the unchanged; worker
+threads, atomic writes, the outputs of removed sources deleted, `route.orc`
+(the manifest) last; `pack_built_route` makes `<id>.zip`.
+`core::mount_installation` mounts `ROUTES_OPENRTS/<id>` and `<id>.zip` as
+`ROUTES/<id>`, never over an installed route. `assets::exists` sees a
+file that only has its `.orc`. `openrts-build <project> [--root] [--output]
+[--jobs] [--pack]`, `--new`. The editor: File > New / Open / Recent / Close
+project, Route > Build (Ctrl+B), build everything again, pack; the status
+bar's build state; the Assets window's "Project" tab (each source's state,
+Import again, Show in Explorer); the watched project folder builds what
+changed; files dropped from Explorer go to the drop folders by kind (a .s
+with its .sd, a .gltf with its files; a taken name asks). Not yet: a route
+folder made while the game runs is mounted at the next start; `.sms`,
+`.gltf` and sound settings are carried as they are.
+
 ### 2.4 `RouteContent`: the game and the server on built routes
 
 **The interface** (`assets/route_content.hpp`): one object per route, read

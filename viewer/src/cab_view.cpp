@@ -345,7 +345,7 @@ std::unique_ptr<CabView> CabView::create(const core::Vfs& vfs, const formats::Wa
         }
     }
     const auto bytes = vfs.read(sd);
-    if (!bytes || !vfs.exists(*shape)) return nullptr;
+    if (!bytes || !assets::exists(vfs, *shape)) return nullptr;
     auto view = std::make_unique<CabView>();
     view->shape_ = *drawn;
     view->shape_file_ = *shape;

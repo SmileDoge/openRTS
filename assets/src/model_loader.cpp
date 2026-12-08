@@ -63,6 +63,12 @@ core::VirtualPath locate(const core::Vfs& vfs, const core::VirtualPath& path) {
     return path;
 }
 
+bool exists(const core::Vfs& vfs, const core::VirtualPath& path) {
+    if (vfs.exists(path)) return true;
+    const auto built = core::VirtualPath::parse(path.key() + ".orc");
+    return built && vfs.exists(*built);
+}
+
 void set_model_cache_directory(std::filesystem::path directory) {
     std::lock_guard lock(cache_mutex);
     cache_directory = std::move(directory);

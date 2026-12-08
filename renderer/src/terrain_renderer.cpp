@@ -1,3 +1,4 @@
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/renderer/terrain_renderer.hpp>
 
@@ -256,7 +257,7 @@ std::optional<core::VirtualPath> resolve_terrain_texture(const core::Vfs& vfs,
     }
     for (const auto* folder : folders) {
         const auto candidate = terrtex->resolve(std::string(folder) + "/" + texture);
-        if (candidate && vfs.exists(*candidate)) return candidate;
+        if (candidate && assets::exists(vfs, *candidate)) return candidate;
     }
     return terrtex->resolve(std::string_view(texture));
 }
@@ -1871,7 +1872,7 @@ void TerrainRenderer::set_water(const formats::EnvWater* water, std::vector<core
         layer.blended = name.find("blend") != std::string::npos || name.find("add") != std::string::npos;
         for (const auto& folder : texture_folders) {
             if (shader.texture.empty()) break;
-            if (auto file = folder.resolve(shader.texture); file && impl.vfs->exists(*file)) {
+            if (auto file = folder.resolve(shader.texture); file && assets::exists(*impl.vfs, *file)) {
                 layer.texture = *file;
                 break;
             }

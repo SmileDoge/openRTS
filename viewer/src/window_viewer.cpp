@@ -4483,6 +4483,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             .version = std::string(core::version()),
             .mcp_port = options.editor_mcp_port,
             .mcp_token = options.editor_mcp_token,
+            .installation = options.identity.root,
+            .project = options.editor_project,
+        });
+        // Files dropped from Explorer go into the project.
+        glfwSetDropCallback(window.get(), [](GLFWwindow*, const int count, const char** paths) {
+            if (!editor_host) return;
+            std::vector<std::filesystem::path> files;
+            for (int i = 0; i < count; ++i) files.emplace_back(std::u8string(reinterpret_cast<const char8_t*>(paths[i])));
+            editor_host->drop_files(files);
         });
         editor_host = editor.get();
         // The world stands till Play.

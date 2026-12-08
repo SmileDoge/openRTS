@@ -44,7 +44,7 @@ namespace {
     }
     // A candidate is there as its file or built (`<file>.orc`, assets::locate).
     for (const auto& candidate : texture.candidates) {
-        if (vfs.exists(candidate) || assets::locate(vfs, candidate) != candidate) {
+        if (assets::exists(vfs, candidate)) {
             texture.source_path = candidate;
             break;
         }
@@ -200,7 +200,7 @@ formats::ShapeOverride find_shape_override(const core::Vfs& vfs, const core::Vir
         if (const auto it = held.by_shape.find(shape.key()); it != held.by_shape.end()) return it->second;
     }
     const auto file = shape_override_path(shape);
-    if (!vfs.exists(file)) return {};
+    if (!assets::exists(vfs, file)) return {};
     if (const auto text = vfs.read(file)) return formats::parse_shape_override(*text);
     return {};
 }

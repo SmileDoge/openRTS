@@ -442,6 +442,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.editor_mcp_port = static_cast<std::uint16_t>(std::clamp(std::atoi(std::string(flags[++i]).c_str()), 1024, 65535));
         } else if (flags[i] == "--mcp-token" && has_value) {
             options.editor_mcp_token = std::string(flags[++i]);
+        } else if (flags[i] == "--project" && has_value) {
+            // The editor's project opened at start (docs/editor.md, 2.3).
+            const auto text = flags[++i];
+            options.editor_project = std::filesystem::path(std::u8string(text.begin(), text.end()));
         } else if (flags[i] == "--editor-fps" && has_value) {
             options.editor_fps = openrts::viewer::clamp_fps_limit(std::atoi(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--sound-offline") {

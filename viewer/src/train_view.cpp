@@ -1030,7 +1030,7 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
         const auto freight_path = [&](const std::string& shape) {
             for (const std::string base : {"TRAINS/TRAINSET/" + entry.folder + "/", std::string("TRAINS/OBJECTS/"), std::string("GLOBAL/SHAPES/")}) {
                 if (shape.empty()) break;
-                if (auto path = core::VirtualPath::parse(base + shape); path && vfs_->exists(*path)) return *path;
+                if (auto path = core::VirtualPath::parse(base + shape); path && assets::exists(*vfs_, *path)) return *path;
             }
             return core::VirtualPath{};
         };
@@ -1689,7 +1689,7 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                     // (DRAG.s, UZDdrag.s), else TRAINS\OBJECTS.
                     core::VirtualPath found;
                     for (const std::string base : {"TRAINS/TRAINSET/" + car.folder + "/", std::string("GLOBAL/SHAPES/"), std::string("TRAINS/OBJECTS/")}) {
-                        if (auto path = core::VirtualPath::parse(base + object.shape); path && vfs_->exists(*path)) {
+                        if (auto path = core::VirtualPath::parse(base + object.shape); path && assets::exists(*vfs_, *path)) {
                             found = *path;
                             break;
                         }
@@ -5855,7 +5855,7 @@ std::optional<formats::ConsistDefinition> TrainView::activity_consist(const std:
     auto stem = std::string(name);
     if (stem.size() > 4 && core::fold_case(stem.substr(stem.size() - 4)) == ".con") stem.resize(stem.size() - 4);
     const auto path = activity_folder_->resolve(stem + ".con");
-    if (!path || !vfs_->exists(*path)) return std::nullopt;
+    if (!path || !assets::exists(*vfs_, *path)) return std::nullopt;
     std::string error;
     const auto bytes = vfs_->read(*path, &error);
     if (!bytes) return formats::ConsistDefinition{.name = stem, .error = error};
@@ -12328,7 +12328,7 @@ void TrainView::play_arcs(audio::AudioEngine& sound) {
         arc_clip_tried_ = true;
         const auto content = [&](const char* file) -> std::shared_ptr<const audio::AudioClip> {
             const auto path = core::VirtualPath::parse(std::string("SOUND/OPENRTS/PANTOGRAPH/") + file);
-            return path && vfs_ && bank_ && vfs_->exists(*path) ? bank_->get(*path) : nullptr;
+            return path && vfs_ && bank_ && assets::exists(*vfs_, *path) ? bank_->get(*path) : nullptr;
         };
         arc_snap_ = content("arc_snap.wav");
         if (!arc_snap_) arc_snap_ = make_arc_snap();
@@ -12644,7 +12644,7 @@ void TrainView::play_wheel_flats(audio::AudioEngine& sound) {
         for (const char* name : {"ra_euro_joint", "mp_joint"}) {
             for (int k = 1; k <= 12; ++k) {
                 const auto path = core::VirtualPath::parse("SOUND/" + std::string(name) + std::to_string(k) + ".wav");
-                if (!path || !vfs_->exists(*path)) continue;
+                if (!path || !assets::exists(*vfs_, *path)) continue;
                 if (auto clip = bank_->get(*path)) flat_clips_.push_back(std::move(clip));
             }
             if (!flat_clips_.empty()) break;
@@ -12726,7 +12726,7 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
             }
             if (auto global = core::VirtualPath::parse("SOUND")->resolve(car.definition->sound)) candidates.push_back(*global);
             for (const auto& candidate : candidates) {
-                if (!vfs_->exists(candidate)) continue;
+                if (!assets::exists(*vfs_, candidate)) continue;
                 auto script = std::make_shared<formats::SoundScript>(formats::load_sound_script(*vfs_, candidate));
                 if (!script->ok()) {
                     std::cout << trf("sound script %s: %s", candidate.str().c_str(), script->error.c_str()) << std::endl;
@@ -13023,7 +13023,7 @@ std::optional<renderer::ModelRainGlass> TrainView::rain_glass(const float amount
 void TrainView::update_extra_sounds(const float elapsed, const ViewerCamera& camera, audio::AudioEngine& sound) {
     if (!extra_sounds_) {
         extra_sounds_ = std::make_unique<TrainExtraSounds>([this](const core::VirtualPath& path) -> std::shared_ptr<const audio::AudioClip> {
-            return vfs_ && vfs_->exists(path) ? bank_->get(path) : nullptr;
+            return vfs_ && assets::exists(*vfs_, path) ? bank_->get(path) : nullptr;
         });
     }
     const bool squeal = sound_extras().brake_squeal;
@@ -13138,7 +13138,7 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
                 if (auto path = folder->resolve(library.sound)) candidates.push_back(*path);
             }
             for (const auto& candidate : candidates) {
-                if (!vfs_->exists(candidate)) continue;
+                if (!assets::exists(*vfs_, candidate)) continue;
                 auto script = std::make_shared<formats::SoundScript>(formats::load_sound_script(*vfs_, candidate));
                 if (!script->ok()) {
                     std::cout << trf("aux sound %s: %s", candidate.str().c_str(), script->error.c_str()) << '\n';
@@ -13307,7 +13307,7 @@ void TrainView::update_cab_sound(Unit& unit, const std::size_t u, const std::siz
         }
         if (auto global = core::VirtualPath::parse("SOUND")->resolve(car.definition->cab_sound)) candidates.push_back(*global);
         for (const auto& candidate : candidates) {
-            if (!vfs_->exists(candidate)) continue;
+            if (!assets::exists(*vfs_, candidate)) continue;
             auto script = std::make_shared<formats::SoundScript>(formats::load_sound_script(*vfs_, candidate));
             if (!script->ok()) break;
             car.cab_script = script;

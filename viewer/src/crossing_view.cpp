@@ -8,6 +8,7 @@
 
 #include <glm/geometric.hpp>
 
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/formats/sound.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 
@@ -117,7 +118,7 @@ void CrossingView::start_sound(Crossing& crossing) {
         }
         if (const auto global = core::VirtualPath::parse("SOUND/crossing.sms")) candidates.push_back(*global);
         for (const auto& candidate : candidates) {
-            if (!vfs_->exists(candidate)) continue;
+            if (!assets::exists(*vfs_, candidate)) continue;
             auto script = std::make_shared<formats::SoundScript>(formats::load_sound_script(*vfs_, candidate));
             if (!script->ok()) continue;
             bell_ = std::move(script);

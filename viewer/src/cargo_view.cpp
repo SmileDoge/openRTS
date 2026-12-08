@@ -11,6 +11,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <imgui.h>
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
 
@@ -108,7 +109,7 @@ std::optional<core::VirtualPath> CargoCatalog::texture(const formats::CargoKind&
     if (const auto found = textures_.find(kind.code); found != textures_.end()) return found->second;
     std::optional<core::VirtualPath> result;
     for (const char* tail : {"1.ace", ".ace", "1.png", ".png", "1.dds", ".dds"}) {
-        if (const auto path = core::VirtualPath::parse("GLOBAL/TEXTURES/" + kind.texture + tail); path && vfs_->exists(*path)) {
+        if (const auto path = core::VirtualPath::parse("GLOBAL/TEXTURES/" + kind.texture + tail); path && assets::exists(*vfs_, *path)) {
             result = path;
             break;
         }
@@ -117,7 +118,7 @@ std::optional<core::VirtualPath> CargoCatalog::texture(const formats::CargoKind&
     // a bulk cargo drawn with RTS's gravel rather than not at all.
     if (!result && (kind.loading & formats::cargo_pile)) {
         for (const char* fallback : {"GLOBAL/TEXTURES/RTSCargo_gravel1.ace", "GLOBAL/TEXTURES/RTSCargo_coal1.ace"}) {
-            if (const auto path = core::VirtualPath::parse(fallback); path && vfs_->exists(*path)) {
+            if (const auto path = core::VirtualPath::parse(fallback); path && assets::exists(*vfs_, *path)) {
                 result = path;
                 break;
             }
@@ -132,7 +133,7 @@ std::optional<core::VirtualPath> CargoCatalog::shape(const formats::CargoObject&
     if (const auto found = shapes_.find(object.shape); found != shapes_.end()) return found->second;
     std::optional<core::VirtualPath> result;
     for (const char* base : {"TRAINS/OBJECTS/CARGO/", "TRAINS/OBJECTS/", "GLOBAL/SHAPES/"}) {
-        if (const auto path = core::VirtualPath::parse(std::string(base) + object.shape); path && vfs_->exists(*path)) {
+        if (const auto path = core::VirtualPath::parse(std::string(base) + object.shape); path && assets::exists(*vfs_, *path)) {
             result = path;
             break;
         }
@@ -323,7 +324,7 @@ void CargoView::start_sound(Place& place, const std::uint32_t seed) {
         }
         if (const auto global = core::VirtualPath::parse("SOUND/pickup.sms")) candidates.push_back(*global);
         for (const auto& candidate : candidates) {
-            if (!vfs_->exists(candidate)) continue;
+            if (!assets::exists(*vfs_, candidate)) continue;
             auto script = std::make_shared<formats::SoundScript>(formats::load_sound_script(*vfs_, candidate));
             if (!script->ok()) continue;
             sound_script_ = std::move(script);

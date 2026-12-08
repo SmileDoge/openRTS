@@ -1,4 +1,5 @@
 #include "assets_window.hpp"
+#include "project_work.hpp"
 
 #include <openrts/ui/text.hpp>
 
@@ -76,13 +77,99 @@ void show_in_explorer([[maybe_unused]] const std::filesystem::path& file) {
 #endif
 }
 
+std::string utf8(const std::filesystem::path& path) {
+    const auto text = path.generic_u8string();
+    return std::string(text.begin(), text.end());
+}
+
+void draw_project_sources(AssetsBrowser& browser, ProjectWork& work) {
+    namespace fs = std::filesystem;
+    const auto& project = *work.project();
+    const auto content = project.content();
+    // Listed again each second (a build or the watcher may change them).
+    const auto now = static_cast<std::uint64_t>(ImGui::GetTime());
+    if (browser.sources.empty() || browser.sources_listed_at != now) {
+        browser.sources.clear();
+        std::error_code ec;
+        for (auto it = fs::recursive_directory_iterator(content, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            auto relative = utf8(fs::relative(it->path(), content, ec));
+            if (relative.find(".tmp-") != std::string::npos || lower(relative).ends_with(".import.json5")) continue;
+            browser.sources.push_back(std::move(relative));
+        }
+        std::sort(browser.sources.begin(), browser.sources.end());
+        browser.sources_listed_at = now;
+    }
+    if (ImGui::SmallButton(work.building() ? tr("Building...") : tr("Build (Ctrl+B)")) && !work.building()) work.build();
+    ImGui::SameLine();
+    ImGui::Checkbox(tr("Build when a file changes"), &work.auto_build);
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("Open the built route's folder"))) show_in_explorer(work.output() / "route.orc");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputTextWithHint("##sources_filter", tr("Filter by name"), browser.source_filter, sizeof browser.source_filter);
+    const std::string filter = lower(browser.source_filter);
+    const float log_height = ImGui::GetTextLineHeightWithSpacing() * 3.0f;
+    if (ImGui::BeginTable("##sources_table", 2, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
+                          {0.0f, -log_height})) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn(tr("Source (Content/)"), ImGuiTableColumnFlags_WidthStretch, 0.55f);
+        ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthStretch, 0.45f);
+        ImGui::TableHeadersRow();
+        for (std::size_t i = 0; i < browser.sources.size(); ++i) {
+            const auto& source = browser.sources[i];
+            if (!filter.empty() && lower(source).find(filter) == std::string::npos) continue;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const std::string label = source + "##source" + std::to_string(i);
+            ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns);
+            if (ImGui::BeginPopupContextItem()) {
+                if (ImGui::MenuItem(tr("Import again"), nullptr, false, !work.building())) work.build({source}, true);
+                if (ImGui::MenuItem(tr("Show in Explorer"))) show_in_explorer(content / std::filesystem::path(std::u8string(source.begin(), source.end())));
+                if (ImGui::MenuItem(tr("Copy the path"))) ImGui::SetClipboardText(source.c_str());
+                ImGui::EndPopup();
+            }
+            ImGui::TableNextColumn();
+            const auto view = work.source(source);
+            using State = project::SourceState::State;
+            if (!view.known) ImGui::TextDisabled("%s", view.stale ? tr("new, not built") : tr("not built in this run"));
+            else if (view.state == State::failed) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", trf("error: %s", view.message.c_str()).c_str());
+            else if (view.stale) ImGui::TextColored({1.0f, 0.8f, 0.3f, 1.0f}, "%s", tr("changed, build again"));
+            else if (view.state == State::carried) ImGui::TextUnformatted(tr("copied as it is"));
+            else if (view.state == State::skipped) ImGui::TextUnformatted(tr("built (unchanged)"));
+            else ImGui::TextUnformatted(tr("built"));
+        }
+        ImGui::EndTable();
+    }
+    // The project's last lines.
+    const auto first = work.log.size() > 3 ? work.log.size() - 3 : 0;
+    for (auto i = first; i < work.log.size(); ++i) ImGui::TextWrapped("%s", work.log[i].c_str());
+}
+
 } // namespace
 
-void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, const core::Vfs* vfs) {
+void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, const core::Vfs* vfs, ProjectWork* work) {
     ImGui::SetNextWindowSize({620.0f, 320.0f}, ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(title, open)) {
         ImGui::End();
         return;
+    }
+    if (work && work->project()) {
+        if (!ImGui::BeginTabBar("##assets_tabs")) {
+            ImGui::End();
+            return;
+        }
+        // The tabs choose; what they show follows the bar.
+        const std::string project_tab = trf("Project %s", work->project()->id.c_str()) + "###assets_project";
+        const bool sources = ImGui::BeginTabItem(project_tab.c_str());
+        if (sources) ImGui::EndTabItem();
+        if (ImGui::BeginTabItem(tr("The game's files###assets_vfs"))) ImGui::EndTabItem();
+        ImGui::EndTabBar();
+        if (sources) {
+            draw_project_sources(browser, *work);
+            ImGui::End();
+            return;
+        }
     }
     if (!vfs) {
         ImGui::TextDisabled("%s", tr("No files: the scene has no file system."));

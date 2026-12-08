@@ -1,5 +1,6 @@
 #include "viewer_scene.hpp"
 
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/profile.hpp>
 #include "rts_config.hpp"
@@ -2767,7 +2768,7 @@ private:
         std::vector<core::VirtualPath> candidates{child(child(route_, "SOUND"), name)};
         if (const auto global = core::VirtualPath::parse("SOUND/" + name)) candidates.push_back(*global);
         for (const auto& candidate : candidates) {
-            if (!content_.vfs()->exists(candidate)) continue;
+            if (!assets::exists(*content_.vfs(), candidate)) continue;
             auto script = std::make_shared<formats::SoundScript>(formats::load_sound_script(*content_.vfs(), candidate));
             const auto* group = script->ok() ? script->select_group(formats::SoundOwner::environment) : nullptr;
             if (!group) continue;

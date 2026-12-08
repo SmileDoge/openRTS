@@ -683,3 +683,12 @@ add_test(NAME openrts.asset_model COMMAND openrts_asset_model_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.asset_model COMMAND openrts_asset_model_test "${OPENRTS_TEST_ROOT}")
 endif()
+
+# Projects and building them into routes (docs/editor.md, 2.3).
+add_executable(openrts_project_build_test project_build_test.cpp)
+openrts_configure_target(openrts_project_build_test)
+target_link_libraries(openrts_project_build_test PRIVATE openrts_project)
+add_test(NAME openrts.project_build COMMAND openrts_project_build_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.project_build COMMAND openrts_project_build_test "${OPENRTS_TEST_ROOT}")
+endif()

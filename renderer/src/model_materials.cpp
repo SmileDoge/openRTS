@@ -1,5 +1,6 @@
 // openRTS's materials of a model (PBR stage 4, docs/pbr-materials.md): the
 // layers over RTS's, their maps repacked for the GPU, MikkTSpace tangents.
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/renderer/model_assets.hpp>
 
@@ -137,7 +138,7 @@ std::vector<core::VirtualPath> named_materials(const core::Vfs& vfs, const std::
 // has an error and was never read well).
 std::optional<formats::MaterialPatch> read_texture_material(const core::Vfs& vfs, const core::VirtualPath& file,
                                                             std::vector<std::string>& messages) {
-    if (!vfs.exists(file)) return std::nullopt;
+    if (!assets::exists(vfs, file)) return std::nullopt;
     const auto text = vfs.read(file);
     if (!text) {
         messages.push_back(ui::trf("%s: cannot be read", file.str().c_str()));
@@ -173,24 +174,12 @@ struct Rgba {
 // A map's file as RGBA8: PNG or ACE.
 std::optional<Rgba> decode_map(const core::Vfs& vfs, const core::VirtualPath& file, std::string& error) {
     const auto extension = core::fold_case(file.extension());
-    if (!vfs.exists(file)) {
+    if (!assets::exists(vfs, file)) {
         error = file.str() + ": not found";
         return std::nullopt;
     }
-    if (extension == ".png") {
-        const auto bytes = vfs.read(file);
-        if (!bytes) {
-            error = file.str() + ": cannot be read";
-            return std::nullopt;
-        }
-        auto png = formats::decode_png(*bytes);
-        if (!png.ok()) {
-            error = file.str() + ": " + png.error;
-            return std::nullopt;
-        }
-        return Rgba{png.image->width, png.image->height, std::move(png.image->pixels)};
-    }
-    if (extension == ".ace") {
+    // Through openRTS's textures (a built route keeps only `<file>.orc`).
+    if (extension == ".png" || extension == ".ace") {
         auto ace = assets::load_texture_image(vfs, file);
         if (!ace.ok()) {
             error = file.str() + ": " + ace.error;
@@ -516,7 +505,7 @@ formats::ShapeMaterialFile find_shape_material(const core::Vfs& vfs, const core:
         }
     }
     const auto file = shape_material_path(shape);
-    if (!vfs.exists(file)) return {};
+    if (!assets::exists(vfs, file)) return {};
     const auto text = vfs.read(file);
     if (!text) return {.error = file.str() + ": cannot be read"};
     auto parsed = formats::parse_shape_material(*text, file.str());

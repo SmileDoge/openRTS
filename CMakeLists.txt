@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(openRTS
-    VERSION 0.64.0
+    VERSION 0.65.0
     DESCRIPTION "Modular RTS/MSTS-compatible train simulator"
     LANGUAGES C CXX)
 if(WIN32)
@@ -250,6 +250,7 @@ target_link_libraries(openrts_text PUBLIC openrts_core)
 add_subdirectory(script)
 add_subdirectory(formats)
 add_subdirectory(assets)
+add_subdirectory(project)
 add_subdirectory(renderer)
 add_subdirectory(platform)
 add_subdirectory(simulation)

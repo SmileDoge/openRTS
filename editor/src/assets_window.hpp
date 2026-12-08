@@ -12,6 +12,8 @@
 
 namespace openrts::editor {
 
+class ProjectWork;
+
 struct AssetsBrowser {
     core::VirtualPath folder; // shown; the root at first
     char filter[128]{};
@@ -25,8 +27,15 @@ struct AssetsBrowser {
     std::uint64_t listed_generation = ~std::uint64_t{0};
     const core::Vfs* listed_vfs = nullptr;
     int chosen = -1;
+    // The project's sources (docs/editor.md, 2.3), listed again after a
+    // build or a change.
+    std::vector<std::string> sources;
+    std::uint64_t sources_listed_at = 0;
+    char source_filter[128]{};
 };
 
-void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, const core::Vfs* vfs);
+// With a project open: its sources (state, import again, Explorer) in a
+// tab beside the installation's files.
+void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, const core::Vfs* vfs, ProjectWork* work = nullptr);
 
 } // namespace openrts::editor

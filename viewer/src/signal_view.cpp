@@ -64,7 +64,7 @@ SignalView::SignalView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath r
             for (const auto* folder : {"TEXTURES", "../../GLOBAL/TEXTURES"}) {
                 const auto directory = route.resolve(std::string_view(folder));
                 const auto path = directory ? directory->resolve(texture.file) : std::nullopt;
-                if (!path || !vfs->exists(*path)) continue;
+                if (!path || !assets::exists(*vfs, *path)) continue;
                 auto decoded = assets::load_texture_image(*vfs, *path);
                 if (decoded.ok()) loaded->light_images[key] = std::move(*decoded.image);
                 break;

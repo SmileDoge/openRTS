@@ -8,6 +8,7 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
 
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
 #include <openrts/renderer/forest_clearance.hpp>
@@ -104,7 +105,7 @@ RoadTraffic::RoadTraffic(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath
         const auto& shape = types_.types[i].shape;
         for (const auto& folder : {route_.resolve(std::string_view("SHAPES")), core::VirtualPath::parse("GLOBAL/SHAPES")}) {
             if (!folder) continue;
-            if (auto file = folder->resolve(shape); file && vfs_->exists(*file)) {
+            if (auto file = folder->resolve(shape); file && assets::exists(*vfs_, *file)) {
                 models_[i].shape = *file;
                 break;
             }

@@ -1,6 +1,7 @@
 #include <openrts/editor/host.hpp>
 
 #include "assets_window.hpp"
+#include "project_work.hpp"
 
 #include <openrts/core/json5.hpp>
 #include <openrts/mcp/http_server.hpp>
@@ -11,6 +12,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <iostream>
@@ -165,6 +168,11 @@ struct Host::Impl {
     bool mcp_open = false;
     bool help_open = false;
     AssetsBrowser assets;
+    ProjectWork project;
+    // File > New / Open project.
+    bool new_open = false, open_open = false;
+    char new_name[128]{}, new_id[64]{}, new_folder[512]{}, open_folder[512]{};
+    std::string project_error;
 
     // MCP.
     struct McpSettings {
@@ -214,6 +222,9 @@ struct Host::Impl {
                     mcp.read_only = bool_of(m->find("read_only"), false);
                 }
                 assets_open = bool_of(v.find("assets_open"), assets_open);
+                if (const auto* r = v.find("recent_projects"); r && r->is_array())
+                    for (const auto& item : r->items)
+                        if (item.is_string()) project.recent.push_back(item.string);
                 mcp_open = bool_of(v.find("mcp_open"), mcp_open);
             }
         }
@@ -245,6 +256,11 @@ struct Host::Impl {
             << ", read_only: " << (mcp.read_only ? "true" : "false") << "},\n"
             << "  assets_open: " << (assets_open ? "true" : "false") << ",\n"
             << "  mcp_open: " << (mcp_open ? "true" : "false") << ",\n"
+            << "  recent_projects: [" << [&] {
+                   std::string list;
+                   for (std::size_t i = 0; i < project.recent.size(); ++i) list += (i ? ", " : "") + json5::quote(project.recent[i]);
+                   return list;
+               }() << "],\n"
             << "}\n";
     }
 
@@ -525,8 +541,16 @@ struct Host::Impl {
     void menu_bar() {
         if (!ImGui::BeginMainMenuBar()) return;
         if (ImGui::BeginMenu(tr("File"))) {
-            ImGui::MenuItem(tr("New project (stage 2)"), nullptr, false, false);
-            ImGui::MenuItem(tr("Open project (stage 2)"), nullptr, false, false);
+            if (ImGui::MenuItem(tr("New project..."))) new_open = true;
+            if (ImGui::MenuItem(tr("Open project..."))) open_open = true;
+            if (ImGui::BeginMenu(tr("Recent projects"), !project.recent.empty())) {
+                std::optional<std::string> chosen;
+                for (const auto& r : project.recent)
+                    if (ImGui::MenuItem(r.c_str())) chosen = r;
+                ImGui::EndMenu();
+                if (chosen) open_project(*chosen);
+            }
+            if (ImGui::MenuItem(tr("Close the project"), nullptr, false, project.project().has_value())) project.close();
             ImGui::MenuItem(tr("Convert an RTS route (stage 2)"), nullptr, false, false);
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Save the windows' layout"))) ImGui::SaveIniSettingsToDisk(layout_text.c_str());
@@ -562,7 +586,10 @@ struct Host::Impl {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("Route"))) {
-            ImGui::MenuItem(tr("Build (stage 2)"), "Ctrl+B", false, false);
+            if (ImGui::MenuItem(tr("Build"), "Ctrl+B", false, project.project() && !project.building())) project.build();
+            if (ImGui::MenuItem(tr("Build everything again"), nullptr, false, project.project() && !project.building())) project.build({}, true);
+            if (ImGui::MenuItem(tr("Pack the built route (.zip)"), nullptr, false, project.project() && !project.building())) pack();
+            ImGui::MenuItem(tr("Build when a file changes"), nullptr, &project.auto_build, project.project().has_value());
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("Game"))) {
@@ -597,8 +624,8 @@ struct Host::Impl {
             ImGui::SameLine();
             ImGui::TextDisabled("|");
             ImGui::SameLine();
-            ImGui::BeginDisabled();
-            ImGui::Button(tr("Build (stage 2)"));
+            ImGui::BeginDisabled(!project.project() || project.building());
+            if (ImGui::Button(project.building() ? tr("Building...") : tr("Build"))) project.build();
             ImGui::EndDisabled();
         }
         ImGui::End();
@@ -617,7 +644,7 @@ struct Host::Impl {
                 ImGui::TextDisabled("|");
                 ImGui::TextUnformatted(frame.selection.empty() ? tr("nothing chosen") : trf("chosen: %s", frame.selection.c_str()).c_str());
                 ImGui::TextDisabled("|");
-                ImGui::Text(tr("build: no project (stage 2)"));
+                ImGui::TextUnformatted(project.status().c_str());
                 ImGui::TextDisabled("|");
                 ImGui::TextUnformatted(status_mcp().c_str());
                 ImGui::TextDisabled("|");
@@ -823,11 +850,94 @@ struct Host::Impl {
         ImGui::End();
     }
 
+    void open_project(const std::string& folder) {
+        std::string error;
+        if (project.open(std::filesystem::path(std::u8string(folder.begin(), folder.end())), error)) {
+            project_error.clear();
+            save_settings();
+            if (project.auto_build) project.build();
+        } else {
+            project_error = error;
+        }
+    }
+
+    void pack() {
+        std::string error;
+        if (project::pack_built_route(project.output(), error)) project.log.push_back(trf("packed: %s.zip", utf8_path(project.output()).c_str()));
+        else project.log.push_back(trf("packing: %s", error.c_str()));
+    }
+
+    static std::string utf8_path(const std::filesystem::path& path) {
+        const auto text = path.u8string();
+        return std::string(text.begin(), text.end());
+    }
+
+    // File > New project / Open project.
+    void project_dialogs() {
+        if (std::exchange(new_open, false)) {
+            if (!new_folder[0]) {
+                const auto base = utf8_path(project::default_projects_folder());
+                std::snprintf(new_folder, sizeof new_folder, "%s", base.c_str());
+            }
+            project_error.clear();
+            ImGui::OpenPopup("###new_project");
+        }
+        if (std::exchange(open_open, false)) {
+            project_error.clear();
+            ImGui::OpenPopup("###open_project");
+        }
+        const std::string new_title = std::string(tr("New project")) + "###new_project";
+        if (ImGui::BeginPopupModal(new_title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted(tr("A project is a folder of sources; Build makes a route of it in ROUTES_OPENRTS."));
+            ImGui::InputText(tr("Name"), new_name, sizeof new_name);
+            ImGui::InputText(tr("Route id (a folder name: letters, digits, _ -)"), new_id, sizeof new_id);
+            ImGui::InputText(tr("Into the folder"), new_folder, sizeof new_folder);
+            const std::string id = new_id;
+            const auto folder = std::filesystem::path(std::u8string(new_folder, new_folder + std::strlen(new_folder))) / std::filesystem::path(std::u8string(id.begin(), id.end()));
+            ImGui::TextDisabled("%s", trf("the project: %s", utf8_path(folder).c_str()).c_str());
+            if (!id.empty() && !project::valid_route_id(id)) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", tr("the id is not a valid folder name"));
+            if (!project_error.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", project_error.c_str());
+            ImGui::BeginDisabled(!project::valid_route_id(id));
+            if (ImGui::Button(tr("Make"))) {
+                std::string error;
+                if (project.create(folder, new_name[0] ? new_name : id, id, error)) {
+                    project_error.clear();
+                    save_settings();
+                    ImGui::CloseCurrentPopup();
+                } else {
+                    project_error = error;
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        const std::string open_title = std::string(tr("Open project")) + "###open_project";
+        if (ImGui::BeginPopupModal(open_title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted(tr("The project's folder (the one with project.json5):"));
+            ImGui::SetNextItemWidth(520.0f);
+            ImGui::InputText("##open_folder", open_folder, sizeof open_folder);
+            for (const auto& r : project.recent)
+                if (ImGui::Selectable(r.c_str())) std::snprintf(open_folder, sizeof open_folder, "%s", r.c_str());
+            if (!project_error.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", project_error.c_str());
+            if (ImGui::Button(tr("Open"))) {
+                open_project(open_folder);
+                if (project_error.empty()) ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        project.draw_dialogs();
+    }
+
     void shortcuts() {
         const auto& io = ImGui::GetIO();
         if (io.WantTextInput) return;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal)) (frame.session ? commands.stop : commands.play) = true;
         if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal)) maximized = !maximized;
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && project.project()) project.build();
         // Esc in Edit: the choice dropped, whichever of its windows has the
         // keys (an open menu or popup takes it first, to close).
         if (tab == Tab::edit && !frame.selection.empty() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)
@@ -915,6 +1025,9 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     const auto text = impl_->options.layout_file.u8string();
     impl_->layout_text.assign(text.begin(), text.end());
     impl_->load_settings();
+    impl_->project.set_installation(impl_->options.installation);
+    impl_->project.set_version(impl_->options.version);
+    if (!impl_->options.project.empty()) impl_->open_project(Impl::utf8_path(impl_->options.project));
     impl_->dock_class = ImHashStr("openrts_editor");
     ui::set_dock_class(impl_->dock_class);
     impl_->apply_mcp();
@@ -960,14 +1073,21 @@ void Host::begin_frame(const FrameState& state) {
 
 void Host::end_frame(const core::Vfs* vfs) {
     auto& impl = *impl_;
+    impl.project_dialogs();
+    impl.project.update();
     if (impl.maximized) return;
     if (impl.assets_open) {
         ui::dockable_next_window();
         const std::string title = std::string(tr("Assets")) + assets_window;
-        draw_assets_window(title.c_str(), &impl.assets_open, impl.assets, vfs);
+        draw_assets_window(title.c_str(), &impl.assets_open, impl.assets, vfs, &impl.project);
     }
     if (impl.mcp_open) impl.mcp_panel();
     if (impl.help_open) impl.help_panel();
+}
+
+void Host::drop_files(const std::vector<std::filesystem::path>& files) {
+    impl_->project.drop(files, {});
+    impl_->assets_open = true;
 }
 
 void Host::poll() {

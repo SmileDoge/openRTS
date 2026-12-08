@@ -20,6 +20,10 @@ namespace openrts::assets {
 // `path` with ".orc" when such a built file is there, else `path` itself.
 [[nodiscard]] core::VirtualPath locate(const core::Vfs& vfs, const core::VirtualPath& path);
 
+// Whether `path` is there as itself or built (`<path>.orc`): a built route
+// keeps only the built form of its models and textures.
+[[nodiscard]] bool exists(const core::Vfs& vfs, const core::VirtualPath& path);
+
 // Where imported models are cached; empty (the default): no cache.
 void set_model_cache_directory(std::filesystem::path directory);
 [[nodiscard]] std::filesystem::path model_cache_directory();

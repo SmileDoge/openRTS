@@ -1,3 +1,4 @@
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/renderer/sky_renderer.hpp>
 #include <openrts/renderer/gpu_pass_timer.hpp>
@@ -284,7 +285,7 @@ struct SkyRenderer::Impl {
         std::optional<core::VirtualPath> path;
         for (const auto& directory : directories) {
             const auto candidate = directory.resolve(std::string_view(shader.texture));
-            if (candidate && vfs.exists(*candidate)) {
+            if (candidate && assets::exists(vfs, *candidate)) {
                 path = candidate;
                 break;
             }

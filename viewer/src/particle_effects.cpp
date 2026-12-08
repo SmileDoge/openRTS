@@ -7,6 +7,7 @@
 
 #include <glm/geometric.hpp>
 
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/formats/ace_file.hpp>
 
@@ -59,7 +60,7 @@ void PrecipitationView::set_environment(const formats::EnvPrecipitation* precipi
     precipitation_ = *precipitation;
     for (const auto& folder : folders) {
         if (precipitation->shader.texture.empty()) break;
-        if (auto file = folder.resolve(precipitation->shader.texture); file && vfs_->exists(*file)) {
+        if (auto file = folder.resolve(precipitation->shader.texture); file && assets::exists(*vfs_, *file)) {
             texture_ = upload(*sprites_, *vfs_, *file);
             break;
         }
@@ -228,7 +229,7 @@ SmokeView::~SmokeView() = default;
 std::uint32_t SmokeView::texture(const core::VirtualPath& path) {
     const auto found = textures_.find(path.key());
     if (found != textures_.end()) return found->second;
-    const auto id = vfs_->exists(path) ? upload(*sprites_, *vfs_, path) : 0u;
+    const auto id = assets::exists(*vfs_, path) ? upload(*sprites_, *vfs_, path) : 0u;
     textures_.emplace(path.key(), id);
     return id;
 }

@@ -8,6 +8,7 @@
 #include <glm/geometric.hpp>
 #include <glm/mat4x4.hpp>
 
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/simulation/track_network.hpp>
 
@@ -102,8 +103,8 @@ const formats::WorldObjectPlacement* SpeedPostView::world_object(const Key& key)
 std::optional<core::VirtualPath> SpeedPostView::texture_path(const std::string& name) const {
     if (name.empty()) return std::nullopt;
     if (const auto textures = route_.resolve(std::string_view("TEXTURES")))
-        if (const auto file = textures->resolve(name); file && vfs_->exists(*file)) return file;
-    if (const auto global = core::VirtualPath::parse("GLOBAL/TEXTURES/" + name); global && vfs_->exists(*global)) return global;
+        if (const auto file = textures->resolve(name); file && assets::exists(*vfs_, *file)) return file;
+    if (const auto global = core::VirtualPath::parse("GLOBAL/TEXTURES/" + name); global && assets::exists(*vfs_, *global)) return global;
     return std::nullopt;
 }
 

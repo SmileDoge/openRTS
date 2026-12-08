@@ -106,6 +106,10 @@ struct Options {
     // say), with this token (empty: the settings'); not saved.
     std::uint16_t mcp_port = 0;
     std::string mcp_token;
+    // The installation built routes go to (ROUTES_OPENRTS), and the
+    // project opened at start (--project).
+    std::filesystem::path installation;
+    std::filesystem::path project;
 };
 
 class Host {
@@ -152,6 +156,10 @@ public:
     [[nodiscard]] bool over_game(double x, double y) const noexcept;
     // Shift+Space: the game over the whole window.
     [[nodiscard]] bool maximized() const noexcept;
+
+    // Files dropped on the window from Explorer: into the project (on the
+    // Assets window: the folder by kind; see docs/editor.md, 2.3).
+    void drop_files(const std::vector<std::filesystem::path>& files);
 
     [[nodiscard]] Commands take_commands();
     void set_bridge(Bridge bridge);
