@@ -112,7 +112,10 @@ serious anim )` (60, 60, 5 s), and `TrItemId ( 0 n )` for its track items,
 openRTS: `simulation/src/crossings.cpp` (the state), `viewer/src/crossing_view.cpp`
 (the gates, lights and bell).
 
-- **Approach section (openRTS realistic mode, 2026-12-06):**
+- **Two modes (2026-12-09):** "Level crossings" in the panel's General chooses
+  openRTS's approach section (the default) or RTS's own logic from the route's
+  `LevelCrParameters` and `LevelCrTiming` (remembered as `level_crossings`).
+- **Approach section (openRTS mode, default):**
   openRTS does not close a crossing from the per-frame `distance / speed`
   above. Each crossing has a fixed approach section: the real notice time
   (`max(40 s, 0.72 * crossing length + 45 s)`), at the route's speed limit
@@ -124,6 +127,15 @@ openRTS: `simulation/src/crossings.cpp` (the state), `viewer/src/crossing_view.c
   therefore keeps it closed. The cars' stop line is 10 m before the crossing
   edge, not 10 m from its centre item; a car already on the crossing clears
   it, while a car between the stop line and the edge is held before the rails.
+
+- **RTS mode (selectable 2026-12-09):** the logic above from `rts1.exe` with the
+  route's own values: each step the front (or the rear, when backing) marks
+  the crossing items up to 2000 m ahead with `distance / speed`; closed when
+  that time is below `LevelCrParameters`' time or the distance below its
+  distance, warned below `LevelCrTiming`'s first value. The gates swing for
+  `LevelCrTiming`'s third value. A stopped train marks only the items under it,
+  so it opens the crossing ahead, as RTS does; that is the difference from the
+  approach section.
 
 - **Gates by any name (openRTS, 2026-11-09):** a crossing's shape with
   neither `gate*` nor `signal*` nodes swings every animated node as its

@@ -12,6 +12,8 @@
 #include <openrts/formats/sound.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 
+#include "key_layout.hpp"
+
 namespace openrts::viewer {
 namespace {
 
@@ -132,6 +134,7 @@ void CrossingView::update(const float elapsed, const std::vector<renderer::Strea
     }
 
     if (crossings_sim_) {
+        crossings_sim_->set_mode(crossing_mode());
         crossings_sim_->set_speed_limits(limits);
         crossings_sim_->update(trains, elapsed);
     }
@@ -148,8 +151,9 @@ void CrossingView::update(const float elapsed, const std::vector<renderer::Strea
         crossing.warned = warned;
 
         // A real barrier takes 7..9 s; the lights swing to and fro in 2 s
-        // while warned (0x420E7C, PROBABLE times).
-        const float gate_time = std::clamp(object.crossing_timing[2], 7.0f, 9.0f);
+        // while warned (0x420E7C, PROBABLE times). RTS mode takes the
+        // route's own LevelCrTiming value instead.
+        const float gate_time = info && info->barrier_time > 0.0 ? static_cast<float>(info->barrier_time) : 8.0f;
         const float target = closed ? 1.0f : 0.0f;
         const float step = elapsed / gate_time;
         crossing.gates = crossing.gates < target ? (std::min)(target, crossing.gates + step) : (std::max)(target, crossing.gates - step);

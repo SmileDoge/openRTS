@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
+#include <unordered_set>
 #include <utility>
 
 #include <glm/geometric.hpp>
@@ -20,7 +20,7 @@ namespace {
     return item.kind == formats::TrackItemKind::level_crossing;
 }
 
-[[nodiscard]] std::optional<glm::dvec2> world_xz(const TrackPoint& point) {
+[[nodiscard]] glm::dvec2 world_xz(const TrackPoint& point) {
     return glm::dvec2{point.tile_x * tile_size + point.x, point.tile_z * tile_size + point.z};
 }
 
@@ -44,6 +44,10 @@ void CrossingSystem::add(const formats::WorldObjectPlacement& object) {
     crossing.road_items = object.road_items;
     crossing.tracks = (std::max)(object.crossing_tracks, 1u);
     crossing.min_distance = (std::max)(static_cast<double>(object.crossing_parameters[1]), settings_.min_approach);
+    crossing.close_time = object.crossing_parameters[0];
+    crossing.close_distance = object.crossing_parameters[1];
+    crossing.warn_time = object.crossing_timing[0];
+    crossing.gate_time = object.crossing_timing[2];
     recompute(crossing);
 
     for (const auto road : crossing.road_items) by_road_item_[road] = crossing.info.uid;
@@ -84,6 +88,27 @@ void CrossingSystem::set_speed_limits(const SpeedLimits* limits) {
     rebuild_max_approach();
 }
 
+void CrossingSystem::set_mode(const CrossingMode mode) {
+    if (mode == settings_.mode) return;
+    settings_.mode = mode;
+    last_direction_.clear();
+    for (auto& [_, crossing] : crossings_) {
+        crossing.held = false;
+        crossing.approach_now = false;
+        crossing.occupied_now = false;
+        crossing.warning = 0.0;
+        crossing.eta = 1.0e9;
+        crossing.release = 0.0;
+        crossing.rts_time = 1.0e9;
+        crossing.rts_distance = 1.0e9;
+        crossing.info.occupied = false;
+        crossing.info.warned = false;
+        crossing.info.closed = false;
+        crossing.info.state = CrossingState::open;
+        recompute(crossing);
+    }
+}
+
 void CrossingSystem::recompute(Crossing& crossing) {
     // The crossing's length over the tracks: the greatest distance between
     // its rail items. Without placed items, one track's width plus margins.
@@ -92,16 +117,18 @@ void CrossingSystem::recompute(Crossing& crossing) {
         const auto place = item_place_.find(rail);
         if (place == item_place_.end()) continue;
         if (const auto point = network_.point(place->second.node, place->second.offset)) {
-            if (const auto xz = world_xz(*point)) points.push_back(*xz);
+            points.push_back(world_xz(*point));
         }
     }
     double length = 0.0;
     for (std::size_t i = 0; i < points.size(); ++i) {
         for (std::size_t j = i + 1; j < points.size(); ++j) length = (std::max)(length, glm::distance(points[i], points[j]));
     }
-    if (length < 1.0) length = 2.5 * static_cast<double>(crossing.tracks) + 5.0;
+    if (length < 1.0) length = 2.5 * static_cast<double>(crossing.tracks);
     crossing.crossing_length = length;
     crossing.info.half_width = (std::max)(5.0, length * 0.5 + 2.5);
+    crossing.info.barrier_time = settings_.mode == CrossingMode::rts ? (std::max)(crossing.gate_time, 0.1)
+                                                                    : std::clamp(crossing.gate_time, 7.0, 9.0);
 
     // The real notice time: 0.72 * length + 35 s, plus 10 s when the
     // barriers fully cover the road (45 s here), with the 40 s minimum.
@@ -136,6 +163,14 @@ void CrossingSystem::rebuild_max_approach() {
 }
 
 void CrossingSystem::update(std::span<const Train* const> trains, const double elapsed) {
+    if (settings_.mode == CrossingMode::rts) {
+        update_rts(trains);
+    } else {
+        update_approach(trains, elapsed);
+    }
+}
+
+void CrossingSystem::update_approach(std::span<const Train* const> trains, const double elapsed) {
     for (auto& [_, crossing] : crossings_) {
         crossing.approach_now = false;
         crossing.occupied_now = false;
@@ -164,8 +199,10 @@ void CrossingSystem::update(std::span<const Train* const> trains, const double e
         }
     };
 
+    std::unordered_set<std::uint64_t> seen;
     for (const auto* train : trains) {
         if (!train || !train->placed() || train->cars().empty()) continue;
+        seen.insert(train->id());
         const float speed = train->cars().front().velocity; // towards the train front
         float direction = 1.0f;
         if (speed > 0.05f) {
@@ -191,6 +228,14 @@ void CrossingSystem::update(std::span<const Train* const> trains, const double e
         if (rear) {
             const auto under = look_ahead(network_, rear->node(), rear->offset(), rear->forward(), train->length(), is_crossing_item);
             for (const auto& item : under.items) mark_occupied(item.item);
+        }
+    }
+
+    for (auto entry = last_direction_.begin(); entry != last_direction_.end();) {
+        if (seen.contains(entry->first)) {
+            ++entry;
+        } else {
+            entry = last_direction_.erase(entry);
         }
     }
 
@@ -239,6 +284,70 @@ void CrossingSystem::update(std::span<const Train* const> trains, const double e
             crossing.info.closed = false;
             crossing.info.state = CrossingState::open;
         }
+    }
+}
+
+void CrossingSystem::update_rts(std::span<const Train* const> trains) {
+    for (auto& [_, crossing] : crossings_) {
+        crossing.occupied_now = false;
+        crossing.rts_time = 1.0e9;
+        crossing.rts_distance = 1.0e9;
+    }
+
+    const auto mark = [&](const std::uint32_t item, const double distance, const double time) {
+        const auto found = by_rail_item_.find(item);
+        if (found == by_rail_item_.end()) return;
+        for (const auto uid : found->second) {
+            const auto crossing = crossings_.find(uid);
+            if (crossing == crossings_.end()) continue;
+            crossing->second.rts_time = (std::min)(crossing->second.rts_time, time);
+            crossing->second.rts_distance = (std::min)(crossing->second.rts_distance, distance);
+        }
+    };
+    const auto mark_occupied = [&](const std::uint32_t item) {
+        const auto found = by_rail_item_.find(item);
+        if (found == by_rail_item_.end()) return;
+        for (const auto uid : found->second) {
+            const auto crossing = crossings_.find(uid);
+            if (crossing == crossings_.end()) continue;
+            crossing->second.occupied_now = true;
+            crossing->second.rts_time = 0.0;
+            crossing->second.rts_distance = -1.0;
+        }
+    };
+
+    for (const auto* train : trains) {
+        if (!train || !train->placed() || train->cars().empty()) continue;
+        const float speed = train->cars().front().velocity;
+        const auto front = train->front_end();
+        const auto rear = train->rear_end();
+        if (speed > 0.05f && front) {
+            const auto ahead = look_ahead(network_, front->node(), front->offset(), front->forward(), 2000.0, is_crossing_item);
+            for (const auto& item : ahead.items) mark(item.item, item.distance, item.distance / speed);
+        } else if (speed < -0.05f && rear) {
+            const auto ahead =
+                look_ahead(network_, rear->node(), rear->offset(), !rear->forward(), 2000.0, is_crossing_item);
+            for (const auto& item : ahead.items) mark(item.item, item.distance, item.distance / -speed);
+        }
+        if (rear) {
+            const auto under =
+                look_ahead(network_, rear->node(), rear->offset(), rear->forward(), train->length(), is_crossing_item);
+            for (const auto& item : under.items) mark_occupied(item.item);
+        }
+    }
+
+    for (auto& [_, crossing] : crossings_) {
+        crossing.info.occupied = crossing.occupied_now;
+        crossing.info.warned = crossing.rts_time < crossing.warn_time;
+        crossing.info.closed = crossing.rts_distance < 0.0 || crossing.rts_time < crossing.close_time ||
+                               crossing.rts_distance < crossing.close_distance;
+        if (crossing.info.closed) crossing.info.warned = true;
+        crossing.info.state = crossing.info.closed ? CrossingState::closed
+                              : crossing.info.warned ? CrossingState::warned
+                                                       : CrossingState::open;
+        crossing.held = false;
+        crossing.warning = 0.0;
+        crossing.release = 0.0;
     }
 }
 
