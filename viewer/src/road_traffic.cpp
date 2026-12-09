@@ -15,6 +15,7 @@
 #include <openrts/simulation/track_geometry.hpp>
 
 #include "crossing_view.hpp"
+#include "key_layout.hpp"
 #include "ui_text.hpp"
 
 namespace openrts::viewer {
@@ -263,7 +264,7 @@ void RoadTraffic::send(Spawner& spawner, renderer::ModelLibrary& library) {
 }
 
 // 0x49396C and 0x493FB8: each car keeps behind the one ahead, slows for
-// curves and stops before a closed crossing, then moves on.
+// curves and stops at a level crossing by the selected mode, then moves on.
 void RoadTraffic::move(Spawner& spawner, const float elapsed, const CrossingView* crossings) {
     const auto& types = types_.types;
     for (std::size_t k = 0; k < spawner.cars.size(); ++k) {
@@ -271,6 +272,8 @@ void RoadTraffic::move(Spawner& spawner, const float elapsed, const CrossingView
         float target = car.target;
         float free = 100.0f;
         float strongest = 0.0f; // the hardest braking asked so far
+        bool hard_stop = false; // a crossing hold past its stop line: brake, never jump to 0
+        const auto& type = types[car.type];
         if (k > 0) {
             const auto& ahead = spawner.cars[k - 1];
             const float gap = static_cast<float>(ahead.along - ahead.length - car.along) - 2.0f;
@@ -281,10 +284,18 @@ void RoadTraffic::move(Spawner& spawner, const float elapsed, const CrossingView
             }
         }
         if (crossings) {
+            const bool rts = crossing_mode() == simulation::CrossingMode::rts;
             for (const auto& crossing : spawner.crossings) {
-                // 1 is the lights' warning: the barriers are still up, so
-                // the cars may still pass. 2 is the closed crossing.
-                if (crossings->road_state(crossing.item) < 2) continue;
+                // RTS (0x49396C) stops a car at any non-zero state: the
+                // warning lights alone hold it. openRTS's approach mode lets
+                // a car through when it cannot stop at the stop line, so it
+                // does not brake into the crossing or stop on the rails.
+                const std::uint8_t state = crossings->road_state(crossing.item);
+                if (state == 0) {
+                    if (car.committed_crossing == crossing.item) car.committed_crossing = 0;
+                    continue;
+                }
+                if (car.committed_crossing == crossing.item) continue;
                 const float half = (std::max)(crossings->crossing_half_width(crossing.item), 5.0f);
                 const double entry = crossing.at - half;
                 const double exit = crossing.at + half;
@@ -302,17 +313,29 @@ void RoadTraffic::move(Spawner& spawner, const float elapsed, const CrossingView
                 const bool past_stop = car.along > stop;
                 const double hold = past_stop ? entry - 1.0 : stop;
                 const float gap = static_cast<float>(hold - car.along);
-                if (gap <= 0.0f) {
+                if (past_stop || gap <= 0.0f) {
+                    // Between the stop line and the rails: hold it before the
+                    // rails, with its own deceleration rather than a jump to
+                    // a standstill.
                     target = 0.0f;
                     free = 0.0f;
                     strongest = 1.0e9f;
+                    hard_stop = true;
                 } else if (gap < free) {
                     const float braking = car.speed / (std::max)(gap, 0.5f);
                     if (braking > strongest) {
+                        if (!rts) {
+                            const float stopping = car.speed * car.speed / (2.0f * (std::max)(type.deceleration, 0.1f));
+                            if (stopping > gap) {
+                                // Cannot stop at the line: pass, as a real
+                                // driver already on the way would, and do not
+                                // change its mind once past the line.
+                                car.committed_crossing = crossing.item;
+                                continue;
+                            }
+                        }
                         target = 0.0f;
-                        // Between the stop line and the edge stop at once: a
-                        // late stop must not carry the car under the bar.
-                        free = past_stop ? 0.0f : gap;
+                        free = gap;
                         strongest = braking;
                     }
                 }
@@ -331,16 +354,17 @@ void RoadTraffic::move(Spawner& spawner, const float elapsed, const CrossingView
                 strongest = (car.speed - curve.limit) / distance;
             }
         }
-        const auto& type = types[car.type];
         if (target > car.speed) {
             car.speed = (std::min)(target, car.speed + type.acceleration * elapsed);
         } else if (target < car.speed) {
-            if (free > 0.0f) {
+            if (free > 0.0f && !hard_stop) {
                 const float time = (car.speed - target) / type.deceleration;
                 const float stopping = car.speed * time - type.deceleration * time * time * 0.5f;
                 if (stopping >= free) car.speed = (std::max)(target, car.speed - type.deceleration * elapsed);
             } else {
-                car.speed = target;
+                // Past the stop line or too close to it: brake with the car's
+                // own deceleration instead of stopping in one frame.
+                car.speed = (std::max)(target, car.speed - type.deceleration * elapsed);
             }
         }
         // Standing still at a stop line, not creeping up to it.

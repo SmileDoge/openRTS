@@ -6,9 +6,11 @@
 // whole body has passed, as the real approach/removal sections do. The
 // approach length is the real notice distance: the time a car needs to clear
 // the crossing, the apparatus' reaction and a reserve, at the route's speed;
-// a stopped train must not open the crossing. The RTS mode reproduces rts1.exe
-// from the route's own LevelCrParameters and LevelCrTiming: distance / speed
-// each step, so a stopped train opens the crossing unless it stands on it.
+// a train that stopped after moving must not open the crossing. The RTS mode
+// reproduces rts1.exe from the route's own LevelCrParameters and LevelCrTiming:
+// distance / speed each step, so a stopped train opens the crossing unless it
+// stands on it. A train that has never moved holds neither mode's approach
+// section ahead of it, only the crossing under it.
 //
 // The viewer renders the gates and lights from CrossingInfo; RoadTraffic
 // stops cars at the crossing's stop line from it. See docs/world-objects.md.
@@ -36,14 +38,16 @@ struct CrossingSettings {
     // the attendant's warning signalling. openRTS uses the guarded value.
     double min_notice = 40.0;
     // The barriers start lowering this long after the lights and the bell:
-    // the release relay's 14..16 s, so a car already entering can clear.
+    // openRTS's 14 s, not RTS's. TsSh-530-11 (9.4) requires measuring the
+    // interval from the lights to the barrier; it sets no value, so the
+    // crossing's project does.
     double warning_delay = 14.0;
     // t_notice = 0.72 * crossing length + this: 35 s for a crossing the
     // barriers do not fully cover, 45 s for one they do.
     double notice_base = 45.0;
-    // A train leaving the approach section opens the crossing after the
-    // release relay's delay (8..16 s), not at once: a short loss of shunt
-    // must not open it under a train.
+    // A train leaving the approach section opens the crossing after this
+    // release delay: openRTS's 8 s, the short-loss-of-shunt protection
+    // TsSh-530-11 (9.4) has checked. The project sets the real value.
     double release_delay = 8.0;
     double min_approach = 50.0;
     double max_approach = 3000.0;
@@ -118,8 +122,6 @@ private:
         double warning = 0.0;
         double eta = 1.0e9;
         double release = 0.0;
-        double rts_time = 1.0e9;
-        double rts_distance = 1.0e9;
     };
 
     void recompute(Crossing& crossing);

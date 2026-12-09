@@ -3,8 +3,8 @@
 // Road traffic (world CarSpawner objects with the route's carspawn.dat): cars
 // sent along the road database between two road items, as rts1.exe runs them
 // (0x493FB8 each frame, 0x494B28 sends one, 0x49396C its speed): they keep
-// their distance, slow in curves and stop before a closed level crossing
-// (CrossingView). See docs/world-objects.md.
+// their distance, slow in curves and stop at a level crossing by the selected
+// mode (CrossingView). See docs/world-objects.md.
 
 #include <cstdint>
 #include <future>
@@ -82,6 +82,9 @@ private:
         float target{};     // CarAvSpeed, at most the type's CarMaxVelocity
         float length{};     // m (the model's length once loaded)
         float wheels{};     // wheel frame, 0..20
+        // The crossing this car was too close to stop for: it passes, and
+        // the lights of that crossing no longer hold it.
+        std::uint32_t committed_crossing{};
     };
     struct Curve {
         double start{}, end{};

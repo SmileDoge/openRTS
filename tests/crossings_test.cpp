@@ -78,7 +78,12 @@ void test_approach(const formats::WagonDefinition& engine, simulation::TrackNetw
     simulation::Train train({{.definition = &engine}});
     const simulation::Train* trains[] = {&train};
     std::string error;
+    check(train.place(network, 1, 1000.0, true, &error), "train placed on the crossing: " + error);
+    system.update(trains, 600.0);
+    check(system.closed(7), "a train that has never moved still holds the crossing it stands on");
     check(train.place(network, 1, 500.0, true, &error), "train placed at 500 m: " + error);
+    system.update(trains, 600.0);
+    check(!system.warned(7) && !system.closed(7), "a train that has never moved holds nothing ahead of it");
     train.add_velocity(10.0f);
     system.update(trains, 1.0);
     check(system.warned(7) && !system.closed(7), "the approach section warns at once, the barriers wait");
@@ -119,6 +124,8 @@ void test_rts(const formats::WagonDefinition& engine, simulation::TrackNetwork& 
     const simulation::Train* trains[] = {&train};
     std::string error;
     check(train.place(network, 1, 500.0, true, &error), "RTS train placed at 500 m: " + error);
+    system.update(trains, 600.0);
+    check(!system.warned(7) && !system.closed(7), "RTS: a train that has never moved marks nothing ahead");
     train.add_velocity(10.0f);
     system.update(trains, 1.0);
     check(system.warned(7) && !system.closed(7), "500 m at 10 m/s: 50 s, warned but not closed");
@@ -127,6 +134,7 @@ void test_rts(const formats::WagonDefinition& engine, simulation::TrackNetwork& 
     train.add_velocity(10.0f);
     system.update(trains, 1.0);
     check(system.closed(7), "24 s and 240 m: closed by the route's LevelCrParameters");
+    check(system.warned(7), "RTS mode: closed also reports warned, as openRTS's state model does");
 
     check(train.place(network, 1, 500.0, true, &error), "RTS train stopped before the crossing: " + error);
     train.add_velocity(-10.0f);

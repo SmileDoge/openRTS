@@ -99,8 +99,6 @@ void CrossingSystem::set_mode(const CrossingMode mode) {
         crossing.warning = 0.0;
         crossing.eta = 1.0e9;
         crossing.release = 0.0;
-        crossing.rts_time = 1.0e9;
-        crossing.rts_distance = 1.0e9;
         crossing.info.occupied = false;
         crossing.info.warned = false;
         crossing.info.closed = false;
@@ -204,30 +202,37 @@ void CrossingSystem::update_approach(std::span<const Train* const> trains, const
         if (!train || !train->placed() || train->cars().empty()) continue;
         seen.insert(train->id());
         const float speed = train->cars().front().velocity; // towards the train front
-        float direction = 1.0f;
-        if (speed > 0.05f) {
-            direction = 1.0f;
-            last_direction_[train->id()] = direction;
-        } else if (speed < -0.05f) {
-            direction = -1.0f;
-            last_direction_[train->id()] = direction;
-        } else if (const auto last = last_direction_.find(train->id()); last != last_direction_.end()) {
-            // A stopped train keeps the side it last moved towards: its
-            // approach section stays occupied, as a real track circuit's.
-            direction = last->second;
-        }
-
         const auto front = train->front_end();
         const auto rear = train->rear_end();
+        if (rear) {
+            const auto under = look_ahead(network_, rear->node(), rear->offset(), rear->forward(), train->length(), is_crossing_item);
+            for (const auto& item : under.items) mark_occupied(item.item);
+        }
+
+        // A train that has not moved since it appeared has no side to look
+        // towards: it holds a crossing only by standing on it. Otherwise a
+        // consist placed 500 m before a crossing would keep it closed for the
+        // whole session, just because its front faces that way.
+        bool moving_known = false;
+        float direction = 0.0f;
+        if (speed > 0.05f || speed < -0.05f) {
+            direction = speed > 0.05f ? 1.0f : -1.0f;
+            last_direction_[train->id()] = direction;
+            moving_known = true;
+        } else if (const auto last = last_direction_.find(train->id()); last != last_direction_.end()) {
+            // A train that stopped after moving keeps the side it last moved
+            // towards: its approach section stays occupied, as a real track
+            // circuit's.
+            direction = last->second;
+            moving_known = true;
+        }
+        if (!moving_known) continue;
+
         const auto lead = direction >= 0.0f ? front : rear;
         if (lead) {
             const bool forward = direction >= 0.0f ? lead->forward() : !lead->forward();
             const auto ahead = look_ahead(network_, lead->node(), lead->offset(), forward, max_approach_, is_crossing_item);
             for (const auto& item : ahead.items) mark_approach(item.item, item.distance, speed);
-        }
-        if (rear) {
-            const auto under = look_ahead(network_, rear->node(), rear->offset(), rear->forward(), train->length(), is_crossing_item);
-            for (const auto& item : under.items) mark_occupied(item.item);
         }
     }
 
@@ -244,9 +249,8 @@ void CrossingSystem::update_approach(std::span<const Train* const> trains, const
         crossing.info.occupied = crossing.occupied_now;
         if (active) {
             // Entering the approach section lights the crossing at once; the
-            // barriers start lowering after the release relay's delay. A
-            // train already on the crossing, or too close to wait, closes it
-            // at once.
+            // barriers start lowering after the warning delay. A train already
+            // on the crossing, or too close to wait, closes it at once.
             crossing.held = true;
             crossing.release = 0.0;
             crossing.info.warned = true;
@@ -288,20 +292,26 @@ void CrossingSystem::update_approach(std::span<const Train* const> trains, const
 }
 
 void CrossingSystem::update_rts(std::span<const Train* const> trains) {
-    for (auto& [_, crossing] : crossings_) {
-        crossing.occupied_now = false;
-        crossing.rts_time = 1.0e9;
-        crossing.rts_distance = 1.0e9;
-    }
+    struct Mark {
+        double time = 1.0e9;
+        double distance = 1.0e9;
+    };
+    // RTS keeps one mark per crossing item, the nearest train's: its time and
+    // distance are taken together. A map of separate minima could combine one
+    // train's time with another's distance and close a crossing RTS leaves
+    // open.
+    std::unordered_map<std::uint64_t, Mark> marks;
+    const auto mark_key = [](const std::uint32_t uid, const std::uint32_t item) {
+        return (static_cast<std::uint64_t>(uid) << 32) | item;
+    };
+    for (auto& [_, crossing] : crossings_) crossing.occupied_now = false;
 
-    const auto mark = [&](const std::uint32_t item, const double distance, const double time) {
+    const auto mark = [&](const std::uint32_t item, const double time, const double distance) {
         const auto found = by_rail_item_.find(item);
         if (found == by_rail_item_.end()) return;
         for (const auto uid : found->second) {
-            const auto crossing = crossings_.find(uid);
-            if (crossing == crossings_.end()) continue;
-            crossing->second.rts_time = (std::min)(crossing->second.rts_time, time);
-            crossing->second.rts_distance = (std::min)(crossing->second.rts_distance, distance);
+            auto [entry, inserted] = marks.try_emplace(mark_key(uid, item), Mark{time, distance});
+            if (!inserted && distance < entry->second.distance) entry->second = Mark{time, distance};
         }
     };
     const auto mark_occupied = [&](const std::uint32_t item) {
@@ -309,10 +319,8 @@ void CrossingSystem::update_rts(std::span<const Train* const> trains) {
         if (found == by_rail_item_.end()) return;
         for (const auto uid : found->second) {
             const auto crossing = crossings_.find(uid);
-            if (crossing == crossings_.end()) continue;
-            crossing->second.occupied_now = true;
-            crossing->second.rts_time = 0.0;
-            crossing->second.rts_distance = -1.0;
+            if (crossing != crossings_.end()) crossing->second.occupied_now = true;
+            mark(item, 0.0, -1.0);
         }
     };
 
@@ -323,11 +331,11 @@ void CrossingSystem::update_rts(std::span<const Train* const> trains) {
         const auto rear = train->rear_end();
         if (speed > 0.05f && front) {
             const auto ahead = look_ahead(network_, front->node(), front->offset(), front->forward(), 2000.0, is_crossing_item);
-            for (const auto& item : ahead.items) mark(item.item, item.distance, item.distance / speed);
+            for (const auto& item : ahead.items) mark(item.item, item.distance / speed, item.distance);
         } else if (speed < -0.05f && rear) {
             const auto ahead =
                 look_ahead(network_, rear->node(), rear->offset(), !rear->forward(), 2000.0, is_crossing_item);
-            for (const auto& item : ahead.items) mark(item.item, item.distance, item.distance / -speed);
+            for (const auto& item : ahead.items) mark(item.item, item.distance / -speed, item.distance);
         }
         if (rear) {
             const auto under =
@@ -336,15 +344,24 @@ void CrossingSystem::update_rts(std::span<const Train* const> trains) {
         }
     }
 
-    for (auto& [_, crossing] : crossings_) {
+    for (auto& [uid, crossing] : crossings_) {
+        bool closed = false;
+        bool warned = false;
+        for (const auto rail : crossing.rail_items) {
+            const auto entry = marks.find(mark_key(uid, rail));
+            if (entry == marks.end()) continue;
+            if (entry->second.time < crossing.close_time || entry->second.distance < crossing.close_distance) closed = true;
+            if (entry->second.time < crossing.warn_time) warned = true;
+        }
         crossing.info.occupied = crossing.occupied_now;
-        crossing.info.warned = crossing.rts_time < crossing.warn_time;
-        crossing.info.closed = crossing.rts_distance < 0.0 || crossing.rts_time < crossing.close_time ||
-                               crossing.rts_distance < crossing.close_distance;
-        if (crossing.info.closed) crossing.info.warned = true;
-        crossing.info.state = crossing.info.closed ? CrossingState::closed
-                              : crossing.info.warned ? CrossingState::warned
-                                                       : CrossingState::open;
+        crossing.info.closed = closed;
+        // openRTS's CrossingState has no "closed without warning": every
+        // closed crossing also reports warned. With the route's usual timings
+        // (warning longer than the closing time) RTS has both anyway.
+        crossing.info.warned = closed || warned;
+        crossing.info.state = closed ? CrossingState::closed
+                              : warned ? CrossingState::warned
+                                       : CrossingState::open;
         crossing.held = false;
         crossing.warning = 0.0;
         crossing.release = 0.0;
