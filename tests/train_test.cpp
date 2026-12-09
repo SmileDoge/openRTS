@@ -2530,6 +2530,41 @@ void test_end_cock(const Stock& base) {
     }
 }
 
+// Service steps in a passenger train (testers 2026-12-09: a 2ТЭ10М with 19
+// passenger cars went into emergency from the tail on a step of 0.5 by the
+// УР: every 292 drew its КДР at once and its accelerator took that for a fast
+// fall). Steps of 0.5 and 1.5, V then IV: the wagons brake, no accelerator
+// fires.
+void test_passenger_service_steps(const Stock& base) {
+    using Handle = simulation::DriverHandles::BrakeHandle;
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    Stock passenger = base;
+    passenger.wagon.brakes.distributor = formats::BrakeDistributor::vr292;
+    Run r(passenger, settings, 2500.0, 19);
+    for (const float depth : {0.5f, 1.5f}) {
+        r.driver->brake = Handle::running;
+        r.run(600.0);
+        (void)r.train.take_emergency_starts();
+        (void)r.train.take_accelerators_fired();
+        const float ur = r.driver->equalising;
+        r.driver->brake = Handle::service;
+        std::size_t fired = 0;
+        for (int k = 0; k < 600; ++k) {
+            if (r.driver->brake == Handle::service && r.driver->equalising <= ur - depth) r.driver->brake = Handle::lap_feed;
+            r.run(0.05);
+            fired += r.train.take_accelerators_fired().size() + r.train.take_emergency_starts().size();
+        }
+        float least = 99.0f;
+        for (std::size_t c = 1; c < r.train.cars().size(); ++c) least = (std::min)(least, r.train.cars()[c].cylinder);
+        const auto step = std::to_string(depth).substr(0, 3);
+        check(fired == 0 && r.train.emergency_cars() == 0,
+              "realistic, 292s: a service step of " + step + " by the УР fires no accelerator (" + std::to_string(fired) + ")");
+        check(least > 0.5f, "realistic, 292s: a service step of " + step + " brakes every wagon (" + std::to_string(least) + ")");
+    }
+    r.driver->brake = Handle::running;
+}
+
 // The emergency front passes each car once (testers 2026-12-05: after a
 // coupling a 2ТЭ116 with 33 wagons of 483s held its pipe at 3.5-3.7 in II,
 // every wagon in emergency: a car charged above 3.5 left it and a
@@ -2811,6 +2846,7 @@ int main() {
     test_end_cock(stock);
     test_sections_418(stock);
     test_emergency_front_once(stock);
+    test_passenger_service_steps(stock);
     test_held_emergency_once(stock);
     test_horn_air(stock);
     test_parse(stock);

@@ -8,6 +8,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <vector>
 
 #include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/core/json5.hpp>
@@ -109,6 +110,38 @@ void material_checks() {
         check(!alpha_passes(51, cutoff_byte(0.2f)) && alpha_passes(52, cutoff_byte(0.2f)), "cut-off 0.2 (51 / 255 itself): 51 out, 52 in");
         check(!alpha_passes(229, cutoff_byte(0.9f)) && alpha_passes(230, cutoff_byte(0.9f)), "cut-off 0.9: 229 out, 230 in");
         check(!alpha_passes(255, cutoff_byte(1.0f)) && alpha_passes(1, cutoff_byte(0.0f)), "cut-off 1: none in; 0: any alpha in");
+
+        // How much of a cut-out its texture keeps inside its triangles: a 4 x 4
+        // texture, its left half opaque, its right half clear.
+        {
+            std::vector<std::uint8_t> rgba(4 * 4 * 4, 255);
+            for (int y = 0; y < 4; ++y) {
+                for (int x = 2; x < 4; ++x) rgba[(y * 4 + x) * 4 + 3] = 0;
+            }
+            const std::vector<float> left{0.0f, 0.0f, 0.45f, 0.0f, 0.0f, 1.0f};
+            const std::vector<float> right{0.55f, 0.0f, 1.0f, 0.0f, 0.55f, 1.0f};
+            const std::vector<float> across{0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f};
+            const float on_left = kept_inside(left, 4, 4, rgba, cut);
+            const float on_right = kept_inside(right, 4, 4, rgba, cut);
+            const float on_both = kept_inside(across, 4, 4, rgba, cut);
+            check(on_left == 1.0f && on_right == 0.0f, "kept inside: a triangle on the opaque half 1, on the clear half 0");
+            check(on_both > 0.3f && on_both < 0.9f, "kept inside: a triangle across both halves in between (" + std::to_string(on_both) + ")");
+            std::vector<float> two = left;
+            two.insert(two.end(), right.begin(), right.end());
+            check(kept_inside(two, 4, 4, rgba, cut) == 0.5f, "kept inside: the triangles' mean");
+            const std::vector<float> wrapped{1.0f, 2.0f, 1.45f, 2.0f, 1.0f, 3.0f};
+            check(kept_inside(wrapped, 4, 4, rgba, cut) == 1.0f, "kept inside: UVs past 1 wrap as the sampler repeats them");
+            check(kept_inside({}, 4, 4, rgba, cut) == 1.0f && kept_inside(left, 0, 0, {}, cut) == 1.0f,
+                  "kept inside: no triangle or no texture counts as kept");
+            const std::vector<float> broken{std::nanf(""), 0.0f, 0.45f, 0.0f, 0.0f, 1.0f};
+            check(kept_inside(broken, 4, 4, rgba, cut) == 1.0f, "kept inside: a triangle with a broken UV left out");
+            check(on_right < cut_out_lit_as_solid && on_left >= cut_out_lit_as_solid, "kept inside: the clear half is foliage, the opaque one solid");
+            // A triangle stretched over the texture repeated 10 times (a
+            // rail's along its length): about half kept, sampled densely.
+            const std::vector<float> stretched{0.0f, 0.0f, 10.0f, 0.0f, 0.0f, 1.0f};
+            const float on_stretched = kept_inside(stretched, 4, 4, rgba, cut);
+            check(on_stretched > 0.4f && on_stretched < 0.6f, "kept inside: a stretched triangle sampled densely (" + std::to_string(on_stretched) + ")");
+        }
 
         // How RTS's surfaces cast the ray shadows.
         using Kind = ShadowCaster::Kind;

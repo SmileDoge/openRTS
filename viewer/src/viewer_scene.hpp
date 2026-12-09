@@ -138,6 +138,9 @@ struct SceneInput {
     // The eye the train's lights are seen from (--capture-camera, whose
     // camera is set after the scene drives its own); otherwise the camera's.
     std::optional<glm::vec3> light_eye;
+    // The lamps' strength by day the last frame drew them with
+    // (SceneEffects stats): the drops and flakes in their beams the same.
+    float lamp_strength = 1.0f;
     bool step_up = false;        // Up arrow held (shape scenes: animation frames)
     bool step_down = false;      // Down arrow held
     bool toggle_follow = false;  // V

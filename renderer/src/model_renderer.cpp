@@ -107,11 +107,16 @@ struct MaterialUniform {
     // x the primitive's second largest extent (m, its box in the model), z 1: a label laid over a surface (mark_labels: no raindrops):
     // a window's glass is large, a gauge's and its needle small.
     float extent[4];
+    // A cut-out's (alpha test): x 1 it takes the scene's light as an opaque
+    // surface does (the sky seen by rays, the light thrown back; its texture
+    // keeps formats::cut_out_lit_as_solid of its triangles or more), 0 not
+    // (foliage); y the share kept (formats::kept_inside). 1, 1 for the rest.
+    float cut_out[4];
 };
 // The model's draws one after another in a storage buffer (WGSL array<Draw>,
-// stride 240): a binding serves every draw of the model with its texture.
+// stride 256): a binding serves every draw of the model with its texture.
 constexpr std::uint64_t material_stride = sizeof(MaterialUniform);
-static_assert(sizeof(MaterialUniform) == 240);
+static_assert(sizeof(MaterialUniform) == 256);
 
 // One instance of one draw call: the instance and the primitive it draws (its
 // slot in the model's draws). A multi-draw call covers several primitives of
@@ -902,7 +907,7 @@ using BindingKey = std::tuple<const MaterialPage*, WGPUTextureView, WGPUTextureV
 // The pages and the bindings, shared by the renderer and its models (a
 // model may outlive the renderer in its library).
 struct ModelPools {
-    static constexpr std::uint64_t material_slots = 1u << 16; // a page's (15.7 MB of 240-byte MaterialUniforms)
+    static constexpr std::uint64_t material_slots = 1u << 16; // a page's (16.8 MB of 256-byte MaterialUniforms)
     WGPUDevice device = nullptr;
     // Off (OPENRTS_SHARED_MODEL_BUFFERS=0): every model its own buffers, as
     // before 2026-11-20 (a check, or a driver that does not take them).
@@ -1105,6 +1110,11 @@ struct RenderModel::Impl {
         // Its texture opaque all over its triangles (not only at their
         // middles): a cut-out the rays take as solid.
         bool opaque_all_over = false;
+        // A cut-out's share of its triangles its texture keeps
+        // (formats::kept_inside) and whether that makes it take the scene's
+        // light as an opaque surface (MaterialUniform::cut_out).
+        float kept_inside = 1.0f;
+        bool lit_as_solid = true;
         // A cut-out's own (the ray scene reads its texture's alpha): its
         // triangles' UVs (u, v of each corner) and its texture's mask layer.
         std::vector<float> ray_uvs;
@@ -1609,6 +1619,7 @@ struct ModelRenderer::Impl {
             // w: a cut-out's alpha a texel passes over (the drawing's and the
             // depth passes': RTS's 0.3, a blended one's 0.9, a material's).
             .extent = {draw.extent, draw.snow_view ? 1.0f : 0.0f, draw.label ? 1.0f : 0.0f, draw.alpha_cutoff},
+            .cut_out = {draw.lit_as_solid ? 1.0f : 0.0f, draw.kept_inside, 0.0f, 0.0f},
         };
     }
 
@@ -2294,6 +2305,9 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
                 return at < image.pixels.size() && formats::alpha_passes(image.pixels[at], draw.ray_cutoff);
             };
             const auto last = (std::min)(range.first_index + range.index_count, static_cast<std::uint32_t>(model.indices.size()));
+            // A cut-out's corners' UVs, for how much of it its texture keeps.
+            const bool cut_out = draw.alpha_cutoff > 0.0f;
+            std::vector<float> cut_uvs;
             for (auto t = range.first_index; t + 2 < last; t += 3) {
                 glm::vec2 corner[3];
                 bool ok = true;
@@ -2306,6 +2320,12 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
                     corner[k] = {model.vertices[vertex].uv[0], model.vertices[vertex].uv[1]};
                 }
                 if (!ok) continue;
+                if (cut_out) {
+                    for (const auto& c : corner) {
+                        cut_uvs.push_back(c.x);
+                        cut_uvs.push_back(c.y);
+                    }
+                }
                 const glm::vec2 middle = (corner[0] + corner[1] + corner[2]) / 3.0f;
                 ++triangles;
                 if (opaque_at(middle.x, middle.y)) ++opaque;
@@ -2320,6 +2340,10 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             }
             if (triangles > 0) draw.opaque_share = static_cast<float>(opaque) / static_cast<float>(triangles);
             draw.opaque_all_over = triangles > 0 && all_opaque;
+            if (cut_out) {
+                draw.kept_inside = formats::kept_inside(cut_uvs, image.width, image.height, image.pixels, draw.ray_cutoff);
+                draw.lit_as_solid = draw.kept_inside >= formats::cut_out_lit_as_solid;
+            }
 #ifdef OPENRTS_HAS_RAY_QUERY
             // A cut-out (not all opaque): the rays read its alpha.
             if (draw.ray_kind == formats::ShadowCaster::Kind::mask && draw.opaque_all_over) draw.ray_kind = formats::ShadowCaster::Kind::solid;
@@ -2341,10 +2365,10 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
                             if (a > 0 && a < 230) ++partial;
                         }
                         const double n = static_cast<double>(image.pixels.size() / 4);
-                        std::printf("ray cut-out %s kind %d shader %d alpha_test %d blend %d cutoff %d share %.2f texels >0.3 %.2f >=0.9 %.2f some %.2f partial %.2f\n",
+                        std::printf("ray cut-out %s kind %d shader %d alpha_test %d blend %d cutoff %d share %.2f texels >0.3 %.2f >=0.9 %.2f some %.2f partial %.2f kept inside %.2f lit as solid %d\n",
                                     asset.textures[draw.image].source_path->key().c_str(), static_cast<int>(draw.ray_kind), static_cast<int>(draw.material.shader),
                                     fixed.alpha_test ? 1 : 0, fixed.blend ? 1 : 0, draw.ray_cutoff, draw.opaque_share, over03 / n, over09 / n,
-                                    some / n, partial / n);
+                                    some / n, partial / n, draw.kept_inside, draw.lit_as_solid ? 1 : 0);
                     }
                     // Every corner's UV, in the index order (3 a triangle).
                     for (auto t = range.first_index; t < last; ++t) {

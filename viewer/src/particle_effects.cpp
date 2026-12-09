@@ -67,7 +67,7 @@ void PrecipitationView::set_environment(const formats::EnvPrecipitation* precipi
     }
 }
 
-void PrecipitationView::set_lamps(const std::vector<renderer::SceneLight>& lights, const glm::vec3& eye) {
+void PrecipitationView::set_lamps(const std::vector<renderer::SceneLight>& lights, const glm::vec3& eye, const float strength) {
     // Around the eye: the box the particles fill (the reach set, a margin).
     const float box = renderer::precipitation_reach() + 7.0f;
     // A photometric lamp (candela or lumen given): its light on the flakes
@@ -106,7 +106,10 @@ void PrecipitationView::set_lamps(const std::vector<renderer::SceneLight>& light
     }
     std::sort(picks.begin(), picks.end(), [](const Pick& a, const Pick& b) { return a.distance < b.distance; });
     weather_.lamp_count = (std::min)(picks.size(), renderer::WeatherParticles::max_lamps);
-    for (std::size_t i = 0; i < weather_.lamp_count; ++i) weather_.lamps[i] = picks[i].lamp;
+    for (std::size_t i = 0; i < weather_.lamp_count; ++i) {
+        weather_.lamps[i] = picks[i].lamp;
+        weather_.lamps[i].colour *= std::clamp(strength, 0.0f, 1.0f);
+    }
 }
 
 void PrecipitationView::update(const float elapsed, const glm::vec3& eye, const glm::vec3& right, const float amount, const glm::vec4& light) {
@@ -139,6 +142,7 @@ void PrecipitationView::update(const float elapsed, const glm::vec3& eye, const 
         last_eye_ = eye;
         has_eye_ = true;
         weather_.eye = eye;
+        renderer::update_weather_ground(weather_, ground_);
         weather_.light = light;
         weather_.time += elapsed;
         own_drawn_ = count > 0 || particles_->wind_drawn(weather_);

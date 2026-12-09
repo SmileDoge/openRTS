@@ -26,11 +26,13 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 #include <glm/gtc/type_precision.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 #include <webgpu/webgpu.h>
@@ -107,20 +109,43 @@ struct WeatherParticles {
     bool has_room = false;
     glm::mat4 to_room{1.0f};
     glm::vec3 room_lower{}, room_upper{};
+    // The ground's heights round the eye (update_weather_ground): none fall
+    // below it. A grid of `ground_side`² points `step` m apart from the
+    // point `first` (in steps, scene x and z), as they were taken at
+    // `shift` (origin_shift); a height under -1e29 no ground there (a hole:
+    // a tunnel's mouth).
+    static constexpr int ground_side = 32;
+    struct Ground {
+        bool valid = false;
+        glm::ivec2 first{};
+        float step = 0.0f;
+        glm::dvec3 shift{0.0};
+        std::array<float, ground_side * ground_side> heights{};
+    } ground;
     // The beams and lamps the flakes and drops shine in (the nearest few).
     static constexpr std::size_t max_lamps = 8;
     std::array<ParticleLamp, max_lamps> lamps{};
     std::size_t lamp_count = 0;
+    // The trains' cars (scene) as drawn this frame: none fall inside them
+    // (the nearest few; not the one the eye is in when it is in its room:
+    // the room stands for it), and with the air round the eye the air flows
+    // round them.
     // The air round the eye (snow_wind_volume(), snow_wind.hpp) this frame:
-    // the snow lying (0..1; the drifting snow's), the trains' cars (scene)
-    // the air flows round, the snow thrown up from under them (the nearest
-    // first) and how much a bogie throws up a second at full strength.
+    // the snow lying (0..1; the drifting snow's), the snow thrown up from
+    // under the cars (the nearest first) and how much a bogie throws up a
+    // second at full strength.
     bool volume = false;
     float snow_cover = 0.0f;
     std::vector<MovingCar> cars;
     std::vector<SnowDustEmitter> dust;
     float dust_rate = snow_dust_rate;
 };
+
+// Takes the ground's heights round weather.eye into weather.ground (the box
+// of snow's or rain's), `height` the ground under a scene point (x, z; none:
+// no ground there). Only the points new since the last call are asked
+// (the grid moves in whole steps with the eye).
+void update_weather_ground(WeatherParticles& weather, const std::function<std::optional<float>(float x, float z)>& height);
 
 class WeatherParticleRenderer {
 public:

@@ -36,6 +36,8 @@ struct Project {
 
     [[nodiscard]] std::filesystem::path content() const { return root / "Content"; }
     [[nodiscard]] std::filesystem::path scenes() const { return root / "Scenes"; }
+    // Its own terrain tiles' sources (assets/terrain_tile.hpp).
+    [[nodiscard]] std::filesystem::path terrain() const { return root / "Terrain"; }
     [[nodiscard]] std::filesystem::path library() const { return root / "Library"; }
     // Where it is built for an installation at `installation`.
     [[nodiscard]] std::filesystem::path output_for(const std::filesystem::path& installation) const;

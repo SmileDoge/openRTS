@@ -1,4 +1,11 @@
 
+// A car none fall inside: from the scene into its own space, its box there.
+struct CarBox {
+    to_local: mat4x4<f32>,
+    low: vec4<f32>,
+    high: vec4<f32>,
+};
+
 struct Uniform {
     view_projection: mat4x4<f32>,
     view: mat4x4<f32>,
@@ -16,6 +23,13 @@ struct Uniform {
     // x 1: snow in the wind's eddies, its flakes kept (weather_flow.wgsl);
     // y 1: the drifting snow drawn, z its first grain, w its strength.
     mode: vec4<f32>,
+    // The ground round the eye: x, y its grid's first point (scene x, z),
+    // z its step, w 1: there is one; its 32 x 32 heights, four to a vec4
+    // (under -1e29: no ground there).
+    ground: vec4<f32>,
+    ground_heights: array<vec4<f32>, 256>,
+    car_count: vec4<f32>,
+    cars: array<CarBox, 8>,
 };
 @group(0) @binding(0) var<uniform> u: Uniform;
 // Snow in the wind's eddies: each flake's place (w 1 flying, 2 caught: not
@@ -50,6 +64,37 @@ fn hash(n: u32) -> vec4<f32> {
         r[k] = f32(x & 0xFFFFFFu) / 16777216.0;
     }
     return r;
+}
+
+fn ground_height(k: u32) -> f32 {
+    return u.ground_heights[k / 4u][k % 4u];
+}
+
+// The ground's height under `p` (its grid's, bilinear); none: very low.
+fn ground_at(p: vec3<f32>) -> f32 {
+    if (u.ground.w < 0.5) {
+        return -1e30;
+    }
+    let g = (p.xz - u.ground.xy) / u.ground.z;
+    let c = clamp(floor(g), vec2<f32>(0.0), vec2<f32>(30.0));
+    let f = clamp(g - c, vec2<f32>(0.0), vec2<f32>(1.0));
+    let k = u32(c.x) + u32(c.y) * 32u;
+    let low = mix(ground_height(k), ground_height(k + 1u), f.x);
+    let high = mix(ground_height(k + 32u), ground_height(k + 33u), f.x);
+    return mix(low, high, f.y);
+}
+
+// How much of a drop at `p` the trains' cars leave: none inside one, fading
+// in over 0.3 m from its box.
+fn outside_cars(p: vec3<f32>) -> f32 {
+    var left = 1.0;
+    let cars = u32(u.car_count.x);
+    for (var k = 0u; k < cars; k = k + 1u) {
+        let r = (u.cars[k].to_local * vec4<f32>(p, 1.0)).xyz;
+        let out = max(max(u.cars[k].low.xyz - r, r - u.cars[k].high.xyz), vec3<f32>(0.0));
+        left = left * clamp(length(out) / 0.3, 0.0, 1.0);
+    }
+    return left;
 }
 
 fn hidden() -> Out {
@@ -107,6 +152,16 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
     // Fading in near the eye and out at the box's edge.
     let away = length(p - u.eye.xyz);
     var fade = clamp((away - 0.35) / 0.6, 0.0, 1.0) * clamp((u.params.x - away) / (u.params.x * 0.35), 0.0, 1.0);
+    // None under the ground (seen from beneath it, in a tunnel; the user
+    // 2026-12-09: "a great many flakes under the ground"), none inside the
+    // trains' cars (seen through their windows, and passing out through
+    // their walls as the train ran: the user 2026-12-09).
+    if (!drifting) {
+        if (p.y < ground_at(p) - 0.3) {
+            return hidden();
+        }
+        fade = fade * outside_cars(p);
+    }
     // None inside the cab he is in (its glass stops them).
     if (u.room_lower.w > 0.5) {
         let r = (u.to_room * vec4<f32>(p, 1.0)).xyz;
@@ -146,8 +201,13 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> Out {
         if (pace > 0.5) {
             let ahead = ground / pace;
             let aside = vec3<f32>(-ahead.y, 0.0, ahead.x);
+            // Outward by how far aside of the eye it is, full from 1.5 m:
+            // the air parts before the nose smoothly. A side by the sign
+            // alone split the snow down the middle of the view, its two
+            // halves streaked apart, the seam going with the head (the user
+            // 2026-12-09; plainest in a headlight close to the eye).
             let off = p - u.eye.xyz;
-            let outward = select(-1.0, 1.0, dot(off, aside) >= 0.0);
+            let outward = clamp(dot(off, aside) / 1.5, -1.0, 1.0);
             let spread = pace * (0.04 + 0.22 * h.y);
             flight = flight + aside * outward * spread + vec3<f32>(0.0, (h2.x - 0.5) * 0.12 * pace, 0.0);
         }

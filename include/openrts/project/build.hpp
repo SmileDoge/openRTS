@@ -7,6 +7,8 @@
 //   .ace .png .bmp .tga    -> <file>.orc, a texture
 //   <file>.import.json5    -> read as <file>'s import settings, not carried
 //   anything else          -> carried over as it is
+// Scenes/**/*.scene.json5 and Terrain/<x>_<z>.terrain.json5 (its images
+// beside it: assets/terrain_tile.hpp) are built under the same folders.
 // A file's key is its bytes, its import settings, the rule and its version
 // and the bytes of what it depends on (a .s: its .sd); a file whose key and
 // outputs are as the last build left them (Library/build.db) is skipped.
@@ -33,11 +35,17 @@ inline constexpr std::uint32_t texture_rule_version = 1;
 inline constexpr std::uint32_t copy_rule_version = 1;
 // 2: the editor's own components (EditorState) left out.
 inline constexpr std::uint32_t scene_rule_version = 2;
+inline constexpr std::uint32_t terrain_rule_version = 1;
 inline constexpr std::uint32_t manifest_version = 1;
 
 // scene: Scenes/**/*.scene.json5, built into the route's Scenes/ (a tile's
 // scene is what the game reads for its WORLD tile, assets/world_scene.hpp).
-enum class Rule : std::uint8_t { model, texture, copy, settings, scene };
+// terrain: Terrain/<x>_<z>.terrain.json5, built into the route's Terrain/
+// (assets/terrain_tile.hpp); its images are part of its key.
+enum class Rule : std::uint8_t { model, texture, copy, settings, scene, terrain };
+// The images a terrain tile's source reads beside it, by their suffix after
+// "<x>_<z>".
+inline constexpr const char* terrain_image_suffixes[] = {".height.png", ".splat0.png", ".splat1.png", ".holes.png", ".water.png"};
 [[nodiscard]] Rule rule_for(const std::filesystem::path& file);
 
 // A file's import settings (<file>.import.json5), only what differs from

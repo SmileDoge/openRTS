@@ -3,11 +3,13 @@ add_library(openrts_assets STATIC
     src/container.cpp
     src/content_resolver.cpp
     src/gltf_import.cpp
+    src/height_field.cpp
     src/thumbnail.cpp
     src/model.cpp
     src/model_loader.cpp
     src/msts_shape_import.cpp
     src/route_content.cpp
+    src/terrain_tile.cpp
     src/world_scene.cpp
     src/texture.cpp)
 openrts_configure_target(openrts_assets)

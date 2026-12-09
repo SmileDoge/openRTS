@@ -1,5 +1,6 @@
 #include "viewer_scene.hpp"
 
+#include <openrts/assets/height_field.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
@@ -1269,7 +1270,10 @@ public:
                 // Under a thunderstorm heavier; the dynamic weather's by its amount.
                 const float amount = weather_precipitation();
                 precipitation_->set_room(train_ ? train_->light_shaft_room() : std::nullopt);
-                precipitation_->set_lamps(lighting.light_rings.all, camera.eye());
+                precipitation_->set_ground([this](const float x, const float z) {
+                    return train_ ? train_->ground_at({x, 0.0f, z}) : std::optional<float>{};
+                });
+                precipitation_->set_lamps(lighting.light_rings.all, camera.eye(), input.lamp_strength);
                 // The air round the eye: the cars it flows round, the snow
                 // thrown up from under them (instead of the puffs below).
                 if (precipitation_->air_on()) {
@@ -1633,6 +1637,7 @@ public:
 
     bool draw_precipitation_late(const WGPURenderPassEncoder pass, const FrameView& frame) override {
         if (!precipitation_late_ || !precipitation_ || !precipitation_->own_particles()) return false;
+        precipitation_->set_cars(moving_cars());
         precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height, true);
         return true;
     }
@@ -1644,8 +1649,11 @@ public:
         // them (else the flakes were lost in a cloud behind them).
         if (smoke_) smoke_->render(pass, frame.projection, frame.view, frame.viewport_height);
         if (snow_dust_) snow_dust_->render(pass, frame.projection, frame.view, frame.viewport_height);
-        if (precipitation_ && !(precipitation_late_ && precipitation_->own_particles()))
+        if (precipitation_ && !(precipitation_late_ && precipitation_->own_particles())) {
+            // The cars as this frame drew them (set_air's are the last frame's).
+            precipitation_->set_cars(moving_cars());
             precipitation_->render(pass, frame.projection, frame.view, frame.viewport_height);
+        }
         const auto blend = experimental_ ? renderer::GlowBlend::added : renderer::GlowBlend::over;
         if (signals_) signals_->draw_lights(pass, frame, frame.viewport_height, blend);
         if (train_glows_ && train_ && !train_->light_glows().empty()) {
@@ -2752,13 +2760,10 @@ private:
 
     // Terrain height at the route start (the scene origin), 0 without terrain.
     [[nodiscard]] float start_ground_height() const {
-        const auto tile = formats::load_terrain_tile(*content_.vfs(), child(route_, "TILES"), origin_.tile_x, origin_.tile_z);
-        if (!tile.ok()) return 0.0f;
-        const auto half_extent = static_cast<double>(tile.sample_count) * tile.sample_size * 0.5;
-        const auto last = static_cast<double>(tile.sample_count - 1);
-        const auto column = std::clamp(std::round((origin_.x + half_extent) / tile.sample_size), 0.0, last);
-        const auto row = std::clamp(std::round((half_extent - origin_.z) / tile.sample_size), 0.0, last);
-        return tile.height(static_cast<std::uint32_t>(row), static_cast<std::uint32_t>(column)) - static_cast<float>(origin_.y);
+        // On the terrain's own triangles (assets::HeightField), as it is drawn.
+        const assets::HeightField ground(assets::HeightField::route_tiles(*content_.vfs(), route_));
+        const auto height = ground.height(origin_.tile_x, origin_.tile_z, origin_.x, origin_.z);
+        return height ? *height - static_cast<float>(origin_.y) : 0.0f;
     }
 
     // Switches the environment file and terrain textures when the season or

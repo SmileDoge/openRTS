@@ -100,9 +100,10 @@ using EkEvents = std::vector<std::pair<double, std::string>>;
 // The ЭК driven up to `at` from `lead` m before it (back the way a train
 // comes there: the switches it trails thrown for it), then `past` m on,
 // `first` entered, `then` from `switch_at` m before `at`; the events
-// printed and returned (their m from `at`, < 0 before it).
+// printed and returned (their m from `at`, < 0 before it). `turns`: the
+// switch limits on the ЭК's way (ElectronicMap::way), summed over the steps.
 EkEvents drive_ek(EkMap& ek, const simulation::TrackLocation& at, const double lead, const double past, const std::uint32_t first,
-                  const std::uint32_t then, const double switch_at, const std::string& title) {
+                  const std::uint32_t then, const double switch_at, const std::string& title, std::size_t* turns = nullptr) {
     EkEvents events;
     auto& net = *ek.net;
     simulation::TrackTraveller t(net, at.node, at.offset, at.forward);
@@ -127,6 +128,7 @@ EkEvents drive_ek(EkMap& ek, const simulation::TrackLocation& at, const double l
         }
         for (const auto p : passed) signals_passed += " " + std::to_string(static_cast<int>(here)) + " " + ek.name(p) + ";";
         const auto target = ek.map.update(state, net, t.node(), t.offset(), t.forward(), entered, passed);
+        if (turns) *turns += ek.map.way(state, net, t.node(), t.offset(), t.forward(), entered).turns.size();
         const std::string name = !target.matched ? std::string("без ЭК") : target.has_target ? ek.name(target.object) : std::string("-");
         if (name != last) events.emplace_back(here, name);
         last = name;
@@ -841,6 +843,43 @@ int main(int argc, char* argv[]) {
                           "Немцово, along 2 with 2, then 4: ЧМ2, then ЧМ4, got " + shown_at(b, -30.0) + ", " + shown_at(b, -10.0));
                     const auto c = drive_ek(ek, *chm2, 1500.0, 2500.0, 2, 1, 20.0, "Немцово, along 2 to ЧМ2");
                     check(shown_at(c, -10.0) == "ЧМ1", "Немцово, along 2 with 2, then 1: ЧМ1, got " + shown_at(c, -10.0));
+                }
+            }
+            // Игнатово (testers 2026-12-08, request 2026-12-08-3): an even
+            // train on the right line track 2 into the station and through
+            // along 2, 1 entered: the ЭК as on the wrong track 1, from ЧД
+            // along 1 straight on and out onto line track 1 (not the real
+            // Ч over the crossover onto 1, then ЧМ1 => Ч1А back onto 2), and
+            // no switch limits with 1 or 2 entered.
+            const auto* in2 = ek.route("Игнатово", "Ч => 2 путь");
+            const auto* out2 = ek.route("Игнатово", "ЧМ2 => Ч2А => 2Ч Павловск-1");
+            const auto* in1 = ek.route("Игнатово", "ЧД => 1 путь");
+            check(in2 && out2 && in1 && !in2->signals.empty(), "Игнатово's routes Ч => 2 путь, ЧМ2 => Ч2А => 2Ч Павловск-1, ЧД => 1 путь (Pavlovsk_RTS)");
+            if (in2 && out2 && in1 && !in2->signals.empty()) {
+                const auto line_of = [&](const simulation::MapRoute& r, const double at) {
+                    const auto p = r.leg.at(at);
+                    return p ? ek.map.line_number(p->node) : 0u;
+                };
+                std::cout << "Игнатово: Ч from line track " << line_of(*in2, 0.0) << ", ЧД from " << line_of(*in1, 0.0) << ", out of 2 onto "
+                          << line_of(*out2, out2->length) << std::endl;
+                check(line_of(*in2, 0.0) == 2 && line_of(*in1, 0.0) == 1, "Игнатово: Ч from line track 2, ЧД from 1");
+                for (const auto* r : {in2, out2})
+                    for (const auto& j : r->leg.junctions) net->throw_junction(j.junction, j.branch);
+                const auto ch = in2->leg.at(in2->signals.front().distance);
+                check(ch.has_value(), "Игнатово: Ч on its route");
+                if (ch) {
+                    std::size_t turns = 0;
+                    const auto a = drive_ek(ek, *ch, 2000.0, 6000.0, 1, 1, 0.0, "Игнатово, an even train along 2", &turns);
+                    std::set<std::string> shown;
+                    for (const auto& [m, what] : a) shown.insert(what);
+                    // ЧД, ЧМ1, Ч1А, then line 1's 2-1 (was: Ч, ЧМ1, Ч1А, then 2-2 of line 2).
+                    check(shown.contains("ЧД") && shown.contains("ЧМ1") && shown.contains("Ч1А") && shown.contains("2-1") && !shown.contains("Ч") &&
+                              !shown.contains("ЧМ2") && !shown.contains("Ч2А") && !shown.contains("2-2") && !shown.contains("без ЭК"),
+                          "Игнатово, an even train along 2 with 1 entered: the ЭК from ЧД along 1 (ЧМ1, Ч1А) out onto line track 1 (2-1)");
+                    check(turns == 0, "Игнатово, 1 entered: no switch limits on the ЭК's way (" + std::to_string(turns) + ")");
+                    std::size_t own = 0;
+                    (void)drive_ek(ek, *ch, 2000.0, 6000.0, 2, 2, 0.0, "Игнатово, an even train along 2", &own);
+                    check(own == 0, "Игнатово, 2 entered: no switch limits on the ЭК's way (" + std::to_string(own) + ")");
                 }
             }
         } else {

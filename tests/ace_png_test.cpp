@@ -93,6 +93,22 @@ void png_tests() {
     // 16-bit grey: the high byte.
     const auto grey = decode_png(make_png(2, 1, 16, 0, {std::string("\x12\x34\xAB\xCD", 4)}));
     check(grey.ok() && grey.image->pixels[0] == 0x12 && grey.image->pixels[4] == 0xAB && grey.image->pixels[7] == 255, "16-bit grey");
+    check(grey.ok() && grey.image->grey16 == std::vector<std::uint16_t>{0x1234, 0xABCD}, "16-bit grey kept whole");
+    {
+        // A terrain's heights: 16-bit grey written and read back exactly.
+        std::vector<std::uint16_t> heights(53 * 31);
+        for (std::size_t i = 0; i < heights.size(); ++i) heights[i] = static_cast<std::uint16_t>((i * 2654435761u) >> 7);
+        const auto png = encode_png_grey16(53, 31, heights);
+        const auto read = decode_png(png);
+        check(read.ok() && read.image->width == 53 && read.image->height == 31 && read.image->grey16 == heights,
+              "16-bit grey written and read back");
+        check(read.ok() && read.image->pixels[4] == static_cast<std::uint8_t>(heights[1] >> 8), "16-bit grey's RGBA its high byte");
+        check(encode_png_grey16(3, 3, heights).empty(), "16-bit grey of the wrong size refused");
+        const auto eight = decode_png(make_png(2, 1, 8, 0, {std::string("\x00\xFF", 2)}));
+        check(eight.ok() && eight.image->grey16 == std::vector<std::uint16_t>{0, 65535}, "8-bit grey stretched to 16");
+        const auto colour = decode_png(encode_png(1, 1, {1, 2, 3, 4}));
+        check(colour.ok() && colour.image->grey16.empty(), "a colour PNG has no 16-bit grey");
+    }
 
     // Adam7: an 8 x 8 RGBA image in its seven passes.
     const auto image = noise(8, 8, 2);

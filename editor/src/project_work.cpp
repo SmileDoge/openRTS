@@ -155,6 +155,7 @@ DropResult copy_dropped(const std::vector<fs::path>& files, const fs::path& fold
 ProjectWork::~ProjectWork() {
     cancel_ = true;
     watcher_.reset();
+    terrain_watcher_.reset();
 }
 
 void ProjectWork::say(std::string line) {
@@ -188,6 +189,7 @@ void ProjectWork::close() {
     cancel_ = false;
     running_ = false;
     watcher_.reset();
+    terrain_watcher_.reset();
     project_.reset();
     const std::lock_guard lock(mutex_);
     report_.reset();
@@ -219,6 +221,24 @@ void ProjectWork::watch() {
         },
         error);
     if (!watcher_) say(trf("the project's folder is not watched (%s): build with Ctrl+B", error.c_str()));
+    // Terrain/: a tile's description or one of its images edited elsewhere
+    // builds the tile again (project/build.hpp, the terrain rule).
+    std::error_code ec;
+    if (!fs::is_directory(project_->terrain(), ec)) return;
+    terrain_watcher_ = core::detail::DirectoryWatcher::create(
+        project_->terrain(),
+        [this](const core::detail::WatchEvent& event) {
+            const std::lock_guard lock(mutex_);
+            if (event.overflow) {
+                changed_.insert({});
+            } else {
+                const auto relative = "Terrain/" + utf8(event.relative);
+                if (relative.find(".tmp-") != std::string::npos) return;
+                changed_.insert(relative);
+            }
+            last_change_ = std::chrono::steady_clock::now();
+        },
+        error);
 }
 
 void ProjectWork::build(std::vector<std::string> only, const bool rebuild) {

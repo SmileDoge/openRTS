@@ -885,7 +885,15 @@ built, against the proposal below:
   - not at an engine whose driver's valve works the pipe: after I the
     valve lets an overcharge out fast there. The 4.5 atm for the same
     reason: a ВЛ10's sections let an overcharge out from 8.7 to 5.1 in a
-    second and went into emergency (`tests/data/vl10_compressor_dc.script`).
+    second and went into emergency (`tests/data/vl10_compressor_dc.script`);
+  - not by its own car's quick service: a 292 draws its КДР
+    (0.02-0.025 MPa, Крылов §31) as its service application starts, and
+    the chamber goes down with it. Until 2026-12-09 every 292 of a
+    passenger train drew it at once, the chamber took that for a fast
+    fall, and a service step of 0.5 atm or deeper put the train into
+    emergency from the tail (testers: a 2ТЭ10М with 19 passenger cars;
+    `test_passenger_service_steps`). The neighbours' draws still come
+    along the pipe.
 
   The fall comes on from the tail: on 17 cars with 292s
   (`tests/train_test.cpp`) the last car fires first, 16 of 17 fire, 3

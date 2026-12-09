@@ -345,9 +345,11 @@ same pre-pass depth, the same TLAS and cut-outs (the shared part:
   reflection: times the sky seen itself (a cab's walls reflect the cab,
   neither the sky nor the ground). Not the light indoors
   (`indoor_light`) and the ground's bounce: they stand for the light the
-  walls and the ground throw back, the next step's. Not the cut-outs
-  (`alpha_test`) and glass: a tree's crossed planes hid the sky from each
-  other (and past the masks' 60 m they are solid), its crown near black.
+  walls and the ground throw back, the next step's. Not glass and not
+  foliage: a tree's crossed planes hid the sky from each other (and past
+  the masks' 60 m they are solid), its crown near black. Until 2026-12-09
+  no cut-out (`alpha_test`) took it; now a mostly opaque one does
+  ("Cut-outs lit as opaque").
 - `--effects ...,sky2` (sky1, sky2, sky4); `--effects ...,show-ao` shows
   the occlusion with the sky seen.
 
@@ -476,7 +478,7 @@ lit floor a cab's desk; the light takes the colour of what it came from.
 - The light of the kept frame has the last frame's light thrown back in
   it: the bounces add up frame by frame (many bounces, one ray each).
 - The main pass adds it to the sky's light (times the material's
-  occlusion map; not the cut-outs and glass, as the sky seen). It takes
+  occlusion map; not foliage and glass, as the sky seen). It takes
   the place of the ground's bounce (`ground_bounce`); the cab's daylight
   (`indoor_light`) stays: a cab's walls lit by its windows alone are darker
   than liked.
@@ -731,9 +733,64 @@ medians):
 - A pole beside a ВЛ80с whose side the camera never saw: 1 % brighter and
   a little greener with the side's material than with a grey's. By day
   the light thrown back is a small part of the sun's and the sky's.
-- Cut-outs take no light thrown back (`blended || alpha_test` in the main
-  pass), so ballast drawn with an alpha test shows none of it.
+- Cut-outs took no light thrown back (`blended || alpha_test` in the main
+  pass), so ballast drawn with an alpha test showed none of it; since
+  2026-12-09 the mostly opaque ones do ("Cut-outs lit as opaque").
 - 142 tests passed; no WebGPU error.
+
+## Cut-outs lit as opaque (2026-12-09)
+
+No cut-out (alpha test) took the sky seen by rays or the light thrown
+back: the main pass left both out for every `alpha_test` pipeline. The
+rays were traced for those pixels all the same (the pre-pass writes a
+cut-out's depth); only the main pass threw them away. So ballast,
+sleepers, platforms and a locomotive's cut-out parts stayed lit as in the
+open under a train or a canopy, and at night took none of the lamps' light
+thrown back.
+
+Now a cut-out takes them when its texture keeps most of its own surface:
+
+- At load, `formats::kept_inside` reads the texture's alpha inside each
+  triangle (points of the R2 sequence folded into it: 10 on a small one,
+  up to 528 on one stretched over the texture repeated, a point every 4
+  texels or so; a grid's points fell on the same texel of every repeat)
+  and takes the triangles' mean.
+- At `formats::cut_out_lit_as_solid` (0.78) or more the draw's
+  `cut_out.x` is 1 (`MaterialUniform`, 256 bytes a draw, was 240) and the
+  main pass (`lit_as_opaque()`, `model/interface.wgsl`) treats it as an
+  opaque surface. A branch for the draw, not a `select`: under it the
+  reads are left out.
+- Kuban: trees, bushes, grass and lattice masts keep 0.05 to 0.68, rails
+  0.48 to 0.74, a ВЛ80с's bogie 0.81 to 0.90, sleepers 0.96 to 0.99, the
+  ВЛ80с's other cut-out parts, buses and houses mostly 0.85 to 1.
+- Foliage stays out: a tree's crossed cards hide the sky from each other,
+  its crown went near black. So do rails: with 0.75 some rail pieces
+  passed and their heads went white in dashes under the station's lamps
+  at night, being one or two pixels wide, too thin for the rays' normals
+  worked out from depth.
+- `--effects ...,show-ao` shows the same. `OPENRTS_RAY_CUTOUT_LOG=1`
+  prints each cut-out's share ("kept inside") and whether it is lit as
+  solid.
+- Measured (Kuban, 1280×720, RTX 4070 Ti SUPER, uncapped, DLSS and TAA
+  off, three rounds each, the median; ms, before → after):
+
+  | scene | frame | main pass | sky by rays | denoiser |
+  |---|---|---|---|---|
+  | under a ВЛ80с, day, DX12 | 3.97 → 4.07 | 1.34 → 1.47 | 1.01 → 1.00 | 0.56 → 0.56 |
+  | beside it, day, DX12 | 3.86 → 4.00 | 1.50 → 1.58 | 0.78 → 0.86 | 0.58 → 0.56 |
+  | beside it, night, DX12 | 3.85 → 3.93 | 1.60 → 1.56 | 0.77 → 0.89 | 0.50 → 0.56 |
+  | forest, DX12 | 3.44 → 3.55 | 1.04 → 1.11 | 0.86 → 0.86 | 0.54 → 0.54 |
+  | forest, Vulkan | 3.26 → 3.36 | 1.10 → 1.15 | 0.75 → 0.75 | 0.43 → 0.43 |
+  | station at night, DX12 | 3.35 → 3.65 | 1.08 → 1.28 | 0.70 → 0.76 | 0.58 → 0.73 |
+  | station at night, Vulkan | 2.90 → 3.55 | 1.03 → 1.46 | 0.66 → 0.66 | 0.45 → 0.46 |
+
+  The main pass pays for the reads on the cut-outs now lit: at the station
+  365 of 853 cut-out draws, sleepers most of them, so +0.2 ms (DX12) and
+  +0.44 (Vulkan) there; the forest's foliage stays out (+0.05). The
+  pictures: under the train 0.330 → 0.320 of mean luma (the sleepers and
+  the bogies under it darker), at night 0.092 → 0.100 and the station
+  0.089 → 0.100 (the lamps' light thrown back on sleepers and
+  platforms), the forest the same.
 
 ## Next
 

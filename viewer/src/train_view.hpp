@@ -49,6 +49,7 @@
 #include <openrts/renderer/route_streamer.hpp>
 #include <openrts/renderer/light_shafts.hpp>
 #include <openrts/renderer/scene_effects.hpp>
+#include <openrts/assets/height_field.hpp>
 #include <openrts/formats/terrain.hpp>
 #include <openrts/simulation/auto_driver.hpp>
 #include <openrts/simulation/dispatcher.hpp>
@@ -1409,7 +1410,8 @@ private:
     std::shared_ptr<const core::Vfs> vfs_;
     core::VirtualPath route_;
     formats::RoutePosition origin_;
-    mutable std::unordered_map<std::int64_t, std::unique_ptr<formats::TerrainTile>> terrain_;
+    // The ground under a point (ground_height), made on its first use.
+    mutable std::unique_ptr<assets::HeightField> ground_;
     const std::vector<renderer::StreamedInstance>* obstacles_ = nullptr;
     simulation::TrackNetwork* network_ = nullptr;
     std::string consist_;

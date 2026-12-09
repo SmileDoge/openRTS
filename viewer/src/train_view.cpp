@@ -1,6 +1,7 @@
 #ifdef OPENRTS_HAS_WGPU
 #include "train_view.hpp"
 
+#include <openrts/assets/height_field.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include "cargo_view.hpp"
 
@@ -7075,30 +7076,12 @@ std::optional<float> TrainView::ground_height(const glm::vec3& point) const {
     const double absolute_z = static_cast<double>(origin_.tile_z) * simulation::tile_size + origin_.z + point.z;
     const auto tile_x = static_cast<std::int32_t>(std::floor((absolute_x + simulation::tile_size * 0.5) / simulation::tile_size));
     const auto tile_z = static_cast<std::int32_t>(std::floor((absolute_z + simulation::tile_size * 0.5) / simulation::tile_size));
-    const auto key = (static_cast<std::int64_t>(tile_x) << 32) ^ static_cast<std::uint32_t>(tile_z);
-    auto found = terrain_.find(key);
-    if (found == terrain_.end()) {
-        auto tile = std::make_unique<formats::TerrainTile>(formats::load_terrain_tile(*vfs_, route_.resolve("TILES").value_or(route_), tile_x, tile_z));
-        if (!tile->ok() || tile->sample_count < 2) tile.reset();
-        found = terrain_.emplace(key, std::move(tile)).first;
-    }
-    const auto* tile = found->second.get();
-    if (!tile) return std::nullopt;
-    const double x = absolute_x - static_cast<double>(tile_x) * simulation::tile_size;
-    const double z = absolute_z - static_cast<double>(tile_z) * simulation::tile_size;
-    const double half = static_cast<double>(tile->sample_count) * tile->sample_size * 0.5;
-    const double column = (x + half) / tile->sample_size;
-    const double row = (half - z) / tile->sample_size;
-    const auto last = static_cast<double>(tile->sample_count - 1);
-    const double c = std::clamp(column, 0.0, last);
-    const double r = std::clamp(row, 0.0, last);
-    const auto c0 = static_cast<std::uint32_t>((std::min)(std::floor(c), last - 1.0));
-    const auto r0 = static_cast<std::uint32_t>((std::min)(std::floor(r), last - 1.0));
-    const auto fc = static_cast<float>(c - c0);
-    const auto fr = static_cast<float>(r - r0);
-    const float top = tile->height(r0, c0) * (1.0f - fc) + tile->height(r0, c0 + 1) * fc;
-    const float bottom = tile->height(r0 + 1, c0) * (1.0f - fc) + tile->height(r0 + 1, c0 + 1) * fc;
-    return top * (1.0f - fr) + bottom * fr - static_cast<float>(origin_.y);
+    // On the terrain's own triangles (assets::HeightField), as it is drawn.
+    if (!ground_) ground_ = std::make_unique<assets::HeightField>(assets::HeightField::route_tiles(*vfs_, route_));
+    const auto height = ground_->height(tile_x, tile_z, absolute_x - static_cast<double>(tile_x) * simulation::tile_size,
+                                        absolute_z - static_cast<double>(tile_z) * simulation::tile_size);
+    if (!height) return std::nullopt;
+    return *height - static_cast<float>(origin_.y);
 }
 
 // A car slid off the track: on along the line it left by, folded about its

@@ -3,7 +3,8 @@
 Status: a plan (2026-12-05); built: stage 1, the shell (2026-12-05);
 stage 2: 2.1, the `scene` module (2026-12-05, with the reflection, step 1
 of the common order in `roadmap.md` §9), 2.2–2.5 (2026-12-08); 3.1,
-objects (2026-12-08). Each has "Built" under it. The order in which openRTS's
+objects (2026-12-08); 3.2, the terrain tile's format and the height
+sampler (2026-12-09; its renderer not yet). Each has "Built" under it. The order in which openRTS's
 map editor is built, on the design in `scene.md` (objects and components,
 scenes in JSON5) and `assets.md` (assets, importing, building). Each stage
 is coded when the user says so. `scene.md`, `assets.md`, `roadmap.md`,
@@ -929,11 +930,12 @@ build writes them back as the shape's lamps where the model is MSTS's.
 - `Terrain/<x>_<z>.terrain.json5`: floor, step, layers, water;
 - `.height.png`, 16-bit grey;
 - `.splat0.png` and `.splat1.png`;
-- `.holes.png`.
+- `.holes.png`;
+- `.water.png` (added 2026-12-09: the water's cells).
 
 They can be edited in other programs too, and reload while the game runs.
-`formats/png_file` learns to read and write 16-bit grey; now it turns 16
-bits into 8.
+`formats/png_file` reads and writes 16-bit grey (2026-12-09; it turned 16
+bits into 8).
 
 **A built `terrain_tile`:** heights in zstd, a min/max tree, holes,
 weights, the layer table, the patch layer.
@@ -960,10 +962,45 @@ height, the normal and where a ray hits.
 
 **Tests:**
 - an MSTS tile turned into openRTS's own: `HeightField` at 10^5 random
-  points matches `TerrainHeights::at` within 1 mm;
+  points matches `TerrainHeights::at` within half a height step (5 mm;
+  1 mm was asked, more than 1 cm steps can hold);
 - neighbours' shared edges are equal;
 - PNG16 goes there and back;
 - a capture of the CDLOD morphing seams.
+
+**Built 2026-12-09 (the format and the sampler; the CDLOD renderer
+not yet):**
+- `assets/terrain_tile.*`: `TerrainTile` as above; `set_terrain_heights`
+  picks the floor and step from metres; the min/max tree (16 x 16 leaves
+  of 64 cells, 5 levels), updated for an edit's rectangle alone; the
+  container (`HEAD`, `HGHT`, `MNMX`, `HOLE`, `LAYR`, `WGT0`, `WGT1`,
+  `WATR`, `PSHD`, `PTCH`); `import_terrain_tile` reads
+  `<x>_<z>.terrain.json5` (`format: "openrts-terrain/1"`, `floor`,
+  `step`, `layers` of `{ material, tiling, height_blend }`, `water: {
+  heights }` south-west, south-east, north-east, north-west as MSTS keeps
+  them, `patches: { per_side, shaders, list }`) with its images, a cell
+  over 127 in `.holes.png` a hole, in `.water.png` water;
+  `terrain_tile_sources` writes them back the same.
+- `assets/height_field.*`: `HeightField` over MSTS's tiles, openRTS's own
+  (`Terrain/<x>_<z>.terrain.json5.orc` of a built route first) or any
+  loader: the height, the normal, a ray's hit, samples past a tile's edges
+  into its neighbours' (a neighbour of another grid by its own
+  triangles); safe from several threads. The renderer's
+  `TerrainHeights` (transfers, forests), `TrainView::ground_height`
+  (bilinear until now: people's feet a little off the drawn ground) and
+  `start_ground_height` (the nearest sample) are it now.
+- The 2 m checkerboard has MSTS's 8 m diagonals as its edges (along an
+  8 m cell's diagonal the 2 m cells take the same diagonal), so an MSTS
+  tile turned into openRTS's own is the same ground but for the step.
+- The build: `Terrain/<x>_<z>.terrain.json5` →
+  `Terrain/<x>_<z>.terrain.json5.orc`, its images part of its key; a
+  changed image builds its tile (the partial build names it). The editor
+  watches `Terrain/` beside `Content/`.
+- Tests: `terrain_tile` (the floor and step, the min/max tree and an
+  edit's, the container and the sources there and back, the rule against
+  the renderer's old one at 10^5 points, an MSTS tile as openRTS's own to
+  5 mm, shared edges, normals, rays, holes), `ace_png` (16-bit grey),
+  `project_build` (the terrain rule).
 
 ### 3.3 Terrain tools
 

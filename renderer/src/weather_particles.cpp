@@ -8,13 +8,20 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/matrix.hpp>
+#include <glm/vector_relational.hpp>
 #include "shader_code.hpp"
 #include "snow_air.hpp"
 
 namespace openrts::renderer {
 
 namespace {
+
+// The trains' cars round the eye no snow falls inside (WeatherParticles::cars):
+// the nearest so many.
+constexpr std::size_t max_cars = 8;
 
 struct Uniform {
     glm::mat4 view_projection;
@@ -34,6 +41,18 @@ struct Uniform {
     // x 1: snow in the wind's eddies (the flakes kept); y 1: the drifting
     // snow drawn, z its first particle, w its strength.
     float mode[4];
+    // The ground round the eye (WeatherParticles::ground): x, y its first
+    // point (scene x, z), z its step, w 1: there is one; its heights.
+    float ground[4];
+    float ground_heights[WeatherParticles::ground_side * WeatherParticles::ground_side];
+    // The cars none fall inside: x how many; each from the scene into the
+    // car's own space and its box there.
+    float car_count[4];
+    struct Car {
+        glm::mat4 to_local;
+        float low[4];
+        float high[4];
+    } cars[max_cars];
 };
 
 // weather_flow.wgsl's Flow.
@@ -543,6 +562,42 @@ WeatherParticleRenderer::WeatherParticleRenderer(const WGPUDevice device, const 
 
 WeatherParticleRenderer::~WeatherParticleRenderer() = default;
 
+void update_weather_ground(WeatherParticles& weather, const std::function<std::optional<float>(float x, float z)>& height) {
+    auto& g = weather.ground;
+    if (!height) {
+        g.valid = false;
+        return;
+    }
+    // Over the box of the drops drawn (rain's is wider), a step past its edge
+    // each way: whole steps of the scene, so the grid stays still under the
+    // flakes as the eye moves.
+    constexpr int side = WeatherParticles::ground_side;
+    const auto half = box_half(weather.snow || WeatherParticleRenderer::count(weather.amount, weather.snow) == 0);
+    const float step = 2.0f * half.x / static_cast<float>(side - 3);
+    const glm::ivec2 first{static_cast<int>(std::floor((weather.eye.x - half.x) / step)) - 1,
+                           static_cast<int>(std::floor((weather.eye.z - half.x) / step)) - 1};
+    const bool same = g.valid && g.step == step && g.shift == weather.origin_shift;
+    if (same && g.first == first) return;
+    std::array<float, side * side> heights{};
+    for (int r = 0; r < side; ++r) {
+        for (int c = 0; c < side; ++c) {
+            // Kept from the last grid where it reaches.
+            const int r0 = r + first.y - g.first.y, c0 = c + first.x - g.first.x;
+            if (same && r0 >= 0 && r0 < side && c0 >= 0 && c0 < side) {
+                heights[r * side + c] = g.heights[r0 * side + c0];
+                continue;
+            }
+            const auto h = height(static_cast<float>(first.x + c) * step, static_cast<float>(first.y + r) * step);
+            heights[r * side + c] = h ? *h : -1e30f;
+        }
+    }
+    g.heights = heights;
+    g.first = first;
+    g.step = step;
+    g.shift = weather.origin_shift;
+    g.valid = true;
+}
+
 bool WeatherParticleRenderer::ready() const noexcept {
     return impl_->pipeline && impl_->group;
 }
@@ -813,6 +868,52 @@ void WeatherParticleRenderer::render(const WGPURenderPassEncoder pass, const glm
             for (int k = 0; k < 4; ++k) u.lamps[i][r][k] = rows[r][k];
     }
     u.lamp_count[0] = static_cast<float>(lamps);
+    // The ground round the eye, as update_weather_ground took it.
+    if (const auto& g = weather.ground; g.valid && g.shift == weather.origin_shift) {
+        u.ground[0] = static_cast<float>(g.first.x) * g.step;
+        u.ground[1] = static_cast<float>(g.first.y) * g.step;
+        u.ground[2] = g.step;
+        u.ground[3] = 1.0f;
+        std::memcpy(u.ground_heights, g.heights.data(), sizeof(u.ground_heights));
+    }
+    // The cars whose boxes come within the box round the eye, the nearest
+    // first; the one the eye is in left out when he is in its room (the
+    // cab's or salon's box stands for it: the snow just before the
+    // windscreen stays, the car's box reaching on to its buffers).
+    {
+        struct Near {
+            float distance;
+            const MovingCar* car;
+            glm::mat4 to_local;
+        };
+        std::vector<Near> near;
+        const float reach = std::sqrt(2.0f * half.x * half.x + half.y * half.y) + 0.5f;
+        // The room he is in, the eye in it (a camera put elsewhere is not).
+        bool eye_in_room = false;
+        if (weather.has_room) {
+            const glm::vec3 r{weather.to_room * glm::vec4{weather.eye, 1.0f}};
+            eye_in_room = glm::all(glm::greaterThan(r, weather.room_lower - glm::vec3{0.05f}))
+                          && glm::all(glm::lessThan(r, weather.room_upper + glm::vec3{0.05f}));
+        }
+        for (const auto& car : weather.cars) {
+            if (!(car.high.x > car.low.x)) continue;
+            const glm::mat4 to_local = glm::inverse(car.transform);
+            const glm::vec3 eye{to_local * glm::vec4{weather.eye, 1.0f}};
+            const float distance = glm::length(glm::max(glm::max(car.low - eye, eye - car.high), glm::vec3{0.0f}));
+            if (distance > reach || (distance <= 0.0f && eye_in_room)) continue;
+            near.push_back({distance, &car, to_local});
+        }
+        std::sort(near.begin(), near.end(), [](const Near& a, const Near& b) { return a.distance < b.distance; });
+        const auto cars = (std::min)(near.size(), max_cars);
+        for (std::size_t i = 0; i < cars; ++i) {
+            u.cars[i].to_local = near[i].to_local;
+            for (int k = 0; k < 3; ++k) {
+                u.cars[i].low[k] = near[i].car->low[k];
+                u.cars[i].high[k] = near[i].car->high[k];
+            }
+        }
+        u.car_count[0] = static_cast<float>(cars);
+    }
     const auto queue = wgpuDeviceGetQueue(impl.device);
     if (!queue) return;
     wgpuQueueWriteBuffer(queue, impl.uniform, 0, &u, sizeof(u));

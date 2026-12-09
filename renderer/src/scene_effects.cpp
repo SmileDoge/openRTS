@@ -2062,10 +2062,17 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
     frame.horizon = glm::vec4{linear(lighting.fog_colour), lighting.fog_end};
 
     // Lamps by day: the brighter the sun or the sky (linear), the weaker,
-    // down to lamps_in_daylight; as given at night.
+    // down to lamps_in_daylight; as given at night. The sun by what it
+    // gives the ground: little while low (fully from some 11 degrees up).
+    // RTS's tables give a summer's rain a sun of 0.61 at 5:50, its sky
+    // 0.007: by the sun's colour alone the headlights went out at dawn on
+    // a dark track, the drops in their beams still lit (the user
+    // 2026-12-09).
     {
         constexpr glm::vec3 luma{0.2126f, 0.7152f, 0.0722f};
-        const float light = (std::max)(glm::dot(linear(lighting.sun_diffuse), luma), glm::dot(linear(lighting.sun_ambient), luma));
+        const float up = glm::clamp(-glm::normalize(lighting.sun_direction).y / 0.2f, 0.0f, 1.0f);
+        const float sun = glm::dot(linear(lighting.sun_diffuse), luma) * up * up * (3.0f - 2.0f * up);
+        const float light = (std::max)(sun, glm::dot(linear(lighting.sun_ambient), luma));
         const float t = glm::clamp((light - 0.1f) / 0.5f, 0.0f, 1.0f);
         impl.daylight = active ? t * t * (3.0f - 2.0f * t) : 0.0f;
         const float strength = 1.0f - impl.daylight * (1.0f - std::clamp(s.lamps_in_daylight, 0.0f, 1.0f));

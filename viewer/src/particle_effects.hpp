@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <functional>
 #include <optional>
 #include <random>
 #include <span>
@@ -71,6 +72,12 @@ public:
         weather_.origin_shift += glm::dvec3{shift};
         last_eye_ -= shift;
     }
+    // The ground under a scene point (x, z; none: no ground there): no drop
+    // or flake below it (openRTS's look).
+    void set_ground(std::function<std::optional<float>(float x, float z)> ground) { ground_ = std::move(ground); }
+    // The trains' cars as drawn this frame (before render()): none fall
+    // inside them (openRTS's look).
+    void set_cars(std::span<const renderer::MovingCar> cars) { weather_.cars.assign(cars.begin(), cars.end()); }
     // The cab he is in (none fall inside it; openRTS's look).
     void set_room(const std::optional<renderer::LightShaftRoom>& room) {
         weather_.has_room = room.has_value();
@@ -85,7 +92,9 @@ public:
     [[nodiscard]] const renderer::WeatherParticles& weather() const noexcept { return weather_; }
     // The scene's lights: the nearest beams (cones: headlights, searchlights)
     // that reach the box of falling drops around `eye` light them.
-    void set_lamps(const std::vector<renderer::SceneLight>& lights, const glm::vec3& eye);
+    // `strength`: the lamps' by day (SceneEffects stats), their light on the
+    // drops as on the ground.
+    void set_lamps(const std::vector<renderer::SceneLight>& lights, const glm::vec3& eye, float strength = 1.0f);
 
 private:
     std::unique_ptr<renderer::GlowSpriteRenderer> sprites_;
@@ -93,6 +102,7 @@ private:
     // GPU; the eye's velocity (smoothed) and the clock they run on.
     std::unique_ptr<renderer::WeatherParticleRenderer> particles_;
     renderer::WeatherParticles weather_;
+    std::function<std::optional<float>(float, float)> ground_;
     glm::vec3 last_eye_{};
     bool has_eye_ = false;
     bool own_drawn_ = false;

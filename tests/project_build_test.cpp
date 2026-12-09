@@ -5,14 +5,17 @@
 // built with its .sd and loaded back through the VFS.
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
 
 #include <openrts/assets/container.hpp>
+#include <openrts/assets/height_field.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/route_content.hpp>
+#include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
@@ -147,6 +150,63 @@ void build_checks(const fs::path& work) {
     check(r.ok() && r.built == 4, "without Library everything is built again");
 }
 
+// Terrain/ (3.2): a tile's description built with its images, an image
+// changed (a partial build names it) builds its tile again, the height
+// sampler reads the built tile.
+void terrain_checks(const fs::path& work) {
+    std::string error;
+    auto p = *project::create_project(work / "terrain-proj", "Terrain", "Terrain_route", error);
+    write(p.content() / "Terrain_route.trk", "SIMISA@@@@@@@@@@JINX0r1t______\nTr_RouteFile ( RouteID ( Terrain_route ) )\n");
+    auto tile = assets::flat_terrain_tile(3, -2, 150.0);
+    tile.layers = {{.material = "MATERIALS/grass.material.json5"}};
+    const auto sources = assets::terrain_tile_sources(tile);
+    write(p.terrain() / "3_-2.terrain.json5", sources.description);
+    for (const auto& [name, bytes] : sources.files) write(p.terrain() / name, bytes);
+    // A .terrain.json5 among the content is carried as any file.
+    write(p.content() / "notes" / "old.terrain.json5", "{}");
+    const auto out = work / "terrain-out" / "Terrain_route";
+    project::BuildOptions options{.output = out, .jobs = 2, .version = "test"};
+    auto r = project::build_project(p, options);
+    check(r.ok() && count(r, project::SourceState::State::built) == 1 && fs::exists(out / "Terrain" / "3_-2.terrain.json5.orc") && !fs::exists(out / "Terrain" / "3_-2.height.png"),
+          "a terrain tile built, its images not carried: " + r.error + " (" + std::to_string(r.built) + " built, " + std::to_string(r.failed) + " failed" +
+              [&] {
+                  std::string all;
+                  for (const auto& s : r.sources) all += "; " + s.source + " " + std::to_string(static_cast<int>(s.state)) + " " + s.message;
+                  return all;
+              }() + ")");
+    check(fs::exists(out / "notes" / "old.terrain.json5"), "a .terrain.json5 outside Terrain/ carried");
+    {
+        std::string e;
+        const auto c = assets::read_container(read(out / "Terrain" / "3_-2.terrain.json5.orc"), e);
+        const auto t = c ? assets::terrain_tile_from_container(*c, e) : std::nullopt;
+        check(t && t->tile_x == 3 && t->tile_z == -2 && t->layers.size() == 1 && std::abs(t->height(7, 9) - 150.0f) < 0.006f, "the built tile read: " + e);
+    }
+    r = project::build_project(p, options);
+    check(r.built == 0, "a terrain tile unchanged is skipped");
+    // Its heights edited elsewhere (25 m up, the same floor in the
+    // description): the image named, the tile built again.
+    tile.heights.assign(tile.heights.size(), 2500);
+    write(p.terrain() / "3_-2.height.png", assets::terrain_tile_sources(tile).files.at("3_-2.height.png"));
+    options.only = {"Terrain/3_-2.height.png"};
+    r = project::build_project(p, options);
+    check(r.built == 1 && r.sources.size() == 1, "a terrain image changed builds its tile (" + std::to_string(r.built) + ")");
+    options.only.clear();
+    // The sampler on the built route (its own tile; MSTS's TILES where none).
+    {
+        core::Vfs vfs;
+        vfs.mount_directory(out);
+        vfs.build_index();
+        const assets::HeightField ground(assets::HeightField::route_tiles(vfs, core::VirtualPath{}));
+        const auto h = ground.height(3, -2, 10.0, -20.0);
+        check(h && std::abs(*h - 175.0f) < 0.006f, "the sampler reads the built tile");
+        check(!ground.height(4, -2, 10.0, -20.0), "no ground where there is no tile");
+    }
+    // A broken image: the tile fails, its last output stays.
+    write(p.terrain() / "3_-2.height.png", "not a png");
+    r = project::build_project(p, options);
+    check(r.failed == 1 && fs::exists(out / "Terrain" / "3_-2.terrain.json5.orc"), "a broken terrain image fails its tile, the last output kept");
+}
+
 // A glTF's axes (3.1): mirrored unless its settings say.
 void import_settings_checks() {
     std::string error;
@@ -260,6 +320,7 @@ int main(const int argc, char* argv[]) {
     fs::create_directories(work);
     project_file_checks(work);
     build_checks(work);
+    terrain_checks(work);
     atomic_checks(work);
     import_settings_checks();
     mount_checks(work);

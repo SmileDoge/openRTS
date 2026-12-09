@@ -26,6 +26,7 @@ struct Draw { // as the shading paths' (MaterialUniform)
     maps: vec4<f32>,
     height: vec4<f32>,
     extent: vec4<f32>,
+    cut_out: vec4<f32>,
 };
 struct Instance {
     transform: mat4x4<f32>,

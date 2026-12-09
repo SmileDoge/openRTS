@@ -909,7 +909,14 @@ mean change of the frame +14.4 -> +7.0; at night unchanged. Since
 2026-11-15 the cab's and salon's lamps keep at least half of it by day
 (`Effects.lamps.z`, `cab_lamps_in_daylight` 0.5): with the setting at 0 a
 cab's lights did nothing in the day (testers, the VL80t's "bright cab
-light").
+light"). Since 2026-12-09 the sun counts by what it gives the ground: its
+luma times smoothstep over its height's sine 0..0.2 (some 11.5°). RTS's
+summer rain gives a sun of 0.61 at 5:50, 2.8° under the horizon, its sky
+0.007: by the sun's colour alone the headlights went out at dawn on a dark
+track. Now they are whole until the sun is up and fade by 6:30 (8°). The
+drops and flakes in a beam take the same strength (`SceneInput::
+lamp_strength`, the last frame's): by day they are no longer lit where the
+ground is not.
 
 ### Lamp shadows
 

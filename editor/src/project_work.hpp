@@ -123,6 +123,8 @@ private:
     std::set<std::string> changed_; // since the last partial build (watcher thread)
     std::chrono::steady_clock::time_point last_change_{};
     std::unique_ptr<core::detail::DirectoryWatcher> watcher_;
+    // Terrain/'s (its tiles' descriptions and images, "Terrain/..." names).
+    std::unique_ptr<core::detail::DirectoryWatcher> terrain_watcher_;
     std::vector<std::string> pending_; // a build asked while one ran
 
     // Dropped files waiting for an answer about a taken name.

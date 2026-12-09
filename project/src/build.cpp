@@ -15,6 +15,7 @@
 #include <openrts/assets/container.hpp>
 #include <openrts/assets/gltf_import.hpp>
 #include <openrts/assets/msts_shape_import.hpp>
+#include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/zip_archive.hpp>
@@ -197,6 +198,7 @@ Rule rule_for(const fs::path& file) {
     const auto name = lower(utf8(file.filename()));
     if (ends_with(name, settings_suffix)) return Rule::settings;
     if (ends_with(name, ".scene.json5")) return Rule::scene;
+    if (ends_with(name, ".terrain.json5")) return Rule::terrain;
     const auto extension = lower(utf8(file.extension()));
     if (extension == ".s" || extension == ".gltf" || extension == ".glb") return Rule::model;
     if (extension == ".ace" || extension == ".png" || extension == ".bmp" || extension == ".tga" || extension == ".jpg" || extension == ".jpeg")
@@ -375,15 +377,21 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     std::vector<Job> jobs;
     std::map<std::string, std::string> settings_text; // by the source they belong to (lower case)
     std::set<std::string> present;
-    // Content/ as the route's folder; Scenes/ under Scenes/ (scenes only).
-    for (const auto& [root, prefix] : {std::pair{content, std::string()}, std::pair{project.scenes(), std::string("Scenes/")}})
+    // Content/ as the route's folder; Scenes/ under Scenes/ (scenes only),
+    // Terrain/ under Terrain/ (its tiles' descriptions: their images are
+    // read with them).
+    for (const auto& [root, prefix] : {std::pair{content, std::string()}, std::pair{project.scenes(), std::string("Scenes/")},
+                                       std::pair{project.terrain(), std::string("Terrain/")}})
     for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
          fs::exists(root) && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
         const auto relative = prefix + utf8(fs::relative(it->path(), root, ec));
         if (relative.size() == prefix.size() || relative.find(".tmp-") != std::string::npos) continue;
-        const auto rule = rule_for(it->path());
-        if (!prefix.empty() && rule != Rule::scene) continue;
+        auto rule = rule_for(it->path());
+        if (prefix == "Scenes/" && rule != Rule::scene) continue;
+        if (prefix == "Terrain/" && rule != Rule::terrain) continue;
+        // A ".terrain.json5" elsewhere is a file like any other.
+        if (prefix != "Terrain/" && rule == Rule::terrain) rule = Rule::copy;
         if (rule == Rule::settings) {
             if (auto text = read_file(it->path())) {
                 const auto target = lower(relative.substr(0, relative.size() - std::string(settings_suffix).size()));
@@ -407,6 +415,12 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                     if (slash == std::string::npos) break;
                     folder.resize(slash);
                     if (only.contains(folder)) return true;
+                }
+                // A terrain tile's image changed: its tile.
+                if (job.rule == Rule::terrain) {
+                    const auto stem = job.source.substr(0, job.source.size() - std::string(".terrain.json5").size());
+                    for (const char* suffix : terrain_image_suffixes)
+                        if (only.contains(stem + suffix)) return true;
                 }
                 return false;
             }())
@@ -476,6 +490,18 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 .add(std::uint64_t{assets::texture_container_version});
         } else if (job.rule == Rule::scene) {
             key.add(std::uint64_t{scene_rule_version});
+        } else if (job.rule == Rule::terrain) {
+            key.add(std::uint64_t{terrain_rule_version})
+                .add(std::uint64_t{assets::terrain_importer_version})
+                .add(std::uint64_t{assets::terrain_tile_container_version});
+            // Its images, there or not.
+            const auto name = utf8(job.file.filename());
+            const auto stem = name.substr(0, name.size() - std::string(".terrain.json5").size());
+            for (const char* suffix : terrain_image_suffixes) {
+                const auto image = job.file.parent_path() / from_utf8(stem + suffix);
+                if (const auto image_bytes = fs::exists(image, ec) ? read_file(image) : std::nullopt) key.add(core::hash128(*image_bytes));
+                else key.add(std::uint64_t{0});
+            }
         } else {
             key.add(std::uint64_t{copy_rule_version});
         }
@@ -614,6 +640,20 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 }
                 extra_output = trk->file;
             }
+        } else if (job.rule == Rule::terrain) {
+            const auto folder = job.file.parent_path();
+            auto imported = assets::import_terrain_tile(*bytes, utf8(job.file.filename()), [&](const std::string_view file) {
+                return read_file(folder / from_utf8(std::string(file)));
+            });
+            if (!imported.ok()) {
+                r.state.state = SourceState::State::failed;
+                r.state.message = imported.error;
+                return r;
+            }
+            auto container = assets::terrain_tile_container(imported.tile);
+            container.key = r.key;
+            written = assets::write_container(container);
+            if (!imported.warnings.empty()) r.state.message = imported.warnings.front();
         } else {
             written = *bytes;
         }

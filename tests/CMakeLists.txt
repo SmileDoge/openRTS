@@ -728,6 +728,12 @@ if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.asset_model COMMAND openrts_asset_model_test "${OPENRTS_TEST_ROOT}")
 endif()
 
+# openRTS's own terrain tile and the height sampler (docs/editor.md 3.2).
+add_executable(openrts_terrain_tile_test terrain_tile_test.cpp)
+openrts_configure_target(openrts_terrain_tile_test)
+target_link_libraries(openrts_terrain_tile_test PRIVATE openrts_assets openrts_formats openrts_core)
+add_test(NAME openrts.terrain_tile COMMAND openrts_terrain_tile_test)
+
 # The glTF importer (docs/editor.md 3.1): a small glTF made by the test.
 add_executable(openrts_gltf_import_test gltf_import_test.cpp)
 openrts_configure_target(openrts_gltf_import_test)

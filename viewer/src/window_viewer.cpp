@@ -5375,6 +5375,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (options.snow_eddies) renderer::snow_eddies() = true;
         if (options.snow_volume) renderer::snow_eddies() = renderer::snow_wind_volume() = true;
         if (options.wind >= 0.0f) renderer::wind_override() = options.wind;
+        frame_input.lamp_strength = effects.stats().lamp_strength;
         scene.update(renderer, camera, scene_clock, frame_input);
 #ifdef OPENRTS_HAS_IMGUI
         // The Play tab shown: the Edit tab's camera kept, moved with the

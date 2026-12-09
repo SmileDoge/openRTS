@@ -438,8 +438,18 @@ sprites) draws its own (`renderer::WeatherParticleRenderer`):
   90–300 m and stay in the air.
 - Both lit by the scene's light, fading in near the eye and out at the
   box's edge, hidden by the cab's walls and a tunnel's roof (depth-tested);
-  none fall inside the cab the eye is in. They stay in the world when the
-  scene's origin moves.
+  none fall inside the cab the eye is in. Since 2026-12-09 none fall
+  inside the trains' cars either (the nearest 8 drawn, by their boxes,
+  fading in over 0.3 m outside them; not the car whose cab or salon the
+  eye is in, its room's box stands for it): seen through the windows
+  and passing out through the walls as the train ran, they were. None fall
+  under the ground: its heights on a 32 × 32 grid over the box
+  (`update_weather_ground`, whole steps, the new rows only), a drop 0.3 m
+  under it hidden; no ground (a tunnel's mouth): none hidden. On the move
+  the streaks fan out from the eye's line by how far aside they are, fully
+  from 1.5 m (by the sign alone the snow split down the middle of the view,
+  the seam going with the head). They stay in the world when the scene's
+  origin moves.
 - **Strength.** "Rain and snow strength": as the weather, drizzle, rain, a
   downpour, the player's own (0.1–3) or a blizzard (3: snow's flakes
   40 000 × the strength, past 2 thickening by 1 + 1.5 × the excess, so
