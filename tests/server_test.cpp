@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include <openrts/formats/cargo.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
@@ -1139,7 +1140,7 @@ void helpers() {
         };
         check(kind_of() == 0, "train 1 STATIC once taken back");
         check(game.set_kind(1, 1, error) && kind_of() == 1, "train 1 made PLAYER where it stands: " + error);
-        check(!game.set_kind(1, 2, error), "TRAFFIC is not given by hand");
+        check(game.set_kind(1, 2, error) && kind_of() == 2, "train 1 made TRAFFIC where it stands (the server drives it): " + error);
         check(game.set_kind(1, 0, error) && kind_of() == 0, "train 1 STATIC again");
     }
     game.tick(now += 0.1);
@@ -3044,6 +3045,10 @@ void car_identity() {
     check(joined.size() == 4 && (joined == ahead || joined == behind), "ids: the coupled train holds both trains' cars in order");
     check(game.car_ids(2).empty() && cars.size() == 4, "ids: train 2 gone into train 1, its cars alive");
 
+    // The window's uncoupling menus name the couplings by the cars' files.
+    const auto names = game.car_names(1);
+    check(names.size() == 4 && std::all_of(names.begin(), names.end(), [](const std::string& n) { return n == "car"; }) && game.car_names(99).empty(),
+          "car names: the files' names, no folder or extension");
     // A cut in the middle (before car 2), then the server couples them back.
     check(game.cut(1, 2, error), "ids: cut in the middle: " + error);
     std::uint32_t part = 0;
@@ -3808,6 +3813,226 @@ void voice_records() {
     std::filesystem::remove_all(folder, removed);
 }
 
+// The industry's statistics through the server (docs/server.md, "Industry
+// statistics"): Alice's openRTS loads a car of the train (0x461C), Bob
+// drives it, the server counts his run from his positions; Bob unloads.
+void industry() {
+    auto network = simulation::straight_test_track(2000.0);
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    check(game.add_train(new_train(car, 1, 500.0, 101), error) == 1u, "industry: a train: " + error);
+    const std::pair<server::ConnectionId, std::u16string> players[] = {{1, u"Alice"}, {2, u"Bob"}};
+    for (const auto& [c, nick] : players) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received(c, P(Package::login), login(nick));
+        take_reply(rec, c);
+        game.received(c, P(Package::openrts_hello), net::encode_openrts_hello());
+        game.received(c, P(Package::snapshot), {});
+        rec.out[c].clear();
+    }
+    check(game.assign(1, "Bob", error), "industry: Bob drives it: " + error);
+    const auto& stats = game.industry();
+    const auto record = [&](const std::string& nick) {
+        const auto found = stats.players().find(nick);
+        return found == stats.players().end() ? server::IndustryRecord{} : found->second;
+    };
+    const auto* coal = formats::CargoKinds().find(std::string_view("coal"));
+    check(coal != nullptr, "industry: RTS's coal");
+    if (!coal) return;
+
+    // Alice pours 60 t of coal into the first car, in two messages.
+    net::OpenrtsCarCargo cargo{.train = 1, .car = 0};
+    cargo.loads.push_back({.cargo = coal->code, .area = 1, .volume = 20.0f, .mass = 20000.0f});
+    game.received(1, P(Package::car_cargo), net::encode_openrts_car_cargo(cargo));
+    cargo.loads[0].mass = 60000.0f;
+    game.received(1, P(Package::car_cargo), net::encode_openrts_car_cargo(cargo));
+    auto alice = record("Alice");
+    check(std::abs(alice.loaded_kg - 60000.0) < 1.0 && alice.cars_loaded == 1 && alice.cargo.contains("coal"),
+          "industry: Alice loaded 60 t of coal into one car");
+
+    // Bob's positions at 10 m/s for 30 s: 300 m with 60 t.
+    simulation::Train ghost({{.definition = &car}, {.definition = &car}});
+    std::string why;
+    check(ghost.place(*network, 1, 500.0, true, &why), "industry: a place: " + why);
+    auto pos = net::position_of(ghost);
+    check(pos.has_value(), "industry: a position");
+    if (!pos) return;
+    pos->speed = 10.0f;
+    for (int step = 0; step < 60; ++step) {
+        if (step % 2 == 0) game.received(2, P(Package::train_pos), net::encode_train_pos(1, *pos));
+        game.tick(now += 0.5);
+    }
+    auto bob = record("Bob");
+    check(bob.cars_moved == 1 && std::abs(bob.tonne_km - 18.0) < 0.5 && std::abs(bob.car_km - 0.3) < 0.01,
+          "industry: Bob moved one loaded car 300 m, 18 tonne-km (" + std::to_string(bob.tonne_km) + ")");
+    check(record("Alice").tonne_km == 0.0, "industry: Alice did not run it");
+
+    // His train stands: no more run, even with time passing.
+    game.received(2, P(Package::train_stands), net::encode_train_id(1));
+    for (int step = 0; step < 10; ++step) game.tick(now += 0.5);
+    check(std::abs(record("Bob").tonne_km - bob.tonne_km) < 1e-9, "industry: a standing train runs nothing");
+
+    // Bob's openRTS empties it.
+    cargo.loads.clear();
+    game.received(2, P(Package::car_cargo), net::encode_openrts_car_cargo(cargo));
+    bob = record("Bob");
+    check(std::abs(bob.unloaded_kg - 60000.0) < 1.0 && bob.cars_unloaded == 1, "industry: Bob unloaded 60 t");
+    const auto text = server::industry_text(game);
+    check(text.find("Alice: loaded 60.0 t (1 cars)") != std::string::npos && text.find("Bob:") != std::string::npos,
+          "industry: the command's table: " + text);
+}
+
+// TRAFFIC trains the server drives (docs/server.md, "Traffic"): one body the
+// way the junctions lie; it stands till told to go (RTS's console's 0x4505
+// too), stops 10 m short of the track's end and of a train standing ahead,
+// sends its place every 0.5 s while it moves, turns, stops when told on the
+// move, takes the console's speed (0x4508), couples when allowed, and is
+// left standing once another kind.
+void traffic() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.consoles = true;
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto run = [&](const double seconds) {
+        for (double t = 0.0; t < seconds; t += 0.05) game.tick(now += 0.05);
+    };
+    // Its rear end (the RTS position's) and speed.
+    struct Place {
+        unsigned node = 0;
+        double offset = 0.0;
+        float speed = 0.0f;
+        [[nodiscard]] std::string text() const {
+            return "node " + std::to_string(node) + " at " + std::to_string(offset) + " m, " + std::to_string(speed) + " m/s";
+        }
+    };
+    const auto place = [&](const std::uint32_t id) {
+        Place p;
+        for (const auto& t : game.trains()) {
+            if (t.id != id) continue;
+            (void)std::sscanf(t.where.c_str(), "node %u at %lf m", &p.node, &p.offset);
+            p.speed = t.speed;
+        }
+        return p;
+    };
+    // A player watching (an openRTS one: in the world without a train), and
+    // the dispatcher's console.
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    game.received(1, P(Package::openrts_hello), net::encode_openrts_hello());
+    game.received(1, P(Package::snapshot), {});
+    game.connected(2, "127.0.0.1:2");
+    game.received(2, P(Package::console_login), login(u"DSP"));
+    take_reply(rec, 2);
+    game.received(2, P(Package::snapshot), {});
+    const auto flag = [&](const std::uint16_t id, const std::uint32_t train, const std::uint8_t value) {
+        net::WireWriter w;
+        w.u32(train);
+        w.u8(value);
+        game.received(2, id, w.data());
+    };
+
+    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u, "traffic: train 1: " + error);
+    check(!game.traffic_go(1, true, error) && error.find("not TRAFFIC") != std::string::npos, "traffic: a STATIC train is not told to go");
+    check(game.set_kind(1, 2, error), "traffic: train 1 made TRAFFIC: " + error);
+    run(2.0);
+    auto s = game.traffic_of(1);
+    check(s && s->driven && !s->going && std::abs(place(1).speed) < 0.01f, "traffic: driven, standing till it is told to go");
+    // RTS's console's "Начать движение".
+    take(rec, 1);
+    flag(P(Package::train_go), 1, 1);
+    s = game.traffic_of(1);
+    check(s && s->going, "traffic: the console's 0x4505 starts it");
+    run(5.0);
+    std::size_t positions = 0, motions = 0;
+    float fastest = 0.0f;
+    for (const auto& g : take(rec, 1)) {
+        if (g.id == P(Package::openrts_train_motion)) ++motions;
+        if (g.id != P(Package::train_pos)) continue;
+        if (const auto pos = net::decode_train_pos(g.body); pos && pos->train == 1) {
+            ++positions;
+            fastest = (std::max)(fastest, std::abs(pos->pos.speed));
+        }
+    }
+    check(positions >= 8 && fastest > 0.5f, "traffic: its place to the players every 0.5 s while it moves: " + std::to_string(positions) + ", " +
+                                                std::to_string(fastest) + " m/s");
+    check(motions >= 40, "traffic: its motion to openRTS players 10 times a second: " + std::to_string(motions));
+    // Along node 1, junction 20 as it lies (branch 0), node 2 to its end:
+    // its front 10 m short of end 11 (node 2's 100 m), its rear 32 m behind.
+    run(70.0);
+    auto p = place(1);
+    check(p.node == 2 && p.offset > 50.0 && p.offset < 62.0 && std::abs(p.speed) < 0.01f, "traffic: stands 10 m short of the track's end: " + p.text());
+    // Turned: rear first back over the junction to node 1, 10 m short of end 10.
+    check(game.traffic_turn(1, error), "traffic: turned: " + error);
+    s = game.traffic_of(1);
+    check(s && s->rear_first, "traffic: goes rear first next");
+    run(90.0);
+    p = place(1);
+    check(p.node == 1 && p.offset > 6.0 && p.offset < 16.0 && std::abs(p.speed) < 0.01f, "traffic: back, 10 m short of the other end: " + p.text());
+    // Its speed by RTS's console (0x4508), to the players too.
+    take(rec, 1);
+    {
+        net::WireWriter w;
+        w.u32(1);
+        w.f32(1.389f);
+        w.f32(5.0f);
+        w.f32(0.5f);
+        w.f32(0.5f);
+        game.received(2, P(Package::train_speed), w.data());
+    }
+    s = game.traffic_of(1);
+    check(s && std::abs(s->top_speed - 5.0f) < 1e-3f && !s->own_speeds, "traffic: the console's 0x4508 sets its top speed");
+    check(has(take(rec, 1), P(Package::train_speed)), "traffic: the players get its speed (0x4508)");
+    // Head first again (0x4506) with a train standing ahead on node 2: it
+    // stops 10 m short of that train's rear, no faster than told.
+    check(game.add_train(new_train(car, 2, 80.0, 102), error) == 2u, "traffic: train 2 ahead: " + error);
+    flag(P(Package::train_reverse), 1, 0);
+    s = game.traffic_of(1);
+    check(s && !s->rear_first, "traffic: the console's 0x4506 turns it back");
+    float top = 0.0f;
+    for (int i = 0; i < 1200; ++i) {
+        run(0.05);
+        top = (std::max)(top, std::abs(place(1).speed));
+    }
+    p = place(1);
+    const auto ahead = place(2);
+    check(top <= 5.05f, "traffic: no faster than its top speed: " + std::to_string(top));
+    check(p.node == 2 && std::abs(p.speed) < 0.01f && ahead.node == 2 && ahead.offset - (p.offset + 32.0) > 6.0 && ahead.offset - (p.offset + 32.0) < 14.0,
+          "traffic: stands short of the train ahead: " + p.text() + ", that train's rear " + ahead.text());
+    // Coupling allowed: it creeps up and takes the cars in.
+    flag(P(Package::train_allow_coupling), 1, 1);
+    check(game.traffic_of(1)->couples, "traffic: the console's 0x4509 allows coupling");
+    run(40.0);
+    const auto listed = game.trains();
+    check(listed.size() == 1 && listed.front().id == 1 && listed.front().cars == 4, "traffic: coupled to the standing train: " +
+                                                                                       std::to_string(listed.size()) + " trains");
+    // Stopped on the move.
+    check(game.traffic_turn(1, error), "traffic: turned again");
+    run(6.0);
+    check(std::abs(place(1).speed) > 0.1f, "traffic: going back");
+    flag(P(Package::train_go), 1, 0);
+    run(20.0);
+    s = game.traffic_of(1);
+    check(s && !s->going && std::abs(place(1).speed) < 0.01f, "traffic: stopped by the console: " + place(1).text());
+    // Another kind: left standing, the server drives it no more.
+    check(game.set_kind(1, 0, error), "traffic: made STATIC: " + error);
+    run(1.0);
+    s = game.traffic_of(1);
+    check(s && !s->driven && !s->going, "traffic: STATIC, not driven");
+}
+
 int main(int argc, char** argv) {
     // The checks read the server's messages in English (they are Russian by
     // default, 2026-12-03).
@@ -3831,6 +4056,8 @@ int main(int argc, char** argv) {
     station_segments();
     segment_waits();
     retarders();
+    industry();
+    traffic();
     hand_route();
     map_routes();
     over_tcp();

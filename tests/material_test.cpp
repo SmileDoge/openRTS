@@ -13,6 +13,7 @@
 #include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/formats/ace_file.hpp>
 #include <openrts/formats/material.hpp>
 #include <openrts/formats/png_file.hpp>
 #include <openrts/formats/shape_binary.hpp>
@@ -141,6 +142,43 @@ void material_checks() {
             const std::vector<float> stretched{0.0f, 0.0f, 10.0f, 0.0f, 0.0f, 1.0f};
             const float on_stretched = kept_inside(stretched, 4, 4, rgba, cut);
             check(on_stretched > 0.4f && on_stretched < 0.6f, "kept inside: a stretched triangle sampled densely (" + std::to_string(on_stretched) + ")");
+        }
+
+        // Thin cuts kept open in the far levels (the ЭП20's key caps over
+        // their backlight, testers 2026-12-09): 64 x 64, every 8th pair of
+        // columns cut away from an opaque texture, then the other way round
+        // (thin opaque lines on a clear one, as foliage).
+        {
+            const std::vector<float> square{0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+            const auto lines = [](const std::uint8_t on, const std::uint8_t off, const int wide) {
+                std::vector<std::uint8_t> rgba(64 * 64 * 4, 255);
+                for (int y = 0; y < 64; ++y) {
+                    for (int x = 0; x < 64; ++x) rgba[(y * 64 + x) * 4 + 3] = x % 8 >= 3 && x % 8 < 3 + wide ? on : off;
+                }
+                return rgba;
+            };
+            const auto cuts = lines(0, 255, 2);
+            const auto cut_levels = formats::build_rgba_mipmaps(64, 64, cuts);
+            const auto lowered = mip_cut_factors(square, 64, 64, cuts, cut_levels, cut);
+            // Level 1: the cuts' columns at 127 (each with an opaque
+            // neighbour), all passing; lowered just under them: 0.3 / 0.5.
+            check(lowered[0] > 140 && lowered[0] < 165, "mip cut: thin cuts closed in level 1 lowered (" + std::to_string(lowered[0]) + ")");
+            // Foliage as RTS's DXT1 files have it: their own levels of one-bit
+            // alpha, the leaves thinning, never closing.
+            const auto leaves = lines(255, 0, 2);
+            auto leaf_levels = formats::build_rgba_mipmaps(64, 64, leaves);
+            for (auto& level : leaf_levels) {
+                for (std::size_t a = 3; a < level.size(); a += 4) level[a] = level[a] > 128 ? 255 : 0;
+            }
+            const auto kept = mip_cut_factors(square, 64, 64, leaves, leaf_levels, cut);
+            check(std::all_of(kept.begin(), kept.end(), [](const std::uint8_t b) { return b == 255; }),
+                  "mip cut: one-bit levels of thin opaque lines (foliage) never lowered");
+            const std::vector<std::uint8_t> solid(64 * 64 * 4, 255);
+            const auto solid_levels = formats::build_rgba_mipmaps(64, 64, solid);
+            const auto none = mip_cut_factors(square, 64, 64, solid, solid_levels, cut);
+            check(std::all_of(none.begin(), none.end(), [](const std::uint8_t b) { return b == 255; }), "mip cut: nothing cut away, nothing lowered");
+            const auto no_levels = mip_cut_factors(square, 64, 64, cuts, {}, cut);
+            check(no_levels[0] == 255, "mip cut: no levels, nothing lowered");
         }
 
         // How RTS's surfaces cast the ray shadows.

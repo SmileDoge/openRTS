@@ -148,6 +148,40 @@ void test_electronic_map() {
     check(klub_ek(off.state), "the map has it again: the ЭК");
 }
 
+// The track's sign put right by the train's direction (testers
+// 2026-12-09): an even train's even track entered НП is ПР after 6 s, not
+// at 5; an odd train's even track ПР becomes НП; its odd one ПР; the
+// direction not known: as entered.
+void test_sign_by_direction() {
+    Rig even;
+    even.ek = {.given = true, .matched = true, .has_target = true, .distance = 500.0f, .parity = 1};
+    even.press(KlubKey::track);
+    even.press(KlubKey::digit, 4);
+    even.press(KlubKey::enter);
+    even.press(KlubKey::digit, 0);
+    even.press(KlubKey::enter);
+    check(even.state.track == 4, "even, 4 entered НП");
+    even.run(5.0f);
+    check(even.state.track == 4, "even, 4 НП: still НП at 5 s");
+    even.run(1.2f);
+    check(even.state.track == (4 | 0x80u), "even, 4 НП: ПР after 6 s");
+    even.run(10.0f);
+    check(even.state.track == (4 | 0x80u), "even, 4: ПР stays");
+    Rig odd;
+    odd.ek = {.given = true, .matched = true, .has_target = true, .distance = 500.0f, .parity = -1};
+    odd.track(4);
+    odd.run(6.5f);
+    check(odd.state.track == 4, "odd, 4 entered ПР: НП after 6 s");
+    odd.track(3);
+    odd.run(6.5f);
+    check(odd.state.track == (3 | 0x80u), "odd, 3 ПР: kept");
+    Rig unknown;
+    unknown.ek = {.given = true, .matched = true, .has_target = true, .distance = 500.0f};
+    unknown.track(4);
+    unknown.run(10.0f);
+    check(unknown.state.track == (4 | 0x80u), "the direction not known: ПР as entered");
+}
+
 // П N ВВОД waits for its признак правильности: the track (and the ЭК's
 // number with it) changes at the second ВВОД (the testers' 2026-11-21);
 // 0 at once.
@@ -567,6 +601,7 @@ int main() {
     test_curve_with_the_ek();
     test_electronic_map();
     test_track_waits_for_its_sign();
+    test_sign_by_direction();
     test_objects_line();
     test_without_the_ek();
     test_vigilance();

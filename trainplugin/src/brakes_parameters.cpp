@@ -87,8 +87,17 @@ BrakesParameters brakes_parameters(const formats::EngineDefinition& engine) {
     const auto not_known = [&](const std::string& name) {
         if (p.unknown.empty()) p.unknown = name;
     };
+    // A name given twice: Brakes.dll looks each up by name and finds the
+    // first. The ТЭМ2s give BR_FLIPCABS 1 and further down 0, and its 254
+    // and 395 go by the 1 (state 2 of the 254 one atm, state 1 of the 395
+    // II; openrts-train-check --dll). Until 2026-12-09 the last counted
+    // here, and the ТЭМ2's 254 worked the wrong way round: its release
+    // braked fully, its last position sprang back (testers).
+    std::vector<std::string> seen;
     for (const auto& parameter : library->parameters) {
         const auto name = core::fold_case(parameter.name);
+        if (std::find(seen.begin(), seen.end(), name) != seen.end()) continue;
+        seen.push_back(name);
         if (name == "trans_sound") p.trans_sound = parameter.value == 1.0f;
         if (!name.starts_with("br_")) continue; // the КЛУБ's and the rest: Brakes.dll's own
         std::size_t digits = name.size();

@@ -419,6 +419,21 @@ void gauges() {
             check(rig.out.lamp_pipe, "418: the ЭПТ switched off, the ДДР lights it again");
         }
         {
+            // The ЭПТ reported on for an engine without it (testers
+            // 2026-12-09, a freight ВЛ10у): none to keep the 418 out.
+            Rig rig = rig418();
+            rig.controls.ep_on = true;
+            rig.air.ep_fitted = false;
+            rig.air.distributor_discharge = true;
+            rig.run(dt);
+            check(rig.out.lamp_pipe, "418: the ЭПТ reported on without the ЭПТ, the ДДР lights it");
+            rig.air.distributor_discharge = false;
+            rig.air.other_sections_418 = true;
+            rig.state.sensor418 = false;
+            rig.run(dt);
+            check(rig.out.lamp_pipe, "418: another section's too, without the ЭПТ");
+        }
+        {
             // Another section's 418 (testers 2026-12-05: a ВЛ80с's Т07 fired
             // the rear section's only): the one lamp in the working cab,
             // but for the ЭПТ switched on; out with that section's.

@@ -507,6 +507,7 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
     demands.emergency = out.emergency;
     demands.pipe_feed = out.feed;
     demands.pipe_direct = out.direct;
+    demands.pipe_running = out.running;
     demands.systems = out.systems;
     if (out.ep_value >= 0.0f) {
         demands.ep_value = out.ep_value;
@@ -626,6 +627,13 @@ std::optional<TrackTraveller> Train::trailing_end() const {
     auto trailing = *impl_->tail;
     trailing.reverse();
     return trailing;
+}
+
+bool Train::rear_leads() const noexcept { return impl_->moving_backward; }
+
+void Train::set_rear_leads(const bool rear) noexcept {
+    impl_->moving_backward = rear;
+    impl_->against = 0.0;
 }
 
 std::optional<TrackTraveller> Train::leading_end() const {

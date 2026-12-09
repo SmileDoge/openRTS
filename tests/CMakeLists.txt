@@ -170,6 +170,13 @@ if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.server_kuban COMMAND openrts_server_test "${OPENRTS_TEST_ROOT}")
 endif()
 
+# The industry's statistics of a network game: loading and unloading by
+# the sender, the loaded cars' runs by the driver, JSON and CSV.
+add_executable(openrts_industry_stats_test industry_stats_test.cpp)
+openrts_configure_target(openrts_industry_stats_test)
+target_link_libraries(openrts_industry_stats_test PRIVATE openrts_server)
+add_test(NAME openrts.industry_stats COMMAND openrts_industry_stats_test)
+
 add_executable(openrts_net_world_test net_world_test.cpp)
 openrts_configure_target(openrts_net_world_test)
 target_link_libraries(openrts_net_world_test PRIVATE openrts_net_world openrts_formats)

@@ -121,6 +121,8 @@ struct EngineDemands {
     // I: the main reservoir feeds the pipe straight, past the relay
     // (ValveOutput::direct).
     bool pipe_direct = false;
+    // I: the УР the relay would follow in II now (ValveOutput::running).
+    float pipe_running = -1.0f;
     // openRTS's cab brake devices in place of a DLL's (cab_brakes.hpp): what
     // they did this step, for the cab's gauges and lamps.
     std::optional<CabBrakeOutput> cab_brakes;
@@ -720,6 +722,12 @@ public:
     [[nodiscard]] std::optional<TrackTraveller> leading_end() const;
     // The other end, facing away from the train.
     [[nodiscard]] std::optional<TrackTraveller> trailing_end() const;
+    // Whether the rear leads (leading_end). Set: that end leads from now on,
+    // as if the train had last moved that way (a traffic driver setting off
+    // the other way, standing: the signals, speed posts and trains ahead are
+    // then that end's from the first metre, not after half a metre).
+    [[nodiscard]] bool rear_leads() const noexcept;
+    void set_rear_leads(bool rear) noexcept;
     [[nodiscard]] TrackNetwork* network() const noexcept { return network_; }
     [[nodiscard]] std::vector<TrainEvent> take_events();
     [[nodiscard]] double speed() const noexcept { return cars_.empty() ? 0.0 : cars_.front().velocity; }

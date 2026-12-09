@@ -11,12 +11,14 @@
 #include <fstream>
 #include <vector>
 #include <iostream>
+#include <map>
 #include <set>
 #include <string>
 
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/route_database.hpp>
+#include <openrts/formats/route_world.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/simulation/electronic_map.hpp>
 #include <openrts/simulation/milepost.hpp>
@@ -60,10 +62,11 @@ struct EkMap {
     formats::RouteDatabase database;
     std::vector<std::int32_t> units;
     std::set<std::uint32_t> normal;
+    std::map<std::uint32_t, simulation::MapSignal> where; // the map's signals by item
     simulation::ElectronicMap map;
 
     EkMap(const core::Vfs& vfs, const core::VirtualPath& route, simulation::TrackNetwork& network)
-        : net(&network), database(formats::load_route_database(vfs, route)), units(formats::rts_signal_units(network.database(), database)) {
+        : net(&network), database(formats::load_route_database(vfs, route)), units(simulation::signal_units_by_item(network, database)) {
         const auto config = formats::load_signal_config(vfs, route);
         const auto& db = network.database();
         std::vector<simulation::MapSignal> signals;
@@ -76,6 +79,7 @@ struct EkMap {
                 const auto* type = config.find_type(item.name);
                 if (!type || type->function != formats::SignalFunction::normal || simulation::shunting_signal_name(name(placed.item))) continue;
                 signals.push_back({.object = placed.item, .node = n, .offset = placed.offset, .forward = item.signal_direction == 0});
+                where[placed.item] = signals.back();
                 normal.insert(placed.item);
             }
         }
@@ -103,7 +107,8 @@ using EkEvents = std::vector<std::pair<double, std::string>>;
 // printed and returned (their m from `at`, < 0 before it). `turns`: the
 // switch limits on the ЭК's way (ElectronicMap::way), summed over the steps.
 EkEvents drive_ek(EkMap& ek, const simulation::TrackLocation& at, const double lead, const double past, const std::uint32_t first,
-                  const std::uint32_t then, const double switch_at, const std::string& title, std::size_t* turns = nullptr) {
+                  const std::uint32_t then, const double switch_at, const std::string& title, std::size_t* turns = nullptr,
+                  const double step = 5.0, const std::uint32_t again = 0, const double again_at = 0.0) {
     EkEvents events;
     auto& net = *ek.net;
     simulation::TrackTraveller t(net, at.node, at.offset, at.forward);
@@ -116,26 +121,45 @@ EkEvents drive_ek(EkMap& ek, const simulation::TrackLocation& at, const double l
     simulation::EkState state;
     std::string last = "?";
     std::string signals_passed;
-    for (double moved = 0.0; moved < back.moved + past; moved += 5.0) {
+    std::vector<std::string> shown; // each event as printed: an unnamed signal by its item, the metres to it then
+    // Steps other than 5 m: the signals passed as the game gives them,
+    // within 1.5 steps ahead (one signal two steps running).
+    const bool game_steps = step != 5.0;
+    const double window = game_steps ? 1.5 * step : 5.0;
+    for (double moved = 0.0; moved < back.moved + past; moved += step) {
         const double here = moved - back.moved;
-        const std::uint32_t entered = here < -switch_at ? first : then;
-        const auto ahead = simulation::look_ahead(net, t.node(), t.offset(), t.forward(), 5.0,
+        // `again` (not 0) entered from `again_at` m past `at` on.
+        const std::uint32_t entered = here < -switch_at ? first : again != 0 && here >= again_at ? again : then;
+        const auto ahead = simulation::look_ahead(net, t.node(), t.offset(), t.forward(), window,
                                                   [](const formats::TrackItem& item) { return item.kind == formats::TrackItemKind::signal; });
         std::vector<std::uint32_t> passed;
         for (const auto& item : ahead.items) {
             const bool facing = (db.items[item.item].signal_direction == 0) == item.facing_forward;
-            if (facing && ek.normal.contains(item.item) && item.distance > 0.0) passed.push_back(item.item);
+            if (facing && ek.normal.contains(item.item) && (game_steps ? item.distance >= 0.0 : item.distance > 0.0)) passed.push_back(item.item);
         }
         for (const auto p : passed) signals_passed += " " + std::to_string(static_cast<int>(here)) + " " + ek.name(p) + ";";
         const auto target = ek.map.update(state, net, t.node(), t.offset(), t.forward(), entered, passed);
         if (turns) *turns += ek.map.way(state, net, t.node(), t.offset(), t.forward(), entered).turns.size();
         const std::string name = !target.matched ? std::string("без ЭК") : target.has_target ? ek.name(target.object) : std::string("-");
-        if (name != last) events.emplace_back(here, name);
+        if (name != last) {
+            events.emplace_back(here, name);
+            // Its back to the train: it faces trains running the other way.
+            std::string back;
+            if (const auto it = target.has_target ? ek.where.find(target.object) : ek.where.end(); it != ek.where.end()) {
+                const auto a = net.point(t.node(), t.offset());
+                const auto b = net.point(it->second.node, it->second.offset);
+                constexpr double pi = 3.14159265358979323846;
+                if (a && b && std::cos((b->heading + (it->second.forward ? 0.0 : pi)) - (a->heading + (t.forward() ? 0.0 : pi))) < 0.0)
+                    back = ", back";
+            }
+            shown.push_back((name.empty() ? "#" + std::to_string(target.object) : name)
+                            + (target.has_target ? " (" + std::to_string(static_cast<int>(target.distance)) + " m" + back + ")" : std::string()));
+        }
         last = name;
-        if (!t.move(5.0).ok()) break;
+        if (!t.move(step).ok()) break;
     }
     std::cout << title << ", " << first << " entered, " << then << " " << switch_at << " m before:";
-    for (const auto& [m, what] : events) std::cout << ' ' << static_cast<int>(m) << ' ' << what << ';';
+    for (std::size_t i = 0; i < events.size(); ++i) std::cout << ' ' << static_cast<int>(events[i].first) << ' ' << shown[i] << ';';
     std::cout << std::endl << "  signals passed:" << signals_passed << std::endl;
     return events;
 }
@@ -184,7 +208,7 @@ int probe(const std::filesystem::path& root, std::string spec) {
     if (!network) return 2;
     const auto database = formats::load_route_database(vfs, *route);
     const auto config = formats::load_signal_config(vfs, *route);
-    const auto probe_units = formats::rts_signal_units(network->database(), database);
+    const auto probe_units = simulation::signal_units_by_item(*network, database);
     std::vector<simulation::MapSignal> signals;
     std::set<std::uint32_t> normal;
     const auto& db = network->database();
@@ -201,9 +225,74 @@ int probe(const std::filesystem::path& root, std::string spec) {
             normal.insert(entry.item);
         }
     }
+    // "units": the route database's signal units within 10 m of each TDB
+    // signal item listed after the number (route|station|units|0|item...).
+    if (part[2] == "units") {
+        // "=<text>": the units whose name holds it, with their TDB items.
+        if (part.size() > 4 && part[4].starts_with("=")) {
+            const auto text = part[4].substr(1);
+            for (std::size_t u = 0; u < database.signal_units.size(); ++u) {
+                if (database.signal_units[u].name.find(text) == std::string::npos) continue;
+                std::cout << "unit " << u << " '" << database.signal_units[u].name << "':";
+                bool any = false;
+                for (std::size_t j = 0; j < probe_units.size(); ++j)
+                    if (probe_units[j] == static_cast<std::int32_t>(u)) {
+                        std::cout << " " << j << " " << db.items[j].name << (normal.contains(static_cast<std::uint32_t>(j)) ? "(normal)" : "");
+                        any = true;
+                    }
+                if (!any) {
+                    // The nearest signal items, and their own unit.
+                    const auto& unit = database.signal_units[u];
+                    std::vector<std::pair<double, std::size_t>> near;
+                    for (std::size_t j = 0; j < db.items.size(); ++j) {
+                        const auto& item = db.items[j];
+                        if (item.kind != formats::TrackItemKind::signal || !item.has_position) continue;
+                        const double dx = (item.tile_x - unit.position.tile_x) * 2048.0 + item.x - unit.position.x;
+                        const double dz = (item.tile_z - unit.position.tile_z) * 2048.0 + item.z - unit.position.z;
+                        const double d = std::sqrt(dx * dx + dz * dz + (item.y - unit.position.y) * (item.y - unit.position.y));
+                        if (d < 60.0) near.emplace_back(d, j);
+                    }
+                    std::sort(near.begin(), near.end());
+                    for (std::size_t m = 0; m < near.size() && m < 3; ++m) {
+                        const auto j = near[m].second;
+                        const auto own = probe_units[j];
+                        std::cout << " [" << j << " " << db.items[j].name << (normal.contains(static_cast<std::uint32_t>(j)) ? "(normal)" : "") << " at "
+                                  << static_cast<int>(near[m].first * 100.0) / 100.0 << " m, its unit "
+                                  << (own >= 0 ? "'" + database.signal_units[static_cast<std::size_t>(own)].name + "'" : std::string("none")) << "]";
+                    }
+                }
+                std::cout << "\n";
+            }
+            return 0;
+        }
+        for (std::size_t k = 4; k < part.size(); ++k) {
+            const auto n = static_cast<std::uint32_t>(std::stoul(part[k]));
+            if (n >= db.items.size()) continue;
+            const auto& item = db.items[n];
+            std::cout << "item " << n << " " << item.name << " matched unit " << (n < probe_units.size() ? probe_units[n] : -1) << ":\n";
+            for (std::size_t u = 0; u < database.signal_units.size(); ++u) {
+                const auto& unit = database.signal_units[u];
+                const double dx = (item.tile_x - unit.position.tile_x) * 2048.0 + item.x - unit.position.x;
+                const double dz = (item.tile_z - unit.position.tile_z) * 2048.0 + item.z - unit.position.z;
+                const double d = std::sqrt(dx * dx + dz * dz + (item.y - unit.position.y) * (item.y - unit.position.y));
+                if (d > 10.0) continue;
+                std::cout << "  unit " << u << " '" << unit.name << "' at " << d << " m; items there:";
+                for (std::size_t j = 0; j < db.items.size(); ++j) {
+                    const auto& other = db.items[j];
+                    if (other.kind != formats::TrackItemKind::signal || !other.has_position || other.tile_x != unit.position.tile_x
+                        || other.tile_z != unit.position.tile_z)
+                        continue;
+                    if (std::abs(other.x - unit.position.x) <= 0.2 && std::abs(other.y - unit.position.y) <= 0.2 && std::abs(other.z - unit.position.z) <= 0.2)
+                        std::cout << " " << j << (normal.contains(static_cast<std::uint32_t>(j)) ? "(normal)" : "");
+                }
+                std::cout << "\n";
+            }
+        }
+        return 0;
+    }
     const simulation::ElectronicMap map(*network, database, signals);
     const auto number = static_cast<std::uint32_t>(std::stoul(part[3]));
-    const auto item_unit = formats::rts_signal_units(db, database);
+    const auto item_unit = simulation::signal_units_by_item(*network, database);
     const auto label = [&](const std::uint32_t object) {
         const auto* track = map.track_of(object);
         std::string name;
@@ -214,6 +303,32 @@ int probe(const std::filesystem::path& root, std::string spec) {
     if (part[2] == "?") {
         for (const auto& track : map.tracks())
             if (track.station.find(part[1]) != std::string::npos) std::cout << track.station << " | " << track.name << " | " << track.number << "\n";
+        return 0;
+    }
+    // "heads": the world's signal objects with a head of that name (the
+    // station field), their heads in order (the КЛУБ and the ALSN name an
+    // object by its first head's TDB item), each item's database name.
+    if (part[2] == "heads") {
+        const auto world = route->resolve("WORLD");
+        if (!world) return 2;
+        for (const auto& entry : vfs.list(*world)) {
+            const auto name = std::string(entry.path.filename());
+            if (name.size() < 2 || core::fold_case(name.substr(name.size() - 2)) != ".w") continue;
+            const auto tile = formats::load_world_tile(vfs, entry.path);
+            for (const auto& object : tile.objects) {
+                if (object.kind != formats::WorldObjectKind::signal) continue;
+                bool named = false;
+                for (const auto& unit : object.signal_units)
+                    if (unit.track_item < item_unit.size() && label(unit.track_item).find(" " + part[1] + " ") != std::string::npos) named = true;
+                if (!named) continue;
+                std::cout << name << " uid " << object.uid << ":";
+                for (const auto& unit : object.signal_units) {
+                    std::cout << " [" << unit.sub_object << "] " << label(unit.track_item);
+                    if (unit.track_item < db.items.size()) std::cout << " {" << db.items[unit.track_item].name << "}";
+                }
+                std::cout << "\n";
+            }
+        }
         return 0;
     }
     // "routes": the station's routes laid (first paths), their ends, signals
@@ -227,7 +342,132 @@ int probe(const std::filesystem::path& root, std::string spec) {
             for (const auto& s : r.signals) std::cout << ' ' << label(s.object) << '@' << static_cast<int>(s.distance);
             std::cout << " | turns";
             for (const auto& t : r.turns) std::cout << ' ' << static_cast<int>(t.distance);
+            // The speed posts on its way (limits, km/h; either way they face).
+            std::cout << " | posts";
+            for (const auto& span : r.leg.spans) {
+                const auto* n = network->node(span.node);
+                if (!n) continue;
+                const double lo = (std::min)(span.from, span.to), hi = (std::max)(span.from, span.to);
+                for (const auto& placed : n->items) {
+                    const auto& item = db.items[placed.item];
+                    if (item.kind != formats::TrackItemKind::speed_post || placed.offset < lo || placed.offset > hi) continue;
+                    const auto post = formats::speed_post(item);
+                    if (!post || !post->limit) continue;
+                    std::cout << ' ' << (post->resume ? std::string("end") : std::to_string(static_cast<int>(post->speed * 3.6f + 0.5f))) << '@'
+                              << static_cast<int>(span.start + std::abs(placed.offset - span.from));
+                }
+            }
             std::cout << '\n';
+        }
+        return 0;
+    }
+    // "through|<number>|<route>|<route>...": a train driven straight through
+    // along the station's routes named (their switches thrown), from 12 km
+    // before the first one's start (the ЭК's state from the way there, the
+    // КЛУБ not started on the line) to 2500 m past the last one's end, the
+    // number entered: what the ЭК shows from 3 km before (its back to the
+    // train marked, the line track of its place), the switch limits on its
+    // way passed, the line track under the train.
+    if (part[2] == "through" && part.size() > 4) {
+        EkMap ek(vfs, *route, *network);
+        std::vector<const simulation::MapRoute*> legs;
+        double length = 0.0;
+        for (std::size_t k = 4; k < part.size(); ++k) {
+            const auto* r = ek.route(part[1], part[k]);
+            if (!r) {
+                std::cout << "no route " << part[k] << "\n";
+                return 2;
+            }
+            legs.push_back(r);
+            length += r->length;
+        }
+        for (const auto* r : legs)
+            for (const auto& j : r->leg.junctions) network->throw_junction(j.junction, j.branch);
+        const auto start = legs.front()->leg.at(0.0);
+        if (!start) return 2;
+        simulation::TrackTraveller t(*network, start->node, start->offset, start->forward);
+        t.reverse();
+        const auto back = t.move(12000.0);
+        for (const auto& j : back.junctions)
+            if (!j.facing) network->throw_junction(j.junction, j.branch);
+        t.reverse();
+        const auto print = [&](const int here) { return here >= -3000; };
+        std::cout << "== " << part[1] << ", through";
+        for (std::size_t k = 4; k < part.size(); ++k) std::cout << (k > 4 ? " + " : " ") << part[k];
+        std::cout << ", " << number << " entered (m from the first route's start)\n";
+        simulation::EkState state;
+        std::string last = "?";
+        std::uint32_t line = ~0u;
+        double prev_turn = -1.0;
+        float prev_speed = 0.0f;
+        // OPENRTS_EK_STEP=<m>: smaller steps, the signals passed as the game
+        // gives them (within 1.5 steps ahead: one signal two steps running).
+        double step = 5.0;
+        double window = 5.0;
+        if (const char* value = std::getenv("OPENRTS_EK_STEP"); value && std::atof(value) > 0.0) {
+            step = std::atof(value);
+            window = 1.5 * step;
+        }
+        // OPENRTS_EK_PAST=<m>: how far on past the last route (2500).
+        double past = 2500.0;
+        if (const char* value = std::getenv("OPENRTS_EK_PAST"); value && std::atof(value) > 0.0) past = std::atof(value);
+        for (double moved = 0.0; moved < back.moved + length + past; moved += step) {
+            const int here = static_cast<int>(moved - back.moved);
+            const auto ahead = simulation::look_ahead(*network, t.node(), t.offset(), t.forward(), window,
+                                                      [](const formats::TrackItem& item) { return item.kind == formats::TrackItemKind::signal; });
+            std::vector<std::uint32_t> passed;
+            for (const auto& item : ahead.items) {
+                const bool facing = (db.items[item.item].signal_direction == 0) == item.facing_forward;
+                if (facing && ek.normal.contains(item.item) && (window != step ? item.distance >= 0.0 : item.distance > 0.0)) passed.push_back(item.item);
+            }
+            if (const auto now = ek.map.line_number(t.node()); now != line || here == -3000) {
+                if (print(here)) std::cout << "  " << here << ": " << (now == 0 ? std::string("off the line (station)") : "on line track " + std::to_string(now)) << "\n";
+                line = now;
+            }
+            for (const auto p : passed)
+                if (print(here)) std::cout << "  " << here << ": passed " << label(p) << "\n";
+            const auto target = ek.map.update(state, *network, t.node(), t.offset(), t.forward(), number, passed);
+            if (target.matched) {
+                const auto w = ek.map.way(state, *network, t.node(), t.offset(), t.forward(), number);
+                const double first = w.turns.empty() ? -1.0 : w.turns.front().distance;
+                if (prev_turn >= 0.0 && prev_turn <= 5.0 && (first < 0.0 || first > prev_turn) && print(here))
+                    std::cout << "  " << here << ": switch limit passed, " << static_cast<int>(prev_speed * 3.6f + 0.5f) << " km/h\n";
+                prev_turn = first;
+                prev_speed = w.turns.empty() ? 0.0f : w.turns.front().speed;
+            } else {
+                prev_turn = -1.0;
+            }
+            std::string name = !target.matched ? std::string("без ЭК") : target.has_target ? label(target.object) : std::string("no target");
+            if (target.has_target) {
+                if (const auto it = ek.where.find(target.object); it != ek.where.end()) {
+                    const auto a = network->point(t.node(), t.offset());
+                    const auto b = network->point(it->second.node, it->second.offset);
+                    constexpr double pi = 3.14159265358979323846;
+                    if (a && b && std::cos((b->heading + (it->second.forward ? 0.0 : pi)) - (a->heading + (t.forward() ? 0.0 : pi))) < 0.0)
+                        name += ", its back";
+                    if (const auto l = ek.map.line_number(it->second.node); l != 0) name += ", line " + std::to_string(l);
+                }
+            }
+            // The train's direction as the map knows it (the КЛУБ's sign by it).
+            name += state.parity > 0 ? " [even]" : state.parity < 0 ? " [odd]" : "";
+            // OPENRTS_EK_CHAIN: the route it runs and the chain planned.
+            if (std::getenv("OPENRTS_EK_CHAIN"))
+                name += " <line " + std::to_string(ek.map.line_number(t.node())) + (state.latched_off ? ", latched off at " + state.left_at : std::string()) +
+                        (state.inside.empty() ? std::string() : ", inside " + state.inside) +
+                        (state.done_at.empty() ? std::string() : ", done " + state.done_at) + ">";
+            if (std::getenv("OPENRTS_EK_CHAIN") && state.table) {
+                const auto& routes = ek.map.routes();
+                name += " {";
+                if (state.route && *state.route < routes.size()) name += routes[*state.route].station + ": " + routes[*state.route].name;
+                for (const auto c : state.chain)
+                    if (c < routes.size()) name += " | " + routes[c].name;
+                name += "}";
+            }
+            if ((name != last || here == -3000) && print(here))
+                std::cout << "  " << here << ": " << name
+                          << (target.has_target ? " in " + std::to_string(static_cast<int>(target.distance)) + " m" : std::string()) << "\n";
+            last = name;
+            if (!t.move(step).ok()) break;
         }
         return 0;
     }
@@ -325,7 +565,7 @@ int main(int argc, char* argv[]) {
     std::set<std::uint32_t> normal;
     const auto& db = network->database();
     // The shunting signals (М36) left out, as the game's map_signals.
-    const auto signal_units = formats::rts_signal_units(db, database);
+    const auto signal_units = simulation::signal_units_by_item(*network, database);
     const auto shunting = [&](const std::uint32_t item) {
         return item < signal_units.size() && signal_units[item] >= 0 && static_cast<std::size_t>(signal_units[item]) < database.signal_units.size()
                && simulation::shunting_signal_name(database.signal_units[static_cast<std::size_t>(signal_units[item])].name);
@@ -371,7 +611,7 @@ int main(int argc, char* argv[]) {
     {
         check(map.table_routes() > 0 && map.routes().size() >= map.table_routes(),
               "the station routes laid: " + std::to_string(map.routes().size()) + " ways of " + std::to_string(map.table_routes()) + " routes");
-        const auto table_units = formats::rts_signal_units(db, database);
+        const auto table_units = simulation::signal_units_by_item(*network, database);
         const auto signal_name = [&](const std::uint32_t object) -> std::string {
             if (object >= table_units.size() || table_units[object] < 0) return "?";
             return database.signal_units[static_cast<std::size_t>(table_units[object])].name;
@@ -596,7 +836,7 @@ int main(int argc, char* argv[]) {
         t.reverse();
         const std::uint32_t other = own == 1 ? 2 : 1;
         simulation::EkState state;
-        std::uint32_t last_target = ~0u;
+        std::uint32_t last_target = ~0u, first_object = ~0u;
         double last_distance = 0.0;
         int targets = 0, on_other = 0, backs = 0, nearer = 0, steps = 0, matched = 0;
         for (double moved = 0.0; moved < 4000.0; moved += 10.0) {
@@ -605,6 +845,7 @@ int main(int argc, char* argv[]) {
             if (target.matched && target.has_target) {
                 ++matched;
                 if (target.object != last_target) {
+                    if (targets == 0) first_object = target.object;
                     ++targets;
                     const auto it = placed.find(target.object);
                     const bool its = it != placed.end() && map.line_number(it->second.node) == other;
@@ -639,6 +880,37 @@ int main(int argc, char* argv[]) {
         check(targets >= 2 && on_other == targets, "its targets are the other line track's signals, one after another");
         check(backs == targets, "their backs to the train (the other way's block signals)");
         check(nearer > steps / 2, "each counts down as the train runs");
+        // On that line track itself the same way: its wrong track, all its
+        // signals backs to the train (the testers' scheme 1, orange: past
+        // the exit 1, 3, ... with their backs, then the next entry; asked
+        // again 2026-12-09), its number entered.
+        if (const auto it = placed.find(first_object); it != placed.end()) {
+            simulation::TrackTraveller w(*network, it->second.node, it->second.offset, !it->second.forward);
+            w.move(-300.0);
+            simulation::EkState wrong;
+            std::uint32_t shown = ~0u;
+            std::cout << "on line " << other << " itself (its wrong track), " << other << " entered:";
+            for (double moved = 0.0; moved < 6000.0; moved += 10.0) {
+                const auto target = map.update(wrong, *network, w.node(), w.offset(), w.forward(), other, {});
+                const std::uint32_t now = !target.matched ? 0xFFFFFFFEu : target.has_target ? target.object : 0xFFFFFFFDu;
+                if (now != shown) {
+                    std::string back;
+                    if (const auto s = placed.find(target.object); target.has_target && s != placed.end()) {
+                        const auto a = network->point(w.node(), w.offset());
+                        const auto b = network->point(s->second.node, s->second.offset);
+                        if (a && b && std::cos((b->heading + (s->second.forward ? 0.0 : 3.14159265358979323846))
+                                               - (a->heading + (w.forward() ? 0.0 : 3.14159265358979323846))) < 0.0)
+                            back = ", back";
+                    }
+                    std::cout << " +" << static_cast<int>(moved) << ' '
+                              << (!target.matched ? std::string("без ЭК") : target.has_target ? std::to_string(target.object) : std::string("-"))
+                              << (target.has_target ? " (" + std::to_string(static_cast<int>(target.distance)) + " m" + back + ")" : std::string()) << ';';
+                    shown = now;
+                }
+                if (!w.move(10.0).ok()) break;
+            }
+            std::cout << "\n";
+        }
     }
     // The coordinate (Engine::CurrentMilepost, simulation/milepost.hpp):
     // driven 3 km on from 2 km out before Albashi, every 500 m it moves by
@@ -665,7 +937,7 @@ int main(int argc, char* argv[]) {
     // run with its routes' switches thrown their way, the train driven as
     // they lie, the events (the ЭК on or off, a new target) printed.
     {
-        const auto units = formats::rts_signal_units(db, database);
+        const auto units = simulation::signal_units_by_item(*network, database);
         const auto name_of = [&](const std::uint32_t object) -> std::string {
             if (object >= units.size() || units[object] < 0) return std::to_string(object);
             return database.signal_units[static_cast<std::size_t>(units[object])].name;
@@ -877,9 +1149,55 @@ int main(int argc, char* argv[]) {
                               !shown.contains("ЧМ2") && !shown.contains("Ч2А") && !shown.contains("2-2") && !shown.contains("без ЭК"),
                           "Игнатово, an even train along 2 with 1 entered: the ЭК from ЧД along 1 (ЧМ1, Ч1А) out onto line track 1 (2-1)");
                     check(turns == 0, "Игнатово, 1 entered: no switch limits on the ЭК's way (" + std::to_string(turns) + ")");
+                    // On line 2 before the station, line 1 beside: no odd
+                    // signal (Н1, the exit of 1 backs to the train, was
+                    // shown from 1 km out); backs to it, block signals only
+                    // (testers 2026-12-09).
+                    std::string odd;
+                    for (const auto& [m, what] : a)
+                        if (what.starts_with("Н")) odd += " " + what;
+                    check(odd.empty(), "Игнатово, an even train with 1 entered: no Н signals shown (got" + odd + ")");
+                    check(shown_at(a, -20.0) == "ЧД", "Игнатово, 1 entered: ЧД ahead before the entry, got " + shown_at(a, -20.0));
+                    // ЧД at once past line 1's last block signal backs to
+                    // the train (some 1061 m out on this route), however
+                    // far that is: no threshold (testers 2026-12-09).
+                    check(shown_at(a, -1050.0) == "ЧД" && shown_at(a, -1070.0) != "ЧД",
+                          "Игнатово, 1 entered: ЧД from line 1's last block signal on, got " + shown_at(a, -1070.0) + ", " + shown_at(a, -1050.0));
                     std::size_t own = 0;
                     (void)drive_ek(ek, *ch, 2000.0, 6000.0, 2, 2, 0.0, "Игнатово, an even train along 2", &own);
                     check(own == 0, "Игнатово, 2 entered: no switch limits on the ЭК's way (" + std::to_string(own) + ")");
+                }
+            }
+            // An even train out of Игнатово along line track 1 (its wrong
+            // track) to Павловск-I, 1 entered (testers 2026-12-09: from the
+            // exit of A to the entry of B): what the ЭК shows on the way.
+            const auto* out1 = ek.route("Игнатово", "ЧМ1 => Ч1А");
+            const auto* line1 = ek.route("Игнатово", "Ч1А => 1Ч Павловск-1");
+            const auto* into = ek.route("Павловск-I", "1Ч => ЧМ1А");
+            if (out1 && line1 && into && !out1->signals.empty()) {
+                for (const auto* r : {out1, line1, into})
+                    for (const auto& j : r->leg.junctions) net->throw_junction(j.junction, j.branch);
+                if (const auto chm1 = out1->leg.at(out1->signals.front().distance))
+                    (void)drive_ek(ek, *chm1, 300.0, 6500.0, 1, 1, 0.0, "Игнатово to Павловск-I, an even train along line track 1 (the wrong one)");
+            }
+            // The testers' scheme 1, orange (2026-12-04, asked again
+            // 2026-12-09): an even train out of Сеченово by Ч1 along line
+            // track 1, the wrong one, into Игнатово by ЧД, 1 entered.
+            const auto* sech = ek.route("Сеченово", "Ч1 => ЧД Игнатово");
+            const auto* chd = ek.route("Игнатово", "ЧД => 1 путь");
+            if (sech && chd && !sech->signals.empty()) {
+                for (const auto* r : {sech, chd})
+                    for (const auto& j : r->leg.junctions) net->throw_junction(j.junction, j.branch);
+                if (const auto ch1 = sech->leg.at(sech->signals.front().distance)) {
+                    (void)drive_ek(ek, *ch1, 300.0, 25000.0, 1, 1, 0.0, "Сеченово Ч1 to Игнатово ЧД, an even train along line track 1 (the wrong one)");
+                    // Where it runs: the line track under it every 500 m.
+                    simulation::TrackTraveller w(*net, ch1->node, ch1->offset, ch1->forward);
+                    std::cout << "  line under it:";
+                    for (int k = 0; k <= 50; ++k) {
+                        std::cout << ' ' << k * 500 << ':' << ek.map.line_number(w.node());
+                        if (!w.move(500.0).ok()) break;
+                    }
+                    std::cout << std::endl;
                 }
             }
         } else {
@@ -921,8 +1239,116 @@ int main(int argc, char* argv[]) {
                 check(shown_at(b, -310.0) == "Ч5" && shown_at(b, -100.0) == "Ч7",
                       "Дачная, along 5 with 5, then 7: Ч5, then Ч7, got " + shown_at(b, -310.0) + ", " + shown_at(b, -100.0));
             }
+            // Казарка (request 2026-12-09-4): an even train through on 2 with
+            // 3 entered, in the game's steps of some cm. Past Ч2, Ч3 abreast,
+            // then the first signal past it, 8, "без ЭК" past 8 (rule 13).
+            // The chain was lost where the route out of 3 begins a little
+            // ahead of the front abreast: "без ЭК" at Ч3 at once.
+            // Рзд. Ейский (request 2026-12-09-4): an even train out of 3 with 3
+            // entered, the ЭК up to the first signal past Ч3; 1 entered short
+            // of it, then 3 again: the ЭК up to that signal once more (was
+            // "без ЭК"), on the routes out and past their end.
+            const auto* exit3 = ek.route("Рзд. Ейский", "Ч3 => Ч Богуровка");
+            const auto* onto3 = ek.route("Рзд. Ейский", "Ч => 3 путь");
+            check(exit3 && onto3 && !exit3->signals.empty(), "Рзд. Ейский's routes Ч => 3 путь, Ч3 => Ч Богуровка (Chernyshevsk_RTS)");
+            const auto ch3 = exit3 && !exit3->signals.empty() ? exit3->leg.at(exit3->signals.front().distance) : std::nullopt;
+            if (onto3 && ch3) {
+                for (const auto* r : {onto3, exit3})
+                    for (const auto& j : r->leg.junctions) net->throw_junction(j.junction, j.branch);
+                const auto plain = drive_ek(ek, *ch3, 1600.0, 2500.0, 3, 3, 0.0, "Рзд. Ейский, out of 3", nullptr, 0.25);
+                std::string next_one = shown_at(plain, 50.0);
+                double ends = 0.0;
+                for (const auto& [m, what] : plain)
+                    if (m > 0.0 && what == "без ЭК" && ends == 0.0) ends = m;
+                check(next_one != "без ЭК" && next_one != "Ч3" && ends > 400.0,
+                      "Рзд. Ейский, out of 3 with 3: the ЭК to the next signal past Ч3, got " + next_one + ", без ЭК from " + std::to_string(ends));
+                for (const auto& [one, back] : {std::pair{100.0, 150.0}, std::pair{150.0, 350.0}}) {
+                    const auto r = drive_ek(ek, *ch3, 1600.0, 2500.0, 3, 1, -one, "Рзд. Ейский, out of 3, 1 at " + std::to_string(one) + " m, 3 again at " +
+                                                                                          std::to_string(back) + " m", nullptr, 0.25, 3, back);
+                    check(shown_at(r, back + 5.0) == next_one && shown_at(r, ends - 5.0) == next_one && shown_at(r, ends + 5.0) == "без ЭК",
+                          "Рзд. Ейский, 3, 1, 3 again at " + std::to_string(back) + " m: " + next_one + " up to it, got " + shown_at(r, back + 5.0) + ", " +
+                              shown_at(r, ends - 5.0) + ", " + shown_at(r, ends + 5.0));
+                }
+            }
+            const auto* onto2 = ek.route("Казарка", "Ч => 2 путь");
+            const auto* exit2 = ek.route("Казарка", "Ч2 => Ч Рзд. 35 км");
+            check(onto2 && exit2 && !exit2->signals.empty(), "Казарка's routes Ч => 2 путь, Ч2 => Ч Рзд. 35 км (Chernyshevsk_RTS)");
+            const auto ch2 = exit2 && !exit2->signals.empty() ? exit2->leg.at(exit2->signals.front().distance) : std::nullopt;
+            if (onto2 && ch2) {
+                for (const auto* r : {onto2, exit2})
+                    for (const auto& j : r->leg.junctions) net->throw_junction(j.junction, j.branch);
+                for (const double step : {5.0, 0.25}) {
+                    const auto k = drive_ek(ek, *ch2, 1600.0, 1500.0, 3, 3, 0.0, "Казарка, along 2, step " + std::to_string(step), nullptr, step);
+                    check(shown_at(k, -100.0) == "Ч3" && shown_at(k, 150.0) == "Ч3" && shown_at(k, 300.0) == "8" && shown_at(k, 1450.0) == "без ЭК",
+                          "Казарка, along 2 with 3 entered, step " + std::to_string(step) + ": Ч3, then 8, then без ЭК, got " + shown_at(k, -100.0) +
+                              ", " + shown_at(k, 150.0) + ", " + shown_at(k, 300.0) + ", " + shown_at(k, 1450.0));
+                }
+            }
         } else {
             std::cout << "electronic_map_test: no Chernyshevsk_RTS, its check skipped" << std::endl;
+        }
+    }
+    // Novokuznetsk's б/п 343 км (testers 2026-12-09): a block post whose
+    // routes are all through ones (from the line on to the line). An even
+    // train with 1 entered: ЧД, then Ч1 along 1 (was: Ч2, the route along 2
+    // taken, the one along 1 ending at a wrong track's signal); with 2: Ч,
+    // then Ч2.
+    if (const auto novokuznetsk = core::VirtualPath::parse("ROUTES/Novokuznetsk")) {
+        auto net = simulation::TrackNetwork::load(vfs, *novokuznetsk, &error);
+        if (net) {
+            EkMap ek(vfs, *novokuznetsk, *net);
+            // Back-to-back block signals (testers 2026-12-09, "4+УКСПС" not
+            // in the КЛУБ's line): each head its own unit, the one facing the
+            // other way the unit the dispatcher's console wrote 20 m along
+            // (simulation::signal_units_by_item). Every unit named "…УКСПС"
+            // on a head; at Зеньково's approach 4216 and 4214 named, their
+            // partners 4217 and 4215 (the wrong-track heads) not.
+            std::size_t named = 0, unhung = 0;
+            std::vector<char> hung(ek.database.signal_units.size(), 0);
+            for (const auto u : ek.units)
+                if (u >= 0 && static_cast<std::size_t>(u) < hung.size()) hung[static_cast<std::size_t>(u)] = 1;
+            for (std::size_t u = 0; u < ek.database.signal_units.size(); ++u) {
+                if (ek.database.signal_units[u].name.find("УКСПС") == std::string::npos) continue;
+                ++named;
+                if (!hung[u]) ++unhung;
+            }
+            std::cout << "Novokuznetsk: " << named << " units named …УКСПС, " << unhung << " on no head" << std::endl;
+            check(named > 0 && unhung == 0, "Novokuznetsk: every unit named …УКСПС on a head, " + std::to_string(unhung) + " of " +
+                                                 std::to_string(named) + " on none");
+            check(ek.name(4216) == "1+УКСПС" && ek.name(4217).empty() && ek.name(4214) == "4+УКСПС" && ek.name(4215).empty(),
+                  "Novokuznetsk: 4216 1+УКСПС, 4217 none, 4214 4+УКСПС, 4215 none, got " + ek.name(4216) + ", " + ek.name(4217) + ", " +
+                      ek.name(4214) + ", " + ek.name(4215));
+            const auto* along1 = ek.route("б/п 343 км", "ЧД => Ч1 => ЧД Зеньково");
+            const auto* along2 = ek.route("б/п 343 км", "Ч => Ч2 => Ч Зеньково");
+            check(along1 && along2 && along1->signals.size() >= 2 && along2->signals.size() >= 2,
+                  "б/п 343 км's routes ЧД => Ч1 => ЧД Зеньково, Ч => Ч2 => Ч Зеньково (Novokuznetsk)");
+            if (along1 && along2 && along1->signals.size() >= 2 && along2->signals.size() >= 2) {
+                for (const auto& [route, number, entry, exit] :
+                     {std::tuple{along1, 1u, "ЧД", "Ч1"}, std::tuple{along2, 2u, "Ч", "Ч2"}}) {
+                    for (const auto& j : route->leg.junctions) net->throw_junction(j.junction, j.branch);
+                    const auto at = route->leg.at(route->signals.front().distance);
+                    if (!at) continue;
+                    const auto e = drive_ek(ek, *at, 1500.0, 900.0, number, number, 0.0,
+                                            "б/п 343 км, an even train along " + std::to_string(number), nullptr, 0.4);
+                    check(shown_at(e, -200.0) == entry && shown_at(e, 300.0) == exit,
+                          "б/п 343 км, an even train with " + std::to_string(number) + " entered: " + entry + ", then " + exit + ", got " +
+                              shown_at(e, -200.0) + ", " + shown_at(e, 300.0));
+                }
+                // On to Зеньково along line 2 with 1 entered (testers 2026-12-09:
+                // "Ч", should be ЧД): one line node each way with a station
+                // track's end on it, now numbered: line 1's block signals
+                // abreast (the heads facing the train), past its last one
+                // (about 2870 m past Ч2) Зеньково's ЧД, not its Ч.
+                for (const auto& j : along2->leg.junctions) net->throw_junction(j.junction, j.branch);
+                if (const auto ch2 = along2->leg.at(along2->signals.back().distance)) {
+                    const auto z = drive_ek(ek, *ch2, 1500.0, 3500.0, 1, 1, 0.0, "б/п 343 км to Зеньково, an even train along 2", nullptr, 0.4);
+                    check(shown_at(z, 2000.0) != "Ч" && shown_at(z, 2950.0) == "ЧД" && shown_at(z, 3100.0) == "ЧД",
+                          "б/п 343 км to Зеньково along 2, 1 entered: line 1's block signal, then Зеньково's ЧД, got " + shown_at(z, 2000.0) + ", " +
+                              shown_at(z, 2950.0) + ", " + shown_at(z, 3100.0));
+                }
+            }
+        } else {
+            std::cout << "electronic_map_test: no Novokuznetsk, its check skipped" << std::endl;
         }
     }
     if (failures == 0) std::cout << "electronic_map_test: ok\n";

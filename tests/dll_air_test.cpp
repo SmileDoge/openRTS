@@ -125,9 +125,11 @@ int main() {
     {
         for (const char* name : {"MK.wav", "mk1.wav", "mk_x.wav", "mdd_CHS2_MK.wav", "mdd_CHS2_x-MK.wav", "kompr.wav", "x_kompressor.wav",
                                  "chme2_kompresor.wav", "vl82m_compr3kv.wav", "comp.wav", "komp.wav", "chs2t_komp.wav",
-                                 "tsrsound-chs6-comp.wav", "tsrsound_chs4-x_komp2.wav", "SOUND/x-mk.wav", "..\\SOUND\\Komp.WAV"})
+                                 "tsrsound-chs6-comp.wav", "tsrsound_chs4-x_komp2.wav", "SOUND/x-mk.wav", "..\\SOUND\\Komp.WAV",
+                                 "x-vl10-kt6.wav", "vl10-kt6.wav", "r_pk35.wav", "r_x-pk35.wav"})
             check(trainplugin::compressor_sound_file(name), std::string("a compressor's sound: ") + name);
-        for (const char* name : {"tmk.wav", "mkv.wav", "kompas.wav", "compensator.wav", "x_mkx.wav", "comparator.wav", "pk.wav"})
+        for (const char* name : {"tmk.wav", "mkv.wav", "kompas.wav", "compensator.wav", "x_mkx.wav", "comparator.wav", "pk.wav", "kt.wav",
+                                 "kts6.wav", "tsrsound-chs7-shipenie2.wav"})
             check(!trainplugin::compressor_sound_file(name), std::string("not a compressor's sound: ") + name);
     }
     // A DLL's compressor by its sound codes, up to the main reservoir's

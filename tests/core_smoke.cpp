@@ -221,7 +221,14 @@ int main() {
     const auto malformed_mesh = openrts::formats::extract_first_mesh_from_binary_shape(
         std::string_view(mesh_shape).substr(0, mesh_shape.size() - 1));
 
+    // A path as UTF-8 text whatever the code page (testers 2026-12-09:
+    // path::string() threw on a Russian save's name and F2 crashed):
+    // Cyrillic, an arrow and a CJK sign, none of one code page.
+    const std::u8string odd_name = u8"быстрое → 中.save";
+    const bool path_text_ok = openrts::core::path_text(fs::path(odd_name)) == std::string(odd_name.begin(), odd_name.end());
+
     const bool passed = openrts::core::module_name() == "openrts_core"
+        && path_text_ok
         && openrts::assets::module_name() == "openrts_assets"
         && (openrts::renderer::backend_name() == "null"
             || openrts::renderer::backend_name() == "wgpu-native")

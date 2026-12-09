@@ -92,6 +92,9 @@ struct AirInputs {
 // `bore_mm` to the atmosphere, as an open end cock lets it out (Cd 0.7):
 // m³·atm/s, the air as the volume it takes at 1 atm.
 [[nodiscard]] float orifice_flow(float pressure, float bore_mm);
+// Through an orifice of `bore_mm` from `upstream` to `downstream` (gauge,
+// atm), as orifice_flow; none the other way.
+[[nodiscard]] float orifice_between(float upstream, float downstream, float bore_mm);
 
 class RealisticAir {
 public:

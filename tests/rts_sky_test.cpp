@@ -164,6 +164,43 @@ int main() {
     const auto kuban_winter = rts::evaluate_satellite(sun, noon, 14554, rts::Season::winter);
     check(near(kuban_winter.elevation_degrees, static_cast<float>(90.0 - 44.3212 - 22.5), 0.05f), "a winter noon in the south: its own height");
 
+    // A short margin (a sun rising near the south, Pavlovsk's spring:
+    // rise_position 166, 789 s on a northern tile): RTS's weights leave 0..1
+    // past 3 margins from noon, its direct colour blue at 9:00 and pink at
+    // 10:30 (testers 2026-12-09); the steady colours are the high ones there,
+    // mixed in 0..1 just after the rise, and the physically based path
+    // lights by them.
+    {
+        openrts::formats::SkySatellite pavlovsk = sun;
+        pavlovsk.rise_position = 166;
+        pavlovsk.rise_time = 6 * 3600 + 27 * 60;
+        pavlovsk.set_time = 20 * 3600 + 33 * 60;
+        pavlovsk.direct_colours[0] = 0xFFFCFBAFu;
+        pavlovsk.direct_colours[1] = 0xFFEEEEEEu;
+        pavlovsk.direct_colours[2] = 0xFFF0CB95u;
+        pavlovsk.ambient_colours[0] = 0xFF303030u;
+        pavlovsk.ambient_colours[1] = 0xFFAAAAAAu;
+        pavlovsk.ambient_colours[2] = 0xFF303030u;
+        const auto nine = rts::evaluate_satellite(pavlovsk, 9 * 3600, 14910, rts::Season::spring);
+        check(nine.direct_colour == 0xFF5963FFu && nine.ambient_colour == 0xFFFFFFFFu, "RTS's colours at 9:00: a blue sun, a white ambient");
+        check(nine.steady_direct_colour == 0xFFEEEEEEu && nine.steady_ambient_colour == 0xFFAAAAAAu, "steady colours at 9:00: the high ones");
+        const auto half_past_ten = rts::evaluate_satellite(pavlovsk, 10 * 3600 + 1800, 14910, rts::Season::spring);
+        check(half_past_ten.direct_colour == 0xFFFA0AFFu && half_past_ten.steady_direct_colour == 0xFFEEEEEEu, "10:30: RTS's pink, the steady high");
+        const auto after_rise = rts::evaluate_satellite(pavlovsk, pavlovsk.rise_time + 394, 14910, rts::Season::spring);
+        check(after_rise.steady_direct_colour == 0xFFF5F4CEu, "just after the rise: half the rise colour, half the high");
+        auto pavlovsk_environment = environment;
+        pavlovsk_environment.satellites.front() = pavlovsk;
+        rts::SkySimulation pavlovsk_sky(pavlovsk_environment);
+        const auto rts_nine = pavlovsk_sky.update(9 * 3600, 0.0f, 14910, rts::Season::spring);
+        const auto steady_nine = pavlovsk_sky.update(9 * 3600, 0.0f, 14910, rts::Season::spring, true);
+        check(near(rts_nine.lighting.sun_diffuse.x, 0x59 / 255.0f) && near(rts_nine.lighting.sun_diffuse.z, 1.0f), "RTS's path: RTS's blue sun");
+        check(near(steady_nine.lighting.sun_diffuse.x, 0xEE / 255.0f) && near(steady_nine.lighting.sun_diffuse.z, 0xEE / 255.0f) &&
+                  near(steady_nine.lighting.sun_ambient.x, 0xAA / 255.0f) && near(steady_nine.fog_colour.z, 0xEE / 255.0f) &&
+                  steady_nine.satellites.front().direct_colour == 0xFFEEEEEEu,
+              "the steady path: the high colours");
+        check(near(steady_nine.world_lit, rts_nine.world_lit), "how lit the world is: RTS's on both paths");
+    }
+
     // Simulation: noon light comes from the sun, night falls back to the ambient floor.
     rts::SkySimulation simulation(environment);
     const auto day = simulation.update(noon, 0.0f, 14554, rts::Season::summer);

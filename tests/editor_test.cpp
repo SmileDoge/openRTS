@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <string>
 
 namespace {
@@ -53,6 +54,13 @@ constexpr const char* token = "secret-token";
                        .changes = true,
                        .call = [](const json5::Value&, const mcp::Reply& reply) { reply(mcp::text_result("played")); }});
     endpoint.add_resource({.uri = "openrts://editor/state", .name = "state", .description = "the state", .read = [] { return "{\"tab\":\"edit\"}"; }});
+    endpoint.add_resource_template({.uri_template = "openrts://editor/scene/{tile_x}/{tile_z}",
+                                    .name = "scene",
+                                    .description = "a tile's scene",
+                                    .read = [](const std::string& uri) -> std::optional<std::string> {
+                                        if (uri == "openrts://editor/scene/1/2") return std::string("{objects: []}");
+                                        return std::nullopt;
+                                    }});
     return endpoint;
 }
 
@@ -152,6 +160,23 @@ void endpoint_tests() {
               && at(contents->items[0], {"text"})->string == "{\"tab\":\"edit\"}",
           "resources/read: the resource's text");
 
+    response = endpoint.handle(post(R"({"jsonrpc":"2.0","id":51,"method":"resources/templates/list"})"));
+    body = parsed(response);
+    const auto* templates = at(body, {"result", "resourceTemplates"});
+    check(templates && templates->is_array() && templates->items.size() == 1 && at(templates->items[0], {"uriTemplate"})
+              && at(templates->items[0], {"uriTemplate"})->string == "openrts://editor/scene/{tile_x}/{tile_z}",
+          "resources/templates/list: the template");
+    response = endpoint.handle(post(R"({"jsonrpc":"2.0","id":52,"method":"resources/read","params":{"uri":"openrts://editor/scene/1/2"}})"));
+    body = parsed(response);
+    contents = at(body, {"result", "contents"});
+    check(contents && contents->is_array() && !contents->items.empty() && at(contents->items[0], {"text"})
+              && at(contents->items[0], {"text"})->string == "{objects: []}" && at(contents->items[0], {"uri"})
+              && at(contents->items[0], {"uri"})->string == "openrts://editor/scene/1/2",
+          "resources/read: a template's resource");
+    response = endpoint.handle(post(R"({"jsonrpc":"2.0","id":53,"method":"resources/read","params":{"uri":"openrts://editor/scene/9/9"}})"));
+    body = parsed(response);
+    check(at(body, {"error", "code"}) && at(body, {"error", "code"})->number == -32602, "a template's missing resource: invalid params");
+
     response = endpoint.handle(post(R"({"jsonrpc":"2.0","id":6,"method":"no/such"})"));
     body = parsed(response);
     check(at(body, {"error", "code"}) && at(body, {"error", "code"})->number == -32601, "an unknown method: method not found");
@@ -206,7 +231,7 @@ void endpoint_tests() {
     body = parsed(endpoint.handle(post(R"({"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"play_control"}})")));
     is_error = at(body, {"result", "isError"});
     check(is_error && is_error->boolean, "read only: a changing tool refused");
-    check(endpoint.requests() == 14, "the requests counted (the refused ones before the count not)");
+    check(endpoint.requests() == 17, "the requests counted (the refused ones before the count not)");
 }
 
 void http_tests() {

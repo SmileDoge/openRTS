@@ -68,6 +68,17 @@ int main() {
     apply_graphics_preset(low, GraphicsPreset::low);
     check(!low.effects.ambient_occlusion && low.effects.lamp_shadows == 0 && !low.cloud_shadows && low.effects.shadow_map_size == 1024,
           "Low: no ambient occlusion, lamp or cloud shadows, 1024 maps");
+    // Over a shared preset of strong settings (testers 2026-12-09: "Low"
+    // shown chosen, the picture as heavy as before): the rays' shadows, the
+    // shafts, the relief, the world's and the grass's reach go down too.
+    auto strong = defaults;
+    apply_graphics_preset(strong, GraphicsPreset::watt_burning);
+    strong.effects.light_shafts = true;
+    apply_graphics_preset(strong, GraphicsPreset::low);
+    check(!strong.effects.ray_shadows && !strong.effects.light_shafts && !strong.effects.parallax && strong.world_draw_distance == 1200.0f &&
+              strong.grass_density == 0.5f && strong.grass_reach == 30.0f && strong.effects.ray_sky == 0 && !strong.effects.ray_bounce,
+          "Low over Watt-burning: nothing costly left");
+    check(matching_graphics_preset(strong) == GraphicsPreset::low, "and it is Low");
 
     // Only what changed is written.
     auto changed = defaults;
