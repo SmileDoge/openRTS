@@ -196,14 +196,28 @@ the road database `<route>.rdb` (the track database format).
   towards the one ahead, a wagon's the other way; openRTS placed them like
   wagons and they drove backwards until 2026-11-06).
 
-openRTS: `viewer/src/road_traffic.cpp`. In RTS mode the cars use the RTS rule
-above: any non-zero crossing state holds them at the stop line 10 m from the
-road item. In the approach mode the stop line is 10 m before the crossing's
-edge (the half width comes from its rail items), and the lights hold a car
-only when it can stop there with its own deceleration; one that cannot stop
-passes, as a driver already on the way would. A car already on the crossing
-drives off even after the barriers close; one between the stop line and the
-edge brakes with its deceleration instead of stopping in one frame.
+openRTS: `viewer/src/road_traffic.cpp`, the crossing rule in
+`viewer/src/road_crossing.cpp` (tested by `tests/road_crossing_test.cpp`).
+A car standing at its line stays there (its braking of 0 no longer loses to
+"nothing ahead", which let it start every other frame and creep past the
+line in a few minutes).
+
+- **RTS mode:** RTS's rule above as it is: any non-zero crossing state holds
+  a car at the line 10 m before the road item. With the routes' usual
+  20 m/s, the default 1 m/s² and the 100 m look-ahead a car cannot stop in
+  time; it reaches the line still moving and stops there at once, up to 2 m
+  past it.
+- **Approach mode (2026-12-11):** the line is 10 m before the crossing's edge
+  (the half width comes from its rail items). A car decides once, when it
+  first sees the crossing lit before it: if it can stop at the line with its
+  deceleration, it stops and stays while the barriers close; if it cannot,
+  it passes, as a driver already on the way would. Both are forgotten when
+  the crossing opens. A crossing it has decided to stop for counts at any
+  distance, not only within 100 m, so it starts braking in time. Deciding
+  every frame would not do: the cars brake at the last moment, so each would
+  find itself too close and pass. A car held past the line (the lights came
+  on there) stops before the rails with its deceleration; a car already on
+  the crossing drives off even after the barriers close.
 
 ## Water
 

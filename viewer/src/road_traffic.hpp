@@ -35,6 +35,8 @@ class ForestClearance;
 #include <openrts/simulation/track_geometry.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 
+#include "road_crossing.hpp"
+
 namespace openrts::viewer {
 
 // The route's road database, <route>.rdb (else the only .rdb in the route
@@ -82,9 +84,8 @@ private:
         float target{};     // CarAvSpeed, at most the type's CarMaxVelocity
         float length{};     // m (the model's length once loaded)
         float wheels{};     // wheel frame, 0..20
-        // The crossing this car was too close to stop for: it passes, and
-        // the lights of that crossing no longer hold it.
-        std::uint32_t committed_crossing{};
+        // What it decided at a lit crossing: pass or stop (road_crossing.hpp).
+        RoadCrossingChoice crossing;
     };
     struct Curve {
         double start{}, end{};

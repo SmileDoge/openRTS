@@ -12,6 +12,7 @@ add_library(openrts_viewer_core STATIC
     src/crossing_view.cpp
     src/cargo_view.cpp
     src/road_traffic.cpp
+    src/road_crossing.cpp
     src/particle_effects.cpp
     src/thunder_view.cpp
     src/weather_cycle.cpp

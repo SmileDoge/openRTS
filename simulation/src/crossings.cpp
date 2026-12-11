@@ -320,8 +320,8 @@ void CrossingSystem::update_rts(std::span<const Train* const> trains) {
         for (const auto uid : found->second) {
             const auto crossing = crossings_.find(uid);
             if (crossing != crossings_.end()) crossing->second.occupied_now = true;
-            mark(item, 0.0, -1.0);
         }
+        mark(item, 0.0, -1.0); // every crossing of the item at once
     };
 
     for (const auto* train : trains) {

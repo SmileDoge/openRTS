@@ -128,6 +128,12 @@ openrts_configure_target(openrts_crossings_test)
 target_link_libraries(openrts_crossings_test PRIVATE openrts_simulation openrts_formats)
 add_test(NAME openrts.crossings COMMAND openrts_crossings_test)
 
+# Road cars at a lit level crossing (viewer/src/road_crossing.cpp): they stop
+# when they can, pass when they could not stop as the lights came on.
+add_executable(openrts_road_crossing_test road_crossing_test.cpp ../viewer/src/road_crossing.cpp)
+openrts_configure_target(openrts_road_crossing_test)
+add_test(NAME openrts.road_crossing COMMAND openrts_road_crossing_test)
+
 add_executable(openrts_shape_text_test shape_text_test.cpp)
 openrts_configure_target(openrts_shape_text_test)
 target_link_libraries(openrts_shape_text_test PRIVATE openrts_formats)
