@@ -109,7 +109,43 @@ serious anim )` (60, 60, 5 s), and `TrItemId ( 0 n )` for its track items,
 - **The bell:** `crossing.sms` (the route's `SOUND`, else the global one) at
   the crossing, trigger 3 when it closes or warns, 4 when it opens.
 
-openRTS: `viewer/src/crossing_view.cpp`.
+openRTS: `simulation/src/crossings.cpp` (the state), `viewer/src/crossing_view.cpp`
+(the gates, lights and bell).
+
+- **Two modes (2026-12-09):** "Level crossings" in the panel's General chooses
+  openRTS's approach section (the default) or RTS's own logic from the route's
+  `LevelCrParameters` and `LevelCrTiming` (remembered as `level_crossings`).
+- **Approach section (openRTS mode, default):**
+  openRTS does not close a crossing from the per-frame `distance / speed`
+  above. Each crossing has a fixed approach section: the real notice time
+  (`max(40 s, 0.72 * crossing length + 45 s)`), at the route's speed limit
+  at the crossing, at least 50 m and at most 3 km. A train entering it lights
+  the crossing at once; the barriers start lowering 14 s later (so a car
+  already on its way can clear), and the crossing stays closed while any part
+  of the train is in the section or on the crossing. It opens only after the
+  train has left and an 8 s release delay has passed. A train that stopped
+  after moving therefore keeps it closed; a train that has not moved since it
+  appeared holds it only while standing on it (an activity's standing
+  consist, a cut-off group, a train just placed or loaded must not close the
+  crossing ahead for the whole session). The 14 s and 8 s are openRTS's
+  defaults, not RTS's: TsSh-530-11 (9.4) requires the interval from the
+  lights to the barrier and the short-loss-of-shunt protection to be measured
+  and checked, but leaves their values to the crossing's project. The cars'
+  stop line is 10 m before the crossing edge, not 10 m from its centre item;
+  a car already on the crossing clears it, while a car between the stop line
+  and the edge is held before the rails.
+
+- **RTS mode (selectable 2026-12-09):** the logic above from `rts1.exe` with the
+  route's own values: each step the front (or the rear, when backing) marks
+  the crossing items up to 2000 m ahead with `distance / speed`; closed when
+  that time is below `LevelCrParameters`' time or the distance below its
+  distance, warned below `LevelCrTiming`'s first value. The gates swing for
+  `LevelCrTiming`'s third value. A stopped train marks only the items under it,
+  so it opens the crossing ahead, as RTS does; a train that has never moved
+  marks nothing ahead either. Two deliberate differences of openRTS's state
+  model: `closed` also reports `warned` (the route's usual warning time is
+  longer than the closing one, so RTS has both anyway), and the road item's
+  state follows the mode, so the cars stop differently (below).
 
 - **Gates by any name (openRTS, 2026-11-09):** a crossing's shape with
   neither `gate*` nor `signal*` nodes swings every animated node as its
@@ -146,12 +182,13 @@ the road database `<route>.rdb` (the track database format).
   type by CarSpread weighted against how many were sent (RTS mixes in the
   tick count).
 - **Driving (`0x49396C`, `0x493FB8`):** within 100 m ahead a car follows the
-  car in front, stops 10 m before a road level-crossing item that is warned or
-  closed, and slows for curves: 7, 10, 12 or 20 m/s for radii up to 50, 150,
-  250 and 500 m. It speeds up by its acceleration and brakes by its
-  deceleration when its stopping distance reaches the obstacle. The wheels
-  (every animated node) turn 10 frames a metre over a 20-frame cycle. It is
-  gone past the second item.
+  car in front, stops at a road level crossing when its road item's state is
+  not zero (the warning lights alone hold it), and slows for curves: 7, 10, 12
+  or 20 m/s for radii up to 50, 150, 250 and 500 m. The stop line is 10 m
+  before the road item; a car more than 2 m past it drives on. It speeds up by
+  its acceleration and brakes by its deceleration when its stopping distance
+  reaches the obstacle. The wheels (every animated node) turn 10 frames a
+  metre over a 20-frame cycle. It is gone past the second item.
 - Not done: the cars' own sounds (`CarSoundFile`, none on the installed routes).
 
 - **Facing:** a road vehicle's shape faces its −z, the reverse of rolling
@@ -159,7 +196,14 @@ the road database `<route>.rdb` (the track database format).
   towards the one ahead, a wagon's the other way; openRTS placed them like
   wagons and they drove backwards until 2026-11-06).
 
-openRTS: `viewer/src/road_traffic.cpp`.
+openRTS: `viewer/src/road_traffic.cpp`. In RTS mode the cars use the RTS rule
+above: any non-zero crossing state holds them at the stop line 10 m from the
+road item. In the approach mode the stop line is 10 m before the crossing's
+edge (the half width comes from its rail items), and the lights hold a car
+only when it can stop there with its own deceleration; one that cannot stop
+passes, as a driver already on the way would. A car already on the crossing
+drives off even after the barriers close; one between the stop line and the
+edge brakes with its deceleration instead of stopping in one frame.
 
 ## Water
 

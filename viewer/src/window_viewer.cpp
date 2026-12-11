@@ -1481,6 +1481,15 @@ private:
             }
             disabled_note(bodies == 1 ? tr("(as RTS: one swing that grows with the speed, sideways, up and down)")
                                                   : tr("(each body on its own springs over its bogies: the track's errors under each bogie, rail joints and switches, hunting, curves; bounce, pitch, sway, yaw and roll)"));
+            int crossings = crossing_mode() == simulation::CrossingMode::rts ? 1 : 0;
+            const char* crossing_modes[] = {"openRTS", "RTS"};
+            ImGui::SetNextItemWidth(220.0f);
+            if (ImGui::Combo(tr("Level crossings"), &crossings, crossing_modes, 2)) {
+                set_crossing_mode(crossings == 1 ? simulation::CrossingMode::rts : simulation::CrossingMode::approach);
+                remember("level_crossings", crossings == 1 ? "rts" : "openrts");
+            }
+            disabled_note(crossings == 1 ? tr("(as RTS: the route's LevelCrParameters and LevelCrTiming every step; a stopped train opens the crossing unless it stands on it)")
+                                                  : tr("(openRTS: a fixed approach section; a train entering it closes the crossing, and a stopped train holds it closed)"));
             if (bodies == 0) {
                 float throws = switch_throws();
                 ImGui::SetNextItemWidth(220.0f);
@@ -4287,6 +4296,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     set_background_sound(parse_background_sound(remembered("background_sound").value_or("").c_str()));
     set_rail_joint_layout(parse_rail_joint_layout(remembered("rail_joints").value_or("openrts").c_str()));
     set_body_motion_model(parse_body_motion_model(remembered("body_motion").value_or("openrts").c_str()));
+    set_crossing_mode(parse_crossing_mode(remembered("level_crossings").value_or("openrts").c_str()));
     // Sound is optional: without a device the viewer runs silent.
     std::unique_ptr<audio::AudioEngine> sound;
     if (options.sound) {
