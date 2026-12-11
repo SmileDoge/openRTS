@@ -19,6 +19,7 @@
 #include <openrts/simulation/car_registry.hpp>
 #include <openrts/simulation/cab_brakes.hpp>
 #include <openrts/simulation/distributor.hpp>
+#include <openrts/simulation/draft_gear.hpp>
 #include <openrts/simulation/state_text.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 
@@ -32,10 +33,16 @@ inline constexpr double train_step = 0.05;
 // DLL keeps RTS's: its driver's valve is tuned to the RTS triple valve.
 enum class BrakeModel : std::uint8_t { rts, realistic };
 
+// The couplers: RTS's springs from the files (the default), or openRTS's,
+// where every joint of the train has a draft gear (draft_gear.hpp): the
+// СА-3's Ш-1-ТМ of freight cars and locomotives (docs/train.md).
+enum class CouplerModel : std::uint8_t { rts, openrts };
+
 struct TrainSettings {
     // Coupler solver passes per step: 1 is RTS (0.05 s); 2..4 are the
     // experimental finer integration of the stiff part only.
     std::uint32_t coupler_substeps = 1;
+    CouplerModel coupler_model = CouplerModel::rts;
     // Report coupler breaks and derailments (as RTS with its default config).
     bool coupler_break = true;
     bool derailment = true;
@@ -390,6 +397,12 @@ struct CarState {
     float brake_force{}; // Wagon::BrakeForce
     float retarder_force{}; // of it the track retarders' (retarders.hpp)
     float coupler_force{}; // to the car behind, first sub-step
+    // openRTS's couplers: the draft gears at the joint behind (both alike,
+    // one state), their travel and force a step ago.
+    DraftGearState draft;
+    // m: the СА-3 pair's free play at that joint, drawn from the train's
+    // condition (Train::set_brake_condition); the nominal one until then.
+    float coupler_slack = static_cast<float>(sa3_slack);
     float pitch{};       // rad, positive uphill towards the train front
     float radius{};      // curve radius under the car, 0 straight
     // Brakes, atm.
@@ -735,6 +748,9 @@ public:
     [[nodiscard]] const TrainSettings& settings() const noexcept { return settings_; }
     // Coupler solver sub-steps (1 = RTS); takes effect on the next step.
     void set_coupler_substeps(std::uint32_t substeps) noexcept;
+    void set_coupler_model(CouplerModel model) noexcept;
+    // Every joint with a draft gear at both ends (openRTS's couplers run it).
+    [[nodiscard]] bool draft_gears_everywhere() const noexcept;
     // The air brake model from the next step on.
     void set_brake_model(BrakeModel model) noexcept;
     // What car `car`'s controller asked at the last step (its УР, ЭПТ ...);
@@ -788,6 +804,11 @@ public:
 private:
     void reverse_cars();
     void sway();
+    // openRTS's couplers: the step's motion with every joint's draft gears
+    // (the RTS solver's place); `active` and `dissipative` as the step's
+    // forces and static friction.
+    void draft_gears(std::vector<double>& velocity, std::vector<double>& moved, const std::vector<double>& active,
+                     const std::vector<double>& dissipative);
     void start_tipping(std::size_t index, const CarState* neighbour);
     void derailment();
     void occupy_under();

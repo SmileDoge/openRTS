@@ -676,6 +676,22 @@ BrakeModel Train::brake_model() const noexcept {
     return BrakeModel::realistic;
 }
 
+void Train::set_coupler_model(const CouplerModel model) noexcept {
+    if (settings_.coupler_model == model) return;
+    settings_.coupler_model = model;
+    for (auto& car : cars_) car.draft = {};
+}
+
+bool Train::draft_gears_everywhere() const noexcept {
+    if (cars_.size() < 2) return false;
+    for (std::size_t i = 0; i + 1 < cars_.size(); ++i) {
+        const auto* a = cars_[i].definition;
+        const auto* b = cars_[i + 1].definition;
+        if (!a || !b || !draft_gear_profile(a->draft_gear) || a->draft_gear != b->draft_gear) return false;
+    }
+    return true;
+}
+
 void Train::set_coupler_substeps(const std::uint32_t substeps) noexcept {
     settings_.coupler_substeps = std::clamp<std::uint32_t>(substeps, 1, 8);
 }
@@ -756,6 +772,19 @@ void Train::scatter_ep_fill(const std::uint32_t seed) {
 void Train::set_brake_condition(const int condition, const std::uint32_t seed) {
     brake_condition_ = std::clamp(condition, 0, 10);
     brake_seed_ = seed;
+    // The СА-3 pairs' play by the same condition (testers 2026-12-10): each
+    // joint's within 5 mm above 10 mm at 10 .. 20 mm at 1, a draw of its own
+    // (its own stream: the brakes' draws stay as they were); nominal when
+    // "off".
+    {
+        std::mt19937 play(seed ^ 0x2545f491u);
+        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+        const float worn = brake_condition_ == 0 ? 0.0f : static_cast<float>(10 - brake_condition_) / 9.0f;
+        for (auto& car : cars_) {
+            car.coupler_slack = static_cast<float>(sa3_slack);
+            if (brake_condition_ != 0) car.coupler_slack += 0.010f * worn + 0.005f * unit(play);
+        }
+    }
     if (brake_condition_ == 0) {
         for (auto& car : cars_) car.wear = {};
         return;
@@ -772,9 +801,12 @@ void Train::set_brake_condition(const int condition, const std::uint32_t seed) {
         const auto figure = [&] { return own * (0.6f + 0.8f * unit(random)); };
         auto& w = car.wear;
         const float pipe = figure(), reservoir = figure(), cylinder = figure();
-        w.pipe_leak = 0.01f + 3.0f * pipe * pipe * pipe * pipe;
-        w.reservoir_leak = car.definition && car.definition->engine ? 0.01f + 0.25f * reservoir * reservoir : 0.0f;
-        w.cylinder_leak = 0.005f + 0.4f * cylinder * cylinder;
+        // Linear in the wear (testers 2026-12-10: the scale 10 .. 1 even,
+        // 6 the anchor): each leak's mean over the cars at 6 as it was with
+        // 3 x⁴, 0.25 x² and 0.4 x² before (0.21, 0.064, 0.092 atm/min).
+        w.pipe_leak = 0.01f + 0.448f * pipe;
+        w.reservoir_leak = car.definition && car.definition->engine ? 0.01f + 0.1225f * reservoir : 0.0f;
+        w.cylinder_leak = 0.005f + 0.196f * cylinder;
         w.pace = std::clamp(1.0f - 0.35f * own * (unit(random) - 0.25f) - 0.03f * (unit(random) - 0.5f), 0.6f, 1.15f);
         w.sensitivity = std::clamp(1.0f + 0.6f * own * (unit(random) - 0.25f) + 0.05f * (unit(random) - 0.5f), 0.8f, 1.6f);
         w.rigging = std::clamp(1.0f - 0.35f * own * (0.2f + 0.8f * unit(random)) - 0.02f * unit(random), 0.55f, 1.0f);
@@ -944,6 +976,7 @@ void Train::reverse_cars() {
         car.acceleration = -car.acceleration;
         car.pitch = -car.pitch;
         car.coupler_force = 0.0f;
+        car.draft = {};
         car.travelled = -car.travelled;
         car.rolled = {-car.rolled[0], -car.rolled[1]};
         std::swap(car.bogie_ahead, car.bogie_behind);
@@ -1098,7 +1131,10 @@ std::unique_ptr<Train> Train::uncouple(const std::size_t index, const bool close
         ahead.coupler_open |= coupler_open_front;
     }
     for (auto* train : {this, rear.get()}) {
-        for (auto& car : train->cars_) car.coupler_force = 0.0f;
+        for (auto& car : train->cars_) {
+            car.coupler_force = 0.0f;
+            car.draft = {};
+        }
         train->occupy_under();
         train->move_and_update(0.0, 0.0);
     }
@@ -1337,6 +1373,7 @@ void Train::save_state(StateWriter& out) const {
         out.put(p + "sand", c.sand_left, c.sand_travel);
         out.put(p + "fuel", c.fuel_left);
         out.put(p + "wear", c.wear.pipe_leak, c.wear.reservoir_leak, c.wear.cylinder_leak, c.wear.pace, c.wear.sensitivity, c.wear.rigging);
+        out.put(p + "play", c.coupler_slack);
     }
     impl.air.save(out);
     // Each module its own block: "k<car>.<name> <version>", its keys under
@@ -1381,6 +1418,7 @@ void Train::restore_state(const StateReader& in) {
         in.get(p + "sand", c.sand_left, c.sand_travel);
         in.get(p + "fuel", c.fuel_left);
         in.get(p + "wear", c.wear.pipe_leak, c.wear.reservoir_leak, c.wear.cylinder_leak, c.wear.pace, c.wear.sensitivity, c.wear.rigging);
+        in.get(p + "play", c.coupler_slack);
         c.acceleration = 0.0f;
         c.body[0] = c.body[1] = c.body[2] = 0.0f;
         c.body_rate[0] = c.body_rate[1] = c.body_rate[2] = 0.0f;
@@ -1438,6 +1476,7 @@ void Train::step_kinematic() {
         car.force = 0.0f;
         car.brake_force = 0.0f;
         car.coupler_force = 0.0f;
+        car.draft = {};
         car.resistance = 0.0f;
         car.wheelslip = 0;
         car.slip_ratio = {};
@@ -2070,7 +2109,11 @@ void Train::step() {
     }
 
     // 6. Coupler solver (0x505414): springs, integration, static friction,
-    // velocity equalisation; `coupler_substeps` passes per step.
+    // velocity equalisation; `coupler_substeps` passes per step. openRTS's
+    // couplers: the draft gears' own solver (draft_gears below).
+    if (settings_.coupler_model == CouplerModel::openrts && draft_gears_everywhere()) {
+        draft_gears(velocity, moved, active, dissipative);
+    } else {
     const auto substeps = settings_.coupler_substeps;
     const double h = train_step / substeps;
     const std::vector<double> dissipative_frame = dissipative;
@@ -2115,6 +2158,7 @@ void Train::step() {
         }
         for (std::size_t k = 0; k < n; ++k) moved[k] += velocity[k] * h;
     }
+    } // RTS's solver
     // Average velocity over the step; acceleration from it.
     for (std::size_t i = 0; i < n; ++i) {
         auto& car = cars_[i];
@@ -2288,6 +2332,63 @@ void Train::sway_moved(const float acceleration) {
     for (auto& car : cars_)
         if (!car.derailed) car.acceleration = acceleration;
     sway();
+}
+
+void Train::draft_gears(std::vector<double>& velocity, std::vector<double>& moved, const std::vector<double>& active_frame,
+                        const std::vector<double>& dissipative_frame) {
+    const std::size_t n = cars_.size();
+    // 2.5 ms: the stuck wedges' and the closed gear's stiffness against the
+    // lightest cars (semi-implicit, stable to about 4 ms there).
+    constexpr std::uint32_t substeps = 20;
+    const double h = train_step / substeps;
+    std::vector<double> active(n), dissipative(n), peak(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        velocity[i] = cars_[i].velocity;
+        cars_[i].coupler_force = 0.0f;
+    }
+    for (std::uint32_t pass = 0; pass < substeps; ++pass) {
+        for (std::size_t j = 0; j < n; ++j) {
+            active[j] = active_frame[j];
+            dissipative[j] = dissipative_frame[j];
+        }
+        for (std::size_t j = 0; j + 1 < n; ++j) {
+            const auto& ahead = cars_[j];
+            const auto& behind = cars_[j + 1];
+            const auto* profile = draft_gear_profile(ahead.definition->draft_gear);
+            if (!profile) continue;
+            // Above 0 the joint opens (tension). The contour's free play
+            // first; then both gears, in series, take half the travel each
+            // at one force, compressed whichever way.
+            const double gap = joint_gap(ahead, behind, moved[j], moved[j + 1]);
+            const double travel = (std::max)(0.0, std::abs(gap) - cars_[j].coupler_slack * 0.5);
+            const double opening = velocity[j] - velocity[j + 1];
+            const double rate = travel > 0.0 ? (gap >= 0.0 ? opening : -opening) : 0.0;
+            // The stuck wedges a little damped (about 0.2 of critical for the
+            // pair), so a train standing stretched does not ring.
+            const double a = mass_of(ahead);
+            const double b = mass_of(behind);
+            const double reduced = a * b / (a + b);
+            const double damping = 0.8 * std::sqrt(car_frame_stiffness * reduced * 0.5);
+            const double force = draft_gear_force(*profile, cars_[j].draft, travel * 0.5, rate * 0.5, damping, car_frame_stiffness);
+            const double pull = gap >= 0.0 ? force : -force; // tension positive
+            active[j] -= pull;
+            active[j + 1] += pull;
+            if (std::abs(pull) > std::abs(peak[j])) peak[j] = pull;
+        }
+        // As RTS's solver: the forces, then the static friction left.
+        for (std::size_t k = 0; k < n; ++k) {
+            const double mass = mass_of(cars_[k]);
+            velocity[k] += active[k] / mass * h;
+            const double slowdown = dissipative[k] / mass * h;
+            if (std::abs(velocity[k]) - slowdown > 0.0) {
+                velocity[k] += velocity[k] <= 0.0 ? slowdown : -slowdown;
+            } else {
+                velocity[k] = 0.0;
+            }
+        }
+        for (std::size_t k = 0; k < n; ++k) moved[k] += velocity[k] * h;
+    }
+    for (std::size_t j = 0; j < n; ++j) cars_[j].coupler_force = static_cast<float>(peak[j]);
 }
 
 void Train::sway() {

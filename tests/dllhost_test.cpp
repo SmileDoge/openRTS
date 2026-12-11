@@ -49,6 +49,11 @@ CarSpec loco(const std::u16string& module, float base = 10.0f) {
         s.name = u"sw" + std::u16string(1, static_cast<char16_t>(u'0' + id));
         c.cab.switches.push_back(s);
     }
+    // Two InteriorDoors: one opened by hand, one not (CanBeOpened 0).
+    c.cab.doors = 2;
+    c.cab.door_names = {u"door0", u"door1"};
+    c.cab.door_groups = {0, 0};
+    c.cab.door_can_open = {1, 0};
     return c;
 }
 
@@ -183,6 +188,17 @@ int main(int argc, char** argv) {
         s.cars[0].velocity = 78.0f; // 0: stop it
         check(host->step(s, reply) && reply.tape_set && reply.tape_car == -1 && reply.cars[0].engine.wheelslip == 100,
               "RTSSetIntegerG(7, 0) stops it: 1, then not rolling, the flag cleared");
+    }
+    // A cab door's CanBeOpened is ActDoor flag 4 from the .sd; the DLL takes
+    // it away and gives it back (the ВЛ85's shutters of its high-voltage
+    // chamber), the game sees it each step.
+    {
+        check(reply.cars[0].cab_doors_operable == std::vector<std::uint8_t>{1, 0}, "the cab doors' CanBeOpened from the .sd");
+        StepRequest s = step;
+        s.cars[0].velocity = 61.0f; // the fake DLL turns them round
+        check(host->step(s, reply) && reply.cars[0].cab_doors_operable == std::vector<std::uint8_t>{0, 1},
+              "the DLL takes a door's CanBeOpened away and gives another's");
+        check(host->step(step, reply), "step after the doors");
     }
     // Parameters by name (the host keeps the answers): each car its own
     // object for the same names; case aside, the first match; none missing.

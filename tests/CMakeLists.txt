@@ -411,6 +411,13 @@ if(TARGET openrts_dllhost32)
         "${OPENRTS_DLLHOST_DIR}/$<CONFIG>/openrts-dllhost32.exe"
         "${OPENRTS_DLLHOST_DIR}/$<CONFIG>/openrts_fake_loco.dll")
 endif()
+# The same with the 64-bit host and the fake locomotive built for x64.
+if(TARGET openrts_dllhost_test AND TARGET openrts_dllhost64)
+    add_dependencies(openrts_dllhost_test openrts_dllhost64)
+    add_test(NAME openrts.dllhost64 COMMAND openrts_dllhost_test
+        "${OPENRTS_DLLHOST64_DIR}/$<CONFIG>/openrts-dllhost64.exe"
+        "${OPENRTS_DLLHOST64_DIR}/$<CONFIG>/openrts_fake_loco64.dll")
+endif()
 
 # A legacy DLL (through the x86 host) and a native plugin with the same logic
 # give the same results for one scripted run (docs/train-dll.md, parity).
@@ -563,6 +570,14 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.vl82m_armrest COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll ev_VL82m-032 vl82m-032a vl82m-032b --start on --seconds 8
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/vl82m_armrest.script")
+    # The 2TE10L's and TEP10L's driver's armrest: their DLL reads the cab's
+    # windows as RTS fills them (testers 2026-12-10).
+    add_test(NAME openrts.content.te10l_armrest COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_2TE10L-3621 2TE10L-3621a 2TE10L-3621b --start on --seconds 6
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/te10l_armrest.script")
+    add_test(NAME openrts.content.tep10l_armrest COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_TEP10L-115 TEP10L-115 --start on --seconds 6
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/te10l_armrest.script")
     add_test(NAME openrts.content.recorder_vl10_own COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_vl10-127 mdd_VL10-127A mdd_VL10-127B --start on --seconds 680
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/vl10_recorder.script" --klub openrts --brakes openrts)

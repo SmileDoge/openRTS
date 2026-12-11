@@ -162,6 +162,19 @@ void test_parsing() {
     const auto two = formats::parse_sound_script("Tr_SMS ( ScalabiltyGroup ( 5 ) ScalabiltyGroup ( 0 ) )");
     const auto* own = two.select_group(formats::SoundOwner::car);
     check(own && own->level == 0, "kind 0 skips group 5 for group 0");
+    // Heard only from outside: plazkart.sms's groups (5 for the passenger
+    // view, 3 and 0 outside).
+    const auto plazkart = formats::parse_sound_script(
+        "Tr_SMS ( ScalabiltyGroup ( 5 Activation ( PassengerCam ( ) ) ) ScalabiltyGroup ( 3 Activation ( ExternalCam ( ) ) ) "
+        "ScalabiltyGroup ( 0 Activation ( ExternalCam ( ) CabCam ( ) PassengerCam ( ) ) ) )");
+    const auto* inside = plazkart.select_group(formats::SoundOwner::train);
+    const auto* outside = plazkart.select_group(formats::SoundOwner::train, true);
+    check(inside && inside->level == 5 && outside && outside->level == 0, "another train's car: group 0, heard outside, for 5");
+    const auto* driven = plazkart.select_group(formats::SoundOwner::player_train, true);
+    check(driven && driven->level == 3, "kind 5 from outside: the first group heard there");
+    const auto inside_only = formats::parse_sound_script("Tr_SMS ( ScalabiltyGroup ( 3 Activation ( PassengerCam ( ) ) ) )");
+    const auto* kept = inside_only.select_group(formats::SoundOwner::player_train, true);
+    check(kept && kept->level == 3, "none heard outside: the plain choice");
     if (!group) return;
     check(group->activation.external_camera && !group->activation.cab_camera, "activation cameras");
     check(group->activation.distance && near(*group->activation.distance, 550), "activation distance");

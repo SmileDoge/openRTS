@@ -672,7 +672,24 @@ end of file
         check(item_written.speed_posts == 4 && item_written.platforms == 2, "four speed limits, two platforms");
         auto database = formats::parse_track_database(read(item_written.folder / "ZDS-Items.tdb"));
         auto library = formats::parse_track_sections(read(item_written.folder / "tsection.dat"));
-        check(database.items.size() == 10, "ten track items: " + std::to_string(database.items.size()));
+        check(database.items.size() == 10, "ten track items (no pickets: no kilometre posts): " + std::to_string(database.items.size()));
+        check(item_written.kilometre_posts == 0, "no pickets, no kilometre posts");
+        // The same with pickets on track 1: 9500 + 200 a point (100 m
+        // elements: the pickets run twice as fast), rising through km 10
+        // and 11 (a post each, inside an element) after a first post at 9.5.
+        {
+            auto picketed = items;
+            for (std::size_t i = 0; i < picketed.tracks[0].size(); ++i) picketed.tracks[0][i].ordinate = 9500 + 200 * static_cast<std::int64_t>(i);
+            auto options = item_options;
+            options.route_id = "ZDS-Pickets";
+            const auto written = zds::write_route(picketed, zds::lay_out(picketed), options);
+            check(written.error.empty() && written.kilometre_posts == 3, "pickets: three kilometre posts: " + std::to_string(written.kilometre_posts));
+            const auto pickets = formats::parse_track_database(read(written.folder / "ZDS-Pickets.tdb"));
+            std::vector<float> numbers;
+            for (const auto& item : pickets.items)
+                if (const auto post = formats::speed_post(item); post && !post->limit) numbers.push_back(post->number);
+            check(numbers == std::vector<float>{9.5f, 10.0f, 11.0f}, "the posts' numbers 9.5, 10 and 11 km");
+        }
         std::size_t signal_items = 0, along = 0, against = 0, platform_items = 0;
         for (const auto& item : database.items) {
             if (item.kind == formats::TrackItemKind::signal) {

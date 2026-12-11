@@ -16,6 +16,7 @@
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/simulation/brake_shoes.hpp>
 #include <openrts/simulation/distributor.hpp>
+#include <openrts/simulation/draft_gear.hpp>
 #include <openrts/simulation/stock_rules.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
@@ -469,6 +470,7 @@ void test_brake_condition(const Stock& stock) {
     };
     simulation::Train fresh(stock.cars(10), settings), worn(stock.cars(10), settings), again(stock.cars(10), settings);
     for (const auto& car : fresh.cars()) check(car.wear == simulation::BrakeWear{}, "condition: none until set");
+    for (const auto& car : fresh.cars()) check(near(car.coupler_slack, simulation::sa3_slack, 1e-6), "condition: the nominal play until set");
     fresh.set_brake_condition(10, 7u);
     worn.set_brake_condition(1, 7u);
     again.set_brake_condition(1, 7u);
@@ -477,6 +479,17 @@ void test_brake_condition(const Stock& stock) {
     check(same, "condition: the same seed, the same cars");
     again.set_brake_condition(1, 8u);
     check(!(worn.cars()[1].wear == again.cars()[1].wear), "condition: another seed, other cars");
+    // The СА-3 pairs' play (testers 2026-12-10): 10-15 mm at 10, 20-25 at 1.
+    const auto plays = [](const simulation::Train& train, const float least, const float most) {
+        bool within = true, alike = true;
+        for (const auto& car : train.cars()) {
+            within = within && car.coupler_slack >= least - 1e-6f && car.coupler_slack <= most + 1e-6f;
+            alike = alike && car.coupler_slack == train.cars().front().coupler_slack;
+        }
+        return within && !alike;
+    };
+    check(plays(fresh, 0.010f, 0.015f), "condition 10: the couplers' play 10-15 mm, each its own");
+    check(plays(worn, 0.020f, 0.025f), "condition 1: the couplers' play 20-25 mm, each its own");
     std::cerr << "  condition 10 / 1: pipe leak " << mean(fresh, &simulation::BrakeWear::pipe_leak) << " / "
               << mean(worn, &simulation::BrakeWear::pipe_leak) << " atm/min, pace spread " << spread(fresh, &simulation::BrakeWear::pace)
               << " / " << spread(worn, &simulation::BrakeWear::pace) << ", rigging " << mean(fresh, &simulation::BrakeWear::rigging)
@@ -491,6 +504,7 @@ void test_brake_condition(const Stock& stock) {
     check(near(fresh.brake_pressing(), 1.5 * pressing, 1e-6 * pressing), "the pressing factor scales the pressing");
     fresh.set_brake_condition(0);
     for (const auto& car : fresh.cars()) check(car.wear == simulation::BrakeWear{}, "condition 0: none again");
+    for (const auto& car : fresh.cars()) check(near(car.coupler_slack, simulation::sa3_slack, 1e-6), "condition 0: the nominal play again");
 
     // Charged, then III for a minute: the pipe's fall.
     const auto lap_fall = [&](const int condition) {
@@ -518,9 +532,12 @@ void test_brake_condition(const Stock& stock) {
     };
     const float g10 = gradient(10), g4 = gradient(4), g1 = gradient(1);
     std::cerr << "  60 cars in II, the pipe head - tail: condition 10 " << g10 << ", 4 " << g4 << ", 1 " << g1 << " atm" << std::endl;
-    // Testers 2026-12-06: at 4 some 0.2 on 240 axles (0.05 before; the
-    // rules allow 0.3 up to 300 axles); these cars are shorter.
-    check(g10 < 0.02f && g4 > 0.1f && g4 < 0.3f && g1 > g4, "60 cars in II: the worse the brakes, the lower the tail's pipe");
+    // The scale linear since 2026-12-10 (testers; 6 as before): the leaks
+    // at 1 about twice 6's (0.14 at 4 and 0.68 at 1 with 3 x⁴; III then
+    // unworkable at 4 and below). The same day the joints' resistance at
+    // small flows (testers: on 300 axles 0.10-0.15 at 6, 0.35-0.40 at 1;
+    // 0.03, 0.18 and 0.29 here, within a few hundredths before).
+    check(g10 < 0.05f && g4 > g10 && g1 > g4 && g1 > 0.2f && g1 < 0.5f, "60 cars in II: the worse the brakes, the lower the tail's pipe");
     // The same in III (no feed): how soon a car brakes by itself.
     const auto self_applied = [&](const int condition) {
         Run r(stock, settings, 2900.0, 60);
@@ -546,7 +563,10 @@ void test_brake_condition(const Stock& stock) {
     b.train.set_brake_condition(8, 5u);
     b.train.restore_state(simulation::StateReader(saved.text()));
     same = b.train.brake_condition() == 3 && b.train.brake_seed() == 99u;
-    for (std::size_t i = 0; i < a.train.cars().size(); ++i) same = same && near(a.train.cars()[i].wear.pace, b.train.cars()[i].wear.pace, 1e-6);
+    for (std::size_t i = 0; i < a.train.cars().size(); ++i) {
+        same = same && near(a.train.cars()[i].wear.pace, b.train.cars()[i].wear.pace, 1e-6) &&
+               a.train.cars()[i].coupler_slack == b.train.cars()[i].coupler_slack;
+    }
     check(same, "condition: a save keeps it, car by car");
 }
 
@@ -1402,6 +1422,128 @@ void test_ept() {
 // openRTS's stability on the RTS model: an overcharge removed at the
 // stabiliser's pace creeps the cylinders on without it (as RTS), not with it;
 // a service step still brakes with it.
+// openRTS's couplers: the Ш-1-ТМ draft gear (draft_gear.hpp) and a freight
+// train on it (testers 2026-12-10: no spring-back after the locomotive's
+// brake is released).
+void test_draft_gears() {
+    using formats::DraftGear;
+    check(formats::draft_gear_from("Ш-1-ТМ") == DraftGear::sh1tm && formats::draft_gear_from("sh-1-tm") == DraftGear::sh1tm &&
+              formats::draft_gear_from("ш1тм") == DraftGear::sh1tm,
+          "draft gear names");
+    check(formats::draft_gear_from("none") == DraftGear::file && !formats::draft_gear_from("Р-2П"), "draft gear: none, unknown");
+    const auto& gear = simulation::sh1tm_sergeev();
+    check(gear.full_cycle() && !simulation::sh1tm_osipov_loading().full_cycle(), "Osipov's curve is no full cycle");
+    check(near(gear.loading_at(0.0), 200000.0, 1.0) && near(gear.loading_at(0.04), 800000.0, 1.0) &&
+              near(gear.loading_at(0.07), 2000000.0, 1.0) && near(gear.unloading_at(0.06), 148000.0, 1.0),
+          "Sergeev's points");
+    // A whole cycle 0 -> 70 mm -> 0: the work in, back and the loop.
+    {
+        simulation::DraftGearState state;
+        double in = 0.0, back = 0.0, peak = 0.0, preload_travel = -1.0;
+        const int steps = 7000;
+        double last = 0.0;
+        for (int i = 1; i <= steps; ++i) {
+            const double x = 0.07 * i / steps;
+            const double f = simulation::draft_gear_force(gear, state, x);
+            in += 0.5 * (f + last) * (0.07 / steps);
+            last = f;
+            peak = (std::max)(peak, f);
+            if (preload_travel < 0.0 && f >= 199999.0) preload_travel = x;
+        }
+        for (int i = steps - 1; i >= 0; --i) {
+            const double x = 0.07 * i / steps;
+            const double f = simulation::draft_gear_force(gear, state, x);
+            back += 0.5 * (f + last) * (0.07 / steps);
+            last = f;
+        }
+        std::cerr << "  Ш-1-ТМ cycle: in " << in / 1000.0 << " kJ, back " << back / 1000.0 << " kJ, loop " << (in - back) / 1000.0
+                  << " kJ, peak " << peak / 1e6 << " MN, preload held to " << preload_travel * 1000.0 << " mm" << std::endl;
+        check(near(in, 62000.0, 1500.0), "the work of compression about 62 kJ");
+        // 54.8 kJ by the points; the frames' give rounds off D → E (about
+        // 6 mm a gear at 287 MN/m).
+        check(near(in - back, 50000.0, 2000.0), "the loop about 50 kJ");
+        check(near(peak, 2000000.0, 1.0) && preload_travel > 0.0 && preload_travel < 0.001, "peak 2 MN, the preload within 1 mm");
+        check(near(state.force, 0.0, 1.0), "back to nothing at 0");
+    }
+    // Past the stroke: the closed gear's stop.
+    {
+        simulation::DraftGearState state;
+        for (int i = 1; i <= 80; ++i) static_cast<void>(simulation::draft_gear_force(gear, state, 0.001 * i));
+        check(state.force > 2000000.0 + simulation::car_frame_stiffness * 0.009, "past the stroke the frames' stop");
+    }
+    // A freight train: pulled, then braked by its locomotive alone, then
+    // released. RTS's springs push the head on after the release; the
+    // gears give back little.
+    const auto with_gear = [](std::string text) {
+        const std::string at = "Mass (";
+        text.insert(text.find(at), "ORTSDraftGear ( Ш-1-ТМ )\n ");
+        return text;
+    };
+    struct GearStock {
+        formats::WagonDefinition engine = formats::parse_wagon(engine_text);
+        formats::WagonDefinition wagon = formats::parse_wagon(wagon_text);
+    };
+    GearStock geared;
+    geared.engine = formats::parse_wagon(with_gear(engine_text));
+    geared.wagon = formats::parse_wagon(with_gear(wagon_text));
+    check(geared.engine.draft_gear == DraftGear::sh1tm && geared.wagon.draft_gear == DraftGear::sh1tm, "ORTSDraftGear read");
+    const auto rebound = [&](const simulation::CouplerModel model, double& peak_force, double& longest, const int condition = 0) {
+        std::vector<simulation::CarSetup> cars{{.definition = &geared.engine}};
+        for (int i = 0; i < 40; ++i) cars.push_back({.definition = &geared.wagon});
+        simulation::TrainSettings settings;
+        settings.coupler_model = model;
+        auto network = simulation::straight_test_track(6000.0);
+        simulation::Train train(cars, settings);
+        if (condition != 0) train.set_brake_condition(condition, 3u);
+        std::string error;
+        check(train.place(*network, 1, 5000.0, true, &error), "draft gear train placed: " + error);
+        auto driver = simulation::attach_keyboard_driver(train);
+        if (model == simulation::CouplerModel::openrts) check(train.draft_gears_everywhere(), "every joint has its gears");
+        const auto steps = [&](const double seconds, const std::function<void()>& each) {
+            for (int i = 0; i < static_cast<int>(seconds / simulation::train_step); ++i) {
+                train.step();
+                each();
+            }
+        };
+        peak_force = 0.0;
+        longest = 0.0;
+        const auto watch = [&] {
+            for (std::size_t i = 0; i + 1 < train.cars().size(); ++i)
+                peak_force = (std::max)(peak_force, static_cast<double>(std::abs(train.cars()[i].coupler_force)));
+            longest = (std::max)(longest, train.cars().front().offset - train.cars().back().offset);
+        };
+        steps(60.0, [] {});
+        driver->reverser = 1;
+        driver->throttle = 10;
+        steps(40.0, watch);
+        driver->throttle = 0;
+        driver->independent = 4.0f;
+        steps(12.0, watch);
+        driver->independent = 0.0f;
+        const double at_release = train.cars().front().velocity;
+        double fastest = at_release;
+        steps(10.0, [&] {
+            watch();
+            fastest = (std::max)(fastest, static_cast<double>(train.cars().front().velocity));
+        });
+        for (const auto& car : train.cars()) check(std::isfinite(car.velocity), "draft gear train finite");
+        return fastest - at_release;
+    };
+    double rts_force = 0.0, rts_long = 0.0, own_force = 0.0, own_long = 0.0;
+    const double rts = rebound(simulation::CouplerModel::rts, rts_force, rts_long);
+    const double own = rebound(simulation::CouplerModel::openrts, own_force, own_long);
+    std::cerr << "  head's speed-up after the release: RTS " << rts << " m/s (peak " << rts_force / 1000.0 << " kN), Ш-1-ТМ " << own
+              << " m/s (peak " << own_force / 1000.0 << " kN); length RTS " << rts_long << " m, Ш-1-ТМ " << own_long << " m" << std::endl;
+    check(own < rts, "the gears spring the head back less than RTS's springs");
+    // The pairs' play by the train's condition (10-15 mm at 10, 20-25 at 1).
+    double new_force = 0.0, new_long = 0.0, worn_force = 0.0, worn_long = 0.0;
+    const double fresh = rebound(simulation::CouplerModel::openrts, new_force, new_long, 10);
+    const double worn = rebound(simulation::CouplerModel::openrts, worn_force, worn_long, 1);
+    std::cerr << "  Ш-1-ТМ by the condition: 10 peak " << new_force / 1000.0 << " kN, length " << new_long << " m, speed-up " << fresh
+              << " m/s; 1 peak " << worn_force / 1000.0 << " kN, length " << worn_long << " m, speed-up " << worn << " m/s" << std::endl;
+    check(worn_long > new_long + 0.2 && worn < rts, "worn couplers: a longer train, still no spring back");
+}
+
 void test_distributor_stability(const Stock& stock) {
     using Handle = simulation::DriverHandles::BrakeHandle;
     const auto creep = [&](const bool stable) {
@@ -2219,7 +2361,7 @@ Train ( TrainCfg ( "c"
         std::ofstream(set / "mdd_VL80s-0001" / "vl80s-0001a.eng", std::ios::binary) << eng;
         std::ofstream(set / "mdd_VL80s-0001" / "vl80s-0001a.rtseng", std::ios::binary)
             << "Wagon (\n Lights ( 1\n  Light (\n   Type ( 1.0 )\n   Conditions ( Headlight ( 2 ) )\n  )\n )\n)\n";
-        for (const char* script : {"multiple_units.luau", "freight_locomotives.luau"}) {
+        for (const char* script : {"draft_gears.luau", "multiple_units.luau", "freight_locomotives.luau"}) {
             std::filesystem::copy_file(std::filesystem::path(OPENRTS_SOURCE_DIR) / "packs" / "stock" / script,
                                        work / "TRAINS" / "OPENRTS" / "STOCK" / script);
         }
@@ -2229,7 +2371,7 @@ Train ( TrainCfg ( "c"
         vfs.build_index();
         std::string messages;
         const auto rules = simulation::StockRules::load(vfs, messages);
-        check(rules->scripts() == 3 && messages.empty(), "three stock rules scripts load (" + messages + ")");
+        check(rules->scripts() == 4 && messages.empty(), "four stock rules scripts load (" + messages + ")");
         const auto emu = formats::load_wagon(vfs, "mdd_ED4M-0001", "mdd_ED4M-0001_G", true, rules->hook());
         check(emu.ok() && emu.brakes.distributor == formats::BrakeDistributor::evr305_001 &&
                   emu.brakes.default_distributor == formats::BrakeDistributor::evr305_001 && !emu.brakes.distributor_in_companion,
@@ -2248,6 +2390,8 @@ Train ( TrainCfg ( "c"
                   loco.engine && near(loco.engine->main_reservoir_max, 8.85, 0.01) && loco.engine->compressor_capacity == 0.0f,
               "the rules: a ВЛ80 (EP flag and all) gets the 483, its governor as its file gives it");
         check(simulation::sensor418_fitted(loco), "a ВЛ80 with the 483 has the 418");
+        check(loco.draft_gear == formats::DraftGear::sh1tm, "the rules: a locomotive gets the Ш-1-ТМ (draft_gears.luau)");
+        check(emu.draft_gear == formats::DraftGear::file, "the rules: a multiple unit's car keeps the file's coupling");
         const auto vl80s = formats::load_wagon(vfs, "mdd_VL80s-0001", "vl80s-0001a", true, rules->hook());
         check(vl80s.ok() && vl80s.kind == formats::WagonKind::engine && !vl80s.lights.empty(),
               "a section whose .rtseng lights have a Type is still an engine (" + vl80s.error + ")");
@@ -2879,6 +3023,7 @@ int main() {
     test_auto_mode();
     test_brake_condition(stock);
     test_distributor_stability(stock);
+    test_draft_gears();
     test_car_menu(stock);
     test_broken_and_sand(stock);
     test_wheel_slip(stock);

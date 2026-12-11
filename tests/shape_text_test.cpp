@@ -567,21 +567,25 @@ int main() {
     }
 
     // SubObjects ( n ) makes n objects, those not given empty (RTS); with
-    // SubIDs ascending with gaps (the 3ЭС4К's MPSU, its ЭПТ's taken out)
-    // each takes its SubID's place; SubIDs that are not (missing, out of
-    // order) leave the file's order, as RTS.
+    // SubIDs ascending with gaps up to the n's last (the 3ЭС4К's MPSU, its
+    // ЭПТ's taken out) each takes its SubID's place; SubIDs that are not
+    // (missing, out of order, stopping short of the n: the ЭД9М's УПУ)
+    // leave the file's order, as RTS.
     {
         const auto cab = parse_cab_description(utf16_file(
-            "SIMISA@@@@@@@@@@JINX0t1t______\nShape ( cab.s\n ESD_Interior ( Displays ( 3\n"
+            "SIMISA@@@@@@@@@@JINX0t1t______\nShape ( cab.s\n ESD_Interior ( Displays ( 4\n"
             " Display ( ID ( 1 ) DisplayType ( SCREEN ) DisplayScreen ( TopLeft ( 0 1 0 ) TopRight ( 1 1 0 ) BottomRight ( 1 0 0 )\n"
             "  SubObjects ( 6 SubObject ( SubID ( 0 ) Type ( FRAME ) Hint ( a ) ) SubObject ( SubID ( 1 ) Type ( FRAME ) Hint ( b ) )\n"
             "  SubObject ( SubID ( 4 ) Type ( FRAME ) Hint ( e ) ) SubObject ( SubID ( 5 ) Type ( FRAME ) Hint ( f ) ParentSub ( 4 ) ) ) ) )\n"
             " Display ( ID ( 2 ) DisplayType ( SCREEN ) DisplayScreen ( TopLeft ( 0 1 0 ) TopRight ( 1 1 0 ) BottomRight ( 1 0 0 )\n"
             "  SubObjects ( 4 SubObject ( Type ( FRAME ) Hint ( a ) ) SubObject ( Type ( FRAME ) Hint ( b ) ) ) ) )\n"
             " Display ( ID ( 3 ) DisplayType ( SCREEN ) DisplayScreen ( TopLeft ( 0 1 0 ) TopRight ( 1 1 0 ) BottomRight ( 1 0 0 )\n"
-            "  SubObjects ( 3 SubObject ( SubID ( 2 ) Type ( FRAME ) Hint ( a ) ) SubObject ( SubID ( 0 ) Type ( FRAME ) Hint ( b ) ) ) ) ) ) )"));
-        check(cab.ok() && cab.displays.size() == 3, "three screens");
-        if (cab.displays.size() == 3) {
+            "  SubObjects ( 3 SubObject ( SubID ( 2 ) Type ( FRAME ) Hint ( a ) ) SubObject ( SubID ( 0 ) Type ( FRAME ) Hint ( b ) ) ) ) )\n"
+            " Display ( ID ( 4 ) DisplayType ( SCREEN ) DisplayScreen ( TopLeft ( 0 1 0 ) TopRight ( 1 1 0 ) BottomRight ( 1 0 0 )\n"
+            "  SubObjects ( 6 SubObject ( SubID ( 0 ) Type ( FRAME ) Hint ( a ) ) SubObject ( SubID ( 1 ) Type ( FRAME ) Hint ( b ) )\n"
+            "  SubObject ( SubID ( 3 ) Type ( FRAME ) Hint ( d ) ) ) ) ) ) )"));
+        check(cab.ok() && cab.displays.size() == 4, "four screens");
+        if (cab.displays.size() == 4) {
             const auto& gaps = cab.displays[0].screen.objects;
             check(gaps.size() == 6 && gaps[0].hint == "a" && gaps[1].hint == "b" && gaps[2].hint.empty() && gaps[3].textures.empty() &&
                       gaps[4].hint == "e" && gaps[5].hint == "f" && gaps[5].parent == 4,
@@ -590,6 +594,9 @@ int main() {
             check(padded.size() == 4 && padded[1].hint == "b" && padded[3].hint.empty(), "no SubIDs: the file's order, made up to SubObjects");
             const auto& order = cab.displays[2].screen.objects;
             check(order.size() == 3 && order[0].hint == "a" && order[1].hint == "b", "SubIDs out of order: the file's order");
+            const auto& short_of = cab.displays[3].screen.objects;
+            check(short_of.size() == 6 && short_of[2].hint == "d" && short_of[3].hint.empty(),
+                  "SubIDs with a gap stopping short of the n: the file's order");
         }
     }
 

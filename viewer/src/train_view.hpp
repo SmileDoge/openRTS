@@ -75,6 +75,7 @@
 #include "legacy_cab.hpp"
 #include "particle_effects.hpp"
 #include "profile_strip.hpp"
+#include "savpe_voice.hpp"
 #include "viewer_scene.hpp"
 
 namespace openrts::viewer {
@@ -805,6 +806,10 @@ public:
     // the variables its sound curves read.
     void remote_sound_trigger(std::uint64_t id, std::size_t car, std::uint32_t code);
     void set_remote_sound(std::uint64_t id, std::size_t car, const std::array<float, 8>& vars);
+    // A remote TRAFFIC train the server drives: heard as a traffic train
+    // (group 5 or 0), its engines by the seeming throttle (RTS's formula,
+    // from its acceleration) and pulling while it speeds up.
+    void set_remote_traffic(std::uint64_t id, bool traffic, float throttle, bool pulling);
     // The whole exterior sound of a train simulated here, per car (the
     // answer to state_request 2, 0x463A), and another client's applied.
     struct CarSoundState {
@@ -1384,6 +1389,8 @@ private:
 public:
     // Each stop: planned and noted times, the distance, the boarding (--capture-boarding).
     [[nodiscard]] std::string timetable_report() const;
+    // The route (its folder) the trains run on.
+    [[nodiscard]] const core::VirtualPath& route() const noexcept { return route_; }
 
 private:
     // Another train's cars stand where `train` is (CHECK_IF_BUSY).
@@ -1923,6 +1930,15 @@ private:
     [[nodiscard]] bool script_squeals(const formats::SoundScript* script);
     [[nodiscard]] static std::shared_ptr<const formats::SoundScript> epk_alert_script(const formats::SoundScript& script);
     void update_extra_sounds(float elapsed, const ViewerCamera& camera, audio::AudioEngine& sound);
+    // openRTS's САВПЭ (docs/savpe.md, stage 2) on the driven train with an
+    // installed САВПЭ left unloaded (own_savpe_): its announcements.
+    void update_savpe(float elapsed, audio::AudioEngine* sound);
+    std::unique_ptr<SavpeVoice> savpe_;
+    // The route of the path the driven train was put on (place_on_path):
+    // the dispatcher follows no route for it, the САВПЭ does.
+    std::unique_ptr<simulation::TrainRoute> placed_route_;
+    std::string placed_path_; // its file
+    std::uint64_t placed_train_{};
     // openRTS's arcs at the pantographs (pantograph_arcs.hpp): worked out
     // with the lights, their cracks played with the sounds.
     PantographArcs arcs_;
@@ -1967,6 +1983,9 @@ private:
     // (docs/brakes-dll-replacement.md, step 3); remembered as own_klub.
     int own_klub_ = 0;
     bool no_brakes_dll_ = false; // Brakes.dll not loaded where all of it is openRTS's (the next train)
+    int own_savpe_ = 0;
+    int own_couplers_ = 0;       // 1: openRTS's couplers (draft gears)          // 1: openRTS's САВПЭ in place of Usavp.dll (the next train)
+    bool dll_64_ = false;        // the DLLs' 64-bit builds where the train has them all (the next train)
     // Each engine's Brakes.dll parameters (trainplugin::brakes_parameters).
     mutable std::unordered_map<const formats::EngineDefinition*, trainplugin::BrakesParameters> brakes_parameters_;
     [[nodiscard]] const trainplugin::BrakesParameters& brakes_parameters_of(const formats::EngineDefinition& engine) const;

@@ -38,6 +38,7 @@ add_library(openrts_simulation STATIC
     src/tape.cpp
     src/timetable.cpp
     src/savpe.cpp
+    src/draft_gear.cpp
     src/cargo.cpp)
 openrts_configure_target(openrts_simulation)
 target_link_libraries(openrts_simulation PUBLIC openrts_core openrts_formats openrts_reflect PRIVATE openrts_script)

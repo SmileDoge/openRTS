@@ -262,6 +262,12 @@ public:
     [[nodiscard]] bool window_locked(std::size_t window) const noexcept {
         return window < windows_locked_.size() && windows_locked_[window] != 0;
     }
+    // Its DLL has taken a door's CanBeOpened away (ActDoor flag 4: the
+    // ВЛ85's high-voltage chamber shutters while their interlock is on):
+    // it is not opened by hand.
+    [[nodiscard]] bool door_locked(std::size_t door) const noexcept {
+        return door < doors_locked_.size() && doors_locked_[door] != 0;
+    }
     // Where a window is going: open or shut (its node may still be moving).
     [[nodiscard]] bool window_wanted(std::size_t window) const noexcept {
         return window < windows_.size() && window_state(window).target;
@@ -421,6 +427,7 @@ private:
     std::vector<FreeAnim> free_anims_;
     mutable std::vector<std::uint8_t> free_anim_running_; // as the DLL left them (adjustments)
     mutable std::vector<std::uint8_t> windows_locked_;    // CanBeOpened taken away by the DLL (adjustments)
+    mutable std::vector<std::uint8_t> doors_locked_;      // the same for the cab's doors
 };
 
 } // namespace openrts::viewer

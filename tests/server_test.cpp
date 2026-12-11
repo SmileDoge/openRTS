@@ -24,6 +24,9 @@
 
 #include <openrts/formats/cargo.hpp>
 #include <openrts/formats/route_database.hpp>
+#include <openrts/formats/route_world.hpp>
+#include <openrts/formats/signal_config.hpp>
+#include <openrts/formats/signal_script.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
 #include <openrts/net/datagram.hpp>
@@ -42,7 +45,10 @@
 #include <openrts/server/station_routes.hpp>
 #include <openrts/ui/text.hpp>
 #include <openrts/server/transport.hpp>
+#include <openrts/simulation/electronic_map.hpp>
 #include <openrts/simulation/retarders.hpp>
+#include <openrts/simulation/signals.hpp>
+#include <openrts/simulation/track_traveller.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
 #include "test_temp.hpp"
@@ -997,6 +1003,12 @@ void fast_positions() {
                   (*heads_back)[0].cab_car == 9 && (*heads_back)[0].way_set == 2 && (*heads_back)[0].motion == 1 && (*heads_back)[1].train == 4 &&
                   (*heads_back)[1].cab_car == 0xFFFF,
               "openrts_console_heads both ways");
+        const auto bell = net::decode_console_approach(
+            net::encode_console_approach({.train = 5, .number = 2001, .section = 2, .signal = u"ЧД", .station = u"Албаши", .item = 851}));
+        check(bell && bell->train == 5 && bell->number == 2001 && bell->section == 2 && bell->item == 851 && bell->signal == u"ЧД" &&
+                  bell->station == u"Албаши",
+              "openrts_console_approach both ways");
+        check(!net::decode_console_approach(net::encode_console_approach({.train = 5, .section = 3})), "an approach section but 1 or 2: refused");
         const std::vector<net::ConsoleWaitingRoute> waiting{
             {.train = 3, .why = u"junction 380 is on train 7's route", .waited = 42, .spans = {{.node = 12, .forward = false, .from = 30.5, .to = 2.0}}}};
         const auto waiting_back = net::decode_console_waiting(net::encode_console_waiting(waiting));
@@ -1637,6 +1649,179 @@ void map_routes() {
     check(std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("its junctions free") != std::string::npos; }),
           "and the log says so");
     check(game.set_requested_route(2, towards, result), "then B's route is set: " + result);
+}
+
+// A station's throat with signals (testers 2026-12-10, Ильичевск-1): node 1
+// (2000 m) with the home signal at 100 m and a signal before it at 1300 m
+// (1200 m apart: more than a braking way), the junction at its end, node 2
+// and node 3 (500 m each) with their exit signals at 400 m.
+std::unique_ptr<simulation::TrackNetwork> throat_track() {
+    const auto sections = [](const double x, const double z0, const int count) {
+        std::string s = "TrVectorSections ( " + std::to_string(count) + " ";
+        for (int i = 0; i < count; ++i) s += section(x, z0 + i * 100.0);
+        return s + ") ";
+    };
+    const auto vector = [&](const int index, const double x, const double z0, const int count, const std::vector<int>& items,
+                            const std::string& pins) {
+        std::string refs = "TrItemRefs ( " + std::to_string(items.size()) + " ";
+        for (const auto item : items) refs += "TrItemRef ( " + std::to_string(item) + " ) ";
+        return "TrackNode ( " + std::to_string(index) + " TrVectorNode ( " + sections(x, z0, count) + refs + ") ) TrPins ( 1 1 " + pins +
+               ") )\n";
+    };
+    const std::string nodes =
+        vector(1, 0, 0, 20, {0, 3}, pin(10, 1) + pin(20, 1)) +
+        "TrackNode ( 20 TrJunctionNode ( 0 7 0 ) UiD ( 0 0 55 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 2 " + pin(1, 0) + pin(2, 1) + pin(3, 1) +
+        ") )\n" + vector(2, 0, 2000, 5, {1}, pin(20, 0) + pin(11, 1)) + vector(3, 1.5, 2000, 5, {2}, pin(20, 0) + pin(12, 1)) +
+        "TrackNode ( 10 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 " + pin(1, 1) + ") )\n" +
+        "TrackNode ( 11 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 " + pin(2, 0) + ") )\n" +
+        "TrackNode ( 12 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 " + pin(3, 0) + ") )\n";
+    const std::string items = "SignalItem ( TrItemId ( 0 ) TrItemSData ( 100 00000002 ) TrSignalType ( 00000000 0 0 TestHead ) )\n"
+                              "SignalItem ( TrItemId ( 1 ) TrItemSData ( 400 00000002 ) TrSignalType ( 00000000 0 0 TestHead ) )\n"
+                              "SignalItem ( TrItemId ( 2 ) TrItemSData ( 400 00000002 ) TrSignalType ( 00000000 0 0 TestHead ) )\n"
+                              "SignalItem ( TrItemId ( 3 ) TrItemSData ( 1300 00000002 ) TrSignalType ( 00000000 0 0 TestHead ) )\n";
+    const std::string tdb =
+        "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 20\n" + nodes + ") TrItemTable ( 4\n" + items + ") )\n";
+    auto library = formats::parse_track_sections(sections_text);
+    auto db = formats::parse_track_database(tdb);
+    check(library.ok() && db.ok(), "the throat's track parses");
+    return std::make_unique<simulation::TrackNetwork>(std::move(db), std::move(library));
+}
+
+// A train past the home signal on its route: the junctions between it and
+// the next signal are held till it passes them, however far and slow it is
+// (ЭЦ; before: only those it could not stop short of). Its route laid anew
+// through the other track is refused; cancelled, they stay held.
+void section_hold() {
+    auto network = throat_track();
+    const auto car = car_definition();
+    auto config = std::make_shared<formats::SignalConfig>(formats::parse_signal_config(R"(SIMISA@@@@@@@@@@JINX0G0t______
+LightsTab ( 1 LightsTabEntry ( "Red Light" colour ( 255 255 0 0 ) ) )
+SignalTypes ( 1
+	SignalType ( "TestHead"
+		SignalFnType ( NORMAL )
+		SignalLights ( 1 SignalLight ( 0 "Red Light" Position ( 0 3 0 ) Radius ( 0.1 ) ) )
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 0 ) ) )
+			SignalDrawState ( 1 "Green" )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP "Red" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+)
+SignalShapes ( 1
+	SignalShape ( "test.s" "Test" SignalSubObjs ( 1 SignalSubObj ( 0 "HEAD" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "TestHead" ) ) ) )
+)
+ScriptFiles ( ScriptFile ( sigscr.dat ) )
+))"));
+    auto scripts = std::make_shared<formats::SignalScriptFile>(formats::compile_signal_scripts(R"(  header line padding for the 32-character start of the search
+SCRIPT TestHead
+	extern float state;
+	extern float draw_state;
+	extern float def_draw_state ();
+	state = SIGASP_STOP;
+	draw_state = def_draw_state (state);
+)", config.get()));
+    std::vector<formats::WorldObjectPlacement> placements;
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        formats::WorldObjectPlacement placement{.kind = formats::WorldObjectKind::signal, .uid = i, .shape_file = "test.s"};
+        placement.signal_units.push_back({.sub_object = 0, .track_item = i});
+        placements.push_back(placement);
+    }
+    simulation::SignalSystem signals(*network, config, scripts, placements);
+    check(config->ok() && signals.heads().size() == 4 && signals.stats().unplaced == 0, "the throat's four signals placed");
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    server::GameServer game(rec, options, *network, &signals);
+    std::string error, result;
+    game.tick(0.0);
+    // A standing on node 1, its head at 1360 m: past the signal at 1300 m,
+    // 640 m short of the junction (far beyond what it could not stop short
+    // of).
+    check(game.add_train(new_train(car, 1, 1360.0, 101), error) == 1u, "train A past the signal: " + error);
+    game.tick(0.05);
+    server::GameServer::RouteRequest ahead;
+    ahead.end = simulation::TrackLocation{2, 400.0, true};
+    check(game.set_requested_route(1, ahead, result) && network->junction(20)->selected == 0, "A's route onto node 2: " + result);
+    server::GameServer::RouteRequest aside;
+    aside.end = simulation::TrackLocation{3, 400.0, true};
+    const auto shown = game.preview_route(1, aside);
+    check(shown.ok && shown.warning.find("junction 20") != std::string::npos, "the way onto node 3 shown with why not: " + shown.warning);
+    check(!game.set_requested_route(1, aside, result) && result.find("junction 20") != std::string::npos &&
+              network->junction(20)->selected == 0 && !game.route_junctions(1).empty(),
+          "its route laid anew onto node 3 refused, the junction not thrown, the route kept: " + result);
+    check(!game.set_junction(20, 1, std::nullopt, error) && network->junction(20)->selected == 0, "nor can the dispatcher throw it: " + error);
+    check(game.cancel_route(1, error), "A's route cancelled: " + error);
+    const auto held = game.releasing_routes();
+    check(held.size() == 1 && held[0].junctions == std::vector<std::uint32_t>{20} && !held[0].quick && held[0].left > 170.0,
+          "cancelled, A standing in its route: the junction held 3 minutes");
+    check(!game.set_junction(20, 1, std::nullopt, error) && network->junction(20)->selected == 0, "still not thrown: " + error);
+    // A train at the home signal (100 m), the signal at 1300 m a braking
+    // way beyond: the junction past that is not in a route it is at, held
+    // only the few seconds of a cancel (ЭЦ, testers 2026-12-10).
+    game.remove_train(1, error);
+    game.tick(0.1);
+    check(game.releasing_routes().empty(), "A gone: nothing held");
+    check(game.add_train(new_train(car, 1, 60.0, 102), error).has_value(), "train B short of the home signal: " + error);
+    game.tick(0.15);
+    const auto b = game.trains().back().id;
+    check(game.set_requested_route(b, ahead, result), "B's route onto node 2: " + result);
+    // Its route laid anew onto node 3 without a cancel: refused all the
+    // same (ЭЦ: a set route's junctions are thrown by nothing till it is
+    // cancelled; testers 2026-12-10).
+    check(!game.set_requested_route(b, aside, result) && result.find("cancel it first") != std::string::npos &&
+              network->junction(20)->selected == 0,
+          "B's route laid anew onto node 3 without a cancel: refused: " + result);
+    check(game.cancel_route(b, error), "B's route cancelled: " + error);
+    auto quick = game.releasing_routes();
+    check(quick.size() == 1 && quick[0].quick && quick[0].left > 3.0 && quick[0].left < 5.0 &&
+              server::route_cancelled_text(game, b).find("free in 4 s") != std::string::npos,
+          "the junction beyond the signal it is not at: held 4 s (" + server::route_cancelled_text(game, b) + ")");
+    check(!game.set_requested_route(b, aside, result) && network->junction(20)->selected == 0, "not thrown at once: " + result);
+    double clock = 0.15;
+    for (int i = 0; i < 10; ++i) game.tick(clock += 0.5);
+    check(game.releasing_routes().empty(), "5 s on: free");
+    check(game.set_requested_route(b, aside, result) && network->junction(20)->selected == 1, "then onto node 3: " + result);
+    check(game.cancel_route(b, error), "cancelled again: " + error);
+    for (int i = 0; i < 10; ++i) game.tick(clock += 0.5);
+    // Routes without a train. From the signal at 1300 m, B not at it (B is
+    // before the home signal, a block section further back): free at once.
+    server::GameServer::RouteRequest from_far;
+    from_far.from = simulation::TrackLocation{1, 1300.0, true};
+    from_far.end = ahead.end;
+    const auto far_number = game.set_free_route(from_far, result);
+    check(far_number.has_value(), "a route without a train from the signal at 1300 m: " + result);
+    if (far_number) {
+        check(game.cancel_free_route(*far_number, result) && game.releasing_routes().empty(), "cancelled, no train at it: free (" + result + ")");
+    }
+    // From the home signal, B at it: the junction is past the signal at
+    // 1300 m, in the next route, which B is not at: the 4 s of a cancel.
+    server::GameServer::RouteRequest from_home;
+    from_home.from = simulation::TrackLocation{1, 100.0, true};
+    from_home.end = ahead.end;
+    const auto home_number = game.set_free_route(from_home, result);
+    check(home_number.has_value(), "one from the home signal: " + result);
+    if (home_number) {
+        check(game.cancel_free_route(*home_number, result) && result.find("free in 4 s") != std::string::npos, "cancelled: " + result);
+        const auto at_home = game.releasing_routes();
+        check(at_home.size() == 1 && at_home[0].train == b && at_home[0].quick, "B at the home signal: the junction beyond the next one held 4 s");
+    }
+    for (int i = 0; i < 10; ++i) game.tick(clock += 0.5);
+    // C standing at the signal at 1300 m (its head at 700 m): the route
+    // from it cancelled, its junction held 3 minutes whatever C's speed.
+    const auto c = game.add_train(new_train(car, 1, 700.0, 103), error);
+    check(c.has_value(), "train C at the signal at 1300 m: " + error);
+    game.tick(clock += 0.5);
+    const auto again = game.set_free_route(from_far, result);
+    check(again.has_value(), "the route from the signal at 1300 m again: " + result);
+    if (again && c) {
+        check(game.cancel_free_route(*again, result) && result.find("approaches") != std::string::npos, "cancelled: " + result);
+        const auto at_far = game.releasing_routes();
+        check(at_far.size() == 1 && at_far[0].train == *c && !at_far[0].quick && at_far[0].left > 170.0,
+              "C at its signal, standing: its junction held 3 minutes");
+    }
 }
 
 // Over TCP with openRTS's own client: the reply, the assignment, the world.
@@ -2396,10 +2581,15 @@ void content(const std::filesystem::path& root) {
             check(sim_train && signals->train_settings(*sim_train).mode == simulation::SignalMode::shunt, "the train's signal mode SHUNT");
             check(game.cancel_route(*id, error), "the shunting order freed");
             check(!sim_train || signals->train_settings(*sim_train).mode == simulation::SignalMode::normal, "back to NORMAL");
-            // The train standing at its start: it can stop short of all of
-            // them, none held (approach locking only for a train that could
-            // still run onto them, 2026-12-06).
-            check(game.releasing_routes().empty(), "the shunting order's junctions free, the train standing");
+            // The train standing in it (ЭЦ, testers 2026-12-10): held 1
+            // minute at most, whatever its speed; free once that is up.
+            {
+                const auto held = game.releasing_routes();
+                check(!held.empty() && std::all_of(held.begin(), held.end(), [&](const auto& r) { return r.train == *id && r.left <= 60.0; }),
+                      "the shunting order's junctions held a minute at most, the train standing in it");
+                for (int i = 0; i < 125 && !game.releasing_routes().empty(); ++i) game.tick(now += 0.5);
+                check(game.releasing_routes().empty(), "a minute on: free");
+            }
             take(rec, 1);
             // A route without a train (2026-12-03, the ДСП console's step
             // 4а): from the first main signal on the ED9M's way ahead of it
@@ -2433,9 +2623,17 @@ void content(const std::filesystem::path& root) {
                 check(list.size() == 1 && list[0].train == 0 && list[0].label.rfind("No. ", 0) == 0, "listed, no train yet");
                 // Another way through its junctions the other way: refused.
                 if (number) {
-                    check(game.cancel_free_route(*number, said) && said.find("its junctions free") != std::string::npos,
-                          "cancelled with the ED9M standing on its approach: " + said);
-                    check(game.releasing_routes().empty() && game.free_routes().empty(), "nothing held for a train standing");
+                    // The ED9M at its signal (ЭЦ, testers 2026-12-10): the
+                    // route from it held 3 minutes whatever its speed, the
+                    // rest the 4 s of a cancel.
+                    check(game.cancel_free_route(*number, said) && game.free_routes().empty(), "cancelled with the ED9M standing at its signal: " + said);
+                    const auto held = game.releasing_routes();
+                    check(!held.empty() && std::all_of(held.begin(), held.end(), [&](const auto& r) {
+                              return r.train == *id && (r.quick ? r.left <= 4.0 : r.left > 170.0);
+                          }),
+                          "held for it: 3 minutes to the next signal, 4 s past it (" + said + ")");
+                    for (int i = 0; i < 370 && !game.releasing_routes().empty(); ++i) game.tick(now += 0.5);
+                    check(game.releasing_routes().empty(), "3 minutes on: free");
                 }
                 const auto again = game.set_free_route(free, said);
                 check(again.has_value(), "set again: " + said);
@@ -4033,6 +4231,105 @@ void traffic() {
     check(s && !s->driven && !s->going, "traffic: STATIC, not driven");
 }
 
+// The dispatcher's approach bell (0x45DC, 2026-12-10) on Kuban: a TRAFFIC
+// train put 4 km before a home signal (its unit's UnitFlags bit 0) runs to
+// it; the console hears it take the section before the signal in front of
+// the home signal, then the one before the home signal itself.
+void approach_bell(const std::filesystem::path& root) {
+    std::string error;
+    const auto data = openrts::tests::test_temp_folder("openrts_server_test_bell");
+    struct Clean {
+        std::filesystem::path folder;
+        ~Clean() {
+            std::error_code e;
+            std::filesystem::remove_all(folder, e);
+        }
+    } clean{data};
+    auto route = server::ServerRoute::load(root, "kuban_rts", error, data);
+    if (!route || !route->signals()) {
+        std::cout << "server content: Kuban_RTS not installed, the approach bell skipped\n";
+        return;
+    }
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "kuban_rts";
+    options.counts = route->counts();
+    options.consoles = true;
+    server::GameServer game(rec, options, route->network(), route->signals());
+    game.set_content(&route->vfs(), route->route_path(), &route->route_database());
+    game.set_station_routes(&route->station_routes());
+    {
+        std::map<std::uint32_t, std::string> names;
+        for (const auto& [name, item] : route->signal_names()) names.emplace(item, name);
+        game.set_signal_namer([names = std::move(names)](const std::uint32_t item) {
+            const auto it = names.find(item);
+            return it == names.end() ? std::string{} : it->second;
+        });
+    }
+    double now = 0.0;
+    game.tick(now);
+    game.connected(2, "127.0.0.1:2");
+    game.received(2, P(Package::console_login), login(u"DSP"));
+    take_reply(rec, 2);
+    game.received(2, P(Package::snapshot), {});
+    take(rec, 2);
+    // The home signals' heads, from the route database.
+    const auto item_unit = simulation::signal_units_by_item(route->network(), route->route_database());
+    const auto& units = route->route_database().signal_units;
+    std::vector<const simulation::SignalHead*> homes;
+    std::set<std::uint32_t> objects_seen;
+    for (const auto& head : route->signals()->heads()) {
+        if (!head.placed || head.track_item >= item_unit.size() || item_unit[head.track_item] < 0) continue;
+        if (!(units[static_cast<std::size_t>(item_unit[head.track_item])].flags & 1u)) continue;
+        if (objects_seen.insert(head.object).second) homes.push_back(&head);
+    }
+    check(homes.size() >= 40, "approach bell: Kuban's home signals by the route database: " + std::to_string(homes.size()));
+    std::size_t tried = 0, rung_both = 0;
+    for (const auto* home : homes) {
+        if (tried >= 6 || rung_both > 0) break;
+        // 4 km back from it along the line, facing it.
+        simulation::TrackTraveller back(route->network(), home->node, home->offset, !home->forward);
+        if (!back.move(4000.0).ok()) continue;
+        auto made = server::train_on_path(*route, "ED9M-0032 8 vag", "Краснодар-1 п.4 (платф) - Староминская п.3 (платф)", 201, error);
+        const auto added = made ? game.add_train(std::move(*made), error) : std::nullopt;
+        if (!added) break;
+        std::uint32_t id = *added;
+        const auto moved = server::replace_train(game, *route, *added, simulation::TrackLocation{back.node(), back.offset(), !back.forward()},
+                                                 std::nullopt, &id);
+        ++tried;
+        std::vector<net::ConsoleApproach> bells;
+        if (game.set_kind(id, 2, error) && game.traffic_go(id, true, error)) {
+            for (int step = 0; step < 6000; ++step) {
+                game.tick(now += 0.05);
+                for (const auto& g : take(rec, 2)) {
+                    if (g.id != P(Package::openrts_console_approach)) continue;
+                    if (auto a = net::decode_console_approach(g.body); a && a->train == id) {
+                        std::cout << "server content: approach bell after " << (step + 1) * 0.05 << " s, from node " << back.node() << " at "
+                                  << back.offset() << (back.forward() ? " back" : " forward") << '\n';
+                        bells.push_back(std::move(*a));
+                    }
+                }
+                if (!bells.empty() && bells.back().section == 1) break;
+            }
+        }
+        std::string where;
+        for (const auto& t : game.trains())
+            if (t.id == id) where = t.where + ", " + std::to_string(t.speed) + " m/s";
+        std::cout << "server content: approach bell, train 4 km before home signal item " << home->track_item << " (" << moved << "), at the end "
+                  << where << ":";
+        for (const auto& b : bells)
+            std::cout << " section " << int(b.section) << " " << net::to_utf8(b.station) << " " << net::to_utf8(b.signal) << ";";
+        std::cout << '\n';
+        if (bells.size() == 2 && bells[0].section == 2 && bells[1].section == 1 && !bells[1].signal.empty() && !bells[1].station.empty() && bells[1].item != 0 &&
+            bells[0].signal == bells[1].signal)
+            ++rung_both;
+        check(bells.size() <= 2, "approach bell: no more than the two sections' bells for one approach");
+        game.remove_train(id, error);
+        take(rec, 2);
+    }
+    check(rung_both > 0, "approach bell: a train running to a home signal rings at the signal in front of it, then at the home signal");
+}
+
 int main(int argc, char** argv) {
     // The checks read the server's messages in English (they are Russian by
     // default, 2026-12-03).
@@ -4040,6 +4337,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         content(argv[1]);
         session(argv[1]);
+        approach_bell(argv[1]);
         if (failures == 0) std::cout << "server content: all checks passed\n";
         return failures == 0 ? 0 : 1;
     }
@@ -4060,6 +4358,7 @@ int main(int argc, char** argv) {
     traffic();
     hand_route();
     map_routes();
+    section_hold();
     over_tcp();
     over_udp();
     chat_voice();

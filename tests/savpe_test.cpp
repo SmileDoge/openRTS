@@ -1,6 +1,8 @@
 // openRTS's САВПЭ, stage 1 (simulation/savpe.hpp): a line's voices read from
 // a САВПЭ script's timetables, both ways the installed one makes them (of
 // parts, of whole phrases), and the stops given the line that fits them.
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <string>
 
@@ -57,6 +59,72 @@ Tr_SMS (
 )
 )";
 
+// Stage 2: the device along a route of three stops (at 1000, 3000 and
+// 6000 m, 200 m platforms), a line made of parts.
+void device_checks() {
+    using namespace openrts::simulation;
+    using Kind = SavpeAnnouncement::Kind;
+    SavpeVoiceLine line;
+    line.next = "sled.wav";
+    line.doors = "dver.wav";
+    line.welcome = "welk.wav";
+    line.all_stops = "vsemi.wav";
+    line.terminus = "konech.wav";
+    std::vector<SavpeStop> stops(3);
+    const char* names[] = {"a.wav", "b.wav", "c.wav"};
+    for (std::size_t i = 0; i < 3; ++i) {
+        stops[i].voice = names[i];
+        stops[i].length = 200.0;
+        stops[i].km = 10.0f + static_cast<float>(i);
+    }
+    SavpeDevice device(stops, {1000.0, 3000.0, 6000.0}, &line);
+    std::vector<SavpeAnnouncement> heard;
+    const auto run = [&](double from, const double to, const float speed, const float seconds) {
+        const float dt = 0.1f;
+        for (float t = 0.0f; t < seconds; t += dt) {
+            for (auto& a : device.update(from, speed, dt)) heard.push_back(std::move(a));
+            if (speed > 0.0f) from = (std::min)(to, from + speed * dt);
+        }
+    };
+    // Standing at the first stop's platform: the welcome, the next stop.
+    run(990.0, 990.0, 0.0f, 20.0f);
+    check(heard.size() == 2 && heard[0].kind == Kind::welcome && heard[1].kind == Kind::departure && heard[1].stop == 1,
+          "at the start: the welcome, then the next stop some 15 s on");
+    check(!heard.empty() && heard[0].files == std::vector<std::string>{"welk.wav", "c.wav", "vsemi.wav"},
+          "the welcome: the last stop, all stops");
+    check(heard.size() > 1 && heard[1].files == std::vector<std::string>{"sled.wav", "b.wav", "dver.wav"}, "leaving: next B, doors closing");
+    // To the second: its arrival 200 m before the far end, then standing.
+    heard.clear();
+    run(990.0, 2990.0, 20.0f, 100.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::arrival && heard[0].stop == 1
+              && heard[0].files == std::vector<std::string>{"b.wav", "sled.wav", "c.wav"},
+          "arriving at B: B, next C");
+    heard.clear();
+    run(2990.0, 2990.0, 0.0f, 16.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].stop == 2, "standing at B: next C, no welcome again");
+    // Through C without stopping is impossible (the last); its arrival: the terminus.
+    heard.clear();
+    run(2990.0, 5990.0, 20.0f, 200.0f);
+    check(heard.size() == 1 && heard[0].files == std::vector<std::string>{"c.wav", "konech.wav"}, "the last stop: its name, the terminus");
+    // A stop gone by without standing: the next one announced past it.
+    SavpeDevice passing(stops, {1000.0, 3000.0, 6000.0}, &line);
+    heard.clear();
+    for (double at = 500.0; at < 1200.0; at += 2.0)
+        for (auto& a : passing.update(at, 20.0f, 0.1f)) heard.push_back(std::move(a));
+    check(heard.size() == 2 && heard[0].kind == Kind::arrival && heard[1].kind == Kind::departure && heard[1].stop == 1,
+          "gone by A: A's arrival, then next B past it");
+    // A name without a voice: nothing said for it.
+    stops[1].voice.clear();
+    SavpeDevice mute(stops, {1000.0, 3000.0, 6000.0}, &line);
+    check(mute.departure_files(1).empty() && mute.arrival_files(0) == std::vector<std::string>{"a.wav"},
+          "no voice for B: its departure silent, A's arrival without the next");
+    // Off the route: the coordinate between the stops' own.
+    const auto along = device.along_by_km(10.5f);
+    check(along && std::abs(*along - 2000.0) < 1.0, "off the route: 10.5 km is halfway between A and B");
+    const auto beyond = device.along_by_km(13.0f);
+    check(beyond && std::abs(*beyond - 9000.0) < 1.0, "beyond the last: on by the last pair");
+}
+
 } // namespace
 
 int main() {
@@ -92,6 +160,7 @@ int main() {
     std::vector<simulation::SavpeStop> one(1);
     one[0].km = 344.3f;
     check(simulation::match_savpe_voices(one, lines) == -1, "a single stop fits no line (two at least)");
+    device_checks();
     if (failures == 0) std::cout << "savpe: ok" << std::endl;
     return failures == 0 ? 0 : 1;
 }
