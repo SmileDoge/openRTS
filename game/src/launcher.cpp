@@ -46,6 +46,7 @@
 #include "brake_settings_ui.hpp"
 #include "graphics_presets_ui.hpp"
 #include "sound_extras_ui.hpp"
+#include "sound_mixer.hpp"
 #include "graphics_settings.hpp"
 #include "key_layout.hpp"
 #include "menu_style.hpp"
@@ -559,8 +560,12 @@ struct Launcher::State {
             for (const auto& entry : vfs->list(*folder)) {
                 if (!entry.directory) continue;
                 bool track = false;
-                for (const auto& file : vfs->list(entry.path))
-                    if (!file.directory && lower(std::string(file.path.filename())).ends_with(".trk")) track = true;
+                bool from_mod = false; // its .trk from MODS_OPENRTS (docs/vfs.md, "A route as a mod")
+                for (const auto& file : vfs->list(entry.path)) {
+                    if (file.directory || !lower(std::string(file.path.filename())).ends_with(".trk")) continue;
+                    track = true;
+                    if (const auto origin = vfs->origin(file.path); origin && origin->layer == core::VfsLayer::mod) from_mod = true;
+                }
                 if (!track) continue;
                 routes.emplace_back(entry.path.filename());
                 // The route's Name as RTS's menu shows it (a converted ZDS
@@ -573,6 +578,7 @@ struct Launcher::State {
                 if (shown.empty()) shown = routes.back();
                 // A route built from an openRTS project (docs/editor.md, 2.4).
                 if (assets::read_route_manifest(*vfs, entry.path)) shown += tr(" (openRTS)");
+                if (from_mod) shown += tr(" (mod)");
                 route_names.push_back(shown);
             }
         }
@@ -1616,9 +1622,14 @@ void Launcher::State::draw_settings(const float height) {
         if (begin_form("##sound_form", label_width)) {
             form_row(tr("Sound"));
             ImGui::Checkbox("##sound", &sound);
-            form_row(tr("Sound volume"));
+            form_row(tr("Overall sound volume"));
             ImGui::BeginDisabled(!sound);
             viewer::slider_with_input("##volume", &volume, 0.0f, 1.0f, "%.2f", "%.2f");
+            // The mixer (remembered at once; the game takes it at its start).
+            for (const auto& channel : viewer::mixer_channels()) {
+                form_row(tr(channel.label));
+                viewer::mixer_slider(channel, nullptr, 0.0f);
+            }
             form_row(tr("Sound in the background (minimised or behind another window)"));
             int quiet = static_cast<int>(viewer::background_sound());
             const char* choices[] = {tr("plays as in front"), tr("quieter"), tr("silent")};

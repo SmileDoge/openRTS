@@ -210,6 +210,18 @@ rts1.exe; findings from the decompiled code, on a copy of the database.
   A line a fifth of a pixel wide now shows about half its brightness (a
   fifth of its light in linear light); turned needles and hard alpha edges
   lose their steps.
+- **Characters a font lacks** (openRTS, 2026-12-12; RTS leaves a gap).
+  A label's character not drawn in its alphabet's image (its cell empty,
+  as І, Ї, Є, Ґ in the КЛУБ's `stanc.ace`, or not in the alphabet) is
+  stood in for from the glyphs that are (`viewer/src/screen_glyphs`):
+  its look-alike in the other script (Latin H for Н, Cyrillic Т for T,
+  І for I; Е for Ё), else I as the stem of Т, T or Г, V as Н's arms
+  above its bar over Х's lower crossing; parts of other glyphs' cells
+  laid into the character's box. Nothing for the rest. The cells are read
+  from the alphabet's image (alpha, or brightness for an opaque one),
+  once per font. The texts the DLLs write are drawn as they come; the
+  own КЛУБ's turns Roman numerals into Arabic itself
+  (`brakes-dll-replacement.md`).
 - Not done: LINK (2-D scenes), close-up scenes, `CopySubObjects` by
   `SceneID`, the lighting of the `…Diff` shaders.
 
@@ -220,6 +232,13 @@ rts1.exe; findings from the decompiled code, on a copy of the database.
   blink and is hidden in the second half.
 - **CONFIRMED** a LAMP display (type bit 2) shows its node while its State
   is set and not blinked off (`0x4B355C(node, fade, on)`).
+- **CONFIRMED** only an ARROW (type bit 1) sets its node's frame, from its
+  value over the `ValuesRange`. A LAMP leaves the frame alone, lit or out:
+  its node stands as the shape has it, or where another control of the
+  same node turned it. The ЧМЭ3's 3СЛ2М (`mdd_CHME3-Alias` `cab.s`) has
+  the needle's glow `speezdel_l`, LAMP 29, as a child of the needle
+  `speezdel` with the needle's own keys 0..15; until 2026-12-12 openRTS
+  drew a lit glow at its last key: a second needle at 150 km/h (testers).
 - **CONFIRMED** a DISPLAY (type bit 4) has `StateNodes ( n "node" ... )`
   (`+52` names, `+56` nodes, `+68` count): node j is shown for bit j of the
   State, or, with flag `0x40000` (`DISPLAY_SEQUENCE`), when the State is

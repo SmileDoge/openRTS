@@ -23,7 +23,7 @@
 namespace openrts::dllhost {
 
 inline constexpr std::uint32_t protocol_magic = 0x484C444Fu; // "ODLH"
-inline constexpr std::uint32_t protocol_version = 24;
+inline constexpr std::uint32_t protocol_version = 25;
 inline constexpr std::uint32_t shared_size = 8u << 20;
 inline constexpr std::uint32_t payload_offset = 4096;
 inline constexpr std::uint32_t payload_capacity = shared_size - payload_offset;
@@ -502,7 +502,9 @@ struct AuxVarWrite {
     std::uint32_t after_run{}; // 0 before the library's Run, 1 after it
     // 0 the library's variables; 1 the cab's aspect (Cabin::Signal.Aspect[0]
     // = bits; offset, mask unused): openRTS's speed recorder's ВК on К, set
-    // in Brakes.dll's Run.
+    // in Brakes.dll's Run; 2 a cab display's value (display `offset`, the
+    // float's bits; mask unused): openRTS's cab brake gauges, which the
+    // train's DLL reads as it reads Brakes.dll's.
     std::uint32_t target{};
 };
 
@@ -684,6 +686,12 @@ struct CarOutput {
     // Cabin::Signal.Aspect[0] after the step: the aspect the cab's
     // locomotive signal lights show (RTS 0x525DB0); 8 when none.
     std::uint32_t cab_aspect = 8;
+    // Cabin::Signal.Aspect[0] once the train's DLL ran, before the libraries'
+    // writes after their Run: the track's code as Brakes.dll's ALSN delay
+    // reads it, without openRTS's speed recorder's ВК on К (its 2 written for
+    // the rest of the step, as Brakes.dll does; read back as the track's,
+    // that 2 took the ВК off past the delay, testers 2026-12-12).
+    std::uint32_t run_aspect = 8;
     // Per AuxLibrary of the engine, in .eng order (empty when it has no SMS).
     std::vector<AuxSoundOutput> aux_sound;
     // The cab's SCREEN displays.
@@ -1001,7 +1009,7 @@ inline void write(Writer& w, const CarOutput& c) {
     write_pod_list(w, c.light_flags); write_list(w, c.messages); write_pod_list(w, c.switches);
     write_pod_list(w, c.displays); write_pod_list(w, c.internal_lights); write_pod_list(w, c.internal_light_specs);
     write_pod_list(w, c.tex_changes);
-    w.put(c.sms_ext); w.put(c.sms_cab); w.put(c.cab_aspect);
+    w.put(c.sms_ext); w.put(c.sms_cab); w.put(c.cab_aspect); w.put(c.run_aspect);
     write_list(w, c.aux_sound);
     write_list(w, c.screens);
     write_pod_list(w, c.doors);
@@ -1021,6 +1029,7 @@ inline void read(Reader& r, CarOutput& c) {
     read_pod_list(r, c.internal_lights); read_pod_list(r, c.internal_light_specs); read_pod_list(r, c.tex_changes);
     c.sms_ext = r.get<std::array<float, 8>>(); c.sms_cab = r.get<std::array<float, 8>>();
     c.cab_aspect = r.get<std::uint32_t>();
+    c.run_aspect = r.get<std::uint32_t>();
     read_list(r, c.aux_sound);
     read_list(r, c.screens, 256);
     read_pod_list(r, c.doors, 4096);

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include <openrts/assets/terrain_tile.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/renderer/depth.hpp>
 #include <openrts/renderer/depth_export.hpp>
@@ -150,8 +151,18 @@ int main() {
                 wgpuTextureRelease(depth);
             }
             if (route) {
-                const renderer::TerrainRenderer terrain(device, format, vfs, *route, {});
+                renderer::TerrainRenderer terrain(device, format, vfs, *route, {});
                 check(terrain.ready(), "terrain renderer (" + what + ")");
+                // openRTS's own tiles (CDLOD): their pipelines made with the
+                // first one, the levels' debug view with the HDR frame's.
+                renderer::terrain_lod_view() = hdr;
+                auto own = assets::flat_terrain_tile(0, 0, 12.0);
+                own.layers.push_back({.material = "MATERIALS/none.material.json5"});
+                own.weights[0].assign(static_cast<std::size_t>(assets::terrain_cells) * assets::terrain_cells * 4, 0);
+                assets::set_cell_bit(own.holes, 10, 10, true);
+                terrain.set_own_tile(std::make_shared<const assets::TerrainTile>(std::move(own)));
+                check(terrain.own_tiles() == 1, "own terrain tile (" + what + ")");
+                renderer::terrain_lod_view() = false;
             }
         }
     }

@@ -75,6 +75,11 @@ struct TrainSettings {
     // a slow pipe fall applies nothing (docs/train.md). Off: as RTS, which
     // applies on any fall below the reservoir, the stabiliser's too.
     bool distributor_stability = false;
+    // openRTS's couplers: the gear of the cars the stock rules give
+    // DraftGear::passenger (passenger cars, multiple units): Р-2П, Р-5П
+    // (experimental) or file (their files' couplings; then such a train
+    // stays on RTS's solver).
+    formats::DraftGear passenger_draft_gear = formats::DraftGear::file;
     // openRTS, the realistic air: the freight cars' auto mode 265А-1
     // (auto_mode.hpp): every freight car's ВР 483 on its medium mode behind
     // an auto mode that sets the ТЦ by the car's load, and composite shoes
@@ -106,6 +111,11 @@ struct EngineDemands {
     float charging_rate{};       // second pipe (ChargingRate)
     float ep_value = -1.0f;      // EP brake target, <0: none (EPTvalue)
     EpCommand ep_command = EpCommand::target; // the 395's ЭПТ command (realistic air), driver_valve.hpp
+    // A multiple unit's car's own ЭПТ requests (realistic air; Brakes.dll's
+    // BR_MODE 1, whose every car builds its own EP pressure: the train's
+    // DLL asks on each car's BRAKES, var + 32 0x10 hold, 0x20 apply): on top
+    // of the line's command on this car alone, where the line reaches it.
+    bool ep_hold_own = false, ep_apply_own = false;
     float handbrake{};           // percent (HandbrakePercent)
     // The controller works the handbrake (a DLL: RTS sets HandbrakeValue =
     // HandbrakePercent / 100 every step, so the cab releases it); otherwise
@@ -123,6 +133,10 @@ struct EngineDemands {
     // 367 it goes on holding its own УР. < 0: no valve of the model here.
     float equalising_kept = -1.0f;
     bool emergency = false;
+    // The ЭПК tripped (openRTS's КЛУБ, its КОН, the УКБМ): its exhaust opens
+    // the pipe at the engine to the atmosphere (realistic air: an orifice,
+    // the driver's valve still feeding as it stands; else as `emergency`).
+    bool epk_vent = false;
     // The relay may feed the pipe (not in III: ValveOutput::feed).
     bool pipe_feed = true;
     // I: the main reservoir feeds the pipe straight, past the relay
@@ -159,6 +173,9 @@ struct EngineInputs {
     // Realistic air: how fast its driver's valve's relay fed the pipe at
     // this car over the last step, atm/s (CarState::valve_feed).
     float valve_feed{};
+    // The driver's valve's УР's own leaks, atm/min at 5 atm, by the brakes'
+    // condition (Train::equalising_leak; the realistic air's engines; 0 none).
+    float equalising_leak{};
     // Its distributor's ТЦ channel and additional discharge (CarState's).
     float distributor_channel{};
     bool distributor_discharge = false;
@@ -397,9 +414,11 @@ struct CarState {
     float brake_force{}; // Wagon::BrakeForce
     float retarder_force{}; // of it the track retarders' (retarders.hpp)
     float coupler_force{}; // to the car behind, first sub-step
-    // openRTS's couplers: the draft gears at the joint behind (both alike,
-    // one state), their travel and force a step ago.
+    // openRTS's couplers: the draft gears at the joint behind, their travel
+    // and force a step ago: both alike, one state; two different (Ш-1-ТМ
+    // against Р-2П), this car's here and the next one's in draft_behind.
     DraftGearState draft;
+    DraftGearState draft_behind;
     // m: the СА-3 pair's free play at that joint, drawn from the train's
     // condition (Train::set_brake_condition); the nominal one until then.
     float coupler_slack = static_cast<float>(sa3_slack);
@@ -408,8 +427,13 @@ struct CarState {
     // Brakes, atm.
     float pipe{}, auxiliary{}, cylinder{}, independent{}, control{}, charging_pipe{};
     float ep = -1.0f;
-    EpCommand ep_command = EpCommand::target; // with ep >= 0: the line's command (driver_valve.hpp)
+    // With ep >= 0: the line's command (driver_valve.hpp), or the car's own
+    // on top of it (EngineDemands::ep_hold_own).
+    EpCommand ep_command = EpCommand::target;
     float ep_fill = 1.0f; // atm/s its ЭВР 305 fills at (scatter_ep_fill)
+    // Realistic air: its ЭВР 305's working chamber, the ЭПТ's pressure its
+    // cylinder follows (its own, by its command); 0 on RTS's air.
+    float ep_pressure{};
     float handbrake{}; // 0..1
     float main_reservoir{}; // engines
     // Realistic air: how fast the engine's driver's valve (its relay, I's
@@ -610,6 +634,12 @@ public:
     void set_brake_condition(int condition) { set_brake_condition(condition, brake_seed_); }
     [[nodiscard]] int brake_condition() const noexcept { return brake_condition_; }
     [[nodiscard]] std::uint32_t brake_seed() const noexcept { return brake_seed_; }
+    // The driver's valve's УР's own leaks at `condition`, atm/min at 5 atm
+    // (testers 2026-12-11: its norm, at most 0.1 atm in 3 min, measured in
+    // IV, at 5; 0.3 in 3 min at 1, linear between; 0.07, 0.05, 0.03, 0.02
+    // at 6 .. 9, none at 10 and at 0, "off"). Where nothing feeds it (all
+    // but I and II) the УР, and the pipe after it, go down by them.
+    [[nodiscard]] static float equalising_leak(int condition) noexcept;
     // TrainSettings::brake_force_factor.
     void set_brake_force_factor(float factor) noexcept { settings_.brake_force_factor = factor; }
     // The train's brake pressing (тормозное нажатие) under the realistic air:
@@ -749,7 +779,10 @@ public:
     // Coupler solver sub-steps (1 = RTS); takes effect on the next step.
     void set_coupler_substeps(std::uint32_t substeps) noexcept;
     void set_coupler_model(CouplerModel model) noexcept;
+    // The passenger cars' gear (TrainSettings::passenger_draft_gear).
+    void set_passenger_draft_gear(formats::DraftGear gear) noexcept;
     // Every joint with a draft gear at both ends (openRTS's couplers run it).
+    // The two may differ (in series).
     [[nodiscard]] bool draft_gears_everywhere() const noexcept;
     // The air brake model from the next step on.
     void set_brake_model(BrakeModel model) noexcept;
@@ -804,6 +837,9 @@ public:
 private:
     void reverse_cars();
     void sway();
+    // A car's draft gear under openRTS's couplers (passenger: the setting's);
+    // null: the file's spring.
+    [[nodiscard]] const DraftGearProfile* gear_profile(const CarState& car) const noexcept;
     // openRTS's couplers: the step's motion with every joint's draft gears
     // (the RTS solver's place); `active` and `dissipative` as the step's
     // forces and static friction.

@@ -355,7 +355,7 @@ std::unique_ptr<CabView> CabView::create(const core::Vfs& vfs, const formats::Wa
     view->turned_ = cabin ? car.engine->cabin_param == 1 : car.interior_flipped != 0;
     view->cab_ = formats::parse_cab_description(*bytes);
     if (!view->cab_.ok()) return nullptr;
-    view->screens_ = std::make_unique<CabScreens>(view->cab_, view->shape_file_);
+    view->screens_ = std::make_unique<CabScreens>(view->cab_, view->shape_file_, &vfs);
     if (view->screens_->empty()) view->screens_.reset();
     if (!view->cab_.chairs.empty()) {
         const auto& seat = view->cab_.chairs.front().seated;
@@ -1266,16 +1266,20 @@ void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer:
             if (blinked_off) lit = 0;
             // A lamp shows its node only while lit (RTS 0x4B355C with
             // AnimTime 0, which a display has not: the node's flag 1, its
-            // own primitives), keys or none; lit, a keyed node at its last
-            // frame. The ВЛ80с-1274's gauges' light (pr_nig, one key at
-            // frame 1) showed at frame 0 when out: the gauges glowed
-            // whatever the switch (testers 2026-11-28).
+            // own primitives), keys or none. The ВЛ80с-1274's gauges' light
+            // (pr_nig, one key at frame 1) showed at frame 0 when out: the
+            // gauges glowed whatever the switch (testers 2026-11-28).
+            // Its frame it leaves alone, lit or out (0x525DB0 sets a frame
+            // for an ARROW only): the node stands as the shape has it, or as
+            // another control of the same node turns it. The ЧМЭ3's 3СЛ2М
+            // needle glow (speezdel_l, a child of the needle with the
+            // needle's keys) stood at its last key, a second needle at
+            // 150 km/h (testers 2026-12-12).
             if (!lit) {
                 out.push_back({.matrix = b.node, .hidden = true});
                 break;
             }
             shown(b.node);
-            if (b.last_frame > 0.0f) out.push_back({.matrix = b.node, .frame = b.last_frame});
             break;
         default:
             break; // DISPLAY: its StateNodes above; SCREEN: CabScreens

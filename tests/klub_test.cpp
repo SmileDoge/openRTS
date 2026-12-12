@@ -41,6 +41,8 @@ struct Rig {
     float next_limit = -1.0f, next_distance = -1.0f;
     bool epk_key = true, powered = true;
     bool rb_held = false, rbs_held = false;
+    // The ЭПК key turned this step (to `epk_key_to`); cleared after it.
+    bool epk_key_turned = false, epk_key_to = false;
     float alsn_frequency = 0.0f; // the route's ALSN frequency, Hz (0 unknown)
     KlubInputs::ElectronicMap ek; // openRTS's map's answer (not given: Brakes.dll's way)
     std::vector<std::uint16_t> sounds;
@@ -62,6 +64,9 @@ struct Rig {
         in.rbs_held = rbs_held;
         in.alsn_frequency = alsn_frequency;
         in.ek = ek;
+        in.epk_key_turned = epk_key_turned;
+        in.epk_key_to = epk_key_to;
+        epk_key_turned = false;
         step_klub(state, settings, in, out);
         sounds.insert(sounds.end(), out.sounds.begin(), out.sounds.end());
         for (auto& g : signals) g.distance -= speed * dt;
@@ -216,6 +221,39 @@ void test_track_waits_for_its_sign() {
     rig.press(KlubKey::digit, 0);
     rig.press(KlubKey::enter);
     check(rig.state.track == 0 && !(rig.state.flags & klub_flag::right_entry) && !klub_ek(rig.state), "П 0 ВВОД: no track at once");
+}
+
+// Roman numerals in names as Arabic digits (testers 2026-12-11: 2-II as 2-2).
+void test_arabic_numerals() {
+    using openrts::simulation::klub_arabic_numerals;
+    check(klub_arabic_numerals(u"2-II", false) == u"2-2", "2-II: 2-2");
+    check(klub_arabic_numerals(u"ЧII", false) == u"Ч2", "ЧII: Ч2");
+    check(klub_arabic_numerals(u"НМIIIВ", false) == u"НМ3В", "НМIIIВ: НМ3В");
+    check(klub_arabic_numerals(u"НIV", false) == u"Н4", "НIV: Н4");
+    check(klub_arabic_numerals(u"IIIЧ", false) == u"3Ч", "IIIЧ: 3Ч");
+    check(klub_arabic_numerals(u"ІІІН", false) == u"3Н", "Ukrainian ІІІН: 3Н");
+    check(klub_arabic_numerals(u"1II", false) == u"1-2", "1II: 1-2");
+    check(klub_arabic_numerals(u"ЧXII", false) == u"Ч12", "ЧXII: Ч12");
+    check(klub_arabic_numerals(u"НIIII", false) == u"НIIII", "IIII is not a numeral");
+    check(klub_arabic_numerals(u"Н12", false) == u"Н12", "no Roman: as it is");
+    check(klub_arabic_numerals(u"ПАВЛОВСК-I", true) == u"ПАВЛОВСК-1", "station: ПАВЛОВСК-I");
+    check(klub_arabic_numerals(u"ТАГАНРОГ-I-ПАСС", true) == u"ТАГАНРОГ-1-ПАСС", "station: ТАГАНРОГ-I-ПАСС");
+    check(klub_arabic_numerals(u"IЛОВАЙСЬК", true) == u"IЛОВАЙСЬК", "station: IЛОВАЙСЬК kept (a Ukrainian І)");
+    check(klub_arabic_numerals(u"IМ. Т.ШЕВЧЕНКО", true) == u"IМ. Т.ШЕВЧЕНКО", "station: IМ. kept");
+
+    // On the screen: the target signal's name in line 22.
+    Rig rig;
+    rig.track(1);
+    rig.ek = {.given = true, .matched = true, .has_target = true, .distance = 1500.0f};
+    rig.run(25.0f);
+    KlubScreenInputs in;
+    in.signal_name = u"ЧII";
+    in.objects_line = false;
+    KlubScreen screen;
+    auto state = rig.state;
+    state.redraw = 0.0f;
+    draw_klub(state, rig.settings, in, screen);
+    check(screen.bil[22].text == u"Ч2", "line 22: Ч2, got a text of " + std::to_string(screen.bil[22].text.size()));
 }
 
 // The next object line (KlubScreenInputs::objects_line): a crossing 300 m
@@ -471,9 +509,73 @@ void test_kon() {
     check(rig.out.vent && (rig.state.device & klub_device::kon_vented), "moving with the ЭПК key off: КОН vents at 10 s");
 }
 
+// The ЭПК key turned off on the move four times in a row: the КОН vents at
+// once (instruction Л230, testers 2026-12-10); a stand starts the count anew.
+void test_kon_fourth_off() {
+    Rig rig;
+    rig.speed = 10.0f;
+    const auto turn = [&](const bool to) {
+        rig.epk_key_turned = true;
+        rig.epk_key_to = to;
+        rig.step();
+        rig.epk_key = to;
+        rig.run(1.0f);
+    };
+    for (int i = 0; i < 3; ++i) {
+        turn(false);
+        turn(true);
+    }
+    check(!rig.out.vent, "КОН: three turns off, not vented");
+    turn(false);
+    check(rig.out.vent && (rig.state.device & klub_device::kon_vented), "КОН: the fourth turn off vents at once");
+
+    Rig stand;
+    stand.speed = 10.0f;
+    const auto turn_stand = [&](const bool to) {
+        stand.epk_key_turned = true;
+        stand.epk_key_to = to;
+        stand.step();
+        stand.epk_key = to;
+        stand.run(1.0f);
+    };
+    for (int i = 0; i < 3; ++i) {
+        turn_stand(false);
+        turn_stand(true);
+    }
+    // A minute after the last turn off the count starts anew (testers
+    // 2026-12-11); a stand alone does not clear it.
+    stand.speed = 0.0f;
+    stand.run(1.0f);
+    stand.speed = 10.0f;
+    stand.run(50.0f);
+    turn_stand(false);
+    check(stand.out.vent && (stand.state.device & klub_device::kon_vented), "КОН: a stand does not clear the count");
+
+    Rig minute;
+    minute.speed = 10.0f;
+    const auto turn_minute = [&](const bool to) {
+        minute.epk_key_turned = true;
+        minute.epk_key_to = to;
+        minute.step();
+        minute.epk_key = to;
+        minute.run(1.0f);
+    };
+    for (int i = 0; i < 3; ++i) {
+        turn_minute(false);
+        turn_minute(true);
+    }
+    minute.speed = 0.0f; // (no vigilance checks while the minute runs)
+    minute.run(61.0f);
+    minute.speed = 10.0f;
+    turn_minute(false);
+    check(!minute.out.vent, "КОН: a minute after the last turn off the count starts anew");
+}
+
 void test_unpowered() {
     Rig rig;
     rig.powered = false;
+    rig.step();
+    check(rig.heard(56), "unpowered with the ЭПК key on: the whistle at once");
     rig.run(6.0f);
     check(!rig.out.vent, "unpowered with the ЭПК key on: not yet");
     rig.run(2.0f);
@@ -611,11 +713,13 @@ int main() {
     test_frequency();
     test_rising_limit_waits();
     test_kon();
+    test_kon_fourth_off();
     test_unpowered();
     test_commands();
     test_train_order();
     test_shunting_mode();
     test_acceleration_sign();
+    test_arabic_numerals();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;

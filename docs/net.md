@@ -117,10 +117,13 @@ seats the player at the desk when the dispatcher assigns the train;
 without it the camera follows the train from above.
 
 - **The route is the server's.** The login reply names it by its `.trk`'s
-  RouteID in lower case, as `rts_server.exe` does: the folder of that name
-  (its own spelling taken from the installation), else the folder whose
-  RouteID it is (since 2026-11-23: a route folder "Suojarvi V2" has the
-  RouteID `suojarvi`, and was not found), with its
+  RouteID in lower case, as `rts_server.exe` does: a route a mod gives
+  (docs/vfs.md, "A route as a mod") of that folder or RouteID first (since
+  2026-12-11: a new version of a map in another folder with the old one's
+  RouteID lost to the old one's folder of that name), else the folder of
+  that name (its own spelling taken from the installation), else the
+  folder whose RouteID it is (since 2026-11-23: a route folder "Suojarvi
+  V2" has the RouteID `suojarvi`, and was not found), with its
   season and weather. `--route` is not needed; one that names another
   route is overridden, `--season` / `--weather` win over the server's. A
   route the installation does not have stops the game before the wait.
@@ -888,7 +891,31 @@ The server decides who hears a talk and how loud, the listener mixes:
   nothing (the user's figures, 2026-12-06: no open standard for the
   locomotive-to-locomotive reach of the train radio was found);
 - a dispatcher is heard everywhere at 0.7 and hears everyone so (one
-  dispatcher for now: the user's 60..80 %);
+  dispatcher for now: the user's 60..80 %), within his radio zone when he
+  has one;
+- **a dispatcher's radio zone (2026-12-12, testers: several dispatchers of
+  their own stations, and the organiser's server on a computer without a
+  graphics card):** circles on the route's map, set by the dispatcher
+  himself at his console: Track control, a right click anywhere on the
+  map, "Зона радиосвязи" ("Radio zone"): "Добавить круг N км вокруг этой
+  точки" (the radius set above it, 5 km at first), "Убрать круг…" the
+  point is in, "Очистить зону: весь маршрут". A circle put is changed on
+  the map: a right click inside it, "Редактировать круг" ("Edit the
+  circle"), and only then (the circle orange) it is dragged by any point
+  inside to move, by its edge for its radius (in 50 m; a click, the cursor
+  not 3 px off, changes nothing); the zone goes to the server as the button
+  is let go. Enter, Escape, a click outside it or "Закончить
+  редактирование круга" ends the editing. A player outside every circle neither
+  hears him nor is heard by him; no circles: the whole route, as before;
+  two dispatchers hear each other everywhere. The console sends it to the
+  server (`0x45DB` `openrts_radio_zone`: u8 the count, at most 16, and per
+  circle i16 tile x, i16 tile z, f32 x, f32 z, f32 the radius in m, kept
+  within 100 m..100 km) and keeps it for the route (`viewer_state.ini`'s
+  `console_radio_zone`), sending it again when it comes; the server tells
+  every console every dispatcher's (`0x45DA` `openrts_radio_zones`: u16
+  the count, per dispatcher text_u16 his nick and his zone as above), the
+  map draws his own green and the others' grey with their nicks. A zone
+  goes with its console's connection;
 - at most 5 talks a listener at once (`voice_channels`): a new one beyond
   them is not sent him; one that ended or went quiet for 0.5 s frees its
   place; at most 60 frames a second a speaker;
@@ -921,11 +948,14 @@ down to 30 % at 50 m, `net::direct_voice_gain`), not by the listener's own
 camera against the speaker's place: that place lags a moving train by up
 to a quarter of a second and the way here, metres at speed, and with
 2 / distance from 2 m (as it was until 2026-12-07) the helper in the same
-cab was all but unheard. The others' voices have a volume of their own
-(0..200 %), within the game's sound volume; since 2026-12-10 its 100 % is
+cab was all but unheard. The others' voices have volumes of their own
+(0..200 %), within the game's sound volume; since 2026-12-10 their 100 % is
 twice what it was (the old 100 % is 50 %, 200 % four times it): in a loud
-cab the dispatcher went unheard (testers). An old setting ("voice_volume")
-is taken over as it sounded, as "radio_volume".
+cab the dispatcher went unheard (testers). Since 2026-12-12 they are three
+of the sound mixer's categories (`sound.md`, "The mixer"): the radio's,
+the dispatcher's and one heard directly (aloud, or within 15 m). The old
+one ("radio_volume", before it "voice_volume") is taken over by all three
+as it sounded.
 
 The radio is simplex, as a train radio: while the player holds the
 radio's key, the talks heard by radio go silent (decoded on, so each goes

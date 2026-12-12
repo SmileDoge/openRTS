@@ -107,6 +107,7 @@ constexpr TextPair texts[] = {
     {"Cannot locate %s (give an existing path, or --root with a route name).",
      "%s не найден (укажите существующий путь или --root с именем маршрута)."},
     {"net: route %s is the RouteID of %s", "сеть: маршрут %s — это RouteID папки %s"},
+    {"net: route %s from a mod: %s", "сеть: маршрут %s из мода: %s"},
     {"content: ROUTES/%s mounted onto %s", "контент: ROUTES/%s подключён к %s"},
     {"content: ROUTES/%s mounted onto %s failed: %s", "контент: не удалось подключить ROUTES/%s к %s: %s"},
     {"content: %s -> %s (%zu sources, %zu files)", "контент: %s -> %s (источников: %zu, файлов: %zu)"},

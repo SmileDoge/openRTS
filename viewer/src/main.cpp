@@ -33,6 +33,7 @@
 #include <openrts/net/packages.hpp>
 #include <openrts/net/play.hpp>
 #include <openrts/renderer/shader_directory.hpp>
+#include <openrts/renderer/terrain_renderer.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/renderer/webgpu_texture.hpp>
 
@@ -493,6 +494,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.capture_boarding = true;
         } else if (flags[i] == "--capture-minimise") {
             options.capture_minimise = true;
+        } else if (flags[i] == "--capture-size" && has_value) {
+            int width = 0, height = 0;
+            if (std::sscanf(std::string(flags[++i]).c_str(), "%dx%d", &width, &height) == 2 && width >= 320 && height >= 200)
+                options.capture_size = std::pair{width, height};
         } else if (flags[i] == "--capture-uncouple" && has_value) {
             options.capture_uncouple = static_cast<std::size_t>(std::atoi(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--capture-couple" && has_value) {
@@ -651,6 +656,9 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.lamp_shadows = std::atoi(std::string(flags[++i]).c_str());
         } else if (flags[i] == "--ground-bounce" && has_value) {
             options.ground_bounce = static_cast<float>(std::atof(std::string(flags[++i]).c_str()));
+        } else if (flags[i] == "--terrain-lod") {
+            // openRTS's own tiles by their CDLOD levels (docs/editor.md 3.2).
+            openrts::renderer::terrain_lod_view() = true;
         } else if (flags[i] == "--material-view" && has_value) {
             const std::string view(flags[++i]);
             const char* names[] = {"none",     "base",       "roughness",  "metallic",     "normal",      "ao",        "emissive",
@@ -677,6 +685,9 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.light_range = static_cast<float>(std::atof(std::string(flags[++i]).c_str()));
         } else if (flags[i] == "--effects" && has_value) {
             options.effects = std::string(flags[++i]);
+        } else if (flags[i] == "--effects-later" && i + 2 < flags.size()) {
+            const double seconds = std::atof(std::string(flags[++i]).c_str());
+            options.effects_later = std::pair{seconds, std::string(flags[++i])};
         } else if (flags[i] == "--experimental") {
             options.shading = openrts::renderer::ShadingPath::experimental;
         } else if (flags[i] == "--time" && has_value) {
@@ -830,30 +841,51 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     }
     vfs->build_index();
     // A server names its route as rts_server.exe does: the .trk's RouteID in
-    // lower case. The folder of that name in its own spelling; else the
-    // folder whose RouteID it is (Suojarvi V2's is suojarvi).
+    // lower case. A route a mod gives (its .trk from MODS_OPENRTS, docs/vfs.md
+    // "A route as a mod") of that name or RouteID first (since 2026-12-11: a
+    // new version of a map with the old one's RouteID in another folder lost
+    // to the old one's folder of that name); else the folder of that name in
+    // its own spelling; else the folder whose RouteID it is (Suojarvi V2's
+    // is suojarvi).
     if (connection) {
         if (const auto folder = openrts::core::VirtualPath::parse("ROUTES")) {
+            const auto is_server_route = [&](const openrts::core::VirtualPath& route) {
+                try {
+                    const auto definition = openrts::formats::load_route_definition(*vfs, route);
+                    return !definition.route_id.empty() && openrts::core::fold_case(definition.route_id) == openrts::core::fold_case(server_route);
+                } catch (const std::exception&) {
+                    return false; // not a route (no .trk, or one that does not read)
+                }
+            };
+            const auto from_mod = [&](const openrts::core::VirtualPath& route) {
+                for (const auto& file : vfs->list(route)) {
+                    if (file.directory || openrts::core::fold_case(file.path.extension()) != ".trk") continue;
+                    if (const auto origin = vfs->origin(file.path); origin && origin->layer == openrts::core::VfsLayer::mod) return true;
+                }
+                return false;
+            };
             bool found = false;
             for (const auto& entry : vfs->list(*folder)) {
-                if (entry.directory && entry.path.key() == target->path.key()) {
+                if (!entry.directory || !from_mod(entry.path)) continue;
+                if (entry.path.key() == target->path.key() || is_server_route(entry.path)) {
+                    std::cout << trf("net: route %s from a mod: %s", server_route.c_str(), entry.path.str().c_str()) << std::endl;
+                    target->path = entry.path;
+                    found = true;
+                    break;
+                }
+            }
+            for (const auto& entry : vfs->list(*folder)) {
+                if (!found && entry.directory && entry.path.key() == target->path.key()) {
                     target->path = entry.path;
                     found = true;
                 }
             }
             for (const auto& entry : vfs->list(*folder)) {
                 if (found) break;
-                if (!entry.directory) continue;
-                try {
-                    const auto definition = openrts::formats::load_route_definition(*vfs, entry.path);
-                    if (!definition.route_id.empty() && openrts::core::fold_case(definition.route_id) == openrts::core::fold_case(server_route)) {
-                        std::cout << trf("net: route %s is the RouteID of %s", server_route.c_str(), entry.path.str().c_str()) << std::endl;
-                        target->path = entry.path;
-                        found = true;
-                    }
-                } catch (const std::exception&) {
-                    // Not a route (no .trk, or one that does not read): not this one.
-                }
+                if (!entry.directory || !is_server_route(entry.path)) continue;
+                std::cout << trf("net: route %s is the RouteID of %s", server_route.c_str(), entry.path.str().c_str()) << std::endl;
+                target->path = entry.path;
+                found = true;
             }
         }
     }

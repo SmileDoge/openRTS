@@ -54,6 +54,9 @@ struct SoundExtras {
     // The pantographs' arcs' snap and buzz (pantograph_arcs.hpp; the arcs
     // still seen without them, testers 2026-12-02).
     bool pantograph_arcs = true;
+    // The track retarders' squeal and release, openRTS's own sound where a
+    // retarder has none (retarder_sounds.hpp; a mod's clips).
+    bool track_retarders = true;
 };
 [[nodiscard]] const SoundExtras& sound_extras();
 void set_sound_extras(const SoundExtras& extras);

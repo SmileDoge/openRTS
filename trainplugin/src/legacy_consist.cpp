@@ -172,6 +172,29 @@ struct LegacyConsist::RecorderCar {
     float alsn_delay = 0.0f;
     std::uint32_t accepted_aspect = 8, previous_aspect = 8;
     float delay_timer = 0.0f;
+    // Brakes.dll's _ALSN (its BRAKES library has an "ALSN" AuxCall): no code
+    // is Б unless the last code was КЖ (alsn_after_kzh, var + 4 0x100000).
+    bool takes_alsn = false;
+    bool alsn_after_kzh = false;
+    // What the cab shows without Brakes.dll: the accepted aspect (8: none yet).
+    std::uint32_t shown_aspect = 8;
+
+    // Brakes.dll's _ALSN on the cab's aspect (docs/reverse/brakes-dll.md,
+    // "The signal"; before its Run, whatever its PB_SETUP): no code (0, 8) is
+    // Б, unless the last code was КЖ, then the red stays. Without it a cab
+    // with the speed recorder alone showed К and whistled where RTS shows Б
+    // (a depot with no signal ahead; testers 2026-12-12).
+    std::uint32_t alsn(const std::uint32_t aspect) {
+        if (!takes_alsn) return aspect;
+        if (aspect == 1) {
+            alsn_after_kzh = true;
+        } else if (aspect != 0 && aspect != 8) {
+            alsn_after_kzh = false;
+        } else if (!alsn_after_kzh) {
+            return 2;
+        }
+        return aspect;
+    }
 };
 
 namespace {
@@ -557,20 +580,39 @@ public:
         // openRTS's КЛУБ in place of Brakes.dll's (set_own_klub): its ЭПК and
         // КОН; Brakes.dll's КЛУБ vents nothing then.
         const bool klub = car_ < outputs->klub_vent.size() && outputs->klub_vent[car_] != 0;
-        const bool vent = (rate <= -0.6f && (rate < -(excess + 0.3f) || ur_rate < -0.6f || cut_off)) || klub;
-        demands.emergency = vent;
+        const bool any_vent = rate <= -0.6f && (rate < -(excess + 0.3f) || ur_rate < -0.6f || cut_off);
+        // The ЭПК tripped (Brakes.dll's var + 8 0x01000000, openRTS's КЛУБ's
+        // too, its КОН, the УКБМ) opens its exhaust, the valve feeding on
+        // (testers 2026-12-10: in I, II, IV the pipe held at 2.0-2.5, in
+        // III, V, VI it went to nothing); the DLL's vent then is that
+        // ЭПК's. Its other vents (VI, ЭТ, a stop valve) as VI.
+        const bool dll_epk = brakes_library_ >= 0 && static_cast<std::size_t>(brakes_library_) < out.aux_exchange.size() &&
+                             (out.aux_exchange[static_cast<std::size_t>(brakes_library_)].flags & 0x01000000u) != 0;
+        const bool dll_vent = any_vent && !dll_epk;
+        const bool epk = klub || (any_vent && dll_epk);
+        const bool vent = dll_vent || epk;
+        demands.emergency = dll_vent;
+        demands.epk_vent = epk;
         // openRTS's cab brake devices in place of Brakes.dll's
         // (DllAirSetting::own_brakes): Brakes.dll's brake outputs are not
         // used on any car it runs on. A car not driven (a multiple unit's
         // other cars, BR_MODE 1, take the ЭПТ in their independent brake
         // from the head car's Brakes.dll) gets the driven cab's ЭПТ through
-        // the line and no brake of its own.
+        // the line and no brake of its own; a multiple unit's car its train
+        // DLL's requests on its own BRAKES on top (each car's Brakes.dll
+        // builds its own EP pressure by them: an ЭП2Д's head car asks for
+        // the ЭПТ on its trailer cars, not on its motor cars).
         if (!own_brakes) brakes_started_ = false;
         if (own_brakes && (out.loco_flags & 1u) == 0) {
             demands.independent_brake = 0.0f;
             demands.ep_value = -1.0f;
             demands.systems = static_cast<std::uint16_t>(demands.systems & ~2u);
             demands.release_train_brake = demands.release_independent_brake = false;
+            if (brakes_.multiple_unit && brakes_library_ >= 0 && static_cast<std::size_t>(brakes_library_) < out.aux_exchange.size()) {
+                const auto asked = out.aux_exchange[static_cast<std::size_t>(brakes_library_)].before;
+                demands.ep_hold_own = (asked & 0x10u) != 0;
+                demands.ep_apply_own = (asked & 0x20u) != 0;
+            }
             brakes_started_ = false;
             // A locomotive's other section: the driven cab's 254 (its
             // independent brake and its I) through the sections' lines.
@@ -603,7 +645,7 @@ public:
             valve_started_ = false; // the other cab's valve, from where the pipe stands
         }
         if (own_brakes) {
-            step_own_brakes(dt, inputs, demands, out, ids, cab, vent);
+            step_own_brakes(dt, inputs, demands, out, ids, cab, dll_vent, epk);
             // OPENRTS_OWN_BRAKES_TRACE=1: the driven car's cab brakes, once a
             // second and when the vent changes, with what the vent comes
             // from (the DLL's TrainPipeRate and УР, the КЛУБ).
@@ -673,7 +715,7 @@ public:
             // an emergency, the main reservoir pipe's cock closed, the УР
             // leapt from 0 to the DLL's 1.71).
             demands.equalising_kept = valve_out.equalising;
-            demands.emergency = (connected && valve_out.emergency) || controls_.combined == 2 || vent;
+            demands.emergency = (connected && valve_out.emergency) || controls_.combined == 2 || dll_vent;
             demands.pipe_feed = valve_out.feed;
             demands.pipe_direct = connected && valve_out.direct;
             demands.pipe_running = demands.pipe_direct ? valve_out.running : -1.0f;
@@ -713,6 +755,7 @@ public:
         const auto& b = brakes_state_;
         out.put(p + "cab_brakes", brakes_started_, b.valve.equalising, b.valve.ep_target, b.independent, b.cylinder_needle,
                 b.pipe_needle, b.sensor418_time, b.sensor418, b.last_pipe, b.started);
+        out.put(p + "cab_brakes_ep_own", b.ep_own);
     }
     void restore(const simulation::StateReader& in, const std::string_view prefix) override {
         const std::string p(prefix);
@@ -721,6 +764,8 @@ public:
         auto& b = brakes_state_;
         in.get(p + "cab_brakes", brakes_started_, b.valve.equalising, b.valve.ep_target, b.independent, b.cylinder_needle,
                b.pipe_needle, b.sensor418_time, b.sensor418, b.last_pipe, b.started);
+        // BR_MODE 1: its own ЭПТ's level (since 2026-12-12; before, the line's).
+        if (!in.get(p + "cab_brakes_ep_own", b.ep_own)) b.ep_own = b.valve.ep_target;
     }
 
 private:
@@ -731,7 +776,7 @@ private:
     // requests (var + 32 before its Run) reach them.
     void step_own_brakes(const double dt, const simulation::EngineInputs& inputs, simulation::EngineDemands& demands,
                          const dllhost::CarOutput& out, const formats::EngineDefinition::BrakesLibrary& ids, const std::size_t cab,
-                         const bool vent) {
+                         const bool vent, const bool epk) {
         const auto& table = cab_.of_cab(cab);
         controls_ = table.read(ids, out.switches, controls_);
         CabBrakes valve = controls_;
@@ -741,9 +786,11 @@ private:
                                   ? out.aux_exchange[static_cast<std::size_t>(brakes_library_)]
                                   : dllhost::AuxExchange{};
         auto controls = cab_brake_controls(brakes_, cab, out.switches, valve, exchange, out.engine.systems);
-        // The ЭПК (Brakes.dll's trip, openRTS's КЛУБ's) opens the pipe as
-        // the emergency valves do: the ЭПТ's demand gone, the air sound.
+        // A direct vent the DLL makes opens the pipe as the emergency valves
+        // do; openRTS's ЭПК its exhaust (EngineDemands::epk_vent): the ЭПТ's
+        // demand gone, the air sound, either way.
         controls.emergency = controls.emergency || vent;
+        controls.epk = controls.epk || epk;
         controls.wagons = wagons_;
         const auto o = outputs_.lock();
         // openRTS's САУТ braking (below): the air goes out through the
@@ -790,10 +837,15 @@ private:
             .distributor_discharge = inputs.distributor_discharge,
             .other_sections_418 = inputs.other_sections_418,
             .ep_fitted = !inputs.definition || (inputs.definition->brakes.system & 2u) != 0,
+            .equalising_leak = inputs.equalising_leak,
         };
         const auto numbers = air_->book_numbers ? simulation::CabBrakeNumbers::openrts() : simulation::CabBrakeNumbers::brakes_dll();
         const auto r = simulation::step_cab_brakes(brakes_state_, controls, air, numbers, static_cast<float>(dt));
         if (sounds) sounds->insert(sounds->end(), r.sounds.begin(), r.sounds.end());
+        if (o) {
+            if (o->own_gauges.size() <= car_) o->own_gauges.resize(car_ + 1);
+            o->own_gauges[car_] = cab_brake_gauges(brakes_, cab, r);
+        }
         demands.equalising = r.equalising;
         demands.equalising_kept = r.equalising_kept;
         demands.sensor418_off = !controls.sensor418;
@@ -815,11 +867,18 @@ private:
             }
         }
         demands.emergency = r.emergency || vent;
+        demands.epk_vent = r.epk || epk;
         demands.pipe_feed = r.feed;
         demands.pipe_direct = r.direct;
         demands.pipe_running = r.running;
         demands.ep_value = r.ep_value;
         demands.ep_command = r.ep_command;
+        // A multiple unit (BR_MODE 1): the line's command is the devices'
+        // alone, this car's own ЭПТ (its train DLL's requests too) on itself.
+        if (controls.multiple_unit) {
+            demands.ep_apply_own = r.ep_own_command == simulation::EpCommand::apply;
+            demands.ep_hold_own = r.ep_own_command == simulation::EpCommand::hold;
+        }
         demands.systems = static_cast<std::uint16_t>((demands.systems & 4u) | r.systems);
         demands.independent_brake = r.independent_brake;
         // The train's DLL's own release requests (Engine::EngineFlags 1, 2:
@@ -1552,14 +1611,18 @@ std::vector<CarInput> LegacyConsist::inputs(const std::vector<const simulation::
         // goes on with the cylinder at the auxiliary reservoir (a full
         // service) and off with the independent over 3.5 atm and the
         // cylinder under it (a full service with the ЭПТ); it never let off
-        // (testers).
-        if (air_ && air_->own_brakes && c.ep >= 0.0f && c.definition && c.definition->engine) {
+        // (testers). That part is the car's own ЭВР's (CarState::ep_pressure),
+        // as under RTS each car's EP pressure is its own: until 2026-12-12
+        // the line's level, the same on every car, and an ЭП2Д's motor cars
+        // were shown the ЭПТ its head car asked for its trailer cars and
+        // dropped their electric brake (testers).
+        if (air_ && air_->own_brakes && c.ep_pressure > 0.0f && c.definition && c.definition->engine) {
             const void* key = &*c.definition->engine;
             auto found = multiple_unit_.find(key);
             if (found == multiple_unit_.end()) found = multiple_unit_.emplace(key, brakes_parameters(*c.definition->engine).multiple_unit).first;
             if (found->second) {
-                in.independent = (std::max)(in.independent, c.ep);
-                in.brake_cylinder = (std::max)(c.cylinder - c.ep, 0.0f);
+                in.independent = (std::max)(in.independent, c.ep_pressure);
+                in.brake_cylinder = (std::max)(c.cylinder - c.ep_pressure, 0.0f);
             }
         }
         in.auxiliary = c.auxiliary;
@@ -3125,6 +3188,10 @@ LegacyConsist::RecorderCar* LegacyConsist::recorder_car(const std::size_t i) {
             const auto klub = klub_parameters(*definition->engine);
             made->alsn_delay = klub.settings.alsn_delay;
             made->saut_power = klub.saut_power;
+            for (const auto& library : definition->engine->aux_libraries) {
+                if (!is_brakes_module(library.module)) continue;
+                for (const auto& [call, order] : library.calls) made->takes_alsn = made->takes_alsn || call == "alsn";
+            }
             made->delay_timer = made->alsn_delay; // _Init: the first change taken a step on
         }
         found = recorder_.emplace(key, std::move(made)).first;
@@ -3276,9 +3343,10 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
             // step); "no code" first made a ВЛ80с with the КПД ask for
             // vigilance standing and whistle on (testers 2026-11-27).
             if (i < stubbed_.size() && stubbed_[i]) {
-                car.accepted_aspect = car.previous_aspect = out.cab_aspect;
+                car.alsn_after_kzh = false;
+                car.accepted_aspect = car.previous_aspect = car.shown_aspect = car.alsn(out.run_aspect);
                 car.delay_timer = 0.0f;
-                car.state.aspect_seen = static_cast<float>(out.cab_aspect);
+                car.state.aspect_seen = static_cast<float>(car.accepted_aspect);
             }
             // Started on or on the move (a pantograph up, a diesel running):
             // the КПД-3 and the УКБМ powered as Brakes.dll left them (testers
@@ -3344,8 +3412,10 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
         ri.aspect = var_bits(72); // the cab's after Brakes.dll's ALSN delay
         if (i < stubbed_.size() && stubbed_[i]) {
             // No Brakes.dll: the cab's aspect (Cabin::Signal.Aspect[0], RTS's
-            // for the car's cab) through openRTS's ALSN delay.
-            std::uint32_t aspect = out.cab_aspect;
+            // for the car's cab, as the train's DLL left it, without the ВК's
+            // 2 written after: CarOutput::run_aspect) through openRTS's ALSN
+            // delay.
+            std::uint32_t aspect = car.alsn(out.run_aspect);
             if (aspect == car.accepted_aspect) {
                 car.delay_timer = 0.0f;
             } else if (car.alsn_delay >= car.delay_timer) {
@@ -3358,6 +3428,7 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
             if (aspect == 2 && car.previous_aspect == 1) aspect = 0;
             else car.previous_aspect = aspect;
             ri.aspect = aspect;
+            car.shown_aspect = aspect;
         }
         ri.powered = (var_bits(32) & 4u) != 0;
         // САУТ powered: every SAUT_PIT on (a ВЛ85 with САУТ, PB_SETUP 17,
@@ -3462,7 +3533,15 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
                 if (part.text_set && k < screen.texts.size()) screen.texts[k] = part.text;
             }
         }
-        if (car.out.cab_aspect >= 0) out.cab_aspect = static_cast<std::uint32_t>(car.out.cab_aspect);
+        // The cab's lights: the ВК's 2 on К; without Brakes.dll, else the
+        // accepted aspect, as its Run leaves the cab (a cab with openRTS's
+        // КЛУБ shows the КЛУБ's).
+        if (car.out.cab_aspect >= 0) {
+            out.cab_aspect = static_cast<std::uint32_t>(car.out.cab_aspect);
+        } else if (const auto klub = klub_.find(cars_[i].key);
+                   i < stubbed_.size() && stubbed_[i] && !(klub != klub_.end() && klub->second && klub->second->on)) {
+            out.cab_aspect = car.shown_aspect;
+        }
         // Its sounds on Brakes.sms in place of Brakes.dll's (its Switched's
         // too: they go on Brakes.dll's state as openRTS's put it).
         const auto drop = [](std::vector<std::uint16_t>& triggers) {
@@ -3562,6 +3641,18 @@ void LegacyConsist::stub_before(StepRequest& request, const std::vector<const si
         if (!asked || !asked->cab_brakes || library < 0) continue;
         request.aux_writes.push_back({static_cast<std::uint32_t>(i), static_cast<std::uint16_t>(library), 32, 2u,
                                       asked->cab_brakes->lamp_pipe ? 2u : 0u, 1u});
+        // Their gauges on the cab's displays, over Brakes.dll's or in its
+        // place: a train's DLL draws a needle of its own after them (the
+        // 2ЭС6's ТЦ1 its ТЦ2 less 0.1; without Brakes.dll it stood at 0,
+        // testers 2026-12-10).
+        if (i < outputs_->own_gauges.size()) {
+            for (const auto& [id, value] : outputs_->own_gauges[i]) {
+                std::uint32_t bits = 0;
+                std::memcpy(&bits, &value, sizeof bits);
+                request.aux_writes.push_back({static_cast<std::uint32_t>(i), static_cast<std::uint16_t>(library), id, 0u, bits, 1u, 2u});
+            }
+            outputs_->own_gauges[i].clear();
+        }
     }
     if (stubbed_count_ == 0) return;
     for (std::size_t i = 0; i < cars_.size() && i < stubbed_.size() && i < request.cars.size(); ++i) {
@@ -3589,7 +3680,8 @@ void LegacyConsist::stub_before(StepRequest& request, const std::vector<const si
             if (trains[t] && i >= train_first_[t] && i < train_first_[t + 1]) asked = trains[t]->demands_of(i - train_first_[t]);
         if (asked && asked->cab_brakes) {
             const auto& r = *asked->cab_brakes;
-            put_float(40, r.ep_value >= 0.0f ? r.ep_value : 0.0f);
+            // Its own EP pressure (BR_MODE 1: its train DLL's requests too).
+            put_float(40, r.ep_own_value >= 0.0f ? r.ep_own_value : 0.0f);
             if (r.braking) car.braking = 0x180u;
             else if (car.braking & 0x80u) car.braking &= ~0x80u;
             else car.braking &= ~0x100u;

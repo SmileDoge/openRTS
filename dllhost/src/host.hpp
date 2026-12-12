@@ -94,6 +94,9 @@ struct CarMirror {
     Module* module = nullptr;
 
     abi::Cabin cabin{};
+    // Cabin::Signal.Aspect[0] once the train's DLL ran, before the libraries'
+    // writes after their Run (CarOutput::run_aspect).
+    std::uint32_t run_aspect = 8;
     std::vector<abi::ActSwitch> switches;
     // A switch the player drags (or left where a drag put it): its frame is
     // theirs until its SetState changes otherwise (RTS: the node driven by

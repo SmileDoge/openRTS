@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <cstring>
 #include <iostream>
 #include <map>
@@ -50,6 +51,7 @@ public:
         bool stopped = false;
         float volume{};
         float pitch{};
+        audio::SoundCategory category = audio::SoundCategory::surroundings;
     };
 
     audio::VoiceId play(std::shared_ptr<const audio::AudioClip> clip, audio::VoicePlayback playback,
@@ -59,6 +61,7 @@ public:
     }
     void release(audio::VoiceId voice) override { voices[voice].released = true; }
     void stop(audio::VoiceId voice) override { voices[voice].stopped = true; }
+    void set_category(audio::VoiceId voice, audio::SoundCategory category) override { voices[voice].category = category; }
     void set(audio::VoiceId voice, float volume, float pitch, const glm::vec3&) override {
         voices[voice].volume = volume;
         voices[voice].pitch = pitch;
@@ -1462,6 +1465,78 @@ void test_engine() {
     check(two.audible_voices() == 2 && two.active_voices() == 3, "a place freed: it goes on");
 }
 
+// The mixer (openRTS): a category's volume over its voices' and streams'
+// own, set before or after they start; the others' as they are. A sound
+// instance's voices take its owner's category, and a new one when it is
+// given (a train becoming or no longer the player's).
+void test_mixer() {
+    auto clip = std::make_shared<audio::AudioClip>();
+    clip->channels = 1;
+    clip->sample_rate = 22050;
+    clip->frames = 2205;
+    for (std::uint64_t i = 0; i < clip->frames; ++i)
+        clip->samples.push_back(0.5f * static_cast<float>(std::sin(2.0 * 3.14159265 * 440.0 * static_cast<double>(i) / 22050.0)));
+    const auto loudness = [&](const std::optional<audio::SoundCategory> category, const float own_train, const float weather,
+                              const bool after) {
+        audio::AudioEngine e({.device = false, .channels = 2, .sample_rate = 22050});
+        e.set_listener({0, 0, 0}, {0, 0, 1});
+        if (!after) {
+            e.set_category_volume(audio::SoundCategory::own_train, own_train);
+            e.set_category_volume(audio::SoundCategory::weather, weather);
+        }
+        const auto v = e.play(clip, audio::VoicePlayback::loop, audio::VoiceSpace::flat);
+        if (category) e.set_category(v, *category);
+        e.set(v, 1.0f, 1.0f, {0, 0, 0});
+        if (after) {
+            e.set_category_volume(audio::SoundCategory::own_train, own_train);
+            e.set_category_volume(audio::SoundCategory::weather, weather);
+        }
+        std::vector<float> out(2 * 22050);
+        e.render(out.data(), 22050);
+        double sum = 0.0;
+        for (const float x : out) sum += static_cast<double>(x) * x;
+        return std::sqrt(sum);
+    };
+    const double full = loudness(audio::SoundCategory::own_train, 1.0f, 1.0f, false);
+    check(full > 1.0, "mixer: a voice at its category's 100 % heard");
+    check(std::abs(loudness(audio::SoundCategory::own_train, 0.5f, 1.0f, false) / full - 0.5) < 0.01, "mixer: its category at 50 % halves it");
+    check(std::abs(loudness(audio::SoundCategory::own_train, 0.5f, 1.0f, true) / full - 0.5) < 0.01, "mixer: set while it plays too");
+    check(std::abs(loudness(audio::SoundCategory::weather, 0.5f, 1.0f, true) / full - 1.0) < 0.01, "mixer: another category's left as it is");
+    check(loudness(audio::SoundCategory::weather, 1.0f, 0.0f, true) < 1e-3, "mixer: its category at 0 silences it");
+    check(std::abs(loudness(std::nullopt, 1.0f, 1.0f, true) / full - 1.0) < 0.01, "mixer: a voice given none is the surroundings'");
+    {
+        audio::AudioEngine e({.device = false, .channels = 2, .sample_rate = 22050});
+        check(e.category_volume(audio::SoundCategory::voice_dispatcher) == 1.0f, "mixer: 100 % at the start");
+        e.set_category_volume(audio::SoundCategory::voice_dispatcher, 2.0f);
+        check(e.category_volume(audio::SoundCategory::voice_dispatcher) == 2.0f, "mixer: a voice category up to 200 %");
+        e.set_category_volume(audio::SoundCategory::voice_dispatcher, -1.0f);
+        check(e.category_volume(audio::SoundCategory::voice_dispatcher) == 0.0f, "mixer: not below 0");
+    }
+
+    check(audio::sound_category_of(formats::SoundOwner::player_train) == audio::SoundCategory::own_train &&
+              audio::sound_category_of(formats::SoundOwner::train) == audio::SoundCategory::other_trains &&
+              audio::sound_category_of(formats::SoundOwner::car) == audio::SoundCategory::other_trains &&
+              audio::sound_category_of(formats::SoundOwner::environment) == audio::SoundCategory::weather &&
+              audio::sound_category_of(formats::SoundOwner::world) == audio::SoundCategory::surroundings,
+          "mixer: the owners' categories");
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(
+Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) ) Deactivation ( Distance ( 300 ) ) Volume ( 1 ) Streams ( 1
+    Stream ( Triggers ( 1 Initial_Trigger ( StartLoop ( 1 File ( "gear.wav" -1 ) ) ) ) ) ) ))"));
+    const auto tiny = test_clip();
+    audio::SoundInstance sound(script, script->groups.at(0), formats::SoundOwner::player_train, [&](const std::string&) { return tiny; }, 3);
+    RecordingSink sink;
+    audio::SoundInputs inputs;
+    inputs.camera = audio::SoundCamera::external;
+    inputs[SoundVariable::distance] = 0;
+    sound.update(0.01f, inputs, sink);
+    check(!sink.voices.empty() && sink.voices.begin()->second.category == audio::SoundCategory::own_train,
+          "mixer: a player's train's loop is his own train's");
+    sound.set_category(audio::SoundCategory::other_trains);
+    sound.update(0.01f, inputs, sink);
+    check(!sink.voices.empty() && sink.voices.begin()->second.category == audio::SoundCategory::other_trains,
+          "mixer: re-tagged when the category changes");
+}
+
 // The ED9M's cab script (MaDaDev): the DLL posts 16 for a controller step,
 // 15 for the reverser; in the cab they must start one-shots.
 void test_content_ed9m_cab(const std::filesystem::path& root) {
@@ -1854,6 +1929,7 @@ int main(int argc, char** argv) {
     test_sources_and_window();
     test_decoding();
     test_engine();
+    test_mixer();
     test_doppler_and_echo();
     test_voice();
     if (failures == 0) std::cout << "sound: all checks passed\n";

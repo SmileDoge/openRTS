@@ -70,7 +70,11 @@
 0    when 2850 switch 0 5
 0    when 3400 expect speed > 20
 0    then 30 expect var24 == 45
-0    then 30 expect pipe < 1
+# The ЭПК's exhaust against the valve in II: the pipe held at 2.0-2.5
+# (openRTS's air; RTS's empties it); III, nothing feeds it: empty.
+0    then 30 expect pipe < 2.6
+0    then 31 switch 2 2
+0    then 70 expect pipe < 1
 # The РБ every 5 s.
 25  press 23
 30  press 23

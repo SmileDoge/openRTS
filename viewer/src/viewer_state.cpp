@@ -139,7 +139,7 @@ std::optional<SoundExtras> sound_extras_value;
 constexpr std::pair<const char*, bool SoundExtras::*> sound_extra_keys[] = {
     {"sound_rain_inside", &SoundExtras::rain_inside}, {"sound_doppler", &SoundExtras::doppler},
     {"sound_echo", &SoundExtras::echo},               {"sound_brake_squeal", &SoundExtras::brake_squeal},
-    {"sound_pantograph_arcs", &SoundExtras::pantograph_arcs},
+    {"sound_pantograph_arcs", &SoundExtras::pantograph_arcs}, {"sound_track_retarders", &SoundExtras::track_retarders},
 };
 } // namespace
 

@@ -192,6 +192,30 @@ struct ModelRainGlass {
     std::array<float, rain_grid_columns * rain_grid_rows> wiped{};
 };
 
+// A large translucent primitive's triangle (the model's space, y up) and
+// whether its texture lets the view through anywhere on it
+// (formats::shows_through at rain_glass_opaque_alpha).
+struct LabelTriangle {
+    glm::vec3 a{}, b{}, c{};
+    bool shows_through = true;
+};
+// The drops stay off a texel over this alpha (model/interface.wgsl's
+// rain_on_glass: drawn opaque there).
+inline constexpr float rain_glass_opaque_alpha = 0.9f;
+// Whether a large translucent primitive is labels laid over an opaque
+// surface of its model (lettering on a desk or a wall), not glass: no
+// raindrops or snow on it (ModelRainGlass). From up to 32 of its triangles
+// the drops could be on, spread over it, a segment 3 cm each way along the
+// normal from the middle; most of them (6 in 10) meeting one of `opaque`
+// (three corners a triangle), it lies on a surface. A window has nothing
+// behind it but its frame at its edges. Only the triangles showing through
+// and not facing up or down take part (rain_on_glass draws none on the
+// others), all of them when none is such: the ЧМЭ3's lettering on its
+// walls shares its primitive with small boxes opaque in its texture, whose
+// sides stand free, and was taken for glass, snow on its plates (testers
+// 2026-12-12).
+[[nodiscard]] bool lies_on_surface(std::span<const LabelTriangle> own, std::span<const glm::vec3> opaque);
+
 struct ModelLighting {
     glm::vec4 sun_diffuse{1.0f};
     glm::vec4 sun_ambient{0.5f, 0.5f, 0.5f, 1.0f};

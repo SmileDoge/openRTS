@@ -200,6 +200,12 @@ public:
     [[nodiscard]] std::vector<net::VoiceFrame> take_voice() { return std::exchange(voice_in_, {}); }
     // The approach bells come since the last take (a console's, 0x45DC).
     [[nodiscard]] std::vector<net::ConsoleApproach> take_approaches() { return std::exchange(approaches_, {}); }
+    // The dispatcher's radio zone (a console's, net/voice.hpp): his own,
+    // sent to the server and kept here, and every dispatcher's as the
+    // server tells (0x45DA).
+    void send_radio_zone(const net::RadioZone& zone);
+    [[nodiscard]] const net::RadioZone& radio_zone() const noexcept { return radio_zone_; }
+    [[nodiscard]] const std::vector<net::DispatcherZone>& radio_zones() const noexcept { return radio_zones_; }
 
     // --- Players and helpers (docs/net.md, "Players and helpers").
     // The server is openRTS's: it answered openrts_hello (helpers need it).
@@ -497,6 +503,8 @@ private:
     bool voice_recorded_ = false;
     std::vector<net::ChatMessage> chat_in_;
     std::vector<net::ConsoleApproach> approaches_;
+    net::RadioZone radio_zone_;
+    std::vector<net::DispatcherZone> radio_zones_;
     std::vector<net::VoiceFrame> voice_in_;
     std::map<std::string, std::uint8_t> grants_;
     bool grants_loaded_ = false;

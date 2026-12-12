@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <mutex>
+#include <unordered_set>
 
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/msts_shape_import.hpp>
@@ -247,6 +248,32 @@ std::vector<std::string> texture_variant_key(const std::uint32_t flags, const Te
     return alternative_texture_folders(flags, variant);
 }
 
+namespace {
+
+struct TrackShapes {
+    std::mutex mutex;
+    std::unordered_set<std::string> keys;
+};
+
+TrackShapes& track_shapes() {
+    static TrackShapes shapes;
+    return shapes;
+}
+
+} // namespace
+
+bool mark_track_shape(const core::VirtualPath& shape) {
+    auto& shapes = track_shapes();
+    const std::lock_guard lock(shapes.mutex);
+    return shapes.keys.insert(shape.key()).second;
+}
+
+bool is_track_shape(const core::VirtualPath& shape) {
+    auto& shapes = track_shapes();
+    const std::lock_guard lock(shapes.mutex);
+    return shapes.keys.contains(shape.key());
+}
+
 std::vector<core::VirtualPath> shape_texture_candidates(const core::VirtualPath& shape,
                                                         const std::string_view image_name,
                                                         const std::vector<core::VirtualPath>& preferred) {
@@ -303,6 +330,8 @@ namespace {
         return failed;
     }
     const auto piece = dynamic_track_template();
+    // RTS loads the piece as a track shape too (0x41B6D0): SNOW in winter.
+    mark_track_shape(piece);
     auto result = *dynamic_track_piece(vfs, piece, texture_directories, cache, variant);
     result.source_path = path;
     result.sources = {piece, piece.with_extension(".sd"), object.world_file};
@@ -398,6 +427,8 @@ StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
         about.dyntrack_length = description.value->dyntrack_length;
         about.dyntrack_subdivision = description.value->dyntrack_subdivision;
     }
+    // A TrackObj's shape: SNOW in winter, whatever its .sd says (0x4BB7BC).
+    if (is_track_shape(shape)) about.alternative_texture = 1;
     // openRTS's own changes to it (the inspector's, from a mod): NightTextures
     // ( 0 ) drops the night from its alternative textures (256 none, 257 the
     // snow alone), so every key made of them agrees.

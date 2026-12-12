@@ -192,7 +192,11 @@ openRTS around a running Brakes.dll, as now, is what this replaces.
      `var + 32` bits before Brakes.dll's `Run` reach them (protocol 14,
      `AuxExchange`); the cab's gauges and lamps (`BR_MAN*`, `BR_LAMP*`)
      show theirs; Brakes.dll's ЭПК trip opens the pipe. The springs and
-     the air sounds: "The rest", stage 1 (2026-11-20).
+     the air sounds: "The rest", stage 1 (2026-11-20). Since 2026-12-11
+     the gauges' values are also written into the cab's displays after
+     Brakes.dll's `Run`, or in its place when it is not loaded: a train's
+     DLL draws a needle of its own from them (the 2ЭС6's ТЦ1 from its
+     ТЦ2; without Brakes.dll it stood at 0).
    - 2.4 (done): the harness (`--brakes openrts [--numbers books]`) and
      `tools/reverse/golden_compare.py` against the golden runs. The ЭД9М
      and the ЭП20 match them in the УР, the independent brake and the
@@ -416,6 +420,20 @@ scenarios run with Brakes.dll and with openRTS side by side
      (`LegacyConsist::RecorderCar`). Test
      `openrts.content.recorder_vl10_no_brakes_dll`. Of the installation's
      cars with Brakes.dll, 2648 are all openRTS's.
+     2026-12-12 (testers: a 2ТЭ116 and a 2ТЭ10Л in a depot with no signal
+     ahead showed К, Б by the ВК went back to К a few seconds on, then the
+     whistle and the ЭПК):
+     - Brakes.dll's `_ALSN` before that delay too, where its library has
+       the `ALSN` AuxCall: no code (0, 8) is Б, unless the last code was
+       КЖ (the red stays); the cab's lights show the accepted aspect, as
+       Brakes.dll's Run leaves the cab;
+     - the delay reads the cab's aspect as the train's DLL left it
+       (`CarOutput::run_aspect`, the host's protocol 25): the ВК's 2, which
+       the recorder writes into the cab's aspect for the rest of its step
+       as Brakes.dll does, came back as the track's code, and past the
+       delay that "better" code took the ВК off.
+     Test `openrts.content.recorder_vk_white` (Brakes.dll's) and `_own`, on
+     one script.
    - 2026-11-24, the rest of the recorders (`simulation/recorder.hpp`):
      - the КПД-3 (`SL_KPDSPD1`): its screen (the speed, in tenths under 10
        km/h; the clock; the acceleration with its sign) or its two screens
@@ -437,7 +455,16 @@ scenarios run with Brakes.dll and with openRTS side by side
      - a cab not driven (another section's, `LocoFlags` without 1) shows its
        car's pipe, main reservoir and cylinder on its gauges, its УР at 0,
        as Brakes.dll's there (2026-11-26; before, every needle stood at 0:
-       testers, the ВЛ10's second cab "воздух по нулям").
+       testers, the ВЛ10's second cab "воздух по нулям");
+     - a multiple unit's ЭПТ (`BR_MODE` 1, 2026-12-12): the driven cab's
+       devices command every car, the train's DLL's requests (`var + 32`
+       0x10, 0x20) only the car whose `BRAKES` they are on, as each car's
+       Brakes.dll builds its own EP pressure (`EngineDemands::ep_hold_own`);
+       each car's DLL is shown its own ЭВР's pressure as its independent
+       brake (`CarState::ep_pressure`). Before, the driven car's requests
+       went to the whole line and every DLL was shown the line's level:
+       an ЭП2Д braking by its trailer cars braked its motor cars too, and
+       they dropped the electric brake (testers).
 
      Every one of the installation's 3187 cars with Brakes.dll can run
      without it ("Brakes.dll не загружать", from the next train). Tests:
@@ -497,11 +524,11 @@ where those fall within what the books give, else the books'. Sources:
 | V: the УР down | 0.22 atm/s | 0.5 → 0.4 MPa in 4–6 s, 0.17–0.25 (p. 102) | 0.22 |
 | VЭ (Va): the УР down | 0.03 atm/s | 0.5 → 0.45 MPa in 15–20 s, 0.025–0.033 (p. 103) | 0.03 |
 | II: the stabiliser | 0.002 atm/s | 6.0 → 5.8 in 80–120 s, 0.0017–0.0025 (air-brakes-real, 9) | 0.002 |
-| II: the УР up | 0.25 atm/s at most | from the space over the equalising piston through the 1.6 mm hole (p. 100); the peak gone in 30–40 s (Крылов 1980, p. 77) | (space − УР) / 15 s: from empty at 5.0 in about 30 s |
+| II: the УР up | 0.25 atm/s at most | from the space over the equalising piston through the 1.6 mm hole (p. 100); the peak gone in 30–40 s (Крылов 1980, p. 77); a straight line, 0 to 5 in about 40 s (the 395's diagram of its processes, testers) | one rate, from empty to the charge in 40 s (5.0: 0.125 atm/s) |
 | 254: III, VI | 1, 4 atm | 1.0–1.3, 3.8–4.0 atm (p. 115) | 1, 4 |
 | I: the УР up | 0.18 atm/s at most | through a 1.6 mm hole, no time given (p. 99) | 0.18 |
 | III: the УР after the pipe | 0.1 atm/s | through the 1.6 mm hole, down only (p. 100) | 0.1 |
-| VI: the УР out | 0.4 atm/s | through wide channels, no time given (p. 103) | 0.4 |
+| VI: the УР out | 0.4 atm/s | through wide channels, no time given (p. 103); 5 to 0 in 40–45 s, a straight line (testers 2026-12-10) | 0.12 |
 
 **II: the pipe ahead of the УР (2026-12-03, testers).** The reducer's air
 goes into the space over the equalising piston first and into the УР
@@ -522,8 +549,12 @@ the pipe after it, stand over the charging pressure until the УР is there
 (the diagrams of the 394 and the 395-3, Крылов 1980 p. 77, Асадченко 2002
 p. 58). The space is max(T, УР + (8.7 − УР) × g / (1 + g)), g the УР's
 shortfall in atm, and no higher than the main reservoir; the УР fills
-from it at (space − УР) / 15 s and is held at the charge by the reducer
-once there. 8.7 is the main reservoir the reducer's opening was set at:
+from it at one rate, from empty to the charge in 40 s (the hole choked
+under the space; until 2026-12-10 at (space − УР) / 20 s, which took it
+to 4 in some 12 s and then crept on: testers, a straight line on the
+395's diagram), and is held at the charge by the reducer once there; back
+after a step of 0.5 in some 4 s, after a full service in some 12. 8.7 is
+the main reservoir the reducer's opening was set at:
 the reducer feeds by the УР's shortfall, so the УР fills at one rate
 whatever the main reservoir holds (testers 2026-12-05; until then MR stood
 in the formula, the УР from 3.5 to 4.9 in 41 s at MR 6 and 15 s at 8.5,
@@ -923,7 +954,14 @@ Brakes.dll's way above.
   - **A signal's name** in the КЛУБ line as the route names it ("8",
     "8-I", "2II", "НД"): nothing added (testers 2026-12-09: a block
     signal of a double-track line without its line track in the route
-    is shown without it).
+    is shown without it). Its Roman numerals in Arabic since 2026-12-12
+    (testers: the screen's font has no Latin I or V): a run of Latin
+    I/V/X or Cyrillic І that reads as a number from 1 to 39 is that
+    number, a hyphen put between it and a digit beside it ("2-II" 2-2,
+    "ЧII" Ч2, "НМIIIВ" НМ3В, "1II" 1-2; "НIIII" left).
+    `simulation::klub_arabic_numerals`; in station and platform names
+    only a run standing alone ("ПАВЛОВСК-I" ПАВЛОВСК-1, "Iловайськ"
+    left: a Ukrainian І).
   - **A line's long node with a station track's end on it** (testers
     2026-12-09, Novokuznetsk, v0.66.0: approaching Зеньково on line 2 with
     1 entered the ЭК showed Ч, not ЧД). The line tracks take their number

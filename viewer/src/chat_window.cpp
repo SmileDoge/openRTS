@@ -16,6 +16,7 @@
 #include <openrts/ui/layout.hpp>
 
 #include "net_session.hpp"
+#include "sound_mixer.hpp"
 #include "ui_text.hpp"
 #include "viewer_state.hpp"
 
@@ -75,14 +76,8 @@ void ChatWindow::load_settings() {
     voice_on_ = remembered("voice_on").value_or("1") == "1";
     mic_name_ = remembered("voice_microphone").value_or("");
     mic_gain_ = number_or(remembered("voice_microphone_gain"), 100, 0, 300);
-    // The others' voices: 100 % twice the loudness the old 100 % had (testers
-    // 2026-12-09: the dispatcher unheard in a loud cab), up to 200 % (4 x).
-    // The old setting ("voice_volume", 1 x at 100 %) kept as it sounded.
-    if (const auto set = remembered("radio_volume")) {
-        voice_volume_ = number_or(set, 100, 0, 200);
-    } else if (const auto old = remembered("voice_volume")) {
-        voice_volume_ = number_or(old, 100, 0, 200) / 2;
-    }
+    // The others' voices' volume: the mixer's (sound_mixer.cpp, which takes
+    // the old "radio_volume" over).
     talk_key_ = number_or(remembered("voice_talk_key"), 0, 0, 2);
     aloud_key_ = number_or(remembered("voice_aloud_key"), 0, 0, 2);
     radio_ = remembered("voice_radio").value_or("1") == "1";
@@ -145,6 +140,7 @@ void ChatWindow::hear_myself(audio::AudioEngine* sound, const float* fresh, cons
     if (self_stream_ == 0) {
         self_stream_ = sound->open_stream(audio::voice_rate, talk_prime);
         if (self_stream_ == 0) return;
+        sound->set_stream_category(self_stream_, audio::SoundCategory::voice_general);
         self_encoder_.reset();
         self_decoder_ = std::make_unique<audio::VoiceDecoder>();
         self_radio_ = std::make_unique<audio::RadioVoice>(12345u);
@@ -302,6 +298,12 @@ void ChatWindow::hear(NetSession& net, audio::AudioEngine* sound, const double n
     for (auto it = talks_.begin(); it != talks_.end();) {
         auto& t = it->second;
         const float direct = t.place ? net::direct_voice_gain(t.distance) : 1.0f;
+        // The mixer's: the dispatcher's, one heard directly (the server's:
+        // aloud within its reach, on the radio within 15 m, the same cab),
+        // the radio's.
+        sound->set_stream_category(t.stream, t.dispatcher ? audio::SoundCategory::voice_dispatcher
+                                             : t.place    ? audio::SoundCategory::voice_nearby
+                                                          : audio::SoundCategory::voice_general);
         sound->set_stream_volume(t.stream, t.gain * direct * voice_gain());
         std::optional<glm::vec3> at;
         if (t.place && origin_) {
@@ -625,7 +627,7 @@ void ChatWindow::draw(NetSession& net, audio::AudioEngine* sound, const double n
             ImGui::End();
         }
     }
-    if (settings_open_) draw_settings(now);
+    if (settings_open_) draw_settings(now, sound);
     if (!server_message_.empty()) {
         const auto view = ui::game_view();
         ImGui::SetNextWindowPos(view.offset(view.size.x * 0.5f, view.size.y * 0.3f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -641,7 +643,7 @@ void ChatWindow::draw(NetSession& net, audio::AudioEngine* sound, const double n
     }
 }
 
-void ChatWindow::draw_settings(const double now) {
+void ChatWindow::draw_settings(const double now, audio::AudioEngine* sound) {
     (void)now;
     ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_FirstUseEver);
     const std::string title = std::string(tr("Voice settings")) + "###voice_settings";
@@ -684,9 +686,8 @@ void ChatWindow::draw_settings(const double now) {
     ImGui::TextUnformatted(tr("Microphone level"));
     ImGui::ProgressBar(meter_, ImVec2(-1.0f, 0.0f), mic_.opened() ? "" : tr("not open"));
 
-    ImGui::TextUnformatted(tr("The others' voices"));
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::SliderInt("##voice_volume", &voice_volume_, 0, 200, "%d%%")) remember("radio_volume", std::to_string(voice_volume_));
+    // The others' voices: the mixer's three (the settings' "Sound" too).
+    draw_sound_mixer(sound, true, -1.0f);
 
     ui::wrapped_text(tr("The radio's key (held)"));
     ImGui::SetNextItemWidth(-1.0f);

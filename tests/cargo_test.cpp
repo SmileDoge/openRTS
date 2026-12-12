@@ -2,7 +2,9 @@
 // ESD_Pickup_Object, a world Pickup, the cargo kinds (docs/reverse/cargo.md).
 
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -245,6 +247,20 @@ void kinds() {
     check(near(kinds.find("coal")->density, 1500.0f), "coal unchanged");
 }
 
+// The kinds openRTS ships (packs/cargo): every one read, the testers' figures.
+void shipped_kinds() {
+    using namespace openrts::formats;
+    std::ifstream file(OPENRTS_SOURCE_DIR "/packs/cargo/TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    CargoKinds kinds;
+    std::string error;
+    check(kinds.add_own(bytes, &error) == 13 && error.empty(), "openRTSCargo.dat: thirteen kinds (" + error + ")");
+    const auto* oilcake = kinds.find("OILCAKE");
+    check(oilcake && oilcake->russian_name == "Жмых" && near(oilcake->density, 600.0f) && oilcake->loading == cargo_pile &&
+              oilcake->texture == "oRTSCargo_oilcake",
+          "oilcake: Жмых, 600 kg/m³, a pile, oRTSCargo_oilcake");
+}
+
 } // namespace
 
 int main() {
@@ -253,6 +269,7 @@ int main() {
     pickup_shape();
     world_pickup();
     kinds();
+    shipped_kinds();
     if (failures) std::cerr << failures << " failure(s)\n";
     return failures == 0 ? 0 : 1;
 }

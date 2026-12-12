@@ -6,6 +6,8 @@ add_library(openrts_viewer_core STATIC
     src/viewer_scene.cpp
     src/net_session.cpp
     src/chat_window.cpp
+    src/sound_mixer.cpp
+    src/retarder_sounds.cpp
     src/console_panel.cpp
     src/players_panel.cpp
     src/track_view.cpp
@@ -39,6 +41,7 @@ add_library(openrts_viewer_core STATIC
     src/legacy_cab.cpp
     src/cab_view.cpp
     src/cab_screens.cpp
+    src/screen_glyphs.cpp
     src/engineer.cpp
     src/walk_rules.cpp
     src/key_layout.cpp

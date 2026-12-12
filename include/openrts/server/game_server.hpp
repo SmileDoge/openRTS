@@ -703,6 +703,9 @@ private:
     void chat_to_all(const net::ChatMessage& message);
     // A player's or dispatcher's voice frame to those who hear him.
     void relay_voice(User& speaker, net::VoiceFrame frame);
+    // Every dispatcher's radio zone (net/voice.hpp) to the consoles, or to
+    // one console (`to`).
+    void send_radio_zones(const User* to = nullptr);
     [[nodiscard]] net::Bytes recording_notice() const;
     Transport& transport_;
     ServerOptions options_;

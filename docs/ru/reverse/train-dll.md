@@ -839,8 +839,10 @@ DLL пишет поля `Engine`, которые RTS читает после в�
   заменой.
 - **CONFIRMED** лампы кабины и салона (`LightSources`, `0x51C364`,
   136-байтовый `InternalLight`): `Name` (его узел), `GlobalID` (+84),
-  `Position` и `PointsTo` (x с обратным знаком; без `PointsTo` — прямо
-  вниз), `Radius ( x z )` — полуразмеры в плоскости `PointsTo`,
+  `Position` и `PointsTo` (x с обратным знаком: так их пишет и DLL,
+  двигающая лампу, — лампа пульта помощника ЭП2К; хост openRTS до
+  2026-12-11 держал x из .sd, и эта лампа светила на пульт машиниста;
+  без `PointsTo` — прямо вниз), `Radius ( x z )` — полуразмеры в плоскости `PointsTo`,
   `SourceRadius`, `SpotExponent` 0..1, `Colour`, `LightFade ( in out )`,
   `Flags` (`NIGHT_ONLY` 0x8000, `NIGHT_AUTO` 0x4000, `SOURCE_VISIBLE`
   0x2000, `POSITIONAL` 0x1000, `RUNNING` 0x800, `PROJECTION` 0x400,

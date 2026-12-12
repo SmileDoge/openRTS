@@ -664,6 +664,21 @@ void chat_and_voice() {
     auto short_voice = encode_voice(f);
     short_voice.pop_back();
     check(!decode_voice(short_voice), "a voice frame cut short: none");
+    // A dispatcher's radio zone (2026-12-12): circles round trip, their
+    // radius kept within its bounds; a place in one, across a tile's edge.
+    const RadioZone zone{.circles = {{.tile_x = -3, .tile_z = 7, .x = 2000.0f, .z = 100.0f, .radius = 3000.0f},
+                                     {.tile_x = 1, .tile_z = 1, .x = 5.0f, .z = 5.0f, .radius = 1.0f}}};
+    const auto zone_back = decode_radio_zone(encode_radio_zone(zone));
+    check(zone_back && zone_back->circles.size() == 2 && zone_back->circles[0] == zone.circles[0] &&
+              zone_back->circles[1].radius == radio_zone_smallest,
+          "radio zone round trip, the radius at least 100 m");
+    const std::vector<DispatcherZone> zones{{.nick = u"ДСП Лозовая", .zone = zone}, {.nick = u"ДНЦ"}};
+    const auto zones_back = decode_radio_zones(encode_radio_zones(zones));
+    check(zones_back && zones_back->size() == 2 && (*zones_back)[0].nick == u"ДСП Лозовая" && (*zones_back)[1].zone.circles.empty(),
+          "the dispatchers' radio zones round trip");
+    check(in_radio_zone(zone, -2, 7, 500.0, 100.0) && !in_radio_zone(zone, 0, 7, 100.0, 100.0) && in_radio_zone({}, 99, 99, 0.0, 0.0),
+          "radio zone: a place 548 m off within 3 km, 4244 m off not, no circles everywhere");
+    check(!decode_radio_zone(Bytes{17}) && !decode_radio_zone(Bytes{1, 0}), "a broken radio zone: none");
     // The reach: full at the place, a fifth at 10 km, nothing beyond or unknown.
     const auto at = [](const double d) { return voice_level(d); };
     check(at(0.0) && std::abs(at(0.0)->gain - 1.0f) < 1e-6f && std::abs(at(0.0)->signal - 1.0f) < 1e-6f, "voice: full near");

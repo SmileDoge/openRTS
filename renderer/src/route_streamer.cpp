@@ -67,6 +67,9 @@ struct RouteStreamer::Impl {
     // The models handed out (take_ready_models) and, for those no loaded tile
     // around the camera places any more, since when (take_released_models).
     std::unordered_map<std::string, core::VirtualPath> held_models;
+    // Models handed out as a Static's look: a TrackObj placing one later
+    // has it loaded again with its track look (mark_track_shape).
+    std::unordered_set<std::string> plain_models;
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> unwanted_since;
     std::deque<core::VirtualPath> pending_models;
     std::vector<StreamedModelAsset> ready_models;
@@ -93,7 +96,7 @@ struct RouteStreamer::Impl {
         if (!world) return;
         for (const auto& entry : vfs->list(*world)) {
             if (entry.directory) continue;
-            if (const auto coordinate = formats::parse_world_tile_name(entry.path.filename())) {
+            if (const auto coordinate = formats::parse_world_file_name(entry.path.filename())) {
                 world_files.emplace(*coordinate, entry.path);
             }
         }
@@ -127,6 +130,8 @@ struct RouteStreamer::Impl {
             } else {
                 const auto resolved = resolver.resolve(assets::AssetKind::shape, object.shape_file.generic_string(), context);
                 if (resolved.found()) source = *resolved.resolved_path;
+                // A track or road section: RTS's track look (SNOW in winter).
+                if (source && object.kind == formats::WorldObjectKind::track) mark_track_shape(*source);
             }
             if (!source) return std::nullopt;
             return StreamedInstance{
@@ -192,7 +197,12 @@ struct RouteStreamer::Impl {
             // The tile may have been read before an origin change.
             for (auto& instance : state.instances) relocate(instance);
             visible_stale = true;
-            for (const auto& instance : state.instances) request_model(instance.source_path);
+            for (const auto& instance : state.instances) {
+                request_model(instance.source_path);
+                if (instance.kind == formats::WorldObjectKind::track && plain_models.erase(instance.source_path.key()) != 0) {
+                    rebuilt.push_back(instance.source_path);
+                }
+            }
         }
     }
 
@@ -204,7 +214,14 @@ struct RouteStreamer::Impl {
             }
 
             auto asset = it->second.get();
+            if (asset.ok() && is_track_shape(asset.source_path) && asset.model.description.alternative_texture != 1) {
+                // Loaded as a Static's while a TrackObj placed it: again.
+                pending_models.push_back(asset.source_path);
+                it = model_tasks.erase(it);
+                continue;
+            }
             if (asset.ok()) {
+                if (!is_track_shape(asset.source_path)) plain_models.insert(asset.source_path.key());
                 held_models.emplace(asset.source_path.key(), asset.source_path);
                 ready_models.push_back(std::move(asset));
             }

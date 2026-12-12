@@ -917,6 +917,11 @@ void Host::build_car(CarMirror& car) {
             lamp.colour = spec.colour;
             std::memcpy(lamp.position, spec.position, sizeof(spec.position));
             std::memcpy(lamp.points, spec.points_to, sizeof(spec.points_to));
+            // RTS's model axes negate x (0x51C364), as for the car's lights
+            // above: a DLL moving a lamp writes it so (the ЭП2К's
+            // assistant's desk lamp lit the driver's desk until 2026-12-11).
+            lamp.position[0] = -lamp.position[0];
+            lamp.points[0] = -lamp.points[0];
             lamp.radius[0] = spec.radius[0];
             lamp.radius[1] = spec.radius[1];
             lamp.spot_exp = spec.spot_exponent;
@@ -1413,6 +1418,10 @@ void Host::apply_aux_writes(CarMirror& car, AuxMirror& aux, const bool after_run
             if (car.spec.cab.present) car.cabin.signal.aspect[0] = w.bits;
             continue;
         }
+        if (w.target == 2) {
+            if (w.offset < car.displays.size()) std::memcpy(&car.displays[w.offset].value, &w.bits, sizeof w.bits);
+            continue;
+        }
         if (w.offset % 4 != 0 || w.offset / 4u >= aux.var.size()) continue;
         std::uint32_t word = 0;
         std::memcpy(&word, &aux.var[w.offset / 4u], sizeof word);
@@ -1692,6 +1701,9 @@ void Host::run_car(CarMirror& car, float dt, float air_temperature) {
         sync();
         if (crash) fail(*car.module, L"Run", crash);
     }
+    // The cab's aspect as Brakes.dll's Run would read it (after the train's
+    // DLL), not openRTS's speed recorder's ВК write that comes after it.
+    car.run_aspect = car.spec.cab.present ? car.cabin.signal.aspect[0] : 8u;
     for (std::size_t i = 0; i < car.aux.size(); ++i) {
         Module& am = *car.aux_info[i].module;
         if (am.failed || !am.run) continue;
@@ -2383,6 +2395,7 @@ void Host::collect_car(CarMirror& car, CarOutput& out) {
         out.switches[i] = SwitchState{sw.state, sw.set_state, sw.fixed_state, sw.flags, sw.current_frame};
     }
     out.cab_aspect = car.spec.cab.present ? car.cabin.signal.aspect[0] : 8u;
+    out.run_aspect = car.run_aspect;
     out.displays.resize(car.displays.size());
     for (std::size_t i = 0; i < car.displays.size(); ++i) {
         const auto& d = car.displays[i];
@@ -2455,6 +2468,8 @@ void Host::collect_car(CarMirror& car, CarOutput& out) {
         spec.colour = lamp.colour;
         std::memcpy(spec.position, lamp.position, sizeof(spec.position));
         std::memcpy(spec.points_to, lamp.points, sizeof(spec.points_to));
+        spec.position[0] = -spec.position[0]; // back to the .sd's axes
+        spec.points_to[0] = -spec.points_to[0];
         spec.radius[0] = lamp.radius[0];
         spec.radius[1] = lamp.radius[1];
         spec.spot_exponent = lamp.spot_exp;

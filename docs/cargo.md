@@ -60,9 +60,9 @@ grows with its load, so the train feels it.
   `TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat` (its pack
   `PACKS/openrts-cargo.zip`; a mod may hold another): `Cargo ( ID ( ASH )
   Name ( "Ash" ) RussianName ( "Зола" ) Density ( 1000 ) Pile ( 0.3 )
-  LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. Twelve come with
+  LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. Thirteen come with
   openRTS: ash, clay, gypsum, shale, glass shards, wood chips, salt,
-  ore-bearing rock, coke, slag, cast iron, sinter (the testers'
+  ore-bearing rock, coke, slag, cast iron, sinter, oilcake (the testers'
   densities).
   A pickup and a CargoTable name such a kind by its ID, any case, as
   RTS's own (`CargoType ( ASH )`, `Item ( PILE ASH ASH -1 50000 )`); its
@@ -73,6 +73,9 @@ grows with its load, so the train feels it.
 - A bulk cargo's texture: `GLOBAL/TEXTURES/<texture>1.ace`, else without
   the number, else `.png` / `.dds`; RTS's are `RTSCargo_coal1.ace` and
   the like. Without one a bulk cargo is drawn with RTS's gravel.
+  openRTS's thirteen have theirs in the same pack (by razvalik, 512 x
+  512, `packs/cargo/CREDITS.txt`); one of the same name in the
+  installation or a mod replaces it.
 - Cargo objects: `TRAINS/OBJECTS/RTSObjects.dat`, then the route's (one
   with the same ID replaces the global one); their shapes in
   `TRAINS/OBJECTS/CARGO`, `TRAINS/OBJECTS`, `GLOBAL/SHAPES`.

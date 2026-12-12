@@ -83,7 +83,7 @@ private:
     [[nodiscard]] static const char* key_name(int key);
     [[nodiscard]] int aloud_key() const; // talk_key_'s numbering
     void draw(NetSession& net, audio::AudioEngine* sound, double now);
-    void draw_settings(double now);
+    void draw_settings(double now, audio::AudioEngine* sound);
     void open_microphone();
 
     int last_frame_ = -1;
@@ -108,8 +108,10 @@ private:
     bool voice_on_ = true;
     std::string mic_name_;
     int mic_gain_ = 100;     // %
-    int voice_volume_ = 100; // % (100: twice a voice's own loudness)
-    [[nodiscard]] float voice_gain() const { return static_cast<float>(voice_volume_) / 50.0f; }
+    // The others' voices at twice their own loudness (testers 2026-12-09:
+    // the dispatcher unheard in a loud cab); the mixer's voice categories
+    // (sound_mixer.hpp) over it, up to 200 %.
+    [[nodiscard]] static float voice_gain() { return 2.0f; }
     int talk_key_ = 0;       // the radio's: 0 the mouse's forward side button, 1 Backspace, 2 Right Ctrl
     int aloud_key_ = 0;      // aloud: 0 Right Ctrl, 1 Backspace, 2 the mouse's forward side button
     bool radio_ = true;

@@ -38,6 +38,7 @@ constexpr BrakeSettings rts_brakes{.realistic = false, .dll_air = 0, .gauges = f
     a.dll_64 = b.dll_64;
     a.own_savpe = b.own_savpe;
     a.own_couplers = b.own_couplers;
+    a.passenger_gear = b.passenger_gear;
     return a == b;
 }
 
@@ -147,6 +148,7 @@ BrakeSettings brake_preset(const BrakePreset preset, const BrakeSettings& now) {
     out.dll_64 = now.dll_64;
     out.own_savpe = now.own_savpe;
     out.own_couplers = now.own_couplers;
+    out.passenger_gear = now.passenger_gear;
     return out;
 }
 
@@ -193,6 +195,7 @@ BrakeSettings load_brake_settings() {
     s.dll_64 = remembered_int("dll_64", 0) != 0;
     s.own_savpe = std::clamp(remembered_int("own_savpe", 0), 0, 1);
     s.own_couplers = std::clamp(remembered_int("own_couplers", 0), 0, 1);
+    s.passenger_gear = std::clamp(remembered_int("passenger_gear", 0), 0, 2);
     // After v0.58.0: once, the brake numbers to the books' for every player
     // (the developer, 2026-12-05; testers: with Brakes.dll's the УР charged
     // in II in 20 s, the real valve's 30-40, and the setting was hard to
@@ -238,6 +241,7 @@ void remember_brake_settings(const BrakeSettings& s) {
     remember("dll_64", flag(s.dll_64));
     remember("own_savpe", std::to_string(s.own_savpe));
     remember("own_couplers", std::to_string(s.own_couplers));
+    remember("passenger_gear", std::to_string(s.passenger_gear));
     if (brake_preset_of(s) == BrakePreset::own) remember("brakes_custom", custom_code(s));
 }
 
@@ -283,8 +287,16 @@ bool draw_brake_settings(BrakeSettings& s, const BrakeSettingsStatus* status, co
             row(tr("Couplers"));
             choice("##own_couplers", s.own_couplers, {{tr("openRTS (СА-3, Ш-1-ТМ)"), 1}, {tr("standard (RTS)"), 0}});
             note(s.own_couplers == 1 ? tr("Freight cars and locomotives: the СА-3 with the Ш-1-ТМ draft gear, the files' couplings not used. "
-                                          "Passenger cars and multiple units as before. Breaking as before.")
+                                          "Breaking as before.")
                                      : tr("The files' couplings, as in RTS."));
+            if (s.own_couplers == 1) {
+                row(tr("Passenger cars' draft gear"));
+                choice("##passenger_gear", s.passenger_gear,
+                       {{tr("the files' couplings"), 0}, {tr("Р-2П (experimental)"), 1}, {tr("Р-5П (experimental)"), 2}});
+                note(s.passenger_gear == 0 ? tr("Passenger cars and multiple units as in RTS; a train with them keeps RTS's couplings throughout.")
+                                           : tr("Passenger cars and multiple units: a rubber draft gear, its curves estimated from the handbooks' "
+                                                "figures (no published diagram). The locomotive's Ш-1-ТМ works in series with it."));
+            }
             row(tr("openRTS's air"));
             ImGui::Checkbox(tr("on##realistic_air"), &s.realistic);
             if (!s.realistic) note(tr("Off: RTS's air model; the settings that need openRTS's air are hidden."));

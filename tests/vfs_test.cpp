@@ -286,6 +286,48 @@ void test_path_mounts(const fs::path& work) {
     check(read_text(vfs, "ROUTES/Kyiv/SHAPES/track.s") == "track of the route", "and its own file");
 }
 
+// A route as a mod (docs/vfs.md): a mod with a route's .trk and .tdb is that
+// route's folder alone; a mod with a .trk alone or with textures is laid
+// over it; a later mod's files over the whole route stay.
+void test_route_mods(const fs::path& work) {
+    write_file(work / "ROUTES" / "Uspensk" / "Uspensk.trk", "old trk");
+    write_file(work / "ROUTES" / "Uspensk" / "Uspensk.tdb", "old tdb");
+    write_file(work / "ROUTES" / "Uspensk" / "WORLD" / "w-1.w", "old tile");
+    write_file(work / "ROUTES" / "Uspensk" / "PATHS" / "old.pat", "old path");
+    write_file(work / "ROUTES" / "Kuban" / "Kuban.trk", "kuban trk");
+    write_file(work / "ROUTES" / "Kuban" / "Kuban.tdb", "kuban tdb");
+    write_file(work / "ROUTES" / "Kuban" / "SHAPES" / "house.s", "kuban house");
+    write_zip(work / "new.zip", {{"ROUTES/Uspensk/Uspensk24.trk", "new trk"},
+                                 {"ROUTES/Uspensk/Uspensk24.tdb", "new tdb"},
+                                 {"ROUTES/Uspensk/WORLD/w-2.w", "new tile"}});
+    write_zip(work / "fix.zip", {{"ROUTES/Kuban/Kuban.trk", "fixed trk"}});
+    write_zip(work / "textures.zip", {{"ROUTES/Uspensk/TEXTURES/brick.ace", "hd brick"}});
+
+    openrts::core::Vfs vfs;
+    vfs.mount_directory(work);
+    vfs.mount_zip(work / "new.zip", {.layer = openrts::core::VfsLayer::mod, .priority = 1});
+    vfs.mount_zip(work / "fix.zip", {.layer = openrts::core::VfsLayer::mod, .priority = 2});
+    vfs.mount_zip(work / "textures.zip", {.layer = openrts::core::VfsLayer::mod, .priority = 3});
+    vfs.build_index();
+    check(read_text(vfs, "ROUTES/Uspensk/Uspensk24.trk") == "new trk", "the mod's route: its .trk");
+    check(!vfs.exists(vp("ROUTES/Uspensk/Uspensk.trk")), "the old .trk not shown");
+    check(!vfs.exists(vp("ROUTES/Uspensk/Uspensk.tdb")), "nor its track database");
+    check(!vfs.exists(vp("ROUTES/Uspensk/WORLD/w-1.w")), "nor its tiles");
+    check(!vfs.exists(vp("ROUTES/Uspensk/PATHS/old.pat")), "nor its paths");
+    check(read_text(vfs, "ROUTES/Uspensk/WORLD/w-2.w") == "new tile", "the mod's tiles");
+    check(read_text(vfs, "ROUTES/Uspensk/TEXTURES/brick.ace") == "hd brick", "a later mod's file over the mod's route stays");
+    std::size_t tracks = 0;
+    for (const auto& entry : vfs.list(vp("ROUTES/Uspensk")))
+        if (!entry.directory && entry.path.extension() == ".trk") ++tracks;
+    check(tracks == 1, "one .trk in the folder");
+    check(read_text(vfs, "ROUTES/Kuban/Kuban.trk") == "fixed trk", "a .trk alone: laid over the route");
+    check(read_text(vfs, "ROUTES/Kuban/SHAPES/house.s") == "kuban house", "the route's other files stay");
+    if (const auto origin = vfs.origin(vp("ROUTES/Uspensk/Uspensk24.trk")))
+        check(origin->layer == openrts::core::VfsLayer::mod, "its origin: a mod");
+    else
+        check(false, "the mod's .trk has an origin");
+}
+
 } // namespace
 
 int main() {
@@ -299,6 +341,7 @@ int main() {
     test_layers_and_references(work / "install");
     test_watching(work / "install");
     test_path_mounts(work / "paths");
+    test_route_mods(work / "route_mods");
 
     // The installation Windows knows of (RTS's registry key): none, or a
     // folder that holds ROUTES (this machine's own, printed).

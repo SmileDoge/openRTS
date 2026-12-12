@@ -792,7 +792,9 @@ without compliance and RTS refuses it too.
   Without a DLL the Y / U keys are the driven cab's sides, swapped alike.
 - **CONFIRMED** cab and salon lamps (`LightSources`, `0x51C364`, 136-byte
   `InternalLight`): `Name` (its node), `GlobalID` (+84), `Position` and
-  `PointsTo` (x negated; without `PointsTo` straight down), `Radius ( x z )`
+  `PointsTo` (x negated: a DLL moving a lamp writes it so, the ЭП2К's
+  assistant's desk lamp; openRTS's host kept the .sd's x until 2026-12-11,
+  and that lamp lit the driver's desk; without `PointsTo` straight down), `Radius ( x z )`
   half sizes at the `PointsTo` plane, `SourceRadius`, `SpotExponent` 0..1,
   `Colour`, `LightFade ( in out )`, `Flags` (`NIGHT_ONLY` 0x8000,
   `NIGHT_AUTO` 0x4000, `SOURCE_VISIBLE` 0x2000, `POSITIONAL` 0x1000,

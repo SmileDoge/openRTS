@@ -1141,7 +1141,9 @@ voice ("Voice between players and dispatchers" off) nothing is recorded.
     flooding;
   - the chat and the voice: lines to everyone, to one player, the history
     once, the flood limit; the voice by distance, none beyond 10 km, the
-    dispatcher at 70 %, five talks a listener, the voice off; within 15 m
+    dispatcher at 70 %, within his radio zone alone when he has one (the
+    consoles told every dispatcher's; none again: everywhere), five talks a
+    listener, the voice off; within 15 m
     heard directly with the speaker's place, aloud within 50 m alone and
     not by the dispatcher, a dispatcher's "aloud" by radio; the voice
     recorded: the players told, the Ogg Opus pages and their CRCs, a lost

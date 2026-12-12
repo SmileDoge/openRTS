@@ -2128,26 +2128,32 @@ std::shared_ptr<const GpuTexture> ModelRenderer::Impl::material_texture(const Ma
     return made;
 }
 
-// Labels laid over a desk (a translucent primitive whose lettering sits on
-// an opaque surface of the same model, the VL82m's desk: testers): no
-// raindrops on them, though they lie at the windscreen as large as a pane.
-// From some points of each large translucent primitive a segment 3 cm each
-// way along its normal: most of them meeting the model's opaque triangles,
-// it lies on a surface; a window has nothing behind it but its frame at its
-// edges.
+// Labels laid over a desk or a wall (a translucent primitive whose
+// lettering sits on an opaque surface of the same model, the VL82m's desk:
+// testers): no raindrops on them, though they lie at the windscreen as
+// large as a pane (lies_on_surface: a window has nothing behind it but its
+// frame at its edges). `images`: each draw's drawn texture (none: not
+// known), where it shows through.
 template <typename Draw>
-void mark_labels(const assets::Model& model, std::vector<Draw>& draws) {
+void mark_labels(const assets::Model& model, std::vector<Draw>& draws, const std::vector<const formats::AceRgbaImage*>& images) {
     struct Triangle {
         glm::vec3 a, b, c, low, high;
+        std::array<float, 6> uv;
     };
     const auto triangles = [&](const Draw& draw, std::vector<Triangle>& out) {
         const auto end = (std::min)(draw.range.first_index + draw.range.index_count, static_cast<std::uint32_t>(model.indices.size()));
         for (auto i = draw.range.first_index; i + 2 < end; i += 3) {
             const auto ia = model.indices[i], ib = model.indices[i + 1], ic = model.indices[i + 2];
             if (ia >= model.vertices.size() || ib >= model.vertices.size() || ic >= model.vertices.size()) continue;
-            Triangle t{glm::vec3{draw.world * glm::vec4{to_vec3(model.vertices[ia].position), 1.0f}},
-                       glm::vec3{draw.world * glm::vec4{to_vec3(model.vertices[ib].position), 1.0f}},
-                       glm::vec3{draw.world * glm::vec4{to_vec3(model.vertices[ic].position), 1.0f}}, {}, {}};
+            const auto& va = model.vertices[ia];
+            const auto& vb = model.vertices[ib];
+            const auto& vc = model.vertices[ic];
+            Triangle t{glm::vec3{draw.world * glm::vec4{to_vec3(va.position), 1.0f}},
+                       glm::vec3{draw.world * glm::vec4{to_vec3(vb.position), 1.0f}},
+                       glm::vec3{draw.world * glm::vec4{to_vec3(vc.position), 1.0f}},
+                       {},
+                       {},
+                       {va.uv[0], va.uv[1], vb.uv[0], vb.uv[1], vc.uv[0], vc.uv[1]}};
             t.low = glm::min(glm::min(t.a, t.b), t.c);
             t.high = glm::max(glm::max(t.a, t.b), t.c);
             out.push_back(t);
@@ -2161,24 +2167,11 @@ void mark_labels(const assets::Model& model, std::vector<Draw>& draws) {
     for (const auto& draw : draws)
         if (!(draw.material.flags & rts::primitive_translucent)) triangles(draw, opaque);
     if (opaque.empty()) return;
-    constexpr float reach = 0.03f;
-    // Moller-Trumbore: the segment from `from` along `way` (its length) meets the triangle.
-    const auto meets = [](const glm::vec3& from, const glm::vec3& way, const Triangle& t) {
-        const glm::vec3 e1 = t.b - t.a, e2 = t.c - t.a;
-        const glm::vec3 p = glm::cross(way, e2);
-        const float det = glm::dot(e1, p);
-        if (std::abs(det) < 1e-12f) return false;
-        const float inv = 1.0f / det;
-        const glm::vec3 s0 = from - t.a;
-        const float u = glm::dot(s0, p) * inv;
-        if (u < 0.0f || u > 1.0f) return false;
-        const glm::vec3 q = glm::cross(s0, e1);
-        const float v = glm::dot(way, q) * inv;
-        if (v < 0.0f || u + v > 1.0f) return false;
-        const float t_along = glm::dot(e2, q) * inv;
-        return t_along >= 0.0f && t_along <= 1.0f;
-    };
-    std::vector<Triangle> own, near;
+    constexpr float reach = 0.03f; // lies_on_surface's segment each way
+    const std::uint8_t opaque_alpha = formats::cutoff_byte(rain_glass_opaque_alpha);
+    std::vector<Triangle> own;
+    std::vector<glm::vec3> near;
+    std::vector<LabelTriangle> voting;
     for (const auto index : candidates) {
         own.clear();
         triangles(draws[index], own);
@@ -2191,27 +2184,20 @@ void mark_labels(const assets::Model& model, std::vector<Draw>& draws) {
         low -= glm::vec3{reach};
         high += glm::vec3{reach};
         near.clear();
-        for (const auto& t : opaque)
-            if (glm::all(glm::lessThanEqual(t.low, high)) && glm::all(glm::greaterThanEqual(t.high, low))) near.push_back(t);
-        if (near.empty()) continue;
-        // Up to 32 of its triangles, spread over it.
-        const std::size_t step = (std::max)(std::size_t{1}, own.size() / 32);
-        std::size_t samples = 0, hits = 0;
-        for (std::size_t k = 0; k < own.size(); k += step) {
-            const auto& t = own[k];
-            const glm::vec3 n = glm::cross(t.b - t.a, t.c - t.a);
-            if (glm::length(n) < 1e-10f) continue;
-            const glm::vec3 unit = glm::normalize(n);
-            const glm::vec3 centre = (t.a + t.b + t.c) / 3.0f;
-            ++samples;
-            for (const auto& o : near) {
-                if (meets(centre - unit * reach, unit * (2.0f * reach), o)) {
-                    ++hits;
-                    break;
-                }
-            }
+        for (const auto& t : opaque) {
+            if (!glm::all(glm::lessThanEqual(t.low, high)) || !glm::all(glm::greaterThanEqual(t.high, low))) continue;
+            near.push_back(t.a);
+            near.push_back(t.b);
+            near.push_back(t.c);
         }
-        draws[index].label = samples > 0 && hits * 10 >= samples * 6;
+        if (near.empty()) continue;
+        const auto* image = index < images.size() ? images[index] : nullptr;
+        voting.clear();
+        for (const auto& t : own) {
+            const bool clear = !image || formats::shows_through(t.uv, image->width, image->height, image->pixels, opaque_alpha);
+            voting.push_back({t.a, t.b, t.c, clear});
+        }
+        draws[index].label = lies_on_surface(voting, near);
     }
 }
 
@@ -2235,6 +2221,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
     BoundsAccumulator bounds;
     PickMeshBuilder pick;
     std::vector<WGPUTextureView> views; // per kept draw
+    std::vector<const formats::AceRgbaImage*> drawn_images; // per kept draw: its texture's pixels (none: not known)
     // Mipmap levels built for a cut-out's image without them (not from an
     // ACE), by its index: formats::mip_cut_factors; for a TRAINS/ shape's.
     std::unordered_map<std::uint32_t, std::vector<std::vector<std::uint8_t>>> built_mips;
@@ -2500,8 +2487,21 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             draw.height.w = (u_inside ? 1.0f : 0.0f) + (v_inside ? 2.0f : 0.0f);
         }
         if (range.level == 0) pick.add(model, range, draw.world);
+        // Its texture's pixels as drawn (an openRTS material's base colour
+        // map instead of the shape's image): where it shows through (mark_labels).
+        const formats::AceRgbaImage* drawn_image = nullptr;
+        if (draw.image < asset.textures.size() && asset.textures[draw.image].image && asset.textures[draw.image].image->width > 0)
+            drawn_image = &*asset.textures[draw.image].image;
+        if (range.material < asset.materials.size() && !asset.materials[range.material].layers.empty()) {
+            const auto base = asset.materials[range.material].base_color;
+            if (map_view(base)) {
+                const auto& map = asset.material_maps[static_cast<std::size_t>(base)];
+                drawn_image = map.image && map.image->image && map.image->image->width > 0 ? &*map.image->image : nullptr;
+            }
+        }
         gpu.draws.push_back(draw);
         views.push_back(*view);
+        drawn_images.push_back(drawn_image);
     }
     gpu.bounds = bounds.sphere();
     gpu.pick_points = std::move(pick.points);
@@ -2511,7 +2511,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
     gpu.pick_bytes = gpu.pick_points.size() * sizeof(glm::vec3) + gpu.pick_triangles.size() * sizeof(std::uint32_t);
     live_pick_bytes += gpu.pick_bytes;
     if (gpu.draws.empty()) return;
-    mark_labels(model, gpu.draws);
+    mark_labels(model, gpu.draws, drawn_images);
 
     std::vector<std::byte> materials(gpu.draws.size() * material_stride);
     for (std::size_t i = 0; i < gpu.draws.size(); ++i) {

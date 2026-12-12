@@ -61,7 +61,7 @@ void draw_controls_help() {
         row("Shift", "faster");
         row("Ctrl+F", "from the cab (or on foot) to the free camera; again: back into the cab (without one, or the dispatcher: on foot where the camera is)");
         row("V", "the camera follows the train");
-        row("T", "track diagram (yellow lines) on / off");
+        row("T", "track diagram (yellow lines) on / off, for developers (Settings, \"For developers\")");
         row("L", "switch and signal labels");
         row("F10", "renderer: RTS / experimental");
         row("Pause / F1", "pause");

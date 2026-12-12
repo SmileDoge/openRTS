@@ -67,6 +67,7 @@
 #include "players_panel.hpp"
 #include "cargo_view.hpp"
 #include "crossing_view.hpp"
+#include "retarder_sounds.hpp"
 #include "speed_post_view.hpp"
 #include "particle_effects.hpp"
 #include "road_traffic.hpp"
@@ -92,6 +93,39 @@
 
 namespace openrts::viewer {
 namespace {
+
+// The dispatcher's radio zone as the console keeps it for a route
+// (viewer_state.ini's "console_radio_zone"): the route's folder, a tab, then
+// "tile_x tile_z x z radius" a circle, ';' between them.
+std::string radio_zone_text(const std::string& route, const net::RadioZone& zone) {
+    std::ostringstream out;
+    out << route << '\t';
+    for (std::size_t i = 0; i < zone.circles.size(); ++i) {
+        const auto& c = zone.circles[i];
+        out << (i ? ";" : "") << c.tile_x << ' ' << c.tile_z << ' ' << c.x << ' ' << c.z << ' ' << c.radius;
+    }
+    return out.str();
+}
+
+std::optional<net::RadioZone> radio_zone_of(const std::string& route, const std::string& text) {
+    const auto tab = text.find('\t');
+    if (tab == std::string::npos || text.substr(0, tab) != route) return std::nullopt;
+    net::RadioZone zone;
+    std::istringstream circles(text.substr(tab + 1));
+    std::string one;
+    while (std::getline(circles, one, ';') && zone.circles.size() < net::radio_zone_circles) {
+        std::istringstream in(one);
+        int tile_x = 0, tile_z = 0;
+        float x = 0.0f, z = 0.0f, radius = 0.0f;
+        if (!(in >> tile_x >> tile_z >> x >> z >> radius)) continue;
+        zone.circles.push_back({.tile_x = static_cast<std::int16_t>(tile_x),
+                                .tile_z = static_cast<std::int16_t>(tile_z),
+                                .x = x,
+                                .z = z,
+                                .radius = std::clamp(radius, net::radio_zone_smallest, net::radio_zone_largest)});
+    }
+    return zone;
+}
 
 using renderer::ModelRenderer;
 using renderer::RenderModel;
@@ -291,13 +325,15 @@ public:
         return rts_config_;
     }
 
-    // Hands this frame's VFS changes to the model library.
-    void forward_changes(renderer::ModelLibrary& library) {
-        if (!content_.watching) return;
+    // Hands this frame's VFS changes to the model library; they returned
+    // for the rest of the scene.
+    std::vector<core::VirtualPath> forward_changes(renderer::ModelLibrary& library) {
+        if (!content_.watching) return {};
         auto changes = content_.vfs->poll_changes();
-        if (changes.empty()) return;
+        if (changes.empty()) return {};
         last_changes_ = changes.size();
         library.notify_changes(changes);
+        return changes;
     }
 
     void draw_overlay([[maybe_unused]] const renderer::ModelLibrary* library) const {
@@ -485,6 +521,7 @@ public:
             signals_ = std::make_unique<SignalView>(content_.vfs(), route_, origin_, track_->network());
             signals_->attach(gpu.device, gpu.target_format);
             crossings_ = std::make_unique<CrossingView>(content_.vfs(), route_, &track_->network());
+            retarder_sounds_ = std::make_unique<RetarderSounds>(content_.vfs(), route_);
             posts_ = std::make_unique<SpeedPostView>(content_.vfs(), route_, &track_->network());
         }
         roads_ = std::make_unique<RoadTraffic>(content_.vfs(), route_, origin_);
@@ -759,6 +796,20 @@ public:
                             [net = net_.get()](const std::uint32_t retarder, const std::uint32_t point, const float setting) {
                                 net->send_retarder(retarder, point, setting);
                             });
+                        // The dispatcher's radio zone (net/voice.hpp): the one
+                        // kept for this route sent at once, each change kept.
+                        if (content_.console()) {
+                            const auto route = core::fold_case(std::string(route_.filename()));
+                            if (const auto kept = radio_zone_of(route, remembered("console_radio_zone").value_or("")); kept && !kept->circles.empty())
+                                net_->send_radio_zone(*kept);
+                            track_control_->set_radio_zone_actions(
+                                [net = net_.get()] { return net->radio_zone(); },
+                                [net = net_.get(), route](const net::RadioZone& zone) {
+                                    net->send_radio_zone(zone);
+                                    remember("console_radio_zone", radio_zone_text(route, zone));
+                                },
+                                [net = net_.get()] { return net->radio_zones(); });
+                        }
                     }
                 } else {
                     apply_snapshot(*snapshot, track_->network(), *train_);
@@ -793,6 +844,8 @@ public:
         loading_.title = std::string(route_.filename());
         if (!content_.consist().empty()) loading_.title += "  \xE2\x80\x94  " + content_.consist();
         if (content_.activity()) loading_.title += "  \xE2\x80\x94  " + content_.activity()->name;
+        if (const auto picture = route_.resolve("load.ace"); picture && content_.vfs() && content_.vfs()->exists(*picture))
+            loading_.picture = picture->str();
         loading_since_ = std::chrono::steady_clock::now();
         loading_quiet_ = 0;
         loading_peak_ = 0;
@@ -809,6 +862,7 @@ public:
         if (world_sounds_ && audio_) world_sounds_->stop(*audio_);
         if (train_ && audio_) train_->stop_sound(*audio_);
         if (crossings_ && audio_) crossings_->stop_sound(*audio_);
+        if (retarder_sounds_ && audio_) retarder_sounds_->stop(*audio_);
         if (cargo_ && audio_) cargo_->stop_sound(*audio_);
         weather_stop(weather_out_);
         weather_stop(weather_in_);
@@ -1214,7 +1268,12 @@ public:
             forest_distance_ = distance;
             library_->reload_extension(".forest");
         }
-        content_.forward_changes(*library_);
+        // The terrain's tiles changed (a build of the project): drawn and
+        // stood on as they are now.
+        if (const auto changed = content_.forward_changes(*library_); !changed.empty()) {
+            if (terrain_) terrain_->notify_changes(changed);
+            if (train_) train_->forget_ground();
+        }
         // Behind the loading screen uploads for up to 20 ms a frame: nobody
         // watches it.
         // Made on loading threads: more at once when nobody watches.
@@ -1237,6 +1296,20 @@ public:
                 if (library_->stats().queued_uploads == 0) break;
                 library_->update();
             }
+        }
+        // OPENRTS_TEST_FLASHLIGHT=<s> (automated runs): on at that second.
+        static const double flashlight_test = [] {
+            // NOLINTNEXTLINE(concurrency-mt-unsafe): read once
+            const char* text = std::getenv("OPENRTS_TEST_FLASHLIGHT");
+            return text ? std::atof(text) : -1.0;
+        }();
+        static const auto started = std::chrono::steady_clock::now();
+        static bool flashlight_tested = false;
+        if (!flashlight_tested && flashlight_test >= 0.0
+            && std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() >= flashlight_test) {
+            flashlight_tested = true;
+            flashlight_ = true;
+            std::cout << "[test] flashlight on" << std::endl;
         }
         if (input.flashlight) {
             flashlight_ = !flashlight_;
@@ -1261,6 +1334,28 @@ public:
             const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};
             crossings_->update(clock.elapsed, streamer_->visible_instances(), trains, camera.eye(), audio_, outside_gain,
                                train_ ? &train_->speed_limits() : nullptr);
+        }
+        // OPENRTS_TEST_RETARDERS=<%> (automated runs): every retarder's
+        // point set so at the start, each point's place on the track logged.
+        if (static bool retarders_tested = false; !retarders_tested && track_ && track_->network().retarders()) {
+            retarders_tested = true;
+            // NOLINTNEXTLINE(concurrency-mt-unsafe): read once
+            if (const char* text = std::getenv("OPENRTS_TEST_RETARDERS")) {
+                if (auto* retarders = track_->network().retarders()) {
+                    for (const auto& p : retarders->points()) {
+                        retarders->set(p.retarder, p.index, static_cast<float>(std::atof(text)));
+                        std::cout << "[test] retarder " << p.retarder << " point " << p.index << " node " << p.node << " offset " << p.offset
+                                  << (p.placed ? "" : " (not placed)") << std::endl;
+                    }
+                }
+            }
+        }
+        // The track retarders' sound (retarder_sounds.hpp).
+        if (retarder_sounds_ && track_) {
+            if (const auto* retarders = track_->network().retarders()) {
+                const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};
+                retarder_sounds_->update(clock.elapsed, *retarders, trains, origin_, camera.eye(), audio_, outside_gain);
+            }
         }
         if (roads_ && effects_.traffic) roads_->update(clock.elapsed, streamer_->visible_instances(), crossings_.get(), *library_);
         if (cargo_ && train_) cargo_->update(clock.elapsed, streamer_->visible_instances(), *library_, *train_, camera.eye(), audio_, outside_gain);
@@ -2369,6 +2464,10 @@ public:
         const auto streamed = streamer_->stats();
         report += "; terrain tiles " + std::to_string(terrain_ ? terrain_->loaded_tiles() : 0) + ", world tiles " + std::to_string(streamed.loaded_tiles) + " of "
             + std::to_string(streamed.requested_tiles) + ", instances " + std::to_string(streamed.visible_instances);
+        if (terrain_ && terrain_->own_tiles() > 0) {
+            report += " (own terrain " + std::to_string(terrain_->own_tiles()) + " tiles, " + std::to_string(terrain_->own_areas()) + " areas, "
+                + std::to_string(terrain_->own_triangles()) + " triangles)";
+        }
         if (roads_) report += std::string(1, '\n') + "road traffic" + roads_->report(crossings_.get());
         if (train_ && train_->placed()) report += std::string(1, '\n') + "trains: " + train_->systems_report();
         return report;
@@ -2529,6 +2628,10 @@ public:
             ImGui::TextUnformatted(tr("Sky: no environment"));
         }
         if (terrain_) ImGui::Text(tr("Terrain: %zu tiles, %zu loading"), terrain_->loaded_tiles(), terrain_->pending_jobs());
+        if (terrain_ && terrain_->own_tiles() > 0) {
+            ImGui::Text(tr("Own terrain (CDLOD): %zu tiles, %zu areas, %.2f M triangles"), terrain_->own_tiles(), terrain_->own_areas(),
+                        static_cast<double>(terrain_->own_triangles()) / 1e6);
+        }
         ImGui::Text(tr("Lights: %zu scenery lamps lit nearby, %zu in the rings, %zu in the nearest one (of 9)"), scenery_lamps_lit_,
                     light_rings_.placed(), light_rings_.lights[0].size());
         ImGui::Checkbox(tr("Distance and frustum culling"), &culling_);
@@ -3351,6 +3454,11 @@ private:
             light.kind = 1.0f;
             light.spot_exponent = 90.0f;
             light.attenuation = glm::vec4{2.0f, 0.2f, 0.8f, 0.0f};
+            // openRTS: as strong by day as at night (flag 128, the shaders'
+            // effects_lamp_by_day): the other lamps a quarter by day, and
+            // the hand lamp was not seen in an engine room (testers
+            // 2026-12-11, 2ТЭ10Л by day).
+            light.kind += 128.0f;
             light_rings_.add(light, eye, light.size.z);
         }
         if (train_) {
@@ -3984,6 +4092,7 @@ private:
     std::unique_ptr<SignalView> signals_;
     bool snapshot_signals_ = false; // the snapshot's aspects wait for the signals to load
     std::unique_ptr<CrossingView> crossings_;
+    std::unique_ptr<RetarderSounds> retarder_sounds_;
     std::unique_ptr<CargoView> cargo_; // pickups and the cars' cargo (docs/cargo.md)
     std::unique_ptr<SpeedPostView> posts_;                        // the speed posts' numbers
     std::unique_ptr<renderer::ScreenQuadRenderer> post_digits_;

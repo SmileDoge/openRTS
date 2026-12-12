@@ -242,6 +242,11 @@ struct RecorderParameters {
 // BrakesParameters' ids; the УР only in the working cab).
 void show_cab_brakes(const BrakesParameters& parameters, std::size_t working, const simulation::CabBrakeOutput& shown,
                      std::vector<dllhost::DisplayState>& displays);
+// The values of those gauges (display id, value), as show_cab_brakes puts
+// them: for the cab's displays the DLLs read (a train's DLL may draw a
+// needle of its own after Brakes.dll's: the 2ЭС6's ТЦ1 after its ТЦ2).
+[[nodiscard]] std::vector<std::pair<std::uint16_t, float>> cab_brake_gauges(const BrakesParameters& parameters, std::size_t working,
+                                                                            const simulation::CabBrakeOutput& shown);
 
 // A switch's AssignKey keys as RTS keeps them in ActSwitch::Key (+72, the
 // loader 0x45AE90): per key, two at most, its virtual-key code and its
@@ -348,6 +353,10 @@ public:
         // the next step() puts them on Brakes.sms in place of Brakes.dll's.
         mutable std::vector<std::vector<std::uint16_t>> own_air_sounds;
         mutable std::vector<std::uint8_t> own_air;
+        // ... and their gauges (display id, value) by car, for the cab's
+        // displays the DLLs read as they read Brakes.dll's (the next step
+        // writes them after Brakes.dll's Run, or in its place).
+        mutable std::vector<std::vector<std::pair<std::uint16_t, float>>> own_gauges;
         // A locomotive's sections (own_brakes, the testers' 2026-11-21: the
         // ВЛ10У's 254 braked and released the first section only): each
         // car's driven car of its group (the sections next to it its DLL

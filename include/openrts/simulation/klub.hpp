@@ -267,6 +267,12 @@ struct KlubState {
     std::uint32_t count_seen{};           // + 228
     float kon_timer{};                    // + 16, s
     bool kon_vented = false;              // + 20
+    // openRTS's: the ЭПК key turned off on the move, one after another (the
+    // count clears a minute after the last one, testers 2026-12-11). The
+    // fourth vents through the КОН at once, no delay (instruction Л230: the
+    // КЛУБ-У, the БЛОК; testers 2026-12-10).
+    std::uint32_t kon_offs{};
+    float kon_off_age{}; // s since the last of them
     bool epk_bit = false;                 // var + 32 bit 1
     float drawn_permitted{};              // the permitted speed as the screen shows it (САУТ's under it), set at each redraw
     // Why the permitted speed is what it is (openRTS, the tape's field 48

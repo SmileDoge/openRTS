@@ -155,6 +155,12 @@ double field(const std::string& name, const trainplugin::LegacyConsist& consist,
         const auto id = static_cast<std::size_t>(std::atoi(name.c_str() + 6));
         return id < out->switches.size() ? static_cast<double>(out->switches[id].state) : std::nan("");
     }
+    // display<id>: that display's Value as the DLLs left it (disp<id>
+    // below: its State).
+    if (name.size() > 7 && name.rfind("display", 0) == 0 && std::isdigit(static_cast<unsigned char>(name[7]))) {
+        const auto id = static_cast<std::size_t>(std::atoi(name.c_str() + 7));
+        return id < out->displays.size() ? static_cast<double>(out->displays[id].value) : std::nan("");
+    }
     const auto& e = out->engine;
     if (name == "force") return e.force;
     if (name == "throttle") return e.throttle;
@@ -219,7 +225,7 @@ void write_screen_images(const core::Vfs& vfs, const trainplugin::LegacyCar& car
     if (!cab || !car.definition || !car.definition->engine) return;
     const auto shape = car.file.parent().resolve(car.definition->engine->cabin);
     if (!shape) return;
-    viewer::CabScreens screens(*cab, *shape);
+    viewer::CabScreens screens(*cab, *shape, &vfs);
     std::vector<viewer::ScreenBatch> batches;
     screens.build(out, 0.0f, batches);
     std::map<std::string, formats::AceDecodeResult> textures;
@@ -1101,7 +1107,12 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
             }
         }
         const auto golden_sounds = golden_of(klub_code);
-        const auto klub_sounds = ours_of(klub_code);
+        auto klub_sounds = ours_of(klub_code);
+        // openRTS's ЭПК whistles as its unpowered КЛУБ takes the timer to
+        // 5 s, Brakes.dll's is silent (testers 2026-12-10: the whistle with
+        // the КЛУБ-У / БЛОК off): not a difference.
+        if (!in.powered && std::find(golden_sounds.begin(), golden_sounds.end(), std::uint16_t{56}) == golden_sounds.end())
+            std::erase(klub_sounds, std::uint16_t{56});
         if (golden_sounds != klub_sounds) {
             const auto join = [](const std::vector<std::uint16_t>& list) {
                 double v = 0;
@@ -1312,6 +1323,16 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
                                     car_index, lamp, out->internal_lights[lamp], s.position[0], s.position[1], s.position[2], s.points_to[0],
                                     s.points_to[1], s.points_to[2], s.radius[0], s.radius[1], s.spot_exponent, s.colour);
                     }
+                    continue;
+                } else if (out && c.args[2] == "x" && c.args.size() >= 5) {
+                    // (lamp <car> <index> x <min> <max>: its Position's x, in
+                    // the .sd's axes, as the DLL left it)
+                    const float low = static_cast<float>(std::atof(c.args[3].c_str()));
+                    const float high = static_cast<float>(std::atof(c.args[4].c_str()));
+                    const float x = lamp < out->internal_light_specs.size() ? out->internal_light_specs[lamp].position[0] : 0.0f;
+                    const bool ok = lamp < out->internal_light_specs.size() && x >= low && x <= high;
+                    std::printf("%6.1f lamp %zu/%zu: x %.3f (%.3f .. %.3f) %s\n", time, car_index, lamp, x, low, high, ok ? "ok" : "FAILED");
+                    if (!ok) ++failures;
                     continue;
                 } else if (out && colour && lamp < out->internal_light_specs.size()) {
                     char hex[16];

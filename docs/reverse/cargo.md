@@ -278,11 +278,11 @@ loading itself, animated):
    bridge, cabin, winch and hook moving when the shape names them),
    sounds.
 6. openRTS's cargos: ASH, CLAY, GYPSUM, SHALE, GLASSSHARDS, WOODCHIPS,
-   SALT, PORODA, COKE (RTS has one), SLAG, CASTIRON, SINTER; textures
+   SALT, PORODA, COKE (RTS has one), SLAG, CASTIRON, SINTER, OILCAKE; textures
    `oRTSCargo_<cargo><n>.ace`, found as RTS finds `RTSCargo_`. The
    testers' densities, kg/m³: ash 1000, clay 1500, gypsum 2300, shale
    2700, glass shards 1500, wood chips 400, salt 2100, ore-bearing rock
-   3000, coke 450, slag 750, cast iron 7200, sinter 2300.
+   3000, coke 450, slag 750, cast iron 7200, sinter 2300, oilcake 600.
 7. Industries that process (openRTS's own, as in Trainz; RTS's pickups
    stay unlimited): an industry has a stock of each cargo it takes and
    gives, consumes what is brought and makes its products in set

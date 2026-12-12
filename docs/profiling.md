@@ -181,9 +181,26 @@ waking it and switching back.
 `--frame-log <file.csv>` (the viewer): a line a frame, its time since the
 start, the frame in ms, every stage's ms (the names above), the GPU's frame
 when it was read that frame (else blank), the lamps, the lamp shadows,
-the model instances and the shadows' rays pass's GPU ms (blank: not read,
-or no rays). For stutters: which frames are long and which stage
-took it.
+the model instances and the GPU ms of the shadows' rays, the sky's rays,
+their denoiser, the reflections by rays and the light kept in the world
+(blank: not read, or not drawn). For stutters: which frames are long and
+which stage took it.
+
+**What a switch costs** (since 2026-12-11): `--effects-later <s> <list>`
+puts that `--effects` list in place <s> s after the loop starts, the frame
+log shows the seconds after it; `--capture-size <w>x<h>` gives a capture's
+window (off the screen) the player's size instead of 1280 x 720. In the
+game (without them) the log writes the GPU's passes every second for 15 s
+after the rays' textures are made again (a setting, the frame's size):
+`perf gpu <n> s after the rays' textures were made`. The 10-second
+`perf gpu` lines are the last half second's, not the ten's.
+
+**The window in the background** (another window in front, a screenshot
+tool, minimised) holds the frames to 30 a second (`frame_limiter.hpp`).
+Since 2026-12-11 the FPS on screen and the `perf` lines say so: "(in the
+background: at most 30)". A switch made and then a look at another window
+read as "the effect halves the frame rate": the GPU's frame stayed 16 ms,
+the rate went to exactly 30.
 
 **GPU times need the GPU awake.** With `--fps-limit 30` the video card
 idles between frames and drops its clocks: the same frame's GPU passes

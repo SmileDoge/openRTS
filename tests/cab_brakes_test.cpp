@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <openrts/simulation/cab_brakes.hpp>
+#include <openrts/simulation/train.hpp>
 
 namespace {
 
@@ -66,8 +67,9 @@ void valve() {
         Rig books(0.0f);
         books.numbers = CabBrakeNumbers::openrts();
         books.run(5.0f);
-        check(books.out.equalising_kept <= 1.7f && books.out.equalising_kept > 1.45f,
-              "II (books): the УР through the hole: " + std::to_string(books.out.equalising_kept));
+        // The books' at one rate, 0 to the charge in 40 s (testers
+        // 2026-12-10: a straight line, not quick to 4 and creeping on).
+        check(near(books.out.equalising_kept, 0.625f, 0.02f), "II (books): the УР at 5.0 / 40 s: " + std::to_string(books.out.equalising_kept));
         // Meanwhile the relay goes by the space over the equalising piston,
         // at the charging pressure: the pipe charged from empty runs ahead of
         // the УР (Крылов, p. 100; Brakes.dll's pipe to max(УР, T); testers
@@ -78,8 +80,13 @@ void valve() {
         // The books': the 394's peak, the space over the charge while the
         // reducer feeds it faster than the hole passes the air on (testers
         // 2026-12-03, Крылов 1980 p. 77).
-        check(books.out.equalising > 6.6f && books.out.equalising < 7.1f && near(books.out.gauge_equalising, books.out.equalising_kept, 0.001f),
+        check(books.out.equalising > 6.9f && books.out.equalising < 7.3f && near(books.out.gauge_equalising, books.out.equalising_kept, 0.001f),
               "II (books) from empty: the relay over the charge: " + std::to_string(books.out.equalising));
+        // A straight line on: 2.5 at 20 s, the charge at 40.
+        books.run(15.0f);
+        check(near(books.out.equalising_kept, 2.5f, 0.03f), "II (books): the УР at 20 s: " + std::to_string(books.out.equalising_kept));
+        books.run(20.5f);
+        check(near(books.out.equalising_kept, 5.0f, 0.01f), "II (books): the УР at the charge by 40 s: " + std::to_string(books.out.equalising_kept));
         books.run(55.0f);
         check(near(books.out.equalising, 5.0f, 0.005f) && near(books.out.equalising_kept, 5.0f, 0.005f),
               "II (books) from empty: the relay and the УР at the charge in 60 s: " + std::to_string(books.out.equalising) + ", " +
@@ -238,19 +245,62 @@ void ept() {
     rig.run(dt);
     check(rig.out.ep_command == EpCommand::hold, "the release button does not undo the handle's hold");
     rig.controls.ep_release_button = false;
-    rig.controls.multiple_unit = true;
-    rig.controls.valve = ValvePosition::service;
-    rig.run(dt);
-    check(rig.out.lamp_ep_hold && rig.out.lamp_ep_brake, "BR_MODE 1: lamp П braking too");
+    // A locomotive's Brakes.dll (BR_MODE 0): the train's DLL's requests are
+    // the line's (its EPTValue goes to the train).
     rig.controls.valve = ValvePosition::running;
     rig.controls.ep_apply_asked = true;
     rig.run(dt);
-    check(rig.out.ep_command == EpCommand::apply, "the train's DLL applies the ЭПТ (var + 32 0x20)");
+    check(rig.out.ep_command == EpCommand::apply && rig.out.ep_own_command == EpCommand::apply,
+          "the train's DLL applies the ЭПТ (var + 32 0x20)");
     rig.controls.ep_apply_asked = false;
     rig.controls.ep_hold_asked = true;
     rig.run(dt);
     check(rig.out.ep_command == EpCommand::hold, "the train's DLL holds it (0x10)");
     rig.controls.ep_hold_asked = false;
+    rig.controls.multiple_unit = true;
+    rig.controls.valve = ValvePosition::service;
+    rig.run(dt);
+    check(rig.out.lamp_ep_hold && rig.out.lamp_ep_brake, "BR_MODE 1: lamp П braking too");
+    check(rig.out.ep_command == EpCommand::apply && rig.out.ep_own_command == EpCommand::apply,
+          "BR_MODE 1: the handle's apply goes to the line");
+    {
+        // BR_MODE 1: the train's DLL's requests stay its own car's (each
+        // car's Brakes.dll builds its own EP pressure; an ЭП2Д braking by
+        // its trailer cars, its motor cars on the electric brake alone).
+        Rig mu(5.0f);
+        mu.controls.ep_on = true;
+        mu.controls.multiple_unit = true;
+        mu.controls.ep_hold_asked = mu.controls.ep_apply_asked = true;
+        std::vector<std::uint16_t> sounds;
+        for (float t = 0.0f; t < 2.0f - 1e-4f; t += dt) {
+            mu.out = step_cab_brakes(mu.state, mu.controls, mu.air, mu.numbers, dt);
+            sounds.insert(sounds.end(), mu.out.sounds.begin(), mu.out.sounds.end());
+        }
+        check(mu.out.ep_command == EpCommand::release && mu.out.ep_value >= 0.0f && mu.out.ep_value < 0.05f,
+              "BR_MODE 1: the train's DLL's apply stays off the line");
+        check(mu.out.ep_own_command == EpCommand::apply && near(mu.out.ep_own_value, 2.0f, 0.05f),
+              "BR_MODE 1: it applies the car's own ЭПТ at 1 atm/s: " + std::to_string(mu.out.ep_own_value));
+        check(std::count(sounds.begin(), sounds.end(), std::uint16_t{134}) == 1, "BR_MODE 1: the car's own ЭПТ applying sounds (134)");
+        mu.controls.ep_apply_asked = false;
+        mu.run(1.0f);
+        check(mu.out.ep_own_command == EpCommand::hold && near(mu.out.ep_own_value, 2.0f, 0.05f), "BR_MODE 1: its hold (0x10) holds the car's own");
+        mu.controls.ep_hold_asked = false;
+        mu.run(10.0f);
+        check(mu.out.ep_own_command == EpCommand::release && mu.out.ep_own_value < 0.01f, "BR_MODE 1: let go, the car's own released");
+        // The КПТ commanding the ЭПТ (the ЭП2Д's ППТ at 0) is the cab's
+        // device: every car's.
+        mu.controls.ep_hold_controller = mu.controls.ep_apply_controller = true;
+        mu.run(dt);
+        check(mu.out.ep_command == EpCommand::apply && mu.out.ep_own_command == EpCommand::apply, "BR_MODE 1: the КПТ's apply goes to the line");
+        mu.controls.ep_apply_controller = false;
+        mu.run(dt);
+        check(mu.out.ep_command == EpCommand::hold, "BR_MODE 1: the КПТ's hold too");
+        mu.controls.valve = ValvePosition::emergency;
+        mu.controls.ep_hold_asked = mu.controls.ep_apply_asked = true;
+        mu.run(dt);
+        check(mu.out.ep_own_value < 0.0f, "BR_MODE 1: VI takes the car's own ЭПТ away too");
+    }
+    rig.controls.valve = ValvePosition::running;
     rig.controls.ep_apply_button = true;
     rig.run(dt);
     check(rig.out.ep_command == EpCommand::apply, "the apply button");
@@ -581,6 +631,44 @@ void sounds() {
     rig.air.pipe = 0.05f;
     run(0.2f);
     check(heard(all, 130) == 1 && heard(all, 131) == 1, "the pipe vented: 130, then 131 once empty");
+    // The УР's own discharge (testers 2026-12-10): V's 128 and VI's 130 as
+    // long as the УР goes down to nothing, the valve cut off the pipe (its
+    // cock shut, double traction) and the pipe empty; VI's УР 5 to 0 in
+    // some 42 s with the books' numbers.
+    for (const auto position : {ValvePosition::service, ValvePosition::emergency}) {
+        Rig cut(5.0f);
+        cut.numbers = CabBrakeNumbers::openrts();
+        cut.controls.cut_off = true;
+        cut.air.pipe = 0.0f;
+        std::vector<std::uint16_t> got;
+        const auto go = [&](const float seconds) {
+            for (float t = 0.0f; t < seconds - 1e-4f; t += dt) {
+                cut.out = step_cab_brakes(cut.state, cut.controls, cut.air, cut.numbers, dt);
+                got.insert(got.end(), cut.out.sounds.begin(), cut.out.sounds.end());
+            }
+        };
+        go(0.5f);
+        cut.controls.valve = position;
+        const bool vi = position == ValvePosition::emergency;
+        const std::uint16_t on = vi ? 130 : 128;
+        const char* name = vi ? "VI" : "V";
+        go(vi ? 30.0f : 15.0f);
+        check(heard(got, on) == 1 && heard(got, on + 1) == 0 && cut.out.equalising_kept > 0.5f,
+              std::string(name) + " cut off the pipe: its sound while the УР goes down (" + std::to_string(cut.out.equalising_kept) + ")");
+        go(vi ? 15.0f : 10.0f);
+        check(heard(got, on + 1) == 1 && cut.out.equalising_kept == 0.0f,
+              std::string(name) + " cut off the pipe: its sound over with the УР empty (" + std::to_string(cut.out.equalising_kept) + ")");
+        if (vi) {
+            Rig empty(5.0f);
+            empty.numbers = CabBrakeNumbers::openrts();
+            empty.controls.valve = ValvePosition::emergency;
+            empty.run(40.0f);
+            const float at40 = empty.out.equalising_kept;
+            empty.run(4.0f);
+            check(at40 > 0.0f && at40 < 0.5f && empty.out.equalising_kept == 0.0f,
+                  "VI (books): the УР 5 to 0 in 40-45 s (" + std::to_string(at40) + " at 40 s)");
+        }
+    }
     // openRTS's САУТ braking in II: the V sound while it vents, off after.
     {
         Rig saut(5.0f);
@@ -708,7 +796,38 @@ void ur_from_empty() {
         }
 }
 
+// The УР's own leaks by the brakes' condition (testers 2026-12-11): its
+// norm at 5, at most 0.1 atm in 3 min measured in IV; 0.3 at 1, linear;
+// 0.07 .. 0.02 at 6 .. 9, none at 10 and "off". Made up in I and II.
+void equalising_leaks() {
+    check(near(Train::equalising_leak(5), 0.1f / 3.0f, 1e-4f), "the УР's leak at 5: 0.1 atm in 3 min");
+    check(near(Train::equalising_leak(1), 0.3f / 3.0f, 1e-4f), "the УР's leak at 1: 0.3 atm in 3 min");
+    check(near(Train::equalising_leak(3), 0.2f / 3.0f, 1e-4f), "the УР's leak at 3: 0.2 atm in 3 min");
+    check(near(Train::equalising_leak(6), 0.07f / 3.0f, 1e-4f) && near(Train::equalising_leak(7), 0.05f / 3.0f, 1e-4f) &&
+              near(Train::equalising_leak(8), 0.03f / 3.0f, 1e-4f) && near(Train::equalising_leak(9), 0.02f / 3.0f, 1e-4f),
+          "the УР's leak at 6 .. 9: 0.07, 0.05, 0.03, 0.02 atm in 3 min");
+    check(Train::equalising_leak(10) == 0.0f, "no УР leak at 10");
+    check(Train::equalising_leak(0) == 0.0f, "no УР leak with the condition off");
+    for (const int condition : {5, 1}) {
+        for (const auto position : {ValvePosition::lap_feed, ValvePosition::lap, ValvePosition::running}) {
+            Rig rig(5.0f);
+            rig.numbers = CabBrakeNumbers::openrts();
+            rig.controls.charging = 5.0f;
+            rig.controls.valve = position;
+            rig.air.equalising_leak = Train::equalising_leak(condition);
+            rig.run(180.0f);
+            const float lost = 5.0f - rig.state.valve.equalising;
+            const bool fed = position == ValvePosition::running;
+            const float low = fed ? -0.01f : condition == 5 ? 0.09f : 0.27f;
+            const float high = fed ? 0.01f : condition == 5 ? 0.105f : 0.31f;
+            check(lost >= low && lost <= high, "the УР's leak in 3 min at condition " + std::to_string(condition) + ", position " +
+                                                   std::to_string(static_cast<int>(position)) + ": " + std::to_string(lost));
+        }
+    }
+}
+
 int main() {
+    equalising_leaks();
     ur_from_empty();
     valve();
     sounds();

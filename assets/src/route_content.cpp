@@ -188,7 +188,7 @@ struct RouteContent::Impl {
         if (world) {
             for (const auto& entry : vfs->list(*world)) {
                 if (entry.directory) continue;
-                if (const auto key = formats::parse_world_tile_name(entry.path.filename())) files.emplace(*key, entry.path);
+                if (const auto key = formats::parse_world_file_name(entry.path.filename())) files.emplace(*key, entry.path);
             }
         }
         // A scene's tile under its WORLD name (no such file: the readers

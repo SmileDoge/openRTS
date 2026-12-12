@@ -531,6 +531,11 @@ void epk(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sounds
     const float dt = in.dt;
     if (in.epk_key) {
         const std::uint32_t seen = in.powered ? s.signal.aspect[0] : 0u;
+        // The timer before this step: the whistle starts when it passes 5 s.
+        // Unpowered it jumps to 5 at once, and the whistle must start then
+        // too (testers 2026-12-10: the ЭПК tripped silent with the КЛУБ-У or
+        // the БЛОК off; the УКБМ whistles).
+        const float before = s.timer;
         if (!in.powered && s.timer < 5.0f) s.timer = 5.0f;
         if ((!(s.flags & f::vigilance) && in.powered && !(s.flags & f::epk_vented)) || (s.flags & f::developer)) {
             if (s.timer > 0.0f && s.timer < 45.0f) {
@@ -541,7 +546,7 @@ void epk(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sounds
             }
         } else {
             s.timer += dt;
-            if (s.timer >= 5.0f && s.timer - dt < 5.0f) sound.whistle(true);
+            if (s.timer >= 5.0f && before < 5.0f) sound.whistle(true);
             if (s.timer > 12.0f || (s.flags & f::epk_vented)) {
                 s.timer = 45.0f;
                 s.device |= d::kon;
@@ -571,6 +576,12 @@ void epk(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sounds
         s.epk_bit = false;
         out.epk_bit_written = true;
         s.flags &= ~f::epk_vented;
+    }
+    // The КОН's count of the key turned off: afresh a minute after the last
+    // (testers 2026-12-11; a stand cleared it until then).
+    if (s.kon_offs > 0) {
+        s.kon_off_age += dt;
+        if (s.kon_off_age > 60.0f) s.kon_offs = 0;
     }
     if (in.powered) {
         if (s.kon_timer < 10.0f) {
@@ -687,6 +698,12 @@ void answers(KlubState& s, const KlubSettings& k, const KlubInputs& in, const So
             s.periodic = 0.0f;
             s.flags &= ~f::vigilance;
             s.device &= ~d::kon;
+            // The КОН counts the key turned off on the move: the fourth in a
+            // row vents at once (the КОН's timer as run out, epk()).
+            if (in.powered && std::abs(in.speed) > 0.1f && !(s.flags & f::double_traction)) {
+                s.kon_off_age = 0.0f;
+                if (++s.kon_offs >= 4) s.kon_timer = 10.0f;
+            }
         }
     }
 }

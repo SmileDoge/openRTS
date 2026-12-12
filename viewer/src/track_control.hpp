@@ -10,6 +10,7 @@
 
 #include <openrts/formats/route_world.hpp>
 #include <openrts/net/play.hpp>
+#include <openrts/net/voice.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train_route.hpp>
@@ -128,6 +129,12 @@ public:
         // A track retarder's point set by the console (0x464B to the server,
         // which tells everyone); empty in a network game: not set here.
         std::function<void(std::uint32_t retarder, std::uint32_t point, float setting)> set_retarder;
+        // The dispatcher's radio zone (net/voice.hpp, 2026-12-12): his own
+        // (circles on this map; none: the whole route), set (to the server,
+        // kept for the route), and every dispatcher's as the server tells.
+        std::function<net::RadioZone()> radio_zone;
+        std::function<void(const net::RadioZone&)> set_radio_zone;
+        std::function<std::vector<net::DispatcherZone>()> radio_zones;
     };
     // The train picked on the map (as drawn here, 0 none).
     [[nodiscard]] std::uint64_t selected() const noexcept { return selected_; }
@@ -144,6 +151,14 @@ public:
     // set_retarder), after set_network_actions.
     void set_retarder_action(std::function<void(std::uint32_t, std::uint32_t, float)> action) {
         network_actions_.set_retarder = std::move(action);
+    }
+    // The console's radio zone (NetworkActions' radio_zone, set_radio_zone,
+    // radio_zones), after set_network_actions.
+    void set_radio_zone_actions(std::function<net::RadioZone()> own, std::function<void(const net::RadioZone&)> set,
+                                std::function<std::vector<net::DispatcherZone>()> all) {
+        network_actions_.radio_zone = std::move(own);
+        network_actions_.set_radio_zone = std::move(set);
+        network_actions_.radio_zones = std::move(all);
     }
     void open() noexcept { open_ = true; }
     // A player's map in a network game (2026-11-30): a view only — the
@@ -220,6 +235,33 @@ private:
     std::string message_;
     char path_name_[64]{};
     float wait_seconds_ = 60.0f;
+    float radio_radius_km_ = 5.0f; // a new radio zone circle's (the console's map menu)
+    // The dispatcher's own radio zone circle being edited on the map
+    // (2026-12-12, the menu's "Edit the circle" by a right click inside it):
+    // only that one is dragged, by a point inside (moved) or its edge (its
+    // radius); Enter, Escape or a click outside it ends the editing.
+    std::optional<std::size_t> radio_editing_;
+    // A drag of it: the zone as it is being changed, sent as the button is
+    // let go; where it was pressed, the centre against that point (map
+    // metres), whether the cursor went 3 px yet (a click changes nothing).
+    struct RadioDrag {
+        std::size_t circle{};
+        bool edge = false;
+        net::RadioZone zone;
+        ImVec2 press;
+        double offset_x{}, offset_z{};
+        bool moving = false;
+    };
+    std::optional<RadioDrag> radio_drag_;
+    // The map point the menu was opened at (map metres).
+    double menu_map_x_{}, menu_map_z_{};
+    // The circle being edited under a screen point: true at its edge, false
+    // inside; none outside it or when none is edited.
+    [[nodiscard]] std::optional<bool> radio_handle_at(ImVec2 mouse) const;
+    // The right click menu's radio zone part (draw_menu).
+    void radio_zone_menu();
+    // A route point (map metres) as a radio circle's tile and tile metres.
+    [[nodiscard]] net::RadioCircle radio_circle_at(double x, double z, float radius) const;
     char consist_filter_[64]{};
     int consist_choice_ = -1;
     bool spawn_ai_ = true;

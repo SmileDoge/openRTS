@@ -60,6 +60,49 @@ std::u16string upper(std::u16string s) {
 
 bool starts(const std::u16string& s, const std::u16string_view with) { return s.size() >= with.size() && std::u16string_view(s).substr(0, with.size()) == with; }
 
+// A Roman numeral 1 .. 39 (Latin I, V, X); 0: not one.
+int roman_value(const std::string& s) {
+    static const char* const tens[] = {"", "X", "XX", "XXX"};
+    static const char* const ones[] = {"", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"};
+    for (int v = 1; v <= 39; ++v)
+        if (s == std::string(tens[v / 10]) + ones[v % 10]) return v;
+    return 0;
+}
+
+}  // namespace
+
+std::u16string klub_arabic_numerals(const std::u16string& name, const bool apart_only) {
+    const auto roman = [](const char16_t c) { return c == u'I' || c == u'V' || c == u'X' || c == u'І'; };
+    const auto letter = [](const char16_t c) {
+        return (c >= u'A' && c <= u'Z') || (c >= u'a' && c <= u'z') || (c >= u'Ѐ' && c <= u'џ') || c == u'Ґ' || c == u'ґ';
+    };
+    const auto digit = [](const char16_t c) { return c >= u'0' && c <= u'9'; };
+    std::u16string out;
+    for (std::size_t i = 0; i < name.size();) {
+        if (!roman(name[i])) {
+            out.push_back(name[i++]);
+            continue;
+        }
+        std::size_t end = i;
+        std::string run;
+        for (; end < name.size() && roman(name[end]); ++end) run.push_back(name[end] == u'І' ? 'I' : static_cast<char>(name[end]));
+        const int value = roman_value(run);
+        const bool apart = (i == 0 || !letter(name[i - 1])) && (end == name.size() || !letter(name[end]));
+        if (value == 0 || (apart_only && !apart)) {
+            out.append(name, i, end - i);
+        } else {
+            // A digit beside it: a hyphen between (1II: 1-2, not 12).
+            if (i > 0 && digit(name[i - 1])) out.push_back(u'-');
+            out += ascii("%d", value);
+            if (end < name.size() && digit(name[end])) out.push_back(u'-');
+        }
+        i = end;
+    }
+    return out;
+}
+
+namespace {
+
 // ChangeStanc.bto: the first entry the name starts with.
 const std::pair<std::u16string, std::u16string>* renamed(const KlubScreenInputs& in, const std::u16string& name) {
     for (const auto& entry : in.station_names)
@@ -68,7 +111,7 @@ const std::pair<std::u16string, std::u16string>* renamed(const KlubScreenInputs&
 }
 std::u16string shown_name(const KlubScreenInputs& in, const std::u16string& name) {
     const auto* entry = renamed(in, name);
-    return entry ? entry->second : name;
+    return klub_arabic_numerals(entry ? entry->second : name, true);
 }
 bool skipped(const KlubScreenInputs& in, const std::u16string& name) {
     const auto* entry = renamed(in, name);
@@ -158,7 +201,7 @@ void draw_klub(const KlubState& s, const KlubSettings& k, const KlubScreenInputs
     if (!klub_ek(s)) message = u" РЕЖИМ БЕЗ ЭК";
     float next = 100000.0f, signal_at = 0.0f;
     if (in.epk_key && klub_ek(s)) {
-        if (!in.signal_name.empty()) what = signal_name = in.signal_name;
+        if (!in.signal_name.empty()) what = signal_name = klub_arabic_numerals(std::u16string(in.signal_name), false);
         kind = u"СВЕТОФОР";
         next = s.signal_metres;
         signal_at = next;
@@ -219,6 +262,7 @@ void draw_klub(const KlubState& s, const KlubSettings& k, const KlubScreenInputs
                         else if (starts(name, u"О.П.")) what = name.substr(4);
                         else if (starts(name, u"ОП ")) what = name.substr(3);
                         else what = name;
+                        what = klub_arabic_numerals(what, true);
                         first = false;
                     }
                 }

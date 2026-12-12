@@ -497,6 +497,7 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
         .charging_pressure = handles.charging_pressure,
         .realistic = inputs.realistic_air,
         .ep_on = handles.ep_brake,
+        .equalising_leak = inputs.equalising_leak,
     };
     const auto out = step_valve_395(state, static_cast<ValvePosition>(brake), valve, static_cast<float>(dt));
     handles_->equalising = state.equalising;
@@ -679,16 +680,25 @@ BrakeModel Train::brake_model() const noexcept {
 void Train::set_coupler_model(const CouplerModel model) noexcept {
     if (settings_.coupler_model == model) return;
     settings_.coupler_model = model;
-    for (auto& car : cars_) car.draft = {};
+    for (auto& car : cars_) car.draft = car.draft_behind = {};
+}
+
+void Train::set_passenger_draft_gear(const formats::DraftGear gear) noexcept {
+    if (settings_.passenger_draft_gear == gear) return;
+    settings_.passenger_draft_gear = gear;
+    for (auto& car : cars_) car.draft = car.draft_behind = {};
+}
+
+const DraftGearProfile* Train::gear_profile(const CarState& car) const noexcept {
+    if (!car.definition) return nullptr;
+    const auto gear = car.definition->draft_gear;
+    return draft_gear_profile(gear == formats::DraftGear::passenger ? settings_.passenger_draft_gear : gear);
 }
 
 bool Train::draft_gears_everywhere() const noexcept {
     if (cars_.size() < 2) return false;
-    for (std::size_t i = 0; i + 1 < cars_.size(); ++i) {
-        const auto* a = cars_[i].definition;
-        const auto* b = cars_[i + 1].definition;
-        if (!a || !b || !draft_gear_profile(a->draft_gear) || a->draft_gear != b->draft_gear) return false;
-    }
+    for (std::size_t i = 0; i + 1 < cars_.size(); ++i)
+        if (!gear_profile(cars_[i]) || !gear_profile(cars_[i + 1])) return false;
     return true;
 }
 
@@ -767,6 +777,14 @@ void Train::scatter_ep_fill(const std::uint32_t seed) {
     std::uniform_real_distribution<float> train_pace(0.8f, 1.2f), car_pace(0.95f, 1.05f);
     const float pace = train_pace(random);
     for (auto& car : cars_) car.ep_fill = std::clamp(pace * car_pace(random), 0.75f, 1.25f);
+}
+
+float Train::equalising_leak(const int condition) noexcept {
+    if (condition <= 0) return 0.0f;
+    // atm in 3 min by the condition 1 .. 10: 0.3 at 1 to 0.1 at 5, 0.05 a
+    // step; then the testers' 0.07, 0.05, 0.03, 0.02 and 0 at 10.
+    constexpr float per_3_min[10] = {0.3f, 0.25f, 0.2f, 0.15f, 0.1f, 0.07f, 0.05f, 0.03f, 0.02f, 0.0f};
+    return per_3_min[(std::min)(condition, 10) - 1] / 3.0f;
 }
 
 void Train::set_brake_condition(const int condition, const std::uint32_t seed) {
@@ -977,6 +995,7 @@ void Train::reverse_cars() {
         car.pitch = -car.pitch;
         car.coupler_force = 0.0f;
         car.draft = {};
+        car.draft_behind = {};
         car.travelled = -car.travelled;
         car.rolled = {-car.rolled[0], -car.rolled[1]};
         std::swap(car.bogie_ahead, car.bogie_behind);
@@ -1134,6 +1153,7 @@ std::unique_ptr<Train> Train::uncouple(const std::size_t index, const bool close
         for (auto& car : train->cars_) {
             car.coupler_force = 0.0f;
             car.draft = {};
+            car.draft_behind = {};
         }
         train->occupy_under();
         train->move_and_update(0.0, 0.0);
@@ -1364,6 +1384,7 @@ void Train::save_state(StateWriter& out) const {
         out.put(p + "motion", c.offset, c.velocity, c.travelled, c.rolled[0], c.rolled[1]);
         out.put(p + "air", c.pipe, c.auxiliary, c.cylinder, c.independent, c.control, c.charging_pipe, c.ep, c.ep_command, c.ep_fill,
                 c.main_reservoir);
+        out.put(p + "evr", c.ep_pressure);
         out.put(p + "hand", c.handbrake, c.pipe_ends, c.coupler_open, c.cables, c.valves, c.chocks);
         out.put(p + "distributor", c.distributor.load, c.distributor.mountain, c.distributor.plug);
         out.put(p + "flat", c.flat[0], c.flat[1], c.flat_phase[0][0], c.flat_phase[0][1], c.flat_phase[1][0], c.flat_phase[1][1],
@@ -1409,6 +1430,10 @@ void Train::restore_state(const StateReader& in) {
         in.get(p + "motion", c.offset, c.velocity, c.travelled, c.rolled[0], c.rolled[1]);
         in.get(p + "air", c.pipe, c.auxiliary, c.cylinder, c.independent, c.control, c.charging_pipe, c.ep, c.ep_command, c.ep_fill,
                c.main_reservoir);
+        // Its ЭВР's chamber as the realistic air left it (the DLLs are shown
+        // it before the air steps again); saves before 2026-12-12 have only
+        // the line's level.
+        if (!in.get(p + "evr", c.ep_pressure)) c.ep_pressure = (std::max)((std::min)(c.ep, c.cylinder), 0.0f);
         in.get(p + "hand", c.handbrake, c.pipe_ends, c.coupler_open, c.cables, c.valves, c.chocks);
         in.get(p + "distributor", c.distributor.load, c.distributor.mountain, c.distributor.plug);
         in.get(p + "flat", c.flat[0], c.flat[1], c.flat_phase[0][0], c.flat_phase[0][1], c.flat_phase[1][0], c.flat_phase[1][1],
@@ -1477,6 +1502,7 @@ void Train::step_kinematic() {
         car.brake_force = 0.0f;
         car.coupler_force = 0.0f;
         car.draft = {};
+        car.draft_behind = {};
         car.resistance = 0.0f;
         car.wheelslip = 0;
         car.slip_ratio = {};
@@ -1547,6 +1573,7 @@ void Train::step() {
             .cylinder = car.cylinder,
             .independent = car.independent,
             .valve_feed = car.valve_feed,
+            .equalising_leak = realistic_air ? equalising_leak(brake_condition_) : 0.0f,
             .distributor_channel = car.distributor_channel,
             .distributor_discharge = car.distributor_discharge,
             .other_sections_418 = other_sections_418(i),
@@ -1663,6 +1690,21 @@ void Train::step() {
         };
         for (std::size_t k = i + 1; k < n && (cars_[k].definition->brakes.system & 2) && ep_joined(k - 1); ++k) feed(cars_[k]);
         for (std::size_t k = i; k-- > 0 && (cars_[k].definition->brakes.system & 2) && ep_joined(k);) feed(cars_[k]);
+    }
+    // A multiple unit's car's own ЭПТ requests (EngineDemands::ep_hold_own)
+    // on top of the line's command, on that car alone and only where the
+    // line reaches it with a command (the realistic air's): RTS's BR_MODE 1
+    // builds each car's EP pressure by its own requests and the cab's
+    // devices' commands (until 2026-12-12 the driven car's requests went to
+    // the whole line, and an ЭП2Д braking by its trailer cars braked its
+    // motor cars too, their DLLs then dropping the electric brake; testers).
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& demands = impl.demands[i];
+        auto& car = cars_[i];
+        if (!demands.ep_hold_own && !demands.ep_apply_own) continue;
+        if (car.ep < 0.0f || car.ep_command == EpCommand::target || !(car.definition->brakes.system & 2)) continue;
+        if (demands.ep_apply_own) car.ep_command = EpCommand::apply;
+        else if (car.ep_command == EpCommand::release) car.ep_command = EpCommand::hold;
     }
 
     // 2. Brake force from the cylinders (before this step's air update, as RTS).
@@ -1874,6 +1916,7 @@ void Train::step() {
         }
     } else {
         // 3. Air: pipe from the locomotives, equalisation, triple valves.
+        for (auto& car : cars_) car.ep_pressure = 0.0f; // no ЭВР of the model
         std::vector<float> pipe_start(n);
         for (std::size_t i = 0; i < n; ++i) pipe_start[i] = cars_[i].pipe;
         const auto pipe_volume = [&](const std::size_t i) { return length_of(cars_[i]) * pipe_area; };
@@ -2111,7 +2154,8 @@ void Train::step() {
     // 6. Coupler solver (0x505414): springs, integration, static friction,
     // velocity equalisation; `coupler_substeps` passes per step. openRTS's
     // couplers: the draft gears' own solver (draft_gears below).
-    if (settings_.coupler_model == CouplerModel::openrts && draft_gears_everywhere()) {
+    const bool gears = settings_.coupler_model == CouplerModel::openrts && draft_gears_everywhere();
+    if (gears) {
         draft_gears(velocity, moved, active, dissipative);
     } else {
     const auto substeps = settings_.coupler_substeps;
@@ -2159,14 +2203,23 @@ void Train::step() {
         for (std::size_t k = 0; k < n; ++k) moved[k] += velocity[k] * h;
     }
     } // RTS's solver
-    // Average velocity over the step; acceleration from it.
+    // Average velocity over the step; acceleration from it. The cars move by
+    // the average. RTS's solver (one pass) ends the step at it; the draft
+    // gears' sub-steps end it at their last velocity, which goes on as the
+    // car's: carrying the average on lost half of each step's change, so a
+    // train on these couplers gathered speed and stopped at half the rate
+    // (testers 2026-12-12, the coupler runs: RTS's couplers a = F / m, ours
+    // half that).
+    std::vector<float> after(gears ? n : 0);
     for (std::size_t i = 0; i < n; ++i) {
         auto& car = cars_[i];
         const double average = moved[i] / train_step;
-        car.acceleration = static_cast<float>((average - car.velocity) / train_step);
+        const double end = gears ? velocity[i] : average;
+        car.acceleration = static_cast<float>((end - car.velocity) / train_step);
         car.velocity = static_cast<float>(average);
         if (std::abs(car.velocity) < 0.002f * dt) car.velocity = 0.0f;
         if (std::abs(car.acceleration) < 0.002f) car.acceleration = 0.0f;
+        if (gears) after[i] = std::abs(end) < 0.002f * dt ? 0.0f : static_cast<float>(end);
     }
     // Offsets advance, rebased so the last car stays at 0; nearly closed
     // joints snap to exactly 0.
@@ -2182,6 +2235,8 @@ void Train::step() {
             }
         }
     }
+    const double front_moved = cars_.front().velocity * train_step;
+    for (std::size_t i = 0; i < after.size(); ++i) cars_[i].velocity = after[i];
     // Coupler break: the first sub-step force against the weaker end. Not
     // between derailed cars: their forces come from the stand-in for RTS's
     // derailed solver, not from RTS's coupler model (PROBABLE: a derailed
@@ -2201,7 +2256,7 @@ void Train::step() {
             }
         }
     }
-    move_and_update(cars_.front().velocity * train_step, last_moved);
+    move_and_update(front_moved, last_moved);
     sway();
     derailment();
 }
@@ -2354,8 +2409,9 @@ void Train::draft_gears(std::vector<double>& velocity, std::vector<double>& move
         for (std::size_t j = 0; j + 1 < n; ++j) {
             const auto& ahead = cars_[j];
             const auto& behind = cars_[j + 1];
-            const auto* profile = draft_gear_profile(ahead.definition->draft_gear);
-            if (!profile) continue;
+            const auto* profile = gear_profile(ahead);
+            const auto* other = gear_profile(behind);
+            if (!profile || !other) continue;
             // Above 0 the joint opens (tension). The contour's free play
             // first; then both gears, in series, take half the travel each
             // at one force, compressed whichever way.
@@ -2369,7 +2425,12 @@ void Train::draft_gears(std::vector<double>& velocity, std::vector<double>& move
             const double b = mass_of(behind);
             const double reduced = a * b / (a + b);
             const double damping = 0.8 * std::sqrt(car_frame_stiffness * reduced * 0.5);
-            const double force = draft_gear_force(*profile, cars_[j].draft, travel * 0.5, rate * 0.5, damping, car_frame_stiffness);
+            // Both gears alike: each half the travel at one force, one
+            // state. Two different: in series, each its own state.
+            const double force = profile == other
+                ? draft_gear_force(*profile, cars_[j].draft, travel * 0.5, rate * 0.5, damping, car_frame_stiffness)
+                : draft_gears_in_series(*profile, cars_[j].draft, *other, cars_[j].draft_behind, travel, rate, damping,
+                                        car_frame_stiffness);
             const double pull = gap >= 0.0 ? force : -force; // tension positive
             active[j] -= pull;
             active[j + 1] += pull;

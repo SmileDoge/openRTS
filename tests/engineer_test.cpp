@@ -953,6 +953,58 @@ int main(int argc, char** argv) {
         std::printf("no EP2K-025 here: its gauge dials not checked\n");
     }
 
+    // The ЧМЭ3-3057's 3СЛ2М (mdd_CHME3-Alias cab): the needle speezdel is
+    // ARROW display 0, its glow speezdel_l (a child of the needle, with the
+    // needle's own keys 0..15) LAMP display 29. RTS sets a node's frame for
+    // an ARROW only (0x525DB0); a LAMP shows or hides its node, so the glow
+    // lies on the needle. Before 2026-12-12 the lit glow stood at its last
+    // key: a second needle at 150 km/h (testers).
+    if (const auto chme3 = formats::load_wagon(vfs, "mdd_CHME3-3057", "RRT_CHME3-3057", true); chme3.ok()) {
+        auto cab8 = viewer::CabView::create(vfs, chme3, formats::wagon_path("mdd_CHME3-3057", "RRT_CHME3-3057", true));
+        const auto shape = core::VirtualPath::parse("TRAINS/TRAINSET/mdd_CHME3-Alias/Cab/cab.s");
+        const auto bytes = shape ? vfs.read(*shape) : std::nullopt;
+        const auto body = formats::load_binary_shape_body(std::string_view(bytes ? *bytes : std::string()));
+        if (cab8 && bytes && body.ok()) {
+            const auto rig = assets::import_msts_shape(formats::parse_binary_shape_model(*body.body));
+            cab8->bind(rig);
+            std::int32_t needle = -1, glow = -1;
+            for (std::size_t m = 0; m < rig.nodes.size(); ++m) {
+                const auto name = core::fold_case(rig.nodes[m].name);
+                if (name == "speezdel") needle = static_cast<std::int32_t>(m);
+                if (name == "speezdel_l") glow = static_cast<std::int32_t>(m);
+            }
+            const auto g = static_cast<std::size_t>(glow);
+            check(needle >= 0 && glow >= 0 && g < rig.parents.size() && rig.parents[g] == needle
+                      && assets::last_key_frame(rig, 0, g) > assets::first_key_frame(rig, 0, g),
+                  "ChME3 3SL2M: the needle's glow speezdel_l, a keyed child of the needle speezdel");
+            if (needle >= 0 && glow >= 0) {
+                dllhost::CarOutput state;
+                state.displays.resize(600);
+                std::vector<renderer::NodeAdjustment> out;
+                const auto hidden = [&] {
+                    return std::any_of(out.begin(), out.end(), [&](const renderer::NodeAdjustment& a) { return a.matrix == glow && a.hidden; });
+                };
+                // Past its first key: turned away from the needle.
+                const auto turned = [&] {
+                    return std::any_of(out.begin(), out.end(), [&](const renderer::NodeAdjustment& a) {
+                        return a.matrix == glow && a.frame > assets::first_key_frame(rig, 0, g);
+                    });
+                };
+                cab8->adjustments(&state, out);
+                check(hidden() && !turned(), "ChME3 3SL2M: the glow out with LAMP 29 at 0");
+                state.displays[29].state = 1;
+                out.clear();
+                cab8->adjustments(&state, out);
+                check(!hidden(), "ChME3 3SL2M: the glow shows with LAMP 29 lit");
+                check(!turned(), "ChME3 3SL2M: the lit glow keeps its frame, on the needle at 0 km/h, not at 150");
+            }
+        } else {
+            check(false, "ChME3 3SL2M: its cab and shape load");
+        }
+    } else {
+        std::printf("no ChME3-3057 here: its speedometer's glow not checked\n");
+    }
+
     // The ED9M's salon (mdd_ED4M-Alias motor9.sd): 700 InteriorSeats. Looking
     // at a seat Enter sits him down at its Pos2 (the eye Height1 above, RTS
     // 0x4372B8), Num0 opens its window (HeadOutWindow WIN1), Num1 puts his

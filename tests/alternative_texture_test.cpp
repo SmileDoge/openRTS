@@ -425,6 +425,28 @@ void test_content(const std::filesystem::path& root) {
 // tile's models in, the camera far away, then all of them released and asked
 // for again when it comes back (they stayed for the whole run: the memory
 // grew all along the line, testers 2026-11-18).
+// A GLOBAL road section's .sd says ESD_Alternative_Texture ( 0 ); placed as a
+// TrackObj, RTS takes its images from SNOW in winter all the same (0x41B6D0
+// loads it as a track shape, 0x4BB7BC then sets the value to 1).
+void test_track_look(const std::filesystem::path& root) {
+    core::Vfs vfs;
+    core::mount_installation(vfs, root, core::load_installation_config(root));
+    const auto road = core::VirtualPath::parse("GLOBAL/SHAPES/road2lstrt100m.s");
+    if (!road || !vfs.exists(*road)) {
+        std::cout << "GLOBAL road2lstrt100m.s: not installed, skipped" << std::endl;
+        return;
+    }
+    const auto plain = renderer::load_model_asset(vfs, *road, {}, nullptr, {.season = Season::winter});
+    check(plain.ok() && plain.model.description.alternative_texture == 0 && plain.texture_folders.empty(),
+          "road section as a Static: no seasonal folder (its .sd says 0)");
+    check(renderer::mark_track_shape(*road) && !renderer::mark_track_shape(*road), "track shape: marked once");
+    const auto track = renderer::load_model_asset(vfs, *road, {}, nullptr, {.season = Season::winter});
+    check(track.ok() && track.model.description.alternative_texture == 1 && track.texture_folders == std::vector<std::string>{"SNOW"},
+          "road section as a TrackObj: SNOW in winter");
+    const auto summer = renderer::load_model_asset(vfs, *road, {}, nullptr, {.season = Season::summer});
+    check(summer.ok() && summer.texture_folders.empty(), "road section as a TrackObj: no SNOW in summer");
+}
+
 void test_route_letting_go(const std::filesystem::path& root) {
     auto vfs = std::make_shared<core::Vfs>();
     core::mount_installation(*vfs, root, core::load_installation_config(root));
@@ -450,6 +472,15 @@ void test_route_letting_go(const std::filesystem::path& root) {
         return taken;
     };
     const auto first = load(here);
+    // Every TrackObj's shape is loaded with RTS's track look.
+    std::size_t tracks = 0;
+    bool marked = true;
+    for (const auto& instance : streamer.visible_instances()) {
+        if (instance.kind != formats::WorldObjectKind::track) continue;
+        ++tracks;
+        marked = marked && renderer::is_track_shape(instance.source_path);
+    }
+    check(tracks > 0 && marked, "route streaming: every TrackObj's shape is a track shape (" + std::to_string(tracks) + ")");
     std::cout << "  Kuban tile -4493 14583: " << first.size() << " models\n";
     check(first.size() > 10, "route streaming: a tile's models come in");
     check(streamer.take_released_models(std::chrono::seconds(0)).empty() && streamer.take_released_models(std::chrono::seconds(0)).empty(),
@@ -475,6 +506,7 @@ int main(int argc, char** argv) {
     test_clearance();
     test_description();
     if (argc > 1) test_content(argv[1]);
+    if (argc > 1) test_track_look(argv[1]);
     if (argc > 1) test_route_letting_go(argv[1]);
     std::cout << (failures ? "FAILED" : "passed") << '\n';
     return failures ? 1 : 0;

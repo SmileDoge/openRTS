@@ -234,10 +234,31 @@ window's "Couplers: openRTS (СА-3, Ш-1-ТМ) / standard (RTS)", standard by
 default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
 - Which cars: `WagonDefinition::draft_gear`, `ORTSDraftGear ( Ш-1-ТМ )` in the
   file or its companion, else the stock rules: `draft_gears.luau` gives it
-  to every freight car, locomotive and tender, `multiple_units.luau` takes
-  it off the multiple units' cars. A train whose every joint has the gear at
-  both ends runs openRTS's solver; any other train (passenger cars, multiple
-  units, a mixed train) keeps RTS's, as before.
+  to every freight car, locomotive and tender, and `passenger` to every
+  passenger car; `multiple_units.luau` gives the multiple units' cars
+  `passenger` too. A train whose every joint has a gear at both ends runs
+  openRTS's solver; any other keeps RTS's, as before.
+- Passenger cars, experimental (2026-12-12, testers: "Р-2П and Р-5П,
+  experimentally"): `passenger` is the gear the Train window's "Passenger
+  cars' draft gear" gives (remembered as `passenger_gear`;
+  `TrainSettings::passenger_draft_gear`): the files' couplings (the default:
+  such a train stays on RTS's solver, as before), the Р-2П or the Р-5П.
+  `ORTSDraftGear ( Р-2П )` or `( Р-5П )` in a file fixes a car's. No
+  published force-travel diagram of either was found, so both curves are
+  estimates from the handbooks' figures (dieselloc.ru, studref.com,
+  electri4ka.com; they differ): loading F0 + (Fend - F0)(x / stroke)^n
+  with a 20 kN preload, the return the loading less the preload times a
+  factor that leaves 55 % of the work (the Р-2П's 45 % taken, used for both).
+  Р-2П (9 rubber-metal elements, ЭР2 and coaches): stroke 70 mm, 1.0 MN at
+  its end, n 2.4: 21.8 kJ (the books 20-22). Р-5П (15 elements): stroke
+  80 mm, 1.13 MN, n 1.2: 42 kJ (the books 40-45); at 20 kJ taken 0.75 MN
+  against the Р-2П's 0.94 (the books: forces 20-25 % lower). The rubber's
+  force growing with the rate of compression and the coaches' side buffers
+  are not modelled.
+- Two different gears at a joint (a locomotive's Ш-1-ТМ against a coach's
+  Р-2П) work in series (`draft_gears_in_series`): one force, the joint's
+  travel split so that each gear from its own state gives it (a second
+  state per joint, `CarState::draft_behind`).
 - The model (`simulation/draft_gear.hpp`): the pair's free play between
   the heads' pulling faces (10 mm for heads of nominal size, up to 25 mm
   worn: Golovanov, Ladygin, "Автосцепка", 1956, measured across the faces)
@@ -275,11 +296,69 @@ default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
   Sergeev's and not used: no return curve is published for it.
 - The solver: 20 sub-steps of 2.5 ms a step, forces and static friction as
   RTS's, no velocity equalisation; the joint's force (its peak in the step)
-  is the coupler force. Breaking as before, by the files' Break.
+  is the coupler force. Breaking as before, by the files' Break. The cars
+  move by the step's average velocity and go on from its last sub-step's
+  (2026-12-12: going on from the average lost half of each step's change,
+  and a train on these couplers gathered speed and braked at half the rate).
 - Tests: `test_draft_gears` in `tests/train_test.cpp`: the cycle's work
   (62 kJ in, the loop about 50), the stop, and a 40-car train pulled, braked
   by its locomotive alone and released: RTS's springs push the head on by
-  0.31 m/s, the gears by nothing.
+  0.31 m/s, the gears by nothing; the same train's speed after a 40 s pull
+  and lost to the brake alike on either couplers. The Р-2П's and Р-5П's
+  energies and the Р-5П's lower force, two gears in series at one force,
+  and a passenger train behind a locomotive with the Ш-1-ТМ: on RTS's
+  solver with the files' couplings, on the gears with either rubber gear,
+  the whole pull passed.
+- `openrts-coupler-run <root>` (`tools/coupler-run`; testers 2026-12-12): a
+  freight train (60 loaded gondolas of the installation by default, behind
+  a two-section AC electric as a ВЛ80с of the tool's own) on these couplers
+  and the game's openRTS brakes (coaches: `P` blocks in `--consist`,
+  `--coach folder/name`, a ТВЗ 61-4440 by default, with `--passenger-gear
+  r2p|r5p`), over a profile of grade breaks (`--profile
+  "length:grade,..."`, a sag and a hump by default), in starts, traction,
+  coasting, service and emergency braking and the locomotive's brake alone:
+  each joint's peak tension and compression, when and where, and the
+  train's every 0.5 s (`--out`: CSV). `--cars`, `--wagon folder/name`,
+  `--condition`, `--scenario`. A mixed train: `--consist "E30,L30"`
+  (blocks from the head, E empty `--empty-wagon`, L loaded `--wagon`);
+  `--sections 1..4`. `--loco vl10`: a 3 kV DC electric as a ВЛ10's
+  section (92 t, 307 kN at the start, 2600 kW, 37 positions) for the AC
+  one; `--loco te10m`: a diesel as a 2ТЭ10М's (138 t, 400 kN at the start,
+  1610 kW at the rims, 15 notches); `--spin-up s`: the engine takes up a
+  thrown controller no faster than idle to the last notch in s (0, the
+  default: at once, as the keyboard driver's engine). `--forces name,...|all`: every joint's force each
+  0.1 s from 10 s before the scenario's event, for a heat map of the
+  forces along the train. Wrong handling, for the largest forces (testers: a
+  coupler break model): the throttle opened as the brakes release across a
+  hump, the tail still braked on the rise, moving and from a stand; the
+  locomotive's brake held up to a hump and let go with a third of the train
+  over, with the throttle or without; the full throttle thrown in a sag.
+  Of 20 runs (5 consists x 2 or 3 sections x new or worn couplers) the
+  largest: 1.54 MN of tension starting a bunched mixed train at once on the
+  last notch (empties at the head: 1.7 times the locomotive's force),
+  0.85 MN of compression in an emergency with the empties at the head
+  (their auto mode brakes them harder a tonne than the loaded tail). The
+  swing (`--swing-window 5`, `--swing-min 100`): a joint's compression and
+  tension at most that far apart, each at least that much; up to 1.2 MN
+  with the throttle opened as the brakes release across a hump.
+  `--coupler rts`: the same on RTS's springs from the files, their force
+  from the cars' motion (RTS's own is the springs' part only): 2.4 MN on
+  that start, hits of 6.5 MN where the play closes in one step.
+  A passenger train (two sections + 15 coaches of 59 t) started at once on
+  the last notch: 1.42 MN on the Р-2П (its soft start lets the train run
+  out until the gears close; 0.87 MN with the locomotive's brake held over
+  a hump and the throttle opened), 0.6 MN on the Р-5П, 0.67 MN on RTS's
+  springs; the locomotive's brake alone 0.34 MN of compression on all
+  three. By locomotive (the 5 consists, 60 wagons behind two sections and
+  75 behind three, condition 10, 4 and 1): correct handling at most the
+  locomotive's steady pull behind it, the same in every condition (two
+  electric sections 0.6 MN, three 0.9, two diesel sections 0.77, three
+  1.17); the throttle opened as the brakes release across a hump at most
+  0.69 MN behind two electric sections and 1.09 behind three; a bunched
+  start at once on the last notch the largest: 0.79-0.9 MN behind two
+  ВЛ80с sections, 0.84-1.02 behind two ВЛ10 ones, 1.59-1.87 behind three,
+  1.31-1.34 behind two diesel sections and 2.33-3.64 behind three at once;
+  with `--spin-up 15` no more than the steady pull (0.81 and 1.19 MN).
 
 ### Brakes
 
@@ -777,6 +856,15 @@ built, against the proposal below:
       2026-12-06 till 2026-12-10: 0.14 at 4, 0.68 at 1, and the cars braked
       by themselves in III after 6 s at 4; 0.01 + 0.5 x² before);
     - an engine's main reservoir 0.01 + 0.1225 x atm/min at 9 atm;
+    - the driver's valve's УР (since 2026-12-11, testers' figures, the
+      train's condition, no draw; `Train::equalising_leak`): 0.3 atm in
+      3 min at 5 atm at 1, 0.05 less each step to 0.1 at 5 (the norm, at
+      most 0.1 in 3 min, measured in IV), then 0.07, 0.05, 0.03, 0.02 at 6
+      to 9, none at 10; with the pressure. I and II make it up; in III,
+      IV, VЭ, V and VI the УР, and the pipe the relay holds after it, go
+      down by it (in IV with the ЭПК tripped the pipe stays as in II, the
+      УР over it falling slowly). Both valves: openRTS's devices and the
+      keyboard's;
     - its cylinder 0.005 + 0.196 x atm/min at 3.8 atm. A 483 keeps it
       filled from its ЗР and the ЗР from the pipe, so a braked train's pipe
       leaks more; a 292 does not (its piston stays in lap, the cylinder
@@ -1366,7 +1454,21 @@ The other two choices take the air after the valve from the model:
   (the tape of 2026-11-13 10:53). In the driven cab a DLL valve standing cut
   off (its УР below 0.5: the 367 off, a cold start) vents nothing itself,
   so any −0.6 there is a direct vent: the ВЛ80С-1886's ЭПК from a cold
-  start went unseen before (2026-11-13).
+  start went unseen before (2026-11-13). A vent while the ЭПК stands
+  tripped (Brakes.dll's var + 8 0x01000000, openRTS's КЛУБ's too) is the
+  ЭПК's exhaust (below), not VI.
+- **The ЭПК's exhaust** (2026-12-10, testers): a tripped ЭПК (ЭПК-150,
+  153А; openRTS's КЛУБ, its КОН, the УКБМ, Brakes.dll's) opens the pipe at
+  the engine through an orifice of 26.5 mm while the driver's valve feeds
+  on as it stands (`EngineDemands::epk_vent`): against II's relay at its
+  most the pipe holds at about 2.25, the train braked; I as II (its wide
+  channel feeds nothing then), IV no higher; III, V, VI let it go to
+  nothing, and II again brings it back to 2.25 with the ЭПК still open.
+  The main reservoir pays for it: a single engine's falls some 2 atm in
+  10 s, and with it the pipe. The vent's sound (130) plays while there is
+  air in the pipe; the ЭПТ's demand goes as in an emergency. Until then
+  the ЭПК vented the pipe as VI does, the valve's feed cut off: 0
+  whatever the handle (RTS's air still so).
 - **openRTS's valve over Brakes.dll** (`own_valve`, experimental): for an
   engine whose AuxLibraries run MaDaDev's Brakes.dll, its parameters say
   where its valve is (`BR_395ID1`, the cab control), its УР gauge

@@ -327,6 +327,8 @@ constexpr TextPair texts[] = {
     {"chat: the server: %s", "чат: сервер: %s"},
     {"chat: %s: %s", "чат: %s: %s"},
     {"voice: %s talked %.1f s, heard by %u", "голос: %s говорил %.1f с, слышали %u"},
+    {"radio zone of dispatcher %s: the whole route", "зона радиосвязи диспетчера %s: весь маршрут"},
+    {"radio zone of dispatcher %s: %zu circles", "зона радиосвязи диспетчера %s: кругов — %zu"},
     {"voice on: openRTS players and dispatchers hear each other", "голос включён: игроки openRTS и диспетчеры слышат друг друга"},
     {"voice off: the text chat alone", "голос выключен: только текстовый чат"},
     {"voice on", "голос включён"},

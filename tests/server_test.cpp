@@ -3843,6 +3843,36 @@ void chat_voice() {
     game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true, .aloud = true}));
     for (const server::ConnectionId c : {1, 2, 3, 4, 5, 6}) take(rec, c);
 
+    // The dispatcher's radio zone (2026-12-12): a circle of 5 km round
+    // Alice's place, the consoles told; Bob 4 km off hears him and is heard,
+    // Carol 16 km off neither; no circles again: everywhere.
+    game.received(4, P(Package::openrts_radio_zone),
+                  net::encode_radio_zone({.circles = {{.tile_x = 0, .tile_z = 0, .x = 10.0f, .z = 50.0f, .radius = 5000.0f}}}));
+    {
+        std::optional<std::vector<net::DispatcherZone>> told;
+        for (const auto& g : take(rec, 4))
+            if (g.id == P(Package::openrts_radio_zones)) told = net::decode_radio_zones(g.body);
+        check(told && told->size() == 1 && (*told)[0].nick == u"DSP" && (*told)[0].zone.circles.size() == 1 &&
+                  (*told)[0].zone.circles[0].radius == 5000.0f,
+              "radio zone: the consoles told every dispatcher's");
+    }
+    game.received(4, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1}}));
+    check(voices(2).size() == 1 && voices(3).empty(), "radio zone: Bob 4 km off hears the dispatcher, Carol 16 km off not");
+    game.received(4, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    for (const server::ConnectionId c : {1, 2, 3, 4, 5, 6}) take(rec, c);
+    game.received(3, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1}}));
+    check(voices(4).empty(), "radio zone: the dispatcher does not hear Carol outside it");
+    game.received(3, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    game.received(2, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1}}));
+    check(voices(4).size() == 1, "radio zone: the dispatcher hears Bob within it");
+    game.received(2, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    game.received(4, P(Package::openrts_radio_zone), net::encode_radio_zone({}));
+    for (const server::ConnectionId c : {1, 2, 3, 4, 5, 6}) take(rec, c);
+    game.received(4, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .opus = net::Bytes{1}}));
+    check(voices(3).size() == 1, "radio zone: none again, Carol hears the dispatcher");
+    game.received(4, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true}));
+    for (const server::ConnectionId c : {1, 2, 3, 4, 5, 6}) take(rec, c);
+
     // Five talks at once a listener: six dispatchers talk, Carol hears five;
     // one ends, the sixth comes through.
     for (server::ConnectionId c = 10; c < 16; ++c) {
@@ -4153,7 +4183,9 @@ void traffic() {
     flag(P(Package::train_go), 1, 1);
     s = game.traffic_of(1);
     check(s && s->going, "traffic: the console's 0x4505 starts it");
-    run(5.0);
+    // Ticks of 0.01 s, as the server's window runs (its motion went out
+    // at every tick until 2026-12-12).
+    for (double t = 0.0; t < 5.0; t += 0.01) game.tick(now += 0.01);
     std::size_t positions = 0, motions = 0;
     float fastest = 0.0f;
     for (const auto& g : take(rec, 1)) {
@@ -4166,7 +4198,7 @@ void traffic() {
     }
     check(positions >= 8 && fastest > 0.5f, "traffic: its place to the players every 0.5 s while it moves: " + std::to_string(positions) + ", " +
                                                 std::to_string(fastest) + " m/s");
-    check(motions >= 40, "traffic: its motion to openRTS players 10 times a second: " + std::to_string(motions));
+    check(motions >= 40 && motions <= 55, "traffic: its motion to openRTS players 10 times a second: " + std::to_string(motions));
     // Along node 1, junction 20 as it lies (branch 0), node 2 to its end:
     // its front 10 m short of end 11 (node 2's 100 m), its rear 32 m behind.
     run(70.0);

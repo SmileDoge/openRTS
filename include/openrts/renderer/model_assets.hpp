@@ -49,6 +49,17 @@ struct TextureVariant {
 // What a model's textures depend on in this world: its folders.
 [[nodiscard]] std::vector<std::string> texture_variant_key(std::uint32_t flags, const TextureVariant& variant);
 
+// Shapes the world places as TrackObj (track and road sections) and the
+// dynamic track's piece. RTS loads them as a kind of their own (rts1.exe
+// 0x41B6D0), for which its .sd reader (0x4BB7BC) sets ESD_Alternative_Texture
+// to 1 whatever the file says: their images come from SNOW in winter (the
+// GLOBAL road shapes' .sd say 0, and Uspensk's roads are snowy in RTS).
+// openRTS keeps one model per shape: a shape also placed as a Static takes
+// its track look there too. mark_track_shape returns true when the shape was
+// not marked before (a model loaded already is then to be loaded again).
+bool mark_track_shape(const core::VirtualPath& shape);
+[[nodiscard]] bool is_track_shape(const core::VirtualPath& shape);
+
 // A map of openRTS's materials (PBR stage 4, docs/pbr-materials.md) as the
 // GPU takes it: RGBA8 with its mip levels. ORM is always occlusion,
 // roughness, metallic (repacked from the file's layout, single maps put in

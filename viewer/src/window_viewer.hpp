@@ -22,6 +22,9 @@ struct WindowOptions {
     // --effects shadows,clusters,ao,aerial | none: the experimental path's
     // effects for this run, instead of the panel's remembered ones.
     std::optional<std::string> effects;
+    // --effects-later <s> <list>: that list in place of the effects <s> s
+    // after the loop starts (a switch's cost measured, --frame-log).
+    std::optional<std::pair<double, std::string>> effects_later;
     // --light-range <m>: the experimental path's light range for this run (0: as RTS).
     std::optional<float> light_range;
     // --headlight-reach <factor>: the trains' headlights' reach for this run (1: as RTS).
@@ -264,6 +267,9 @@ struct WindowOptions {
     // meanwhile, once a second, the clock, the frames and the sound's voices
     // go to the log (the world and its sound run on in the background).
     bool capture_minimise = false;
+    // --capture-size <w>x<h>: a capture's window at this size, not 1280 x 720
+    // (a check at the player's screen's; the window is off the screen).
+    std::optional<std::pair<int, int>> capture_size;
 };
 
 [[nodiscard]] int run_window_viewer(ViewerScene& scene, const WindowOptions& options);

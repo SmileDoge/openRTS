@@ -262,6 +262,8 @@ public:
     }
     // Terrain height at a scene point (x, z), when its tile has heights.
     [[nodiscard]] std::optional<float> ground_at(const glm::vec3& point) const { return ground_height(point); }
+    // The ground read again on its next use (the terrain's files changed).
+    void forget_ground() const { ground_.reset(); }
     // The driven train.
     [[nodiscard]] const simulation::Train* train() const noexcept;
     // Train `id` is the one driven from the keyboard (the player's).
@@ -1799,6 +1801,9 @@ private:
     [[nodiscard]] const dllhost::CarOutput* interior_output(std::size_t car) const;
     // The train the player is aboard as its driver or a helper.
     [[nodiscard]] bool aboard(const Unit& unit, std::size_t u) const noexcept;
+    // The mixer's category of a train's sounds: its own while he drives or
+    // helps on it, else another train's.
+    [[nodiscard]] audio::SoundCategory sound_category(const Unit& unit, std::size_t u) const noexcept;
     std::uint64_t helping_ = 0;                                // the train he helps on (TrainView id), 0 none
     std::uint64_t helper_own_ = 0;                             // his own driven train before, to drive again after
     std::map<std::size_t, dllhost::CarOutput> helper_outputs_; // the engineer's cabs, by car
@@ -1984,6 +1989,7 @@ private:
     int own_klub_ = 0;
     bool no_brakes_dll_ = false; // Brakes.dll not loaded where all of it is openRTS's (the next train)
     int own_savpe_ = 0;
+    int passenger_gear_ = 0;     // under openRTS's couplers: 0 the files' couplings, 1 Р-2П, 2 Р-5П
     int own_couplers_ = 0;       // 1: openRTS's couplers (draft gears)          // 1: openRTS's САВПЭ in place of Usavp.dll (the next train)
     bool dll_64_ = false;        // the DLLs' 64-bit builds where the train has them all (the next train)
     // Each engine's Brakes.dll parameters (trainplugin::brakes_parameters).

@@ -99,7 +99,10 @@ void SavpeVoice::update(const std::optional<double> at, const float km, const fl
         if (!assets::exists(vfs, path)) continue;
         if (auto clip = bank->get(path)) {
             playing_ = sound->play(std::move(clip), audio::VoicePlayback::once, audio::VoiceSpace::flat);
-            if (playing_) break;
+            if (playing_) {
+                sound->set_category(playing_, audio::SoundCategory::own_train); // the player's train's announcements
+                break;
+            }
         }
     }
 }

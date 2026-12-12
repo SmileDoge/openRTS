@@ -80,6 +80,9 @@ constexpr std::uint16_t kind_loose = 3;
 constexpr double look_range = 3000.0;
 // Without a place for this long a train's extrapolation stops (rts1.exe: 5 s).
 constexpr double place_timeout = 5.0;
+// The fast motion of a train the server runs: 10 times a second, as an
+// openRTS player sends his own by TCP (net_session.cpp).
+constexpr double motion_every = 0.1;
 // rts_server.exe lowers a standing train's state: "Включен" 480 s after it
 // stopped, "Холодный" 1 200 s after (0x40DCDC, live capture 2026-11-05).
 constexpr double warm_after = 480.0;
@@ -210,6 +213,7 @@ struct GameServer::User {
     std::u16string nick;
     std::string address;
     bool console = false;      // logged in as the dispatcher's console (0x4500)
+    net::RadioZone radio_zone; // a dispatcher's, his console's (net/voice.hpp); none: the whole route
     ConnectionId connection{}; // 0: not connected
     bool playing = false;      // has the snapshot
     bool played = false;       // had it once: may come back with no train (RTS +92 bit 1)
@@ -292,7 +296,8 @@ struct GameServer::Train {
     // player's openRTS", given again, the server took it).
     std::optional<bool> run_choice;
     std::unique_ptr<trainplugin::LegacyDriver> dlls;
-    double next_pos = 0.0; // the server's clock: its next train_pos
+    double next_pos = 0.0;    // the server's clock: its next train_pos
+    double next_motion = 0.0; // and its next fast motion (a train it runs)
     // Its cabs the server's helpers are in (helper_input watch, the
     // engineer of a train the server runs too): until when (the server's
     // clock); the cab's and the libraries' sound triggers since the cab was
@@ -1767,7 +1772,11 @@ void GameServer::closed(const ConnectionId connection) {
     if (!user || user->connection != connection) return;
     impl.note(trf("user %s left", utf8(user->nick).c_str()));
     std::erase_if(impl.shown_ways, [&](const auto& shown) { return shown.first.first == user->id; });
+    const bool console = user->console;
+    user->radio_zone = {};
     user->connection = 0;
+    // The consoles' list of the dispatchers' radio zones without his.
+    if (console) send_radio_zones();
     user->playing = false;
     user->position.reset();
     user->udp_token = 0;
@@ -1876,6 +1885,7 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         user->playing = false;
         user->away_told = 0;
         user->console = console;
+        user->radio_zone = {};
         // Another program may log in under the name: it says hello again.
         user->openrts = false;
         impl.by_connection[connection] = user->id;
@@ -1898,6 +1908,8 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
             // The chat's last lines (net/voice.hpp); it asks for the world at once.
             for (const auto& line : impl.chat_history) transport_.send(connection, line);
             if (options_.voice && impl.recorder.on()) transport_.send(connection, recording_notice());
+            // The dispatchers' radio zones (its own comes from it next).
+            send_radio_zones(user);
             return;
         }
 
@@ -1991,6 +2003,18 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         }
         if (++user->voice_count > voice_most) return;
         relay_voice(*user, std::move(*frame));
+        return;
+    }
+    // A dispatcher's radio zone (net/voice.hpp), from his console: kept,
+    // and every console told.
+    if (id == P(Package::openrts_radio_zone)) {
+        auto zone = net::decode_radio_zone(body);
+        if (!zone || !user->console || user->radio_zone == *zone) return;
+        user->radio_zone = std::move(*zone);
+        const auto nick = utf8(user->nick);
+        impl.note(user->radio_zone.circles.empty() ? trf("radio zone of dispatcher %s: the whole route", nick.c_str())
+                                                    : trf("radio zone of dispatcher %s: %zu circles", nick.c_str(), user->radio_zone.circles.size()));
+        send_radio_zones();
         return;
     }
 
@@ -4097,7 +4121,12 @@ void GameServer::step_own_trains(const double dt) {
             t->record.stands = true;
             t->stood_at = impl.now;
         }
-        if ((moving || was_moving) && options_.fast_positions) {
+        // At most motion_every apart while it moves (this runs at the
+        // server's tick, some 60-90 times a second in its window: until
+        // 2026-12-12 every tick, the same place again and again to every
+        // player, the most of its traffic), and at once when it stops.
+        if ((moving || was_moving) && options_.fast_positions && (!moving || impl.now >= t->next_motion)) {
+            t->next_motion = impl.now + motion_every;
             net::OpenrtsMotion m;
             m.train = t->record.id;
             // Rounded: the clock is a sum of 0.05 s steps, 0.35 is 0.34999..., cut
@@ -7003,7 +7032,18 @@ void GameServer::relay_voice(User& speaker, net::VoiceFrame frame) {
         std::uint32_t distance = net::voice_no_distance;
         std::optional<net::VoicePlace> place;
         if (speaker.console || other.console) {
-            if (!frame.aloud) level = net::dispatcher_voice_level();
+            // Within the dispatcher's radio zone alone (his console's, none:
+            // everywhere); two dispatchers hear each other everywhere.
+            bool reached = true;
+            if (!(speaker.console && other.console)) {
+                const auto& dispatcher = speaker.console ? speaker : other;
+                const auto& player = speaker.console ? other : speaker;
+                if (!dispatcher.radio_zone.circles.empty()) {
+                    const auto at = player.place();
+                    reached = at && net::in_radio_zone(dispatcher.radio_zone, at->tile_x, at->tile_z, at->x, at->z);
+                }
+            }
+            if (!frame.aloud && reached) level = net::dispatcher_voice_level();
         } else if (const auto to = other.where(); from && to) {
             const double d = std::hypot(from->x - to->x, from->z - to->z);
             distance = static_cast<std::uint32_t>(std::lround((std::min)(d, 4.0e9)));
@@ -7056,6 +7096,20 @@ void GameServer::relay_voice(User& speaker, net::VoiceFrame frame) {
                       static_cast<unsigned>(speaker.talk_heard)));
         speaker.talk_frames = speaker.talk_heard = 0;
     }
+}
+
+void GameServer::send_radio_zones(const User* to) {
+    auto& impl = *impl_;
+    std::vector<net::DispatcherZone> zones;
+    for (const auto& [_, user] : impl.users)
+        if (user.console && user.connection) zones.push_back({.nick = user.nick, .zone = user.radio_zone});
+    const auto bytes = framed(P(Package::openrts_radio_zones), net::encode_radio_zones(zones));
+    if (to) {
+        if (to->connection) transport_.send(to->connection, bytes);
+        return;
+    }
+    for (const auto& [_, user] : impl.users)
+        if (user.console && user.connection) transport_.send(user.connection, bytes);
 }
 
 // The server's line in the chat to one who comes: the voice is recorded.

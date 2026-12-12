@@ -187,6 +187,13 @@ constexpr float direct_bore = 16.0f;       // mm (200 mm²)
 // the head and 1.6 at the tail, was 0.1 and 0.9; the cylinders full all the
 // same, the front by the wave).
 constexpr float emergency_bore = 12.0f;    // mm
+// The ЭПК tripped (ЭПК-150, 153А): its exhaust opens the pipe at the engine
+// to the atmosphere, an orifice of this bore, mm, the driver's valve feeding
+// on as it stands. Sized so that II's relay at its most (relay_feed) holds
+// the pipe at about 2.25 atm against it (testers 2026-12-10: 2.0-2.5 in I,
+// II and IV, the ЭПК's exhaust lets it no higher; III, V, VI to nothing).
+// Until then the ЭПК vented the pipe as VI does, the valve's feed cut off.
+constexpr float epk_bore = 26.5f;          // mm
 
 // I held a second or two (testers' note 2026-12-06 on the 394): the pipe at
 // the engine rises over where it stood by at most this, MPa, by the train's
@@ -442,13 +449,20 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 }
                 air_[i].accelerator -= h;
             }
+            // The ЭПК's exhaust (epk_bore), the valve below feeding on.
+            if (i < demands.size() && demands[i].epk_vent && car.definition && car.definition->engine)
+                flow[i] -= (std::min)(orifice_flow(car.pipe, epk_bore) * h, car.pipe * volume[i]);
             // The driver's valve of a locomotive working the pipe (395 relay).
             if (car.definition && car.definition->engine && i < inputs.has_controller->size() &&
                 (*inputs.has_controller)[i] && demands[i].equalising >= 0.0f) {
                 const auto& d = demands[i];
                 const float vmr = reservoir_volume(*car.definition->engine);
                 auto& held = air_[i];
-                if (d.pipe_direct && !d.emergency) {
+                // I: its wide channel feeds nothing while the ЭПК vents: the
+                // pipe no higher than in II (testers 2026-12-10: in I and II
+                // about the same, the ЭПК's exhaust holds it at 2.0-2.5).
+                const bool direct = d.pipe_direct && !d.epk_vent;
+                if (direct && !d.emergency) {
                     if (held.direct_held < 0.0f) {
                         held.direct_held = 0.0f;
                         held.direct_base = car.pipe;
@@ -464,7 +478,7 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                     // main reservoir (the 394's and 395's I), the relay opens
                     // after it; else after the УР (or the space in II).
                     const float relay_target =
-                        d.pipe_direct ? (std::max)(d.equalising, car.main_reservoir) : d.equalising;
+                        direct ? (std::max)(d.equalising, car.main_reservoir) : d.equalising;
                     float q = relay_gain * (relay_target - car.pipe);
                     q = std::clamp(q, -relay_vent, relay_feed);
                     // Feeding needs the main reservoir above the pipe, and
@@ -474,7 +488,7 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                     // The relay holds the pipe at the УР: no overshoot in a sub-step.
                     const float most = (relay_target - car.pipe) * volume[i];
                     q = q > 0.0f ? (std::min)(q * h, (std::max)(most, 0.0f)) : (std::max)(q * h, (std::min)(most, 0.0f));
-                    if (d.pipe_direct && car.main_reservoir > car.pipe) {
+                    if (direct && car.main_reservoir > car.pipe) {
                         // I: the wide channel holds the pipe up (the relay
                         // lets nothing out) and fills it from the main
                         // reservoir, at most till the two stand equal.
@@ -587,7 +601,8 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             // down the train again and again (testers 2026-12-05: on the move
             // the train went into emergency by itself, then the pipe never
             // charged past 2-3 atm at the tail in II).
-            const bool asked = i < inputs.has_controller->size() && (*inputs.has_controller)[i] && demands[i].emergency;
+            const bool asked = i < inputs.has_controller->size() && (*inputs.has_controller)[i] &&
+                               (demands[i].emergency || demands[i].epk_vent);
             if (!a.emergency && asked && !a.asked) {
                 a.emergency = true;
                 cause = Cause::valve;
@@ -746,6 +761,7 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
     // The valves' feed over the step (the cab's air sounds).
     for (std::size_t i = 0; i < n; ++i) cars[i].valve_feed = dt > 0.0f ? fed[i] / dt : 0.0f;
     for (std::size_t i = 0; i < n; ++i) cars[i].distributor_channel = air_[i].channel;
+    for (std::size_t i = 0; i < n; ++i) cars[i].ep_pressure = air_[i].ep_chamber;
     for (std::size_t i = 0; i < n; ++i) cars[i].control = air_[i].type == DistributorKind::vr483 ? air_[i].reference : cars[i].auxiliary;
 }
 

@@ -6,8 +6,12 @@
 // docs/reverse/cab-screens.md). This lays them out; the renderer draws them.
 
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include <glm/vec2.hpp>
@@ -16,6 +20,8 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/dllhost/protocol.hpp>
 #include <openrts/formats/cab_description.hpp>
+
+#include "screen_glyphs.hpp"
 
 namespace openrts::viewer {
 
@@ -42,7 +48,9 @@ struct ScreenPlane {
 class CabScreens {
 public:
     // `cab_file`: the cab shape; texture names are relative to its folder.
-    CabScreens(const formats::CabDescription& cab, const core::VirtualPath& cab_file);
+    // `vfs`: where a label's font image is read when the label shows a
+    // character the font lacks (screen_glyphs.hpp); null: none read.
+    CabScreens(const formats::CabDescription& cab, const core::VirtualPath& cab_file, const core::Vfs* vfs = nullptr);
 
     [[nodiscard]] bool empty() const noexcept { return screens_.empty(); }
     // `state`: the DLL's output for the cab's car; null: the .sd's initial
@@ -100,9 +108,20 @@ private:
         const formats::CabScreen* source{}; // its own objects, or the ReferenceScreen's
         std::vector<Object> objects;
     };
+    // How a label draws `c` (glyph_pieces): what the alphabet lists as it is,
+    // characters with a stand-in looked up on the font image.
+    const std::vector<GlyphPiece>& glyph(const formats::ScreenObject& def, const core::VirtualPath& texture, float u0, float v0,
+                                         char32_t c);
+
     const formats::CabDescription* cab_;
+    const core::Vfs* vfs_ = nullptr;
     std::vector<Screen> screens_;
     std::vector<LabelSeen> labels_seen_;
+    // Font images by texture, read the first time a label needs one; null: unreadable.
+    std::unordered_map<std::string, std::shared_ptr<const GlyphImage>> fonts_;
+    // The stand-ins worked out: by label, texture, its UV corner and character.
+    std::map<std::tuple<const void*, std::string, float, float, char32_t>, std::vector<GlyphPiece>> glyphs_;
+    std::vector<GlyphPiece> one_glyph_;
 };
 
 } // namespace openrts::viewer

@@ -18,6 +18,8 @@
 #include <openrts/renderer/lightning.hpp>
 #include <openrts/renderer/terrain_renderer.hpp>
 #include <openrts/renderer/webgpu_texture.hpp>
+#include <openrts/assets/texture.hpp>
+#include <openrts/formats/block_compression.hpp>
 #include <openrts/renderer/screen_quads.hpp>
 #include <openrts/renderer/auto_exposure.hpp>
 #include <openrts/renderer/motion_vectors.hpp>
@@ -59,6 +61,7 @@
 #include "frame_limiter.hpp"
 #include "graphics_presets_ui.hpp"
 #include "sound_extras_ui.hpp"
+#include "sound_mixer.hpp"
 #include "graphics_settings.hpp"
 #include "weather_cycle.hpp"
 #include <openrts/renderer/gpu_pass_timer.hpp>
@@ -927,6 +930,9 @@ struct PanelState {
     bool vsync_optional = false;
     int fps_limit = 0; // 0: none, else 30..500
     double game_fps = 0.0; // the map editor: its game picture's frames a second (0: the window's)
+    // Another window in front or minimised: the frames held to 30 a second
+    // (the counter and the perf lines say so: such a 30 read as a slowdown).
+    bool background = false;
     bool gpu_timing = false;
     renderer::VideoMemory video_memory; // the card's memory, read twice a second
     audio::AudioEngine* sound = nullptr;
@@ -1143,12 +1149,23 @@ struct ClockControls {
 
 #ifdef OPENRTS_HAS_IMGUI
 class DebugOverlay {
+    // The route's picture (its load.ace) under the loading screen: made at
+    // its first frame, let go when the screen's fade is over.
+    struct LoadingPicture {
+        std::string path; // its virtual path
+        renderer::WgpuTexture texture;
+        WGPUTextureView view = nullptr;
+        ImVec2 size{};
+        bool tried = false; // made, or failed, for `path`
+    };
+
 public:
     // own_pass: drawn in a pass of its own, without the scene's depth and
     // multisampling (the HDR frame; VR, where it goes over the window's
     // mirror of the headset).
     DebugOverlay(GLFWwindow* window, const WGPUDevice device, const WGPUTextureFormat target_format, const bool menu, const bool own_pass,
-                 const bool editor = false) {
+                 const bool editor = false)
+        : device_(device) {
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
         // The map editor's windows dock (docs/editor.md); its layout is a
@@ -1183,6 +1200,7 @@ public:
     }
 
     ~DebugOverlay() {
+        if (picture_.view) wgpuTextureViewRelease(picture_.view);
         if (initialized_) ImGui_ImplWGPU_Shutdown();
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
@@ -1197,13 +1215,14 @@ public:
 
     // A frame of the loading screen while the viewer starts, before the
     // scene's own: `title` (the route and the train, may be empty) and
-    // `stage` (English, for tr()) under an empty bar.
-    void build_startup(const std::string& title, const char* stage) const {
-        ImGui_ImplWGPU_NewFrame();
+    // `stage` (English, for tr()) under an empty bar, over the route's
+    // `picture` (SceneLoading::picture).
+    void build_startup(const std::string& title, const std::string& picture, const core::Vfs* vfs, const char* stage) const {
+        new_frame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         ImGuizmo::BeginFrame();
-        draw_loading_screen({.done = false, .progress = 0.0f, .stage = stage, .title = title});
+        draw_loading_screen({.done = false, .progress = 0.0f, .stage = stage, .title = title}, loading_picture(vfs, picture));
         ImGui::Render();
     }
 
@@ -1218,7 +1237,7 @@ public:
                PanelState& panel,
                editor::Host* host = nullptr,
                const editor::FrameState* game = nullptr) const {
-        ImGui_ImplWGPU_NewFrame();
+        new_frame();
         ImGui_ImplGlfw_NewFrame();
         // In the mouse lock the panels get no mouse: the hidden cursor is
         // nowhere for them (on_cursor_moved does not pass its moves on).
@@ -1248,6 +1267,91 @@ public:
     }
 
 private:
+    // The backend's frame. Its bind groups of images are kept by the view's
+    // address until it drops them all: a picture let go, they go (they hold
+    // its memory, and a new view at the same address would show the old
+    // picture); remade at the next draw.
+    void new_frame() const {
+        if (std::exchange(drop_image_bind_groups_, false)) ImGui_ImplWGPU_InvalidateDeviceObjects();
+        ImGui_ImplWGPU_NewFrame();
+    }
+
+    // The picture of `path` for the loading screen, made at its first ask;
+    // nullptr when there is none or it could not be read.
+    const LoadingPicture* loading_picture(const core::Vfs* vfs, const std::string& path) const {
+        if (path.empty() || !vfs) return nullptr;
+        if (picture_.path != path) {
+            drop_picture();
+            picture_.path = path;
+        }
+        if (!picture_.tried) {
+            picture_.tried = true;
+            make_picture(*vfs);
+        }
+        return picture_.view ? &picture_ : nullptr;
+    }
+
+    void make_picture(const core::Vfs& vfs) const {
+        const auto path = core::VirtualPath::parse(picture_.path);
+        if (!path) return;
+        const auto image = assets::load_texture_image(vfs, *path);
+        if (!image.ok() || image.image->width == 0 || image.image->height == 0) {
+            std::cerr << trf("loading screen: %s not read: %s", picture_.path.c_str(), image.error.c_str()) << '\n';
+            return;
+        }
+        // Level 0 as RGBA8 (decoded from its blocks when it kept none).
+        const auto& ace = *image.image;
+        std::vector<std::uint8_t> decoded;
+        const std::vector<std::uint8_t>* pixels = &ace.pixels;
+        if (ace.pixels.empty()) {
+            if (!ace.blocks.empty())
+                decoded = formats::decode_blocks(ace.block_format, ace.width, ace.height, ace.blocks[0].data(), ace.blocks[0].size());
+            else if (!ace.bc1.empty())
+                decoded = formats::decode_blocks(formats::BlockFormat::bc1, ace.width, ace.height, ace.bc1[0].data(), ace.bc1[0].size());
+            pixels = &decoded;
+        }
+        if (pixels->size() != std::size_t{ace.width} * ace.height * 4) return;
+        auto uploaded = renderer::upload_rgba8_texture(device_, {.width = ace.width, .height = ace.height, .pixels = pixels}, "loading-picture");
+        if (!uploaded.ok()) {
+            std::cerr << trf("loading screen: %s not read: %s", picture_.path.c_str(), uploaded.error.c_str()) << '\n';
+            return;
+        }
+        picture_.texture = std::move(uploaded.texture);
+        picture_.view = wgpuTextureCreateView(picture_.texture.get(), nullptr);
+        picture_.size = {static_cast<float>(ace.width), static_cast<float>(ace.height)};
+    }
+
+    void drop_picture() const {
+        if (picture_.view) {
+            wgpuTextureViewRelease(picture_.view);
+            drop_image_bind_groups_ = true;
+        }
+        picture_.view = nullptr;
+        picture_.texture = {};
+        picture_.path.clear();
+        picture_.size = {};
+        picture_.tried = false;
+    }
+
+    // The picture over the whole game view, its middle kept (another
+    // shape's edges cut), `alpha` of it over what is there.
+    static void draw_picture(const LoadingPicture& picture, const float alpha) {
+        const auto view = ui::game_view();
+        if (view.size.x <= 0.0f || view.size.y <= 0.0f || picture.size.x <= 0.0f || picture.size.y <= 0.0f) return;
+        const float view_aspect = view.size.x / view.size.y;
+        const float picture_aspect = picture.size.x / picture.size.y;
+        ImVec2 uv0{0.0f, 0.0f}, uv1{1.0f, 1.0f};
+        if (picture_aspect > view_aspect) {
+            uv0.x = 0.5f * (1.0f - view_aspect / picture_aspect);
+            uv1.x = 1.0f - uv0.x;
+        } else {
+            uv0.y = 0.5f * (1.0f - picture_aspect / view_aspect);
+            uv1.y = 1.0f - uv0.y;
+        }
+        ui::game_foreground()->AddImage(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(picture.view)), view.pos, view.bottom_right(), uv0,
+                                        uv1, IM_COL32(255, 255, 255, static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f)));
+    }
+
     void build_panels(const ViewerScene& scene,
                       const ViewerCamera& camera,
                       renderer::ModelRenderer& renderer,
@@ -1264,7 +1368,7 @@ private:
             return;
         }
         if (const auto loading = scene.loading(); !loading.done) {
-            draw_loading_screen(loading);
+            draw_loading_screen(loading, loading_picture(scene.vfs(), loading.picture));
             panel.loaded_at = -1.0;
             panel.panels_hint_until = -1.0;
             return;
@@ -1279,6 +1383,9 @@ private:
                 const float alpha = left * left * (3.0f - 2.0f * left);
                 ui::game_foreground()->AddRectFilled(ui::game_view().pos, ui::game_view().bottom_right(),
                                                      IM_COL32(22, 24, 29, static_cast<int>(alpha * 255.0f)));
+                if (picture_.view) draw_picture(picture_, alpha * loading_picture_alpha);
+            } else if (picture_.view) {
+                drop_picture();
             }
         }
         if (panel.paused && !editor) {
@@ -2159,11 +2266,16 @@ private:
             if (panel.sound) {
                 float volume = panel.sound->volume();
                 ImGui::SetNextItemWidth(220.0f);
-                if (slider_with_input(tr("Sound volume"), &volume, 0.0f, 1.0f, "%.2f", "%.2f")) {
+                if (slider_with_input(tr("Overall sound volume"), &volume, 0.0f, 1.0f, "%.2f", "%.2f")) {
                     panel.sound->set_volume(volume);
                     remember("volume", std::to_string(volume)); // the next run starts with it
                 }
                 ImGui::TextDisabled(tr("%zu voices, %zu heard"), panel.sound->active_voices(), panel.sound->audible_voices());
+                // The mixer: each kind of sound's volume under the overall one.
+                if (ImGui::TreeNodeEx(tr("Mixer: the volume of each kind of sound"), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    draw_sound_mixer(panel.sound, false, 220.0f);
+                    ImGui::TreePop();
+                }
                 int quiet = static_cast<int>(background_sound());
                 const char* choices[] = {tr("plays as in front"), tr("quieter"), tr("silent")};
                 ImGui::SetNextItemWidth(220.0f);
@@ -2301,45 +2413,96 @@ private:
     // one sees (the Controls tab, the Scene section folded).
     // The start's loading screen over the whole window. The scene is drawn
     // under it all the same: its models and textures go to the GPU and its
-    // pipelines are made meanwhile.
-    static void draw_loading_screen(const SceneLoading& loading) {
+    // pipelines are made meanwhile. With the route's picture (its load.ace,
+    // as RTS shows it) the picture fills it and the loading is a dark strip
+    // at the bottom (the testers' choice, 2026-12-12); without one, the
+    // texts and the bar in the middle of the dark.
+    static void draw_loading_screen(const SceneLoading& loading, const LoadingPicture* picture) {
         // Over the game's picture (the window, or the map editor's panel).
         const auto view = ui::game_view();
         const auto display = view.size;
         auto* list = ui::game_foreground();
         list->AddRectFilled(view.pos, view.bottom_right(), IM_COL32(22, 24, 29, 255));
-        const auto centred = [&](ImFont* font, const float size, const float y, const ImU32 colour, const char* text) {
-            const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
-            list->AddText(font, size, view.offset((display.x - extent.x) * 0.5f, y), colour, text);
-        };
         ImFont* normal = ImGui::GetFont();
         const float normal_size = ImGui::GetFontSize();
         ImFont* big = title_font() ? title_font() : normal;
         const float big_size = title_font() ? title_font()->FontSize : normal_size * 2.0f;
         ImFont* medium = large_font() ? large_font() : normal;
         const float medium_size = large_font() ? large_font()->FontSize : normal_size * 1.3f;
-        const float middle = display.y * 0.5f;
-        centred(big, big_size, middle - big_size - 48.0f, IM_COL32(230, 235, 242, 255), tr("Loading"));
-        if (!loading.title.empty()) centred(medium, medium_size, middle - 36.0f, IM_COL32(200, 206, 216, 255), loading.title.c_str());
-        // The bar.
-        const float width = (std::min)(display.x * 0.5f, 640.0f);
-        const ImVec2 from = view.offset((display.x - width) * 0.5f, middle + 4.0f);
-        const ImVec2 to{from.x + width, from.y + 10.0f};
-        list->AddRectFilled(from, to, IM_COL32(43, 48, 59, 255), 5.0f);
+        constexpr ImU32 heading_colour = IM_COL32(230, 235, 242, 255);
+        constexpr ImU32 title_colour = IM_COL32(200, 206, 216, 255);
+        constexpr ImU32 stage_colour = IM_COL32(140, 148, 163, 255);
+        const char* heading = tr("Loading");
+        const char* title = loading.title.empty() ? nullptr : loading.title.c_str();
+        const char* stage = loading.stage && *loading.stage ? tr(loading.stage) : nullptr;
         const float share = std::clamp(loading.progress, 0.0f, 1.0f);
-        if (share > 0.0f) list->AddRectFilled(from, {from.x + width * share, to.y}, IM_COL32(92, 148, 230, 255), 5.0f);
-        if (loading.stage && *loading.stage) centred(normal, normal_size, to.y + 14.0f, IM_COL32(140, 148, 163, 255), tr(loading.stage));
+        const auto bar = [&](const ImVec2 from, const float width) {
+            const ImVec2 to{from.x + width, from.y + 10.0f};
+            list->AddRectFilled(from, to, IM_COL32(43, 48, 59, 255), 5.0f);
+            if (share > 0.0f) list->AddRectFilled(from, {from.x + width * share, to.y}, IM_COL32(92, 148, 230, 255), 5.0f);
+        };
+        if (picture) {
+            draw_picture(*picture, loading_picture_alpha);
+            const float side = (std::max)(24.0f, display.x * 0.042f);
+            const float width = (std::max)(display.x - 2.0f * side, 1.0f);
+            // From the bottom up: the stage and the share under the bar,
+            // "Loading" and the title over it (the title on lines of its own
+            // when the two do not fit one).
+            char percent[16] = "";
+            if (share > 0.0f) std::snprintf(percent, sizeof percent, "%d %%", static_cast<int>(share * 100.0f + 0.5f));
+            const float percent_width = normal->CalcTextSizeA(normal_size, FLT_MAX, 0.0f, percent).x;
+            const float stage_wrap = (std::max)(width - percent_width - 24.0f, 1.0f);
+            const float stage_height = stage ? normal->CalcTextSizeA(normal_size, FLT_MAX, stage_wrap, stage).y : normal_size;
+            const float stage_y = display.y - (std::max)(24.0f, display.y * 0.04f) - stage_height;
+            const float bar_y = stage_y - 12.0f - 10.0f;
+            const float heading_width = big->CalcTextSizeA(big_size, FLT_MAX, 0.0f, heading).x;
+            constexpr float gap = 28.0f;
+            const float title_width = title ? medium->CalcTextSizeA(medium_size, FLT_MAX, 0.0f, title).x : 0.0f;
+            const bool one_line = !title || heading_width + gap + title_width <= width;
+            const float title_height = title && !one_line ? medium->CalcTextSizeA(medium_size, FLT_MAX, width, title).y : 0.0f;
+            const float title_y = bar_y - 18.0f - title_height;
+            const float heading_y = (one_line ? bar_y - 18.0f : title_y - 6.0f) - big_size;
+            // The strip: clear above, dark from a little over "Loading" down.
+            constexpr ImU32 clear = IM_COL32(12, 13, 16, 0), dark = IM_COL32(12, 13, 16, 225);
+            const float solid = heading_y - 24.0f;
+            list->AddRectFilledMultiColor(view.offset(0.0f, solid - 120.0f), view.offset(display.x, solid), clear, clear, dark, dark);
+            list->AddRectFilled(view.offset(0.0f, solid), view.bottom_right(), dark);
+            list->AddText(big, big_size, view.offset(side, heading_y), heading_colour, heading);
+            if (title && one_line)
+                list->AddText(medium, medium_size, view.offset(side + heading_width + gap, heading_y + (big_size - medium_size) * 0.75f), title_colour, title);
+            else if (title)
+                list->AddText(medium, medium_size, view.offset(side, title_y), title_colour, title, nullptr, width);
+            bar(view.offset(side, bar_y), width);
+            if (stage) list->AddText(normal, normal_size, view.offset(side, stage_y), stage_colour, stage, nullptr, stage_wrap);
+            if (*percent) list->AddText(normal, normal_size, view.offset(side + width - percent_width, stage_y), stage_colour, percent);
+            return;
+        }
+        const auto centred = [&](ImFont* font, const float size, const float y, const ImU32 colour, const char* text) {
+            const auto extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+            list->AddText(font, size, view.offset((display.x - extent.x) * 0.5f, y), colour, text);
+        };
+        const float middle = display.y * 0.5f;
+        centred(big, big_size, middle - big_size - 48.0f, heading_colour, heading);
+        if (title) centred(medium, medium_size, middle - 36.0f, title_colour, title);
+        const float width = (std::min)(display.x * 0.5f, 640.0f);
+        bar(view.offset((display.x - width) * 0.5f, middle + 4.0f), width);
+        if (stage) centred(normal, normal_size, middle + 4.0f + 10.0f + 14.0f, stage_colour, stage);
     }
 
     // The frame rate in the screen's top right corner (the panel's "FPS on
     // screen"), whether the panel shows or not.
     static void draw_fps_counter(const PanelState& panel) {
         if (!panel.fps_counter) return;
-        char text[64];
+        char text[160];
         // The map editor: the game picture's rate, not its windows'.
         const double fps = panel.game_fps > 0.0 ? panel.game_fps : panel.stats.fps();
         const double ms = panel.game_fps > 0.0 ? 1000.0 / panel.game_fps : panel.stats.average_ms();
-        std::snprintf(text, sizeof text, "%.0f FPS  %.1f ms", fps, ms);
+        // In the background the frames are held to 30 (a screenshot tool or
+        // another window in front): said, not taken for a slowdown.
+        if (panel.background)
+            std::snprintf(text, sizeof text, "%.0f FPS  %.1f ms  %s", fps, ms, trf("(in the background: at most %d)", background_fps_limit).c_str());
+        else
+            std::snprintf(text, sizeof text, "%.0f FPS  %.1f ms", fps, ms);
         auto* list = ui::game_foreground();
         const auto size = ImGui::CalcTextSize(text);
         const auto view = ui::game_view();
@@ -2529,8 +2692,14 @@ private:
 
     static void load_font() { ui::load_fonts(); }
 
+    // How bright the route's picture shows on the loading screen (over its dark).
+    static constexpr float loading_picture_alpha = 0.85f;
+
     std::string layout_file_; // ImGui keeps the pointer until the context goes
     bool initialized_ = false;
+    WGPUDevice device_ = nullptr;
+    mutable LoadingPicture picture_;
+    mutable bool drop_image_bind_groups_ = false;
 };
 #endif
 
@@ -4044,6 +4213,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
             glfwWindowHint(GLFW_MAXIMIZED, placement.maximized ? GLFW_TRUE : GLFW_FALSE);
         }
+    } else if (options.capture_size) {
+        placement.width = options.capture_size->first;
+        placement.height = options.capture_size->second;
     }
     const Window window(placement.width, placement.height, options.title.c_str());
     if (!window.get()) return exit_code::window_failed;
@@ -4144,6 +4316,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // with it, not white as Windows leaves a window not yet drawn (it
     // dazzled, 2026-11-20). `stage`: English, for tr().
     const std::string startup_title = scene.loading().title;
+    const std::string startup_picture = scene.loading().picture;
     const auto startup_frame = [&](const char* stage) {
         glfwPollEvents();
         int width = 0, height = 0;
@@ -4152,7 +4325,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         surface.resize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
         const auto texture = surface.acquire();
         if (!texture) return;
-        overlay.build_startup(startup_title, stage);
+        overlay.build_startup(startup_title, startup_picture, scene.vfs(), stage);
         const auto view = wgpuTextureCreateView(texture, nullptr);
         const auto encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
         constexpr glm::vec4 dark{22.0f / 255.0f, 24.0f / 255.0f, 29.0f / 255.0f, 1.0f};
@@ -4306,6 +4479,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             sound.reset();
         } else {
             sound->set_volume(options.sound_volume);
+            apply_sound_mixer(*sound);
         }
     }
 
@@ -4487,8 +4661,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             panel.effects.shadow_softness = std::clamp(softness, 0.5f, 4.0f);
         }
     }
-    if (options.effects) {
-        const auto& list = *options.effects;
+    // An --effects list into the panel's effects (also --effects-later's,
+    // in the loop).
+    const auto apply_effects = [&panel](const std::string& list) {
         const auto has = [&](const char* name) { return list.find(name) != std::string::npos; };
         panel.effects.shadows = has("shadows");
         panel.effects.clustered_lights = has("clusters");
@@ -4524,7 +4699,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             panel.taa_scale = list[at + 4] - '0';
         if (const auto at = list.find("taa-view"); at != std::string::npos && at + 8 < list.size())
             panel.taa_view = std::clamp(list[at + 8] - '0', 0, 4);
-    }
+    };
+    if (options.effects) apply_effects(*options.effects);
     if (const auto scale = remembered("effect_taa_scale"); scale && !options.effects) panel.taa_scale = std::clamp(std::atoi(scale->c_str()), 0, 4);
     // DLSS's mode (effect_dlaa "1": DLAA, as v0.43 kept it).
     if (const auto mode = remembered("effect_dlss")) {
@@ -4553,17 +4729,23 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     StageTimes stages{};
     std::unique_ptr<std::ofstream> frame_log;
     const double frame_log_start = glfwGetTime();
+    auto effects_later = options.effects_later;
     if (!options.frame_log.empty()) {
         frame_log = std::make_unique<std::ofstream>(std::filesystem::path(std::u8string(options.frame_log.begin(), options.frame_log.end())));
         *frame_log << "t,frame_ms";
         for (const auto* name : frame_stage_names) *frame_log << ',' << name;
-        *frame_log << ",gpu_ms,lights,lamp_shadows,instances,ray_shadows_ms,ray_sky_ms,ray_sky_denoise_ms\n";
+        *frame_log << ",gpu_ms,lights,lamp_shadows,instances,ray_shadows_ms,ray_sky_ms,ray_sky_denoise_ms,ray_reflect_ms,light_cache_ms\n";
     }
     FovKeys fov_keys;
     double last_time = glfwGetTime();
     // Every 10 s the frame's breakdown goes to the console (openrts.log when
     // the menu runs the game): what a frame waits on, without the panel.
     double perf_at = last_time + 10.0;
+    // After the rays' textures are made again (a setting, the frame's size),
+    // the GPU's passes every second for 15 s: what the switch costs.
+    std::uint32_t ray_textures_seen = 0;
+    double ray_burst_until = 0.0;
+    double ray_burst_at = 0.0;
     DiscordStatus discord(options.discord && !capture);
     double scripted_save_loaded_at = -1.0; // --save-game-after, --save-view-after
     bool scripted_view_saved = false;
@@ -4730,6 +4912,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             false;
 #endif
         limiter.set(vr_paced ? 0 : frame_limit(options.editor ? editor_fps : panel.fps_limit, !loading.done, background));
+        panel.background = background && !vr_paced && loading.done;
         limiter.wait();
         stage_clock.start();
 #ifdef OPENRTS_HAS_IMGUI
@@ -4779,6 +4962,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         input.skip_motion = false;
         const double now = glfwGetTime();
         pad_frame(window.get(), game_pad, input, now);
+        if (effects_later && now - frame_log_start >= effects_later->first) {
+            apply_effects(effects_later->second);
+            std::fprintf(stderr, "[test] effects %s at %.2f s\n", effects_later->second.c_str(), now - frame_log_start);
+            effects_later.reset();
+        }
         if (!panel.window_mode_fixed) {
             // Alt+Enter: the window, or the full screen kind chosen last.
             const auto down = [&window](const int key) { return key_down(window.get(), key); };
@@ -4834,6 +5022,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 *frame_log << ',';
                 if (const auto filter = static_cast<std::size_t>(renderer::GpuPass::ray_sky_denoise); gpu_times.frames > 0 && gpu_times.seen[filter])
                     *frame_log << gpu_times.ms[filter] / gpu_times.frames;
+                // The reflections by rays, then the light kept in the world (as above).
+                for (const auto pass : {renderer::GpuPass::ray_reflect, renderer::GpuPass::light_cache}) {
+                    *frame_log << ',';
+                    if (const auto at = static_cast<std::size_t>(pass); gpu_times.frames > 0 && gpu_times.seen[at])
+                        *frame_log << gpu_times.ms[at] / gpu_times.frames;
+                }
                 *frame_log << '\n';
             }
             panel.stats.add(now - last_time, stages, gpu_times);
@@ -6450,6 +6644,22 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 }
             }
         }
+        if (const auto made = effects.stats().ray_textures_made; made != ray_textures_seen) {
+            // Not the first time (the start).
+            if (ray_textures_seen != 0) {
+                ray_burst_until = now + 15.0;
+                ray_burst_at = now + 1.0;
+            }
+            ray_textures_seen = made;
+        }
+        if (!capture && !options.menu && panel.gpu_timing && now < ray_burst_until && now >= ray_burst_at) {
+            std::cout << "perf gpu " << static_cast<int>(now - ray_burst_until + 15.0 + 0.5) << " s after the rays' textures were made: "
+                      << static_cast<int>(panel.stats.fps() + 0.5) << " fps"
+                      << (panel.background ? " " + trf("(in the background: at most %d)", background_fps_limit) : std::string())
+                      << ", frame " << panel.stats.gpu_frame_ms() << " ms; "
+                      << panel.stats.gpu_report() << std::endl;
+            ray_burst_at = now + 1.0;
+        }
         if (!capture && !options.menu && now >= perf_at) {
             perf_at = now + 10.0;
             if (const auto& memory = panel.video_memory; memory.known) {
@@ -6467,7 +6677,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 if (static_cast<FrameStage>(i) != FrameStage::wait) work += times[i];
             const auto gpu = renderer.stats();
             const auto effect_stats = effects.stats();
-            std::cout << "perf: " << static_cast<int>(panel.stats.fps() + 0.5) << " fps, " << panel.stats.average_ms() << " ms avg, "
+            std::cout << "perf: " << static_cast<int>(panel.stats.fps() + 0.5) << " fps"
+                      << (panel.background ? " " + trf("(in the background: at most %d)", background_fps_limit) : std::string()) << ", "
+                      << panel.stats.average_ms() << " ms avg, "
                       << panel.stats.worst_ms() << " ms worst; cpu work " << work << " ms:";
             for (std::size_t i = 0; i < frame_stage_count; ++i) std::cout << ' ' << frame_stage_names[i] << ' ' << times[i];
             std::cout << "; gpu main pass " << (panel.gpu_timing ? panel.stats.gpu_ms() : -1.0) << " ms; " << gpu.instances

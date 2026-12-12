@@ -441,7 +441,13 @@ the ППТ `BR_PPTID` off and air in the main reservoir).
   - the КПТ, the 334, the buttons;
   - the train DLLs' bits (§5).
 
-  With `BR_MODE` 1 they go to every slave's `BRAKES` too.
+  With `BR_MODE` 1 the devices' commands (the handle, the КПТ, the 334,
+  the buttons) go to every slave's `BRAKES` too. The bits a train's DLL
+  writes into a car's own `BRAKES` stay that car's: each car builds its
+  EP pressure from its own `var + 32` (CONFIRMED, 2026-12-12, and by a run
+  under RTS's air: an ЭП2Д braking by its trailer cars at 34.9 km/h, its
+  head and trailer cars' independent brakes to 4.3 atm, its motor cars'
+  at 0 and their electric brake on).
 - **Pressure:** §9; into IndependentBrakeValue (`BR_MODE` 1) or EPTValue.
   With `BR_MODE` 1 and an independent brake applied, the ЭПТ's bits are
   dropped.

@@ -176,6 +176,12 @@ void NetSession::send_retarder(const std::uint32_t retarder, const std::uint32_t
                       net::encode_track_object_value({.object = retarder, .index = point, .value = setting}));
 }
 
+void NetSession::send_radio_zone(const net::RadioZone& zone) {
+    radio_zone_ = zone;
+    if (radio_zone_.circles.size() > net::radio_zone_circles) radio_zone_.circles.resize(net::radio_zone_circles);
+    if (connection_ && console_) connection_->send(net::id(net::Package::openrts_radio_zone), net::encode_radio_zone(radio_zone_));
+}
+
 void NetSession::send_chat(const net::ChatMessage& message) {
     if (connection_ && chat_server()) connection_->send(net::id(net::Package::openrts_chat), net::encode_chat(message));
 }
@@ -1121,6 +1127,9 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         return;
     case P(net::Package::openrts_console_free_routes):
         if (auto free = net::decode_console_free_routes(body)) console_free_routes_ = std::move(*free);
+        return;
+    case P(net::Package::openrts_radio_zones):
+        if (auto zones = net::decode_radio_zones(body); zones && console_) radio_zones_ = std::move(*zones);
         return;
     case P(net::Package::openrts_console_approach):
         // The approach bell: a line in the log, the bell (take_approaches).

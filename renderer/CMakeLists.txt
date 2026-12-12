@@ -44,6 +44,7 @@ add_library(openrts_renderer STATIC
     src/sky_renderer.cpp
     src/sky_light.cpp
     src/native_sky.cpp
+    src/terrain_cdlod.cpp
     src/terrain_renderer.cpp
     src/terrain_grass.cpp
     src/shader_code.cpp)

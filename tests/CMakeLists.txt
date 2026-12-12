@@ -16,6 +16,14 @@ openrts_copy_wgpu_runtime(openrts_light_rings_test)
 target_link_libraries(openrts_light_rings_test PRIVATE openrts_renderer)
 add_test(NAME openrts.light_rings COMMAND openrts_light_rings_test)
 
+# Raindrops and snow on a cab's glass, not on labels laid over its walls
+# (renderer::lies_on_surface, formats::shows_through).
+add_executable(openrts_glass_labels_test glass_labels_test.cpp)
+openrts_configure_target(openrts_glass_labels_test)
+openrts_copy_wgpu_runtime(openrts_glass_labels_test)
+target_link_libraries(openrts_glass_labels_test PRIVATE openrts_renderer)
+add_test(NAME openrts.glass_labels COMMAND openrts_glass_labels_test)
+
 add_executable(openrts_pbr_material_test pbr_material_test.cpp)
 openrts_configure_target(openrts_pbr_material_test)
 target_link_libraries(openrts_pbr_material_test PRIVATE openrts_renderer)
@@ -37,6 +45,12 @@ openrts_configure_target(openrts_terrain_test)
 openrts_copy_wgpu_runtime(openrts_terrain_test)
 target_link_libraries(openrts_terrain_test PRIVATE openrts_renderer)
 add_test(NAME openrts.terrain COMMAND openrts_terrain_test)
+
+add_executable(openrts_terrain_cdlod_test terrain_cdlod_test.cpp)
+openrts_configure_target(openrts_terrain_cdlod_test)
+openrts_copy_wgpu_runtime(openrts_terrain_cdlod_test)
+target_link_libraries(openrts_terrain_cdlod_test PRIVATE openrts_renderer)
+add_test(NAME openrts.terrain_cdlod COMMAND openrts_terrain_cdlod_test)
 
 add_executable(openrts_lightning_test lightning_test.cpp)
 openrts_configure_target(openrts_lightning_test)
@@ -165,6 +179,16 @@ if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.night_textures COMMAND openrts_alternative_texture_test "${OPENRTS_TEST_ROOT}")
 endif()
 
+# Characters a cab screen's font lacks: look-alikes, I and V put together
+# from the font's Т, Н and Х (a dot font here, the КЛУБ's installed).
+add_executable(openrts_screen_glyphs_test screen_glyphs_test.cpp ../viewer/src/screen_glyphs.cpp)
+openrts_configure_target(openrts_screen_glyphs_test)
+target_link_libraries(openrts_screen_glyphs_test PRIVATE openrts_formats openrts_core)
+add_test(NAME openrts.screen_glyphs COMMAND openrts_screen_glyphs_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.screen_glyphs COMMAND openrts_screen_glyphs_test "${OPENRTS_TEST_ROOT}")
+endif()
+
 # The RTS wire format, package names and the startup snapshot (openrts_net).
 add_executable(openrts_net_test net_test.cpp)
 openrts_configure_target(openrts_net_test)
@@ -267,6 +291,7 @@ add_test(NAME openrts.world_parse COMMAND openrts_world_parse_test)
 add_executable(openrts_cargo_test cargo_test.cpp)
 openrts_configure_target(openrts_cargo_test)
 target_link_libraries(openrts_cargo_test PRIVATE openrts_formats)
+target_compile_definitions(openrts_cargo_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME openrts.cargo COMMAND openrts_cargo_test)
 
 add_executable(openrts_cargo_sim_test cargo_sim_test.cpp)
@@ -527,6 +552,11 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.ep2d_saut_permitted COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP2D-0002 mdd_EP2D_LP_01 --start on --seconds 14
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_saut_permitted.script" --klub openrts)
+    # The ЭП2Д braking by its trailer cars on openRTS's cab brakes: its motor
+    # cars keep the electric brake, as under RTS (testers 2026-12-12).
+    add_test(NAME openrts.content.ep2d_edt_trailers COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_EP2D-0181 mdd_EP2D_HP_01 mdd_EP2D_HP_02 mdd_EP2D_HP_03 mdd_EP2D_HP_04 mdd_EP2D_HP_10! mdd_EP2D_HP_09! --seconds 27
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_edt_trailers.script" --brakes openrts)
     add_test(NAME openrts.content.klub_ep1 COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP1-002 mdd_EP1-002_RTS --start on --seconds 66
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/klub_ep1.script" --klub shadow)
@@ -561,6 +591,19 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.recorder_vl85_saut_own COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_VL85-165 mdd_VL85-165a mdd_VL85-165b --start on --seconds 31
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/recorder_no_brakes_dll.script" --klub openrts --brakes openrts --brakes-dll none)
+    # A 2ТЭ116's speed recorder: no code ahead is Б, the ВК's Б on К stays
+    # (testers 2026-12-12); Brakes.dll's and openRTS's on one script.
+    add_test(NAME openrts.content.recorder_vk_white COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_2TE116-773 mdd_2te116-773a mdd_2te116-773b --start on --seconds 41
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/recorder_vk_white.script")
+    add_test(NAME openrts.content.recorder_vk_white_own COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_2TE116-773 mdd_2te116-773a mdd_2te116-773b --start on --seconds 41
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/recorder_vk_white.script" --klub openrts --brakes openrts --brakes-dll none)
+    # openRTS's brake gauges on the cab's displays the train's DLL reads:
+    # the 2ЭС6's ТЦ1 from its ТЦ2 (testers 2026-12-10).
+    add_test(NAME openrts.content.2es6_cylinder_gauges COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_2ES6-474 mdd_2ES6-474a mdd_2ES6-474b --start on --seconds 21
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/2es6_cylinder_gauges.script" --klub openrts --brakes openrts --brakes-dll none)
     add_test(NAME openrts.content.vl80s_kpd_gauges COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_VL80s-1274 vl80s-1274a vl80s-1274b --start on --seconds 10
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/vl80s_kpd_gauges.script" --klub openrts --brakes openrts --brakes-dll none)
@@ -631,7 +674,7 @@ endif()
 # doors, gets off and climbs in.
 if(OPENRTS_TEST_ROOT AND TARGET openrts_viewer)
     add_executable(openrts_engineer_test engineer_test.cpp
-        ../viewer/src/cab_view.cpp ../viewer/src/cab_screens.cpp ../viewer/src/engineer.cpp ../viewer/src/walk_rules.cpp ../viewer/src/key_layout.cpp ../viewer/src/camera.cpp)
+        ../viewer/src/cab_view.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp ../viewer/src/engineer.cpp ../viewer/src/walk_rules.cpp ../viewer/src/key_layout.cpp ../viewer/src/camera.cpp)
     openrts_configure_target(openrts_engineer_test)
     target_link_libraries(openrts_engineer_test PRIVATE openrts_assets openrts_audio openrts_formats openrts_renderer openrts_trainplugin openrts_text)
     add_test(NAME openrts.content.engineer_vl10k COMMAND openrts_engineer_test "${OPENRTS_TEST_ROOT}")
@@ -792,3 +835,11 @@ add_test(NAME openrts.world_scene COMMAND openrts_world_scene_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.world_scene COMMAND openrts_world_scene_test "${OPENRTS_TEST_ROOT}")
 endif()
+
+# The track retarders' sound (viewer/src/retarder_sounds.cpp): triggers,
+# the cars braked, openRTS's own script.
+add_executable(openrts_retarder_sounds_test retarder_sounds_test.cpp)
+openrts_configure_target(openrts_retarder_sounds_test)
+openrts_copy_wgpu_runtime(openrts_retarder_sounds_test)
+target_link_libraries(openrts_retarder_sounds_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.retarder_sounds COMMAND openrts_retarder_sounds_test)

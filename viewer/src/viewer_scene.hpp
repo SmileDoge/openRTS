@@ -279,6 +279,7 @@ struct SceneLoading {
     float progress = 1.0f;  // 0..1, never going back
     const char* stage = ""; // English, for tr()
     std::string title;      // the route and the train
+    std::string picture;    // the route's load.ace (its virtual path), as RTS shows it; "" none
 };
 
 // What the player's Discord profile says the game is doing

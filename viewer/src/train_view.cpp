@@ -62,6 +62,11 @@
 namespace openrts::viewer {
 namespace {
 
+// The Train window's passenger cars' draft gear (BrakeSettings::passenger_gear).
+[[nodiscard]] formats::DraftGear passenger_draft_gear(const int choice) noexcept {
+    return choice == 1 ? formats::DraftGear::r2p : choice == 2 ? formats::DraftGear::r5p : formats::DraftGear::file;
+}
+
 // OPENRTS_SOUND_TRACE set: the player's cab sound logs what its streams do.
 bool sound_trace() {
     static const bool on = [] {
@@ -1093,6 +1098,7 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
         if (entries[i].place_drag != 0) unit.train->set_car_flags(i, simulation::Train::CarFlags::chocks, entries[i].place_drag, true);
     unit.train->set_coupler_substeps(static_cast<std::uint32_t>(substeps_));
     unit.train->set_coupler_model(own_couplers_ == 1 ? simulation::CouplerModel::openrts : simulation::CouplerModel::rts);
+    unit.train->set_passenger_draft_gear(passenger_draft_gear(passenger_gear_));
     if (!realistic_air_loaded_) {
         // As last chosen (2026-11-17, testers: it had to be set again every
         // run); in a network game too (each player's own train runs on his
@@ -1963,6 +1969,7 @@ void TrainView::load_brake_choices() {
         dll_64_ = remembered("dll_64").value_or("0") == "1";
         own_savpe_ = std::clamp(std::atoi(remembered("own_savpe").value_or("0").c_str()), 0, 1);
         own_couplers_ = std::clamp(std::atoi(remembered("own_couplers").value_or("0").c_str()), 0, 1);
+        passenger_gear_ = std::clamp(std::atoi(remembered("passenger_gear").value_or("0").c_str()), 0, 2);
     }
     trainplugin::LegacyConsist::set_prefer_64bit_dlls(dll_64_);
     trainplugin::LegacyConsist::set_own_savpe(own_savpe_ == 1);
@@ -2341,6 +2348,10 @@ const dllhost::CarOutput* TrainView::interior_output(const std::size_t car) cons
 
 bool TrainView::aboard(const Unit& unit, const std::size_t u) const noexcept {
     return u == 0 && (unit.role == Role::driven || (helping_ != 0 && unit.train && unit.train->id() == helping_));
+}
+
+audio::SoundCategory TrainView::sound_category(const Unit& unit, const std::size_t u) const noexcept {
+    return aboard(unit, u) ? audio::SoundCategory::own_train : audio::SoundCategory::other_trains;
 }
 
 std::string TrainView::help(const std::uint64_t id, const std::size_t seat, const bool owner, const int guest) {
@@ -2726,9 +2737,17 @@ void TrainView::split(const std::size_t unit_index, const std::size_t index, con
     const auto split_at = unit.cars.begin() + static_cast<std::ptrdiff_t>(index);
     cut.cars.assign(std::make_move_iterator(split_at), std::make_move_iterator(unit.cars.end()));
     unit.cars.erase(split_at, unit.cars.end());
-    // The driver goes with the master engine.
+    // The driver goes with the master engine: the halves (each one's train
+    // and cars) change places, what the unit is (its role, name, DLL host,
+    // scenario train) stays with the driver's. Until 2026-12-11 the whole
+    // units changed places: with the cab behind the cut (its engine last, a
+    // train pushed) the driven role went with the cars cut off, the player
+    // out of his cab and his handles on those cars (testers).
     const bool swapped = unit_index == 0 && master && *master >= index;
-    if (swapped) std::swap(unit, cut);
+    if (swapped) {
+        std::swap(unit.train, cut.train);
+        std::swap(unit.cars, cut.cars);
+    }
     if (scenario_id) {
         // A scenario's train (activity.pdf 4.2 45, SetDefaultUncouple): the
         // part with MainWagon keeps its id (else the driver's, else the
@@ -3650,8 +3669,12 @@ void TrainView::apply_brake_settings(const BrakeSettings& s) {
     own_savpe_ = s.own_savpe;
     trainplugin::LegacyConsist::set_own_savpe(own_savpe_ == 1);
     own_couplers_ = s.own_couplers;
-    for (auto& unit : units_)
-        if (unit.train) unit.train->set_coupler_model(own_couplers_ == 1 ? simulation::CouplerModel::openrts : simulation::CouplerModel::rts);
+    passenger_gear_ = s.passenger_gear;
+    for (auto& unit : units_) {
+        if (!unit.train) continue;
+        unit.train->set_coupler_model(own_couplers_ == 1 ? simulation::CouplerModel::openrts : simulation::CouplerModel::rts);
+        unit.train->set_passenger_draft_gear(passenger_draft_gear(passenger_gear_));
+    }
     trainplugin::LegacyConsist::set_prefer_64bit_dlls(dll_64_);
     own_brakes_loaded_ = true;
     if (legacy_) legacy_->set_air(static_cast<trainplugin::DllAir>(dll_air_));
@@ -11431,7 +11454,7 @@ void TrainView::log_brakes(const double dt) {
     now.position = position;
     now.ep = asked && (asked->systems & 2u) != 0;
     now.independent = asked ? std::round(asked->independent_brake * 10.0f) / 10.0f : -1.0f;
-    now.emergency = asked && asked->emergency;
+    now.emergency = asked && (asked->emergency || asked->epk_vent); // the ЭПК's exhaust too
     now.throttle = out && out->has_engine ? static_cast<int>(out->engine.throttle) : driver_ ? static_cast<int>(driver_->throttle) : 0;
     now.reverser = out && out->has_engine ? out->engine.reverse : driver_ ? driver_->reverser : 0;
     std::string event;
@@ -12461,14 +12484,26 @@ void TrainView::play_arcs(audio::AudioEngine& sound) {
             arc_buzz_ac_ = make_arc_buzz(true);
         }
     }
+    // The mixer's category: the train of the pantograph (its key: the car's * 8 + its number).
+    const auto category_of = [&](const std::uint64_t key) {
+        for (std::size_t u = 0; u < units_.size(); ++u)
+            for (const auto& car : units_[u].cars)
+                if (key / 8u == car.key) return sound_category(units_[u], u);
+        return audio::SoundCategory::other_trains;
+    };
     std::uint32_t salt = 0;
     for (const auto& s : arc_sounds_) {
         const float pitch = 0.85f + 0.3f * static_cast<float>((s.id * 2654435761u + ++salt * 40503u) % 1000u) / 1000.0f;
-        if (const auto voice = sound.play(arc_snap_, audio::VoicePlayback::once, audio::VoiceSpace::positional))
+        const auto category = category_of(s.key);
+        if (const auto voice = sound.play(arc_snap_, audio::VoicePlayback::once, audio::VoiceSpace::positional)) {
+            sound.set_category(voice, category);
             sound.set(voice, (0.5f + 0.5f * s.size) * outside_gain_, pitch, s.position);
+        }
         if (s.length > 0.1f) {
-            if (const auto voice = sound.play(s.ac ? arc_buzz_ac_ : arc_buzz_dc_, audio::VoicePlayback::loop, audio::VoiceSpace::positional))
+            if (const auto voice = sound.play(s.ac ? arc_buzz_ac_ : arc_buzz_dc_, audio::VoicePlayback::loop, audio::VoiceSpace::positional)) {
+                sound.set_category(voice, category);
                 arc_voices_[s.id] = voice;
+            }
         }
     }
     arc_sounds_.clear();
@@ -12795,6 +12830,7 @@ void TrainView::play_wheel_flats(audio::AudioEngine& sound) {
                 if (level < 0.01f) continue;
                 const auto& clip = flat_clips_[static_cast<std::size_t>(flat_uniform(0.0f, static_cast<float>(flat_clips_.size()) - 0.001f))];
                 if (const auto voice = sound.play(clip, audio::VoicePlayback::once, audio::VoiceSpace::positional)) {
+                    sound.set_category(voice, sound_category(unit, u));
                     sound.set(voice, 0.9f * level, flat_uniform(0.94f, 1.06f), at);
                 }
             }
@@ -12961,6 +12997,7 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
         if (car.sound) {
             inputs.events = sounds_of(car).events;
             inputs.discrete = sounds_of(car).triggers;
+            car.sound->set_category(sound_category(unit, u));
             car.sound->update(elapsed, inputs, sound);
             inputs.events = {};
             inputs.discrete = {};
@@ -13022,6 +13059,7 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
             }
             heard.discrete = extra.pending;
             heard.events = {};
+            extra.instance->set_category(sound_category(unit, u));
             extra.instance->update(elapsed, heard, sound);
             extra.pending.clear();
         }
@@ -13184,6 +13222,7 @@ void TrainView::update_extra_sounds(const float elapsed, const ViewerCamera& cam
             t.speed = std::abs(states.front().velocity);
             t.deceleration = states.front().velocity >= 0.0f ? -states.front().acceleration : states.front().acceleration;
             t.inside = u == 0 && viewing_inside();
+            t.category = sound_category(unit, u);
             for (std::size_t i = 0; i < unit.cars.size() && i < states.size() && i < unit.current.size(); ++i) {
                 const auto here = pose(unit, i);
                 t.cars.push_back({.position = (here.front + here.rear) * 0.5f,
@@ -13391,6 +13430,7 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
                 heard[formats::SoundVariable::distance] = 0.0f;
                 heard.events = {};
                 heard.discrete = codes;
+                aux.alerts->set_category(sound_category(unit, u));
                 aux.alerts->update(elapsed, heard, sound);
             } else if (aux.alerts) {
                 aux.alerts->hold(codes, sound);
@@ -13472,6 +13512,7 @@ void TrainView::update_aux_sounds(Unit& unit, const std::size_t u, const std::si
         }
         inputs.events = {};
         inputs.discrete = pending ? std::span<const std::uint32_t>(*pending) : std::span<const std::uint32_t>(none);
+        aux.instance->set_category(sound_category(unit, u));
         aux.instance->update(elapsed, inputs, sound);
         if (pending) pending->clear();
     }
@@ -13551,6 +13592,7 @@ void TrainView::update_cab_sound(Unit& unit, const std::size_t u, const std::siz
         }
         inputs.events = {};
         inputs.discrete = sounds_of(car).cab_triggers;
+        car.cab_sound->set_category(sound_category(unit, u));
         car.cab_sound->update(elapsed, inputs, sound);
         sounds_of(car).cab_triggers.clear();
         return;
@@ -13597,6 +13639,7 @@ void TrainView::update_cab_sound(Unit& unit, const std::size_t u, const std::siz
                 (*vars)[static_cast<std::size_t>(k)];
     }
     inputs.discrete = sounds_of(car).cab_triggers;
+    car.cab_sound->set_category(sound_category(unit, u));
     car.cab_sound->update(elapsed, inputs, sound);
     sounds_of(car).cab_triggers.clear();
 }
@@ -14308,7 +14351,7 @@ void TrainView::draw_panel() {
                                    .ek_switches = simulation::ek_switch_limits(), .klub_map = klub_map_,
                                    .overcharge_seconds = static_cast<int>(simulation::overcharge_removal_seconds() + 0.5f),
                                    .freight_auto_mode = freight_auto_mode_, .dll_64 = dll_64_,
-                                   .own_savpe = own_savpe_, .own_couplers = own_couplers_};
+                                   .own_savpe = own_savpe_, .passenger_gear = passenger_gear_, .own_couplers = own_couplers_};
             const auto status = brake_settings_status();
             if (draw_brake_settings(settings, &status)) apply_brake_settings(settings);
             if (legacy_) legacy_->set_own_klub(own_klub_ == 1);
