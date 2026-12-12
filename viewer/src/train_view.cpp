@@ -3407,6 +3407,39 @@ std::string TrainView::consist_layout(const std::string_view consist, ConsistLay
     return {};
 }
 
+std::string TrainView::placement_layout(const net::PlacementTrain& train, ConsistLayout& layout) const {
+    std::vector<formats::ConsistEntry> entries;
+    for (std::size_t i = 0; i < train.cars.size(); ++i) {
+        const auto path = net::to_utf8(train.cars[i].file);
+        const auto slash = path.find_last_of("\\/");
+        const auto dot = path.find_last_of('.');
+        if (slash == std::string::npos || dot == std::string::npos || dot < slash) return trf("a car's file: %s", path.c_str());
+        formats::ConsistEntry entry;
+        entry.folder = path.substr(0, slash);
+        entry.name = path.substr(slash + 1, dot - slash - 1);
+        entry.engine = core::fold_case(path.substr(dot)) == ".eng";
+        entry.uid = static_cast<std::uint32_t>(i);
+        entry.flipped = (train.cars[i].flags & 1u) != 0;
+        entries.push_back(std::move(entry));
+    }
+    auto label = net::to_utf8(train.name);
+    if (label.empty()) label = train.number ? "№" + std::to_string(train.number) : std::string(tr("train"));
+    Unit unit;
+    std::vector<std::unique_ptr<formats::WagonDefinition>> stock;
+    if (auto error = make_unit_from(label, entries, unit, stock); !error.empty()) return error;
+    layout = {.name = label, .length = unit.train->length()};
+    const auto& cars = unit.train->cars();
+    if (cars.empty()) return "the consist has no cars";
+    const double head = cars.front().offset + cars.front().definition->length * 0.5;
+    for (std::size_t i = 0; i < cars.size(); ++i) {
+        const float length = cars[i].definition->length;
+        layout.lengths.push_back(length);
+        layout.fronts.push_back(head - (cars[i].offset + length * 0.5));
+        layout.engines.push_back(cars[i].definition->engine.has_value());
+    }
+    return {};
+}
+
 void TrainView::set_unit_start_state(const std::uint64_t id, const int state) {
     if (auto* unit = find_unit(id)) unit->start_state = state;
 }
@@ -4202,7 +4235,22 @@ void TrainView::restore_own_state(const std::uint64_t id, const std::string& tex
             if (index < unit->cars.size()) dlls.emplace_back(unit->cars[index].key, base64_decode(std::string_view(line).substr(space + 1)));
         }
     }
-    if (!state.empty()) unit->train->restore_state(simulation::StateReader(state));
+    // A state of another consist (kept before a coupling or a cut): neither
+    // its cars' nor its DLLs' (by car index, they would go to other cars).
+    if (!state.empty()) {
+        const simulation::StateReader reader(state);
+        std::size_t saved = 0;
+        while (reader.has("c" + std::to_string(saved) + ".motion")) ++saved;
+        if (saved != 0 && saved != unit->cars.size()) {
+            std::cout << trf("net: train state not put back: it is of %zu cars, the train has %zu", saved, unit->cars.size()) << std::endl;
+            return;
+        }
+        // Not where it stands nor how it moves: the server's copy has that
+        // as it is now (testers 2026-12-12: a player coming back found his
+        // train on the track it stood on minutes before). The cab, the air,
+        // the cars' systems.
+        unit->train->restore_state(reader, false);
+    }
     // The DLLs' state once they run for it (as a saved game's).
     if (!dlls.empty()) {
         pending_dlls_ = std::move(dlls);

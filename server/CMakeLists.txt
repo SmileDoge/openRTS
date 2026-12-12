@@ -6,6 +6,7 @@ add_library(openrts_server STATIC
     src/console.cpp
     src/game_server.cpp
     src/industry_stats.cpp
+    src/packet_dump.cpp
     src/session.cpp
     src/server_log.cpp
     src/server_route.cpp

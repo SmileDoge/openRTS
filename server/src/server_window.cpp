@@ -44,6 +44,7 @@
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/renderer/renderer_capabilities.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/server/packet_dump.hpp>
 #include <openrts/server/server_log.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
@@ -635,6 +636,29 @@ private:
         ImGui::SameLine();
         bool admit = game.admits();
         if (ImGui::Checkbox(tr("Take new players"), &admit)) game.set_admit(admit);
+        // The packet dump (packet_dump.hpp): every package, for taking a game
+        // apart; its size while it writes.
+        if (auto* dump = game.packet_dump()) {
+            ImGui::SameLine();
+            bool dumping = dump->active();
+            if (ImGui::Checkbox(tr("Packet dump"), &dumping)) {
+                std::string error;
+                if (dumping) {
+                    const bool ok = dump->start({}, error);
+                    report(ok, trf("packet dump: writing %s", core::path_text(dump->file()).c_str()), error);
+                } else {
+                    const double mb = static_cast<double>(dump->bytes()) / (1024.0 * 1024.0);
+                    dump->stop(tr("stopped in the window"));
+                    report(true, trf("packet dump stopped: %s, %.1f MB, %llu packages", core::path_text(dump->file()).c_str(), mb,
+                                     static_cast<unsigned long long>(dump->frames())),
+                           {});
+                }
+            }
+            if (dump->active()) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", trf("%.0f MB", static_cast<double>(dump->bytes()) / (1024.0 * 1024.0)).c_str());
+            }
+        }
         ImGui::SameLine();
         ImGui::TextDisabled("|");
         ImGui::SameLine();
@@ -1595,6 +1619,13 @@ private:
                 }
                 ImGui::EndMenu();
             }
+            // Off the track, its state kept, put again later (2026-12-12;
+            // the list under Placements).
+            if (ImGui::MenuItem(tr("Lift it off the track (its state kept, to put it again)"))) {
+                const auto answer = lift_train(game, s_.route(), id);
+                report(!is_error_answer(answer), answer, answer);
+                lifted_read_at_ = -10.0;
+            }
             if (ImGui::MenuItem(tr("Remove train"))) report(game.remove_train(id, error), trf("train %u removed", id), error);
             break;
         }
@@ -1890,10 +1921,51 @@ private:
         if (!generate_report_.empty()) ImGui::TextUnformatted(generate_report_.c_str());
     }
 
+    // Trains lifted off the track (console.hpp, lift_train): the file read
+    // again every 2 s while shown.
+    void lifted_ui(GameServer& game, ServerRoute& route) {
+        if (ImGui::GetTime() - lifted_read_at_ >= 2.0) {
+            lifted_ = lifted_trains(route);
+            lifted_read_at_ = ImGui::GetTime();
+        }
+        ImGui::SeparatorText((trf("Lifted off the track (%zu)", lifted_.size()) + "###lifted_trains").c_str());
+        ImGui::TextWrapped("%s", tr("Kept with their state (the player's, the cargo) till put again: where they stood, or elsewhere from "
+                                    "a dispatcher's console (right-click the track) or \"lifted put <key> <node> <offset> <0|1>\"."));
+        if (lifted_.empty()) ImGui::TextDisabled("%s", tr("none"));
+        std::optional<std::uint32_t> put, forget;
+        for (const auto& t : lifted_) {
+            ImGui::PushID(static_cast<int>(t.lifted_key));
+            if (ImGui::SmallButton(tr("Put where it stood"))) put = t.lifted_key;
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tr("Delete for good"))) forget = t.lifted_key;
+            ImGui::SameLine();
+            auto label = std::to_string(t.lifted_key) + ": " + (t.number ? "№" + std::to_string(t.number) : std::string(tr("no number")));
+            if (!t.name.empty()) label += " " + net::to_utf8(t.name);
+            label += trf(", %zu cars", t.cars.size());
+            if (!t.owner.empty()) label += trf(", %s's", t.owner.c_str());
+            if (!t.lifted_by.empty()) label += trf("; lifted by %s", t.lifted_by.c_str());
+            ImGui::TextWrapped("%s", label.c_str());
+            ImGui::PopID();
+        }
+        if (put) {
+            std::uint32_t placed = 0;
+            const auto answer = put_lifted(game, route, *put, std::nullopt, &placed);
+            report(!is_error_answer(answer), answer, answer);
+            if (placed) selected_train_ = placed;
+            lifted_read_at_ = -10.0;
+        }
+        if (forget) {
+            const auto answer = forget_lifted(game, route, *forget);
+            report(!is_error_answer(answer), answer, answer);
+            lifted_read_at_ = -10.0;
+        }
+    }
+
     void placements_ui() {
         auto& game = s_.game();
         auto& route = s_.route();
         generator_ui();
+        lifted_ui(game, route);
         ImGui::SeparatorText(tr("Placements"));
         ImGui::SetNextItemWidth(220.0f);
         ImGui::InputTextWithHint("##placement_name", tr("placement's name"), placement_name_, sizeof placement_name_);
@@ -2854,6 +2926,8 @@ private:
     std::string generate_report_;
     std::vector<std::string> placements_;
     bool placements_listed_ = false;
+    std::vector<net::PlacementTrain> lifted_;
+    double lifted_read_at_ = -10.0;
     std::string opened_;
     net::Placement opened_placement_;
     std::vector<net::PlacementTrain> opened_trains_;

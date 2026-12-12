@@ -25,6 +25,7 @@
 #include <openrts/audio/audio_engine.hpp>
 #include <openrts/audio/interior_acoustics.hpp>
 #include <openrts/formats/route_database.hpp>
+#include <openrts/net/placement.hpp>
 #include <openrts/audio/sound_bank.hpp>
 #include <openrts/audio/sound_instance.hpp>
 #include <openrts/core/vfs.hpp>
@@ -481,7 +482,9 @@ public:
     // One train's own state for the network (2026-11-21): its cars' air,
     // switches and flags (Train::save_state) and, when its DLLs run here,
     // theirs by car index; put back into the train when it is the player's
-    // again (the DLLs' once they run). Empty: no such train of ours.
+    // again (the DLLs' once they run), but not its place, motion and chocks
+    // (the server's are now's; Train::restore_state `place`), nor at all
+    // when it is of another number of cars. Empty: no such train of ours.
     [[nodiscard]] std::string own_state(std::uint64_t id);
     void restore_own_state(std::uint64_t id, const std::string& text);
     // A train of ours whose cars came from another computer (a handover):
@@ -920,6 +923,9 @@ public:
         double length{};             // the whole train, as Train::length()
     };
     [[nodiscard]] std::string consist_layout(std::string_view consist, ConsistLayout& layout) const;
+    // A placement's train laid out so (a train lifted off the track, put
+    // again from Track control: 2026-12-12).
+    [[nodiscard]] std::string placement_layout(const net::PlacementTrain& train, ConsistLayout& layout) const;
     // Track control's train menu (2026-11-21, the organiser): the train's
     // cars laid out as a consist's; the train put again at another place
     // (the front of its first car, facing the way it runs; standing still);

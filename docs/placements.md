@@ -51,8 +51,12 @@ train <number> <kind> <subtype> <state> <top speed m/s> <node> <offset> <forward
 name <text>
 notes <text>
 from <the included placement it came from>
+owner <nick>
+state <base64>
+lifted <key> <unix time> <by whom>
 car <flags> <handbrake 0..1 | -> <folder\name.eng|.wag>
 shoes <front>,<rear>
+cargo <base64>
 end
 ```
 
@@ -74,6 +78,12 @@ end
 - `shoes` (optional): the car's brake shoes, front and rear bogie
   (`formats::brake_shoe_name`). The server's records do not carry them:
   a placement put by the server gives the cars their own.
+- `owner`, `state` (the server's): whose train it is and its own state
+  as its owner's openRTS last sent it (docs/server.md, "Placements").
+- `cargo` (the server's, 2026-12-12): the car's loads, the `car_cargo`
+  body after the train and the car; put again, the car is loaded so.
+- `lifted` (2026-12-12): only in the server's file of the trains lifted
+  off the track (docs/server.md, "Placements"): its key, when and by whom.
 
 Older files are read as well: the header `openRTS server placement 1`
 (the server's first days) and the single player's `# openRTS placement`
@@ -117,6 +127,10 @@ Track control's train menu (single player and the dispatcher, 2026-11-21):
   the one it has ticked.
 - "Put a consist here" and the console's new train take the chocks too
   ("no chocks" by default).
+- The dispatcher only (2026-12-12): "Lift it off the track (its state
+  kept, to put it again)" and, on a track's menu, "Put a lifted train
+  here": the lifted train's cars as the preview, put as a moved one
+  (docs/server.md, "Placements"); "Add an owner (a player)".
 
 Checked (`OPENRTS_PLACEMENT_CHECK`, 2026-11-18): an ЭД4М of six cars on
 Kuban, its second car dropped: saved as two trains of one and four cars,

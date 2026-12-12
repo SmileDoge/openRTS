@@ -590,13 +590,20 @@ void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, c
                     ImGui::SameLine();
                     ImGui::BeginDisabled(current.empty());
                     if (ImGui::Button(tr("Give to the player"))) net.send_command("assign " + id + " " + in_quotes(current));
+                    ImGui::SameLine();
+                    // Another owner (train-owners.md, 2026-12-12 at the testers'
+                    // event: "give" took the train from the one driving it).
+                    if (ImGui::Button(tr("Make an owner too"))) net.send_command("owner " + id + " " + in_quotes(current));
                     ImGui::EndDisabled();
                     ImGui::SameLine();
                     ImGui::BeginDisabled(chosen->owner == 0);
                     if (ImGui::Button(tr("Take back"))) net.send_command("unassign " + id);
                     ImGui::EndDisabled();
+                    ImGui::TextWrapped("%s", tr("\"Give\": the train is his alone (whoever had it loses it). \"Owner too\": he drives it as well, "
+                                                "in a cab of his own, beside the one who has it (openRTS 0.53.8 and newer)."));
+                    if (ImGui::Button(tr("Lift off the track (its state kept)"))) net.send_command("lift " + id);
                     ImGui::SameLine();
-                    if (ImGui::Button(tr("Remove"))) net.send_command("remove " + id);
+                    if (ImGui::Button(tr("Remove for good"))) net.send_command("remove " + id);
                     // Its head and its way, two things (2026-11-29). The head is the
                     // end it is driven from: as its driver's cab says, or as set
                     // here (RTS's ТЧД "Голова сзади"); first / last name the ends of
@@ -793,6 +800,28 @@ void ConsolePanel::draw(NetSession& net, TrainView& trains, TrackControl* map, c
                 generator(net);
             }
             placement_first = false;
+            // Trains lifted off the track (the server's "lift", 2026-12-12).
+            net.ask_lifted();
+            const auto& lifted = net.lifted_trains();
+            if (ImGui::CollapsingHeader((trf("Lifted off the track (%zu)", lifted.size()) + "###lifted_trains").c_str())) {
+                ImGui::TextWrapped("%s", tr("Kept with their state (the player's, the cargo) till put again. Elsewhere: right-click the track "
+                                            "on the map, \"Put a lifted train here\"; the player gets his train back."));
+                if (lifted.empty()) ImGui::TextDisabled("%s", tr("none"));
+                for (const auto& t : lifted) {
+                    ImGui::PushID(static_cast<int>(t.lifted_key));
+                    if (ImGui::SmallButton(tr("Put where it stood"))) net.send_command("lifted put " + std::to_string(t.lifted_key));
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton(tr("Delete for good"))) net.send_command("lifted forget " + std::to_string(t.lifted_key));
+                    ImGui::SameLine();
+                    auto label = t.number ? "№" + std::to_string(t.number) : std::string(tr("no number"));
+                    if (!t.name.empty()) label += " " + net::to_utf8(t.name);
+                    label += trf(", %zu cars", t.cars.size());
+                    if (!t.owner.empty()) label += trf(", %s's", t.owner.c_str());
+                    if (!t.lifted_by.empty()) label += trf("; lifted by %s", t.lifted_by.c_str());
+                    ImGui::TextWrapped("%s", label.c_str());
+                    ImGui::PopID();
+                }
+            }
             if (ImGui::CollapsingHeader(tr("Placements"))) placements(net, trains);
             ImGui::EndTabItem();
         }

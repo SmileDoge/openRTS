@@ -447,6 +447,59 @@ void test_module_blocks(const Stock& stock) {
     check(!seen->read, "another module's block is not read");
 }
 
+// A state of a train with other cars (a network game's state kept from
+// before a coupling) is not put over this one: its ends stay where it was
+// placed, its speed as it was.
+void test_restore_other_consist(const Stock& stock) {
+    Run a(stock, {}, 1500.0, 2);
+    a.driver->reverser = 1;
+    a.driver->throttle = a.driver->notches;
+    a.run(10.0);
+    simulation::StateWriter saved;
+    a.train.save_state(saved);
+
+    Run b(stock, {}, 900.0, 10);
+    const auto front = b.train.front_end();
+    const auto rear = b.train.rear_end();
+    b.train.restore_state(simulation::StateReader(saved.text()));
+    const auto front_after = b.train.front_end();
+    const auto rear_after = b.train.rear_end();
+    check(front && rear && front_after && rear_after && std::abs(front_after->offset() - front->offset()) < 1e-9
+              && std::abs(rear_after->offset() - rear->offset()) < 1e-9,
+          "another consist's state: the ends stay");
+    check(std::abs(b.train.speed()) < 1e-9, "another consist's state: the speed stays");
+}
+
+// A network game's state put back (restore_state `place` false, 2026-12-12):
+// the cab's handles and the air come back, the train stays where it stands
+// and as it moves (the server's copy), its chocks as they are.
+void test_restore_without_place(const Stock& stock) {
+    Run a(stock, {}, 1500.0, 2);
+    a.driver->reverser = 1;
+    a.driver->throttle = a.driver->notches;
+    a.run(10.0);
+    simulation::StateWriter saved;
+    a.train.save_state(saved);
+
+    Run b(stock, {}, 900.0, 2);
+    const auto front = b.train.front_end();
+    const auto rear = b.train.rear_end();
+    b.train.restore_state(simulation::StateReader(saved.text()), false);
+    const auto front_after = b.train.front_end();
+    const auto rear_after = b.train.rear_end();
+    check(front && rear && front_after && rear_after && std::abs(front_after->offset() - front->offset()) < 1e-9
+              && std::abs(rear_after->offset() - rear->offset()) < 1e-9,
+          "a state put back without its place: the ends stay");
+    check(std::abs(b.train.speed()) < 1e-9, "a state put back without its place: the speed stays");
+    check(b.driver->reverser == 1 && b.driver->throttle == b.driver->notches, "a state put back without its place: the handles come back");
+
+    Run c(stock, {}, 900.0, 2);
+    c.train.restore_state(simulation::StateReader(saved.text()));
+    const auto front_placed = c.train.front_end();
+    check(front_placed && a.train.front_end() && std::abs(front_placed->offset() - a.train.front_end()->offset()) < 1e-6,
+          "a saved game's state: the train where it was");
+}
+
 // The brakes' condition (docs/train.md "Brake condition"): drawn per car
 // from the seed, worse with a lower condition, kept by a save; the pipe
 // left in III loses more the worse; the pressing follows the rigging and
@@ -3324,6 +3377,8 @@ int main() {
     test_save_restore(stock, simulation::BrakeModel::realistic);
     test_save_restore(stock, simulation::BrakeModel::realistic, true);
     test_module_blocks(stock);
+    test_restore_other_consist(stock);
+    test_restore_without_place(stock);
     test_rail_joints(stock);
     test_slide_off(stock);
     test_overturn(stock);

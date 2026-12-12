@@ -1409,9 +1409,18 @@ void Train::save_state(StateWriter& out) const {
     }
 }
 
-void Train::restore_state(const StateReader& in) {
+void Train::restore_state(const StateReader& in, const bool place) {
     auto& impl = *impl_;
-    if (network_) {
+    // A state of another consist (its cars counted by their motion keys):
+    // its ends, its cars' places and systems fit none of this train's.
+    // In a network game the state the server kept may be older than a
+    // coupling or a cut (sent every 30 s): put over a longer train, an
+    // engine's ends alone would lay its head and tail two cars apart under
+    // a whole rake. Left as it is.
+    std::size_t saved = 0;
+    while (in.has("c" + std::to_string(saved) + ".motion")) ++saved;
+    if (saved != 0 && saved != cars_.size()) return;
+    if (network_ && place) {
         const auto end = [&](const char* key, std::optional<TrackTraveller>& t) {
             std::uint32_t node{};
             double offset{};
@@ -1422,19 +1431,21 @@ void Train::restore_state(const StateReader& in) {
         end("tail", impl.tail);
     }
     bool asleep = asleep_;
-    in.get("travel", impl.moving_backward, impl.against, impl.stopped_at_end, asleep);
+    if (place) in.get("travel", impl.moving_backward, impl.against, impl.stopped_at_end, asleep);
     in.get("condition", brake_condition_, brake_seed_);
     for (std::size_t i = 0; i < cars_.size(); ++i) {
         auto& c = cars_[i];
         const std::string p = "c" + std::to_string(i) + ".";
-        in.get(p + "motion", c.offset, c.velocity, c.travelled, c.rolled[0], c.rolled[1]);
+        if (place) in.get(p + "motion", c.offset, c.velocity, c.travelled, c.rolled[0], c.rolled[1]);
         in.get(p + "air", c.pipe, c.auxiliary, c.cylinder, c.independent, c.control, c.charging_pipe, c.ep, c.ep_command, c.ep_fill,
                c.main_reservoir);
         // Its ЭВР's chamber as the realistic air left it (the DLLs are shown
         // it before the air steps again); saves before 2026-12-12 have only
         // the line's level.
         if (!in.get(p + "evr", c.ep_pressure)) c.ep_pressure = (std::max)((std::min)(c.ep, c.cylinder), 0.0f);
+        const auto chocks = c.chocks;
         in.get(p + "hand", c.handbrake, c.pipe_ends, c.coupler_open, c.cables, c.valves, c.chocks);
+        if (!place) c.chocks = chocks;
         in.get(p + "distributor", c.distributor.load, c.distributor.mountain, c.distributor.plug);
         in.get(p + "flat", c.flat[0], c.flat[1], c.flat_phase[0][0], c.flat_phase[0][1], c.flat_phase[1][0], c.flat_phase[1][1],
                c.flat_seen[0], c.flat_seen[1]);
@@ -1443,6 +1454,7 @@ void Train::restore_state(const StateReader& in) {
         in.get(p + "sand", c.sand_left, c.sand_travel);
         in.get(p + "fuel", c.fuel_left);
         in.get(p + "wear", c.wear.pipe_leak, c.wear.reservoir_leak, c.wear.cylinder_leak, c.wear.pace, c.wear.sensitivity, c.wear.rigging);
+        if (!place) continue;
         in.get(p + "play", c.coupler_slack);
         c.acceleration = 0.0f;
         c.body[0] = c.body[1] = c.body[2] = 0.0f;

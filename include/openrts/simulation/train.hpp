@@ -717,8 +717,13 @@ public:
     // restore_state() puts it back into a train placed with the same cars;
     // a key missing keeps what is there. The bodies' sway, a derailment and
     // the wire's heat are not kept: they start at rest.
+    // `place` false (a network game's state put back, 2026-12-12): not where
+    // it stands nor how it moves (its ends, its cars' places, speeds and
+    // slack) and not its chocks: the server's copy has those as they are
+    // now, the state may be minutes old. The cab (handles, switches, the
+    // modules), the air and the cars' systems are put back.
     void save_state(StateWriter& out) const;
-    void restore_state(const StateReader& in);
+    void restore_state(const StateReader& in, bool place = true);
     [[nodiscard]] bool asleep() const noexcept { return asleep_; }
     // A traffic train (RTS train type TRAFFIC, 0x424488, docs/traffic.md):
     // one rigid body on the track. Each step its speed changes by the

@@ -70,6 +70,8 @@ constexpr const char* usage =
     "  --udp-positions      experimental: those positions by UDP (the same port number) where it gets through\n"
     "  --no-voice           no voice between openRTS players and dispatchers (the text chat stays)\n"
     "  --record-voice       each talk kept as an .opus file in <data>/voice_records/<the start>, with talks.csv\n"
+    "  --packet-dump [file] every package in and out written from the start, into <data>/packet_dumps/<the start>.mpdump\n"
+    "                      or that file (tools/mp-capture/mp_dump.py reads it; also the console's packets on|off)\n"
     "                      (the talks' times); the players are told\n"
     "  --autosave  every train saved as the placement autosave so often (2 minutes by default, 0 never)\n"
     "              and at the stop; the last run's kept as autosave-previous\n"
@@ -190,6 +192,8 @@ int main(int argc, char** argv) {
     bool server_runs_trains = false;
     bool voice = true;
     bool record_voice = false;
+    bool packet_dump = false;
+    fs::path packet_dump_file;
     std::string public_address;
     std::uint32_t max_players = 0;
     double autosave_minutes = 2.0;
@@ -220,6 +224,12 @@ int main(int argc, char** argv) {
             voice = false;
         } else if (a == "--record-voice") {
             record_voice = true;
+        } else if (a == "--packet-dump") {
+            packet_dump = true;
+            if (has_value && !args[i + 1].starts_with("--")) {
+                const auto& text = args[++i];
+                packet_dump_file = fs::path(std::u8string(text.begin(), text.end()));
+            }
         } else if (a == "--public-address" && has_value) {
             public_address = args[++i];
         } else if (a == "--autosave" && has_value) {
@@ -281,7 +291,8 @@ int main(int argc, char** argv) {
                                      .dispatcher_password = dispatcher_password, .discord_join = discord_join,
                                      .public_address = public_address, .max_players = max_players,
                                      .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains,
-                                     .voice = voice, .record_voice = voice && record_voice, .autosave_minutes = autosave_minutes};
+                                     .voice = voice, .record_voice = voice && record_voice, .autosave_minutes = autosave_minutes,
+                                     .packet_dump = packet_dump, .packet_dump_file = packet_dump_file};
     // The journal from the first line on, and the crash report into it
     // (server_log.hpp): testers 2026-12-12, the server fell with many players
     // and left no trace.

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <openrts/formats/route_world.hpp>
+#include <openrts/net/placement.hpp>
 #include <openrts/net/play.hpp>
 #include <openrts/net/voice.hpp>
 #include <openrts/simulation/signals.hpp>
@@ -118,6 +119,18 @@ public:
         // head, 2 the tail). Its chocks as the train here has them.
         std::function<void(std::uint64_t train, const simulation::TrackLocation& head)> move_train;
         std::function<void(std::uint64_t train, std::uint8_t chocks)> set_chocks;
+        // Trains lifted off the track and put again later (the server's
+        // "lift", 2026-12-12): one lifted (kept with its state, its cargo,
+        // its player's); the server's list of them (asked for once); one put
+        // again with its front there.
+        std::function<void(std::uint64_t train)> lift_train;
+        std::function<const std::vector<net::PlacementTrain>&()> lifted_trains;
+        std::function<void()> ask_lifted;
+        std::function<void(std::uint32_t key, const simulation::TrackLocation& head)> put_lifted;
+        // Another owner of a train (the server's "owner", train-owners.md):
+        // the players' nicks, one added or taken off.
+        std::function<std::vector<std::string>()> player_nicks;
+        std::function<void(std::uint64_t train, const std::string& nick, bool add)> set_owner;
         // The console's Electrification panel (2026-11-29): an electrosection's
         // source (by its id: >= 0 that one, -1 as the route has it, -2 off)
         // and a substation switched, by the server for everyone; what the
@@ -298,6 +311,7 @@ private:
         bool fits = false;
         std::string overlaps; // a train the preview runs into
         std::uint64_t moving = 0; // a train put again (its id), 0: a consist put on the track
+        std::uint32_t lifted = 0; // a train lifted off the track put again (its key), 0: none
     };
     Placement placement_;
     // The train menu's "Move it": the preview made from the train's cars,
@@ -335,6 +349,8 @@ private:
     [[nodiscard]] std::optional<double> way_to(const simulation::TrackLocation& from, const simulation::TrackLocation& to) const;
     int net_chocks_ = 0;
     void start_placement(TrainView& trains, const std::string& consist, simulation::TrackLocation where);
+    // A train lifted off the track (the server's list) shown at `where`.
+    void start_lifted(TrainView& trains, const net::PlacementTrain& train, simulation::TrackLocation where);
     void lay_placement(TrainView& trains);
     // Moves the preview `metres` along the track (positive: the way it
     // faces); refused when the cars would leave the track.

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <openrts/server/game_server.hpp>
+#include <openrts/server/packet_dump.hpp>
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/transport.hpp>
 
@@ -45,6 +46,10 @@ struct SessionSettings {
     // and when the server stops (0: never); at the start the last run's is
     // kept as "autosave-previous" (docs/server.md, "Placements").
     double autosave_minutes = 2.0;
+    // The packet dump (packet_dump.hpp) written from the start: into
+    // packet_dump_file, or <data>/packet_dumps/<the start>.mpdump.
+    bool packet_dump = false;
+    std::filesystem::path packet_dump_file;
 };
 
 class ServerSession {
@@ -71,6 +76,9 @@ private:
     SessionSettings settings_;
     std::unique_ptr<ServerRoute> route_;
     std::unique_ptr<TcpServer> tcp_;
+    // Before game_: the game sends through dumping_ (packet_dump.hpp).
+    std::unique_ptr<PacketDump> dump_;
+    std::unique_ptr<DumpingTransport> dumping_;
     std::unique_ptr<GameServer> game_;
     double autosaved_at_ = 0.0; // `now` of the last autosave
     // The journal's status line a minute (server_log.hpp): its last `now`,

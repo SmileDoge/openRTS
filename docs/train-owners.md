@@ -42,7 +42,10 @@ differs.
      (`ask` with train 0) gives a share up.
    - The dispatcher: `owner <train> <nick> [off]`, the server window's
      train menu "Other owners"; `trains`, `users` and the train list show
-     them.
+     them. The dispatcher's console in the game (2026-12-12): "Сделать
+     совладельцем" beside "Отдать игроку" (which gives the train to that
+     player alone: whoever had it loses it), and Track control's train
+     menu "Добавить совладельца (игрока)".
 2. **Guests and rights** (built 2026-11-30). Anyone may come aboard
    another's train: Enter at a door of any car (a cab or a vestibule) asks
    the server (`ask` with the car's uid as `seat`, `value` bit 1: its

@@ -91,6 +91,12 @@ constexpr double cold_after = 1200.0;
 // Flood limits per 5-s window (rts_server.exe's defaults: 1 000 packages a
 // second, 500 sound packages a second).
 constexpr double flood_window = 5.0;
+// A train's owner asked for its look (state_request) at most so often.
+constexpr double look_ask_every = 2.0;
+// A push (openrts_push) taken only from a pusher's train with an end so near
+// the pushed end (m, straight), by the server's copies: their positions lag
+// (RTS's every 1.5 s), a ghost kilometres off does not pass.
+constexpr double push_reach = 100.0;
 constexpr std::uint32_t flood_all = 5000;
 constexpr std::uint32_t flood_sound = 2500;
 // The chat (net/voice.hpp): at most chat_most lines a player in chat_window
@@ -334,6 +340,7 @@ struct GameServer::Train {
     bool count_warned = false;              // a position with another car count noted
     std::u16string waiting_owner;           // given to this nick when he logs in (a placement put back)
     net::Bytes own_state;                   // its owner's openRTS's state of it (0x45FB), kept and given back
+    std::uint32_t own_states = 0;           // how many have come (ask_train_state waits for the next)
     std::int8_t last_sign = 0;              // the way it last moved (-1 rear first, +1 ahead, 0 never)
     float motion_speed = 0.0f;              // its speed in its owner's last motion (0x45EE), along its car list
     double motion_at = -1.0;                // when that came (server clock), -1 never
@@ -518,6 +525,14 @@ struct GameServer::Impl {
     std::map<std::uint64_t, std::map<std::uint32_t, LoadTold>> loads;
     std::map<std::uint32_t, User> users;
     std::map<std::uint32_t, std::vector<net::Bytes>> state_parts; // a train's 0x45FB as it comes, by train
+    // Trains whose owner was asked for its state now (ask_train_state):
+    // when, how many states it had then, the note.
+    struct StateAsk {
+        double at{};
+        std::uint32_t states{};
+        std::string note;
+    };
+    std::map<std::uint32_t, StateAsk> state_asks;
     // Cars being handed over (openrts_handover_ask), by the train they go
     // into: who from and to, why, the taken-in train's number and kind, the
     // packages as they came.
@@ -1487,6 +1502,22 @@ struct GameServer::Impl {
     // train, and its camera may then still be kilometres off (its first
     // place is where the camera started), so the 3-km rule dropped the answer.
     std::map<std::pair<std::uint32_t, std::uint32_t>, double> asked; // (train, user) -> until
+    // A train's owner asked for its look at most once in look_ask_every s
+    // (2026-12-12): after a coupling or a cut every player asks for the new
+    // train at once, and as many whole answers of a long train ran its owner
+    // over the flood limit (kicked). His answer goes to all who asked
+    // (`asked`); one more asked meanwhile is asked once more after.
+    struct LookAsk {
+        double sent = -1e9;
+        bool again = false;
+    };
+    std::map<std::uint32_t, LookAsk> look_asks; // train -> its owner last asked
+    // Trains coupled or cut since the last step: their owners' openRTS asked
+    // for their new state then (after the coupling's packages, the cars put
+    // together there first).
+    std::set<std::uint32_t> fresh_asks;
+    // (pusher, pushed train) whose refused push the journal told once.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> push_refused;
     std::vector<std::string> log;
     // The chat's last lines to everyone (chat_kept), for those who come later.
     std::deque<net::Bytes> chat_history;
@@ -1615,6 +1646,30 @@ struct GameServer::Impl {
         }
         if (!t.run.train->place(network, front->node, front->offset, front->forward, &why)) return;
         t.run.train->add_velocity(t.record.pos->speed - static_cast<float>(t.run.train->speed()));
+    }
+
+    // Whether a train of `pusher`'s (his own or one he co-owns) has an end
+    // within push_reach of the pushed train's end, by the server's copies;
+    // true when nothing tells (no copy placed).
+    [[nodiscard]] bool pusher_near(const Train& pushed, const bool front, const std::uint32_t pusher) const {
+        if (!pushed.run.train || !pushed.run.train->placed()) return true;
+        const auto end = front ? pushed.run.train->front_end() : pushed.run.train->rear_end();
+        if (!end) return true;
+        const auto p = end->pose();
+        const auto at = flat(p.tile_x, p.tile_z, p.x, p.z);
+        bool judged = false;
+        for (const auto& [_, t] : trains) {
+            if (&t == &pushed || !t.run.train || !t.run.train->placed()) continue;
+            if (t.owner != pusher && !t.owner_entry(pusher)) continue;
+            for (const auto& e : {t.run.train->front_end(), t.run.train->rear_end()}) {
+                if (!e) continue;
+                judged = true;
+                const auto q = e->pose();
+                const auto o = flat(q.tile_x, q.tile_z, q.x, q.z);
+                if (std::hypot(o.x - at.x, o.z - at.z) <= push_reach) return true;
+            }
+        }
+        return !judged;
     }
 
     // Whether `a` covers an end of `b` (their spans share track).
@@ -2062,6 +2117,18 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         if (!t || t->owner == user->id || t->record.cars.empty()) return;
         const auto& cars = t->record.cars;
         if (cars.front().uid != car && cars.back().uid != car) return;
+        // Only from a train at that end (2026-12-12): a pusher whose game
+        // drew the other train where it was not (its cars out of step after
+        // a coupling) pushed it from afar on and on, and it flew off at its
+        // owner's at kilometres a second, through the trains on the line.
+        if (!impl.pusher_near(*t, cars.front().uid == car, user->id)) {
+            if (!impl.push_refused.contains({user->id, train})) {
+                impl.push_refused.insert({user->id, train});
+                impl.note(trf("train %u: a push from %s, whose trains are not at its end: refused", static_cast<unsigned>(train),
+                              utf8(user->nick).c_str()));
+            }
+            return;
+        }
         if (t->by_server) {
             if (t->run.train && t->run.train->placed() && t->run.train->cars().size() == cars.size())
                 t->run.train->set_push(cars.front().uid == car, (std::min)(force, 5.0e6f), 0.3);
@@ -2194,6 +2261,7 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         for (const auto& p : parts) whole.insert(whole.end(), p.begin(), p.end());
         impl.state_parts.erase(part->train);
         t->own_state = std::move(whole);
+        ++t->own_states;
         return;
     }
 
@@ -2281,7 +2349,9 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         const auto line = utf8(r.text_u32());
         if (!r.ok()) return;
         impl.note(utf8(user->nick) + "> " + line);
+        command_by_ = utf8(user->nick);
         auto answer = console_commands_ ? console_commands_(line) : std::string(tr("this server takes no commands"));
+        command_by_.clear();
         send_to(*user, package(P(Package::console_reply), [&](net::WireWriter& w) { w.text_u32(net::from_utf8(answer)); }));
         impl.next_console = 0.0; // the state at once
         return;
@@ -2793,9 +2863,15 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         const auto* t = impl.train(r.u32());
         if (!t || !r.ok() || !t->owner) return;
         if (const auto owner = impl.users.find(t->owner); owner != impl.users.end() && owner->second.playing) {
-            send_to(owner->second, framed(id, body));
             std::erase_if(impl.asked, [&](const auto& entry) { return entry.second < impl.now; });
             impl.asked[{t->record.id, user->id}] = impl.now + 15.0;
+            auto& ask = impl.look_asks[t->record.id];
+            if (impl.now - ask.sent < look_ask_every) {
+                ask.again = true;
+                return;
+            }
+            ask = {.sent = impl.now, .again = false};
+            send_to(owner->second, framed(id, body));
         }
         return;
     }
@@ -3262,6 +3338,21 @@ void GameServer::tick(const double now) {
         }
     }
     check_helpers();
+    for (const auto train : std::exchange(impl.fresh_asks, {})) ask_fresh_state(train);
+    // The looks asked for again while their owners were asked a moment ago.
+    for (auto it = impl.look_asks.begin(); it != impl.look_asks.end();) {
+        const auto* t = impl.train(it->first);
+        if (!t || !t->owner || impl.now - it->second.sent > 30.0) {
+            it = impl.look_asks.erase(it);
+            continue;
+        }
+        if (it->second.again && impl.now - it->second.sent >= look_ask_every) {
+            if (const auto owner = impl.users.find(t->owner); owner != impl.users.end() && owner->second.playing && owner->second.connection)
+                transport_.send(owner->second.connection, framed(P(Package::state_request), net::encode_state_request(2, it->first)));
+            it->second = {.sent = impl.now, .again = false};
+        }
+        ++it;
+    }
     if (paused_) return; // nothing at all goes out while paused (live capture)
     const auto to_playing = [&](const net::Bytes& bytes) {
         for (auto& [_, user] : impl.users) {
@@ -3548,7 +3639,7 @@ void GameServer::tick(const double now) {
                     sent = now_control;
                     const auto bytes = framed(P(Package::signal_control), net::encode_signal_control(now_control));
                     for (const auto& [_, user] : impl.users) {
-                        if (user.console && user.playing && user.connection) transport_.send(user.connection, bytes);
+                        if (user.console && user.connection) transport_.send(user.connection, bytes);
                     }
                 }
             }
@@ -3876,7 +3967,7 @@ void GameServer::ring_approaches() {
                                                                 .station = net::from_utf8(station),
                                                                 .item = item}));
         for (const auto& [_, user] : impl.users) {
-            if (user.console && user.playing && user.connection) transport_.send(user.connection, bytes);
+            if (user.console && user.connection) transport_.send(user.connection, bytes);
         }
     }
     std::erase_if(impl.approach_seen, [&](const auto& entry) { return !alive.contains(entry.first); });
@@ -4458,8 +4549,32 @@ std::optional<std::uint32_t> GameServer::add_train(NewTrain made, std::string& e
     t.record.value_88 = 2.0f;
     if (!made.name.empty()) t.record.names = std::array<std::u16string, 2>{made.name, u""};
     t.number = made.number;
+    // Its cars' uids none of another train's (2026-12-12): number << 18 |
+    // index, the index moved on by blocks of 1024 (the low 10 bits, which
+    // the clients show as the car's UiD, stay). Numbers repeat (placements'
+    // own, numbers given again), and the clients know a car by its uid at
+    // couplings, cuts, seats and the pusher's ends: two trains with one
+    // number lost cars at a coupling and drew a train a length off. Only
+    // here are trains made; couplings and cuts keep the uids.
+    if (!t.record.cars.empty()) {
+        std::set<std::uint32_t> held;
+        for (const auto& [_, other] : impl.trains)
+            for (const auto& car : other.record.cars) held.insert(car.uid);
+        const auto free_at = [&](const std::uint32_t shift) {
+            return std::none_of(t.record.cars.begin(), t.record.cars.end(), [&](const net::TrainCar& c) { return held.contains(c.uid + shift); });
+        };
+        std::uint32_t top = 0;
+        for (const auto& car : t.record.cars) top = (std::max)(top, (car.uid & 0x3FFFFu) + 1u);
+        for (std::uint32_t shift = 0; top + shift <= 0x40000u; shift += 1024u) {
+            if (!free_at(shift)) continue;
+            if (shift != 0) {
+                for (auto& car : t.record.cars) car.uid += shift;
+            }
+            break;
+        }
+    }
     // Each car's identity in the server's world: a new one (the server is
-    // where the cars are made; a uid is not unique, numbers repeat).
+    // where the cars are made; the uids above are the network's names).
     for (auto& car : made.cars) car.id = impl.cars.create();
     t.run.train = std::make_unique<simulation::Train>(std::move(made.cars));
     t.run.train->scatter_ep_fill(std::random_device{}()); // its ЭПТ's own pace (the server's for everyone)
@@ -4574,6 +4689,89 @@ void GameServer::give_when_back(const std::uint32_t train, std::u16string nick) 
 
 void GameServer::set_train_state(const std::uint32_t train, net::Bytes state) {
     if (auto* t = impl_->train(train)) t->own_state = std::move(state);
+}
+
+std::vector<net::Bytes> GameServer::train_cargo(const std::uint32_t train) const {
+    std::vector<net::Bytes> out;
+    const auto* t = impl_->train(train);
+    if (!t) return out;
+    out.resize(t->record.cars.size());
+    for (const auto& body : t->record.cargo) {
+        net::WireReader r(body);
+        const auto tid = r.u32();
+        const auto car = r.u32();
+        if (!r.ok() || tid != train || car >= out.size() || body.size() <= 8) continue;
+        out[car].assign(body.begin() + 8, body.end());
+    }
+    return out;
+}
+
+void GameServer::set_train_cargo(const std::uint32_t train, const std::vector<net::Bytes>& cargo) {
+    auto& impl = *impl_;
+    auto* t = impl.train(train);
+    if (!t) return;
+    for (std::uint32_t car = 0; car < cargo.size() && car < t->record.cars.size(); ++car) {
+        if (cargo[car].empty()) continue;
+        net::WireWriter w;
+        w.u32(train);
+        w.u32(car);
+        w.bytes(cargo[car]);
+        auto body = w.take();
+        std::erase_if(t->record.cargo, [&](const net::Bytes& b) {
+            net::WireReader k(b);
+            return k.u32() == train && k.u32() == car;
+        });
+        const auto bytes = framed(P(Package::car_cargo), body);
+        t->record.cargo.push_back(std::move(body));
+        for (auto& [_, user] : impl.users) {
+            if (user.playing && user.connection) transport_.send(user.connection, bytes);
+        }
+    }
+}
+
+void GameServer::ask_fresh_state(const std::uint32_t train) {
+    auto& impl = *impl_;
+    const auto* t = impl.train(train);
+    if (!t || !t->owner || t->by_server) return;
+    const auto u = impl.users.find(t->owner);
+    if (u == impl.users.end() || !u->second.connection || !u->second.openrts) return;
+    transport_.send(u->second.connection, package(P(Package::openrts_state_ask), [&](net::WireWriter& w) { w.u32(train); }));
+}
+
+bool GameServer::ask_train_state(const std::uint32_t train, std::string note) {
+    auto& impl = *impl_;
+    auto* t = impl.train(train);
+    if (!t || !t->owner || t->by_server) return false;
+    const auto u = impl.users.find(t->owner);
+    if (u == impl.users.end() || !u->second.connection || !u->second.openrts) return false;
+    const auto bytes = package(P(Package::openrts_state_ask), [&](net::WireWriter& w) { w.u32(train); });
+    transport_.send(u->second.connection, bytes);
+    impl.state_asks[train] = {.at = impl.now, .states = t->own_states, .note = std::move(note)};
+    return true;
+}
+
+std::vector<std::pair<std::uint32_t, std::string>> GameServer::take_state_answers(const double seconds) {
+    auto& impl = *impl_;
+    std::vector<std::pair<std::uint32_t, std::string>> out;
+    for (auto it = impl.state_asks.begin(); it != impl.state_asks.end();) {
+        const auto* t = impl.train(it->first);
+        if (!t || t->own_states != it->second.states || impl.now - it->second.at >= seconds) {
+            out.emplace_back(it->first, std::move(it->second.note));
+            it = impl.state_asks.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return out;
+}
+
+bool GameServer::state_asked(const std::uint32_t train) const { return impl_->state_asks.contains(train); }
+
+void GameServer::tell_consoles(const std::string& text) {
+    const auto bytes = package(P(Package::console_reply), [&](net::WireWriter& w) { w.text_u32(net::from_utf8(text)); });
+    for (auto& [_, user] : impl_->users) {
+        if (user.console && user.connection) transport_.send(user.connection, bytes);
+    }
 }
 
 bool GameServer::unassign(const std::uint32_t train, std::string& error) {
@@ -5032,6 +5230,11 @@ bool GameServer::couple_trains(const std::uint32_t a_id, const std::uint32_t b_i
         }
     }
     a->record.cars = net::coupled_cars(a->record.cars, b->record.cars, end_a, end_b);
+    // Its own state kept is of the train before (2026-12-12: put back over
+    // the longer one at a player's coming back, its DLLs' by car index went
+    // to other cars): gone, and its owner's openRTS asked for the new one.
+    a->own_state.clear();
+    impl.fresh_asks.insert(a_id);
     // Another car list: its head and way as set, and its driver's cab car,
     // are told again (Train::head_set).
     a->head_set.reset();
@@ -5138,6 +5341,10 @@ std::optional<std::uint32_t> GameServer::cut_train(const std::uint32_t train, co
     part.placed_at = impl.now;
     t->record.cars = std::move(stay);
     t->count_warned = false;
+    // Its own state kept is of the whole train (as at a coupling).
+    t->own_state.clear();
+    impl.fresh_asks.insert(train);
+    impl.fresh_asks.insert(part.record.id);
     t->head_set.reset();
     t->backing_set.reset();
     // The car its owner drives from, in the part cut off (his motion's;
@@ -6388,6 +6595,7 @@ std::vector<StandingTrain> GameServer::standing_trains() const {
             s.owner = t.waiting_owner;
         }
         s.own_state = t.own_state;
+        s.cargo = train_cargo(id);
         out.push_back(std::move(s));
     }
     return out;
@@ -7332,7 +7540,7 @@ void GameServer::send_segment(const std::size_t index, const std::uint16_t packa
     }
     const auto bytes = framed(package_id, body);
     for (const auto& [_, user] : impl.users) {
-        if (user.console && user.playing && user.connection) transport_.send(user.connection, bytes);
+        if (user.console && user.connection) transport_.send(user.connection, bytes);
     }
 }
 

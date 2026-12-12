@@ -2678,6 +2678,41 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"route sent to the server", "маршрут отправлен серверу"},
         {"train %u: no way to there", "поезд %u: туда пути нет"},
         {"asked the server to remove it", "запрос на удаление отправлен серверу"},
+        // Trains lifted off the track and put again, another owner (2026-12-12).
+        {"Lift it off the track (its state kept, to put it again)", "Снять с путей (с состоянием, чтобы поставить снова)"},
+        {"Lifted off the track (%zu)", "Снятые с путей (%zu)"},
+        {"Put where it stood", "Поставить, где стоял"},
+        {"Delete for good", "Удалить навсегда"},
+        {"; lifted by %s", "; снял: %s"},
+        {", %zu cars", ", вагонов: %zu"},
+        {"net: train %u: the server asked for its state now", "сеть: поезд %u: сервер попросил его состояние сейчас"},
+        {"a car's file: %s", "файл вагона: %s"},
+        {"putting %s back: drag it along the track, click another track to move it there",
+         "возвращаем %s на путь: тяните вдоль пути, клик по другому пути переносит туда"},
+        {"asked the server to lift it off the track", "запрос на снятие с путей отправлен серверу"},
+        {"Add an owner (a player)", "Добавить совладельца (игрока)"},
+        {"no players in the game", "в игре нет игроков"},
+        {"asked the server to make %s an owner", "запрос серверу: сделать %s совладельцем"},
+        {"Remove train for good", "Удалить поезд навсегда"},
+        {"Put a lifted train here (%zu)", "Поставить сюда снятый поезд (%zu)"},
+        {"Make an owner too", "Сделать совладельцем"},
+        {"Lift off the track (its state kept)", "Снять с путей (с состоянием)"},
+        {"Remove for good", "Удалить навсегда"},
+        {"the locomotive's DLL is busy (a call longer than 3 s): the train goes on as it was",
+         "DLL локомотива занята (вызов дольше 3 с): поезд идёт как шёл"},
+        {"the locomotive's DLL answers again", "DLL локомотива снова отвечает"},
+        {"\"Give\": the train is his alone (whoever had it loses it). \"Owner too\": he drives it as well, "
+         "in a cab of his own, beside the one who has it (openRTS 0.53.8 and newer).",
+         "«Отдать игроку»: поезд только его (у прежнего хозяина поезд забирается). «Сделать совладельцем»: он тоже ведёт поезд, "
+         "из своей кабины, вместе с хозяином (openRTS 0.53.8 и новее)."},
+        {"Kept with their state (the player's, the cargo) till put again. Elsewhere: right-click the track "
+         "on the map, \"Put a lifted train here\"; the player gets his train back.",
+         "Хранятся с состоянием (игрока и груза), пока их не поставят снова. В другое место: правый клик по пути "
+         "на карте, «Поставить сюда снятый поезд»; игрок получает свой поезд обратно."},
+        {"Kept with their state (the player's, the cargo) till put again: where they stood, or elsewhere from "
+         "a dispatcher's console (right-click the track) or \"lifted put <key> <node> <offset> <0|1>\".",
+         "Хранятся с состоянием (игрока и груза), пока их не поставят снова: где стояли, или в другое место с "
+         "пульта ДСП (правый клик по пути) или командой «lifted put <key> <node> <offset> <0|1>»."},
         {"a driver and a route: in the console's window", "машинист и маршрут — в окне пульта"},
         {"%s: asked the server to place it", "%s: запрос на постановку отправлен серверу"},
         {"%u junctions", "стрелок: %u"},

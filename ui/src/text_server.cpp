@@ -411,6 +411,15 @@ constexpr TextPair texts[] = {
      "память %s"},
     {"the window has no video device: %s", "у окна нет видеоустройства: %s"},
     {"the window draws with %s on %s (%s)", "окно рисует через %s на %s (%s)"},
+    {"packet dump: writing %s", "дамп пакетов: пишется %s"},
+    {"packet dump stopped: %s, %.1f MB, %llu packages", "дамп пакетов остановлен: %s, %.1f МБ, пакетов: %llu"},
+    {"a new dump began", "начат новый дамп"},
+    {"the packet dump stopped: could not write %s", "дамп пакетов остановлен: не удалось записать %s"},
+    {"the packet dump stopped at its limit, %.0f MB: %s", "дамп пакетов остановлен на своём пределе, %.0f МБ: %s"},
+    {"Packet dump", "Дамп пакетов"},
+    {"stopped in the window", "остановлен в окне"},
+    {"%.0f MB", "%.0f МБ"},
+    {"train %u: a push from %s, whose trains are not at its end: refused", "поезд %u: толчок от %s, чьих поездов нет у его конца: отклонён"},
 };
 
 } // namespace

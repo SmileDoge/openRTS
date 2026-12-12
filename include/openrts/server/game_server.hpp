@@ -44,6 +44,8 @@ class Train;
 // what came in and ticks it.
 namespace openrts::server {
 
+class PacketDump;
+
 struct ServerOptions {
     std::string route_id;          // as the login reply names the route (rts_server.exe: lower case)
     std::u16string description;    // "Маршрут: …\r\nСезон: …"
@@ -137,6 +139,8 @@ struct StandingTrain {
     // state as the owner's openRTS sent it (0x45FB), empty none (2026-11-21).
     std::u16string owner;
     net::Bytes own_state;
+    // Each car's loads (train_cargo), empty bytes: none (2026-12-12).
+    std::vector<net::Bytes> cargo;
 };
 
 // One line of a report for the console.
@@ -281,6 +285,33 @@ public:
     // state (0x45FB), given back to its owner's openRTS.
     void give_when_back(std::uint32_t train, std::u16string nick);
     void set_train_state(std::uint32_t train, net::Bytes state);
+    // Its cars' loads as the players last told them (car_cargo, 0x461C):
+    // each car's body past the train and the car, by car, empty bytes: none
+    // (2026-12-12, a train put again keeps them).
+    [[nodiscard]] std::vector<net::Bytes> train_cargo(std::uint32_t train) const;
+    // Them on a train put again: kept and sent to the players.
+    void set_train_cargo(std::uint32_t train, const std::vector<net::Bytes>& cargo);
+    // Its owner's openRTS asked for its own state now (openrts_state_ask),
+    // not in up to 30 s; false: nobody to ask (nobody's, rts1.exe, the
+    // server runs it). take_state_answers: the trains asked whose state has
+    // come since, or that waited `seconds`, with the note asked with;
+    // state_asked: one waiting.
+    bool ask_train_state(std::uint32_t train, std::string note);
+    // Its owner's openRTS asked for its state now, nothing waiting for the
+    // answer (after a coupling or a cut: the state kept was of the train
+    // before).
+    void ask_fresh_state(std::uint32_t train);
+    [[nodiscard]] std::vector<std::pair<std::uint32_t, std::string>> take_state_answers(double seconds);
+    [[nodiscard]] bool state_asked(std::uint32_t train) const;
+    // The packet dump the session writes (packet_dump.hpp), for the console's
+    // `packets` and the window; null: none (tests).
+    void set_packet_dump(PacketDump* dump) noexcept { packet_dump_ = dump; }
+    [[nodiscard]] PacketDump* packet_dump() const noexcept { return packet_dump_; }
+    // The nick of the dispatcher whose console command runs now (empty: the
+    // server's own console or window).
+    [[nodiscard]] const std::string& command_by() const noexcept { return command_by_; }
+    // A text to every dispatcher's console (console_reply), as an answer.
+    void tell_consoles(const std::string& text);
     // A train's name and notes, empty none.
     [[nodiscard]] std::pair<std::u16string, std::u16string> names(std::uint32_t train) const;
     // The server joins two trains standing end to end (the nearest ends
@@ -718,6 +749,8 @@ private:
     float speed_ = 1.0f; // the clock's pace (set_clock)
     bool paused_ = false;
     std::function<std::string(std::string_view)> console_commands_;
+    std::string command_by_;
+    PacketDump* packet_dump_ = nullptr;
     std::function<std::string(const net::ConsolePlace&)> console_place_;
 };
 

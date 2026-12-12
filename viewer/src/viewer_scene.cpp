@@ -780,6 +780,33 @@ public:
                                 static constexpr const char* words[] = {"none", "head", "tail", "both"};
                                 if (const auto id = net->server_train(train)) net->send_command("chocks " + std::to_string(id) + " " + words[chocks & 3u]);
                             },
+                            // Off the track, its state kept, and put again
+                            // (the server's "lift", 2026-12-12).
+                            .lift_train = [net = net_.get()](const std::uint64_t train) {
+                                if (const auto id = net->server_train(train)) net->send_command("lift " + std::to_string(id));
+                            },
+                            .lifted_trains = [net = net_.get()]() -> const std::vector<net::PlacementTrain>& { return net->lifted_trains(); },
+                            .ask_lifted = [net = net_.get()] { net->ask_lifted(); },
+                            .put_lifted = [net = net_.get()](const std::uint32_t key, const simulation::TrackLocation& head) {
+                                char line[96];
+                                std::snprintf(line, sizeof line, "lifted put %u %u %.3f %d", key, head.node, head.offset, head.forward ? 1 : 0);
+                                net->send_command(line);
+                            },
+                            // Another owner (train-owners.md): the players
+                            // in the game, as the console's state lists them.
+                            .player_nicks = [net = net_.get()] {
+                                std::vector<std::string> out;
+                                if (const auto& state = net->console_state()) {
+                                    for (const auto& u : state->users) {
+                                        if (u.connected && !u.console) out.push_back(net::to_utf8(u.nick));
+                                    }
+                                }
+                                return out;
+                            },
+                            .set_owner = [net = net_.get()](const std::uint64_t train, const std::string& nick, const bool add) {
+                                if (const auto id = net->server_train(train))
+                                    net->send_command("owner " + std::to_string(id) + " \"" + nick + "\"" + (add ? "" : " off"));
+                            },
                         });
                         // The line: the dispatcher's console sets it on the server.
                         if (content_.console()) track_control_->set_power_actions(

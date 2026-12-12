@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -39,6 +40,7 @@
 #include <openrts/net/world.hpp>
 #include <openrts/server/console.hpp>
 #include <openrts/server/game_server.hpp>
+#include <openrts/server/packet_dump.hpp>
 #include <openrts/server/voice_recorder.hpp>
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/session.hpp>
@@ -3059,7 +3061,61 @@ void session(const std::filesystem::path& root) {
             check(refused.rfind("error", 0) == 0 && s->game().standing_trains().size() == 1, "move off the track: refused, the train kept (" + refused + ")");
             (void)s->command("chocks " + std::to_string(s->game().standing_trains().front().id) + " none", quit);
             check(train_chocks(s->game(), s->game().standing_trains().front().id) == 0, "chocks none");
+
+            // Lifted off the track and put again (2026-12-12): kept in the
+            // placements' "lifted" folder with its number, notes and cargo;
+            // put where it stood, then elsewhere; forgotten.
+            const auto kept = s->game().standing_trains().front();
+            s->game().set_train_cargo(kept.id, {net::Bytes{1, 2, 3}});
+            check(s->game().train_cargo(kept.id).front() == net::Bytes{1, 2, 3}, "a car's cargo set");
+            const auto lifted = s->command("lift " + std::to_string(kept.id), quit);
+            check(s->game().standing_trains().empty() && !server::is_error_answer(lifted), "lift: off the track (" + lifted + ")");
+            const auto lifted_list = s->command("lifted", quit);
+            check(lifted_list.find("2401") != std::string::npos, "lifted: listed (" + lifted_list + ")");
+            check(s->command("placement list", quit).find("lifted") == std::string::npos, "the lifted are no placement");
+            const auto lifted_text = s->command("lifted get", quit);
+            std::string lifted_error;
+            const auto lifted_read = net::read_placement(std::string_view(lifted_text).substr(lifted_text.rfind("lifted:\n", 0) == 0 ? 8 : 0), lifted_error);
+            check(lifted_text.rfind("lifted:\n", 0) == 0 && lifted_error.empty() && lifted_read.size() == 1 && lifted_read.front().lifted_key == 1 &&
+                      lifted_read.front().number == 2401 && !lifted_read.front().cars.empty() && lifted_read.front().cars.front().cargo == net::Bytes{1, 2, 3},
+                  "lifted get: its key, number and cargo (" + lifted_error + ")");
+            const auto put_back = s->command("lifted put 1", quit);
+            const auto after_put = s->game().standing_trains();
+            check(after_put.size() == 1 && after_put.front().node == kept.node && std::abs(after_put.front().offset - kept.offset) < 0.5 &&
+                      after_put.front().number == 2401 && after_put.front().notes == u"до Тимашевской" &&
+                      s->game().train_cargo(after_put.front().id).front() == net::Bytes{1, 2, 3},
+                  "lifted put: where it stood, its number, notes and cargo (" + put_back + ")");
+            check(s->command("lifted", quit).find("2401") == std::string::npos, "put again: no longer lifted");
+            if (after_put.size() == 1) {
+                (void)s->command("lift " + std::to_string(after_put.front().id), quit);
+                const double put_at = kept.offset > 200.0 ? kept.offset - 60.0 : kept.offset + 60.0;
+                char put_line[96];
+                std::snprintf(put_line, sizeof put_line, "lifted put 1 %u %.3f %d", kept.node, put_at, kept.forward ? 1 : 0);
+                const auto put_there = s->command(put_line, quit);
+                const auto there = s->game().standing_trains();
+                check(there.size() == 1 && there.front().node == kept.node && std::abs(there.front().offset - put_at) < 0.5 && there.front().number == 2401,
+                      "lifted put there: elsewhere (" + put_there + ")");
+                if (there.size() == 1) (void)s->command("lift " + std::to_string(there.front().id), quit);
+                const auto forgot = s->command("lifted forget 1", quit);
+                check(s->game().standing_trains().empty() && s->command("lifted get", quit) == "lifted:\n" + net::write_placement(std::vector<net::PlacementTrain>{}),
+                      "lifted forget: gone (" + forgot + ")");
+                check(server::is_error_answer(s->command("lifted put 1", quit)), "a forgotten train cannot be put");
+            }
         }
+
+        // The packet dump from the console: a name in <data>/packet_dumps.
+        check(s->command("packets", quit).find("no packet dump") != std::string::npos, "packets: none at first");
+        const auto dump_on = s->command("packets on session_test", quit);
+        const auto dump_file = data / "packet_dumps" / "session_test.mpdump";
+        check(dump_on.find("writing") != std::string::npos && std::filesystem::exists(dump_file), "packets on: " + dump_on);
+        check(s->command("packets", quit).find("writing") != std::string::npos, "packets: says it writes");
+        check(s->command("packets on ../outside", quit).find("writing") != std::string::npos &&
+                  std::filesystem::exists(data / "packet_dumps" / "outside.mpdump") && !std::filesystem::exists(data / "outside.mpdump"),
+              "packets on: a name only, kept in the dumps' folder");
+        const auto dump_off = s->command("packets off", quit);
+        check(dump_off.find("stopped") != std::string::npos, "packets off: " + dump_off);
+        check(s->command("packets off", quit).find("no packet dump") != std::string::npos, "packets off twice: none");
+        check(s->command("packets sideways", quit).rfind("usage", 0) == 0, "packets: a usage for a wrong word");
 
         // Includes: "станция" holds nothing of its own and includes "тест 1"
         // and itself (a loop, not put twice); loading it puts that train.
@@ -4362,6 +4418,217 @@ void approach_bell(const std::filesystem::path& root) {
     check(rung_both > 0, "approach bell: a train running to a home signal rings at the signal in front of it, then at the home signal");
 }
 
+// Couplings in a network game (testers 2026-12-12: a coupling kicked its
+// driver, trains flew off): two trains of one number get cars of other uids;
+// a train's owner is asked for its look once in 2 s, once more after for
+// those who asked meanwhile; a cut's trains' owner is asked for their new
+// state at the next step, not amid the cut's packages; a push from a train
+// far off is refused, one from a train at that end goes on.
+void coupling_guards() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto hello = net::encode_openrts_hello();
+    const auto join = [&](const server::ConnectionId c, const std::u16string& nick) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received(c, P(Package::login), login(nick));
+        take_reply(rec, c);
+        game.received(c, P(Package::openrts_hello), hello);
+        game.received(c, P(Package::snapshot), {});
+        rec.out[c].clear();
+    };
+    join(1, u"Alice");
+    join(2, u"Bob");
+    check(game.add_train(new_train(car, 1, 33.0, 7), error) == 1u, "guards: train 1: " + error);
+    check(game.add_train(new_train(car, 2, 99.0, 7), error) == 2u, "guards: train 2 of the same number: " + error);
+    check(game.add_train(new_train(car, 3, 30.0, 8), error) == 3u, "guards: train 3: " + error);
+    check(game.assign(1, "Alice", error) && game.assign(2, "Bob", error), "guards: trains 1 and 2 given: " + error);
+
+    // The uids: the second train of number 7 moved on by 1024.
+    game.connected(3, "127.0.0.1:3");
+    game.received(3, P(Package::login), login(u"Carol"));
+    take_reply(rec, 3);
+    game.received(3, P(Package::openrts_hello), hello);
+    rec.out[3].clear();
+    game.received(3, P(Package::snapshot), {});
+    {
+        const auto read = net::read_snapshot(rec.out[3]);
+        rec.out[3].clear();
+        std::set<std::uint32_t> uids;
+        std::size_t cars = 0;
+        std::uint32_t second_front = 0;
+        for (const auto& t : read.snapshot.trains) {
+            for (const auto& c : t.cars) {
+                uids.insert(c.uid);
+                ++cars;
+            }
+            if (t.id == 2 && !t.cars.empty()) second_front = t.cars.front().uid;
+        }
+        check(read.ok() && cars == 6 && uids.size() == 6, "guards: six cars, six uids (" + std::to_string(uids.size()) + ")");
+        check(second_front == ((7u << 18) | 1024u), "guards: the second train of number 7 starts at index 1024");
+    }
+
+    // The look: Alice asked once for two asks at once, once more 2 s on.
+    game.received(2, P(Package::state_request), net::encode_state_request(2, 1));
+    game.received(3, P(Package::state_request), net::encode_state_request(2, 1));
+    const auto asks = [&](const std::vector<Got>& got) {
+        return std::count_if(got.begin(), got.end(), [](const Got& g) { return g.id == P(Package::state_request); });
+    };
+    check(asks(take(rec, 1)) == 1, "guards: two asks for a look at once: its owner asked once");
+    game.tick(now += 1.0);
+    check(asks(take(rec, 1)) == 0, "guards: not again within 2 s");
+    game.tick(now += 1.5);
+    check(asks(take(rec, 1)) == 1, "guards: asked once more after, for the one who asked meanwhile");
+    game.tick(now += 3.0);
+    check(asks(take(rec, 1)) == 0, "guards: then no more");
+    take(rec, 2);
+    take(rec, 3);
+
+    // A push: from Bob's train 2, 130 m off, refused; from his train 3, at
+    // the end, it goes to Alice.
+    const auto push = [&](const std::uint32_t pushed_car) {
+        net::WireWriter w;
+        w.u32(1);
+        w.u32(pushed_car);
+        w.f32(20000.0f);
+        game.received(2, P(Package::openrts_push), w.data());
+        return has(take(rec, 1), P(Package::openrts_push));
+    };
+    const auto front_uid = (7u << 18) | 0u;
+    check(!push(front_uid), "guards: a push from a train 130 m off is refused");
+    check(game.assign(3, "Bob", error), "guards: train 3 to Bob: " + error);
+    take(rec, 1);
+    take(rec, 2);
+    check(push(front_uid), "guards: a push from a train at that end goes to its owner");
+
+    // A cut: no state ask among its packages, both trains' at the next step.
+    game.received(1, P(Package::uncouple), net::encode_uncouple({.train = 1, .car = 1, .part = 100500, .side = 0}));
+    const auto state_asks = [&](const std::vector<Got>& got) {
+        return std::count_if(got.begin(), got.end(), [](const Got& g) { return g.id == P(Package::openrts_state_ask); });
+    };
+    check(state_asks(take(rec, 1)) == 0, "guards: no state ask amid the cut");
+    game.tick(now += 0.1);
+    check(state_asks(take(rec, 1)) == 2, "guards: both parts' state asked for at the next step");
+}
+
+// The packet dump (PacketDump, 2026-12-12): every package as it went, in
+// mp_dump.py's format; the logins' and the voice's bodies not kept; what goes
+// out several at once one frame each; the RTS login reply as it went.
+void packet_dump() {
+    struct Frame {
+        double t{};
+        std::uint8_t kind{};
+        std::uint32_t connection{};
+        std::vector<std::uint8_t> data;
+    };
+    const auto read_frames = [](const std::filesystem::path& file, bool& magic) {
+        std::vector<Frame> out;
+        std::ifstream in(file, std::ios::binary);
+        char head[8]{};
+        in.read(head, 8);
+        magic = in.gcount() == 8 && std::memcmp(head, "MPDUMP1", 8) == 0;
+        while (in) {
+            Frame f;
+            std::uint32_t n = 0;
+            in.read(reinterpret_cast<char*>(&f.t), 8);
+            in.read(reinterpret_cast<char*>(&f.kind), 1);
+            in.read(reinterpret_cast<char*>(&f.connection), 4);
+            in.read(reinterpret_cast<char*>(&n), 4);
+            if (!in) break;
+            f.data.resize(n);
+            in.read(reinterpret_cast<char*>(f.data.data()), n);
+            if (!in) break;
+            out.push_back(std::move(f));
+        }
+        return out;
+    };
+    const auto id_of = [](const Frame& f) { return f.data.size() >= 2 ? static_cast<std::uint16_t>(f.data[0] | (f.data[1] << 8)) : std::uint16_t{0}; };
+    const auto length_of = [](const Frame& f) {
+        std::uint32_t length = 0;
+        if (f.data.size() >= 6) std::memcpy(&length, f.data.data() + 2, 4);
+        return length;
+    };
+    const auto package = [](const std::uint16_t id, const std::vector<std::uint8_t>& body) {
+        net::Bytes out;
+        const auto length = static_cast<std::uint32_t>(body.size() + 6);
+        out.push_back(static_cast<std::uint8_t>(id));
+        out.push_back(static_cast<std::uint8_t>(id >> 8));
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(length >> (8 * i)));
+        out.insert(out.end(), body.begin(), body.end());
+        return out;
+    };
+
+    const auto folder = openrts::tests::test_temp_folder("openrts_packet_dump_test");
+    server::PacketDump dump(folder);
+    dump.received(1, 0x4603, net::Bytes{1, 2}); // not written: no dump yet
+    std::string error;
+    check(dump.start({}, error) && dump.active(), "packet dump: starts (" + error + ")");
+    check(dump.file().parent_path() == folder && dump.file().extension() == ".mpdump", "packet dump: a dated file in its folder");
+    dump.received(1, 0x4603, net::Bytes{1, 2, 3});
+    dump.received(1, 0x4600, net::Bytes(40, 7)); // a player's login
+    dump.received(2, 0x4500, net::Bytes(60, 9)); // a dispatcher's login: its password
+    dump.received(1, 0x45DE, net::Bytes(300, 5)); // voice
+    dump.received(1, 0x45DF, net::Bytes(12, 6)); // chat
+    auto two = package(0x4610, {4, 5});
+    const auto second = package(0x4612, {6});
+    two.insert(two.end(), second.begin(), second.end());
+    Recorder inner;
+    server::DumpingTransport transport(inner, dump);
+    transport.send(1, two);
+    check(inner.out[1] == two, "packet dump: what is sent goes on as it was");
+    dump.sent(1, net::Bytes{0x00, 0x46, 0x01, 0x00, 0x00, 0x00, 0xAA}); // the RTS login reply: no length field
+    dump.sent(1, package(0x45EE, {8, 8, 8}), true);
+    dump.note(1, "closed: test");
+    dump.stop("the end");
+    check(!dump.active(), "packet dump: stops");
+    dump.received(1, 0x4603, net::Bytes{1}); // not written: stopped
+
+    bool magic = false;
+    auto frames = read_frames(dump.file(), magic);
+    check(magic, "packet dump: the capture's magic");
+    check(frames.size() == 12, "packet dump: 12 frames (" + std::to_string(frames.size()) + ")");
+    if (frames.size() == 12) {
+        check(id_of(frames[5]) == 0x45DF && length_of(frames[5]) == 18 && frames[5].data.size() == 6, "packet dump: the chat's body not kept");
+        frames.erase(frames.begin() + 5);
+        check(frames[0].kind == 6 && std::string(frames[0].data.begin() + 6, frames[0].data.end()).starts_with("openRTS server"),
+              "packet dump: begins with a note");
+        check(frames[1].kind == 0 && frames[1].connection == 1 && id_of(frames[1]) == 0x4603 && length_of(frames[1]) == 9 &&
+                  frames[1].data.size() == 9 && frames[1].data[8] == 3,
+              "packet dump: a package in, whole");
+        check(id_of(frames[2]) == 0x4600 && length_of(frames[2]) == 46 && frames[2].data.size() == 6, "packet dump: a login's body not kept");
+        check(id_of(frames[3]) == 0x4500 && length_of(frames[3]) == 66 && frames[3].data.size() == 6, "packet dump: a console login's body (password) not kept");
+        check(id_of(frames[4]) == 0x45DE && length_of(frames[4]) == 306 && frames[4].data.size() == 6, "packet dump: the voice's body not kept");
+        check(frames[5].kind == 1 && id_of(frames[5]) == 0x4610 && frames[5].data.size() == 8 && frames[6].kind == 1 && id_of(frames[6]) == 0x4612 &&
+                  frames[6].data.size() == 7,
+              "packet dump: two packages sent at once, a frame each");
+        check(frames[7].kind == 1 && frames[7].data.size() == 7 && frames[7].data[6] == 0xAA, "packet dump: the login reply as it went");
+        check(frames[8].kind == 4 && id_of(frames[8]) == 0x45EE && frames[8].data.size() == 9, "packet dump: by UDP, its own kind");
+        check(frames[9].kind == 6 && frames[9].connection == 1 && std::string(frames[9].data.begin() + 6, frames[9].data.end()) == "closed: test",
+              "packet dump: a connection's note");
+        check(frames[10].kind == 6 && std::string(frames[10].data.begin() + 6, frames[10].data.end()) == "the end", "packet dump: ends with why");
+        bool ordered = true;
+        for (std::size_t i = 1; i < frames.size(); ++i) ordered = ordered && frames[i].t >= frames[i - 1].t;
+        check(ordered, "packet dump: times in order");
+    }
+
+    // Its size limit: it stops by itself and says so once.
+    server::PacketDump small(folder);
+    check(small.start(folder / "small.mpdump", error), "packet dump: a named file");
+    small.set_limit(200);
+    for (int i = 0; i < 20; ++i) small.received(3, 0x4603, net::Bytes(20, 1));
+    check(!small.active(), "packet dump: stops at its limit");
+    const auto stopped = small.take_stopped();
+    check(stopped.find("limit") != std::string::npos && small.take_stopped().empty(), "packet dump: says why once (" + stopped + ")");
+    check(std::filesystem::file_size(folder / "small.mpdump") < 1024, "packet dump: not much over its limit");
+}
+
 int main(int argc, char** argv) {
     // The checks read the server's messages in English (they are Russian by
     // default, 2026-12-03).
@@ -4395,6 +4662,8 @@ int main(int argc, char** argv) {
     over_udp();
     chat_voice();
     voice_records();
+    coupling_guards();
+    packet_dump();
     if (failures == 0) std::cout << "server: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

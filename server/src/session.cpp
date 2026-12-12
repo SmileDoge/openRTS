@@ -82,7 +82,20 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
         const auto shown = std::filesystem::path(options.voice_records).make_preferred().u8string();
         lines.push_back(trf("voice records: each talk into %s", std::string(shown.begin(), shown.end()).c_str()));
     }
-    s.game_ = std::make_unique<GameServer>(*s.tcp_, options, route.network(), route.signals());
+    // What goes in and out, into a dump while one is written (packet_dump.hpp;
+    // `packets on|off`, the window's "Packet dump", --packet-dump).
+    s.dump_ = std::make_unique<PacketDump>(settings.data / "packet_dumps");
+    s.dumping_ = std::make_unique<DumpingTransport>(*s.tcp_, *s.dump_);
+    s.game_ = std::make_unique<GameServer>(*s.dumping_, options, route.network(), route.signals());
+    s.game_->set_packet_dump(s.dump_.get());
+    if (settings.packet_dump) {
+        std::string dump_error;
+        if (s.dump_->start(settings.packet_dump_file, dump_error)) {
+            lines.push_back(trf("packet dump: writing %s", core::path_text(s.dump_->file()).c_str()));
+        } else {
+            lines.push_back(std::string(tr("error: ")) + dump_error);
+        }
+    }
     s.game_->set_electrification(route.electrification());
     // The trains the server runs itself load their DLLs from the route's content.
     s.game_->set_content(&route.vfs(), route.route_path(), &route.route_database());
@@ -118,6 +131,7 @@ ServerSession::~ServerSession() {
     if (game_ && route_ && settings_.autosave_minutes > 0.0) (void)autosave_placement(*game_, *route_);
     if (game_ && route_ && game_->industry().changes() != industry_saved_) (void)save_industry(*game_, *route_);
     game_.reset();
+    if (dump_) dump_->stop("server stopped");
     if (tcp_) tcp_->stop();
     server_log(tr("server stopped"));
 }
@@ -128,11 +142,13 @@ void ServerSession::step(const double now) {
     for (auto& event : events) {
         switch (event.kind) {
         case NetEvent::Kind::connected:
+            dump_->note(event.connection, "connected from " + event.address);
             server_activity(ServerActivity::connected, event.connection);
             server_log(trf("connection %u from %s", static_cast<unsigned>(event.connection), event.address.c_str()));
             game_->connected(event.connection, std::move(event.address));
             break;
         case NetEvent::Kind::package:
+            dump_->received(event.connection, event.id, event.body);
             server_activity(ServerActivity::package, event.connection, event.id, static_cast<std::uint32_t>(event.body.size()));
             // A package the game cannot take (a bug of the server's or a
             // broken one) costs that package, not the server with everyone on
@@ -151,6 +167,7 @@ void ServerSession::step(const double now) {
             }
             break;
         case NetEvent::Kind::closed:
+            dump_->note(event.connection, "closed: " + (event.why.empty() ? std::string("?") : event.why));
             server_activity(ServerActivity::closed, event.connection);
             server_log(trf("connection %u closed: %s", static_cast<unsigned>(event.connection),
                            event.why.empty() ? "?" : event.why.c_str()));
@@ -163,6 +180,11 @@ void ServerSession::step(const double now) {
     }
     server_activity(ServerActivity::step);
     game_->tick(now);
+    // Trains lifted off the track once their player's openRTS sent their
+    // state (lift_train; told in the journal and to the consoles).
+    (void)finish_lifts(*game_, *route_);
+    // The packet dump stopped by itself (its size limit, a write error).
+    if (const auto stopped = dump_->take_stopped(); !stopped.empty()) game_->log_line(stopped);
     if (settings_.autosave_minutes > 0.0 && now - autosaved_at_ >= settings_.autosave_minutes * 60.0) {
         autosaved_at_ = now;
         server_activity(ServerActivity::saving);

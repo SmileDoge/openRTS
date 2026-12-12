@@ -13,6 +13,7 @@
 
 #include <openrts/formats/route_world.hpp>
 #include <openrts/net/connection.hpp>
+#include <openrts/net/placement.hpp>
 #include <openrts/net/play.hpp>
 #include <openrts/net/snapshot.hpp>
 #include <openrts/net/voice.hpp>
@@ -104,6 +105,14 @@ public:
     // as its last answers came; the file taken once.
     [[nodiscard]] const std::vector<std::string>& placement_names() const noexcept { return placement_names_; }
     [[nodiscard]] std::optional<std::string> take_placement_text() { return std::exchange(placement_text_, std::nullopt); }
+    // The trains lifted off the track (the server's "lift", 2026-12-12):
+    // as the server last told them ("lifted get", and anew after each
+    // change), each with its key (lifted_key); asked for once (ask_lifted).
+    [[nodiscard]] const std::vector<net::PlacementTrain>& lifted_trains() const noexcept { return lifted_; }
+    void ask_lifted() {
+        if (!lifted_asked_) send_command("lifted get");
+        lifted_asked_ = true;
+    }
     // A line in the console's log (a problem found here).
     void note(std::string line) { console_log_.push_back(std::move(line)); }
     // The game as the server last told the console (every second).
@@ -550,6 +559,8 @@ private:
     std::optional<net::OpenrtsClock> server_clock_;
     std::uint32_t weather_serial_ = 0;
     std::optional<std::string> placement_text_;
+    std::vector<net::PlacementTrain> lifted_;
+    bool lifted_asked_ = false;
     std::optional<net::ConsoleState> console_state_;
     std::map<std::uint32_t, net::ConsoleHead> console_heads_;
     std::map<std::uint32_t, net::ConsoleTraffic> console_traffic_;

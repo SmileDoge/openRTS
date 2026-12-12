@@ -125,6 +125,8 @@ constexpr TextPair texts[] = {
     {"net: back to his train: %s", "сеть: возврат в свой поезд: %s"},
     {"net: the helper goes into the engineer's cab (it has loaded)", "сеть: помощник входит в кабину машиниста (она загрузилась)"},
     {"net: train state put back (no cars' state, %zu DLL states)", "сеть: состояние поезда восстановлено (без состояния вагонов, состояний DLL: %zu)"},
+    {"net: train state not put back: it is of %zu cars, the train has %zu",
+     "сеть: состояние поезда не восстановлено: оно для %zu вагонов, а в поезде %zu"},
     {"net: train state put back (the cars' state, %zu DLL states)", "сеть: состояние поезда восстановлено (состояние вагонов, состояний DLL: %zu)"},
     {"net: train %llu car %zu: its sound set as its owner's", "сеть: поезд %llu, вагон %zu: звук выставлен как у владельца"},
     {"train \"%s\" car %zu: %s/%s is not here (%s): a dark box of its size in its place",

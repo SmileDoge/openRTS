@@ -457,6 +457,10 @@ public:
     [[nodiscard]] TapeRequest take_tape_request() { return std::exchange(tape_request_, TapeRequest{}); }
     [[nodiscard]] bool alive() const;
     [[nodiscard]] std::string error() const;
+    // Its host busy with a call that outran its time (LegacyHost::busy):
+    // the train goes on with the last outputs; how long.
+    [[nodiscard]] bool busy() const;
+    [[nodiscard]] double busy_seconds() const;
     [[nodiscard]] std::string take_messages();
     // A controller for `car` reading this consist's outputs.
     [[nodiscard]] std::unique_ptr<simulation::CarModule> controller(std::size_t car) const;

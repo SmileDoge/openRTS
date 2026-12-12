@@ -276,7 +276,12 @@ others see them:
   raised pantographs, "running") at most every 250 ms when it changed. A
   client that loads the train asks with `state_request` 2; the answer is
   the lit lights (every light starts off there; `rts1.exe` sends all of
-  them, 275 a car on an ED9M) and every car's `car_state`.
+  them, 275 a car on an ED9M) and every car's `car_state`. The server asks
+  the owner at most once in 2 s a train (2026-12-12) and sends his answer
+  to all who asked within 15 s; one more asked meanwhile, it asks him once
+  more 2 s on. After a coupling or a cut every player asked at once, and
+  as many whole answers of a long train ran its owner over the flood
+  limit: he was thrown out at the coupling.
 - **Its sound:** every discrete trigger of the exterior `.sms`
   (`sound_trigger`, slot 3), except the group's
   `NonDistributableTriggers`; Var1..Var8 and the distance travelled
@@ -413,7 +418,12 @@ and start when the engineer stepped out (testers).
   puts that force on the end car for 0.3 s (`Train::set_push`; an asleep
   standing train wakes), so his train moves off by its own brakes and
   mass, and the pusher follows it at its buffers. An older openRTS on
-  either side: as before. Against another's shown train only the speed
+  either side: as before. The server passes a push on only from a train
+  of the pusher's (his own or co-owned) with an end within 100 m of the
+  pushed end by its copies (2026-12-12; refused once in the journal): a
+  pusher whose game drew the other train where it was not pushed it from
+  afar on and on, and it flew off at its owner's at kilometres a second,
+  through the trains on the line. Against another's shown train only the speed
   closing in is an impact: its place already a few tenths of a metre
   into ours (a late package) is none. The server's place of a train and
   its owner's next one, a few hundredths of a second apart on two

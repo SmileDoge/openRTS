@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <iostream>
 
 #ifdef OPENRTS_HAS_GLFW
 #include <GLFW/glfw3.h>
@@ -198,7 +199,22 @@ void LegacyCab::step(const std::vector<const simulation::Train*>& trains, std::v
     if (!driver_) return;
     const bool ok = driver_->step(trains, posted);
     take_log();
-    if (!ok) log(tr("the DLL host stopped: ") + driver_->consist().error());
+    // Its DLL busy (a call over 3 s, as an internet radio's stream opening):
+    // said once, and once it answers again.
+    if (const bool busy = driver_->consist().busy(); busy != busy_logged_) {
+        busy_logged_ = busy;
+        const auto line = busy ? std::string(tr("the locomotive's DLL is busy (a call longer than 3 s): the train goes on as it was"))
+                               : std::string(tr("the locomotive's DLL answers again"));
+        log(line);
+        std::cout << line << std::endl;
+    }
+    if (ok) {
+        stop_logged_.clear();
+    } else if (const auto& error = driver_->consist().error(); error != stop_logged_) {
+        stop_logged_ = error;
+        log(tr("the DLL host stopped: ") + error);
+        std::cout << tr("the DLL host stopped: ") << error << std::endl;
+    }
 }
 
 const dllhost::CarOutput* LegacyCab::out_of(const std::size_t car) const {

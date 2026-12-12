@@ -954,6 +954,17 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
                 trains.set_remote_doors(it->second.train, d->groups);
         }
         return;
+    // The server wants a train's own state now (a train lifted off the track,
+    // 2026-12-12): sent with the next frame's, not in up to 30 s.
+    case P(net::Package::openrts_state_ask): {
+        net::WireReader r(body);
+        const auto train = r.u32();
+        if (const auto it = owned_.find(train); r.ok() && it != owned_.end()) {
+            it->second.next_state = 0.0;
+            std::cout << trf("net: train %u: the server asked for its state now", train) << std::endl;
+        }
+        return;
+    }
     case P(net::Package::openrts_train_state):
         if (const auto part = net::decode_train_state(body); part && part->parts <= 64) {
             auto& parts = state_parts_[part->train];
@@ -1058,6 +1069,13 @@ void NetSession::apply(const net::ReceivedPackage& package, simulation::TrackNet
         net::WireReader r(body);
         const auto text = net::to_utf8(r.text_u32());
         if (!r.ok()) return;
+        // The trains lifted off the track (2026-12-12): kept, not in the log.
+        if (text.rfind("lifted:\n", 0) == 0) {
+            std::string error;
+            lifted_ = net::read_placement(std::string_view(text).substr(8), error);
+            lifted_asked_ = true;
+            return;
+        }
         // A placement's file, or the list: kept, a line in the log.
         if (text.rfind(net::placement_header, 0) == 0 || text.rfind("openRTS server placement 1", 0) == 0) {
             std::string error;

@@ -1903,6 +1903,8 @@ bool LegacyConsist::step(double dt, const std::vector<const simulation::Train*>&
     StepReply reply;
     const bool ok = host_->step(request, reply);
     messages_ += host_->take_messages();
+    // Busy (a call that outran its time): the last outputs kept.
+    if (!ok && host_->alive() && host_->busy()) return true;
     if (!ok) {
         outputs_->valid = false;
         return false;
@@ -2191,6 +2193,10 @@ bool LegacyConsist::has_dll(std::size_t train, std::size_t car) const {
 }
 
 bool LegacyConsist::alive() const { return host_ && host_->alive(); }
+
+bool LegacyConsist::busy() const { return host_ && host_->alive() && host_->busy(); }
+
+double LegacyConsist::busy_seconds() const { return busy() ? host_->busy_seconds() : 0.0; }
 
 std::string LegacyConsist::error() const { return host_ ? host_->error() : std::string("no host"); }
 

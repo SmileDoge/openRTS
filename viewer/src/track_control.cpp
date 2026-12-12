@@ -228,6 +228,32 @@ void TrackControl::start_placement(TrainView& trains, const std::string& consist
     message_ = trf("placing %s: drag it along the track, click another track to move it there", placement_.layout.name.c_str());
 }
 
+void TrackControl::start_lifted(TrainView& trains, const net::PlacementTrain& train, simulation::TrackLocation where) {
+    TrainView::ConsistLayout layout;
+    if (const auto error = trains.placement_layout(train, layout); !error.empty()) {
+        message_ = error;
+        return;
+    }
+    placement_ = {};
+    placement_.active = true;
+    placement_.layout = std::move(layout);
+    placement_.lifted = train.lifted_key;
+    // As a consist put here: the front where the menu was opened, the cars
+    // behind it, whichever way they fit.
+    where.forward = true;
+    placement_.head = where;
+    lay_placement(trains);
+    if (!placement_.fits) {
+        placement_.head.forward = false;
+        lay_placement(trains);
+        if (!placement_.fits) {
+            placement_.head.forward = true;
+            lay_placement(trains);
+        }
+    }
+    message_ = trf("putting %s back: drag it along the track, click another track to move it there", placement_.layout.name.c_str());
+}
+
 std::optional<double> TrackControl::way_to(const simulation::TrackLocation& from, const simulation::TrackLocation& to) const {
     // Metre by metre along the junctions as they stand: where the place is
     // passed (within 3 m of it), the distance.
@@ -364,6 +390,13 @@ void TrackControl::finish_placement(TrainView& trains) {
     if (!placement_.active) return;
     if (!placement_.fits) {
         message_ = tr("the consist does not fit here: not enough track");
+        return;
+    }
+    // A train lifted off the track, put again by the server (2026-12-12).
+    if (placement_.lifted != 0) {
+        if (network_actions_.put_lifted) network_actions_.put_lifted(placement_.lifted, placement_.head);
+        message_ = trf("%s: asked the server to put it there", placement_.layout.name.c_str());
+        placement_ = {};
         return;
     }
     // A train put again: the server's (a network game) or here.
@@ -1132,7 +1165,25 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
             }
             if (network_actions_.move_train && ImGui::MenuItem(tr("Move it (on the map)"))) start_moving(trains, id);
             if (network_actions_.set_chocks) chocks_menu(trains, id);
-            if (network_actions_.remove_train && ImGui::MenuItem(tr("Remove train"))) {
+            // Off the track for a while, its state kept; put again from the
+            // track's menu, "Put a lifted train here" (2026-12-12).
+            if (network_actions_.lift_train && ImGui::MenuItem(tr("Lift it off the track (its state kept, to put it again)"))) {
+                network_actions_.lift_train(id);
+                message_ = tr("asked the server to lift it off the track");
+            }
+            // Another owner: in his own cab, equal (train-owners.md).
+            if (network_actions_.set_owner && network_actions_.player_nicks && ImGui::BeginMenu(tr("Add an owner (a player)"))) {
+                const auto nicks = network_actions_.player_nicks();
+                if (nicks.empty()) ImGui::TextDisabled("%s", tr("no players in the game"));
+                for (const auto& nick : nicks) {
+                    if (ImGui::MenuItem(nick.c_str())) {
+                        network_actions_.set_owner(id, nick, true);
+                        message_ = trf("asked the server to make %s an owner", nick.c_str());
+                    }
+                }
+                ImGui::EndMenu();
+            }
+            if (network_actions_.remove_train && ImGui::MenuItem(tr("Remove train for good"))) {
                 network_actions_.remove_train(id);
                 message_ = tr("asked the server to remove it");
             }
@@ -1473,6 +1524,25 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
             start_editing(trains, selected_);
             plan_.points.clear();
             add_point(simulation::PlanPointKind::end);
+        }
+        // A train lifted off the track put again here (2026-12-12).
+        if (!read_only_ && network_actions_.lifted_trains && network_actions_.put_lifted) {
+            if (network_actions_.ask_lifted) network_actions_.ask_lifted();
+            const auto& lifted = network_actions_.lifted_trains();
+            if (ImGui::BeginMenu((trf("Put a lifted train here (%zu)", lifted.size()) + "###put_lifted").c_str(), !lifted.empty())) {
+                for (const auto& t : lifted) {
+                    auto label = t.number ? "№" + std::to_string(t.number) : std::string(tr("no number"));
+                    if (!t.name.empty()) label += " " + net::to_utf8(t.name);
+                    label += trf(", %zu cars", t.cars.size());
+                    if (!t.owner.empty()) label += trf(", %s's", t.owner.c_str());
+                    label += "##lifted" + std::to_string(t.lifted_key);
+                    if (ImGui::MenuItem(label.c_str())) {
+                        start_lifted(trains, t, menu_.location);
+                        ImGui::CloseCurrentPopup();
+                    }
+                }
+                ImGui::EndMenu();
+            }
         }
         if (!read_only_ && (!network_actions_.throw_junction || network_actions_.place_consist) && ImGui::BeginMenu(tr("Put a consist here"))) {
             // Choosing a consist shows it here first (a preview to drag and
