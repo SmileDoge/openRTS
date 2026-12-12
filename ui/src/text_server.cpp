@@ -380,6 +380,37 @@ constexpr TextPair texts[] = {
     {"By cargo", "По грузам"},
     {"loaded, t", "погружено, т"},
     {"unloaded, t", "выгружено, т"},
+
+    // The server's journal file (server/src/server_log.cpp, session.cpp,
+    // tcp_server.cpp, main.cpp, 2026-12-12).
+    {"journal: %s", "журнал: %s"},
+    {"openRTS server %s started: %s", "сервер openRTS %s запущен: %s"},
+    {"this computer: %u processors; memory %s", "этот компьютер: процессоров %u; память %s"},
+    {"%.0f MB (working set %.0f MB), %lu handles, %d threads; the computer's memory %lu%% of %.0f MB in use",
+     "%.0f МБ (рабочий набор %.0f МБ), дескрипторов %lu, потоков %d; память компьютера занята на %lu%% из %.0f МБ"},
+    {"starting %s from %s: port %u, places %u, fast positions %s, UDP %s, the server runs trains %s, voice %s, voice records %s",
+     "запуск %s из %s: порт %u, мест %u, быстрые позиции — %s, UDP — %s, сервер ведёт поезда — %s, голос — %s, запись голоса — %s"},
+    {"connection %u from %s", "соединение %u с %s"},
+    {"connection %u closed: %s", "соединение %u закрыто: %s"},
+    {"connection %u: %s", "соединение %u: %s"},
+    {"the other side closed the connection", "другая сторона закрыла соединение"},
+    {"receive error %d", "ошибка приёма %d"},
+    {"send error %d", "ошибка отправки %d"},
+    {"closed by the server", "закрыто сервером"},
+    {"package 0x%04X of %u bytes: not between 6 and %u", "пакет 0x%04X длиной %u байт: не от 6 до %u"},
+    {"%.0f MB in %zu packages wait to be sent: the player's link is slower than what goes to him",
+     "%.0f МБ в %zu пакетах ждут отправки: связь игрока медленнее, чем то, что ему шлют"},
+    {"error in package 0x%04X %s (%zu bytes) from connection %u: %s", "ошибка в пакете 0x%04X %s (%zu байт) от соединения %u: %s"},
+    {"an exception that is not a std::exception", "исключение не std::exception"},
+    {"a slow step: %.0f ms (%zu network events)", "долгий шаг: %.0f мс (сетевых событий: %zu)"},
+    {"status: %zu connected (%zu playing, %zu dispatchers), %zu trains; steps %.1f ms on average, %.0f ms at most; "
+     "in %.1f KB/s (%.0f packages/s), out %.1f KB/s; %zu packages wait to be sent (%.0f KB), at most %.0f KB to connection %u; "
+     "memory %s",
+     "состояние: подключено %zu (играют %zu, диспетчеров %zu), поездов %zu; шаг в среднем %.1f мс, самый долгий %.0f мс; "
+     "принято %.1f КБ/с (%.0f пакетов/с), отправлено %.1f КБ/с; ждут отправки пакетов: %zu (%.0f КБ), больше всего %.0f КБ соединению %u; "
+     "память %s"},
+    {"the window has no video device: %s", "у окна нет видеоустройства: %s"},
+    {"the window draws with %s on %s (%s)", "окно рисует через %s на %s (%s)"},
 };
 
 } // namespace

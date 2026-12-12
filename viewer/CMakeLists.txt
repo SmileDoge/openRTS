@@ -107,17 +107,17 @@ function(openrts_copy_streamline target)
     endif()
 endfunction()
 
-add_executable(openrts_viewer src/main.cpp src/crash_report.cpp)
+add_executable(openrts_viewer src/main.cpp)
 openrts_configure_target(openrts_viewer)
 openrts_add_icon(openrts_viewer)
 target_link_libraries(openrts_viewer PRIVATE openrts_viewer_core)
 if(WIN32)
-    # dbghelp: the crash report; shell32: the command line as UTF-16.
-    target_link_libraries(openrts_viewer PRIVATE dbghelp shell32)
+    # shell32: the command line as UTF-16 (the crash report is core's).
+    target_link_libraries(openrts_viewer PRIVATE shell32)
 endif()
 if(MSVC)
     # A .pdb beside the exe in every configuration: the crash report names
-    # the functions of a crash from it (crash_report.cpp).
+    # the functions of a crash from it (core/src/crash_report.cpp).
     target_link_options(openrts_viewer PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 endif()
 

@@ -1508,9 +1508,53 @@ void test_mixer() {
         audio::AudioEngine e({.device = false, .channels = 2, .sample_rate = 22050});
         check(e.category_volume(audio::SoundCategory::voice_dispatcher) == 1.0f, "mixer: 100 % at the start");
         e.set_category_volume(audio::SoundCategory::voice_dispatcher, 2.0f);
-        check(e.category_volume(audio::SoundCategory::voice_dispatcher) == 2.0f, "mixer: a voice category up to 200 %");
+        check(e.category_volume(audio::SoundCategory::voice_dispatcher) == 2.0f, "mixer: a voice category above 100 %");
         e.set_category_volume(audio::SoundCategory::voice_dispatcher, -1.0f);
         check(e.category_volume(audio::SoundCategory::voice_dispatcher) == 0.0f, "mixer: not below 0");
+    }
+    // Ducking (2026-12-12): while a voice is heard the others than the voice
+    // chat's are lowered, the voices not.
+    {
+        const auto ducked = [&](const audio::SoundCategory category, const float factor) {
+            audio::AudioEngine e({.device = false, .channels = 2, .sample_rate = 22050});
+            e.set_listener({0, 0, 0}, {0, 0, 1});
+            const auto v = e.play(clip, audio::VoicePlayback::loop, audio::VoiceSpace::flat);
+            e.set_category(v, category);
+            e.set(v, 1.0f, 1.0f, {0, 0, 0});
+            e.set_ducking(factor);
+            std::vector<float> out(2 * 22050);
+            e.render(out.data(), 22050);
+            double sum = 0.0;
+            for (const float x : out) sum += static_cast<double>(x) * x;
+            return std::sqrt(sum);
+        };
+        check(std::abs(ducked(audio::SoundCategory::own_train, 0.4f) / full - 0.4) < 0.01, "ducking: the train at 40 %");
+        check(std::abs(ducked(audio::SoundCategory::surroundings, 0.4f) / full - 0.4) < 0.01, "ducking: the world at 40 %");
+        check(std::abs(ducked(audio::SoundCategory::voice_dispatcher, 0.4f) / full - 1.0) < 0.01, "ducking: the dispatcher's voice as it is");
+        check(std::abs(ducked(audio::SoundCategory::voice_general, 0.4f) / full - 1.0) < 0.01, "ducking: the radio's voices as they are");
+        check(std::abs(ducked(audio::SoundCategory::own_train, 1.0f) / full - 1.0) < 0.01, "ducking: 1 leaves them as they are");
+    }
+    // The voice's loudness evened where it is heard (audio::VoiceLeveler).
+    {
+        const auto levelled = [](const float amplitude) {
+            audio::VoiceLeveler leveler;
+            std::vector<float> frame(audio::voice_frame);
+            double rms = 0.0;
+            for (int f = 0; f < 100; ++f) {
+                for (std::size_t i = 0; i < frame.size(); ++i)
+                    frame[i] = amplitude * static_cast<float>(std::sin(2.0 * 3.14159265 * 300.0 * static_cast<double>(f * frame.size() + i) / 48000.0));
+                leveler.process(frame.data(), frame.size());
+                double sum = 0.0;
+                for (const float x : frame) sum += static_cast<double>(x) * x;
+                rms = std::sqrt(sum / static_cast<double>(frame.size()));
+            }
+            return rms;
+        };
+        const double quiet = levelled(0.03f), normal = levelled(0.17f), loud = levelled(0.9f);
+        check(quiet > 0.03 / std::sqrt(2.0) * 4.0, "voice leveler: a quiet voice raised");
+        check(std::abs(normal - 0.12) < 0.02, "voice leveler: speech brought to about 0.12 RMS");
+        check(loud < 0.9 / std::sqrt(2.0) * 0.6, "voice leveler: a loud voice lowered");
+        check(levelled(0.002f) < 0.0021, "voice leveler: a pause's hiss not raised");
     }
 
     check(audio::sound_category_of(formats::SoundOwner::player_train) == audio::SoundCategory::own_train &&

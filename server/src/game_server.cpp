@@ -1,6 +1,7 @@
 #include <openrts/server/game_server.hpp>
 
 #include <openrts/assets/route_content.hpp>
+#include <openrts/server/server_log.hpp>
 #include <openrts/server/voice_recorder.hpp>
 
 #include <openrts/net/datagram.hpp>
@@ -1596,7 +1597,12 @@ struct GameServer::Impl {
         while (trains.contains(id)) ++id;
         return id;
     }
-    void note(std::string line) { log.push_back(std::move(line)); }
+    // Into the journal file at once (a crash loses nothing noted before it),
+    // to the window's and the console's log at their next look.
+    void note(std::string line) {
+        server_log(line);
+        log.push_back(std::move(line));
+    }
 
     // The train's server copy put where its record says.
     void place_sim(Train& t) {
@@ -6527,6 +6533,8 @@ std::uint32_t GameServer::free_number() const {
 }
 
 std::vector<std::string> GameServer::take_log() { return std::exchange(impl_->log, {}); }
+
+void GameServer::log_line(std::string line) { impl_->note(std::move(line)); }
 
 void GameServer::send_helper(const User& user, const net::HelperNote& note) {
     if (user.connection && user.openrts) transport_.send(user.connection, framed(P(Package::helper), net::encode_helper_note(note)));

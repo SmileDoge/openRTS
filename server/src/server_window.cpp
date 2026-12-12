@@ -42,7 +42,9 @@
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/net/wire.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
+#include <openrts/renderer/renderer_capabilities.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/server/server_log.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/trackmap/track_map.hpp>
@@ -427,33 +429,13 @@ public:
         std::snprintf(time_, sizeof time_, "%s", clock_text(s_.game().time_of_day()).substr(0, 5).c_str());
     }
 
-    void log(std::string line) {
+    // A line into the window's journal and the console behind it; into the
+    // server's journal file too (server_log.hpp), but for the game's own
+    // lines (`noted`): the game writes those there as they happen.
+    void log(std::string line, const bool noted = false) {
+        if (!noted) server_log(line);
         log_.push_back(stamp() + ' ' + std::move(line));
         std::cout << log_.back() << std::endl; // the console behind the window too
-        // And a file of its own for each run (testers 2026-11-28: the
-        // window's journal could not be copied nor was it kept):
-        // <user data>/server_logs/server_<date>_<time>.log.
-        if (!journal_tried_) {
-            journal_tried_ = true;
-            std::error_code error;
-            const auto folder = core::find_user_data_directory() / "server_logs";
-            fs::create_directories(folder, error);
-            const std::time_t now = std::time(nullptr);
-            std::tm local{};
-#ifdef _WIN32
-            localtime_s(&local, &now);
-#else
-            localtime_r(&now, &local);
-#endif
-            char name[64];
-            std::strftime(name, sizeof name, "server_%Y-%m-%d_%H-%M-%S.log", &local);
-            journal_path_ = folder / name;
-            journal_.open(journal_path_, std::ios::binary | std::ios::app);
-        }
-        if (journal_) {
-            journal_ << log_.back() << "\n";
-            journal_.flush();
-        }
         while (log_.size() > 3000) log_.pop_front();
         log_scroll_ = true;
     }
@@ -476,7 +458,7 @@ public:
 
     // The whole window; false when the operator stops the server.
     bool draw() {
-        for (auto& line : s_.game().take_log()) log(std::move(line));
+        for (auto& line : s_.game().take_log()) log(std::move(line), true);
         routes_tab_open_ = false;
         hovered_.reset();
         // A train gone (removed here, by a command or a console) is no
@@ -2805,9 +2787,9 @@ private:
             for (const auto& line : log_) all += line + "\n";
             ImGui::SetClipboardText(all.c_str());
         }
-        if (!journal_path_.empty()) {
+        if (const auto journal = server_log_path(); !journal.empty()) {
             ImGui::SameLine();
-            const auto shown = journal_path_.u8string();
+            const auto shown = journal.u8string();
             ImGui::TextDisabled("%s %s", tr("kept in"), reinterpret_cast<const char*>(shown.c_str()));
         }
         ImGui::SetNextItemWidth(-1.0f);
@@ -2824,9 +2806,6 @@ private:
     double retarder_sent_at_ = -1.0;
     std::map<std::uint32_t, std::string> names_; // signal object -> its name
     std::deque<std::string> log_;
-    std::ofstream journal_;          // this run's journal file
-    fs::path journal_path_;
-    bool journal_tried_ = false;
     bool log_scroll_ = false;
     char command_[512]{};
     char time_[16] = "12:00";
@@ -3041,8 +3020,16 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
     auto device = renderer::create_wgpu_device(renderer::GraphicsBackend::automatic);
     if (!device.ok()) {
         std::cerr << "error: no GPU device: " << device.error << "; run with --no-window" << std::endl;
+        server_log(trf("the window has no video device: %s", device.error.c_str()));
         glfwTerminate();
         return 1;
+    }
+    {
+        // A server on a computer without a video card draws in software:
+        // the journal says with what.
+        const auto capabilities = renderer::renderer_capabilities();
+        server_log(trf("the window draws with %s on %s (%s)", capabilities.backend.c_str(), capabilities.adapter.c_str(),
+                       capabilities.driver.c_str()));
     }
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     GLFWwindow* window = glfwCreateWindow(1500, 900, "openRTS server", nullptr, nullptr);
@@ -3182,6 +3169,8 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 form.loading = 0;
                 if (!session) {
                     form.error = error;
+                    for (const auto& line : lines) server_log(line);
+                    server_log(tr("error: ") + error);
                 } else {
                     started = std::chrono::steady_clock::now();
                     console = std::make_unique<Console>(*session);

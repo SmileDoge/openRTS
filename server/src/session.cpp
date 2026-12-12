@@ -1,14 +1,18 @@
 #include <openrts/server/session.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <exception>
 #include <iostream>
 
 #include <openrts/core/core.hpp>
 #include <openrts/core/user_data.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/net/packages.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/server/server_log.hpp>
 #include <openrts/ui/text.hpp>
 
 namespace openrts::server {
@@ -18,6 +22,11 @@ using ui::trf;
 
 std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, std::string& error, std::vector<std::string>& lines) {
     if (settings.data.empty()) settings.data = core::find_user_data_directory();
+    server_log(trf("starting %s from %s: port %u, places %u, fast positions %s, UDP %s, the server runs trains %s, voice %s, voice records %s",
+                   settings.route.c_str(), core::path_text(settings.root).c_str(), static_cast<unsigned>(settings.port),
+                   static_cast<unsigned>(settings.max_players), settings.fast_positions ? tr("yes") : tr("no"),
+                   settings.udp_positions ? tr("yes") : tr("no"), settings.server_runs_trains ? tr("yes") : tr("no"),
+                   settings.voice ? tr("yes") : tr("no"), settings.record_voice ? tr("yes") : tr("no")));
     std::unique_ptr<ServerSession> session(new ServerSession());
     auto& s = *session;
     s.settings_ = settings;
@@ -105,34 +114,105 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
 }
 
 ServerSession::~ServerSession() {
+    server_activity(ServerActivity::saving);
     if (game_ && route_ && settings_.autosave_minutes > 0.0) (void)autosave_placement(*game_, *route_);
     if (game_ && route_ && game_->industry().changes() != industry_saved_) (void)save_industry(*game_, *route_);
     game_.reset();
     if (tcp_) tcp_->stop();
+    server_log(tr("server stopped"));
 }
 
 void ServerSession::step(const double now) {
-    for (auto& event : tcp_->take_events()) {
+    const auto began = std::chrono::steady_clock::now();
+    auto events = tcp_->take_events();
+    for (auto& event : events) {
         switch (event.kind) {
-        case NetEvent::Kind::connected: game_->connected(event.connection, std::move(event.address)); break;
-        case NetEvent::Kind::package: game_->received(event.connection, event.id, event.body); break;
-        case NetEvent::Kind::closed: game_->closed(event.connection); break;
+        case NetEvent::Kind::connected:
+            server_activity(ServerActivity::connected, event.connection);
+            server_log(trf("connection %u from %s", static_cast<unsigned>(event.connection), event.address.c_str()));
+            game_->connected(event.connection, std::move(event.address));
+            break;
+        case NetEvent::Kind::package:
+            server_activity(ServerActivity::package, event.connection, event.id, static_cast<std::uint32_t>(event.body.size()));
+            // A package the game cannot take (a bug of the server's or a
+            // broken one) costs that package, not the server with everyone on
+            // it; the journal says which.
+            try {
+                game_->received(event.connection, event.id, event.body);
+            } catch (const std::exception& e) {
+                const auto name = net::package_name(event.id);
+                game_->log_line(trf("error in package 0x%04X %s (%zu bytes) from connection %u: %s", static_cast<unsigned>(event.id),
+                                    std::string(name).c_str(), event.body.size(), static_cast<unsigned>(event.connection), e.what()));
+            } catch (...) {
+                const auto name = net::package_name(event.id);
+                game_->log_line(trf("error in package 0x%04X %s (%zu bytes) from connection %u: %s", static_cast<unsigned>(event.id),
+                                    std::string(name).c_str(), event.body.size(), static_cast<unsigned>(event.connection),
+                                    tr("an exception that is not a std::exception")));
+            }
+            break;
+        case NetEvent::Kind::closed:
+            server_activity(ServerActivity::closed, event.connection);
+            server_log(trf("connection %u closed: %s", static_cast<unsigned>(event.connection),
+                           event.why.empty() ? "?" : event.why.c_str()));
+            game_->closed(event.connection);
+            break;
+        case NetEvent::Kind::note:
+            server_log(trf("connection %u: %s", static_cast<unsigned>(event.connection), event.why.c_str()));
+            break;
         }
     }
+    server_activity(ServerActivity::step);
     game_->tick(now);
     if (settings_.autosave_minutes > 0.0 && now - autosaved_at_ >= settings_.autosave_minutes * 60.0) {
         autosaved_at_ = now;
+        server_activity(ServerActivity::saving);
         (void)autosave_placement(*game_, *route_);
     }
     // The industry's statistics written at most every 30 s while they change.
     if (game_->industry().changes() != industry_saved_ && now - industry_saved_at_ >= 30.0) {
         industry_saved_at_ = now;
         industry_saved_ = game_->industry().changes();
-        if (const auto problem = save_industry(*game_, *route_); !problem.empty()) std::cout << problem << std::endl;
+        server_activity(ServerActivity::saving);
+        if (const auto problem = save_industry(*game_, *route_); !problem.empty()) {
+            std::cout << problem << std::endl;
+            server_log(problem);
+        }
     }
+    server_activity(ServerActivity::idle);
+    const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    status_steps_ms_ += took;
+    status_longest_ms_ = std::max(status_longest_ms_, took);
+    ++status_steps_;
+    if (took >= 1000.0) server_log(trf("a slow step: %.0f ms (%zu network events)", took, events.size()));
+    if (now - status_at_ >= 60.0) log_status(now);
+}
+
+void ServerSession::log_status(const double now) {
+    const auto net = tcp_->stats();
+    const double seconds = std::max(1.0, now - status_at_);
+    std::size_t connected = 0, playing = 0, consoles = 0;
+    for (const auto& user : game_->users()) {
+        if (!user.connected) continue;
+        ++connected;
+        if (user.console) ++consoles;
+        if (user.playing) ++playing;
+    }
+    server_log(trf("status: %zu connected (%zu playing, %zu dispatchers), %zu trains; steps %.1f ms on average, %.0f ms at most; "
+                   "in %.1f KB/s (%.0f packages/s), out %.1f KB/s; %zu packages wait to be sent (%.0f KB), at most %.0f KB to connection %u; "
+                   "memory %s",
+                   connected, playing, consoles, game_->trains().size(), status_steps_ ? status_steps_ms_ / static_cast<double>(status_steps_) : 0.0,
+                   status_longest_ms_, static_cast<double>(net.bytes_in - status_net_.bytes_in) / 1024.0 / seconds,
+                   static_cast<double>(net.packages_in - status_net_.packages_in) / seconds,
+                   static_cast<double>(net.bytes_out - status_net_.bytes_out) / 1024.0 / seconds, net.waiting, net.waiting_bytes / 1024.0,
+                   net.most_waiting_bytes / 1024.0, static_cast<unsigned>(net.most_waiting), process_status().c_str()));
+    status_at_ = now;
+    status_net_ = net;
+    status_steps_ms_ = status_longest_ms_ = 0.0;
+    status_steps_ = 0;
 }
 
 std::string ServerSession::command(const std::string_view line, bool& quit) {
+    server_activity(ServerActivity::command);
     return run_command(*game_, *route_, line, quit);
 }
 

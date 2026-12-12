@@ -207,7 +207,7 @@ jobs:
           retention-days: 14
 
       # The programs' .pdb apart from the archive: a player's crash log names
-      # "openrts_viewer.exe+0x..." where it has no symbols (crash_report.cpp),
+      # "openrts_viewer.exe+0x..." where it has no symbols (core/src/crash_report.cpp),
       # looked up in these.
       - uses: actions/upload-artifact@v4
         with:

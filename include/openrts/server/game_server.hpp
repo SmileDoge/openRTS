@@ -626,6 +626,9 @@ public:
     [[nodiscard]] std::uint32_t free_number() const; // the lowest train number not in use, from 101
     // Lines worth logging since the last call (logins, couplings, refusals).
     [[nodiscard]] std::vector<std::string> take_log();
+    // A line into the log as the game's own (the window's journal, the
+    // server's file: server_log.hpp).
+    void log_line(std::string line);
 
 private:
     // A route's leg held for `train`: its junctions free and thrown as it

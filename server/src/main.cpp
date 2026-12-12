@@ -18,6 +18,7 @@
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/server/console.hpp>
 #include <openrts/server/game_server.hpp>
+#include <openrts/server/server_log.hpp>
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/session.hpp>
 #include <openrts/server/transport.hpp>
@@ -73,7 +74,9 @@ constexpr const char* usage =
     "  --autosave  every train saved as the placement autosave so often (2 minutes by default, 0 never)\n"
     "              and at the stop; the last run's kept as autosave-previous\n"
     "  --run      stop after so many seconds (tests); --command runs a console line at start\n"
-    "  players get their trains from the dispatcher at the server's console\n";
+    "  players get their trains from the dispatcher at the server's console\n"
+    "  the journal: <data>/server_logs/server_<date>_<time>.log, a crash's report in it and crash_<date>_<time>.dmp beside it\n"
+    "  --crash-test access|exception|thread|stack|abort  crashes so on purpose (a check of the crash report)\n";
 
 #ifdef _WIN32
 std::string narrow(const std::wstring_view text) {
@@ -122,6 +125,35 @@ bool read_line(std::string& line) {
     return static_cast<bool>(std::getline(std::cin, line));
 }
 
+// A crash on purpose (--crash-test): a check of the crash report.
+#if defined(_MSC_VER)
+#pragma optimize("", off)
+#endif
+int overflow_stack(const int depth) {
+    volatile char filler[4096];
+    filler[0] = static_cast<char>(depth);
+    return overflow_stack(depth + 1) + filler[0];
+}
+#if defined(_MSC_VER)
+#pragma optimize("", on)
+#endif
+
+[[noreturn]] void crash_test(const std::string& kind) {
+    std::cout << "crash test: " << kind << std::endl;
+    if (kind == "exception") throw std::runtime_error("the crash test's exception");
+    if (kind == "thread") {
+        std::thread([] { throw std::runtime_error("the crash test's exception in a thread"); }).join();
+    } else if (kind == "stack") {
+        std::cout << overflow_stack(0) << std::endl;
+    } else if (kind == "abort") {
+        std::abort();
+    } else {
+        volatile int* nowhere = nullptr;
+        *nowhere = 1;
+    }
+    std::abort();
+}
+
 std::string stamp() {
     const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm tm{};
@@ -166,6 +198,7 @@ int main(int argc, char** argv) {
     bool no_window = false;
     fs::path capture;          // the window's picture to this file (a check), then it closes
     double capture_at = 3.0;   // s after the start
+    std::string crash_kind;    // --crash-test
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& a = args[i];
         const bool has_value = i + 1 < args.size();
@@ -236,6 +269,8 @@ int main(int argc, char** argv) {
             capture = fs::path(std::u8string(text.begin(), text.end()));
         } else if (a == "--capture-at" && has_value) {
             capture_at = std::stod(args[++i]);
+        } else if (a == "--crash-test" && has_value) {
+            crash_kind = args[++i];
         } else {
             std::cerr << usage;
             return 2;
@@ -247,6 +282,15 @@ int main(int argc, char** argv) {
                                      .public_address = public_address, .max_players = max_players,
                                      .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains,
                                      .voice = voice, .record_voice = voice && record_voice, .autosave_minutes = autosave_minutes};
+    // The journal from the first line on, and the crash report into it
+    // (server_log.hpp): testers 2026-12-12, the server fell with many players
+    // and left no trace.
+    if (server::open_server_log(data.empty() ? core::find_user_data_directory() : data)) {
+        std::cout << trf("journal: %s", core::path_text(server::server_log_path()).c_str()) << std::endl;
+    }
+    server::server_log(trf("openRTS server %s started: %s", core::version_text().c_str(), server::shown_command_line(args).c_str()));
+    server::server_log(trf("this computer: %u processors; memory %s", std::thread::hardware_concurrency(), server::process_status().c_str()));
+    if (!crash_kind.empty()) crash_test(crash_kind);
 #ifdef OPENRTS_SERVER_WINDOW
     // The window (as rts_server.exe: its start form, then its map console),
     // unless the console is asked for or a test runs it.
@@ -262,9 +306,13 @@ int main(int argc, char** argv) {
     std::string error;
     std::vector<std::string> lines;
     auto session = server::ServerSession::start(settings, error, lines);
-    for (const auto& line : lines) std::cout << line << std::endl;
+    for (const auto& line : lines) {
+        std::cout << line << std::endl;
+        server::server_log(line);
+    }
     if (!session) {
         std::cerr << tr("error: ") << error << std::endl;
+        server::server_log(tr("error: ") + error);
         return 1;
     }
     std::cout << tr("type \"help\" for the dispatcher's commands") << std::endl;
@@ -292,8 +340,12 @@ int main(int argc, char** argv) {
             typed.swap(typed_lines);
         }
         for (const auto& line : typed) {
+            server::server_log("> " + line);
             const auto answer = session->command(line, quit);
-            if (!answer.empty()) std::cout << answer << (answer.back() == '\n' ? "" : "\n") << std::flush;
+            if (!answer.empty()) {
+                std::cout << answer << (answer.back() == '\n' ? "" : "\n") << std::flush;
+                server::server_log(answer);
+            }
         }
         session->step(now);
         for (const auto& line : session->game().take_log()) std::cout << stamp() << ' ' << line << std::endl;

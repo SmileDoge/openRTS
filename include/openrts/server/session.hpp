@@ -73,6 +73,15 @@ private:
     std::unique_ptr<TcpServer> tcp_;
     std::unique_ptr<GameServer> game_;
     double autosaved_at_ = 0.0; // `now` of the last autosave
+    // The journal's status line a minute (server_log.hpp): its last `now`,
+    // the network's counters then, the steps since.
+    double status_at_ = 0.0;
+    TcpStats status_net_{};
+    double status_steps_ms_ = 0.0;
+    double status_longest_ms_ = 0.0;
+    std::size_t status_steps_ = 0;
+    // The journal's status line (players, steps, traffic, memory).
+    void log_status(double now);
     // The industry's statistics: their changes when last written, and when.
     std::uint64_t industry_saved_ = 0;
     double industry_saved_at_ = 0.0;

@@ -48,6 +48,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--run <s>` | stop after so many seconds (tests); runs at the console |
 | `--no-window` | run at the console, without the window (`--route` needed) |
 | `--capture <file.ppm>`, `--capture-at <s>` | the window's picture `s` seconds after the server started (3 by default), then it closes (a check) |
+| `--crash-test access\|exception\|thread\|stack\|abort` | crashes so on purpose at the start: a check of the crash report ("The journal and crash reports" below) |
 
 The start menu starts it too ("Сетевая игра", "Свой сервер": "Открыть
 окно запуска сервера") with the RTS folder, its window (the port is set
@@ -61,6 +62,50 @@ heads, 0.9 s) and then listens. Players connect with the start menu's
 "Сетевая игра" or `openrts_viewer --mp-connect host[:port]`, or with
 `rts1.exe`. Arguments and console lines are read as UTF-16 on Windows, so
 Russian path names and messages work.
+
+## The journal and crash reports (2026-12-12)
+
+The testers: with many players the server fell and left no trace (the
+window's journal was written by the window, a crash took the rest). Now
+from its first line, in the window and at the console alike:
+`<data>/server_logs/server_<date>_<time>.log` (`server/src/server_log.cpp`).
+Each line goes straight to the file as it happens, with the date and the
+time to the millisecond; nothing waits in the program, so a crash loses
+nothing written before it. In it:
+
+- the start: the version, the command line (the dispatcher password
+  hidden), the computer's processors and memory, the settings of the
+  route started, the window's video device (a server without a video card
+  draws in software);
+- everything the game notes (the window's journal), the console's
+  commands and answers;
+- each connection: its number and address, and why it closed (the other
+  side, a receive or send error with its code, a package over the limit,
+  closed by the server); a queue of what waits to be sent past 4, 16, 64
+  and 256 MB (a player's link slower than what goes to him);
+- once a minute a status line: connected, playing, dispatchers, trains;
+  the steps' time on average and at most; KB/s in and out, packages a
+  second; what waits to be sent in all and the longest queue with its
+  connection; the server's memory, handles, threads and the computer's
+  memory in use; a step over a second at once;
+- a package the game cannot take (an exception in its handling) costs
+  that package, not the server: its id, name, size, connection and the
+  exception's text go into the journal;
+- a crash (`core/crash_report.hpp`, written on a thread of its own, so a
+  stack overflow is reported too): the exception and the module+offset it
+  was in, a C++ exception's type and `what()`, the thread, the memory,
+  the stack (names from the `.pdb` beside the program; module+offset
+  otherwise, looked up in the release's `.pdb`, kept by CI as
+  `openRTS-windows-x64-pdb`), what the game's thread was doing (the
+  package it handled, the step) and the last 256 network events; a
+  minidump `crash_<date>_<time>.dmp` beside the journal (the newest ten
+  kept). std::terminate (an exception nobody caught, also in a thread),
+  `abort()`, a pure virtual call, an invalid CRT parameter and a corrupted
+  heap count as crashes. The server then ends at once: no Windows error
+  dialog holds its port, a script may start it again.
+
+The game's crash report (stderr, the game's log) is the same code, without
+the minidump.
 
 ## The window
 

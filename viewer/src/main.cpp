@@ -37,7 +37,7 @@
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/renderer/webgpu_texture.hpp>
 
-#include "crash_report.hpp"
+#include <openrts/core/crash_report.hpp>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -1126,7 +1126,7 @@ int main(const int argc, char* argv[]) {
 #endif
     // The console's lines (F2) from the first one on.
     openrts::viewer::start_log_capture();
-    openrts::viewer::install_crash_report();
+    openrts::core::install_crash_report({.program = "openRTS"});
     print_banner();
     // Imported models are kept between runs (assets/model_loader.hpp); the
     // key holds the file's size and time and the importer's version.

@@ -29,14 +29,27 @@ public:
     [[nodiscard]] virtual std::uint16_t datagram_port() const { return 0; }
 };
 
-// What came in, for the game's thread.
+// What came in, for the game's thread; `note`: the transport's word on a
+// connection for the server's journal (its queue grows).
 struct NetEvent {
-    enum class Kind : std::uint8_t { connected, package, closed };
+    enum class Kind : std::uint8_t { connected, package, closed, note };
     Kind kind = Kind::package;
     ConnectionId connection{};
     std::uint16_t id{};
     net::Bytes body;
     std::string address; // connected: "a.b.c.d:port"
+    std::string why;     // closed: why (the other side, an error, a package over the limit); note: the note
+};
+
+// What went through the server's sockets, for its journal's status line.
+struct TcpStats {
+    std::uint64_t bytes_in{}, bytes_out{}; // since the start, TCP and UDP
+    std::uint64_t packages_in{};
+    std::size_t connections{};
+    std::size_t waiting{};       // packages queued to be sent, all connections
+    std::size_t waiting_bytes{};
+    std::size_t most_waiting_bytes{}; // the longest queue's
+    ConnectionId most_waiting{};
 };
 
 // RTS's limits on what a user sends (rts_server.exe `0x4436C8`): a login of
@@ -68,6 +81,7 @@ public:
     void offer_datagrams(ConnectionId to, std::uint64_t token) override;
     bool send_datagram(ConnectionId to, const net::Bytes& bytes) override;
     [[nodiscard]] std::uint16_t datagram_port() const override;
+    [[nodiscard]] TcpStats stats() const;
     // Closes everything and waits for the threads.
     void stop();
 

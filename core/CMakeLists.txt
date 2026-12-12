@@ -1,5 +1,6 @@
 add_library(openrts_core STATIC
     src/core.cpp
+    src/crash_report.cpp
     src/directory_watcher.cpp
     src/hash.cpp
     src/installation.cpp
@@ -17,8 +18,9 @@ set_source_files_properties(src/core.cpp PROPERTIES COMPILE_DEFINITIONS
     "OPENRTS_VERSION=\"${PROJECT_VERSION}\";OPENRTS_BUILD_LABEL=\"${OPENRTS_BUILD_LABEL}\"")
 target_link_libraries(openrts_core PUBLIC openrts_profile PRIVATE ZLIB::ZLIB ${OPENRTS_ZSTD_TARGET})
 if(WIN32)
-    # CommandLineToArgvW (core::utf8_arguments).
-    target_link_libraries(openrts_core PRIVATE shell32)
+    # CommandLineToArgvW (core::utf8_arguments); dbghelp: the crash report's
+    # stack and minidump (crash_report.cpp).
+    target_link_libraries(openrts_core PRIVATE shell32 dbghelp)
 endif()
 if(OPENRTS_ZSTD_INCLUDE_DIR)
     target_include_directories(openrts_core SYSTEM PRIVATE "${OPENRTS_ZSTD_INCLUDE_DIR}")

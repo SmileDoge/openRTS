@@ -16,7 +16,7 @@ struct MixerChannel {
     audio::SoundCategory category{};
     const char* key = "";   // remembered as "mixer_<key>"
     const char* label = ""; // tr() key: what it holds, in the label
-    int max_percent = 100;  // the voice chat's up to 200 %
+    int max_percent = 100;  // the voice chat's up to 400 %
     bool voice = false;     // one of the voice chat's
 };
 [[nodiscard]] std::span<const MixerChannel> mixer_channels();
@@ -31,8 +31,13 @@ void apply_sound_mixer(audio::AudioEngine& sound);
 // One channel's slider in percent, its id only (the caller puts the label):
 // `width` as ImGui's SetNextItemWidth (0: ImGui's own). True when it changed.
 bool mixer_slider(const MixerChannel& channel, audio::AudioEngine* sound, float width);
-// All channels (voice_only: the voice chat's three), each its label above
-// its slider, wrapped at the window's edge.
+// The other sounds' factor while a voice is heard (AudioEngine::set_ducking):
+// 1 none, as remembered ("mixer_voice_ducking", 0.4 at first).
+[[nodiscard]] float voice_ducking();
+void set_voice_ducking(float factor);
+
+// All channels (voice_only: the voice chat's three) and the ducking, each
+// its label above its slider, wrapped at the window's edge.
 void draw_sound_mixer(audio::AudioEngine* sound, bool voice_only, float width);
 
 } // namespace openrts::viewer

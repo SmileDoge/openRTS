@@ -120,8 +120,20 @@ void ChatWindow::stop(audio::AudioEngine* sound) {
 void ChatWindow::close_talks(audio::AudioEngine* sound) {
     if (sound) {
         for (auto& [_, t] : talks_) sound->close_stream(t.stream);
+        ducked_ = 1.0f;
+        sound->set_ducking(1.0f);
     }
     talks_.clear();
+}
+
+void ChatWindow::duck(audio::AudioEngine* sound, const bool voiced, const double now) {
+    const float target = voiced ? voice_ducking() : 1.0f;
+    const double dt = std::clamp(now - ducked_at_, 0.0, 0.25);
+    ducked_at_ = now;
+    const double tau = target < ducked_ ? 0.1 : 0.6;
+    ducked_ += (target - ducked_) * static_cast<float>(1.0 - std::exp(-dt / tau));
+    if (std::abs(ducked_ - target) < 0.002f) ducked_ = target;
+    sound->set_ducking(ducked_);
 }
 
 void ChatWindow::close_myself(audio::AudioEngine* sound) {
@@ -205,6 +217,7 @@ void ChatWindow::hear(NetSession& net, audio::AudioEngine* sound, const double n
     // heard on, as it is, without the radio.
     const bool deaf = talking_ && !talking_aloud_;
     const auto put = [&](Talk& t, const float signal) {
+        if (!deaf) t.leveler.process(samples, audio::voice_frame);
         if (t.place) {
             audio::plain_voice(samples, audio::voice_frame);
         } else if (deaf) {
@@ -324,6 +337,12 @@ void ChatWindow::hear(NetSession& net, audio::AudioEngine* sound, const double n
             ++it;
         }
     }
+    // Someone heard now (a talk going on or what came of it still playing),
+    // but not while we are on the air ourselves.
+    const bool voiced = !deaf && std::any_of(talks_.begin(), talks_.end(), [&](const auto& item) {
+        return (!item.second.ended && now - item.second.heard < 0.3) || sound->stream_queued(item.second.stream) > audio::voice_frame;
+    });
+    duck(sound, voiced, now);
 }
 
 // --- Talking.

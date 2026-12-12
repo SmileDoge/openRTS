@@ -24,9 +24,9 @@ constexpr std::array<MixerChannel, audio::sound_category_count> channels{{
     {SoundCategory::other_trains, "other_trains", "Other trains", 100, false},
     {SoundCategory::weather, "weather", "Weather: rain, snow, thunder", 100, false},
     {SoundCategory::surroundings, "surroundings", "Surroundings: the world's sounds, crossings, loading", 100, false},
-    {SoundCategory::voice_general, "voice_general", "Voice chat: on the radio", 200, true},
-    {SoundCategory::voice_dispatcher, "voice_dispatcher", "Voice chat: the dispatcher", 200, true},
-    {SoundCategory::voice_nearby, "voice_nearby", "Voice chat: nearby (aloud, and in the same cab)", 200, true},
+    {SoundCategory::voice_general, "voice_general", "Voice chat: on the radio", 400, true},
+    {SoundCategory::voice_dispatcher, "voice_dispatcher", "Voice chat: the dispatcher", 400, true},
+    {SoundCategory::voice_nearby, "voice_nearby", "Voice chat: nearby (aloud, and in the same cab)", 400, true},
 }};
 
 struct Volumes {
@@ -94,12 +94,38 @@ bool mixer_slider(const MixerChannel& channel, audio::AudioEngine* sound, const 
     return true;
 }
 
+namespace {
+
+// The remembered value read once, then as set.
+float& ducking_value() {
+    static float value = [] {
+        const auto set = remembered("mixer_voice_ducking");
+        return std::clamp(set ? static_cast<float>(std::atof(set->c_str())) : 0.4f, 0.05f, 1.0f);
+    }();
+    return value;
+}
+
+} // namespace
+
+float voice_ducking() { return ducking_value(); }
+
+void set_voice_ducking(const float factor) {
+    ducking_value() = std::clamp(factor, 0.05f, 1.0f);
+    remember("mixer_voice_ducking", std::to_string(ducking_value()));
+}
+
 void draw_sound_mixer(audio::AudioEngine* sound, const bool voice_only, const float width) {
     for (const auto& c : channels) {
         if (voice_only && !c.voice) continue;
         ui::wrapped_text(tr(c.label));
         mixer_slider(c, sound, width);
     }
+    // The other sounds while someone talks: 100 % leaves them as they are.
+    ui::wrapped_text(tr("While someone talks (on the radio, the dispatcher, nearby): the train, the weather and the world at"));
+    int percent = static_cast<int>(std::lround(voice_ducking() * 100.0f));
+    if (width > 0.0f) ImGui::SetNextItemWidth(width);
+    if (ImGui::SliderInt("##mixer_voice_ducking", &percent, 5, 100, percent >= 100 ? tr("100%% (not lowered)") : "%d%%"))
+        set_voice_ducking(static_cast<float>(percent) / 100.0f);
 }
 
 } // namespace openrts::viewer

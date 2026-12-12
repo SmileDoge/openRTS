@@ -101,9 +101,17 @@ struct AudioEngine::Impl {
         SoundCategory category = SoundCategory::surroundings;
         float gain = 0.0f; // its own, before its category's volume (set)
     };
-    // The mixer: each category's volume (set_category_volume).
+    // The mixer: each category's volume (set_category_volume), the others
+    // than the voices' lowered while a voice is heard (set_ducking).
     std::array<float, sound_category_count> mix{};
-    [[nodiscard]] float mix_of(const SoundCategory category) const { return mix[static_cast<std::size_t>(category)]; }
+    float ducking = 1.0f;
+    [[nodiscard]] static bool voice_category(const SoundCategory category) {
+        return category == SoundCategory::voice_general || category == SoundCategory::voice_dispatcher ||
+               category == SoundCategory::voice_nearby;
+    }
+    [[nodiscard]] float mix_of(const SoundCategory category) const {
+        return mix[static_cast<std::size_t>(category)] * (voice_category(category) ? 1.0f : ducking);
+    }
     // The listener in miniaudio's axes (X mirrored), and its right.
     glm::vec3 listener{0.0f};
     glm::vec3 right{1.0f, 0.0f, 0.0f};
@@ -363,9 +371,19 @@ void AudioEngine::set_category_volume(const SoundCategory category, const float 
     if (index >= sound_category_count) return;
     impl_->mix[index] = (std::max)(volume, 0.0f);
     for (auto& [_, voice] : impl_->voices)
-        if (voice->category == category) ma_sound_set_volume(&voice->sound, voice->gain * impl_->mix[index]);
+        if (voice->category == category) ma_sound_set_volume(&voice->sound, voice->gain * impl_->mix_of(category));
     for (auto& [_, stream] : impl_->streams)
-        if (stream->category == category) ma_sound_set_volume(&stream->sound, stream->volume * impl_->mix[index]);
+        if (stream->category == category) ma_sound_set_volume(&stream->sound, stream->volume * impl_->mix_of(category));
+}
+
+void AudioEngine::set_ducking(const float factor) {
+    const float value = std::clamp(factor, 0.0f, 1.0f);
+    if (std::abs(value - impl_->ducking) < 1e-4f) return;
+    impl_->ducking = value;
+    for (auto& [_, voice] : impl_->voices)
+        if (!Impl::voice_category(voice->category)) ma_sound_set_volume(&voice->sound, voice->gain * impl_->mix_of(voice->category));
+    for (auto& [_, stream] : impl_->streams)
+        if (!Impl::voice_category(stream->category)) ma_sound_set_volume(&stream->sound, stream->volume * impl_->mix_of(stream->category));
 }
 
 float AudioEngine::category_volume(const SoundCategory category) const noexcept {

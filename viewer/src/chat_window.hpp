@@ -58,6 +58,7 @@ private:
         audio::AudioEngine::StreamId stream = 0;
         std::unique_ptr<audio::VoiceDecoder> decoder;
         std::unique_ptr<audio::RadioVoice> radio;
+        audio::VoiceLeveler leveler; // its loudness evened (voice.hpp)
         std::uint16_t next = 0; // the frame expected
         bool ended = true;
         double heard = 0.0;
@@ -72,6 +73,11 @@ private:
     void hear(NetSession& net, audio::AudioEngine* sound, double now);
     void talk(NetSession& net, audio::AudioEngine* sound, double now);
     void close_talks(audio::AudioEngine* sound);
+    // The other sounds lowered while a voice is heard (the mixer's "while
+    // someone talks"), smoothed: down in 0.1 s, back in 0.6 s.
+    void duck(audio::AudioEngine* sound, bool voiced, double now);
+    float ducked_ = 1.0f;
+    double ducked_at_ = 0.0;
     // "Hear myself through the radio": the microphone's new samples, through
     // Opus and the radio at the signal chosen, to a stream of its own.
     void hear_myself(audio::AudioEngine* sound, const float* fresh, std::size_t count);

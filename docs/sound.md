@@ -632,7 +632,7 @@ dispatcher's voice over a running diesel, and the user for a volume per
 kind of sound. Each voice and stream has a category
 (`audio::SoundCategory`), and each category a volume, a factor on its
 voices' own under the overall volume (`AudioEngine::set_category_volume`;
-0..100 %, the voice chat's 0..200 %):
+0..100 %, the voice chat's 0..400 %):
 
 | Category | What |
 |---|---|
@@ -650,6 +650,22 @@ instances to its own train's or another's every frame, so a train he
 takes over or leaves changes at once. Shown in the start menu's Settings,
 the panel's General ("Mixer") and the voice chat's settings (its three);
 remembered as `mixer_<category>`.
+
+Since 2026-12-12 (the testers: the dispatcher at 300 % still lost under a
+diesel; a voice above full scale only clips) the voices go up to 400 %,
+and two more things keep them heard:
+
+- **Ducking.** While someone is heard (a talk on the radio, the
+  dispatcher, a voice nearby; not while he is on the air himself) every
+  category but the voice chat's is lowered to a factor
+  (`AudioEngine::set_ducking`): 40 % at first, down in 0.1 s, back in
+  0.6 s. The mixer's last slider, "While someone talks ...", sets it
+  (`mixer_voice_ducking`; 100 % leaves them as they are).
+- **Each voice levelled** where it is heard (`audio::VoiceLeveler`,
+  before the radio and its limiter): its RMS followed over a few hundred
+  ms (up fast, down slowly) and brought to about 0.12, a quiet
+  microphone raised up to 6 times, a loud one lowered to half, the
+  pauses (below 0.004) leaving the gain as it is.
 
 ## Not yet
 
