@@ -84,6 +84,7 @@
 #include "console_panel.hpp"
 #include "activity_view.hpp"
 #include "train_view.hpp"
+#include "train_displays.hpp"
 #include "thunder_view.hpp"
 #include "weather_cycle.hpp"
 
@@ -507,6 +508,14 @@ public:
         if (!wide_lines_->ready()) wide_lines_.reset();
         screens_ = std::make_unique<renderer::ScreenQuadRenderer>(gpu.device, gpu.target_format);
         if (!screens_->ready()) screens_.reset();
+#ifdef OPENRTS_HAS_RMLUI
+        // The trains' displays drawn by RmlUi (docs/train-displays.md).
+        if (train_) train_->set_displays(nullptr);
+        displays_.reset();
+        displays_ = std::make_unique<TrainDisplays>(gpu.device, *content_.vfs());
+        if (!displays_->ready()) displays_.reset();
+        if (train_) train_->set_displays(displays_.get());
+#endif
         // The speed posts' numbers: drawn straight (never prepared into
         // images, as the supersampled cab screens are).
         post_digits_ = std::make_unique<renderer::ScreenQuadRenderer>(gpu.device, gpu.target_format);
@@ -544,6 +553,9 @@ public:
         camera.fly = true;
         if (track_) {
             train_ = std::make_unique<TrainView>(content_.vfs(), route_, origin_, track_->network());
+#ifdef OPENRTS_HAS_RMLUI
+            train_->set_displays(displays_.get());
+#endif
             // Cargo before any train: the cars' loading comes from its catalogue.
             cargo_ = std::make_unique<CargoView>(content_.vfs(), route_);
             train_->set_cargo_catalog(&cargo_->catalog());
@@ -1139,6 +1151,7 @@ public:
             // Placements: a click in the free flight picks trains.
             if (train_->selecting() && input.click && input.pointer && !train_->walking())
                 train_->select_at(last_eye_, last_view_projection_, {input.pointer_x, input.pointer_y}, input.click_ctrl, input.click_shift);
+            train_->set_display_clock(clock.time_of_day_exact);
             train_->update(input, train_camera, clock.elapsed, *library_, audio_);
             // --load: the saved game once the world stands (a scenario's
             // trains placed, its start not run: the save has its state).
@@ -2214,6 +2227,10 @@ public:
     void before_main_pass(const WGPUCommandEncoder encoder, const FrameView& frame) override {
         // Snow in the wind's eddies: the flakes moved before they are drawn.
         if (precipitation_) precipitation_->simulate(encoder);
+#ifdef OPENRTS_HAS_RMLUI
+        // The trains' displays seen this frame, into their images.
+        if (displays_ && train_) displays_->render(encoder);
+#endif
         if (screens_ && train_ && !train_->screen_batches().empty()) {
             set_screens();
             screens_->prepare(encoder);
@@ -3362,6 +3379,9 @@ private:
     // Helper lines in the scene pass, and labels hidden behind the scene.
     std::unique_ptr<renderer::WideLineRenderer> wide_lines_;
     std::unique_ptr<renderer::ScreenQuadRenderer> screens_;
+#ifdef OPENRTS_HAS_RMLUI
+    std::unique_ptr<TrainDisplays> displays_; // outlives train_ (declared before it), which points at it
+#endif
     std::unique_ptr<renderer::GlowSpriteRenderer> train_glows_; // the train's lamps
     std::unordered_map<std::string, std::uint32_t> train_glow_textures_;
     // This frame's further lights of the shaders: the train's beams and the

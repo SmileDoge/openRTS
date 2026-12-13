@@ -383,7 +383,9 @@ yet. Each stage ends with something that runs and is checked:
    no files, no network, never driving the train. Planned in detail
    (2026-12-05): `scripting.md`, "Windows and screens: RmlUi": windows,
    the server's forms, and screens on cabs' and the world's surfaces
-   through one client API.
+   through one client API. Built first (2026-12-13): trains' displays on
+   the body and in the cab, set by the locomotive's DLL
+   (`train-displays.md`).
 
 **Still to reverse for it.** Every package is catalogued with its payload
 (2026-11-05, `reverse/multiplayer-protocol.md`). Left UNKNOWN:

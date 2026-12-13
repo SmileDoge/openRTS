@@ -3,6 +3,7 @@
 #include <float.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <optional>
 #include <cstdio>
@@ -2437,6 +2438,7 @@ void Host::collect_car(CarMirror& car, CarOutput& out) {
     }
     out.light_flags.resize(car.lights.size());
     for (std::size_t i = 0; i < car.lights.size(); ++i) out.light_flags[i] = car.lights[i].flags;
+    out.display_variables = car.display_variables;
     out.messages.clear();
     out.switches.resize(car.switches.size());
     for (std::size_t i = 0; i < car.switches.size(); ++i) {
@@ -2684,6 +2686,29 @@ int Host::get_integer(const abi::Locomotive* loco, std::uint32_t code, int index
         trace_once(L"integer" + std::to_wstring(code), L"RTSGetInteger code " + std::to_wstring(code) + L": 0 (not answered)");
         return 0;
     }
+}
+
+int Host::set_display_variable(const void* object, const int scope, std::string display, std::string variable, std::string text,
+                               const double number, const bool is_number) {
+    CarMirror* car = object ? car_of(object) : nullptr;
+    if (!car && object) car = car_of_aux(static_cast<const abi::AuxLibrary*>(object));
+    if (!car && object) car = car_of_cabin(object);
+    if (!car || display.empty() || variable.empty() || display.size() > 64 || variable.size() > 64) return 0;
+    if (text.size() > 4096) text.resize(4096);
+    for (auto& c : display) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const auto train = static_cast<std::uint8_t>(scope == 1 ? 1 : 0);
+    for (auto& v : car->display_variables) {
+        if (v.display == display && v.variable == variable && v.train == train) {
+            v.text = std::move(text);
+            v.number = number;
+            v.is_number = is_number ? 1 : 0;
+            return 1;
+        }
+    }
+    if (car->display_variables.size() >= 256) return 0;
+    car->display_variables.push_back({.display = std::move(display), .variable = std::move(variable), .text = std::move(text),
+                                      .number = number, .is_number = static_cast<std::uint8_t>(is_number ? 1 : 0), .train = train});
+    return 1;
 }
 
 int Host::set_integer(const abi::Locomotive* loco, std::uint32_t code, int value) {

@@ -843,6 +843,9 @@ Brakes.dll's way above.
   a train on track 2 with track 4 entered is brought down to 43 at the
   switch from 2 to 4. A switch's limit holds from the head over it; the
   КЛУБ lifts it once the entered length has run past (0: at the head).
+  That length is the entered car count in conventional 14 m cars
+  (условные полувагоны) for every train, with ЭПТ or without; until
+  2026-12-13 25 m a car with ЭПТ (24 on the screen's ДИСТ.).
   The route's data give a switch no speed of its own; it is taken from
   its shape's side branch (tsection.dat, `switch_speed`): radius under
   600 m 43, from 600 m 83 (1/18), from 1100 m 123 (1/22): each + 3 km/h,

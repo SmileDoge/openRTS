@@ -274,7 +274,9 @@ void update(KlubState& s, const KlubSettings& k, const KlubInputs& in, const Sou
             s.limit_marks |= 0x40000;
             s.rise_run = 0.0f;
         }
-        const float wagon = k.ept ? 25.0f : 14.0f;
+        // In conventional 14 m cars (условные полувагоны) for every train,
+        // with ЭПТ or without (testers 2026-12-13; 25 m with ЭПТ before).
+        constexpr float wagon = klub_conventional_wagon;
         if (wagon * static_cast<float>(s.wagons) <= s.rise_run) {
             if (s.limit_marks & 0x40000) sound.notice();
             s.limit_marks &= ~0x40000u;

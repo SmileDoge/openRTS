@@ -47,6 +47,8 @@ add_library(openrts_viewer_core STATIC
     src/screen_glyphs.cpp
     src/engineer.cpp
     src/walk_rules.cpp
+    src/rml_render.cpp
+    src/train_displays.cpp
     src/key_layout.cpp
     src/frame_limiter.cpp
     src/head_motion.cpp
@@ -64,6 +66,11 @@ target_include_directories(openrts_viewer_core PUBLIC src)
 target_link_libraries(openrts_viewer_core PUBLIC openrts_assets openrts_formats openrts_renderer openrts_platform openrts_simulation openrts_audio openrts_trainplugin openrts_net_world)
 # The helper's cab streams (net_session.cpp) are zlib-packed.
 target_link_libraries(openrts_viewer_core PRIVATE ZLIB::ZLIB)
+# RmlUi: the trains' displays (docs/train-displays.md).
+if(TARGET RmlUi::Core AND OPENRTS_ENABLE_WGPU)
+    target_link_libraries(openrts_viewer_core PRIVATE RmlUi::Core)
+    target_compile_definitions(openrts_viewer_core PUBLIC OPENRTS_HAS_RMLUI=1)
+endif()
 # A locomotive DLL's link opened when the player allows it (shell_open.cpp).
 if(WIN32)
     target_link_libraries(openrts_viewer_core PRIVATE shell32)

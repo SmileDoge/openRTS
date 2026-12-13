@@ -258,27 +258,43 @@ void step_distributor(DistributorState& s, const DistributorCar& car, const floa
     }
     if (car.kind == DistributorKind::vr483) {
         // РК: charges from the pipe while released; follows a slow fall.
-        // The ЗК released: filled from the pipe through hole 40, down with
-        // it on a fall (< 0: not known yet, from the pipe). Both charge
-        // with the pipe's air (since 2026-12-13). What they give back on a
-        // slow fall (Крылов p. 154, the softness) is left out: the pipe's
-        // leaks (BrakeWear) are fitted to the testers' falls in III
-        // without it, which it would slow by a third.
+        // The ЗК released: filled from the pipe through hole 40 (< 0: not
+        // known yet, from the pipe). Both charge with the pipe's air (since
+        // 2026-12-13).
         if (s.spool < 0.0f) s.spool = s.pipe;
         if (!s.braking) {
+            float given = 0.0f; // m³·atm the РК lets go on a fall
             if (p > s.reference) {
                 const float charge = (p - s.reference) * h / (car.mountain ? tau_rk_mountain : tau_rk);
                 s.reference += charge;
                 s.pipe = (std::max)(s.pipe - charge * rk_volume_483 / car.pipe_volume, 0.0f);
             } else {
+                const float before = s.reference;
                 s.reference = (std::max)(p, s.reference - s483 * h);
+                given = (before - s.reference) * rk_volume_483;
             }
             if (s.pipe > s.spool) {
                 const float moved = hole_40 * (s.pipe - s.spool) * h;
                 s.spool += moved / zk_volume_483;
                 s.pipe = (std::max)(s.pipe - moved / car.pipe_volume, 0.0f);
             } else {
-                s.spool = s.pipe;
+                // The softness (Крылов p. 154; testers' request 2026-12-13):
+                // on a slow fall, up to 0.02 MPa in 50 s, the РК's air (by
+                // the ЗК, hole 44) and the ЗК's go back into the pipe through
+                // hole 40, the diaphragm not moved. Until 2026-12-13 they
+                // were let go into nothing, and a long worn train's pipe in
+                // III fell as fast as its leaks alone took it.
+                s.spool += given / zk_volume_483;
+                const float most = (s.spool - s.pipe) / (1.0f / zk_volume_483 + 1.0f / car.pipe_volume); // the two equal
+                const float back = (std::min)(hole_40 * (s.spool - s.pipe) * h, most);
+                s.spool -= back / zk_volume_483;
+                s.pipe += back / car.pipe_volume;
+                // Faster (up to 0.1 MPa a minute): the ЗК over the pipe
+                // moves the diaphragm, valve 29 opens a little and lets the
+                // ЗК into the КДР at the pipe's pace. Hole 40 passes
+                // Крылов's 0.02 MPa in 50 s with the ЗК about 0.14 over the
+                // pipe: the diaphragm moves at plunger_moves, as for a rise.
+                s.spool = (std::min)(s.spool, s.pipe + plunger_moves);
             }
         }
         const float drop = s.reference - p;

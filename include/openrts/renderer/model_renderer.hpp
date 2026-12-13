@@ -518,6 +518,10 @@ public:
     // A texture for overrides: the ACE decoded and uploaded the first time
     // (null when it does not read); kept while something holds it.
     [[nodiscard]] std::shared_ptr<const GpuTexture> texture(const core::Vfs& vfs, const core::VirtualPath& path);
+    // A texture drawn by someone else (a train's display, RmlUi:
+    // viewer/src/train_displays.cpp), for a TextureOverride: its view (RGBA8
+    // Unorm, display-encoded colour), held while the texture is.
+    [[nodiscard]] std::shared_ptr<const GpuTexture> wrap_texture(WGPUTextureView view) const;
     void submit(RenderModel& model);
     // The world object behind the instance submitted last: its StaticFlags
     // (.w) and whether it is a transfer, which decide its RTS object pass

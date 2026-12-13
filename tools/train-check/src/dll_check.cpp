@@ -637,6 +637,7 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
     bool klub_alsn_on = false; // Engine::ALSNOn: the ЭПК key last turned, of any cab
     bool klub_799_settling = false; // command 799's speed entered, the screen not redrawn since
     bool klub_track_settling = false; // a track's sign entered, the screen not redrawn since
+    bool klub_length_settling = false; // Brakes.dll's rising limit still waits out 25 m cars, ours not
     float klub_last_ur = 0.0f, klub_last_gauge = 0.0f; // the last step's (updateKLUB draws before the brakes run)
     std::vector<simulation::KlubPress> klub_keys;
     std::vector<simulation::SautKey> saut_keys; // САУТ's, the working cab's
@@ -878,8 +879,15 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
         if (track_pending) klub_track_settling = true;
         else if (klub_track_settling && klub_state.redraw == 0.0f) klub_track_settling = false;
         const bool own_entry = klub_state.white_799_entry || klub_799_settling || track_pending || klub_track_settling;
+        // A rising limit: openRTS's КЛУБ waits out the train's length in
+        // 14 m cars with ЭПТ too (testers 2026-12-13), Brakes.dll's in 25 m
+        // ones then. While its wait (var + 88 0x40000) runs on after ours,
+        // until the screen redraws, only the entry is set against it.
+        if (klub.settings.ept && (bits(88) & 0x40000u) && !(klub_state.limit_marks & 0x40000u)) klub_length_settling = true;
+        else if (klub_length_settling && klub_state.redraw == 0.0f) klub_length_settling = false;
         const auto differ = [&](const char* name, const double golden, const double ours, const double within) {
             if (own_entry && (track_pending || std::strcmp(name, "entry") != 0)) return;
+            if (klub_length_settling && std::strcmp(name, "entry") != 0 && std::strcmp(name, "wagons") != 0) return;
             if (std::abs(golden - ours) <= within) return;
             auto& d = shadow_diffs[name];
             if (d.steps++ == 0) {

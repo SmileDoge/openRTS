@@ -4157,8 +4157,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // the log's first line: the log is in it too.
     set_ui_language(remembered("language").value_or("ru") == "en" ? UiLanguage::english : UiLanguage::russian);
     // The graphics API: --backend for this run, else the remembered choice.
+    // The menu always on the automatic choice: an API chosen for the game
+    // that fails (its driver crashes, the window stays black) must not lock
+    // the player out of the menu where it is changed.
     auto backend = options.backend;
-    if (!backend) {
+    if (!backend && !options.menu) {
         if (const auto key = remembered("backend")) backend = renderer::parse_graphics_backend(*key);
     }
     // VR: the eyes' textures are shared with Vulkan only.

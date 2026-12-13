@@ -573,7 +573,9 @@ void test_brake_condition(const Stock& stock) {
     std::cerr << "  III for 60 s, the tail's pipe falls: condition 10 " << f10 << ", 6 " << f6 << ", 1 " << f1 << " atm" << std::endl;
     check(f10 < 0.05f, "condition 10: the pipe holds in III");
     check(f6 > f10 && f6 < 0.25f, "condition 6: within the rules' 0.2 atm a minute, about");
-    check(f1 > 0.3f, "condition 1: the pipe falls fast in III");
+    // The 483s give their РК's and ЗК's air back into the pipe on a slow
+    // fall (Крылов p. 154; testers 2026-12-13): 0.27 at 1, 0.40 before.
+    check(f1 > f6 + 0.05f && f1 > 0.2f, "condition 1: the pipe falls faster in III");
 
     // A train of 60 cars in II: its pipe lower at the tail, the leaks fed
     // through the whole pipe.

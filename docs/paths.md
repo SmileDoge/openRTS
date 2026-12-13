@@ -141,6 +141,11 @@ train, else the driven one):
   - **train:** jump to it (the camera follows it), drive it with the
     keyboard / run it as traffic (AI) / let it stand, create or edit its
     path, cancel the path, load a route path, save the path, uncouple, remove;
+    "Uncouple cars": car 1 is the end with the train's label, each item
+    says what stays and what goes ("before car 5: train 1–4, cut 5–12"),
+    and the item under the cursor shows on the map: the cars cut off edged
+    orange, a red bar across the coupling, the end cars numbered (testers
+    2026-12-13: which end is car 1?);
     "Signals for this train": the mode its signals get (as they are, SHUNT,
     NORMAL — RTS's SetSignalMode) and whether it obeys shunting, distance and
     info signals;

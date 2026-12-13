@@ -138,6 +138,9 @@ struct CarMirror {
     std::vector<float> engine_voltage, engine_current, engine_force;
     std::vector<abi::Locomotive*> slaves;
     std::vector<abi::AuxLibrary> aux;
+    // The displays' variables its DLLs set (openrts_ts.h): each one's last
+    // value, sent every step (CarOutput::display_variables).
+    std::vector<DisplayVariable> display_variables;
     std::vector<AuxMirror> aux_info;
     abi::AuxLibStack aux_stack{};
 
@@ -205,6 +208,11 @@ public:
     CarMirror* car_of_aux(const abi::AuxLibrary* aux);
     int get_integer(const abi::Locomotive* loco, std::uint32_t code, int index);
     int set_integer(const abi::Locomotive* loco, std::uint32_t code, int value);
+    // openRTS's extension of ts.h (include/openrts/dllhost/openrts_ts.h): a
+    // display's variable, by the DLL's Locomotive (or its library's
+    // AuxLibrary, or its Cabin); 1 taken, 0 not.
+    int set_display_variable(const void* object, int scope, std::string display, std::string variable, std::string text,
+                             double number, bool is_number);
     void* loco_object(const Module* caller, const abi::Locomotive* loco, int code, int index, int sub);
     void* loco_object_by_name(const Module* caller, const abi::Locomotive* loco, int code, const wchar_t* name, int sub);
     void* cab_object(const Module* caller, const abi::Cabin* cab, int code, int index, int sub);

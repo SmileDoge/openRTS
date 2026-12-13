@@ -287,11 +287,14 @@ station's topology:
   across, of switches along, compacted to a grid); the author or the
   dispatcher may move a track up or down or a switch along, kept as a
   difference in the signalling file, so a rebuilt diagram keeps it.
-- **What it shows**, as an ЭЦ panel: sections free (unlit), in a set route
-  (white), occupied (red); switches with their position, flashing while
-  they move or without control; signals as their lenses (or the RTS
-  aspect's colour in RTS mode); the routes waiting and why; train numbers
-  on their sections.
+- **What it shows**, as a workstation's diagram (a dispatcher among the
+  testers, 2026-12-13): a train route set green, a shunting route yellow,
+  a track or section occupied red, free grey, an occupancy shown within
+  its signals (each signal stands at an insulated joint, the end of a
+  track circuit: the sections end there); switches with their position, flashing while they move or
+  without control; signals as
+  their lenses (or the RTS aspect's colour in RTS mode); the routes
+  waiting and why; train numbers on their sections.
 - **Worked as an ЭЦ panel:** a click on the start signal, then on the end
   (signal or track) sets a route (the same command as everywhere);
   cancels, invitation, switches, artificial release from the elements'

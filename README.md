@@ -1,6 +1,6 @@
 # openRTS
 
-[English version](README_EN.md) · **[Установка и запуск](INSTALL.md)** · [Discord](https://discord.gg/NGTU7mKJXZ) · [Как помочь проекту](CONTRIBUTING.md)
+[English version](README_EN.md) · **[Установка и запуск](INSTALL.md)** · [Discord](https://discord.openrts.dev) · [Как помочь проекту](CONTRIBUTING.md)
 
 **openRTS** — открытая независимая реализация железнодорожного симулятора
 RTrainSim (RTS). Цель — запускать существующий контент RTS и MSTS (маршруты
@@ -24,7 +24,7 @@ RTrainSim (RTS). Цель — запускать существующий кон
 > по погоде и юз.
 
 Вопросы, обсуждение и сообщения об ошибках — в нашем
-[Discord](https://discord.gg/NGTU7mKJXZ).
+[Discord](https://discord.openrts.dev).
 
 ## Что уже работает
 
@@ -236,7 +236,7 @@ nightly — из коммитов.
   (`wgpu-windows-x86_64-msvc-release.zip`), распакованный в папку с `include/`
   и `lib/`.
 
-GLFW, Dear ImGui, glm, miniaudio, Opus, zlib, zstd и Luau CMake скачивает сам.
+GLFW, Dear ImGui, glm, miniaudio, Opus, zlib, zstd, Luau, RmlUi и FreeType CMake скачивает сам.
 
 ```powershell
 cmake -S . -B build -DOPENRTS_ENABLE_WGPU=ON -DOPENRTS_WGPU_ROOT=C:\sdk\wgpu-native

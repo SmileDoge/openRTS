@@ -2771,6 +2771,7 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         rig->parents = model.parents;
         rig->animations = model.animations;
         rig->wheels = model.wheels;
+        rig->images = model.images; // a train's displays find theirs by name (viewer/src/train_displays.cpp)
         // The pantographs' own geometry (the nearest level's primitives on a
         // PANTOGRAPH* node or under one): where each one's head is when up,
         // for its arcs (the viewer's fit_shapes).
@@ -3206,6 +3207,15 @@ std::shared_ptr<const GpuTexture> ModelRenderer::texture(const core::Vfs& vfs, c
     auto texture = impl_->upload(path, *decoded.image);
     const std::lock_guard lock(impl_->shared_mutex);
     if (texture) impl_->texture_cache[path.key()] = texture;
+    return texture;
+}
+
+std::shared_ptr<const GpuTexture> ModelRenderer::wrap_texture(const WGPUTextureView view) const {
+    if (!view) return nullptr;
+    wgpuTextureViewAddRef(view);
+    auto texture = std::make_shared<GpuTexture>();
+    texture->view = view; // released with it (~GpuTexture)
+    texture->rgba8 = true;
     return texture;
 }
 

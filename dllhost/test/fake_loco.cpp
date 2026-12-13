@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "../src/ts_abi.hpp"
+#include "../../include/openrts/dllhost/openrts_ts.h"
 
 using namespace openrts::dllhost::abi;
 
@@ -221,6 +222,20 @@ void __cdecl Run(ElectricEngine* eng, ElectricLocomotive* loco, unsigned state, 
     // ';' (VK_OEM_1) down, the game's gamepad's (StepRequest::pad_keys):
     // ALSNOn + 1000.
     if ((GetAsyncKeyState(0xBA) & 0x8000) != 0) eng->alsn_on += 1000;
+    // openRTS's extension (openrts_ts.h): found in the host as a DLL finds
+    // it, a destination for the train's boards and its own speed figure.
+    static OpenRTS_TS ext{};
+    static bool looked = false;
+    if (!looked) {
+        OpenRTS_LoadTS(&ext);
+        looked = true;
+    }
+    if (ext.ExtensionVersion && ext.ExtensionVersion() >= 1 && ext.SetDisplayTextW && ext.SetDisplayNumber) {
+        ext.SetDisplayTextW(loco, OPENRTS_DISPLAY_TRAIN, L"Board", L"Destination", L"\x041A\x0438\x0457\x0432"); // Київ
+        ext.SetDisplayNumber(loco, OPENRTS_DISPLAY_CAR, "cab", "Figure", static_cast<double>(eng->var[2]));
+        ext.SetDisplayText(loco, OPENRTS_DISPLAY_CAR, "cab", "Figure", "replaced by the number"); // the same variable: one entry
+        ext.SetDisplayNumber(loco, OPENRTS_DISPLAY_CAR, "cab", "Figure", 42.5);
+    }
 }
 
 } // extern "C"

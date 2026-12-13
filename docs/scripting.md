@@ -357,7 +357,10 @@ mods, servers and trains show.
   supersampled SCREEN displays are drawn now
   (`renderer/src/screen_quads.cpp`). The surface: a SCREEN display's plane
   from the `.sd` (an RTS КЛУБ's screen replaced by a document in the same
-  place), or a sub-object of the shape named in its `.openrts`;
+  place), or a sub-object of the shape named in its `.openrts`. Built
+  first (2026-12-13) for trains: a display over one of a car's or a
+  cab's images, its variables set by the locomotive's DLL
+  (`train-displays.md`);
 - **clicks on a surface:** the cursor's ray hits it → its UV → a point of
   the document → RmlUi's mouse events, so a touch screen in a cab works as
   a panel of buttons.

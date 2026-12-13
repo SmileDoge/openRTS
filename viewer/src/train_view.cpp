@@ -4,6 +4,7 @@
 #include <openrts/assets/height_field.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include "cargo_view.hpp"
+#include "train_displays.hpp"
 
 #include <openrts/core/core.hpp>
 #include <openrts/net/placement.hpp>
@@ -907,6 +908,9 @@ std::uint32_t TrainView::car_for_server_uid(const std::uint32_t uid, const std::
 
 void TrainView::release_cars(const std::vector<std::uint32_t>& keys) {
     for (const auto key : keys) {
+#ifdef OPENRTS_HAS_RMLUI
+        if (displays_) displays_->forget(key);
+#endif
         // What this view kept by the car (its cab, the car view's place):
         // nothing is left that a later car could be taken for; the cab views
         // still drawing it keep a copy of its state (step 3: the state is
@@ -13761,8 +13765,36 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
     if (!placed()) return;
     const float t = alpha();
     std::vector<renderer::NodeAdjustment> adjustments;
+#ifdef OPENRTS_HAS_RMLUI
+    // A car's displays' built-in variables (docs/train-displays.md).
+    const auto display_inputs = [&](const Unit& of, const std::size_t index) {
+        return DisplayInputs{.train = of.name,
+                             .speed_kmh = static_cast<float>(std::abs(of.train->speed()) * 3.6),
+                             .clock = display_clock_,
+                             .car = static_cast<std::uint32_t>(index + 1),
+                             .cars = static_cast<std::uint32_t>(of.cars.size())};
+    };
+#endif
     for (auto& unit : units_) {
     if (unit.current.empty()) continue;
+#ifdef OPENRTS_HAS_RMLUI
+    // Its DLLs' display variables (openrts_ts.h): a train's to every car.
+    if (displays_) {
+        const auto u = static_cast<std::size_t>(&unit - units_.data());
+        for (std::size_t i = 0; i < unit.cars.size(); ++i) {
+            const auto* out = dll_output(u, i);
+            if (!out) continue;
+            for (const auto& v : out->display_variables) {
+                const DisplayValue value{.number = v.is_number != 0, .figure = v.number, .text = v.text};
+                if (v.train) {
+                    for (const auto& other : unit.cars) displays_->set_value(other.key, v.display, v.variable, value);
+                } else {
+                    displays_->set_value(unit.cars[i].key, v.display, v.variable, value);
+                }
+            }
+        }
+    }
+#endif
     const auto& states = unit.train->cars();
     for (std::size_t i = 0; i < unit.cars.size() && i < unit.current.size() && i < states.size(); ++i) {
         auto& car = unit.cars[i];
@@ -13830,9 +13862,14 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                         if (texture) textures.push_back({.image = changes[k].texture, .texture = texture, .unlit = unlit});
                     }
                 }
+                const auto texture_changes = textures.size();
+#ifdef OPENRTS_HAS_RMLUI
+                // Its displays drawn by RmlUi (docs/train-displays.md).
+                if (displays_) displays_->add_overrides(car.key, inside->shape_file(), *cab_model, display_inputs(unit, i), renderer, textures);
+#endif
                 // RTS draws the cab in object pass 3 (0x438D50).
                 renderer.submit(*cab_model, to_scene, adjustments, textures, renderer::ObjectPass::last);
-                cab_texture_changes_ = textures.size();
+                cab_texture_changes_ = texture_changes;
                 cab_to_scene_ = to_scene;
                 if (const auto box = cab_model->bounds(); box.max.x > box.min.x)
                     cab_room_ = renderer::LightShaftRoom{.to_room = glm::inverse(to_scene), .lower = box.min, .upper = box.max};
@@ -13962,7 +13999,17 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
         }
         // Its hatches opened, its body tipped (LoadingAnimation, cargo_view.hpp).
         if (car.cargo && car.cargo->opening > 0.0f) cargo_node_adjustments(*car.cargo, *model, adjustments);
-        renderer.submit(*model, transform, adjustments);
+        // Its displays drawn by RmlUi over their images (a destination
+        // board; docs/train-displays.md).
+        std::vector<renderer::TextureOverride> shown;
+#ifdef OPENRTS_HAS_RMLUI
+        if (displays_) displays_->add_overrides(car.key, car.shape, *model, display_inputs(unit, i), renderer, shown);
+#endif
+        if (shown.empty()) {
+            renderer.submit(*model, transform, adjustments);
+        } else {
+            renderer.submit(*model, transform, adjustments, shown);
+        }
         // openRTS: the next car's salon or cab seen through the open passage
         // door of the car he is in (update_neighbour_rooms): only through the
         // doorway, and the car's outside everywhere but there.

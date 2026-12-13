@@ -23,7 +23,7 @@
 namespace openrts::dllhost {
 
 inline constexpr std::uint32_t protocol_magic = 0x484C444Fu; // "ODLH"
-inline constexpr std::uint32_t protocol_version = 25;
+inline constexpr std::uint32_t protocol_version = 26;
 inline constexpr std::uint32_t shared_size = 8u << 20;
 inline constexpr std::uint32_t payload_offset = 4096;
 inline constexpr std::uint32_t payload_capacity = shared_size - payload_offset;
@@ -87,6 +87,11 @@ public:
         std::memcpy(data_ + size_, source, size);
         size_ += size;
     }
+    // UTF-8, length first.
+    void utf8(std::string_view value) {
+        put(static_cast<std::uint32_t>(value.size()));
+        bytes(value.data(), static_cast<std::uint32_t>(value.size()));
+    }
     // UTF-16, length first.
     void text(std::u16string_view value) {
         put(static_cast<std::uint32_t>(value.size()));
@@ -122,6 +127,17 @@ public:
         }
         std::memcpy(target, data_ + pos_, size);
         pos_ += size;
+    }
+    std::string utf8() {
+        const auto length = get<std::uint32_t>();
+        if (length > size_ - pos_) {
+            failed_ = true;
+            pos_ = size_;
+            return {};
+        }
+        std::string value(length, '\0');
+        bytes(value.data(), length);
+        return value;
     }
     std::u16string text() {
         const auto length = get<std::uint32_t>();
@@ -668,6 +684,15 @@ struct ExhaustOutput {
     std::uint32_t colour{};
 };
 
+// A variable of a train's display a DLL set this step (openRTS's extension
+// of ts.h, include/openrts/dllhost/openrts_ts.h; docs/train-displays.md).
+struct DisplayVariable {
+    std::string display, variable, text; // UTF-8
+    double number{};
+    std::uint8_t is_number{};
+    std::uint8_t train{}; // every car of its train, else the DLL's own car
+};
+
 struct CarOutput {
     bool has_engine = false;
     EngineOutput engine;
@@ -713,6 +738,8 @@ struct CarOutput {
     // leaves it (the ВЛ85's takes it from the high-voltage chamber's
     // shutters while their interlock is on), by door.
     std::vector<std::uint8_t> cab_doors_operable;
+    // The displays' variables its DLL set this step, in order.
+    std::vector<DisplayVariable> display_variables;
 };
 
 // A car's air as the DLLs left it in its Wagon (enter only: Init writes
@@ -998,6 +1025,14 @@ inline void read(Reader& r, ScreenOutput& s) {
     s.display = r.get<std::uint32_t>(); read_pod_list(r, s.objects, 4096); read_list(r, s.texts, 4096);
 }
 
+inline void write(Writer& w, const DisplayVariable& d) {
+    w.utf8(d.display); w.utf8(d.variable); w.utf8(d.text); w.put(d.number); w.put(d.is_number); w.put(d.train);
+}
+inline void read(Reader& r, DisplayVariable& d) {
+    d.display = r.utf8(); d.variable = r.utf8(); d.text = r.utf8(); d.number = r.get<double>();
+    d.is_number = r.get<std::uint8_t>(); d.train = r.get<std::uint8_t>();
+}
+
 inline void write(Writer& w, const AuxSoundOutput& a) { write_pod_list(w, a.triggers); w.put(a.vars); }
 inline void write(Writer& w, const AuxVarsOutput& a) { write_pod_list(w, a.var); }
 inline void read(Reader& r, AuxVarsOutput& a) { read_pod_list(r, a.var, 100000); }
@@ -1020,6 +1055,7 @@ inline void write(Writer& w, const CarOutput& c) {
     write_pod_list(w, c.cab_anims);
     write_pod_list(w, c.cab_windows_operable);
     write_pod_list(w, c.cab_doors_operable);
+    write_list(w, c.display_variables);
 }
 inline void read(Reader& r, CarOutput& c) {
     c.has_engine = r.get<std::uint8_t>() != 0; c.engine = r.get<EngineOutput>();
@@ -1040,6 +1076,7 @@ inline void read(Reader& r, CarOutput& c) {
     read_pod_list(r, c.cab_anims, 256);
     read_pod_list(r, c.cab_windows_operable, 256);
     read_pod_list(r, c.cab_doors_operable, 4096);
+    read_list(r, c.display_variables, 4096);
 }
 
 inline void write(Writer& w, const StepReply& s) {

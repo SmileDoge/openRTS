@@ -10,3 +10,7 @@ EXPORTS
     _RTSGetTrackItems = RTSGetTrackItems
     _RTSGetNamedInteger = RTSGetNamedInteger
     _RTSIsSMSTriggerOn = RTSIsSMSTriggerOn
+    OpenRTS_ExtensionVersion
+    OpenRTS_SetDisplayText
+    OpenRTS_SetDisplayTextW
+    OpenRTS_SetDisplayNumber

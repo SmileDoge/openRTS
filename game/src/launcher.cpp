@@ -211,8 +211,8 @@ constexpr int no_train = 3;
 // Controls tab of the keys alone, remembered as "controls").
 enum class Tab { single, network, settings, graphics, info };
 constexpr const char* tab_keys[] = {"single", "network", "settings", "graphics", "info"};
-constexpr const char* discord_invite = "https://discord.gg/NGTU7mKJXZ";
-constexpr const char* project_page = "https://github.com/SmileDoge/openRTS";
+constexpr const char* discord_invite = "https://discord.openrts.dev";
+constexpr const char* project_page = "https://github.openrts.dev";
 constexpr int tab_count = static_cast<int>(std::size(tab_keys));
 
 // How far the running game got in joining a server: its "status:" lines in
@@ -1866,7 +1866,7 @@ void Launcher::State::draw_graphics(const float height) {
             group_row(tr("Graphics API"), Load::unknown, Load::unknown);
             if (ImGui::Combo("##backend", &backend, backends, 4))
                 remember("backend", renderer::graphics_backend_key(static_cast<renderer::GraphicsBackend>(backend)));
-            row_note(tr("Automatic: Vulkan, else DirectX 12. Try DirectX 12 if the game does not start or the screen stays black; OpenGL is for old cards, the experimental renderer may not work there."));
+            row_note(tr("The game's API; this menu always takes the automatic one. Automatic: Vulkan, else DirectX 12, else OpenGL; drawing by the CPU (about a frame a second) only when none has the video card. Try DirectX 12 if the game does not start or the screen stays black; OpenGL is for old cards, the experimental renderer may not work there."));
             {
                 int mode = static_cast<int>(window_mode);
                 const char* modes[] = {viewer::window_mode_name(viewer::WindowMode::windowed),
@@ -2710,7 +2710,7 @@ void Launcher::State::draw_whats_new_popup() {
     if (newest != whats_new.end()) {
         ImGui::SameLine();
         if (ImGui::Button(trf("%s on GitHub: the whole list and the archive", newest->tag.c_str()).c_str(), {0.0f, button_height}))
-            open_page("https://github.com/SmileDoge/openRTS/releases/tag/" + newest->tag);
+            open_page("https://github.openrts.dev/releases/tag/" + newest->tag);
     }
     ImGui::EndPopup();
 }

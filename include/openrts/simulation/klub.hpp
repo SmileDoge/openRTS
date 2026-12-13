@@ -416,6 +416,11 @@ inline bool& ek_switch_limits() {
 // The ЭК mode: a track entered and the map (when there is one) has it.
 [[nodiscard]] inline bool klub_ek(const KlubState& s) noexcept { return (s.track & 0x7F) != 0 && !s.ek_off; }
 
+// The train's length the КЛУБ waits out before a higher limit, by its
+// entered car count: in conventional 14 m cars (условные полувагоны), for
+// every train (testers 2026-12-13).
+inline constexpr float klub_conventional_wagon = 14.0f;
+
 // The КЛУБ's frequency has not been the route's for over 6 s: it takes no
 // codes.
 inline constexpr float klub_frequency_loss_time = 6.0f;

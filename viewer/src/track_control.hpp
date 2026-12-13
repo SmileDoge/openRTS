@@ -249,6 +249,16 @@ private:
     Pick menu_;
     std::string message_;
     char path_name_[64]{};
+    // The uncouple menu's item under the cursor (testers 2026-12-13: which
+    // end is car 1?): the map shows the cut it makes. The menu comes after
+    // the map in a frame, so it sets the next one and the map draws it a
+    // frame late; a closed menu clears it.
+    struct CutHover {
+        std::uint64_t train = 0;
+        std::size_t at = 0; // cut before this car (0-based), 0 none
+    };
+    CutHover cut_hover_{};
+    CutHover cut_hover_next_{};
     float wait_seconds_ = 60.0f;
     float radio_radius_km_ = 5.0f; // a new radio zone circle's (the console's map menu)
     // The dispatcher's own radio zone circle being edited on the map

@@ -632,7 +632,14 @@ built, against the proposal below:
   rise of 0.1 releases nothing, nor a rise while the cylinder still fills
   (the quick service's dip filling back). Released, the РК charges from
   the pipe and the ЗК follows it through hole 40 (0.65 mm), both with the
-  pipe's air. Until 2026-12-13 a rise of 0.25 over where the pipe stood in
+  pipe's air. On a slow fall they give it back (the softness, Крылов
+  p. 154; testers 2026-12-13): up to 0.02 MPa in 50 s the РК's air (by
+  the ЗК, hole 44) and the ЗК's go into the pipe through hole 40, the
+  diaphragm not moved; hole 40 passes that with the ЗК about 0.14 over the
+  pipe. Faster, the ЗК 0.15 over the pipe moves the diaphragm and valve 29
+  lets the rest into the КДР. The РК still follows a fall at 0.3 atm/min
+  at most and applies at 0.15. Until 2026-12-13 both chambers' air went
+  into nothing. Until 2026-12-13 a rise of 0.25 over where the pipe stood in
   lap released fully, whatever the reduction, or the pipe back within 0.06
   of the РК, and the РК charged without taking the pipe's air: after a
   step of 0.7 and I a 100-car train's tail started releasing at 12.5 s
@@ -908,9 +915,10 @@ built, against the proposal below:
       through the whole pipe, so the tail stands lower: 60 cars in II,
       0.03 atm at 10, 0.18 at 4, 0.29 at 1 (`train_test`; 0.004, 0.03 and
       0.04 before the joints' resistance of 2026-12-10, "Pipe" above); a
-      minute in III, the tail's pipe falls 0.02 at 10, 0.21 at 6, 0.40 at
-      1, and a car brakes by itself (cylinder over 0.4) after 15 s at 1
-      (73 s before the joints: in III the head's pipe also falls as the
+      minute in III, the tail's pipe falls 0.02 at 10, 0.13 at 6, 0.27 at
+      1, and a car brakes by itself (cylinder over 0.4) after 27 s at 1
+      (with the 483s' softness of 2026-12-13; 0.21 and 0.40, 15 s before
+      it; 73 s before the joints: in III the head's pipe also falls as the
       pipe evens out), never in 3 min at 4 and 6. The tail's drop in II is
       the leaks' flow through the pipe's resistance, and with the valve in
       III the same flow empties the pipe: 0.2 at the tail of 75 cars by the
@@ -960,7 +968,14 @@ built, against the proposal below:
     1 and 2 (the first wagon after 10-25 s), at 3 on three draws of four,
     at 4 on one, never at 6 and 10; no car did at any condition before.
     The testers took that for the drop (0.35-0.40 at 1 first, then
-    0.31-0.35; 0.27-0.30 would have kept III at 3, 0.25 at 2). 100 cars
+    0.31-0.35; 0.27-0.30 would have kept III at 3, 0.25 at 2). With the
+    483s' softness (2026-12-13, the same train, two draws; the drop in II
+    unchanged): a minute in III the head's pipe falls 0.39-0.40 at 1, 0.27
+    at 4, 0.19 at 6, 0.05 at 10, the tail's 0.11, 0.09, 0.07 and 0.01, and
+    no car brakes by itself at any condition. 100 gondolas (one draw) still
+    brake by themselves at 1 (the first after 9 s; 8 s before) and at 3
+    (22 s; 12 s before): there the drop of 0.4-0.5 evens out at the head
+    faster than the chambers give back. 100 cars
     (400 axles; gondolas a little more, their pipe 14 % longer a car):
     0.06 at 10, 0.18-0.20 at 6 (the testers: 0.226 is right), 0.29-0.33
     at 4, 0.36-0.41 at 3, 0.43-0.48 at 2, 0.47-0.52 at 1; III brakes the
@@ -1327,8 +1342,13 @@ built, against the proposal below:
   reservoir at 0.80 MPa over a pipe at 0.53, so the rise is taken in
   proportion to this main reservoir's lead over the pipe
   (`direct_rise_mpa` in `realistic_air.cpp`). Held past 2 s, once the
-  wave is back from the tail (2L / 343 m/s), the limit rises at 2 atm/s:
-  a long hold releases a long train as before. Measured from 5.0 atm
+  wave is back from the tail (2L / 343 m/s), the limit rises at 0.5
+  atm/s: a long hold releases a long train as before. Until 2026-12-13 it
+  rose at 2 atm/s and the pipe at the engine leapt to the main reservoir
+  (testers: a ТЭП70 and 13 coaches stood at 6.1 for 2 s, then reached 7.8
+  in a second); now 6.1, then up at about 0.5 atm/s to 7.7 in another 3.5
+  s, the 75 tank cars behind a ВЛ10 at 7.05 two seconds later than
+  before. Measured from 5.0 atm
   (`tests/train_test.cpp`): 2 wagons (60 m, main reservoir 8.7) up to
   the main reservoir in 1 s (+2.7 in 1 s until 2026-12-09); 10 wagons
   (220 m, 8.7) +1.2 / +1.7; 60 wagons (1220 m, 7.7) +0.85 at 1 s and at

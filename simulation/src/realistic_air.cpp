@@ -68,7 +68,8 @@ constexpr float pipe_turbulence = 4.0f;    // atm²·s²/m⁶ per metre of pipe
 // III the head's pipe also falls as the drop evens out, at first faster
 // than a 483's stability: a long train brakes by itself in III at 1-3
 // (the testers chose 0.31-0.35 at 1 over III working there; 0.35-0.40
-// first).
+// first). Since the 483s give their chambers' air back (2026-12-13,
+// distributor.cpp) 75 cars no longer do; 100 cars still at 1 and 3.
 constexpr float joint_resistance = 1.0f;   // s/m³ (atm per m³·atm/s)
 constexpr float joint_wear = 12.0f;        // per (atm/min)² of the pipe's leak (BrakeWear::pipe_leak)
 constexpr float joint_flow = 0.0025f;      // m³·atm/s
@@ -225,7 +226,7 @@ constexpr float mpa_to_atm = 1.0f / 0.0980665f;
 constexpr float direct_table_lead = (0.80f - 0.53f) * mpa_to_atm; // the table's main reservoir over the pipe, atm
 // The same by absolute pressures.
 constexpr float direct_table_ratio = (0.80f + 0.101325f) / (0.53f + 0.101325f);
-constexpr float direct_cap_growth = 2.0f;                          // atm/s
+constexpr float direct_cap_growth = 0.5f;                          // atm/s (2 until 2026-12-13)
 
 float car_length(const CarState& car) {
     return car.definition && car.definition->length > 1.0f ? car.definition->length : 14.0f;
@@ -525,6 +526,12 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                         const float lead = (std::max)((std::max)((car.main_reservoir - held.direct_base) / direct_table_lead, by_ratio), 0.0f);
                         float cap = held.direct_base + direct_rise_mpa(length, held.direct_held) * mpa_to_atm * lead;
                         const float back = (std::max)(2.0f, 2.0f * length / 343.0f);
+                        // The wave back from the tail, the limit rises at
+                        // direct_cap_growth: at 2 atm/s the pipe at the engine
+                        // leapt to the main reservoir (testers 2026-12-13: a
+                        // ТЭП70 and 13 coaches, 6.1 for 2 s, then 7.8 a second
+                        // later). The rest of the pipe never outruns it: the
+                        // engine's is what feeds it.
                         if (held.direct_held > back) cap += direct_cap_growth * (held.direct_held - back);
                         // No lower than II's relay would feed it now (its
                         // УР, the space over the piston): from a low pipe II

@@ -521,9 +521,9 @@ void test_rising_limit_waits() {
     rig.run(1.0f);
     rig.limit = 120.0f * kmh;
     rig.speed = 10.0f;
-    rig.run(10.0f);
-    check(near(rig.state.limit, 60.0), "the old limit holds while the train runs its length (6 x 25 m)");
-    rig.run(6.0f);
+    rig.run(7.0f);
+    check(near(rig.state.limit, 60.0), "the old limit holds while the train runs its length (6 x 14 m, ЭПТ or not)");
+    rig.run(3.0f);
     check(near(rig.state.limit, 120.0), "then the new one");
 }
 

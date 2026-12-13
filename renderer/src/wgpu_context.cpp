@@ -533,12 +533,38 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
                      result.error.c_str(), 10);
         std::fflush(stderr);
     }
-    // Automatic: Vulkan, else Direct3D 12, else OpenGL.
+    // Automatic: Vulkan, else Direct3D 12, else OpenGL. A software adapter
+    // (Windows' Microsoft Basic Render Driver: Direct3D 12 drawn by the CPU,
+    // about a frame a second) only when no API has the video card: a card
+    // without Vulkan and Direct3D 12 drivers may have OpenGL's (testers
+    // 2026-12-13: a Radeon HD 7520G, an APU of 2012, ended on the software
+    // Direct3D 12 and OpenGL was never tried).
     std::string error = "No WebGPU adapter.";
+    WgpuDeviceContextResult software;
+    // Software by its type, or by its name where the API does not say so:
+    // OpenGL over the software Direct3D 12 (Windows 11's OpenGL
+    // compatibility pack: "D3D12 (Microsoft Basic Render Driver)"), Mesa's
+    // llvmpipe, SwiftShader.
+    const auto adapter_is_software = [](const WgpuDeviceContext& context) {
+        WGPUAdapterInfo info{};
+        if (wgpuAdapterGetInfo(context.adapter(), &info) != WGPUStatus_Success) return false;
+        const std::string name = lower_ascii(string_of(info.device));
+        const bool cpu = info.adapterType == WGPUAdapterType_CPU || name.find("basic render") != std::string::npos
+                         || name.find("llvmpipe") != std::string::npos || name.find("swiftshader") != std::string::npos;
+        wgpuAdapterInfoFreeMembers(info);
+        return cpu;
+    };
     for (const auto single : {GraphicsBackend::vulkan, GraphicsBackend::d3d12, GraphicsBackend::opengl}) {
         if (single == backend) continue;
         auto result = try_backend(single);
-        if (result.ok()) return result;
+        if (result.ok() && !adapter_is_software(result.context)) return result;
+        if (result.ok()) {
+            const std::string key(graphics_backend_key(single));
+            std::fprintf(stdout, "%s%c", ui::trf("graphics: %s has only a software adapter (no video card's driver for it); the next API tried", key.c_str()).c_str(), 10);
+            std::fflush(stdout);
+            if (!software.ok()) software = std::move(result);
+            continue;
+        }
         error = result.error;
         // Said, so a log shows why an older video card ended on OpenGL
         // (2026-12-06: a Radeon R7 APU's OpenGL driver crashed, and the log
@@ -546,6 +572,12 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
         const auto key = graphics_backend_key(single);
         std::fprintf(stderr, "No %.*s device (%s).%c", static_cast<int>(key.size()), key.data(), result.error.c_str(), 10);
         std::fflush(stderr);
+    }
+    if (software.ok()) {
+        std::fprintf(stdout, "%s%c", ui::tr("graphics: drawn in software, by the CPU: no API has this video card (its Vulkan, Direct3D 12 and OpenGL drivers missing or too old); expect about a frame a second"), 10);
+        std::fflush(stdout);
+        record_capabilities(software.context.adapter(), software.context.device());
+        return software;
     }
     return {.error = error};
 }

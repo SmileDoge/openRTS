@@ -298,6 +298,33 @@ void override_checks() {
     none_lit.lights = std::vector<ShapeLight>{};
     const auto none_again = parse_shape_override(write_shape_override(none_lit));
     check(none_again.lights && none_again.lights->empty(), "an override with no lamps keeps the shape dark");
+    // A train's display drawn by RmlUi (docs/train-displays.md).
+    const auto shown = parse_shape_override(
+        "OpenRTSShapeOverride ( 1\n"
+        "\tDisplay ( \"Tablo\"\n"
+        "\t\tImage ( \"TEXTURES\\\\Tablo_Front.ACE\" )\n"
+        "\t\tDocument ( \"displays/tablo.rml\" )\n"
+        "\t\tSize ( 1024 128 ) Rate ( 20 ) Samples ( 1 ) Glow ( 0 )\n"
+        "\t\tFont ( \"displays/led.ttf\" )\n"
+        "\t\tValue ( \"Destination\" \"Москва\" ) Value ( \"Route\" \"7012\" )\n"
+        "\t)\n"
+        "\tDisplay ( \"broken\" Image ( \"a.ace\" ) )\n"
+        ")\n");
+    const auto display_same = [](const ShapeOverride& o) {
+        if (o.displays.size() != 1) return false;
+        const auto& d = o.displays[0];
+        return d.name == "Tablo" && d.image == "tablo_front.ace" && d.document == "displays/tablo.rml" && d.width == 1024
+            && d.height == 128 && d.rate == 20.0f && d.samples == 1 && !d.glow && d.fonts.size() == 1 && d.fonts[0] == "displays/led.ttf"
+            && d.values.size() == 2 && d.values[0].first == "Destination" && d.values[0].second == "Москва" && d.values[1].second == "7012";
+    };
+    check(display_same(shown) && !shown.empty(), "a display read (one without its document left out)");
+    check(display_same(parse_shape_override(write_shape_override(shown))), "a display written and read back");
+    ShapeOverride plain_display;
+    plain_display.displays.push_back({.name = "screen", .image = "screen.ace", .document = "screen.rml"});
+    const auto plain_again = parse_shape_override(write_shape_override(plain_display));
+    check(plain_again.displays.size() == 1 && plain_again.displays[0].width == 0 && plain_again.displays[0].rate == 30.0f
+              && plain_again.displays[0].samples == 4 && plain_again.displays[0].glow,
+          "a display's defaults written and read back");
 
     ShapeModel model;
     model.images = {"sign.ace", "platform.ace"};

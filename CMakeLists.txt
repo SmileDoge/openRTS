@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(openRTS
-    VERSION 0.72.0
+    VERSION 0.73.0
     DESCRIPTION "Modular RTS/MSTS-compatible train simulator"
     LANGUAGES C CXX)
 if(WIN32)
@@ -26,6 +26,7 @@ set(OPENRTS_DXC_ROOT "" CACHE PATH "Root of an extracted DirectX Shader Compiler
 option(OPENRTS_FETCH_ZLIB "Fetch zlib when a system package is unavailable" ON)
 option(OPENRTS_FETCH_ZSTD "Fetch Zstandard when a system package is unavailable" ON)
 option(OPENRTS_ENABLE_TRACY "Build the Tracy profiler client in (docs/profiling.md)" OFF)
+option(OPENRTS_ENABLE_RMLUI "Trains' displays drawn by RmlUi (docs/train-displays.md)" ON)
 
 find_package(ZLIB QUIET)
 if(NOT ZLIB_FOUND)
@@ -338,6 +339,38 @@ if(OPENRTS_BUILD_VIEWER)
         FetchContent_MakeAvailable(imguizmo)
         target_sources(openrts_imgui PRIVATE "${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp")
         target_include_directories(openrts_imgui SYSTEM PUBLIC "${imguizmo_SOURCE_DIR}/src")
+        # RmlUi (MIT) with FreeType (FTL, GPL v3 compatible): trains' displays
+        # in their cabs and on their bodies, documents in RML and RCSS drawn
+        # into textures (docs/train-displays.md).
+        if(OPENRTS_ENABLE_RMLUI)
+            set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+            set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+            set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+            set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+            set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+            set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
+            FetchContent_Declare(freetype
+                GIT_REPOSITORY https://github.com/freetype/freetype.git
+                GIT_TAG VER-2-14-3
+                GIT_SHALLOW TRUE)
+            FetchContent_MakeAvailable(freetype)
+            if(NOT TARGET Freetype::Freetype)
+                add_library(Freetype::Freetype ALIAS freetype)
+            endif()
+            set(FREETYPE_FOUND TRUE)
+            set(FREETYPE_LIBRARIES freetype)
+            set(FREETYPE_INCLUDE_DIRS "${freetype_SOURCE_DIR}/include")
+            set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+            set(RMLUI_SAMPLES OFF CACHE BOOL "" FORCE)
+            set(RMLUI_LUA_BINDINGS OFF CACHE BOOL "" FORCE)
+            set(RMLUI_FONT_ENGINE "freetype" CACHE STRING "" FORCE)
+            set(RMLUI_INSTALL_TARGETS_DIR "" CACHE STRING "" FORCE)
+            FetchContent_Declare(rmlui
+                GIT_REPOSITORY https://github.com/mikke89/RmlUi.git
+                GIT_TAG 6.3
+                GIT_SHALLOW TRUE)
+            FetchContent_MakeAvailable(rmlui)
+        endif()
         add_subdirectory(ui)
         add_subdirectory(trackmap)
         # The map editor's shell (docs/editor.md, stage 1).

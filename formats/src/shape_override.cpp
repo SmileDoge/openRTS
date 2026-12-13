@@ -19,6 +19,16 @@ using detail::TextNode;
     return detail::lower_ascii(path);
 }
 
+// A text in quotes for the file; the reader takes a quoted token as it is
+// (text_tree.hpp), so a quote inside is left out.
+[[nodiscard]] std::string quoted_text(const std::string& text) {
+    std::string q = "\"";
+    for (const char c : text) {
+        if (c != '"') q += c;
+    }
+    return q + "\"";
+}
+
 } // namespace
 
 const ShapeOverride::PrimState* ShapeOverride::find(const std::uint32_t index) const noexcept {
@@ -71,6 +81,28 @@ ShapeOverride parse_shape_override(std::string_view text) {
             if (pickup.total_speed || !pickup.point_speeds.empty()) result.pickup = std::move(pickup);
             continue;
         }
+        if (node.name == "display") {
+            ShapeOverride::Display display;
+            if (!node.values.empty()) display.name = node.values[0];
+            if (const auto* image = node.child("image"); image && !image->values.empty()) display.image = file_name_lower(image->values[0]);
+            if (const auto* document = node.child("document"); document && !document->values.empty()) display.document = document->values[0];
+            if (const auto* size = node.child("size"); size && size->values.size() >= 2) {
+                display.width = static_cast<std::uint32_t>(std::clamp(size->number(0, 0.0), 0.0, 4096.0));
+                display.height = static_cast<std::uint32_t>(std::clamp(size->number(1, 0.0), 0.0, 4096.0));
+            }
+            if (const auto* rate = node.child("rate"); rate && !rate->values.empty())
+                display.rate = static_cast<float>(std::clamp(rate->number(0, 30.0), 0.1, 240.0));
+            if (const auto* samples = node.child("samples"); samples && !samples->values.empty())
+                display.samples = samples->number(0, 4.0) >= 2.0 ? 4u : 1u;
+            if (const auto* glow = node.child("glow"); glow && !glow->values.empty()) display.glow = glow->number(0, 1.0) != 0.0;
+            for (const auto& item : node.children) {
+                if (item.name == "font" && !item.values.empty()) display.fonts.push_back(item.values[0]);
+                if (item.name == "value" && !item.values.empty())
+                    display.values.emplace_back(item.values[0], item.values.size() > 1 ? item.values[1] : std::string());
+            }
+            if (!display.name.empty() && !display.image.empty() && !display.document.empty()) result.displays.push_back(std::move(display));
+            continue;
+        }
         if (node.name != "primstate" || node.values.empty()) continue;
         const double index = node.number(0, -1.0);
         if (index < 0.0) continue;
@@ -115,6 +147,22 @@ std::string write_shape_override(const ShapeOverride& data) {
             out += " )";
         }
         out += " )\n";
+    }
+    for (const auto& display : data.displays) {
+        char number[64];
+        out += "\tDisplay ( " + quoted_text(display.name) + "\n";
+        out += "\t\tImage ( " + quoted_text(display.image) + " )\n";
+        out += "\t\tDocument ( " + quoted_text(display.document) + " )\n";
+        if (display.width && display.height) {
+            std::snprintf(number, sizeof number, "\t\tSize ( %u %u )\n", display.width, display.height);
+            out += number;
+        }
+        std::snprintf(number, sizeof number, "\t\tRate ( %g )\n\t\tSamples ( %u )\n", display.rate, display.samples);
+        out += number;
+        if (!display.glow) out += "\t\tGlow ( 0 )\n";
+        for (const auto& font : display.fonts) out += "\t\tFont ( " + quoted_text(font) + " )\n";
+        for (const auto& [key, value] : display.values) out += "\t\tValue ( " + quoted_text(key) + " " + quoted_text(value) + " )\n";
+        out += "\t)\n";
     }
     if (data.lights) out += write_shape_lights(*data.lights, "\t");
     out += ")\n";

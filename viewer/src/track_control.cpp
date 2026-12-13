@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <map>
+#include <utility>
 
 #include <openrts/core/core.hpp>
 #include <openrts/simulation/track_traveller.hpp>
@@ -749,6 +750,7 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
                                       .letter_colour = IM_COL32(0, 0, 0, 255), .radius = 9.0f});
         }
     }
+    cut_hover_ = std::exchange(cut_hover_next_, CutHover{});
     map_.overlay = [&](ImDrawList* draw) {
         const auto at = [&](const simulation::TrackPoint& p) { return map_.screen(p); };
         // The dispatchers' radio zones (net/voice.hpp): his own green, the
@@ -788,6 +790,50 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
             }
         }
         if (routing_.active) draw_routing(draw);
+        // The cut the uncouple menu's hovered item makes: the cars cut off
+        // edged orange, a red bar across the coupling with "cut 5-12", the
+        // first and last cars numbered.
+        for (const auto& t : map_.trains) {
+            if (cut_hover_.train == 0 || t.id != cut_hover_.train || cut_hover_.at == 0 || cut_hover_.at >= t.cars.size()) continue;
+            const float width = std::clamp(static_cast<float>(map_.scale() * 3.2), 4.0f, 14.0f);
+            for (std::size_t i = cut_hover_.at; i < t.cars.size(); ++i) {
+                const auto a = at(t.cars[i].first), b = at(t.cars[i].second);
+                draw->AddLine(a, b, IM_COL32(255, 140, 0, 255), width + 8.0f);
+                draw->AddLine(a, b, t.colour, width);
+                if (i < t.engines.size() && t.engines[i]) draw->AddLine(a, b, IM_COL32(225, 25, 25, 255), (std::max)(width * 0.5f, 2.0f));
+            }
+            // Across the line, the screen's way: a unit normal at a car.
+            const auto across = [&](const std::size_t car) {
+                const auto a = at(t.cars[car].first), b = at(t.cars[car].second);
+                const float dx = b.x - a.x, dy = b.y - a.y, length = std::hypot(dx, dy);
+                return length > 0.5f ? ImVec2(-dy / length, dx / length) : ImVec2(0.0f, -1.0f);
+            };
+            const auto boxed = [&](const ImVec2 p, const char* text, const ImU32 ink) {
+                const auto size = ImGui::CalcTextSize(text);
+                const ImVec2 lo(p.x - size.x * 0.5f - 3.0f, p.y - size.y * 0.5f - 1.0f);
+                const ImVec2 hi(p.x + size.x * 0.5f + 3.0f, p.y + size.y * 0.5f + 1.0f);
+                draw->AddRectFilled(lo, hi, IM_COL32(255, 255, 255, 235), 3.0f);
+                draw->AddRect(lo, hi, ink, 3.0f);
+                draw->AddText(ImVec2(lo.x + 3.0f, lo.y + 1.0f), ink, text);
+            };
+            const auto behind = at(t.cars[cut_hover_.at - 1].second), ahead = at(t.cars[cut_hover_.at].first);
+            const ImVec2 joint((behind.x + ahead.x) * 0.5f, (behind.y + ahead.y) * 0.5f);
+            const auto n = across(cut_hover_.at);
+            const float reach = width + 10.0f;
+            draw->AddLine(ImVec2(joint.x - n.x * reach, joint.y - n.y * reach), ImVec2(joint.x + n.x * reach, joint.y + n.y * reach),
+                          IM_COL32(255, 255, 255, 255), 6.0f);
+            draw->AddLine(ImVec2(joint.x - n.x * reach, joint.y - n.y * reach), ImVec2(joint.x + n.x * reach, joint.y + n.y * reach),
+                          IM_COL32(220, 0, 0, 255), 3.0f);
+            const auto count = t.cars.size();
+            const auto part = cut_hover_.at + 1 == count ? std::to_string(count)
+                                                         : std::to_string(cut_hover_.at + 1) + "\xE2\x80\x93" + std::to_string(count);
+            const auto cut_text = trf("cut %s", part.c_str());
+            boxed(ImVec2(joint.x + n.x * (reach + 14.0f), joint.y + n.y * (reach + 14.0f)), cut_text.c_str(), IM_COL32(200, 0, 0, 255));
+            const auto first = at(t.cars.front().first), last = at(t.cars.back().second);
+            const auto n0 = across(0), n1 = across(count - 1);
+            boxed(ImVec2(first.x - n0.x * (width + 12.0f), first.y - n0.y * (width + 12.0f)), "1", IM_COL32(0, 0, 0, 255));
+            boxed(ImVec2(last.x - n1.x * (width + 12.0f), last.y - n1.y * (width + 12.0f)), std::to_string(count).c_str(), IM_COL32(0, 0, 0, 255));
+        }
         if (editing_) {
             if (const auto start = network_->point(plan_.start.node, plan_.start.offset)) {
                 const auto p = at(*start);
@@ -1233,14 +1279,23 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
             }
             ImGui::EndMenu();
         }
+        // Each item says what stays and what goes; the hovered one is shown
+        // on the map (testers 2026-12-13: which end is car 1?).
         if (it->cars > 1 && ImGui::BeginMenu(tr("Uncouple cars"))) {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+            ImGui::TextDisabled("%s", tr("Car 1 is the end with the train's label on the map. The cars from the coupling to the last one go as a "
+                                         "train of their own; the map shows the item under the cursor."));
+            ImGui::PopTextWrapPos();
+            const auto range = [](const std::size_t from, const std::size_t to) {
+                return from == to ? std::to_string(from) : std::to_string(from) + "\xE2\x80\x93" + std::to_string(to);
+            };
             for (std::size_t k = 1; k < it->cars; ++k) {
-                char label[48];
-                std::snprintf(label, sizeof label, tr("before car %zu"), k + 1);
-                if (ImGui::MenuItem(label)) {
+                const auto label = trf("before car %zu: train %s, cut %s", k + 1, range(1, k).c_str(), range(k + 1, it->cars).c_str());
+                if (ImGui::MenuItem(label.c_str())) {
                     const auto error = trains.uncouple_at(id, k);
                     message_ = error.empty() ? std::string(tr("uncoupled")) : error;
                 }
+                if (ImGui::IsItemHovered()) cut_hover_next_ = {.train = id, .at = k};
             }
             ImGui::EndMenu();
         }

@@ -296,7 +296,7 @@ void draw_klub(const KlubState& s, const KlubSettings& k, const KlubScreenInputs
         case 47: message = (s.flags & f::dps) ? u"АКТ. ДАТЧИК 1" : u"АКТ. ДАТЧИК 2"; break;
         case 1000:
             if (s.limit_marks & 0x40000)
-                message = ascii("%d - %d", static_cast<int>(whole(s.rise_run)), static_cast<int>(s.wagons * (k.ept ? 24u : 14u)))
+                message = ascii("%d - %d", static_cast<int>(whole(s.rise_run)), static_cast<int>(static_cast<float>(s.wagons) * klub_conventional_wagon))
                               .insert(0, u"ДИСТ. ");
             break;
         case 1036: message = (s.flags & f::dps) ? u"ПЕРЕХ. НА ДПС 1" : u"ПЕРЕХ. НА ДПС 2"; break;

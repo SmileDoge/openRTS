@@ -27,7 +27,7 @@ namespace {
 std::optional<bool> enabled_setting;
 
 // The project's page, as the menu's link.
-constexpr const char* project_page = "https://github.com/SmileDoge/openRTS";
+constexpr const char* project_page = "https://github.openrts.dev";
 
 [[nodiscard]] std::string application_id() {
     if (const auto id = remembered("discord_application_id"); id && !id->empty()) return *id;

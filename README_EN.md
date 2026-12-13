@@ -1,6 +1,6 @@
 # openRTS
 
-[Русская версия](README.md) · **[Installing and running](INSTALL_EN.md)** · [Discord](https://discord.gg/NGTU7mKJXZ) · [Contributing](CONTRIBUTING_EN.md)
+[Русская версия](README.md) · **[Installing and running](INSTALL_EN.md)** · [Discord](https://discord.openrts.dev) · [Contributing](CONTRIBUTING_EN.md)
 
 **openRTS** is an open, independent implementation of the RTrainSim (RTS)
 train simulator. The goal is to run existing RTS and MSTS content (routes and
@@ -25,7 +25,7 @@ analysis of `rts1.exe`. Every finding is marked with its confidence
 > shoes, adhesion by the weather and wheel slide.
 
 Questions, discussion and bug reports: our
-[Discord](https://discord.gg/NGTU7mKJXZ).
+[Discord](https://discord.openrts.dev).
 
 ## What works
 
@@ -242,7 +242,7 @@ The main platform is Windows 10/11 x64. You need:
   SDK (`wgpu-windows-x86_64-msvc-release.zip`), extracted to a folder with
   `include/` and `lib/`.
 
-CMake fetches GLFW, Dear ImGui, glm, miniaudio, Opus, zlib, zstd and Luau by itself.
+CMake fetches GLFW, Dear ImGui, glm, miniaudio, Opus, zlib, zstd, Luau, RmlUi and FreeType by itself.
 
 ```powershell
 cmake -S . -B build -DOPENRTS_ENABLE_WGPU=ON -DOPENRTS_WGPU_ROOT=C:\sdk\wgpu-native

@@ -770,6 +770,16 @@ struct Interaction { std::optional<Pick> hover, clicked, right_clicked; };
 void draw(ImDrawList*, const Layout&, const LiveState&, Style, const DrawOptions&, Interaction&);
 ```
 
+The colours of the `arm` style (a dispatcher among the testers,
+2026-12-13): a train route set green, a shunting route yellow, a track or
+section occupied red, free grey; a track's or section's occupancy is
+shown within its signals (the same dispatcher): each signal stands at an
+insulated joint, the end of a track circuit, so the diagram's sections end
+at the signals. The screens drawn before
+(01–19) show
+set routes white (a shunting one double), free grey and occupied red
+already; stage 4 draws the routes in the new colours.
+
 ## The tick on the server
 
 `GameServer::tick` becomes phases (`net-protocol-v2.md`, "State

@@ -9,6 +9,14 @@ namespace openrts::ui {
 namespace {
 
 constexpr TextPair texts[] = {
+    // The trains' displays (RmlUi, docs/train-displays.md).
+    {"displays: %s", "дисплеи: %s"},
+    {"displays: '%s' of car %u on image %u of '%s', %ux%u", "дисплеи: '%s' вагона %u на картинке %u в '%s', %ux%u"},
+    {"displays: RmlUi did not start", "дисплеи: RmlUi не запустился"},
+    {"displays: their drawing on the GPU did not start", "дисплеи: их рисование на GPU не запустилось"},
+    {"displays: font '%s' not loaded", "дисплеи: шрифт '%s' не загрузился"},
+    {"displays: document '%s' not loaded", "дисплеи: документ '%s' не загрузился"},
+    {"displays: '%s' has no image '%s' for display '%s'", "дисплеи: в '%s' нет картинки '%s' для дисплея '%s'"},
     // The train, its shapes and wheels.
     {"cars: a train's cars and its simulation's CarIds are out of step (%zu / %zu cars)",
      "вагоны: вагоны поезда и CarId его симуляции разошлись (%zu / %zu вагонов)"},

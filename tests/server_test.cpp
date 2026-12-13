@@ -3330,6 +3330,9 @@ void session(const std::filesystem::path& root) {
         const auto id = s->game().trains().front().id;
         std::string form_error;
         check(s->game().set_number(id, 2401, form_error) && s->game().set_names(id, u"Электричка", u"до Тимашевской", form_error), "named: " + form_error);
+        // Its first car loaded (testers 2026-12-13: containers gone after a
+        // placement saved and loaded again).
+        s->game().set_train_cargo(id, {net::Bytes{7, 8, 9}});
         const auto before = s->game().standing_trains();
         const auto saved = s->command("placement save тест 1", quit);
         check(saved.find("1 trains") != std::string::npos, "placement save: " + saved);
@@ -3348,6 +3351,8 @@ void session(const std::filesystem::path& root) {
             check(b.number == 2401 && b.name == u"Электричка" && b.notes == u"до Тимашевской" && b.kind == a.kind && b.state == a.state &&
                       b.cars.size() == a.cars.size() && b.node == a.node && std::abs(b.offset - a.offset) < 0.5 && b.forward == a.forward,
                   "the train back as it stood: its number, names, kind, state, cars and place");
+            const auto cargo_back = s->game().train_cargo(b.id);
+            check(!cargo_back.empty() && cargo_back.front() == net::Bytes{7, 8, 9}, "the train back with its cargo");
         }
         // The same file as a console reads it (placement get).
         const auto text = s->command("placement get \"тест 1\"", quit);

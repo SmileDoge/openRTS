@@ -194,6 +194,18 @@ int main(int argc, char** argv) {
     // chamber), the game sees it each step.
     {
         check(reply.cars[0].cab_doors_operable == std::vector<std::uint8_t>{1, 0}, "the cab doors' CanBeOpened from the .sd");
+        // openRTS's extension of ts.h (openrts_ts.h): the display variables
+        // its DLL set, each once with its last value.
+        const auto& shown = reply.cars[0].display_variables;
+        check(shown.size() == 2, "two display variables");
+        if (shown.size() == 2) {
+            check(shown[0].display == "board" && shown[0].variable == "Destination" && shown[0].train == 1 && !shown[0].is_number
+                      && shown[0].text == "\xD0\x9A\xD0\xB8\xD1\x97\xD0\xB2",
+                  "the train's destination, UTF-16 to UTF-8, the display's name in lower case");
+            check(shown[1].display == "cab" && shown[1].variable == "Figure" && shown[1].train == 0 && shown[1].is_number
+                      && shown[1].number == 42.5,
+                  "the car's figure: its last value");
+        }
         StepRequest s = step;
         s.cars[0].velocity = 61.0f; // the fake DLL turns them round
         check(host->step(s, reply) && reply.cars[0].cab_doors_operable == std::vector<std::uint8_t>{0, 1},

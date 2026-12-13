@@ -82,6 +82,7 @@
 namespace openrts::viewer {
 
 class CargoCatalog; // cargo_view.hpp
+class TrainDisplays; // train_displays.hpp
 
 // A consist from the content on the route: simulated (simulation::Train on a
 // fixed step), driven with the keyboard, drawn with posed bogies and wheels,
@@ -324,6 +325,11 @@ public:
     }
     // Car `car` of the driven train: shape space to world (no body sway).
     [[nodiscard]] std::optional<glm::mat4> car_transform(std::size_t car) const;
+
+    // The trains' displays drawn by RmlUi (docs/train-displays.md): the
+    // scene's, null without them; the game's time of day they show.
+    void set_displays(TrainDisplays* displays) noexcept { displays_ = displays; }
+    void set_display_clock(const double time_of_day) noexcept { display_clock_ = time_of_day; }
 
     // Track control (docs/paths.md): every train, paths, roles.
     [[nodiscard]] std::vector<Summary> summaries() const;
@@ -1843,6 +1849,8 @@ private:
     std::map<std::size_t, std::vector<std::vector<std::uint16_t>>> helper_aux_triggers_;
     std::map<std::size_t, double> helper_watched_until_;
     double helper_clock_ = 0.0;
+    TrainDisplays* displays_ = nullptr; // set_displays
+    double display_clock_ = 0.0;        // set_display_clock, s
     // A coupling being fixed (the car menu's "Fix coupling", RTS 0x463F84
     // id 17: 120 s, 0x424488 counts it down).
     struct Repair {
