@@ -72,6 +72,9 @@ struct CabBrakes {
     // The separating cock (BR_RAZID1 with BR_RAZOBSHK) shut: the 395 off the
     // brake pipe (Brakes.dll charges the pipe only while it is not 0).
     bool separated = false;
+    // The driver's valve is a 394 by its hint (BrakeCabControls::valve394):
+    // no controller, its handle commands no ЭПТ.
+    bool valve394 = false;
 };
 // The cab's controls read once (brake_cab_controls): per state, the 395's
 // position (valve_states; empty: I..VI), the reducer's pressure ("[4.0]" ..
@@ -80,6 +83,11 @@ struct CabBrakes {
 struct BrakeCabControls {
     std::vector<std::int8_t> valve;
     std::vector<std::int8_t> controller; // the КПТ's, as the valve's
+    // The driver's valve (BR_395ID) a 394 by its hint (valve_is_394): the
+    // 394 has no controller, so its handle commands no ЭПТ (Крылов 1983,
+    // §24, §25; the ЭП2Д's «394 кран машиниста», the 2ТЭ10М's «Тормоз
+    // поезда усл. 394»).
+    bool valve394 = false;
     std::vector<float> reducer;
     std::vector<std::int8_t> combined;
     // Its blowdown buttons (NONFIXED, the hint «Продувка …»: the ВЛ10's 15
@@ -667,6 +675,9 @@ bool enter_new_train(LegacyConsist& consist, std::size_t car, simulation::Train&
 // either way (the ЭД9М's I..VI, the ВЛ80С's VI..I). Without hints a 7-state
 // control is taken as I..VI.
 [[nodiscard]] std::vector<std::int8_t> valve_states(const formats::CabSwitch& control);
+// A driver's valve whose hint names the 394 («Тормоз поезда усл. 394», «394
+// кран машиниста:») and not the 395: one without the ЭПТ's controller.
+[[nodiscard]] bool valve_is_394(const formats::CabSwitch& control);
 
 // Whether a sound file (a stream's loop in a car's .sms) is a compressor's:
 // *kompr*, *compr*, *компр* anywhere, or a word of its name MK, komp or

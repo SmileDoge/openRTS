@@ -14,6 +14,7 @@
 #include <openrts/formats/route_database.hpp>
 #include <openrts/net/play.hpp>
 #include <openrts/net/snapshot.hpp>
+#include <openrts/net/v2/ids.hpp>
 #include <openrts/net/voice.hpp>
 #include <openrts/net/wire.hpp>
 #include <openrts/server/industry_stats.hpp>
@@ -101,6 +102,12 @@ struct ServerOptions {
     // "Chat and voice"): the server relays each talk to those within its
     // reach (net::voice_level). Off: no voice; the text chat stays.
     bool voice = true;
+    // The network protocol (docs/net.md, "Protocol v2"): 1, RTS's (RTS's
+    // programs and openRTS before v0.72.0); 2, openRTS's protocol v2 (its
+    // hello, messages of its own, RTS's packages in legacy envelopes). One
+    // game never mixes them: in protocol 2 an RTS login is refused (0x4705).
+    // The TCP side is set to the same (TcpServer::set_protocol).
+    int protocol = 1;
     // Where the talks are recorded (VoiceRecorder: an Ogg Opus file each
     // and talks.csv); empty: not recorded. The players are told
     // (openrts_feature_voice_recorded, a server line in the chat).
@@ -175,6 +182,13 @@ struct UserSummary {
     std::uint32_t helping{};  // the train he helps on (помощник машиниста), 0 none
     std::uint32_t asking{};   // the train he asked to help on, its engineer not yet answering
     std::vector<std::uint32_t> owns; // trains he owns with another (docs/train-owners.md)
+    // Protocol v2: he speaks it, his program as his hello names it, the
+    // round trip of the server's last ping (ms, -1 none yet), and how many
+    // of his packages were refused as not his to write (item 2).
+    bool v2 = false;
+    std::string program;
+    double round_trip_ms = -1.0;
+    std::uint32_t refused{};
 };
 
 class GameServer {
@@ -185,9 +199,11 @@ public:
     GameServer(const GameServer&) = delete;
     GameServer& operator=(const GameServer&) = delete;
 
-    // What the transport saw.
+    // What the transport saw: an RTS-format package (in protocol 2 out of
+    // its legacy envelope), a protocol v2 message of its own.
     void connected(ConnectionId connection, std::string address);
     void received(ConnectionId connection, std::uint16_t id, net::ByteView body);
+    void received_message(ConnectionId connection, std::uint32_t type, net::ByteView body);
     void closed(ConnectionId connection);
     // Steps the world to `now` (seconds of a steady clock): the time of day,
     // the trains between their places, the signals; sends what changed.
@@ -459,6 +475,9 @@ public:
     // the dispatcher picked it, its defaults.
     [[nodiscard]] std::string signal_report(std::uint32_t item) const;
     bool kick(std::string_view nick, std::string& error);
+    // The server stops: protocol v2's players and consoles told so (bye,
+    // server_stops) and their connections closed; how many were told.
+    std::size_t farewell();
     // The dispatcher makes a player another's helper (помощник машиниста) on
     // `train`, as RTS's dispatcher assigns helpers; nothing: he helps no
     // more. Both are openRTS players (docs/server.md, "Helpers").
@@ -675,6 +694,29 @@ private:
     struct User;
     struct Train;
     struct Impl;
+    // A login asked: RTS's (0x4600, a console's 0x4500) or protocol v2's
+    // hello (`v2`, its revision agreed and its program).
+    struct LoginAsk {
+        std::u16string nick;
+        bool console = false;
+        std::u16string password;
+        bool v2 = false;
+        std::uint32_t revision = 0;
+        std::string program;
+    };
+    void login(ConnectionId connection, const std::string& address, const LoginAsk& ask);
+    // A package from a logged-in user or the login (received() then
+    // publishes what it changed in the trains' structure).
+    void handle_package(ConnectionId connection, std::uint16_t id, net::ByteView body);
+    // One writer per field (docs/net-protocol-v2.md item 2): why `user` may
+    // not send this package about this train, empty when he may.
+    [[nodiscard]] std::string writer_refusal(const User& user, std::uint16_t id, net::ByteView body) const;
+    // Protocol v2's trains' structure: each train's cars against what was
+    // last published, a new version and its train_structure to the v2
+    // users where they changed, train_gone for the trains no more.
+    void publish_structures();
+    void send_structure(const User& user, net::v2::TrainId train);
+    void send_all_structures(const User& user);
     // 0x4619 to everyone, kept in the train's record for the snapshot.
     void send_route_left(std::uint32_t train, float left, bool rear_first);
     // The segments' step (0x46A348).
@@ -741,6 +783,21 @@ private:
     void chat_to_all(const net::ChatMessage& message);
     // A player's or dispatcher's voice frame to those who hear him.
     void relay_voice(User& speaker, net::VoiceFrame frame);
+    // How `listener` hears `speaker` (net/voice.hpp): by radio, or `aloud`
+    // around him; a dispatcher within his radio zone alone, two players by
+    // the distance between their places, a near one directly from the
+    // speaker's place; none: not at all. The voice's rule, and the radio
+    // call's.
+    struct HowHeard {
+        net::VoiceLevel level;
+        std::uint32_t distance = net::voice_no_distance;
+        std::optional<net::VoicePlace> place;
+    };
+    [[nodiscard]] std::optional<HowHeard> how_heard(const User& speaker, const User& listener, bool aloud) const;
+    // A radio call (protocol v2's radio_call, net/v2/messages.hpp) from
+    // `caller`: to those who would hear his voice by radio, back to him with
+    // how many it reached; one every net::v2::radio_call_interval s.
+    void relay_radio_call(User& caller, net::ByteView body);
     // Every dispatcher's radio zone (net/voice.hpp) to the consoles, or to
     // one console (`to`).
     void send_radio_zones(const User* to = nullptr);

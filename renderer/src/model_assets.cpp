@@ -434,6 +434,12 @@ StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
     // snow alone), so every key made of them agrees.
     const auto own = find_shape_override(vfs, shape);
     if (own.lights) about.lights = *own.lights; // the inspector's lamps over the .sd's
+    // A pickup's rates of openRTS's own over its ESD_Pickup_Object (its
+    // whole rate, its points' own: docs/cargo.md, "Several points").
+    if (own.pickup && about.pickup) {
+        if (own.pickup->total_speed) about.pickup->total_speed = *own.pickup->total_speed;
+        if (!own.pickup->point_speeds.empty()) about.pickup->point_speeds = own.pickup->point_speeds;
+    }
     if (own.night_textures && !*own.night_textures) {
         if (about.alternative_texture == 0x100) about.alternative_texture = 0;
         else if (about.alternative_texture == 0x101) about.alternative_texture = 1;

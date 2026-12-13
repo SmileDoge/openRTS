@@ -5,6 +5,9 @@
 // states, values and texts a DLL writes (RTS 0x46B668, frames 0x52AAD4;
 // docs/reverse/cab-screens.md). This lays them out; the renderer draws them.
 
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -44,6 +47,34 @@ struct ScreenBatch {
 struct ScreenPlane {
     glm::vec3 top_left{}, top_right{}, bottom_right{};
 };
+
+// A screen texture's colour at (u, v) as RTS samples it at the image's top
+// level (0x44150C: every texture GL_REPEAT, linear): the four texels about
+// the point mixed, wrapped across the image's edges. Straight RGBA, 0..1;
+// `rgba` width x height texels, RGBA8. An object whose UV is one point
+// (u0 = u1, v0 = v1) gets this colour over all its quad: at the corner (UV
+// 0 0 0 0) the mix of the image's four corners, a quarter each. The
+// renderer's screen sampler repeats so (renderer/src/screen_quads.cpp).
+[[nodiscard]] inline std::array<float, 4> screen_texel(const std::uint8_t* rgba, const std::uint32_t width, const std::uint32_t height,
+                                                       const float u, const float v) {
+    std::array<float, 4> out{};
+    if (!rgba || width == 0 || height == 0 || !std::isfinite(u) || !std::isfinite(v)) return out;
+    const float x = u * static_cast<float>(width) - 0.5f, y = v * static_cast<float>(height) - 0.5f;
+    const float fx = std::floor(x), fy = std::floor(y);
+    const float tx = x - fx, ty = y - fy;
+    const auto wrap = [](const float i, const std::uint32_t n) {
+        auto k = static_cast<std::int64_t>(std::fmod(static_cast<double>(i), static_cast<double>(n)));
+        if (k < 0) k += n;
+        return static_cast<std::size_t>(k) % n;
+    };
+    const std::size_t x0 = wrap(fx, width), x1 = wrap(fx + 1.0f, width);
+    const std::size_t y0 = wrap(fy, height), y1 = wrap(fy + 1.0f, height);
+    const std::size_t texels[4] = {y0 * width + x0, y0 * width + x1, y1 * width + x0, y1 * width + x1};
+    const float weights[4] = {(1.0f - tx) * (1.0f - ty), tx * (1.0f - ty), (1.0f - tx) * ty, tx * ty};
+    for (int k = 0; k < 4; ++k)
+        for (int c = 0; c < 4; ++c) out[static_cast<std::size_t>(c)] += static_cast<float>(rgba[texels[k] * 4 + static_cast<std::size_t>(c)]) / 255.0f * weights[k];
+    return out;
+}
 
 class CabScreens {
 public:

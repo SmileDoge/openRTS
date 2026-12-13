@@ -199,6 +199,11 @@ int main(int argc, char** argv) {
         std::printf("  route database: %zu signal units, %zu named, %zu at their TDB signal as RTS matches, %zu with the "
                     "nearest within 30 m\n",
                     database.signal_units.size(), named, exact, matched);
+        // As the names go now: on rts_server.exe's signal objects (0x449C68,
+        // the second way's of a mast 20 m off), openRTS's 3 m after.
+        std::size_t on_objects = 0;
+        for (const auto& items : simulation::rts_signal_name_items(*network, database, network.get())) on_objects += items.empty() ? 0 : 1;
+        std::printf("  named units on rts_server.exe's signal objects: %zu of %zu\n", on_objects, named);
     }
 
     // --between <a> <b>: the junctions joining vector nodes a and b, with

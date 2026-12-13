@@ -1156,6 +1156,111 @@ int main(int argc, char** argv) {
         std::printf("no Osvstozar4 here: the mast's boxes not checked\n");
     }
 
+    // The M62's cab (mdd_M62-Alias/Cab/cab.sd, testers 2026-12-13: "falls
+    // under the loco getting into the cab"). DOOR_D's floor runs across the
+    // whole vestibule of cab 2 (x -1.37 .. 1.51): its middle by the car's
+    // middle, the old rule took it for an end door, out along the car, and a
+    // step toward cab 2's closed door put him on the ground under cab 2.
+    // DOOR_C5 and DOOR_C10 say MACHINE EXTERIOR but lead from the vestibules
+    // into the engine room: opened, a step through them put him on the
+    // ground beside the body or under cab 2. Now each outer door leads out
+    // the way its doorway leaves the rooms (doorway_out), C5 and C10 no way
+    // out.
+    if (const auto m62 = formats::load_wagon(vfs, "rcLoco_M62-1397", "rcLoco_M62-1397", true); m62.ok()) {
+        if (auto m62_cab = viewer::CabView::create(vfs, m62, formats::wagon_path("rcLoco_M62-1397", "rcLoco_M62-1397", true))) {
+            for (int i = 0; i < 600 && !m62_cab->collision(); ++i) {
+                m62_cab->poll();
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            const auto& doors = m62_cab->description().doors;
+            const auto index = [&](const char* name) {
+                for (std::size_t i = 0; i < doors.size(); ++i)
+                    if (doors[i].name == name) return i;
+                return doors.size();
+            };
+            const std::size_t door_d = index("DOOR_D"), c5 = index("DOOR_C5"), c10 = index("DOOR_C10");
+            check(door_d < doors.size() && c5 < doors.size() && c10 < doors.size(), "M62: DOOR_D, DOOR_C5 and DOOR_C10 in its cab.sd");
+            // Only `open` open, the rest shut.
+            const auto doors_open = [&](const std::vector<std::size_t>& open) {
+                for (std::size_t i = 0; i < doors.size(); ++i) {
+                    const bool want = std::find(open.begin(), open.end(), i) != open.end();
+                    if (m62_cab->door_open(i) != want) m62_cab->toggle_door(i);
+                }
+                for (int i = 0; i < 180; ++i) m62_cab->step_doors(1.0f / 60.0f);
+            };
+            const viewer::Outdoors flat{.floor = [](const glm::vec3&) -> std::optional<float> { return -0.3f; },
+                                        .blocked = [](const glm::vec3&, const glm::vec3&) { return false; }};
+            // Walking from `at` (cab frame) heading `yaw` until he is out or
+            // `seconds` are up.
+            const auto walk = [&](Engineer& man, const glm::vec3& at, const float yaw, const float seconds, const bool enter) {
+                viewer::ViewerCamera view;
+                view.fly = true;
+                view.yaw = yaw;
+                if (enter) man.enter_cab(*m62_cab, door_d, at);
+                for (float t = 0.0f; t < seconds && man.mode() != Engineer::Mode::outside; t += dt) {
+                    view.yaw = yaw;
+                    man.update(*m62_cab, {.forward = true}, glm::mat4{1.0f}, flat, dt, view);
+                    (void)man.take_event();
+                }
+            };
+            if (door_d < doors.size() && c5 < doors.size() && c10 < doors.size()) {
+                const auto points = Engineer::get_on_points(*m62_cab);
+                bool d_outside = false, inner_doors = false;
+                for (const auto& [door, spot] : points) {
+                    if (door == door_d) d_outside = spot.x > 1.55f;
+                    if (door == c5 || door == c10) inner_doors = true;
+                }
+                check(d_outside && !inner_doors, "M62: got on by DOOR_D from beside the body; none by C5 / C10");
+
+                // In by DOOR_D (the car's door's Trajectory ends at 1.2 1.7
+                // -6.15), toward cab 2, its door DOOR_C2 shut: he stays in the
+                // vestibule.
+                doors_open({door_d});
+                Engineer man;
+                man.configure("engineer.Height = 1.81\r\nengineer.Height1 = 0.81\r\n");
+                walk(man, {1.2f, 1.7f, -6.15f}, 0.0f, 3.0f, true); // -Z
+                std::printf("  M62 toward cab 2            %-8s feet (%.2f %.2f %.2f)\n", mode_name(man.mode()), man.feet().x, man.feet().y,
+                            man.feet().z);
+                check(man.mode() == Engineer::Mode::standing && man.feet().y > 1.6f && man.feet().z > -6.6f,
+                      "M62 DOOR_D open: toward cab 2 he stays in the vestibule (fell under the loco)");
+                // Out through it: to the right, beside the body on the ground.
+                walk(man, {}, -3.14159265f * 0.5f, 3.0f, false); // +X
+                std::printf("  M62 out by DOOR_D           %-8s feet (%.2f %.2f %.2f)\n", mode_name(man.mode()), man.feet().x, man.feet().y,
+                            man.feet().z);
+                check(man.mode() == Engineer::Mode::outside && man.feet().x > 1.6f && std::abs(man.feet().z + 6.29f) < 0.4f &&
+                          std::abs(man.feet().y + 0.3f) < 0.01f,
+                      "M62 DOOR_D: out to the right, beside the body");
+
+                // From the engine room's corridor through the open DOOR_C10
+                // into the vestibule of cab 2.
+                doors_open({c10});
+                Engineer through;
+                through.configure("engineer.Height = 1.81\r\nengineer.Height1 = 0.81\r\n");
+                walk(through, {0.0f, 1.7f, -5.0f}, 0.0f, 3.0f, true); // -Z
+                std::printf("  M62 through DOOR_C10        %-8s feet (%.2f %.2f %.2f)\n", mode_name(through.mode()), through.feet().x,
+                            through.feet().y, through.feet().z);
+                check(through.mode() == Engineer::Mode::standing && through.feet().y > 1.6f,
+                      "M62 DOOR_C10 open: through it he stays inside (fell under cab 2)");
+
+                // Along the cross corridor past the open DOOR_C5 (the power
+                // cabinet's side) to the left walkway.
+                doors_open({c5});
+                Engineer past;
+                past.configure("engineer.Height = 1.81\r\nengineer.Height1 = 0.81\r\n");
+                walk(past, {0.3f, 1.7f, 4.4f}, 3.14159265f * 0.5f, 3.0f, true); // -X
+                std::printf("  M62 past DOOR_C5            %-8s feet (%.2f %.2f %.2f)\n", mode_name(past.mode()), past.feet().x, past.feet().y,
+                            past.feet().z);
+                check(past.mode() == Engineer::Mode::standing && past.feet().y > 1.6f,
+                      "M62 DOOR_C5 open: past it he stays inside (fell beside the body)");
+                doors_open({});
+            }
+        } else {
+            check(false, "M62-1397: its cab");
+        }
+    } else {
+        std::printf("no rcLoco_M62-1397 here: its cab's doors not checked\n");
+    }
+
     std::printf("%s\n", failures ? "FAILED" : "passed");
     // The ЧС2 (request 2026-11-26-3, "невозможно пройти по кузову"): its engine
     // room has no InteriorPlane, only two InteriorLedges along its sides

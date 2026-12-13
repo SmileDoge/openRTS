@@ -450,6 +450,7 @@ the Train window)
 | Ctrl+F4 | the track's profile at the top: the grades (by colour and per mille by element), kilometres, limits, signals, stations, the train with its mass; the wheel: the span, a drag: a shift |
 | F6 | stations ahead and (openRTS) the sidings in yellow; the "marks (%n ...)" box shows the announcer's marks such as "%3 мост" too |
 | F7, Ctrl+F7 | platform names, signal names |
+| Ctrl+Num* | the objects' bounds from their `.sd` (`ESD_Bounding_Box`, `ESD_Complex`) and the pickups' loading zones, each point with its place on the track: for checking a route, as in RTS (`docs/cargo.md`) |
 | Ctrl+Alt+F7 | Track control |
 | Ctrl+F6 | save a debug view |
 

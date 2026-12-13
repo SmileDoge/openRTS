@@ -253,6 +253,13 @@ is animated.
   all: a flat car may take a load meant for covered cars, but one that
   does not fit is refused.
 - A pickup's stock has no limit.
+- Several points (2026-12-13, a route builder): a car standing under two
+  points of one pickup (or of two pickups whose points overlap) fills
+  twice as fast, and some points catch no car at all. So RTS fills every
+  car under a point at that point's `PickupSpeed`, a car once per point
+  it stands under (PROBABLE: from the testers, `0x4E59A0`'s loop over the
+  points not traced). openRTS keeps the rate per point and serves a car
+  from one point only (`cargo.md`, "Several points").
 
 ## openRTS
 

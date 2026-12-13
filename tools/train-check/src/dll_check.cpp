@@ -149,6 +149,9 @@ double field(const std::string& name, const trainplugin::LegacyConsist& consist,
     if (name == "speed") return std::abs(train.speed()) * 3.6;
     if (name == "pipe") return state.pipe;
     if (name == "mr") return state.main_reservoir;
+    // cylinder: the car's brake cylinder; ep: its ЭПТ level (< 0: none).
+    if (name == "cylinder") return state.cylinder;
+    if (name == "ep") return state.ep;
     if (!out) return std::nan("");
     // switch<id>: that switch's State.
     if (name.size() > 6 && name.rfind("switch", 0) == 0 && std::isdigit(static_cast<unsigned char>(name[6]))) {
@@ -274,12 +277,13 @@ void write_screen_images(const core::Vfs& vfs, const trainplugin::LegacyCar& car
                         const float b2 = 1.0f - b0 - b1;
                         if (b0 < 0.0f || b1 < 0.0f || b2 < 0.0f) continue;
                         const glm::vec2 uv = t[0] * b0 + t[1] * b1 + t[2] * b2;
-                        const int tx = std::clamp(static_cast<int>(uv.x * static_cast<float>(img.width)), 0, static_cast<int>(img.width) - 1);
-                        const int ty = std::clamp(static_cast<int>(uv.y * static_cast<float>(img.height)), 0, static_cast<int>(img.height) - 1);
-                        const auto* px = &img.pixels[(static_cast<std::size_t>(ty) * img.width + static_cast<std::size_t>(tx)) * 4];
-                        const float a = batch.blend ? px[3] / 255.0f : 1.0f;
+                        // As RTS samples it: linear, repeated (a point UV at
+                        // the corner mixes the image's four corners).
+                        const auto px = viewer::screen_texel(img.pixels.data(), static_cast<std::uint32_t>(img.width),
+                                                             static_cast<std::uint32_t>(img.height), uv.x, uv.y);
+                        const float a = batch.blend ? px[3] : 1.0f;
                         auto* dst = &image[(static_cast<std::size_t>(y) * w + x) * 3];
-                        for (int c = 0; c < 3; ++c) dst[c] = dst[c] * (1.0f - a) + px[c] / 255.0f * a;
+                        for (int c = 0; c < 3; ++c) dst[c] = dst[c] * (1.0f - a) + px[static_cast<std::size_t>(c)] * a;
                     }
                 }
             }

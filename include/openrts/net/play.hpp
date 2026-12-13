@@ -544,6 +544,9 @@ struct ConsoleCar {
     bool cold = false;
     float handbrake = -1.0f; // percent; below 0 none given
     std::uint8_t chocks{};   // PlaceDrag: 1 a chock at its end towards the train's front, 2 the other (2026-11-21)
+    // The server's lasting number of the car from a placement (protocol
+    // v2), 0 a new one; never on the wire.
+    std::uint64_t lasting{};
 };
 struct ConsolePlace {
     std::u16string consist;  // its name, for the log

@@ -63,6 +63,7 @@ void draw_controls_help() {
         row("V", "the camera follows the train");
         row("T", "track diagram (yellow lines) on / off, for developers (Settings, \"For developers\")");
         row("L", "switch and signal labels");
+        row("Ctrl+Num*", "objects' bounds from their .sd (ESD_Bounding_Box, ESD_Complex) and the pickups' loading zones, each point with its place on the track: for checking a route (as in RTS)");
         row("F10", "renderer: RTS / experimental");
         row("Pause / F1", "pause");
         row("Alt+Enter", "full screen / window");
@@ -138,6 +139,9 @@ void draw_controls_help() {
         row("Tab", "the chat's line; Enter sends it to everyone, /л <nick> <text> to one player");
         row("Mouse side button (forward)", "held: talk on the radio (or Backspace, or the right Ctrl: the chat's \"Voice settings\")");
         row("Right Ctrl", "held: talk aloud, not on the radio: heard within 50 m (another key: the chat's \"Voice settings\")");
+        // The key's own name ("Delete" alone is the editor's "Удалить").
+        row("Delete / Insert", "a call on the radio: its tone at those who would hear you, \"Calling: …\" on their screens (Delete; "
+                               "Insert or the chat's \"Radio call\" alone: its \"Voice settings\")");
         ImGui::EndTable();
     }
     if (begin_section("Gamepad (as the keyboard and the mouse)", "##keys_gamepad")) {

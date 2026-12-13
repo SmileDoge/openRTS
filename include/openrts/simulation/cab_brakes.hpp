@@ -162,6 +162,15 @@ struct CabBrakeControls {
     bool ep_apply_button = false, ep_release_button = false;
     bool ep_hold_controller = false, ep_apply_controller = false;
     bool ep_hold_asked = false, ep_apply_asked = false;
+    // The driver's valve's handle commands the ЭПТ (III, IV hold; VЭ, V
+    // apply): the 395's controller does (Крылов 1983, §25, pp. 108-110).
+    // False for a 394, which has no controller: its Va, V, III, IV work the
+    // pipe alone (§24, pp. 98-103); and where the cab has a КПТ (BR_KPTID),
+    // as Brakes.dll gives the ЭПТ to the КПТ alone there
+    // (docs/reverse/brakes-dll.md §10). The ЭПТ then goes by the КПТ, the
+    // buttons and the train's DLL, and the lamps and gauges show what it is
+    // commanded. The 334's own (valve334) is not affected.
+    bool valve_ep = true;
     // BR_MODE 1 (a multiple unit): the П lamp in III .. VI. Each car's
     // Brakes.dll builds its own EP pressure: the cab's devices command
     // every car, the train's DLL's requests only the car they are made on

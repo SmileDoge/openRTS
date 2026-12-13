@@ -381,10 +381,11 @@ inline bool& saut_service_braking() {
     return on;
 }
 
-// The signal that gave КЖ opened without codes (a shunting signal) keeps
-// giving КЖ until the train passes it; К only past it (testers 2026-12-02:
-// the real track's coding). False: К at once, as Brakes.dll and the old RTS
-// (the shadow against Brakes.dll's golden runs). Read each step.
+// The signal that gave КЖ opened to a shunting aspect (without codes, or
+// white on its train head: code Б) keeps giving КЖ until the train passes
+// it, standing or running; К only past it (testers 2026-12-02 and
+// 2026-12-12: the real track's coding). False: К at once, as Brakes.dll and
+// the old RTS (the shadow against Brakes.dll's golden runs). Read each step.
 inline bool& klub_kzh_until_passed() {
     static bool on = true;
     return on;

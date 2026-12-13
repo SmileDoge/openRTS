@@ -311,6 +311,7 @@ struct StartForm {
     bool voice = true; // ServerOptions::voice
     bool record_voice = false; // SessionSettings::record_voice
     bool packet_dump = false;  // SessionSettings::packet_dump
+    bool protocol2 = true;     // SessionSettings::protocol 2 (off: 1, RTS's)
     std::string error;
     int loading = 0; // frames since "Start": the load runs after "Loading" is shown
 
@@ -357,6 +358,7 @@ struct StartForm {
                 else if (key == "voice") voice = value == "1";
                 else if (key == "record_voice") record_voice = value == "1";
                 else if (key == "packet_dump") packet_dump = value == "1";
+                else if (key == "protocol") protocol2 = value != "1";
             } catch (const std::exception&) {
                 // a number spoilt by hand: the default kept
             }
@@ -371,7 +373,8 @@ struct StartForm {
             << "\ndispatcher_password=" << password << "\nplaces=" << places << "\ndiscord_join=" << (discord ? 1 : 0) << "\npublic_address=" << address
             << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) << "\nserver_runs_trains=" << (server_runs_trains ? 1 : 0)
             << "\nudp_positions=" << (udp_positions ? 1 : 0) << "\nvoice=" << (voice ? 1 : 0)
-            << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << '\n';
+            << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << "\nprotocol=" << (protocol2 ? 2 : 1)
+            << '\n';
     }
 };
 
@@ -389,18 +392,13 @@ class Console {
 public:
     explicit Console(ServerSession& session) : s_(session), map_(session.route().network(), origin_of(session.route().network())) {
         auto& route = s_.route();
-        // The signals' names by signal object (the route database's, by TDB item).
-        std::map<std::uint32_t, std::string> by_item;
-        for (const auto& [name, item] : route.signal_names()) by_item.emplace(item, name);
+        // The signals' names (the route database's on rts_server.exe's signal
+        // objects, by TDB item): by head, and a world signal's its heads'
+        // (testers 2026-12-13: Uspensk's М26 had gone to М28's mast).
         if (const auto* signals = route.signals()) {
             const auto& objects = signals->objects();
             for (std::uint32_t o = 0; o < objects.size(); ++o) {
-                for (const auto h : objects[o].heads) {
-                    if (const auto it = by_item.find(signals->heads()[h].track_item); it != by_item.end()) {
-                        names_[o] = it->second;
-                        break;
-                    }
-                }
+                if (auto name = simulation::signal_object_name(*signals, o, route.signal_item_names()); !name.empty()) names_[o] = std::move(name);
             }
             std::set<std::string> types;
             for (const auto& head : signals->heads()) {
@@ -411,6 +409,13 @@ public:
         map_.signal_name = [this](const std::uint32_t object) {
             const auto it = names_.find(object);
             return it == names_.end() ? std::string() : it->second;
+        };
+        map_.signal_head_name = [this](const std::uint32_t head) {
+            const auto* signals = s_.route().signals();
+            if (!signals || head >= signals->heads().size()) return std::string();
+            const auto& names = s_.route().signal_item_names();
+            const auto it = names.find(signals->heads()[head].track_item);
+            return it == names.end() ? std::string() : it->second;
         };
         map_.signal_notes = [this](const std::uint32_t object) {
             std::vector<std::string> notes;
@@ -774,7 +779,12 @@ private:
                                                     : IM_COL32(120, 120, 120, 255);
             for (const auto& car : cars) train.cars.emplace_back(car.front, car.rear);
             if (t.engines.size() == cars.size()) train.engines = t.engines;
-            train.label = std::to_string(t.number) + (t.owner.empty() ? std::string() : ' ' + t.owner);
+            // Its number and name, as the players' and dispatchers' maps
+            // show them (testers 2026-12-13: the server's map had the
+            // number alone), then its owners.
+            train.label = t.number ? "№" + std::to_string(t.number) : std::string();
+            if (const auto name = net::to_utf8(game.names(t.id).first); !name.empty()) train.label += (train.label.empty() ? "" : " ") + name;
+            if (!t.owner.empty()) train.label += ' ' + t.owner;
             for (const auto& o : t.owners) train.label += '+' + o;
             train.label += ' ' + trf("%.0f km/h", std::abs(t.speed) * 3.6);
             map_.trains.push_back(std::move(train));
@@ -3039,6 +3049,10 @@ bool draw_form(StartForm& form) {
     ImGui::EndDisabled();
     ImGui::TextDisabled("%s", form.discord ? tr("openRTS players' Discord profiles get \"Join\": it hands over this address (empty: the one each player connected to).")
                                            : tr("Without it the players' Discord profiles show no \"Join\"."));
+    ImGui::Checkbox(tr("openRTS's protocol 2"), &form.protocol2);
+    ImGui::TextWrapped("%s", form.protocol2
+                                 ? tr("Players need openRTS 0.72.0 or newer: pings, train structures checked, one driver's packages per train. Older openRTS cannot connect.")
+                                 : tr("RTS's protocol: older openRTS connects too; protocol 2's pings and checks are off."));
     ImGui::Checkbox(tr("Fast train positions (10 times a second)"), &form.fast_positions);
     ImGui::TextDisabled("%s", form.fast_positions ? tr("The others' trains are seen 0.2 s behind (off: 1.75 s).")
                                                   : tr("As in RTS: the others' trains are seen 1.75 s behind."));
@@ -3161,6 +3175,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         form.voice = settings.voice;
         form.record_voice = settings.record_voice;
         form.packet_dump = settings.packet_dump;
+        form.protocol2 = settings.protocol != 1;
         if (settings.max_players > 0) form.places = static_cast<int>(settings.max_players);
         std::snprintf(form.address, sizeof form.address, "%s", settings.public_address.c_str());
         form.list_routes();
@@ -3243,6 +3258,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.voice = form.voice;
                 chosen.record_voice = form.voice && form.record_voice;
                 chosen.packet_dump = form.packet_dump;
+                chosen.protocol = form.protocol2 ? 2 : 1;
                 chosen.max_players = static_cast<std::uint32_t>(form.places);
                 chosen.public_address = form.address;
                 std::string error;

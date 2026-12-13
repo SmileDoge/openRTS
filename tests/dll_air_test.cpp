@@ -631,6 +631,43 @@ EngExtended ( NumAxles ( 4 ) NumEngines ( 2 EngineAxles ( 2 0 1 ) EngineAxles ( 
             s[3].state = 0;
             r = handles.read(both, s, r);
             check(r.position == 6, "the 395 to VI after it");
+            // The ЭП2Д's valve is a 394 by its hint («394 кран машиниста:»):
+            // it has no controller, so its handle commands no ЭПТ (testers
+            // 2026-12-13: its Va filled every cylinder by the ЭПТ).
+            check(!handles.valve394 && !r.valve394, "no hint: the valve taken for a 395");
+            ep2d.switches[1].hint = "394 кран машиниста:";
+            const auto with394 = trainplugin::brake_cab_controls(both, ep2d);
+            check(with394.valve394 && with394.read(both, s).valve394, "the ЭП2Д's «394 кран машиниста:» is a 394");
+        }
+        // A 394 by its hint: the number alone, not beside the 395's.
+        {
+            const auto is394 = [](const std::string& hint) {
+                formats::CabSwitch sw;
+                sw.hint = hint;
+                return trainplugin::valve_is_394(sw);
+            };
+            check(is394("Тормоз поезда усл. 394") && is394("394 кран машиниста:") && is394("Кран 394-000-2"),
+                  "a 394 by its hint: «усл. 394», «394 кран машиниста:», «394-000-2»");
+            check(!is394("Тормоз поезда усл. 395") && !is394("Тормоз поезда") && !is394("Кран 3940") && !is394("Кран 394/395"),
+                  "not a 394: «усл. 395», no number, «3940», both named");
+        }
+        // Which handle commands the ЭПТ (CabBrakeControls::valve_ep): a
+        // 395's without a КПТ; not a 394's; not where the cab has a КПТ
+        // (Brakes.dll gives the ЭПТ to the КПТ alone there).
+        {
+            trainplugin::BrakesParameters p;
+            p.present = true;
+            p.cabs.resize(1);
+            p.cabs[0].valve = 3;
+            const std::vector<dllhost::SwitchState> sw(4);
+            trainplugin::CabBrakes ve;
+            ve.position = 4; // VЭ / Va
+            check(trainplugin::cab_brake_controls(p, 0, sw, ve, {}, 3).valve_ep, "a 395 without a КПТ: its handle commands the ЭПТ");
+            auto va394 = ve;
+            va394.valve394 = true;
+            check(!trainplugin::cab_brake_controls(p, 0, sw, va394, {}, 3).valve_ep, "a 394: its handle commands no ЭПТ");
+            p.cabs[0].controller = 2;
+            check(!trainplugin::cab_brake_controls(p, 0, sw, ve, {}, 3).valve_ep, "a cab with a КПТ: its handle commands no ЭПТ");
         }
     }
 

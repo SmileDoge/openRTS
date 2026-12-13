@@ -156,9 +156,13 @@ std::optional<openrts::net::LoginReply> login_server(openrts::net::RtsConnection
                                                      const std::string& nick, const bool console, const std::string& password) {
     namespace net = openrts::net;
     report_status("connecting " + address);
+    // openRTS's protocol v2 first, RTS's when the server speaks only that
+    // (docs/net.md, "Protocol v2").
+    connection.set_program("openRTS " + openrts::core::version_text());
     const auto login = connection.connect(address, net::from_utf8(nick), 10000, console, net::from_utf8(password));
     if (!login.ok()) {
         std::cerr << trf("Server %s: %s", address.c_str(), login.error.c_str());
+
         std::string why = "unreachable";
         switch (login.refused) {
         case 0: break;
@@ -169,7 +173,15 @@ std::optional<openrts::net::LoginReply> login_server(openrts::net::RtsConnection
             why = console ? "refused console" : "refused full";
             break;
         case 0x4707: std::cerr << tr(" (a wrong dispatcher password)"); why = "refused password"; break;
-        case 0x4705: std::cerr << tr(" (not protocol 101)"); why = "refused version"; break;
+        case 0x4705:
+            // A v2 server names the revisions it speaks; RTS's, its protocol 101.
+            if (login.refusal) {
+                std::cerr << trf(" (the server speaks protocol 2 revisions %u to %u)", login.refusal->oldest, login.refusal->newest);
+            } else {
+                std::cerr << tr(" (not protocol 101)");
+            }
+            why = "refused version";
+            break;
         default: {
             std::cerr << trf(" (code 0x%x)", static_cast<unsigned>(login.refused));
             char code[16];
@@ -186,6 +198,9 @@ std::optional<openrts::net::LoginReply> login_server(openrts::net::RtsConnection
     const auto& reply = *login.reply;
     std::cout << trf("net: logged in to %s as %s; route %s; season %d, weather %d; %s", address.c_str(), nick.c_str(),
                      net::to_utf8(reply.route).c_str(), int(reply.season), int(reply.weather), net::to_utf8(reply.description).c_str())
+              << std::endl;
+    std::cout << (login.protocol == 2 ? trf("net: protocol 2, revision %u", static_cast<unsigned>(reply.version))
+                                      : std::string(tr("net: RTS's protocol (the server speaks no protocol 2)")))
               << std::endl;
     return reply;
 }

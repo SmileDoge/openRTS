@@ -134,6 +134,10 @@ add_executable(openrts_signal_test signal_test.cpp)
 openrts_configure_target(openrts_signal_test)
 target_link_libraries(openrts_signal_test PRIVATE openrts_simulation openrts_formats)
 add_test(NAME openrts.signal COMMAND openrts_signal_test)
+# The same with Uspensk's signal names on their masts (content).
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.signal_names COMMAND openrts_signal_test "${OPENRTS_TEST_ROOT}")
+endif()
 
 # Level crossings: openRTS's approach section against RTS's distance / speed,
 # on a synthetic track with one crossing.
@@ -179,6 +183,17 @@ if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.night_textures COMMAND openrts_alternative_texture_test "${OPENRTS_TEST_ROOT}")
 endif()
 
+# How RTS samples a cab screen's textures (linear, repeated: a point UV at
+# the image's corner mixes its four corners); installed, the 2ЭС4К's MSUD's
+# ЭПТ page under its full-screen frame (black before 2026-12-13).
+add_executable(openrts_cab_screen_sampling_test cab_screen_sampling_test.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp)
+openrts_configure_target(openrts_cab_screen_sampling_test)
+target_link_libraries(openrts_cab_screen_sampling_test PRIVATE openrts_formats openrts_core glm::glm)
+add_test(NAME openrts.cab_screen_sampling COMMAND openrts_cab_screen_sampling_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.cab_screen_sampling COMMAND openrts_cab_screen_sampling_test "${OPENRTS_TEST_ROOT}")
+endif()
+
 # Characters a cab screen's font lacks: look-alikes, I and V put together
 # from the font's Т, Н and Х (a dot font here, the КЛУБ's installed).
 add_executable(openrts_screen_glyphs_test screen_glyphs_test.cpp ../viewer/src/screen_glyphs.cpp)
@@ -194,6 +209,11 @@ add_executable(openrts_net_test net_test.cpp)
 openrts_configure_target(openrts_net_test)
 target_link_libraries(openrts_net_test PRIVATE openrts_net)
 add_test(NAME openrts.net COMMAND openrts_net_test)
+
+add_executable(openrts_net_v2_test net_v2_test.cpp)
+openrts_configure_target(openrts_net_v2_test)
+target_link_libraries(openrts_net_v2_test PRIVATE openrts_net)
+add_test(NAME openrts.net_v2 COMMAND openrts_net_v2_test)
 
 # A snapshot in openRTS terms on a synthetic track: distances, junctions,
 # train fronts, remote trains' motion.
@@ -298,6 +318,14 @@ add_executable(openrts_cargo_sim_test cargo_sim_test.cpp)
 openrts_configure_target(openrts_cargo_sim_test)
 target_link_libraries(openrts_cargo_sim_test PRIVATE openrts_simulation openrts_formats)
 add_test(NAME openrts.cargo_sim COMMAND openrts_cargo_sim_test)
+
+# A pickup's several points at once (docs/cargo.md, "Several points"): a car
+# at each point, one point a car, the stock and the whole rate shared fairly,
+# no flicker at the edge, the same whatever order the cars come in.
+add_executable(openrts_cargo_points_test cargo_points_test.cpp)
+openrts_configure_target(openrts_cargo_points_test)
+target_link_libraries(openrts_cargo_points_test PRIVATE openrts_simulation openrts_formats)
+add_test(NAME openrts.cargo_points COMMAND openrts_cargo_points_test)
 
 # RTS scenarios (.act): header, services, trains, events; Kuban's with the content.
 add_executable(openrts_activity_test activity_test.cpp)
@@ -557,6 +585,11 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.ep2d_edt_trailers COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP2D-0181 mdd_EP2D_HP_01 mdd_EP2D_HP_02 mdd_EP2D_HP_03 mdd_EP2D_HP_04 mdd_EP2D_HP_10! mdd_EP2D_HP_09! --seconds 27
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_edt_trailers.script" --brakes openrts)
+    # The ЭП2Д's 394 in Va with the ЭПТ on: no ЭПТ braking, the ВР by the
+    # pipe alone (testers 2026-12-13: every cylinder at 3.8 by the ЭПТ).
+    add_test(NAME openrts.content.ep2d_394_va COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_EP2D-0181 mdd_EP2D_HP_01 mdd_EP2D_HP_02 mdd_EP2D_HP_03 mdd_EP2D_HP_04 mdd_EP2D_HP_10! mdd_EP2D_HP_09! --start on
+        --seconds 43 --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_394_va.script" --brakes openrts --numbers books)
     add_test(NAME openrts.content.klub_ep1 COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP1-002 mdd_EP1-002_RTS --start on --seconds 66
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/klub_ep1.script" --klub shadow)
@@ -679,6 +712,14 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_viewer)
     target_link_libraries(openrts_engineer_test PRIVATE openrts_assets openrts_audio openrts_formats openrts_renderer openrts_trainplugin openrts_text)
     add_test(NAME openrts.content.engineer_vl10k COMMAND openrts_engineer_test "${OPENRTS_TEST_ROOT}")
 endif()
+
+# The engineer's walking rules without content: the way out through a cab's
+# outer door by its rooms (the M62's cab.sd), the see-through primitives of
+# world objects he walks through (trees' cards, grass).
+add_executable(openrts_walk_rules_test walk_rules_test.cpp ../viewer/src/walk_rules.cpp)
+openrts_configure_target(openrts_walk_rules_test)
+target_link_libraries(openrts_walk_rules_test PRIVATE openrts_formats openrts_core glm::glm)
+add_test(NAME openrts.walk_rules COMMAND openrts_walk_rules_test)
 
 # openRTS's braking sound: the squeal's highs remade, a train braking to a
 # stop squeals, its moan ends with the stop, all quiet standing.

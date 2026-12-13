@@ -945,10 +945,15 @@ bool ConsolePanel::approach(const net::ConsoleApproach& a) {
     return bell;
 }
 
-void ConsolePanel::notices(TrackControl* map, const simulation::SignalSystem* signals) {
+void ConsolePanel::radio_call(const std::string& text, const std::uint64_t view_train) {
+    notices_.push_back({.text = text, .id = next_notice_++, .call = true, .train = view_train});
+    if (notices_.size() > 4) notices_.erase(notices_.begin());
+}
+
+void ConsolePanel::notices(TrackControl* map, const simulation::SignalSystem* signals, TrainView* trains) {
     if (notices_.empty()) return;
     const double now = ImGui::GetTime();
-    std::erase_if(notices_, [&](const Notice& n) { return n.shown_at >= 0.0 && now - n.shown_at > 15.0; });
+    std::erase_if(notices_, [&](const Notice& n) { return n.shown_at >= 0.0 && now - n.shown_at > (n.call ? 12.0 : 15.0); });
     if (notices_.empty()) return;
     const auto view = ui::game_view();
     const float width = (std::min)(380.0f, view.size.x * 0.4f);
@@ -963,7 +968,8 @@ void ConsolePanel::notices(TrackControl* map, const simulation::SignalSystem* si
         for (auto& n : notices_) {
             if (n.shown_at < 0.0) n.shown_at = now;
             ImGui::PushID(static_cast<int>(n.id));
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(40, 46, 60, 235));
+            // A radio call's on an amber ground (the chat's colour for it).
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, n.call ? IM_COL32(88, 58, 18, 235) : IM_COL32(40, 46, 60, 235));
             // Its height from its text wrapped (no child auto-size: it lagged a
             // frame and cut the last line off).
             const auto& style = ImGui::GetStyle();
@@ -975,13 +981,16 @@ void ConsolePanel::notices(TrackControl* map, const simulation::SignalSystem* si
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
                 ImGui::TextUnformatted(n.text.c_str());
                 ImGui::PopTextWrapPos();
-                ImGui::TextDisabled("%s", tr("Click: the map to the signal"));
+                ImGui::TextDisabled("%s", !n.call ? tr("Click: the map to the signal")
+                                          : n.train != 0 ? tr("A radio call. Click: the map to the train")
+                                                         : tr("A radio call"));
                 // The cross at the top right; a click anywhere else: the map.
                 ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - style.WindowPadding.x - cross, style.WindowPadding.y));
                 if (ImGui::SmallButton("x")) shut = n.id;
                 const bool on_cross = ImGui::IsItemHovered();
-                if (!on_cross && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && map && signals)
-                    (void)map->show_signal(*signals, n.item);
+                const bool clicked = !on_cross && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && map;
+                if (clicked && !n.call && signals) (void)map->show_signal(*signals, n.item);
+                if (clicked && n.call && n.train != 0 && trains) map->show_train(*trains, n.train);
             }
             ImGui::EndChild();
             ImGui::PopStyleColor();

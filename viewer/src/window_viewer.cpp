@@ -2747,6 +2747,7 @@ struct CameraInput {
     bool kp4_down = false;
     bool kp7_down = false;
     bool kp_divide_down = false;
+    bool kp_multiply_down = false; // Ctrl+Num*: the objects' bounds
     bool inspector_key_down = false;
     bool tape_window_key_down = false; // F9
     bool free_camera_key_down = false; // Ctrl+F
@@ -3312,6 +3313,10 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
     input.use_key_down = use_now;
     // The boarding at a scenario's stop (RTS: Ctrl+Num7, 0x403208).
     const bool board = rts_keys ? pressed(GLFW_KEY_KP_7, input.kp7_down) && ctrl : equal && ctrl;
+    // The objects' bounds and the pickups' loading zones, as RTS's Ctrl+Num*
+    // (testers 2026-12-13), in either layout; not while the keypad is the
+    // КЛУБ's (Num* its П). Num* alone is the field of view's reset.
+    const bool object_bounds = pressed(GLFW_KEY_KP_MULTIPLY, input.kp_multiply_down) && ctrl && !alt && !keypad_klub;
     // The game's picture: the window, or the map editor's panel; the
     // cursor from its top left corner.
     const GameRect rect = game_rect(window);
@@ -3348,6 +3353,7 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
         in.tape_which = kp5 && !ctrl;
         in.board = board;
         in.walk_collision = walk_collision;
+        in.object_bounds = object_bounds;
         // F12: "for developers" on or off (viewer_state.hpp), the inspector with it.
         if (f12) set_developer_mode(!developer_mode());
         in.inspector = f12;
@@ -5087,9 +5093,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // of view back to where it starts and Ctrl+wheel's zoom off
             // (testers 2026-11-18; Num+ / Num- move it, as in RTS).
             const auto held = [&](const int key) { return key_down(window.get(), key); };
-            const bool reset = fov_keyboard_free
-                               && (held(GLFW_KEY_KP_MULTIPLY)
-                                   || ((held(GLFW_KEY_LEFT_CONTROL) || held(GLFW_KEY_RIGHT_CONTROL)) && held(GLFW_KEY_0)));
+            // Ctrl+Num* is the objects' bounds (scene_input), not the reset.
+            const bool ctrl_held = held(GLFW_KEY_LEFT_CONTROL) || held(GLFW_KEY_RIGHT_CONTROL);
+            const bool reset = fov_keyboard_free && ((held(GLFW_KEY_KP_MULTIPLY) && !ctrl_held) || (ctrl_held && held(GLFW_KEY_0)));
             if (reset && !fov_reset_down) {
                 panel.fov = base_fov;
                 camera.zoom_target = 1.0f;

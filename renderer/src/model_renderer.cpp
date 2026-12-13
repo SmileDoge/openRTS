@@ -1644,6 +1644,21 @@ struct ModelRenderer::Impl {
         };
     }
 
+    // Whether a queued instance draws this draw unlit: its node is unlit
+    // (RTS node flag 0x40), or a texture override of its image says so (a
+    // cab TextureChange, RTS prim_state flag 0x100, 0x4AC17C).
+    [[nodiscard]] bool draws_unlit(const QueuedModel& queued, const RenderModel::Impl::Draw& draw) const {
+        for (std::uint32_t k = 0; k < queued.unlit_count; ++k) {
+            if (frame_unlit[queued.unlit + k] == draw.range.node) return true;
+        }
+        if (draw.image == UINT32_MAX) return false;
+        for (std::uint32_t k = 0; k < queued.override_count; ++k) {
+            const auto& o = frame_overrides[queued.overrides + k];
+            if (o.image == draw.image && o.unlit) return true;
+        }
+        return false;
+    }
+
     // The binding a queued instance's draw is drawn with: its texture
     // override and/or unlit node, else the draw's own.
     [[nodiscard]] WGPUBindGroup binding_for(const QueuedModel& queued, const RenderModel::Impl::Draw& draw) {
@@ -1658,10 +1673,7 @@ struct ModelRenderer::Impl {
                 break;
             }
         }
-        bool unlit = false;
-        for (std::uint32_t k = 0; k < queued.unlit_count && !unlit; ++k) {
-            unlit = frame_unlit[queued.unlit + k] == draw.range.node;
-        }
+        const bool unlit = draws_unlit(queued, draw);
         if (!texture && !unlit) return draw.binding;
         const auto& model = *queued.model;
         if (unlit && !model.unlit_range.page) {
@@ -1689,16 +1701,12 @@ struct ModelRenderer::Impl {
             model.variant_textures.push_back(held);
         return binding ? binding : draw.binding;
     }
-    // The draw's MaterialUniform slot for this instance: an unlit node's in
-    // the model's unlit range (after binding_for made it).
+    // The draw's MaterialUniform slot for this instance: an unlit one's
+    // (draws_unlit) in the model's unlit range (after binding_for made it).
     [[nodiscard]] std::uint32_t slot_for(const QueuedModel& queued, const RenderModel::Impl::Draw& draw) const {
         const auto& model = *queued.model;
-        if (!model.unlit_range.page) return draw.slot;
-        for (std::uint32_t k = 0; k < queued.unlit_count; ++k) {
-            if (frame_unlit[queued.unlit + k] == draw.range.node)
-                return model.unlit_range.base + (draw.slot - model.material_range.base);
-        }
-        return draw.slot;
+        if (!model.unlit_range.page || !draws_unlit(queued, draw)) return draw.slot;
+        return model.unlit_range.base + (draw.slot - model.material_range.base);
     }
     // The binding for a model's draw with a texture, filter and unlit (its
     // material page): every draw of every model with the same page and

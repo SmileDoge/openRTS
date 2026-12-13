@@ -332,9 +332,14 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     // devices' commands on to every car of the unit, not those (an ЭП2Д's
     // braking by its trailer cars: the head car asks for the ЭПТ on its own
     // car and its trailer cars, its motor cars keep their electric brake).
+    // A handle without the ЭПТ's controller (a 394, or a cab whose КПТ has
+    // the ЭПТ: CabBrakeControls::valve_ep) commands none of it: the ЭП2Д's
+    // 394 in Va filled every cylinder by the ЭПТ (testers 2026-12-13; in RTS
+    // it does not).
+    const bool handle_ep = c.valve_ep || c.valve334.has_value();
     if (c.ep_on) {
         bool handle_hold = false, handle_apply = false;
-        if (connected) {
+        if (connected && handle_ep) {
             if (lap(*valve) || hold334) handle_hold = true;
             if (braking(*valve)) handle_hold = handle_apply = true;
         }
@@ -372,13 +377,20 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
             }
         }
         out.lamp_ep_on = true;
-        if (valve) {
+        if (valve && handle_ep) {
             const auto p = *valve;
             out.lamp_ep_hold = lap(p) || hold334 || (c.multiple_unit && braking(p));
             out.lamp_ep_brake = braking(p);
             const bool released = p == ValvePosition::charge || p == ValvePosition::running;
             out.ep_volts = released ? n.ept_volts_release : n.ept_volts_brake;
             out.ep_amps = released ? 0.0f : lap(p) ? n.ept_amps_lap : n.ept_amps_brake;
+        } else if (valve) {
+            // Not by the handle: as the ЭПТ is commanded (П held, Т applying;
+            // with BR_MODE 1 П applying too).
+            out.lamp_ep_hold = hold && (!apply || c.multiple_unit);
+            out.lamp_ep_brake = apply;
+            out.ep_volts = hold || apply ? n.ept_volts_brake : n.ept_volts_release;
+            out.ep_amps = apply ? n.ept_amps_brake : hold ? n.ept_amps_lap : 0.0f;
         }
     } else {
         // Its power off: the ЭПТ's valves let go, the cylinders release as

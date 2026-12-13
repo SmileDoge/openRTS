@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <map>
 
@@ -1998,6 +1999,24 @@ void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signa
         if (network_->retarders()) box(tr("Track retarders"), map_.layers.retarders);
         ImGui::EndTable();
     }
+    // The signal names' size and plates (testers 2026-12-12), kept.
+    if (!name_settings_loaded_) {
+        name_settings_loaded_ = true;
+        if (const auto size = remembered("track_signal_name_size"))
+            map_.layers.signal_name_scale = std::clamp(static_cast<float>(std::atof(size->c_str())) / 100.0f, 0.5f, 3.0f);
+        if (const auto plates = remembered("track_signal_name_plates")) map_.layers.signal_name_plates = *plates == "1";
+    }
+    if (map_.layers.signal_names) {
+        int percent = static_cast<int>(std::lround(map_.layers.signal_name_scale * 100.0f));
+        ImGui::TextUnformatted(tr("Signal names' size"));
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::SliderInt("##signal_name_size", &percent, 50, 300, "%d%%")) {
+            map_.layers.signal_name_scale = static_cast<float>(percent) / 100.0f;
+            remember("track_signal_name_size", std::to_string(percent));
+        }
+        if (ImGui::Checkbox(tr("Signal names on white plates"), &map_.layers.signal_name_plates))
+            remember("track_signal_name_plates", map_.layers.signal_name_plates ? "1" : "0");
+    }
     if (show_electrification_) draw_electrification_panel(trains);
     if (network_->retarders() && map_.layers.retarders) draw_retarder_panel();
     // Messages from the trains come in English; known ones are translated.
@@ -2147,20 +2166,30 @@ void TrackControl::start_routing(const std::uint64_t train, const bool edit) {
 }
 
 // A route without a train from a signal (2026-12-03): its first placed
-// head, facing the way it protects.
+// head with a name (on a mast with the other way's marker, the named
+// signal's way, 2026-12-13), else its first placed head, facing the way it
+// protects.
 void TrackControl::start_free_routing(simulation::SignalSystem& signals, const std::uint32_t object) {
     if (object >= signals.objects().size()) return;
+    std::optional<std::uint32_t> from;
+    std::string name;
     for (const auto h : signals.objects()[object].heads) {
-        const auto& head = signals.heads()[h];
-        if (!head.placed) continue;
-        routing_ = {};
-        routing_.active = true;
-        routing_.free = true;
-        const auto name = map_.signal_name ? map_.signal_name(object) : std::string();
-        routing_.from_name = name.empty() ? trf("signal %u", head.track_item) : name;
-        routing_.ask.from = net::ConsoleRouteStart{head.node, head.offset, head.forward};
-        return;
+        if (!signals.heads()[h].placed) continue;
+        auto own = map_.signal_head_name ? map_.signal_head_name(h) : std::string();
+        if (!from || (name.empty() && !own.empty())) {
+            from = h;
+            name = std::move(own);
+        }
+        if (!name.empty()) break;
     }
+    if (!from) return;
+    const auto& head = signals.heads()[*from];
+    routing_ = {};
+    routing_.active = true;
+    routing_.free = true;
+    if (name.empty() && map_.signal_name) name = map_.signal_name(object);
+    routing_.from_name = name.empty() ? trf("signal %u", head.track_item) : name;
+    routing_.ask.from = net::ConsoleRouteStart{head.node, head.offset, head.forward};
 }
 
 void TrackControl::send_routing(const net::ConsoleRouteAsk::Kind kind) {

@@ -573,6 +573,9 @@ std::string place_cars(GameServer& server, ServerRoute& route, const net::Consol
         train->offset = place.offset;
         train->forward = place.forward;
     }
+    // The cars' lasting numbers a placement kept (add_train gives new ones
+    // where another car has them).
+    for (std::size_t i = 0; i < train->records.size() && i < place.cars.size(); ++i) train->records[i].lasting = place.cars[i].lasting;
     train->name = place.name;
     train->kind = place.kind <= 3 ? place.kind : 0;
     train->state = place.state <= 2 ? place.state : 0;
@@ -600,7 +603,7 @@ net::PlacementTrain placement_of(const StandingTrain& t) {
     // The records' flags as they go (flipped, cold, the chocks 0x100 / 0x200).
     for (std::size_t i = 0; i < t.cars.size(); ++i) {
         const auto& car = t.cars[i];
-        p.cars.push_back({.flags = car.flags & 0x303u, .handbrake = car.handbrake, .file = car.file});
+        p.cars.push_back({.flags = car.flags & 0x303u, .handbrake = car.handbrake, .file = car.file, .id = car.lasting});
         // Its loads (2026-12-12): a train put again, saved or lifted keeps them.
         if (i < t.cargo.size()) p.cars.back().cargo = t.cargo[i];
     }

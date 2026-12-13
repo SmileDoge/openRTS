@@ -354,3 +354,14 @@ The panel's scene section turns road traffic, rain and snow, and diesel smoke
 on and off (remembered). The capture report prints a `world:` line with the
 water quads, forests, crossings (closed), pickups, car spawners and cars,
 drops and smoke puffs around.
+
+**Ctrl+Num*** (RTS's key for it; also the World tab's "Object bounds and
+loading zones (Ctrl+Num*)" box), for checking a route: within 500 m of the
+camera, each object's `.sd` boxes (`ESD_Complex`'s turned and moved
+`ESD_Complex_Box`es, else its `ESD_Bounding_Box`: what the engineer on foot
+walks on or is stopped by) in green, the model's box of an object without
+them in pale blue, and every pickup's loading zone: each point with its
+number and its place on the track, a point with no track within reach and
+points falling on one place of the track in warning colours (`cargo.md`,
+"Checking a route"). A legend at the bottom of the picture says the
+colours. openRTS: `viewer/src/object_bounds.cpp`.

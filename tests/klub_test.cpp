@@ -405,6 +405,34 @@ void test_kzh_then_white_is_red() {
     shunt.speed = 0.0f;
     shunt.run(6.0f);
     check(shunt.signals.size() == 1 && shunt.state.signal.aspect[0] == 0, "past it, no codes: К");
+    // Opened white on its train head instead (code Б: RESTRICTING, as the
+    // dispatcher's shunting order sets it; testers 2026-12-12: a train
+    // running on КЖ got К and 0 at once), standing and running: КЖ until
+    // it is past the signal.
+    Rig white;
+    white.signals = {KlubSignal{.distance = 20.0f, .aspect = {1, 0, 0, 0}, .flags = 1},
+                     KlubSignal{.distance = 900.0f, .aspect = {0, 0, 0, 0}, .flags = 1}};
+    white.run(6.0f);
+    white.signals.front().aspect[0] = 2;
+    white.signals.front().speed_limit = 40.0f / 3.6f;
+    white.run(6.0f);
+    check(white.state.signal.aspect[0] == 1, "the red opened white (Б), standing: still КЖ before it");
+    Rig running;
+    running.speed = 5.0f;
+    running.signals = {KlubSignal{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1},
+                       KlubSignal{.distance = 1200.0f, .aspect = {0, 0, 0, 0}, .flags = 1}};
+    running.run(6.0f);
+    check(running.state.signal.aspect[0] == 1, "running towards a red on КЖ");
+    running.signals.front().aspect[0] = 2;
+    running.signals.front().speed_limit = 40.0f / 3.6f;
+    running.run(6.0f);
+    check(running.state.signal.aspect[0] == 1 && running.state.permitted > 0.0f,
+          "the red opened white (Б) while running: still КЖ, not К and 0 (aspect " + std::to_string(running.state.signal.aspect[0]) + ", permitted " +
+              std::to_string(running.state.permitted) + ")");
+    // 240 m left at 5 m/s: past it at 48 s, the ALSN's 5 s delay after.
+    running.run(56.0f);
+    check(running.signals.size() == 1 && running.state.signal.aspect[0] == 0,
+          "running past the white, no codes: К (aspect " + std::to_string(running.state.signal.aspect[0]) + ")");
     // The ВК standing on К with the РБ or the РБС held: Б (the real КЛУБ-У
     // takes the РБС too; testers 2026-12-03).
     for (const bool rbs : {false, true}) {

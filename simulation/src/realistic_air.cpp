@@ -29,7 +29,8 @@ constexpr float pipe_area = 0.0008f;
 // with ВР 483 (openrts-train-check --charge, docs/train.md): full service
 // fills the first car's cylinder to 90 % in 18.6 s and the last's in 45.0 s
 // (Крылов, table 9: 18 and 48 s to 0.35 MPa; 46.8 with r 0.025 alone); II
-// releases the last in 42.4 s (60 s; 40.9); its pipe charges from empty in
+// releases the last in 42.4 s (60 s; 40.9; 58 s since 2026-12-13, the 483
+// releasing by its ЗК, distributor.cpp); its pipe charges from empty in
 // II to 4.5 at the tail in 653 s (614; 516). Its service brake wave is
 // about 385 m/s (Крылов: 270), a 16-car passenger train's about 550 (120):
 // a stiffer pipe that slowed it would leave a long freight train uncharged
@@ -281,7 +282,7 @@ void RealisticAir::save(StateWriter& out) const {
     for (std::size_t i = 0; i < air_.size(); ++i) {
         const auto& a = air_[i];
         out.put("a" + std::to_string(i) + ".state", a.braking, a.emergency, a.reference, a.last_pipe, a.wave, a.accelerator, a.ep_chamber,
-                a.ep_side, a.pipe_low);
+                a.ep_side, a.spool, a.plunger);
         if (a.auto_control >= 0.0f) out.put("a" + std::to_string(i) + ".auto", a.auto_control, a.auto_load);
     }
     out.put_list("air.links", link_flow_);
@@ -290,8 +291,16 @@ void RealisticAir::save(StateWriter& out) const {
 void RealisticAir::restore(const StateReader& in) {
     for (std::size_t i = 0; i < air_.size(); ++i) {
         auto& a = air_[i];
-        in.get("a" + std::to_string(i) + ".state", a.braking, a.emergency, a.reference, a.last_pipe, a.wave, a.accelerator, a.ep_chamber,
-               a.ep_side, a.pipe_low);
+        const std::string state = "a" + std::to_string(i) + ".state";
+        if (!in.get(state, a.braking, a.emergency, a.reference, a.last_pipe, a.wave, a.accelerator, a.ep_chamber, a.ep_side, a.spool,
+                    a.plunger)) {
+            // A save from before 2026-12-13: the pipe's lowest of the 483's
+            // last application where its ЗК is now; released, the ЗК is
+            // taken from the pipe at its next step.
+            in.get(state, a.braking, a.emergency, a.reference, a.last_pipe, a.wave, a.accelerator, a.ep_chamber, a.ep_side, a.spool);
+            a.plunger = false;
+            if (!a.braking) a.spool = -1.0f;
+        }
         if (!in.get("a" + std::to_string(i) + ".auto", a.auto_control, a.auto_load)) a.auto_control = a.auto_load = -1.0f;
     }
     std::vector<float> links;
@@ -361,6 +370,7 @@ void RealisticAir::reset(const std::vector<CarState>& cars) {
     for (std::size_t i = 0; i < cars.size(); ++i) {
         if (cars[i].definition) air_[i].type = distributor_kind(*cars[i].definition);
         air_[i].reference = cars[i].pipe;
+        air_[i].spool = cars[i].pipe;
         air_[i].last_pipe = cars[i].pipe;
         // The car's own distributor in Luau (ORTSBrakeDistributor), each car
         // its own VM; a script that does not load is reported once and the
@@ -678,7 +688,8 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                 .sensitivity = car.wear.sensitivity,
             };
             DistributorState state{car.pipe, car.auxiliary, auto_mode ? a.auto_control : car.cylinder, a.reference, a.braking, a.emergency,
-                                   a.ep_chamber, a.ep_side, a.pipe_low, a.channel};
+                                   a.ep_chamber, a.ep_side, a.spool, a.channel};
+            state.plunger = a.plunger;
             bool stepped = false;
             // A built-in one named (the car menu, a mod) stands in for a script.
             if (a.script && car.definition->brakes.distributor == formats::BrakeDistributor::inferred) {
@@ -716,7 +727,8 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
             a.braking = state.braking;
             a.ep_chamber = state.ep_chamber;
             a.ep_side = state.ep_side;
-            a.pipe_low = state.pipe_low;
+            a.spool = state.spool;
+            a.plunger = state.plunger;
             a.channel = state.channel;
             if (state.discharge) car.distributor_discharge = true;
             // A script may start the emergency front itself.

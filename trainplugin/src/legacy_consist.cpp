@@ -2097,7 +2097,10 @@ BrakeCabControls brake_cab_controls(const formats::EngineDefinition::BrakesLibra
     BrakeCabControls controls;
     for (std::size_t k = 1; k < ids.cabs.size(); ++k) controls.more.push_back(brake_cab_controls(ids.for_cab(k), cab));
     const auto control = [&](const std::int32_t id) { return id >= 0 ? cab.find_switch(static_cast<std::uint32_t>(id)) : nullptr; };
-    if (const auto* valve = control(ids.valve)) controls.valve = valve_states(*valve);
+    if (const auto* valve = control(ids.valve)) {
+        controls.valve = valve_states(*valve);
+        controls.valve394 = valve_is_394(*valve);
+    }
     if (const auto* controller = control(ids.controller)) controls.controller = valve_states(*controller);
     // The reducer: its hints are the pressures, "[4.0]" .. "[5.9]".
     if (const auto* reducer = control(ids.reducer)) {
@@ -2182,6 +2185,7 @@ CabBrakes BrakeCabControls::read(const formats::EngineDefinition::BrakesLibrary&
     }
     if (const int s = state(ids.block); s >= 0 && ids.block_operating >= 0) now.blocked = s != ids.block_operating;
     if (const int s = state(ids.separating); s >= 0) now.separated = s == 0;
+    now.valve394 = valve394;
     return now;
 }
 
@@ -2329,6 +2333,24 @@ std::vector<std::int8_t> valve_states(const formats::CabSwitch& control) {
     if (control.num_states == 7)
         for (std::int8_t s = 0; s < 7; ++s) states.push_back(s);
     return states;
+}
+
+bool valve_is_394(const formats::CabSwitch& control) {
+    // The number alone, not inside a longer one: "усл. 394", "394 кран
+    // машиниста:", "394-000-2". The installation's cabs name it so on the
+    // ЭП2Д, the 2ТЭ10М, the 2ТЭ10У and the 3ТЭ10М; the rest "усл. 395" or
+    // no number ("Тормоз поезда"), taken for a 395 as before.
+    const auto names = [&](const std::string_view number) {
+        const std::string& hint = control.hint;
+        for (auto at = hint.find(number); at != std::string::npos; at = hint.find(number, at + 1)) {
+            const auto end = at + number.size();
+            const bool inside = (at > 0 && std::isdigit(static_cast<unsigned char>(hint[at - 1]))) ||
+                                (end < hint.size() && std::isdigit(static_cast<unsigned char>(hint[end])));
+            if (!inside) return true;
+        }
+        return false;
+    };
+    return names("394") && !names("395");
 }
 
 std::unique_ptr<simulation::CarModule> make_legacy_controller(std::weak_ptr<const LegacyConsist::Outputs> outputs,

@@ -5,6 +5,7 @@
 #include <openrts/server/voice_recorder.hpp>
 
 #include <openrts/net/datagram.hpp>
+#include <openrts/net/v2/messages.hpp>
 
 #include <algorithm>
 #include <array>
@@ -17,6 +18,7 @@
 #include <limits>
 #include <set>
 
+#include <openrts/core/core.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/net/packages.hpp>
 #include <openrts/net/play.hpp>
@@ -205,6 +207,19 @@ std::string base64_encode(const std::vector<std::uint8_t>& data) {
     return out;
 }
 
+// The steady clock in microseconds (protocol v2's pings).
+std::uint64_t steady_us() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// Protocol v2's keep-alive (docs/net-protocol-v2.md item 13): a ping every
+// 2 s; a connection silent for 15 s is closed.
+constexpr double ping_period = 2.0;
+constexpr double silence_limit = 15.0;
+// Every train's structure version to the v2 users this often.
+constexpr double digest_period = 5.0;
+
 // Absolute metres of a route place (x east, z north).
 struct Flat {
     double x{}, z{};
@@ -239,6 +254,16 @@ struct GameServer::User {
     std::uint8_t guest_rights{};
     std::uint32_t guest_seat{};
     std::uint64_t udp_token{}; // the positions by UDP offered with it (0: not)
+    // Protocol v2 (docs/net.md, "Protocol v2"): he speaks it; his program as
+    // his hello names it; when anything last came from him; the server's
+    // pings (every ping_period s, the last one's number) and the round trip
+    // the last pong measured (ms, -1 none yet).
+    bool v2 = false;
+    std::string program;
+    double heard{};
+    double ping_at{};
+    std::uint64_t ping_sequence{};
+    double round_trip_ms = -1.0;
     // A helper (docs/server.md, "Helpers"): the train he asked to help on,
     // its engineer not yet answering, or the train he helps on and whose it
     // was then (the help ends when it is another's).
@@ -258,6 +283,7 @@ struct GameServer::User {
     std::uint32_t voice_count{};
     std::uint32_t talk_frames{}, talk_heard{};
     std::map<std::uint32_t, double> hearing;
+    double call_at = -1e9; // his last radio call taken (net::v2::radio_call_interval)
     bool chat_told = false; // the chat's history sent (once: his openRTS says hello again in the game)
     [[nodiscard]] bool chats() const noexcept { return console || (openrts && (features & net::openrts_feature_chat) != 0); }
     [[nodiscard]] bool hears() const noexcept { return console || (openrts && (features & net::openrts_feature_voice) != 0); }
@@ -298,6 +324,10 @@ struct GameServer::Train {
     // physics and its DLLs here, their hand from the console (and its
     // engineer, a helper of the server's, later).
     bool by_server = false;
+    // Protocol v2 (publish_structures): its structure's version (0: never
+    // published) and the fingerprint of its cars it was published with.
+    std::uint64_t version{};
+    std::uint64_t structure_hash{};
     // The dispatcher's choice for it (run_by_server's `chosen`): kept over
     // the setting when it is given to a player (2026-11-30: chosen "its
     // player's openRTS", given again, the server took it).
@@ -552,6 +582,16 @@ struct GameServer::Impl {
     std::map<std::uint32_t, Handover> handovers;
     std::map<ConnectionId, std::uint32_t> by_connection; // logged in
     std::map<ConnectionId, std::string> fresh;           // connected, no login yet: address
+    // Protocol v2: the cars' lasting numbers (net/v2/ids.hpp), the trains
+    // whose structure was published (their last version: those gone get a
+    // train_gone), when the digest went last.
+    net::v2::IdCounter<net::v2::CarId> car_numbers;
+    std::map<std::uint32_t, std::uint64_t> published;
+    double digest_at = 0.0;
+    // Refusals of packages not the sender's to write, told at most once a
+    // minute per (user, package): when last.
+    std::map<std::pair<std::uint32_t, std::uint16_t>, double> refusals_told;
+    std::map<std::uint32_t, std::uint32_t> refused; // by user
     std::map<std::uint32_t, Train> trains;
     // The server's world's cars (car_registry.hpp): each car's CarId, made
     // when its train is added, retired when it is deleted.
@@ -1048,10 +1088,15 @@ struct GameServer::Impl {
         // The train's signal mode back to normal (SetSignalMode NORMAL).
         if (route.sim_train != 0) signals->set_train_settings(route.sim_train, simulation::TrainSignalSettings{.mode = simulation::SignalMode::normal});
     }
-    // A unit a shunting order held white: back to its stop.
+    // A unit a shunting order held white: closed as its scripts close it
+    // (manual, as a train route's signals close). Until 2026-12-13 STOP
+    // held: on a route whose types light nothing at STOP (a mast's heads of
+    // the other ways dark) the signal went dark, and the home signal before
+    // it, its script taking the next at STOP, showed the invitation
+    // aspect for a train route (testers 2026-12-12).
     void close_shunt(const std::uint32_t unit) {
         if (!signals || signals->unit_pinned(unit) || signals->unit_mode(unit) != simulation::UnitMode::manual) return;
-        signals->hold_aspect(unit, formats::SignalAspect::stop, false);
+        signals->set_unit_mode(unit, simulation::UnitMode::manual);
     }
     std::map<std::uint32_t, HeldRoute> routes;
     // Routes given up with their train approaching (ЭЦ's approach locking,
@@ -1639,11 +1684,20 @@ struct GameServer::Impl {
             industry.ran(ids, std::abs(speed) * seconds, who);
         }
     }
+    // A train's number for the session, never given twice (docs/net-
+    // protocol-v2.md item 1; the lowest free before v0.72.0: a late couple,
+    // position or uncouple hit the new train of that number). Below 2^32
+    // while RTS-format packages carry it as a u32.
+    // free_train_id() the next number; a train put in the map with it
+    // (add_train, cut_train) moves next_train_id past it, so a train that
+    // was refused leaves its number to the next.
+    std::uint32_t next_train_id = 1;
     [[nodiscard]] std::uint32_t free_train_id() const {
-        std::uint32_t id = 1;
+        auto id = next_train_id;
         while (trains.contains(id)) ++id;
         return id;
     }
+    void train_id_taken(const std::uint32_t id) { next_train_id = std::max(next_train_id, id + 1); }
     // Into the journal file at once (a crash loses nothing noted before it),
     // to the window's and the console's log at their next look.
     void note(std::string line) {
@@ -1884,7 +1938,339 @@ void GameServer::closed(const ConnectionId connection) {
     }
 }
 
+void GameServer::login(const ConnectionId connection, const std::string& address, const LoginAsk& ask) {
+    auto& impl = *impl_;
+    using net::v2::RefuseReason;
+    // RTS's code to an RTS login, v2's refusal with its reason to a hello.
+    const auto refuse = [&](const std::uint16_t code, const RefuseReason reason, const std::string& why) {
+        if (ask.v2) {
+            transport_.send_message(connection, static_cast<std::uint32_t>(net::v2::MessageType::refuse),
+                                    net::v2::encode(net::v2::Refuse{.reason = reason, .text = why, .oldest = net::v2::oldest_revision,
+                                                                    .newest = net::v2::revision}));
+        } else {
+            transport_.send(connection, code_only(code));
+        }
+        transport_.close(connection);
+        impl.note(trf("%s: refused (%s)", address.c_str(), why.c_str()));
+    };
+    if (ask.nick.empty() || ask.nick.size() > 15) {
+        // RTS's server closes without a word.
+        if (!ask.v2) {
+            transport_.close(connection);
+            impl.note(trf("%s: refused (a nickname of %zu characters)", address.c_str(), static_cast<std::size_t>(ask.nick.size())));
+            return;
+        }
+        return refuse(0, RefuseReason::bad_nick, trf("a nickname of %zu characters", static_cast<std::size_t>(ask.nick.size())));
+    }
+    // A console: openRTS's (rts_server_DSP.exe expects 0x4501.. replies
+    // that are not read yet). From this computer any; from another with
+    // the dispatcher password (and a nick allowed, when nicks are given).
+    if (ask.console && !options_.consoles) return refuse(P(Package::not_admitted), RefuseReason::consoles_off, tr("a dispatcher console: not taken"));
+    if (ask.console) {
+        const bool local = address.rfind("127.", 0) == 0 || address.rfind("::1", 0) == 0 || address.rfind("::ffff:127.", 0) == 0;
+        if (!local) {
+            if (options_.dispatcher_password.empty()) {
+                return refuse(P(Package::not_admitted), RefuseReason::consoles_off,
+                              tr("a dispatcher console from another computer: the server has no dispatcher password"));
+            }
+            if (utf8(ask.password) != options_.dispatcher_password)
+                return refuse(P(Package::wrong_password), RefuseReason::wrong_password, tr("a dispatcher console: a wrong password"));
+            bool allowed = options_.dispatchers.empty();
+            for (const auto& name : options_.dispatchers) allowed = allowed || name == utf8(ask.nick);
+            if (!allowed) return refuse(P(Package::not_admitted), RefuseReason::not_a_dispatcher, tr("a console that is not a dispatcher (--dispatcher)"));
+        }
+    }
+    auto* user = impl.user_named(ask.nick);
+    if (user && user->console != ask.console && user->connection) return refuse(P(Package::nick_busy), RefuseReason::nick_busy, tr("the nick is taken"));
+    if (!user && !options_.admit && !ask.console) return refuse(P(Package::not_admitted), RefuseReason::not_admitted, tr("no new players"));
+    if (!user && !ask.console && options_.max_players > 0 && players_connected() >= options_.max_players) {
+        return refuse(P(Package::not_admitted), RefuseReason::full, trf("all %u places taken", static_cast<unsigned>(options_.max_players)));
+    }
+    if (!user) {
+        const auto uid = impl.next_user++;
+        user = &impl.users[uid];
+        user->id = uid;
+        user->nick = ask.nick;
+    } else if (user->connection) {
+        // The same name again: the new connection takes the user over
+        // (rts_server.exe "User N reconnected"), the old one is closed.
+        impl.by_connection.erase(user->connection);
+        if (user->v2) {
+            transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::bye),
+                                    net::v2::encode(net::v2::Bye{.reason = net::v2::ByeReason::taken_over, .text = tr("logged in again elsewhere")}));
+        }
+        transport_.close(user->connection);
+    }
+    user->connection = connection;
+    user->address = address;
+    user->playing = false;
+    user->away_told = 0;
+    user->console = ask.console;
+    user->radio_zone = {};
+    user->v2 = ask.v2;
+    user->program = ask.program;
+    user->heard = impl.now;
+    user->ping_at = impl.now;
+    user->round_trip_ms = -1.0;
+    // Another program may log in under the name: it says hello again.
+    user->openrts = false;
+    impl.by_connection[connection] = user->id;
+
+    if (ask.v2) {
+        const net::v2::Welcome welcome{.revision = ask.revision,
+                                       .program = "openRTS " + std::string(core::version_text()),
+                                       .user = user->id,
+                                       .route = options_.route_id,
+                                       .description = utf8(options_.description),
+                                       .season = options_.season,
+                                       .weather = options_.weather,
+                                       .counts = {options_.counts.nodes, options_.counts.items, options_.counts.substations, options_.counts.sections},
+                                       .largest_frame = client_frame_limit};
+        transport_.send_message(connection, static_cast<std::uint32_t>(net::v2::MessageType::welcome), net::v2::encode(welcome));
+    } else {
+        net::WireWriter reply;
+        reply.u16(P(Package::login));
+        reply.u16(protocol_version);
+        reply.text_u16(options_.description);
+        reply.u8(options_.season);
+        reply.u8(options_.weather);
+        reply.text_u16(net::from_utf8(options_.route_id));
+        reply.u32(options_.counts.nodes);
+        reply.u32(options_.counts.items);
+        reply.u32(options_.counts.substations);
+        reply.u32(options_.counts.sections);
+        transport_.send(connection, reply.take());
+    }
+    const std::string how = ask.v2 ? trf("protocol 2 rev. %u, %s", static_cast<unsigned>(ask.revision), ask.program.empty() ? "?" : ask.program.c_str())
+                                   : std::string(tr("RTS's protocol"));
+    impl.note(ask.console ? trf("dispatcher %s (%u) logged in from %s (%s)", utf8(ask.nick).c_str(), static_cast<unsigned>(user->id), address.c_str(), how.c_str())
+                          : trf("user %s (%u) logged in from %s (%s)", utf8(ask.nick).c_str(), static_cast<unsigned>(user->id), address.c_str(), how.c_str()));
+    if (ask.console) {
+        // The chat's last lines (net/voice.hpp); it asks for the world at once.
+        for (const auto& line : impl.chat_history) transport_.send(connection, line);
+        if (options_.voice && impl.recorder.on()) transport_.send(connection, recording_notice());
+        // The dispatchers' radio zones (its own comes from it next).
+        send_radio_zones(user);
+        return;
+    }
+
+    // A placement's trains put back for this nick (the server started
+    // again): his again, as before (2026-11-21).
+    for (auto& [tid, t] : impl.trains) {
+        if (t.waiting_owner.empty() || t.waiting_owner != ask.nick || t.owner != 0) continue;
+        t.waiting_owner.clear();
+        t.owner = user->id;
+        if (t.record.kind != kind_player) {
+            t.record.kind = kind_player;
+            const auto info = info_package(t.record, t.number);
+            for (auto& [uid, other] : impl.users)
+                if (uid != user->id && other.playing && other.connection) transport_.send(other.connection, info);
+        }
+        impl.note(trf("train %u is %s's again (a placement)", static_cast<unsigned>(tid), utf8(ask.nick).c_str()));
+    }
+    // The menu waits for the dispatcher's assignment; a player coming
+    // back gets its trains again.
+    for (const auto& [tid, t] : impl.trains) {
+        if (t.owner == user->id) transport_.send(connection, assign_package(tid, true, t.number, t.record.subtype, t.record.kind));
+    }
+}
+
+void GameServer::received_message(const ConnectionId connection, const std::uint32_t type, const net::ByteView body) {
+    auto& impl = *impl_;
+    using net::v2::MessageType;
+    // A v2 connection's first message is its hello.
+    if (const auto fresh = impl.fresh.find(connection); fresh != impl.fresh.end()) {
+        const auto address = fresh->second;
+        impl.fresh.erase(fresh);
+        const auto refuse = [&](const net::v2::RefuseReason reason, const std::string& why) {
+            transport_.send_message(connection, static_cast<std::uint32_t>(MessageType::refuse),
+                                    net::v2::encode(net::v2::Refuse{.reason = reason, .text = why, .oldest = net::v2::oldest_revision,
+                                                                    .newest = net::v2::revision}));
+            transport_.close(connection);
+            impl.note(trf("%s: refused (%s)", address.c_str(), why.c_str()));
+        };
+        if (type != static_cast<std::uint32_t>(MessageType::hello)) {
+            return refuse(net::v2::RefuseReason::not_a_hello, trf("the first message was %s, not a hello", std::string(net::v2::message_name(type)).c_str()));
+        }
+        const auto hello = net::v2::decode_hello(body);
+        if (!hello) return refuse(net::v2::RefuseReason::broken, tr("a hello that does not read"));
+        const auto revision = net::v2::common_revision(hello->oldest, hello->newest, net::v2::oldest_revision, net::v2::revision);
+        if (revision == 0) {
+            return refuse(net::v2::RefuseReason::revision,
+                          trf("protocol 2 revisions %u to %u; the server speaks %u to %u", static_cast<unsigned>(hello->oldest),
+                              static_cast<unsigned>(hello->newest), static_cast<unsigned>(net::v2::oldest_revision), static_cast<unsigned>(net::v2::revision)));
+        }
+        LoginAsk ask{.nick = net::from_utf8(hello->nick),
+                     .console = hello->role == net::v2::Role::console,
+                     .password = net::from_utf8(hello->password),
+                     .v2 = true,
+                     .revision = revision,
+                     .program = hello->program};
+        login(connection, address, ask);
+        return;
+    }
+    auto* user = impl.user_of(connection);
+    if (!user) return;
+    user->heard = impl.now;
+    switch (static_cast<MessageType>(type)) {
+    case MessageType::pong:
+        if (const auto pong = net::v2::decode_pong(body); pong && pong->sequence == user->ping_sequence) {
+            user->round_trip_ms = static_cast<double>(steady_us() - pong->sent_us) / 1000.0;
+        }
+        return;
+    case MessageType::bye:
+        if (const auto bye = net::v2::decode_bye(body)) {
+            impl.note(trf("user %s said goodbye%s%s", utf8(user->nick).c_str(), bye->text.empty() ? "" : ": ", bye->text.c_str()));
+        }
+        transport_.close(connection);
+        return;
+    case MessageType::structure_ask:
+        if (const auto ask = net::v2::decode_structure_ask(body)) {
+            for (const auto train : ask->trains) send_structure(*user, train);
+        }
+        return;
+    case MessageType::radio_call:
+        relay_radio_call(*user, body);
+        return;
+    default:
+        // A message this server does not know (a newer client's): left.
+        return;
+    }
+}
+
+std::string GameServer::writer_refusal(const User& user, const std::uint16_t id, const net::ByteView body) const {
+    const auto& impl = *impl_;
+    const auto drives = [&](const Train& t, const std::uint32_t train) {
+        return t.owner == user.id || t.owner_entry(user.id) != nullptr || user.helping == train;
+    };
+    switch (id) {
+    // A train's motion and visible state: its driver's (its owner, one of
+    // its owners, a helper on it); a train the server runs, the server's.
+    case P(Package::train_pos):
+    case P(Package::train_pos_forced):
+    case P(Package::train_stands):
+    case P(Package::openrts_train_motion):
+    case P(Package::car_light):
+    case P(Package::sound_trigger):
+    case P(Package::sound_state):
+    case P(Package::car_state):
+    case P(Package::sound_values):
+    case P(Package::openrts_car_view):
+    case P(Package::openrts_signal_passed): {
+        net::WireReader r(body);
+        const auto train = r.u32();
+        const auto* t = r.ok() ? impl.train(train) : nullptr;
+        if (!t) return {}; // the handler leaves a train it does not know
+        const bool motion = id == P(Package::train_pos) || id == P(Package::train_pos_forced) || id == P(Package::train_stands) ||
+                            id == P(Package::openrts_train_motion);
+        if (motion && t->by_server) return trf("train %u is run by the server", static_cast<unsigned>(train));
+        if (!drives(*t, train)) return trf("train %u is not his", static_cast<unsigned>(train));
+        return {};
+    }
+    // Set moving, derailed: its driver, or anyone for nobody's cars (a
+    // pusher sets standing cars moving), or a console. (Cargo stays open
+    // to all: a player's openRTS loads cars at its industries whoever
+    // drives them; the server takes cargo over in step 3.)
+    case P(Package::train_wake):
+    case P(Package::derail): {
+        if (user.console) return {};
+        net::WireReader r(body);
+        const auto train = r.u32();
+        const auto* t = r.ok() ? impl.train(train) : nullptr;
+        if (!t || t->owner == 0 || drives(*t, train)) return {};
+        return trf("train %u is not his", static_cast<unsigned>(train));
+    }
+    // A coupling: one of the two trains his; a cut: the train his (another's
+    // is asked of its owner by the car menu, openrts_car_action).
+    case P(Package::couple): {
+        const auto c = net::decode_couple(body);
+        if (!c) return {};
+        const auto* a = impl.train(c->a);
+        const auto* b = impl.train(c->b);
+        if (!a || !b) return {};
+        if (drives(*a, c->a) || drives(*b, c->b) || (a->owner == 0 && b->owner == 0)) return {};
+        return trf("neither train %u nor %u is his", static_cast<unsigned>(c->a), static_cast<unsigned>(c->b));
+    }
+    case P(Package::uncouple): {
+        const auto u = net::decode_uncouple(body);
+        const auto* t = u ? impl.train(u->train) : nullptr;
+        if (!t || t->owner == 0 || drives(*t, u->train)) return {};
+        return trf("train %u is not his", static_cast<unsigned>(u->train));
+    }
+    default:
+        return {};
+    }
+}
+
+void GameServer::send_structure(const User& user, const net::v2::TrainId train) {
+    if (!user.v2 || !user.connection) return;
+    const auto& impl = *impl_;
+    const auto tid = static_cast<std::uint32_t>(net::v2::value(train));
+    const auto* t = net::v2::value(train) <= 0xFFFFFFFFu ? impl.train(tid) : nullptr;
+    if (!t || t->version == 0) {
+        const auto gone = impl.published.find(tid);
+        transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::train_gone),
+                                net::v2::encode(net::v2::TrainGone{.train = train, .version = gone == impl.published.end() ? 0 : gone->second}));
+        return;
+    }
+    net::v2::TrainStructure s{.train = train, .version = t->version};
+    s.cars.reserve(t->record.cars.size());
+    for (const auto& car : t->record.cars) s.cars.push_back({static_cast<net::v2::CarId>(car.lasting), car.uid, car.flipped()});
+    transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::train_structure), net::v2::encode(s));
+}
+
+void GameServer::send_all_structures(const User& user) {
+    for (const auto& [tid, version] : impl_->published) send_structure(user, static_cast<net::v2::TrainId>(tid));
+}
+
+void GameServer::publish_structures() {
+    auto& impl = *impl_;
+    const auto to_v2 = [&](const net::v2::MessageType type, const net::Bytes& body) {
+        for (const auto& [uid, user] : impl.users) {
+            if (user.v2 && user.connection && (user.playing || user.console)) transport_.send_message(user.connection, static_cast<std::uint32_t>(type), body);
+        }
+    };
+    for (auto& [tid, t] : impl.trains) {
+        // FNV-1a over each car's lasting number, uid and turn.
+        std::uint64_t hash = 0xCBF29CE484222325ull;
+        const auto mix = [&](std::uint64_t v) {
+            for (int i = 0; i < 8; ++i, v >>= 8) hash = (hash ^ (v & 0xFF)) * 0x100000001B3ull;
+        };
+        for (auto& car : t.record.cars) {
+            // A car made where no number was given (none should be): one now.
+            if (car.lasting == 0) car.lasting = net::v2::value(impl.car_numbers.take());
+            mix(car.lasting);
+            mix((static_cast<std::uint64_t>(car.uid) << 1) | (car.flipped() ? 1u : 0u));
+        }
+        mix(t.record.cars.size());
+        if (t.version != 0 && hash == t.structure_hash) continue;
+        ++t.version;
+        t.structure_hash = hash;
+        impl.published[tid] = t.version;
+        net::v2::TrainStructure s{.train = static_cast<net::v2::TrainId>(tid), .version = t.version};
+        s.cars.reserve(t.record.cars.size());
+        for (const auto& car : t.record.cars) s.cars.push_back({static_cast<net::v2::CarId>(car.lasting), car.uid, car.flipped()});
+        to_v2(net::v2::MessageType::train_structure, net::v2::encode(s));
+    }
+    for (auto it = impl.published.begin(); it != impl.published.end();) {
+        if (impl.trains.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        to_v2(net::v2::MessageType::train_gone,
+              net::v2::encode(net::v2::TrainGone{.train = static_cast<net::v2::TrainId>(it->first), .version = it->second}));
+        it = impl.published.erase(it);
+    }
+}
+
 void GameServer::received(const ConnectionId connection, const std::uint16_t id, const net::ByteView body) {
+    handle_package(connection, id, body);
+    // What it changed in the trains' cars, to the v2 users right after the
+    // packages it caused (couplings, cuts).
+    publish_structures();
+}
+
+void GameServer::handle_package(const ConnectionId connection, const std::uint16_t id, const net::ByteView body) {
     auto& impl = *impl_;
     const auto send_to = [&](const User& user, net::Bytes bytes) {
         if (user.connection) transport_.send(user.connection, std::move(bytes));
@@ -1899,121 +2285,44 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
     if (const auto fresh = impl.fresh.find(connection); fresh != impl.fresh.end()) {
         const auto address = fresh->second;
         impl.fresh.erase(fresh);
+        const bool console = id == P(Package::console_login);
         const auto refuse = [&](const std::uint16_t code, const std::string& why) {
             transport_.send(connection, code_only(code));
             transport_.close(connection);
             impl.note(trf("%s: refused (%s)", address.c_str(), why.c_str()));
         };
-        const bool console = id == P(Package::console_login);
+        // Protocol v2's preamble to a server in protocol 1: the client logs
+        // in again by RTS's protocol on a new connection.
+        if (id == 0x526F && body.size() + 6 == net::v2::preamble.size() &&
+            std::equal(net::v2::preamble.begin() + 6, net::v2::preamble.end(), body.begin())) {
+            transport_.send(connection, code_only(P(Package::not_a_login)));
+            transport_.close(connection);
+            impl.note(trf("%s: an openRTS client of protocol 2; the server speaks RTS's protocol: it logs in again by that", address.c_str()));
+            return;
+        }
         if (!console && id != P(Package::login)) return refuse(P(Package::not_a_login), tr("not a login"));
+        // A server in protocol 2 takes openRTS players by v2's hello alone
+        // (one game never mixes the two: docs/net-protocol-v2.md).
+        if (options_.protocol == 2) return refuse(P(Package::bad_version), tr("an RTS login on a server in protocol 2"));
         net::WireReader r(body);
         const auto version = r.u16();
         const auto length = r.u16();
-        std::u16string nick;
-        for (std::uint16_t i = 0; i < length && r.ok(); ++i) nick.push_back(static_cast<char16_t>(r.u16()));
+        LoginAsk ask{.console = console};
+        for (std::uint16_t i = 0; i < length && r.ok(); ++i) ask.nick.push_back(static_cast<char16_t>(r.u16()));
         if (!r.ok()) return refuse(P(Package::drop_bad), tr("a short login"));
         // openRTS's console: its password after the nick's zero.
-        std::u16string password;
         if (console && r.remaining() >= 2) {
             r.u16();
-            if (r.remaining() >= 2) password = r.text_u16();
+            if (r.remaining() >= 2) ask.password = r.text_u16();
         }
         if (version != protocol_version) return refuse(P(Package::bad_version), trf("protocol %u", static_cast<unsigned>(version)));
-        if (nick.empty() || nick.size() > 15) {
-            transport_.close(connection);
-            impl.note(trf("%s: refused (a nickname of %zu characters)", address.c_str(), static_cast<std::size_t>(nick.size())));
-            return;
-        }
-        // A console: openRTS's (rts_server_DSP.exe expects 0x4501.. replies
-        // that are not read yet). From this computer any; from another with
-        // the dispatcher password (and a nick allowed, when nicks are given).
-        if (console && !options_.consoles) return refuse(P(Package::not_admitted), tr("a dispatcher console: not taken"));
-        if (console) {
-            const bool local = address.rfind("127.", 0) == 0 || address.rfind("::1", 0) == 0 || address.rfind("::ffff:127.", 0) == 0;
-            if (!local) {
-                if (options_.dispatcher_password.empty()) {
-                    return refuse(P(Package::not_admitted), tr("a dispatcher console from another computer: the server has no dispatcher password"));
-                }
-                if (utf8(password) != options_.dispatcher_password) return refuse(P(Package::wrong_password), tr("a dispatcher console: a wrong password"));
-                bool allowed = options_.dispatchers.empty();
-                for (const auto& name : options_.dispatchers) allowed = allowed || name == utf8(nick);
-                if (!allowed) return refuse(P(Package::not_admitted), tr("a console that is not a dispatcher (--dispatcher)"));
-            }
-        }
-        auto* user = impl.user_named(nick);
-        if (user && user->console != console && user->connection) return refuse(P(Package::nick_busy), tr("the nick is taken"));
-        if (!user && !options_.admit && !console) return refuse(P(Package::not_admitted), tr("no new players"));
-        if (!user && !console && options_.max_players > 0 && players_connected() >= options_.max_players) {
-            return refuse(P(Package::not_admitted), trf("all %u places taken", static_cast<unsigned>(options_.max_players)));
-        }
-        if (!user) {
-            const auto uid = impl.next_user++;
-            user = &impl.users[uid];
-            user->id = uid;
-            user->nick = nick;
-        } else if (user->connection) {
-            // The same name again: the new connection takes the user over
-            // (rts_server.exe "User N reconnected"), the old one is closed.
-            impl.by_connection.erase(user->connection);
-            transport_.close(user->connection);
-        }
-        user->connection = connection;
-        user->address = address;
-        user->playing = false;
-        user->away_told = 0;
-        user->console = console;
-        user->radio_zone = {};
-        // Another program may log in under the name: it says hello again.
-        user->openrts = false;
-        impl.by_connection[connection] = user->id;
-
-        net::WireWriter reply;
-        reply.u16(P(Package::login));
-        reply.u16(protocol_version);
-        reply.text_u16(options_.description);
-        reply.u8(options_.season);
-        reply.u8(options_.weather);
-        reply.text_u16(net::from_utf8(options_.route_id));
-        reply.u32(options_.counts.nodes);
-        reply.u32(options_.counts.items);
-        reply.u32(options_.counts.substations);
-        reply.u32(options_.counts.sections);
-        transport_.send(connection, reply.take());
-        impl.note(console ? trf("dispatcher %s (%u) logged in from %s", utf8(nick).c_str(), static_cast<unsigned>(user->id), address.c_str())
-                          : trf("user %s (%u) logged in from %s", utf8(nick).c_str(), static_cast<unsigned>(user->id), address.c_str()));
-        if (console) {
-            // The chat's last lines (net/voice.hpp); it asks for the world at once.
-            for (const auto& line : impl.chat_history) transport_.send(connection, line);
-            if (options_.voice && impl.recorder.on()) transport_.send(connection, recording_notice());
-            // The dispatchers' radio zones (its own comes from it next).
-            send_radio_zones(user);
-            return;
-        }
-
-        // A placement's trains put back for this nick (the server started
-        // again): his again, as before (2026-11-21).
-        for (auto& [tid, t] : impl.trains) {
-            if (t.waiting_owner.empty() || t.waiting_owner != nick || t.owner != 0) continue;
-            t.waiting_owner.clear();
-            t.owner = user->id;
-            if (t.record.kind != kind_player) {
-                t.record.kind = kind_player;
-                const auto info = info_package(t.record, t.number);
-                for (auto& [uid, other] : impl.users)
-                    if (uid != user->id && other.playing && other.connection) transport_.send(other.connection, info);
-            }
-            impl.note(trf("train %u is %s's again (a placement)", static_cast<unsigned>(tid), utf8(nick).c_str()));
-        }
-        // The menu waits for the dispatcher's assignment; a player coming
-        // back gets its trains again.
-        for (const auto& [tid, t] : impl.trains) {
-            if (t.owner == user->id) send_to(*user, assign_package(tid, true, t.number, t.record.subtype, t.record.kind));
-        }
+        login(connection, address, ask);
         return;
     }
 
     auto* user = impl.user_of(connection);
     if (!user) return;
+    user->heard = impl.now;
 
     // Flood control (rts_server.exe): two counters in 5-s windows.
     if (impl.now - user->window_start >= flood_window) {
@@ -2023,9 +2332,28 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
     ++user->window_all;
     if (id == P(Package::sound_trigger) || id == P(Package::sound_state) || id == P(Package::sound_values)) ++user->window_sound;
     if (user->window_all > flood_all || user->window_sound > flood_sound) {
-        transport_.send(connection, code_only(P(Package::flooding)));
+        if (user->v2) {
+            transport_.send_message(connection, static_cast<std::uint32_t>(net::v2::MessageType::bye),
+                                    net::v2::encode(net::v2::Bye{.reason = net::v2::ByeReason::flooding, .text = tr("too many packages")}));
+        } else {
+            transport_.send(connection, code_only(P(Package::flooding)));
+        }
         transport_.close(connection);
         impl.note(trf("user %s flooded: dropped", utf8(user->nick).c_str()));
+        return;
+    }
+
+    // One writer per field (docs/net-protocol-v2.md item 2): a package
+    // about a train from one who does not drive it is dropped, the journal
+    // told once a minute per player and package.
+    if (const auto why = writer_refusal(*user, id, body); !why.empty()) {
+        ++impl.refused[user->id];
+        auto& told = impl.refusals_told[{user->id, id}];
+        if (told == 0.0 || impl.now - told >= 60.0) {
+            told = impl.now;
+            impl.note(trf("%s: 0x%04X %s refused: %s", utf8(user->nick).c_str(), static_cast<unsigned>(id), std::string(net::package_name(id)).c_str(),
+                          why.c_str()));
+        }
         return;
     }
 
@@ -2378,6 +2706,8 @@ void GameServer::received(const ConnectionId connection, const std::uint16_t id,
         }
         user->playing = true;
         user->played = true;
+        // Protocol v2: every train's structure after the world it came in.
+        if (user->v2) send_all_structures(*user);
         impl.note(trf("user %s got the world: %zu trains", utf8(user->nick).c_str(), s.trains.size()));
         return;
     }
@@ -3221,6 +3551,41 @@ void GameServer::tick(const double now) {
     const double dt = impl.last_tick < 0.0 ? 0.0 : std::clamp(now - impl.last_tick, 0.0, 0.5);
     impl.last_tick = now;
     impl.now = now;
+    // Protocol v2, paused or not: pings, the silent closed, the trains'
+    // structure (the dispatcher's changes since the last tick) and its digest.
+    {
+        using net::v2::MessageType;
+        for (auto& [uid, user] : impl.users) {
+            if (!user.v2 || !user.connection) continue;
+            if (now - user.heard > silence_limit) {
+                transport_.send_message(user.connection, static_cast<std::uint32_t>(MessageType::bye),
+                                        net::v2::encode(net::v2::Bye{.reason = net::v2::ByeReason::timed_out, .text = tr("nothing heard for 15 s")}));
+                transport_.close(user.connection);
+                impl.note(trf("user %s: nothing heard for %.0f s, the connection closed", utf8(user.nick).c_str(), now - user.heard));
+                user.heard = now; // told once; closed() follows
+                continue;
+            }
+            if (now - user.ping_at >= ping_period) {
+                user.ping_at = now;
+                transport_.send_message(user.connection, static_cast<std::uint32_t>(MessageType::ping),
+                                        net::v2::encode(net::v2::Ping{.sequence = ++user.ping_sequence, .sent_us = steady_us()}));
+            }
+        }
+        publish_structures();
+        if (now - impl.digest_at >= digest_period) {
+            impl.digest_at = now;
+            net::v2::StructureDigest digest;
+            for (const auto& [tid, version] : impl.published) {
+                digest.trains.push_back(static_cast<net::v2::TrainId>(tid));
+                digest.versions.push_back(version);
+            }
+            const auto body = net::v2::encode(digest);
+            for (const auto& [uid, user] : impl.users) {
+                if (user.v2 && user.connection && (user.playing || user.console))
+                    transport_.send_message(user.connection, static_cast<std::uint32_t>(MessageType::structure_digest), body);
+            }
+        }
+    }
     // A retarder's setting in the log once its drag settles (a second still).
     for (auto it = impl.retarder_changed.begin(); it != impl.retarder_changed.end();) {
         if (now - it->second < 1.0) {
@@ -4693,6 +5058,21 @@ std::optional<std::uint32_t> GameServer::add_train(NewTrain made, std::string& e
             break;
         }
     }
+    // Each car's lasting number (protocol v2, net/v2/ids.hpp): its own from
+    // a saved placement when no car here has it, else a new one.
+    {
+        std::set<std::uint64_t> held;
+        for (const auto& [_, other] : impl.trains)
+            for (const auto& car : other.record.cars) held.insert(car.lasting);
+        for (auto& car : t.record.cars) {
+            if (car.lasting != 0 && !held.contains(car.lasting)) {
+                impl.car_numbers.seen(static_cast<net::v2::CarId>(car.lasting));
+            } else {
+                car.lasting = net::v2::value(impl.car_numbers.take());
+            }
+            held.insert(car.lasting);
+        }
+    }
     // Each car's identity in the server's world: a new one (the server is
     // where the cars are made; the uids above are the network's names).
     for (auto& car : made.cars) car.id = impl.cars.create();
@@ -4729,6 +5109,7 @@ std::optional<std::uint32_t> GameServer::add_train(NewTrain made, std::string& e
     t.placed_at = impl.now;
     const auto id = t.record.id;
     const auto bytes = train_packages(t.record);
+    impl.train_id_taken(id);
     impl.trains.emplace(id, std::move(t));
     for (auto& [_, user] : impl.users) {
         if (user.playing && user.connection) transport_.send(user.connection, bytes);
@@ -5557,6 +5938,7 @@ std::optional<std::uint32_t> GameServer::cut_train(const std::uint32_t train, co
         }
     }
     const auto new_id = part.record.id;
+    impl.train_id_taken(new_id);
     impl.trains.emplace(new_id, std::move(part));
     // A train the server runs: it keeps its DLLs for the cars it kept, the
     // part runs on here with its own (as RTS's part runs on, 0x4EEC50),
@@ -6080,11 +6462,27 @@ std::string GameServer::signal_report(const std::uint32_t item) const {
     return text;
 }
 
+std::size_t GameServer::farewell() {
+    std::size_t told = 0;
+    for (auto& [uid, user] : impl_->users) {
+        if (!user.v2 || !user.connection) continue;
+        transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::bye),
+                                net::v2::encode(net::v2::Bye{.reason = net::v2::ByeReason::server_stops, .text = tr("the server stops")}));
+        transport_.close(user.connection);
+        ++told;
+    }
+    return told;
+}
+
 bool GameServer::kick(const std::string_view nick, std::string& error) {
     auto* user = impl_->user_named(net::from_utf8(nick));
     if (!user || !user->connection) {
         error = trf("no player %s connected", std::string(nick).c_str());
         return false;
+    }
+    if (user->v2) {
+        transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::bye),
+                                net::v2::encode(net::v2::Bye{.reason = net::v2::ByeReason::kicked, .text = tr("kicked by the server")}));
     }
     transport_.close(user->connection);
     return true;
@@ -6398,17 +6796,29 @@ GameServer::RoutePreview GameServer::preview_route(const std::uint32_t train, co
     // occupied track, a shunting order or an invitation cut short of the cars.
     auto leg = built->legs[0];
     const auto kind = request.invitation ? RouteKind::invitation : request.shunting ? RouteKind::shunting : RouteKind::train;
+    const double whole = leg.length();
     if (const auto why = impl.fit_to_occupancy(train, leg, kind)) {
         out.error = *why;
         out.block = 2;
         return out;
     }
+    // A shunting order or an invitation cut short of the cars on its track:
+    // set so, and said (testers 2026-12-12: a route went onto the cars on
+    // the track without a word that it was occupied).
+    std::string occupied;
+    if (kind != RouteKind::train && leg.length() < whole - 0.5)
+        if (const auto met = impl.first_met(train, built->legs[0], free ? free_route_start : 0.0))
+            occupied = trf("the track is occupied: the way stops %.0f m short of train %s's cars", stop_short, impl.train_label(met->train).c_str());
     out.ok = true;
     out.leg = std::move(leg);
     // A way that setting it would refuse now: said with it.
     bool busy = false;
     if (const auto why = impl.leg_blocked(train, out.leg, busy, &out.block)) out.warning = trf("cannot be set now: %s", why->c_str());
     else if (const auto own = free ? std::nullopt : impl.own_route_thrown(train, out.leg)) out.warning = trf("cannot be set now: %s", own->c_str());
+    if (!occupied.empty()) {
+        out.warning = out.warning.empty() ? occupied : out.warning + "; " + occupied;
+        if (out.block == 0) out.block = 2;
+    }
     return out;
 }
 
@@ -6861,6 +7271,10 @@ std::vector<UserSummary> GameServer::users() const {
         s.openrts = user.openrts;
         s.helping = user.helping;
         s.asking = user.asking;
+        s.v2 = user.v2;
+        s.program = user.program;
+        s.round_trip_ms = user.round_trip_ms;
+        if (const auto r = impl_->refused.find(id); r != impl_->refused.end()) s.refused = r->second;
         for (const auto& [tid, t] : impl_->trains) {
             if (t.owner == id) s.trains.push_back(tid);
             if (std::any_of(t.owners.begin(), t.owners.end(), [&](const Train::Owner& o) { return o.user == id; })) s.owns.push_back(tid);
@@ -7448,40 +7862,18 @@ void GameServer::relay_voice(User& speaker, net::VoiceFrame frame) {
     frame.place.reset();
     // A dispatcher is nowhere in the world: he talks by radio alone.
     frame.aloud = frame.aloud && !speaker.console;
-    const auto from = speaker.where();
-    const auto from_place = speaker.place();
     std::uint32_t heard = 0;
     for (auto& [uid, other] : impl.users) {
         if (uid == speaker.id || !other.connection || !other.hears() || !(other.console || other.playing)) continue;
-        // The dispatcher hears and is heard everywhere alike (by radio; a
-        // talk aloud does not reach him); two players by the distance
-        // between their places (player_pos): near (aloud: within its
-        // reach) directly, from the speaker's place, else by radio.
+        // Who hears him and how (how_heard: the radio zone, the distance,
+        // near ones directly).
         std::optional<net::VoiceLevel> level;
         std::uint32_t distance = net::voice_no_distance;
         std::optional<net::VoicePlace> place;
-        if (speaker.console || other.console) {
-            // Within the dispatcher's radio zone alone (his console's, none:
-            // everywhere); two dispatchers hear each other everywhere.
-            bool reached = true;
-            if (!(speaker.console && other.console)) {
-                const auto& dispatcher = speaker.console ? speaker : other;
-                const auto& player = speaker.console ? other : speaker;
-                if (!dispatcher.radio_zone.circles.empty()) {
-                    const auto at = player.place();
-                    reached = at && net::in_radio_zone(dispatcher.radio_zone, at->tile_x, at->tile_z, at->x, at->z);
-                }
-            }
-            if (!frame.aloud && reached) level = net::dispatcher_voice_level();
-        } else if (const auto to = other.where(); from && to) {
-            const double d = std::hypot(from->x - to->x, from->z - to->z);
-            distance = static_cast<std::uint32_t>(std::lround((std::min)(d, 4.0e9)));
-            if (from_place && d <= (frame.aloud ? net::voice_aloud_reach : net::voice_near)) {
-                level = net::VoiceLevel{.gain = 1.0f, .signal = 1.0f};
-                place = from_place;
-            } else if (!frame.aloud) {
-                level = net::voice_level(d);
-            }
+        if (const auto how = how_heard(speaker, other, frame.aloud)) {
+            level = how->level;
+            distance = how->distance;
+            place = how->place;
         }
         auto& hearing = other.hearing;
         std::erase_if(hearing, [&](const auto& h) { return impl.now - h.second > voice_quiet; });
@@ -7525,6 +7917,98 @@ void GameServer::relay_voice(User& speaker, net::VoiceFrame frame) {
                       static_cast<unsigned>(speaker.talk_heard)));
         speaker.talk_frames = speaker.talk_heard = 0;
     }
+}
+
+std::optional<GameServer::HowHeard> GameServer::how_heard(const User& speaker, const User& listener, const bool aloud) const {
+    // The dispatcher hears and is heard everywhere alike (by radio; a talk
+    // aloud does not reach him), within his radio zone alone (his
+    // console's, none: everywhere); two dispatchers hear each other
+    // everywhere.
+    if (speaker.console || listener.console) {
+        if (aloud) return std::nullopt;
+        if (!(speaker.console && listener.console)) {
+            const auto& dispatcher = speaker.console ? speaker : listener;
+            const auto& player = speaker.console ? listener : speaker;
+            if (!dispatcher.radio_zone.circles.empty()) {
+                const auto at = player.place();
+                if (!at || !net::in_radio_zone(dispatcher.radio_zone, at->tile_x, at->tile_z, at->x, at->z)) return std::nullopt;
+            }
+        }
+        return HowHeard{.level = net::dispatcher_voice_level()};
+    }
+    // Two players by the distance between their places (player_pos): near
+    // (aloud: within its reach) directly, from the speaker's place, else by
+    // radio.
+    const auto from = speaker.where();
+    const auto to = listener.where();
+    if (!from || !to) return std::nullopt;
+    const double d = std::hypot(from->x - to->x, from->z - to->z);
+    HowHeard how;
+    how.distance = static_cast<std::uint32_t>(std::lround((std::min)(d, 4.0e9)));
+    if (d <= (aloud ? net::voice_aloud_reach : net::voice_near)) {
+        if (const auto place = speaker.place()) {
+            how.level = net::VoiceLevel{.gain = 1.0f, .signal = 1.0f};
+            how.place = place;
+            return how;
+        }
+    }
+    if (aloud) return std::nullopt;
+    const auto level = net::voice_level(d);
+    if (!level) return std::nullopt;
+    how.level = *level;
+    return how;
+}
+
+void GameServer::relay_radio_call(User& caller, const net::ByteView body) {
+    auto& impl = *impl_;
+    using net::v2::MessageType;
+    const auto call = net::v2::decode_radio_call(body);
+    // A player in the game or a dispatcher; the train radio's channel alone
+    // so far. Not by the voice's setting: a call is no voice (a server whose
+    // players talk elsewhere still shows them who calls).
+    if (!call || !caller.connection || !(caller.console || (caller.playing && caller.hears()))) return;
+    if (call->channel != net::v2::RadioChannel::train) return;
+    // Not a beeper: one call in radio_call_interval s a caller, the rest dropped.
+    if (impl.now - caller.call_at < net::v2::radio_call_interval) return;
+    caller.call_at = impl.now;
+    net::v2::RadioCall out{.caller = caller.id, .nick = utf8(caller.nick), .dispatcher = caller.console, .channel = call->channel, .to = call->to};
+    // The train he is in (his player_pos: u32 0, u32 the train), its number
+    // and name as the players know them.
+    if (!caller.console && caller.position && caller.position->size() >= 8) {
+        net::WireReader r(*caller.position);
+        r.skip(4);
+        const auto train = r.u32();
+        const auto* t = r.ok() && train != 0 ? impl.train(train) : nullptr;
+        if (t) {
+            out.train = train;
+            out.number = t->number;
+            if (t->record.names && !(*t->record.names)[0].empty()) out.train_name = utf8((*t->record.names)[0]);
+        }
+    }
+    // To those who would hear his voice by radio now (a v2 connection's:
+    // the message is v2's), each with how he hears it.
+    std::uint32_t heard = 0;
+    for (auto& [uid, other] : impl.users) {
+        if (uid == caller.id || !other.connection || !other.v2 || !other.hears() || !(other.console || other.playing)) continue;
+        if (!out.to.empty() && utf8(other.nick) != out.to) continue;
+        const auto how = how_heard(caller, other, false);
+        if (!how) continue;
+        auto sent = out;
+        sent.gain = how->level.gain;
+        sent.signal = how->level.signal;
+        sent.distance = how->distance;
+        transport_.send_message(other.connection, static_cast<std::uint32_t>(MessageType::radio_call), net::v2::encode(sent));
+        ++heard;
+    }
+    auto echo = out;
+    echo.echo = true;
+    echo.heard = heard;
+    transport_.send_message(caller.connection, static_cast<std::uint32_t>(MessageType::radio_call), net::v2::encode(echo));
+    const auto nick = utf8(caller.nick);
+    if (caller.console) impl.note(trf("radio call: dispatcher %s, heard by %u", nick.c_str(), static_cast<unsigned>(heard)));
+    else if (out.train != 0)
+        impl.note(trf("radio call: %s from train %s, heard by %u", nick.c_str(), impl.train_label(out.train).c_str(), static_cast<unsigned>(heard)));
+    else impl.note(trf("radio call: %s, heard by %u", nick.c_str(), static_cast<unsigned>(heard)));
 }
 
 void GameServer::send_radio_zones(const User* to) {

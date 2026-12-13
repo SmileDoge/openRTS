@@ -84,8 +84,11 @@ public:
     // Signal names from the route database (RTS Ctrl+F7): within 150 m of
     // `eye`, 3 m above the signal, fading from 30 m on.
     void collect_names(std::vector<WorldLabel>& labels, const glm::vec3& eye) const;
-    // The name of signal object `object` (empty when the database has none).
+    // The name of signal object `object` (empty when the database has none;
+    // its heads' different names joined by " / ").
     [[nodiscard]] std::string object_name(std::uint32_t object) const;
+    // The name of head `head`: its TDB item's (empty when none).
+    [[nodiscard]] std::string head_name(std::uint32_t head) const;
     [[nodiscard]] std::size_t named_signals() const noexcept { return names_.size(); }
     // A line from every signal within `range` of `eye` down to the place on
     // the track each of its heads stands for (which track it governs).
@@ -128,6 +131,7 @@ private:
     };
     std::vector<Name> names_;
     std::map<std::uint32_t, std::string> object_names_; // signal object -> name
+    std::map<std::uint32_t, std::string> item_names_;   // TDB signal item -> name
     std::vector<DangerPass> danger_passes_;
 };
 

@@ -87,8 +87,10 @@ struct DistributorState {
     // the switching valve has the ТЦ on the 305's side (else the 292's).
     float ep_chamber{};
     bool ep_side = false;
-    // 483: the lowest the pipe stood while braking (its flat release).
-    float pipe_low{};
+    // 483: its ЗК (the spool chamber, 5.5 l): it follows the pipe down and
+    // the РК lets air into it as the pipe rises (the flat release). < 0:
+    // not known yet, from the pipe at the next step.
+    float spool = -1.0f;
     // Its ТЦ channel: the pressure it fills its cylinder to, as it works it
     // (not what the 254's release or a leak takes from the cylinder): the
     // 418's ДТЦ reads it (Афонин §4.7, Асадченко §4.3.5).
@@ -96,6 +98,9 @@ struct DistributorState {
     // An application began in this sub-step with its additional discharge
     // (the 483's quick service, the 292's КДР, an emergency): the 418's ДДР.
     bool discharge = false;
+    // 483 braked: its magistral part's plunger moved over by a rise of the
+    // pipe above the ЗК (the РК feeding the ЗК), until the ЗК has caught up.
+    bool plunger = false;
 };
 
 // What the car gives its distributor.

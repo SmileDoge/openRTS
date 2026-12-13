@@ -390,9 +390,19 @@ ScreenQuadRenderer::ScreenQuadRenderer(const WGPUDevice device, const WGPUTextur
                                                   .size = sizeof(FrameUniform)};
     impl.uniform = wgpuDeviceCreateBuffer(device, &uniform_descriptor);
     WGPUSamplerDescriptor sampler{};
-    sampler.addressModeU = WGPUAddressMode_ClampToEdge;
-    sampler.addressModeV = WGPUAddressMode_ClampToEdge;
-    sampler.addressModeW = WGPUAddressMode_ClampToEdge;
+    // The screens' textures repeat, as every RTS texture (0x44150C:
+    // GL_REPEAT; viewer::screen_texel). It shows where an object's UV is
+    // one point: its quad takes the mix of the texels about it, at the
+    // image's corner (UV 0 0 0 0) the four corners'. The 2ЭС4К's MSUD keeps
+    // a page's objects under such a full-screen frame («фон ЭПТ», «фон
+    // ПСН», «фон ошибки») on a texture whose top left texel is opaque black
+    // and the other three corners clear: clamped to the edge (till
+    // 2026-12-13) it was drawn opaque black over the page's picture, the
+    // needles and figures alone on it (testers: the ЭПТ page); repeated,
+    // black a quarter covering, as RTS.
+    sampler.addressModeU = WGPUAddressMode_Repeat;
+    sampler.addressModeV = WGPUAddressMode_Repeat;
+    sampler.addressModeW = WGPUAddressMode_Repeat;
     sampler.magFilter = WGPUFilterMode_Linear;
     sampler.minFilter = WGPUFilterMode_Linear;
     // Mipmapped as every RTS texture (0x44150C: GL_LINEAR_MIPMAP_LINEAR; the
@@ -403,12 +413,18 @@ ScreenQuadRenderer::ScreenQuadRenderer(const WGPUDevice device, const WGPUTextur
     // (RTS samples them as any texture, without it).
     sampler.maxAnisotropy = 16;
     impl.sampler = wgpuDeviceCreateSampler(device, &sampler);
-    // The images on the panels: the same.
-    impl.image_sampler = wgpuDeviceCreateSampler(device, &sampler);
     // The screens' textures into an image: face on, no anisotropy needed.
     sampler.maxAnisotropy = 1;
     impl.source_sampler = wgpuDeviceCreateSampler(device, &sampler);
+    // The images (openRTS's own, a screen each) stop at their edges.
+    sampler.addressModeU = WGPUAddressMode_ClampToEdge;
+    sampler.addressModeV = WGPUAddressMode_ClampToEdge;
+    sampler.addressModeW = WGPUAddressMode_ClampToEdge;
+    // The images on the panels: anisotropic, as the textures straight onto them.
+    sampler.maxAnisotropy = 16;
+    impl.image_sampler = wgpuDeviceCreateSampler(device, &sampler);
     // A mip level from the one above: bilinear, the level given.
+    sampler.maxAnisotropy = 1;
     sampler.mipmapFilter = WGPUMipmapFilterMode_Nearest;
     sampler.lodMaxClamp = 0.0f;
     impl.down_sampler = wgpuDeviceCreateSampler(device, &sampler);

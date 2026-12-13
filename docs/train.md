@@ -564,19 +564,36 @@ built, against the proposal below:
   delay left out; still printed), which made the freight train's 296 m/s
   look like 383 and the passenger train's release wave 55 m/s like 183.
 
-  | | 2026-11-17 | 2026-12-04 | 2026-12-10 | Крылов |
-  |---|---|---|---|---|
-  | ВЛ80С + 100 loaded gondolas (1407 m): full service, 90 % of the cylinder at the first / last car | 18.6 / 46.8 s | 19.1 / 44.9 s | 19.6 / 55.4 s | 18 / 48 s to 0.35 MPa (table 9) |
-  | its brake wave | 299 m/s | 276 m/s | 263 m/s | 270 m/s (table 9; 290–300 in the literature) |
-  | II after full service: the last car released (< 0.4) | 41 s (the first 32 s) | 42 s | 42.4 s | 60 s to 0.04 MPa |
-  | its release wave | 123 m/s | 116 m/s | 93 m/s | — |
-  | its pipe charged from empty in II, 4.5 at the tail | 516 s | 653 s | 752 s | — |
-  | a step of 0.3 (V 1.6 s) | the whole train, 0.68–0.75 | the whole train, 0.74 | the whole train, 0.51–0.72 | — |
-  | its emergency wave (VI) | 356 m/s | 352 m/s | 343 m/s | 290 m/s (table 9) |
-  | ЧС7 + 15 coaches (416 m): brake wave, full service | 252 m/s | 149 m/s | 136 m/s | 120 m/s (§31) |
-  | its release wave in II | 61 m/s | 55 m/s | 51 m/s | 50–70 (teaching material) |
-  | its emergency wave (VI) | 438 m/s | 347 m/s | 320 m/s | 190 m/s (§31) |
+  | | 2026-11-17 | 2026-12-04 | 2026-12-10 | 2026-12-13 | Крылов |
+  |---|---|---|---|---|---|
+  | ВЛ80С + 100 loaded gondolas (1407 m): full service, 90 % of the cylinder at the first / last car | 18.6 / 46.8 s | 19.1 / 44.9 s | 19.6 / 55.4 s | 19.6 / 55.4 s | 18 / 48 s to 0.35 MPa (table 9) |
+  | its brake wave | 299 m/s | 276 m/s | 263 m/s | 263 m/s | 270 m/s (table 9; 290–300 in the literature) |
+  | II after full service: the last car released (< 0.4) | 41 s (the first 32 s) | 42 s | 42.4 s (the first 32.3 s) | 58.2 s (the first 37.5 s) | 60 s to 0.04 MPa |
+  | its release wave | 123 m/s | 116 m/s | 93 m/s | 46 m/s | — |
+  | a step of 0.7, then I: the last car's cylinder starts down (`openrts-coupler-run`, condition 10) | — | — | 13 s | 18 s | 17–20 s (the РЖД's practice) |
+  | its pipe charged from empty in II, 4.5 at the tail | 516 s | 653 s | 752 s | 765 s | — |
+  | a step of 0.3 (V 1.6 s) | the whole train, 0.68–0.75 | the whole train, 0.74 | the whole train, 0.51–0.72 | the whole train, 0.51–0.72 | — |
+  | its emergency wave (VI) | 356 m/s | 352 m/s | 343 m/s | 343 m/s | 290 m/s (table 9) |
+  | ЧС7 + 15 coaches (416 m): brake wave, full service | 252 m/s | 149 m/s | 136 m/s | 136 m/s | 120 m/s (§31) |
+  | its release wave in II | 61 m/s | 55 m/s | 51 m/s | 51 m/s | 50–70 (teaching material) |
+  | its emergency wave (VI) | 438 m/s | 347 m/s | 320 m/s | 320 m/s | 190 m/s (§31) |
 
+  The 2026-12-13 column with the 483 releasing by its ЗК ("Distributor
+  types" below), measured the same way; only the release moved. After a
+  step of 0.7 and I (`openrts-coupler-run --cars 100 --condition 10
+  --scenario release_ok_level`) the last wagon's cylinder starts down at
+  18 s and is under 0.4 at 26 s (13 and 21 s before), the first wagon's
+  at 3.5 and 14.5 s (1 and 11 s). The tail's pipe charges a little slower,
+  the РК and ЗК now taking the pipe's air (from empty to 4.8 at the tail
+  1049 s, 1017 before); after VI the train is released in 82 s (78) and
+  its tail's pipe at 4.5 in 92 s (69: the ЗК empties in an emergency and
+  fills again from the pipe). 20 wagons: II after full service releases
+  the first in 37.8 s and the last in 38.6 s (32.6 and 33.6 before: a
+  fast rise fills the ЗК from the pipe while the РК stays high, and after
+  full service the ЗК has to come up some 0.6 atm first); Т07 (the
+  pipe's continuity check, below) brakes 98 of 100 wagons (91) and is
+  released again at 82 s (62), 20 wagons' at 38 s (34). The ЧС7's 292s
+  are as they were.
   The 2026-12-10 column with the joints, the cars without wear (no
   condition set); the same day without them: 22.9 / 47.0 s, 266 m/s,
   42.5 s, 114 m/s, 675 s, 0.73–0.74, 348 m/s; the ЧС7's 136, 53 and 333
@@ -597,13 +614,31 @@ built, against the proposal below:
   car's file or a mod names one (`ORTSBrakeDistributor`, "Choosing a car's
   distributor" below). 483: РК with its
   0.3 atm/min stability, application at 0.15, quick service, the cylinder
-  by load (3.8 / 3.0 / 1.5 atm over 60 / 35 t); flat mode releases fully
-  on a rise of the pipe of 0.25 over where it stood in lap (Крылов, table
-  9: 0.015–0.03 MPa by the step; a rise while the cylinder still fills,
-  the quick service's dip filling back, releases nothing), or with the pipe
-  back within 0.06 of the РК, and its РК then lets its air into the pipe
-  (charging again from there). Until 2026-11-17 only the pipe back by the
-  РК released, and a 100-car train's tail did not release in II for
+  by load (3.8 / 3.0 / 1.5 atm over 60 / 35 t). Its flat mode releases
+  by its ЗК (2026-12-13; Крылов §32, pp. 153–156): the main piston has
+  the РК (6 l) on one side and the ЗК (5.5 l) on the other, the magistral
+  part's diaphragm the pipe and the ЗК. Braked, the ЗК follows the pipe
+  down. A rise of the pipe 0.15 over the ЗК moves the plunger, which lets
+  the РК into the ЗК (hole 21, 0.6 mm); from 0.15 to 0.3 over it the
+  plunger also opens holes 27 (two of 1 mm), the pipe into the ЗК and the
+  РК into the pipe. The plunger goes back with the ЗК within 0.05 of the
+  pipe (the lap's stability). Once the ЗК is within 0.2 of the РК the main
+  piston goes back: the car releases fully, the two chambers joined. At
+  the head, the pipe rising fast, the ЗК fills from the pipe while the РК
+  stays high; at the tail, the pipe rising slowly, the РК empties into the
+  ЗК and the pipe; the head starts first, the tail later and quicker
+  (Крылов p. 156). A rise held releases fully at 40–48 % of the reduction
+  before it (Крылов: about 40 %; table 9: 0.015–0.03 MPa by the step); a
+  rise of 0.1 releases nothing, nor a rise while the cylinder still fills
+  (the quick service's dip filling back). Released, the РК charges from
+  the pipe and the ЗК follows it through hole 40 (0.65 mm), both with the
+  pipe's air. Until 2026-12-13 a rise of 0.25 over where the pipe stood in
+  lap released fully, whatever the reduction, or the pipe back within 0.06
+  of the РК, and the РК charged without taking the pipe's air: after a
+  step of 0.7 and I a 100-car train's tail started releasing at 12.5 s
+  (in the РЖД's practice 17–20 s), and in II after full service it was
+  released in 42 s (Крылов: 60). Until 2026-11-17 only the pipe back by
+  the РК released, and a 100-car train's tail did not release in II for
   minutes. 292: applies at a fall of 0.25 below its ЗР (Крылов §31: its
   piston moves at a fall of 0.03 MPa and more; a passenger train's first
   step is 0.03–0.04 MPa; 0.10 until 2026-12-04, its brake wave then 250
@@ -1225,7 +1260,9 @@ built, against the proposal below:
   `packs/stock/freight_locomotives.luau`, `docs/scripting.md`); their EP
   flag stays: the locomotive feeds the train's ЭПТ line and its 395
   works it, its own cylinder answers the pipe through the 483 (an ЭВР 305
-  sits on a 292). In VЭ a light 2ТЭ10 with the ЭПТ on brakes only as far
+  sits on a 292). A 394 does not work it (the 2ТЭ10М's «Тормоз поезда
+  усл. 394»: no controller; since 2026-12-13, "openRTS's valve over
+  Brakes.dll" below). In VЭ a light 2ТЭ10 with the ЭПТ on brakes only as far
   as the slow fall of the pipe takes its 483 (about 0.5); Brakes.dll fills
   its cylinder by the ЭПТ too, which a 2ТЭ10М's brake scheme (483 alone)
   does not have; kept so (2026-12-02, after testers asked for RTS's way).
@@ -1524,7 +1561,21 @@ The other two choices take the air after the valve from the model:
   handle of the train brake, the КПТ (`BR_KPTID1`, its states named as its
   395's; Brakes.dll works the pipe from either): the handle moved last sets
   openRTS's valve, the 395 at first. Until 2026-11-16 the КПТ did nothing to
-  it (testers braked by it, the ТЦ empty). The charging pressure is the cab's reducer
+  it (testers braked by it, the ТЦ empty). With openRTS's brakes the
+  handle commands the ЭПТ (III, IV hold; VЭ, V apply) as a 395's
+  controller does (Крылов 1983, §25, pp. 108–110: in VЭ the controller
+  powers the ЭВР's brake valves and the УР goes down slowly as in Va).
+  A 394 has no controller (§24, pp. 98–103: its Va is a service braking
+  at a slow rate of the УР, nothing more). A valve whose hint
+  names the 394 and not the 395 (`trainplugin::valve_is_394`: the ЭП2Д's
+  «394 кран машиниста:», the 2ТЭ10М's, 2ТЭ10У's and 3ТЭ10М's «Тормоз
+  поезда усл. 394») commands no ЭПТ by its handle: its Va lowers the УР
+  at 0.03 atm/s and the cylinders fill only as the ВР answer the pipe;
+  nor does the handle in a cab with a КПТ, which commands the ЭПТ alone,
+  as in Brakes.dll (`CabBrakeControls::valve_ep`, 2026-12-13; testers: the
+  ЭП2Д's 394 in Va with the ЭПТ on filled every cylinder to 3.8 in 6 s,
+  which RTS does not). The ЭПТ's buttons, the КПТ and the train's DLL
+  still command it. The charging pressure is the cab's reducer
   where Brakes.dll names one (`BR_REDID1`, its StateHints "[4.0]" ..
   "[5.9]"; the ВЛ80С's starts at 5.2), else `BR_ZARPRESS`, else 5.0. The
   blocking device усл. 367 (`BR_367ID1`, a KEY switch: 0 the key out, 1

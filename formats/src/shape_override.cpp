@@ -59,6 +59,18 @@ ShapeOverride parse_shape_override(std::string_view text) {
             result.night_textures = node.number(0, 1.0) != 0.0;
             continue;
         }
+        if (node.name == "pickup") {
+            ShapeOverride::Pickup pickup;
+            if (const auto* total = node.child("totalspeed"); total && !total->values.empty())
+                pickup.total_speed = (std::max)(0.0f, static_cast<float>(total->number(0, 0.0)));
+            if (const auto* speeds = node.child("pointspeeds"); speeds && !speeds->values.empty()) {
+                const auto count = static_cast<std::size_t>((std::max)(0.0, speeds->number(0, 0.0)));
+                for (std::size_t i = 0; i < count && 1 + i < speeds->values.size(); ++i)
+                    pickup.point_speeds.push_back((std::max)(0.0f, static_cast<float>(speeds->number(1 + i, 0.0))));
+            }
+            if (pickup.total_speed || !pickup.point_speeds.empty()) result.pickup = std::move(pickup);
+            continue;
+        }
         if (node.name != "primstate" || node.values.empty()) continue;
         const double index = node.number(0, -1.0);
         if (index < 0.0) continue;
@@ -83,6 +95,24 @@ std::string write_shape_override(const ShapeOverride& data) {
         if (state.light_material) {
             std::snprintf(line, sizeof line, " LightMaterial ( %d )", *state.light_material);
             out += line;
+        }
+        out += " )\n";
+    }
+    if (data.pickup && (data.pickup->total_speed || !data.pickup->point_speeds.empty())) {
+        char number[48];
+        out += "\tPickup (";
+        if (data.pickup->total_speed) {
+            std::snprintf(number, sizeof number, " TotalSpeed ( %g )", *data.pickup->total_speed);
+            out += number;
+        }
+        if (!data.pickup->point_speeds.empty()) {
+            std::snprintf(number, sizeof number, " PointSpeeds ( %zu", data.pickup->point_speeds.size());
+            out += number;
+            for (const float speed : data.pickup->point_speeds) {
+                std::snprintf(number, sizeof number, " %g", speed);
+                out += number;
+            }
+            out += " )";
         }
         out += " )\n";
     }

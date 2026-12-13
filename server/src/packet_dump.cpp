@@ -1,5 +1,7 @@
 #include <openrts/server/packet_dump.hpp>
 
+#include <openrts/net/v2/messages.hpp>
+
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -189,6 +191,16 @@ void PacketDump::sent(const ConnectionId connection, const net::Bytes& bytes, co
     if (at < bytes.size()) raw(kind, connection, bytes.data() + at, bytes.size() - at);
 }
 
+void PacketDump::message(const ConnectionId connection, const std::uint32_t type, const net::Bytes& body, const bool incoming) {
+    std::lock_guard lock(mutex_);
+    if (!active_) return;
+    net::Bytes data;
+    net::v2::put_varint(data, type);
+    // A hello's body has a dispatcher's password: its type alone.
+    if (!(incoming && type == static_cast<std::uint32_t>(net::v2::MessageType::hello))) data.insert(data.end(), body.begin(), body.end());
+    raw(incoming ? 7 : 8, connection, data.data(), data.size());
+}
+
 void PacketDump::note(const ConnectionId connection, const std::string_view text) {
     std::lock_guard lock(mutex_);
     if (!active_) return;
@@ -198,6 +210,11 @@ void PacketDump::note(const ConnectionId connection, const std::string_view text
 void DumpingTransport::send(const ConnectionId to, net::Bytes bytes) {
     dump_.sent(to, bytes);
     inner_.send(to, std::move(bytes));
+}
+
+void DumpingTransport::send_message(const ConnectionId to, const std::uint32_t type, net::Bytes body) {
+    dump_.message(to, type, body, false);
+    inner_.send_message(to, type, std::move(body));
 }
 
 void DumpingTransport::close(const ConnectionId to) {

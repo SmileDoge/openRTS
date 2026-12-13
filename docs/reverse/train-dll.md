@@ -838,6 +838,27 @@ without compliance and RTS refuses it too.
   openRTS draws it with the renderer's texture overrides
   (`ModelRenderer::submit(..., TextureOverride)`, a binding per draw and
   texture made when first needed).
+  - **CONFIRMED** (2026-12-13, decompiled) the record: `+0` TexID, `+4`
+    GlobalID (the fourth number), `+8` / `+10` State / SetState, `+12` the
+    old file, `+16` the new, `+20` Change (the third number). The change
+    is made by `0x51514C` (from `GM_TEX_CHANGE` / `GM_TEX_REVERT` in
+    `0x424488`, from the lamp update `0x514630`): it swaps the instance's
+    copy of texture TexID (`0x4BDA8C`, the shape's 16-byte textures at
+    `+100`), and when Change is 1 or 2 calls `0x4AC17C`, which sets (on)
+    or clears (off) flag `0x100` on the instance's copy of every
+    `prim_state` whose texture is TexID (`0x4BDBE0`). The draw
+    (`0x4B042C`) draws a primitive with that flag unlit (shape-rendering.md):
+    while it is on, the new texture is shown at its own brightness, not in
+    the cab's light. So a backlight drawn into the texture glows in a dark
+    cab: the 2ЭС6's gauges (`man.ace` to `manl.ace`), a КЛУБ's keys
+    (`klub_y.ace`), the "texture lighting" of the ТЭП70БС and ЧС4т (every
+    cab image to its `_n` variant). In the lamp update a Change of 2 also
+    follows the night (SetState = night) for the 116-byte objects there;
+    every `TextureChanges` installed says 1 (36 stock folders, 1471
+    changes). openRTS until 2026-12-13 swapped the texture and lit it as
+    the rest (testers: the backlights and the texture lighting dim at
+    night); now `TextureOverride::unlit` draws those primitives with the
+    unlit material, as the night bit (`train_view.cpp`).
 - **CONFIRMED** picking (`0x417114`): a control is a candidate only with
   the eye within its `Radius` of its `Position` (`0x528EA0`). One with an
   animation node is drawn into the stencil, depth-tested against the cab

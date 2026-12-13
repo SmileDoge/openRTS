@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <cstdio>
 #include <ctime>
 #include <exception>
@@ -11,6 +12,7 @@
 #include <openrts/core/user_data.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/net/packages.hpp>
+#include <openrts/net/v2/messages.hpp>
 #include <openrts/server/console.hpp>
 #include <openrts/server/server_log.hpp>
 #include <openrts/ui/text.hpp>
@@ -22,8 +24,8 @@ using ui::trf;
 
 std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, std::string& error, std::vector<std::string>& lines) {
     if (settings.data.empty()) settings.data = core::find_user_data_directory();
-    server_log(trf("starting %s from %s: port %u, places %u, fast positions %s, UDP %s, the server runs trains %s, voice %s, voice records %s",
-                   settings.route.c_str(), core::path_text(settings.root).c_str(), static_cast<unsigned>(settings.port),
+    server_log(trf("starting %s from %s: protocol %d, port %u, places %u, fast positions %s, UDP %s, the server runs trains %s, voice %s, voice records %s",
+                   settings.route.c_str(), core::path_text(settings.root).c_str(), settings.protocol, static_cast<unsigned>(settings.port),
                    static_cast<unsigned>(settings.max_players), settings.fast_positions ? tr("yes") : tr("no"),
                    settings.udp_positions ? tr("yes") : tr("no"), settings.server_runs_trains ? tr("yes") : tr("no"),
                    settings.voice ? tr("yes") : tr("no"), settings.record_voice ? tr("yes") : tr("no")));
@@ -46,8 +48,10 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     if (!route.signal_modes().empty()) lines.push_back(tr("signals: ") + route.signal_modes());
 
     s.tcp_ = std::make_unique<TcpServer>();
+    s.tcp_->set_protocol(settings.protocol);
     if (!s.tcp_->listen(settings.port, error, settings.local)) return nullptr;
     ServerOptions options;
+    options.protocol = settings.protocol == 1 ? 1 : 2;
     options.route_id = core::fold_case(route.route_id());
     options.description = game_description(route.route_id(), settings.season);
     options.season = settings.season;
@@ -100,9 +104,9 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     // The trains the server runs itself load their DLLs from the route's content.
     s.game_->set_content(&route.vfs(), route.route_path(), &route.route_database());
     {
-        // The journal names the signals as the route database does.
-        std::map<std::uint32_t, std::string> names;
-        for (const auto& [name, item] : route.signal_names()) names.emplace(item, name);
+        // The journal names the signals as the route database does (any
+        // item of a named signal object).
+        auto names = route.signal_item_names();
         s.game_->set_signal_namer([names = std::move(names)](const std::uint32_t item) {
             const auto it = names.find(item);
             return it == names.end() ? std::string{} : it->second;
@@ -130,6 +134,8 @@ ServerSession::~ServerSession() {
     server_activity(ServerActivity::saving);
     if (game_ && route_ && settings_.autosave_minutes > 0.0) (void)autosave_placement(*game_, *route_);
     if (game_ && route_ && game_->industry().changes() != industry_saved_) (void)save_industry(*game_, *route_);
+    // Protocol v2's goodbye, a moment to go out before the sockets shut.
+    if (game_ && game_->farewell() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(200));
     game_.reset();
     if (dump_) dump_->stop("server stopped");
     if (tcp_) tcp_->stop();
@@ -175,6 +181,17 @@ void ServerSession::step(const double now) {
             break;
         case NetEvent::Kind::note:
             server_log(trf("connection %u: %s", static_cast<unsigned>(event.connection), event.why.c_str()));
+            break;
+        case NetEvent::Kind::message:
+            dump_->message(event.connection, event.type, event.body, true);
+            server_activity(ServerActivity::package, event.connection, 0, static_cast<std::uint32_t>(event.body.size()));
+            try {
+                game_->received_message(event.connection, event.type, event.body);
+            } catch (const std::exception& e) {
+                game_->log_line(trf("error in message %u %s (%zu bytes) from connection %u: %s", static_cast<unsigned>(event.type),
+                                    std::string(net::v2::message_name(event.type)).c_str(), event.body.size(),
+                                    static_cast<unsigned>(event.connection), e.what()));
+            }
             break;
         }
     }

@@ -326,6 +326,68 @@ void ept() {
     check(cut.out.ep_command == EpCommand::release, "a valve cut off does not command the ЭПТ");
 }
 
+// A 394 has no controller (Крылов 1983, §24, §25): with the ЭПТ on its Va
+// lowers the УР slowly and commands no ЭПТ; its V, IV, III none either (the
+// ЭП2Д's 394 in Va filled every cylinder by the ЭПТ, testers 2026-12-13).
+// The cylinders then fill only as the ВР answer the pipe. The 395's VЭ and
+// V still apply it.
+void ept_valve394() {
+    Rig rig(5.0f);
+    rig.controls.ep_on = true;
+    rig.controls.valve_ep = false;
+    rig.controls.valve = ValvePosition::ep_service;
+    std::vector<std::uint16_t> sounds;
+    for (float t = 0.0f; t < 5.0f - 1e-4f; t += dt) {
+        rig.out = step_cab_brakes(rig.state, rig.controls, rig.air, rig.numbers, dt);
+        if (rig.out.equalising >= 0.0f) rig.air.pipe = rig.out.equalising;
+        sounds.insert(sounds.end(), rig.out.sounds.begin(), rig.out.sounds.end());
+    }
+    check(rig.out.systems == 3 && rig.out.ep_command == EpCommand::release && rig.out.ep_value >= 0.0f && rig.out.ep_value < 0.01f,
+          "the 394 in Va, the ЭПТ on: no ЭПТ: " + std::to_string(rig.out.ep_value));
+    check(rig.out.ep_own_command == EpCommand::release && rig.out.ep_own_value < 0.01f, "the 394 in Va: the car's own ЭПТ released too");
+    check(rig.out.lamp_ep_on && !rig.out.lamp_ep_hold && !rig.out.lamp_ep_brake, "the 394 in Va: lamp О only");
+    check(near(rig.out.ep_volts, 50.0f) && near(rig.out.ep_amps, 0.0f), "the 394 in Va: 50 V, no current");
+    check(std::count(sounds.begin(), sounds.end(), std::uint16_t{134}) == 0, "the 394 in Va: no ЭПТ applying sound (134)");
+    check(near(rig.out.equalising, 5.0f - 0.03f * 5.0f, 0.02f),
+          "the 394 in Va still lowers the УР at 0.03 atm/s: " + std::to_string(rig.out.equalising));
+    rig.controls.valve = ValvePosition::service;
+    rig.run(dt);
+    check(rig.out.ep_command == EpCommand::release && !rig.out.lamp_ep_brake, "the 394 in V: no ЭПТ");
+    rig.controls.valve = ValvePosition::lap_feed;
+    rig.run(dt);
+    check(rig.out.ep_command == EpCommand::release && !rig.out.lamp_ep_hold, "the 394 in IV: no ЭПТ hold");
+    rig.controls.valve = ValvePosition::lap;
+    rig.run(dt);
+    check(rig.out.ep_command == EpCommand::release && !rig.out.lamp_ep_hold, "the 394 in III: no ЭПТ hold");
+    // The buttons, the КПТ and the train's DLL still command it, the
+    // lamps and gauges as commanded.
+    rig.controls.valve = ValvePosition::running;
+    rig.controls.ep_apply_button = true;
+    rig.run(dt);
+    check(rig.out.ep_command == EpCommand::apply && rig.out.lamp_ep_brake && !rig.out.lamp_ep_hold, "the 394: the apply button applies, lamp Т");
+    check(near(rig.out.ep_volts, 40.0f) && near(rig.out.ep_amps, 5.0f), "the 394: the apply button: 40 V, 5 A");
+    rig.controls.ep_apply_button = false;
+    rig.controls.ep_hold_controller = true;
+    rig.run(dt);
+    check(rig.out.ep_command == EpCommand::hold && rig.out.lamp_ep_hold && !rig.out.lamp_ep_brake, "a КПТ's hold, the handle not commanding: lamp П");
+    check(near(rig.out.ep_volts, 40.0f) && near(rig.out.ep_amps, 4.0f), "a КПТ's hold: 40 V, 4 A");
+    rig.controls.ep_apply_controller = true;
+    rig.run(dt);
+    check(rig.out.ep_command == EpCommand::apply && rig.out.lamp_ep_brake, "a КПТ's apply, the handle not commanding");
+    rig.controls.ep_hold_controller = rig.controls.ep_apply_controller = false;
+    rig.run(10.0f);
+    check(rig.out.ep_command == EpCommand::release && rig.out.ep_value < 0.01f && near(rig.out.ep_volts, 50.0f), "let go: released, 50 V");
+    // The 395 (its controller): VЭ and V apply the ЭПТ, as before.
+    for (const auto position : {ValvePosition::ep_service, ValvePosition::service}) {
+        Rig v395(5.0f);
+        v395.controls.ep_on = true;
+        v395.controls.valve = position;
+        v395.run(1.0f);
+        check(v395.out.ep_command == EpCommand::apply && v395.out.lamp_ep_brake && v395.out.ep_value > 0.5f,
+              std::string("the 395 in ") + (position == ValvePosition::service ? "V" : "VЭ") + ": the ЭПТ applies");
+    }
+}
+
 void independent() {
     // The 254 (BR_FLIPCABS 1, I first): III .. VI give 1 .. 4 atm.
     for (int s = 2; s <= 5; ++s) {
@@ -832,6 +894,7 @@ int main() {
     valve();
     sounds();
     ept();
+    ept_valve394();
     independent();
     gauges();
     positions();

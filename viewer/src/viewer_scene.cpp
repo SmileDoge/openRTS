@@ -66,6 +66,7 @@
 #include "exit_codes.hpp"
 #include "players_panel.hpp"
 #include "cargo_view.hpp"
+#include "object_bounds.hpp"
 #include "crossing_view.hpp"
 #include "retarder_sounds.hpp"
 #include "speed_post_view.hpp"
@@ -79,6 +80,7 @@
 #include "net_session.hpp"
 #include "chat_window.hpp"
 #include "console_bell.hpp"
+#include "radio_call.hpp"
 #include "console_panel.hpp"
 #include "activity_view.hpp"
 #include "train_view.hpp"
@@ -561,6 +563,7 @@ public:
                 track_control_->set_signal_names([signals = signals_.get()](const std::uint32_t object) {
                     return signals->object_name(object);
                 });
+                track_control_->set_signal_head_names([signals = signals_.get()](const std::uint32_t head) { return signals->head_name(head); });
             }
             // Signals beyond a routed train's reserved way stay at danger.
             if (signals_) {
@@ -963,8 +966,10 @@ public:
         if (input.editor && track_ && !editor_map_) {
             editor_map_ = std::make_unique<TrackControl>(track_->network(), origin_);
             editor_map_->set_editor_tab();
-            if (signals_)
+            if (signals_) {
                 editor_map_->set_signal_names([signals = signals_.get()](const std::uint32_t object) { return signals->object_name(object); });
+                editor_map_->set_signal_head_names([signals = signals_.get()](const std::uint32_t head) { return signals->head_name(head); });
+            }
         }
         if (editor_map_) {
             if (const auto teleport = editor_map_->take_teleport()) {
@@ -982,6 +987,11 @@ public:
         if (input.toggle_track_control && track_control_) track_control_->toggle();
         if (input.signal_names) signal_names_ = !signal_names_;
         if (input.place_names) place_names_ = !place_names_;
+        if (input.object_bounds) {
+            object_bounds_ = !object_bounds_;
+            if (train_) train_->say(object_bounds_ ? tr("Object bounds and loading zones: shown (Ctrl+Num*)")
+                                                   : tr("Object bounds and loading zones: hidden (Ctrl+Num*)"));
+        }
         cab_labels_ = input.cab_labels;
         // The map editor: its Edit tab or not, its helper lines; the
         // inspector docked in it, always open.
@@ -2755,6 +2765,12 @@ public:
         ImGui::SameLine();
         ImGui::Checkbox(tr("Signal names (Ctrl+F7)"), &signal_names_);
         {
+            // RTS's Ctrl+Num*: for checking a route (object_bounds.hpp).
+            const char* label = tr("Object bounds and loading zones (Ctrl+Num*)");
+            ui::same_line_if_fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x);
+            ui::wrapped_checkbox(label, &object_bounds_);
+        }
+        {
             bool tape_open = tape_view_.is_open();
             if (ImGui::Checkbox(tr("Speed recorder tape (Ctrl+F9)"), &tape_open)) tape_view_.toggle();
         }
@@ -2792,6 +2808,15 @@ public:
         // The chat and the radio, the players' and the dispatcher's.
         if (net_ && !net_->down()) {
             check_route_build();
+            // The radio call's sound, once (radio_call.hpp: a mod's, the
+            // locomotives' radio station's, else made).
+            if (audio_ && !chat_.has_call_sound()) {
+                std::string from;
+                chat_.set_call_sound(radio_call_sound(content_.vfs(), &from));
+                std::cout << (from.empty() ? std::string(tr("radio call: no call tone in the installation, openRTS's own"))
+                                           : trf("radio call: the call tone %s", from.c_str()))
+                          << std::endl;
+            }
             chat_.frame(*net_, audio_, origin_);
         }
         if (net_ && net_->console() && train_) console_panel_.draw(*net_, *train_, track_control_.get(), *content_.vfs());
@@ -2809,7 +2834,11 @@ public:
                 }
                 (void)audio_->play(approach_bell_, audio::VoicePlayback::once, audio::VoiceSpace::flat);
             }
-            console_panel_.notices(track_control_.get(), signals_ ? signals_->system() : nullptr);
+            // The radio calls the chat heard: notices too, a click on one
+            // the map to the caller's train.
+            for (const auto& c : chat_.take_calls())
+                console_panel_.radio_call(radio_caller_text(c), c.train != 0 ? net_->view_train(c.train) : 0);
+            console_panel_.notices(track_control_.get(), signals_ ? signals_->system() : nullptr, train_.get());
         }
         if (net_ && !net_->console() && train_) {
             if (draw_players_section(*net_, *train_, camera.eye(), origin_, player_names_)) {
@@ -3966,8 +3995,17 @@ private:
         if (train_) train_->collect_cab_labels(labels, last_eye_, cab_labels_);
         // The other players of a network game, where their cameras are.
         if (net_ && !net_->console() && player_names_) collect_player_labels(*net_, labels, last_eye_, origin_, 3000.0f);
+        // Ctrl+Num*: the objects' bounds and the pickups' loading zones.
+        if (object_bounds_ && streamer_ && library_) {
+            if (!bounds_view_) bounds_view_ = std::make_unique<ObjectBoundsView>(content_.vfs());
+            const auto zones = cargo_ ? cargo_->zones(last_eye_, object_bounds_range) : std::vector<PickupZone>{};
+            simulation::TrackNetwork* network = track_ ? &const_cast<TrackView&>(*track_).network() : nullptr;
+            bounds_view_->collect(streamer_->visible_instances(), *library_, zones, network, origin_, last_eye_, object_bounds_range,
+                                  lines, labels);
+        }
         draw_world_lines(lines);
         draw_world_labels(std::move(labels));
+        if (object_bounds_ && bounds_view_) bounds_view_->draw_legend(object_bounds_range);
     }
 
     // Lines of the scene: drawn in this frame's scene pass when the wide-line
@@ -4112,6 +4150,12 @@ private:
     const ViewerCamera* editor_other_camera_ = nullptr; // the tab not shown's camera (window_viewer's, lives on)
     mutable bool signal_names_ = false; // Ctrl+F7
     mutable bool place_names_ = false;  // F7
+    // Ctrl+Num* (RTS's): the objects' bounds and the pickups' loading zones
+    // within object_bounds_range m of the eye (object_bounds.hpp).
+    // OPENRTS_OBJECT_BOUNDS=1: shown from the start (a check's capture).
+    mutable bool object_bounds_ = std::getenv("OPENRTS_OBJECT_BOUNDS") != nullptr;
+    mutable std::unique_ptr<ObjectBoundsView> bounds_view_;
+    static constexpr float object_bounds_range = 500.0f;
     bool signal_names_set_ = false;     // the F4 panel has the signals' names
     // The other players' names over the world (a network game).
     mutable bool player_names_ = remembered("player_names").value_or("1") != "0";

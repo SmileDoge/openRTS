@@ -48,6 +48,7 @@ struct PlacementCar {
     std::u16string file; // "folder\\name.eng", under TRAINS/TRAINSET
     std::string shoes;   // "front,rear" by formats::brake_shoe_name, empty: the car's own
     Bytes cargo;         // its loads: car_cargo's (0x461C) body past the train and the car, empty: none kept
+    std::uint64_t id{};  // its lasting number on the server (protocol v2, "id" line), 0: none kept
     [[nodiscard]] std::uint8_t chocks() const noexcept { return static_cast<std::uint8_t>((flags >> 8) & 3u); }
 };
 

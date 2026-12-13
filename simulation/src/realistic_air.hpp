@@ -56,7 +56,8 @@ struct AirCar {
     // ЭВР 305: its РК and the switching valve's side (DistributorState).
     float ep_chamber{};
     bool ep_side = false;
-    float pipe_low{}; // 483: the pipe's lowest while braking
+    float spool = -1.0f;  // 483: its ЗК (DistributorState::spool; < 0: from the pipe at the next step)
+    bool plunger = false; // 483: DistributorState::plunger
     // A driver's valve in I (direct_rise_mpa): s it has been held there
     // (< 0: not in I) and the pipe at the engine as it went there. Not
     // saved: a second or two's.

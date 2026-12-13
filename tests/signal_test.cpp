@@ -1,12 +1,17 @@
 // Signals: the RTS script compiler (text assembly as RTS writes it), the VM
 // rules, and the signal system on a synthetic track with a train.
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include <openrts/core/installation.hpp>
+#include <openrts/core/vfs.hpp>
+#include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/rolling_stock.hpp>
+#include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/signal_script.hpp>
@@ -441,13 +446,303 @@ void test_dispatched() {
     check(!system.dispatched() && system.ahead(train).valid, "off: the trains' chains again");
 }
 
+// A mast of two heads before a junction, one per way out (their links): a
+// held aspect only the other way's head has goes to the set way's head as
+// its nearest more restrictive one, the other way's head dark (testers
+// 2026-12-12: CLEAR_2 asked, the main track's head went green and the side
+// track's set route dark).
+void test_hold_on_the_set_way() {
+    // end 4 - [1: 1000 m, the mast at 500 m] - junction 2 - main [3] / side [5] - ends 6, 7.
+    const std::string database =
+        "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 7\n"
+        "TrackNode ( 1 TrVectorNode ( TrVectorSections ( 2 1 0 0 0 0 1 1 00 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 00 0 0 0 0 500 0 0 0 ) "
+        "TrItemRefs ( 2 TrItemRef ( 0 ) TrItemRef ( 1 ) ) ) TrPins ( 1 1 TrPin ( 4 1 ) TrPin ( 2 1 ) ) )\n"
+        "TrackNode ( 2 TrJunctionNode ( 0 7 0 ) UiD ( 0 0 9 0 0 0 0 0 1000 0 0 0 ) TrPins ( 1 2 TrPin ( 1 0 ) TrPin ( 3 1 ) TrPin ( 5 1 ) ) )\n"
+        "TrackNode ( 3 TrVectorNode ( TrVectorSections ( 1 1 0 0 0 0 1 1 00 0 0 0 0 1000 0 0 0 ) ) TrPins ( 1 1 TrPin ( 2 0 ) TrPin ( 6 1 ) ) )\n"
+        "TrackNode ( 4 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 1 ) ) )\n"
+        "TrackNode ( 5 TrVectorNode ( TrVectorSections ( 1 1 0 0 0 0 1 1 00 0 0 5 0 1000 0 0 0 ) ) TrPins ( 1 1 TrPin ( 2 0 ) TrPin ( 7 1 ) ) )\n"
+        "TrackNode ( 6 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 3 0 ) ) )\n"
+        "TrackNode ( 7 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 5 0 ) ) )\n"
+        ") TrItemTable ( 2\n"
+        "SignalItem ( TrItemId ( 0 ) TrItemSData ( 500 00000002 ) TrSignalType ( 00000000 0 0 TestHead ) TrSignalDirs ( 1 TrSignalDir ( 2 0 0 0 ) ) )\n"
+        "SignalItem ( TrItemId ( 1 ) TrItemSData ( 500 00000002 ) TrSignalType ( 00000000 0 0 TestSide ) TrSignalDirs ( 1 TrSignalDir ( 2 0 1 0 ) ) )\n"
+        ") )\n";
+    const std::string sections = "SIMISA@@@@@@@@@@JINX0T0t______\nTrackSections ( 1\n"
+                                 "    TrackSection ( 1 SectionSize ( 1.5 500 ) )\n)\nTrackShapes ( 0 )\n";
+    auto library = formats::parse_track_sections(sections);
+    auto db = formats::parse_track_database(database);
+    check(library.ok() && db.ok(), "the junction track parses");
+    if (!library.ok() || !db.ok()) return;
+    simulation::TrackNetwork network(std::move(db), std::move(library));
+    const std::string config_text = R"(SIMISA@@@@@@@@@@JINX0G0t______
+LightsTab ( 1 LightsTabEntry ( "Red Light" colour ( 255 255 0 0 ) ) )
+SignalTypes ( 2
+	SignalType ( "TestHead"
+		SignalFnType ( NORMAL )
+		SignalLights ( 1 SignalLight ( 0 "Red Light" Position ( 0 3 0 ) Radius ( 0.1 ) ) )
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "No" )
+			SignalDrawState ( 1 "Yellow" DrawLights ( 1 DrawLight ( 0 ) ) )
+			SignalDrawState ( 2 "Green" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP "No" )
+			SignalAspect ( APPROACH_1 "Yellow" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+	SignalType ( "TestSide"
+		SignalFnType ( NORMAL )
+		SignalLights ( 1 SignalLight ( 0 "Red Light" Position ( 0 2 0 ) Radius ( 0.1 ) ) )
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "No" )
+			SignalDrawState ( 1 "Yellow" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP "No" )
+			SignalAspect ( APPROACH_1 "Yellow" )
+		)
+	)
+)
+SignalShapes ( 1
+	SignalShape ( "test.s" "Test" SignalSubObjs ( 2
+		SignalSubObj ( 0 "HEAD1" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "TestHead" ) )
+		SignalSubObj ( 1 "HEAD2" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "TestSide" ) ) ) )
+)
+ScriptFiles ( ScriptFile ( sigscr.dat ) )
+)";
+    auto config = std::make_shared<formats::SignalConfig>(formats::parse_signal_config(config_text));
+    check(config->ok(), "the two-head sigcfg: " + config->error);
+    auto scripts = std::make_shared<formats::SignalScriptFile>(formats::compile_signal_scripts(test_scripts, config.get()));
+    std::vector<formats::WorldObjectPlacement> signals;
+    formats::WorldObjectPlacement placement{.kind = formats::WorldObjectKind::signal, .uid = 0, .shape_file = "test.s"};
+    placement.signal_units.push_back({.sub_object = 0, .track_item = 0});
+    placement.signal_units.push_back({.sub_object = 1, .track_item = 1});
+    signals.push_back(placement);
+    simulation::SignalSystem system(network, config, scripts, signals);
+    system.set_dispatched(true);
+    check(system.heads().size() == 2 && system.unit_count() == 1 && system.heads()[0].links.size() == 1 && system.heads()[1].links.size() == 1,
+          "one unit of two heads, one link each");
+    if (system.heads().size() != 2 || system.unit_count() != 1) return;
+    {
+        auto head = system.heads()[0];
+        head.draw_state = 0.0f;
+        const bool no_dark = simulation::head_dark(head);
+        head.draw_state = 1.0f;
+        check(no_dark && !simulation::head_dark(head), "a draw state without lights (\"No\") dark, one with a light not");
+    }
+
+    // The side way set: CLEAR_2, which only the main way's head has, goes
+    // to the side head as APPROACH_1.
+    check(network.throw_junction(2, 1), "the junction set to the side way");
+    system.update({}, simulation::train_step);
+    system.hold_aspect(0, SignalAspect::clear_2, true);
+    const auto& main = system.heads()[0];
+    const auto& side = system.heads()[1];
+    check(side.aspect() == SignalAspect::approach_1 && side.draw_state == 1.0f && !simulation::head_dark(side),
+          "the side way set: its head shows APPROACH_1, the nearest it has to CLEAR_2");
+    check(main.draw_state < 0.0f && simulation::head_dark(main), "the main way's head dark, not green");
+    check(system.unit_aspect(0) == SignalAspect::approach_1, "the unit's aspect is the one shown");
+
+    // The main way set: its own head takes CLEAR_2.
+    check(network.throw_junction(2, 0), "the junction set to the main way");
+    system.update({}, simulation::train_step);
+    system.hold_aspect(0, SignalAspect::clear_2, true);
+    check(system.heads()[0].aspect() == SignalAspect::clear_2 && system.heads()[0].draw_state == 2.0f && system.heads()[1].draw_state < 0.0f,
+          "the main way set: its head green, the side head dark");
+}
+
+// Two masts on a straight track along +z, 37 m apart, each with heads of
+// both ways at one place, as Uspensk's depot signals stand: the white
+// marker of the other way (way 0, items 0-1 and 4-5) first in TrItemRefs,
+// then the shunting signal (way 1, items 2-3 and 6-7). The first mast at
+// 600 m, the second at 637 m.
+std::unique_ptr<simulation::TrackNetwork> two_way_track() {
+    std::string placements;
+    for (int i = 0; i < 3; ++i) placements += "1 0 0 0 0 1 1 00 0 0 0 0 " + std::to_string(i * 500.0) + " 0 0 0 ";
+    std::string refs, items;
+    for (int i = 0; i < 8; ++i) {
+        const std::string at = i < 4 ? "600" : "637";
+        const std::string way = i % 4 < 2 ? "0" : "1";
+        refs += "TrItemRef ( " + std::to_string(i) + " ) ";
+        items += "SignalItem ( TrItemId ( " + std::to_string(i) + " ) TrItemSData ( " + at + " 00000002 ) TrItemRData ( 0 0 " + at +
+                 " 0 0 ) TrSignalType ( 00000000 " + way + " 0 TestHead ) )\n";
+    }
+    const std::string database = "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 3\n"
+                                 "TrackNode ( 1 TrVectorNode ( TrVectorSections ( 3 " + placements + ") TrItemRefs ( 8 " + refs +
+                                 ") ) TrPins ( 1 1 TrPin ( 2 1 ) TrPin ( 3 1 ) ) )\n"
+                                 "TrackNode ( 2 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 1 ) ) )\n"
+                                 "TrackNode ( 3 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 0 ) ) )\n"
+                                 ") TrItemTable ( 8\n" + items + ") )\n";
+    const std::string sections = "SIMISA@@@@@@@@@@JINX0T0t______\nTrackSections ( 1\n"
+                                 "    TrackSection ( 1 SectionSize ( 1.5 500 ) )\n)\nTrackShapes ( 0 )\n";
+    auto library = formats::parse_track_sections(sections);
+    auto db = formats::parse_track_database(database);
+    if (!library.ok() || !db.ok()) return nullptr;
+    return std::make_unique<simulation::TrackNetwork>(std::move(db), std::move(library));
+}
+
+formats::RouteSignalUnit route_unit(const double z, const std::string& name) {
+    return {.position = {.tile_x = 0, .tile_z = 0, .x = 0.0, .y = 0.0, .z = z}, .items = 2, .name = name};
+}
+
+// The signals' names (2026-12-13, testers on Uspensk: М26 shown at М28's
+// mast, М28 at М30's). rts_server.exe's objects are a place and a way; the
+// second way's object of a mast is kept 20 m along the track (from the
+// first 5 m step within 2.6 m of it), and the route database's SignalUnit
+// stands there. Matched by the TDB items' own places and else the nearest
+// item, such a name went to the next mast, nearer than its own.
+void test_signal_names() {
+    auto network = two_way_track();
+    check(network != nullptr, "the two masts' track builds");
+    if (!network) return;
+    const auto objects = simulation::rts_signal_objects(network->database());
+    check(objects.size() == 4 && objects[0].items == std::vector<std::uint32_t>{0, 1} && !objects[0].moved &&
+              objects[1].items == std::vector<std::uint32_t>{2, 3} && objects[1].moved && objects[2].items == std::vector<std::uint32_t>{4, 5} &&
+              !objects[2].moved && objects[3].items == std::vector<std::uint32_t>{6, 7} && objects[3].moved,
+          "an object per place and way, the second way's moved");
+    if (objects.size() != 4) return;
+    std::vector<std::optional<simulation::TrackPoint>> places(objects.size());
+    for (std::size_t o = 0; o < objects.size(); ++o) places[o] = simulation::rts_object_place(*network, objects[o], network.get());
+    const auto z_of = [&](const std::size_t o) { return places[o] ? places[o]->z : -1.0; };
+    check(std::abs(z_of(0) - 600.0) < 0.01 && std::abs(z_of(1) - 620.0) < 0.01 && std::abs(z_of(2) - 637.0) < 0.01 &&
+              std::abs(z_of(3) - 655.0) < 0.01,
+          "places: 600, moved 620; 637, moved from the 635 m step to 655");
+
+    // The file as rts_server.exe writes it: a unit per object, in order,
+    // the shunting signals named.
+    formats::RouteDatabase database;
+    database.signal_units = {route_unit(600.0, ""), route_unit(620.0, "М26"), route_unit(637.0, ""), route_unit(655.0, "М28")};
+
+    // The old rule (formats::match_signal_units, path-check's statistics
+    // now): neither name at its place, М26 takes the second mast's item 17 m
+    // off, М28 the next one there; the first mast has none.
+    const auto old = formats::match_signal_units(network->database(), database);
+    check(old.contains(4) && old.at(4) == 1 && old.contains(5) && old.at(5) == 3 && !old.contains(2) && !old.contains(3),
+          "the old rule: М26 and М28 both on the second mast");
+
+    const auto records = simulation::rts_signal_records(objects, places, database);
+    check(records == std::vector<std::int32_t>{0, 1, 2, 3}, "0x449C68: each unit on the object of its index, standing at its place");
+    const auto named = simulation::rts_signal_name_items(*network, database, network.get());
+    check(named.size() == 4 && named[0].empty() && named[1] == std::vector<std::uint32_t>{2, 3} && named[2].empty() &&
+              named[3] == std::vector<std::uint32_t>{6, 7},
+          "М26 on the first mast's shunting signal, М28 on the second's");
+    const auto names = simulation::rts_signal_names(*network, database, network.get());
+    check(names.size() == 4 && names.at(2) == "М26" && names.at(3) == "М26" && names.at(6) == "М28" && names.at(7) == "М28",
+          "the names by item: every item of the object");
+
+    // A unit standing a little off the computed place (under 3 m) keeps its
+    // object; one 25 m off gets none, never the neighbour's.
+    {
+        auto off = database;
+        off.signal_units[3].position.z = 656.0;
+        const auto off_records = simulation::rts_signal_records(objects, places, off);
+        const auto off_named = simulation::rts_signal_name_items(*network, off, network.get());
+        check(off_records[3] == -1 && off_named.size() == 4 && off_named[3] == std::vector<std::uint32_t>{6, 7},
+              "1 m off: not RTS's match, openRTS's within 3 m");
+        off.signal_units[3].position.z = 680.0;
+        const auto far_named = simulation::rts_signal_name_items(*network, off, network.get());
+        check(far_named.size() == 4 && far_named[3].empty() && far_named[1] == std::vector<std::uint32_t>{2, 3}, "25 m off: no object");
+    }
+
+    // The world's two masts, their shunting heads first as on Uspensk: the
+    // server's units are these objects, and each mast's name its own.
+    auto config = std::make_shared<formats::SignalConfig>(formats::parse_signal_config(test_config));
+    auto scripts = std::make_shared<formats::SignalScriptFile>(formats::compile_signal_scripts(test_scripts, config.get()));
+    std::vector<formats::WorldObjectPlacement> signals;
+    for (std::uint32_t mast = 0; mast < 2; ++mast) {
+        formats::WorldObjectPlacement placement{.kind = formats::WorldObjectKind::signal, .uid = mast, .shape_file = "test.s"};
+        for (const std::uint32_t k : {2u, 3u, 0u, 1u}) placement.signal_units.push_back({.sub_object = 0, .track_item = mast * 4 + k});
+        signals.push_back(placement);
+    }
+    simulation::SignalSystem system(*network, config, scripts, signals);
+    system.set_dispatched(true);
+    const auto unit_z = [&](const std::uint32_t u) {
+        const auto at = system.unit_places(u);
+        return at.empty() ? -1.0 : at.front().z;
+    };
+    check(system.unit_count() == 4 && system.unit_items(1) == std::vector<std::uint32_t>{2, 3} &&
+              system.unit_items(3) == std::vector<std::uint32_t>{6, 7} && std::abs(unit_z(1) - 620.0) < 0.01 && std::abs(unit_z(3) - 655.0) < 0.01,
+          "the server's units are rts_signal_objects', the moved ones at their place");
+    check(simulation::signal_object_name(system, 0, names) == "М26" && simulation::signal_object_name(system, 1, names) == "М28",
+          "each mast named by its own heads");
+    auto both = names;
+    both[0] = "Н";
+    check(simulation::signal_object_name(system, 0, both) == "М26 / Н", "a mast named both ways: both names");
+}
+
+// Uspensk (content, when installed): the depot of Успенская-II, where М26
+// showed at М28's mast and М28 at М30's, and Озёрное-II's М3, a mast with
+// the other way's white marker on it (testers 2026-12-13). Each name on the
+// shunting signal of its own mast, as rts_server.exe's console shows them.
+void test_uspensk_names(const std::filesystem::path& root) {
+    if (!std::filesystem::is_directory(root / "ROUTES" / "Uspensk_RTS")) {
+        std::cout << "Uspensk_RTS not installed: its signal names not checked\n";
+        return;
+    }
+    core::Vfs vfs;
+    core::mount_installation(vfs, root, core::load_installation_config(root));
+    vfs.build_index();
+    const auto route = core::VirtualPath::parse("ROUTES/Uspensk_RTS");
+    std::string error;
+    auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+    check(network != nullptr, "Uspensk's track loads: " + error);
+    if (!network) return;
+    const auto database = formats::load_route_database(vfs, *route);
+    check(database.ok() && !database.signal_units.empty(), "Uspensk's route database: " + database.error);
+    const auto named = simulation::rts_signal_name_items(*network, database, network.get());
+    std::size_t names = 0, found = 0;
+    for (std::size_t u = 0; u < database.signal_units.size(); ++u) {
+        if (database.signal_units[u].name.empty()) continue;
+        ++names;
+        if (u < named.size() && !named[u].empty()) ++found;
+    }
+    std::cout << "Uspensk: " << found << " of " << names << " named signal units on their signal objects\n";
+    check(names > 0 && found * 100 >= names * 98, "Uspensk: the named units on their objects");
+    // The unit (tile, its Position's x and z) and where its object's first
+    // item stands (x, z, its way).
+    struct Expected {
+        const char* name;
+        int tile_x, tile_z;
+        double unit_x, unit_z, x, z;
+        std::uint32_t way;
+    };
+    const Expected expected[] = {
+        {"М24", -4678, 15582, 1006.5888, -417.0586, 1010.85, -436.208, 1},
+        {"М26", -4678, 15582, 1006.5688, -367.0586, 1010.85, -386.3008, 1},
+        {"М28", -4678, 15582, 1023.0437, -352.6370, 1023.05, -372.018, 1},
+        {"М3", -4683, 15558, 861.8759, -970.1282, 852.4747, -990.306, 1},
+    };
+    const auto& items = network->database().items;
+    for (const auto& e : expected) {
+        bool on_its_own = false;
+        for (std::size_t u = 0; u < database.signal_units.size(); ++u) {
+            const auto& unit = database.signal_units[u];
+            if (unit.name != e.name || unit.position.tile_x != e.tile_x || unit.position.tile_z != e.tile_z ||
+                std::abs(unit.position.x - e.unit_x) > 0.01 || std::abs(unit.position.z - e.unit_z) > 0.01)
+                continue;
+            if (u < named.size() && !named[u].empty() && named[u].front() < items.size()) {
+                const auto& item = items[named[u].front()];
+                on_its_own = item.tile_x == e.tile_x && item.tile_z == e.tile_z && std::abs(item.x - e.x) < 0.1 && std::abs(item.z - e.z) < 0.1 &&
+                             item.signal_direction == e.way;
+            }
+            break;
+        }
+        check(on_its_own, std::string("Uspensk: ") + e.name + " on its own mast's shunting signal");
+    }
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char* argv[]) {
     test_compiler();
     test_system();
     test_modes();
     test_dispatched();
+    test_hold_on_the_set_way();
+    test_signal_names();
+    // With an installation (openrts.content.signal_names): Uspensk's names.
+    if (argc > 1) test_uspensk_names(argv[1]);
     if (failures == 0) std::cout << "signal tests passed\n";
     return failures == 0 ? 0 : 1;
 }

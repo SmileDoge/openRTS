@@ -477,6 +477,25 @@ scenarios run with Brakes.dll and with openRTS side by side
      reads and no longer keeps it. `openrts-train-check <root>
      --brakes-survey` lists every family and why "without Brakes.dll"
      leaves it loaded (`trainplugin::brakes_dll_kept_reason`).
+   - 2026-12-13: the driver's valve's handle commands the ЭПТ (III, IV
+     hold; VЭ, V hold and apply) only as a 395's controller does
+     (`CabBrakeControls::valve_ep`). A valve whose cab hint names the 394
+     and not the 395 (`trainplugin::valve_is_394`: the ЭП2Д's «394 кран
+     машиниста:», the 2ТЭ10М's, 2ТЭ10У's and 3ТЭ10М's «Тормоз поезда усл.
+     394») has no controller (Крылов 1983, §24, pp. 98–103; §25, pp.
+     108–110): its Va only lowers the УР at 0.03 atm/s, its V, IV and III
+     work the pipe alone. And in a cab with a КПТ (`BR_KPTID`) the handle
+     commands none of it, the КПТ does, as in Brakes.dll
+     (`docs/reverse/brakes-dll.md` §10). The buttons, the КПТ and the
+     train's DLL still command the ЭПТ; the lamps and the voltmeter and
+     ammeter then show what it is commanded. Testers: the ЭП2Д's 394 in Va
+     with the ЭПТ on filled every cylinder to 3.8 in 6 s (in RTS it does
+     not); now the cylinders fill only as the ВР answer the pipe
+     (`openrts.content.ep2d_394_va`). The 395's VЭ and V still apply the
+     ЭПТ. On the 2ТЭ10М, 2ТЭ10У and 3ТЭ10М (no КПТ in the cab)
+     Brakes.dll's handle gives the ЭПТ its commands by the rule above, so
+     under RTS their 394 in Va applies it (not measured); openRTS's brakes
+     follow the 394 there too.
    - Every other parameter the installation gives Brakes.dll is read by
      openRTS's devices (the brakes' `understood()` rules over every
      `.eng`).
@@ -669,7 +688,7 @@ Their recordings (the approach to a signal, К282) are not posted yet.
 | The МП key on З or Ж: the shunting mode, no Б needed first | on Б only. openRTS's since 2026-12-05: on Б, Ж and З, standing |
 | The КЛУБ block's подтяг, отпр, ОС and К20 keys work as the САУТ block's | `KLUB_BSPID`, `KLUB_BSOID`, `KLUB_BSKID` as САУТ's подтяг, отпр, К20; its ОС did nothing. openRTS's since 2026-12-05: all four (`KLUB_BSCID` the ОС) |
 | The acceleration with its sign, + speeding up the way the cab faces | openRTS's showed it towards the train's front: after a cab change speeding up read "-" (fixed 2026-12-05) |
-| К on the cab signal only once the train passes the signal (even on a white shunting aspect), or on the КЛУБ at a change of the codes' frequency | К as soon as the signal that gave КЖ opens without codes (a shunting aspect), before the train passes it. openRTS's since 2026-12-02 (`KlubState::kzh_distance`): that signal keeps giving КЖ until the train is past it (`klub_kzh_until_passed()`, off in the shadow against Brakes.dll); no frequency logic |
+| К on the cab signal only once the train passes the signal (even on a white shunting aspect), or on the КЛУБ at a change of the codes' frequency | К as soon as the signal that gave КЖ opens without codes (a shunting aspect), before the train passes it. openRTS's since 2026-12-02 (`KlubState::kzh_distance`): that signal keeps giving КЖ until the train is past it (`klub_kzh_until_passed()`, off in the shadow against Brakes.dll), since 2026-12-13 also opened white on its train head (code Б: the dispatcher's shunting order sets RESTRICTING there), standing or running; no frequency logic |
 | К282 | not in Brakes.dll |
 | К799: on white only once the speed on white is entered and confirmed | on white at once, at the speed before, while the speed is entered |
 

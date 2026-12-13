@@ -149,6 +149,12 @@ std::string SignalView::object_name(const std::uint32_t object) const {
     return it == object_names_.end() ? std::string{} : it->second;
 }
 
+std::string SignalView::head_name(const std::uint32_t head) const {
+    if (!system_ || head >= system_->heads().size()) return {};
+    const auto it = item_names_.find(system_->heads()[head].track_item);
+    return it == item_names_.end() ? std::string{} : it->second;
+}
+
 void SignalView::set_authority(std::function<std::optional<double>(const simulation::Train&)> authority) {
     authority_ = std::move(authority);
     if (system_) system_->set_authority(authority_);
@@ -189,29 +195,31 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
         system_ = std::make_unique<simulation::SignalSystem>(*network_, loaded_->config, loaded_->scripts, loaded_->signals);
         if (authority_) system_->set_authority(authority_);
         if (player_) system_->set_player(player_);
-        // Names: each named unit of the route database belongs to a TDB
-        // signal item (formats::match_signal_units: RTS's 0.2 m match, then
-        // the nearest free item within 30 m for signals moved since the
-        // database was written); the name stands over that item's place, and
-        // the object of the item's head gets it. A unit with no item keeps
-        // its own position, as RTS draws it.
+        // Names: each named unit of the route database belongs to a signal
+        // object of rts_server.exe (simulation::rts_signal_name_items: the
+        // TDB signal items of one place and way; one moved 20 m stands at
+        // that place in the file), the name to every item of it, so to their
+        // heads; it stands over its first item's place. A unit with no
+        // object keeps its own position, as RTS draws it.
         const auto& items = network_->database().items;
         const auto& units = loaded_->database.signal_units;
-        const auto matched = formats::match_signal_units(network_->database(), loaded_->database);
-        std::vector<char> placed(units.size(), 0);
-        std::map<std::uint32_t, std::string> item_names;
-        for (const auto& [item, u] : matched) {
-            const auto& at = items[item];
-            names_.push_back({formats::RoutePosition{.tile_x = at.tile_x, .tile_z = at.tile_z, .x = at.x, .y = at.y, .z = at.z},
-                              units[u].name});
-            placed[u] = 1;
-            item_names[item] = units[u].name;
-        }
+        const auto named = simulation::rts_signal_name_items(*network_, loaded_->database, network_);
         for (std::size_t u = 0; u < units.size(); ++u) {
-            if (!units[u].name.empty() && !placed[u]) names_.push_back({units[u].position, units[u].name});
+            if (units[u].name.empty()) continue;
+            const auto first = u < named.size() && !named[u].empty() ? named[u].front() : 0xFFFFFFFFu;
+            if (first < items.size() && items[first].has_position) {
+                const auto& at = items[first];
+                names_.push_back({formats::RoutePosition{.tile_x = at.tile_x, .tile_z = at.tile_z, .x = at.x, .y = at.y, .z = at.z},
+                                  units[u].name});
+            } else {
+                names_.push_back({units[u].position, units[u].name});
+            }
+            if (u < named.size()) {
+                for (const auto item : named[u]) item_names_[item] = units[u].name;
+            }
         }
-        for (const auto& head : system_->heads()) {
-            if (const auto it = item_names.find(head.track_item); it != item_names.end()) object_names_[head.object] = it->second;
+        for (std::uint32_t o = 0; o < system_->objects().size(); ++o) {
+            if (auto name = simulation::signal_object_name(*system_, o, item_names_); !name.empty()) object_names_[o] = std::move(name);
         }
         for (std::uint32_t i = 0; i < system_->objects().size(); ++i) {
             const auto& placement = system_->objects()[i].placement;

@@ -13,6 +13,8 @@ add_library(openrts_viewer_core STATIC
     src/track_view.cpp
     src/crossing_view.cpp
     src/cargo_view.cpp
+    src/object_bounds.cpp
+    src/track_attach.cpp
     src/road_traffic.cpp
     src/road_crossing.cpp
     src/particle_effects.cpp
@@ -24,6 +26,7 @@ add_library(openrts_viewer_core STATIC
     src/train_extra_sounds.cpp
     src/pantograph_arcs.cpp
     src/console_bell.cpp
+    src/radio_call.cpp
     src/speed_post_view.cpp
     src/signal_view.cpp
     src/track_control.cpp

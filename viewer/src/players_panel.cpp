@@ -58,6 +58,14 @@ bool draw_players_section(NetSession& net, const TrainView& trains, const glm::v
 #ifdef OPENRTS_HAS_IMGUI
     (void)trains;
     ImGui::SeparatorText(tr("Players"));
+    // The link: which protocol, how long a ping's way there and back.
+    if (net.protocol() == 2) {
+        const double ping = net.round_trip_ms();
+        ImGui::TextWrapped("%s", ping < 0.0 ? tr("The link: openRTS's protocol 2; the ping not measured yet.")
+                                            : trf("The link: openRTS's protocol 2; ping %.0f ms.", ping).c_str());
+    } else {
+        ImGui::TextWrapped("%s", tr("The link: RTS's protocol (an older server)."));
+    }
     changed = ImGui::Checkbox(tr("Names of the players over the world"), &names);
     const auto& help = net.help();
     const bool helping = help && help->state == net::HelperState::helping;

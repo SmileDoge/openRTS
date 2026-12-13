@@ -2,8 +2,10 @@
 
 #include <openrts/core/crash_report.hpp>
 #include <openrts/net/datagram.hpp>
+#include <openrts/net/v2/messages.hpp>
 #include <openrts/ui/text.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -118,6 +120,11 @@ double steady_seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+std::uint64_t steady_microseconds() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 std::string address_text(const sockaddr_storage& address) {
     char host[INET6_ADDRSTRLEN]{};
     std::uint16_t port = 0;
@@ -166,11 +173,18 @@ constexpr std::size_t queue_marks[] = {4u << 20, 16u << 20, 64u << 20, 256u << 2
 } // namespace
 
 struct TcpServer::Impl {
+    // What waits to be sent: its bytes as they go out, and the key a newer
+    // package of the same kind supersedes it by (superseding_key).
+    struct Queued {
+        net::Bytes bytes;
+        std::uint64_t key{};
+    };
     struct Connection {
         Socket socket = no_socket;
         std::mutex mutex;
         std::condition_variable wake;
-        std::deque<net::Bytes> queue;
+        std::deque<Queued> queue;
+        bool v2 = false; // speaks protocol v2 (opened with its preamble)
         std::size_t queued_bytes = 0;
         std::size_t marks_told = 0; // queue_marks passed and told
         bool closing = false; // close once the queue is empty
@@ -191,6 +205,7 @@ struct TcpServer::Impl {
     std::atomic<int> live = 0; // connection threads still running
     ConnectionId next_id = 1;
     std::atomic<std::uint64_t> bytes_in = 0, bytes_out = 0, packages_in = 0;
+    std::atomic<int> protocol = 1;
 
     // The positions by UDP (net/datagram.hpp): one socket on the TCP
     // port's number; each offered connection's token, its player's address
@@ -286,8 +301,23 @@ struct TcpServer::Impl {
             NetEvent event{.kind = NetEvent::Kind::package, .connection = id, .id = package};
             event.body.resize(length - 6);
             if (!event.body.empty() && !read_exact(connection->socket, event.body.data(), event.body.size(), why)) break;
-            first = false;
             bytes_in += length;
+            // Protocol v2's preamble (net/v2/frames.hpp): answered with the
+            // same, then v2 frames both ways. In protocol 1 it goes to the
+            // game as any first package that is not a login (0x4704).
+            if (first && protocol == 2 && length == net::v2::preamble.size() &&
+                std::equal(net::v2::preamble.begin() + 6, net::v2::preamble.end(), event.body.begin())) {
+                {
+                    std::lock_guard lock(connection->mutex);
+                    connection->v2 = true;
+                    connection->queue.push_front({net::Bytes(net::v2::preamble.begin(), net::v2::preamble.end()), 0});
+                    connection->queued_bytes += net::v2::preamble.size();
+                }
+                connection->wake.notify_all();
+                read_v2(id, connection, why);
+                break;
+            }
+            first = false;
             ++packages_in;
             push(std::move(event));
         }
@@ -303,6 +333,66 @@ struct TcpServer::Impl {
         push({.kind = NetEvent::Kind::closed, .connection = id, .why = std::move(why)});
     }
 
+    // Puts bytes on a connection's queue (the reader's answers: a pong).
+    static void enqueue(Connection& connection, net::Bytes bytes, const std::uint64_t key = 0) {
+        {
+            std::lock_guard lock(connection.mutex);
+            if (connection.closing) return;
+            connection.queued_bytes += bytes.size();
+            connection.queue.push_back({std::move(bytes), key});
+        }
+        connection.wake.notify_all();
+    }
+
+    // A protocol v2 connection's reading after the preamble: frames cut
+    // from what comes in; a legacy envelope goes to the game as its package,
+    // a ping is answered here (the game's step may be slow, the round trip
+    // should not seem so), the rest go as messages.
+    void read_v2(const ConnectionId id, const std::shared_ptr<Connection>& connection, std::string& why) {
+        net::v2::FrameReader frames(client_frame_limit);
+        std::vector<std::uint8_t> buffer(64u << 10);
+        for (;;) {
+            const auto got = ::recv(connection->socket, reinterpret_cast<char*>(buffer.data()), static_cast<int>(buffer.size()), 0);
+            if (got == 0) {
+                why = tr("the other side closed the connection");
+                return;
+            }
+            if (got < 0) {
+                why = trf("receive error %d", socket_error());
+                return;
+            }
+            bytes_in += static_cast<std::uint64_t>(got);
+            frames.feed(net::ByteView(buffer.data(), static_cast<std::size_t>(got)));
+            while (auto frame = frames.next()) {
+                ++packages_in;
+                using net::v2::MessageType;
+                if (frame->type == static_cast<std::uint32_t>(MessageType::legacy)) {
+                    const auto legacy = net::v2::decode_legacy(frame->body);
+                    if (!legacy) {
+                        why = tr("a legacy envelope that does not read");
+                        return;
+                    }
+                    NetEvent event{.kind = NetEvent::Kind::package, .connection = id, .id = legacy->id};
+                    event.body.assign(legacy->body.begin(), legacy->body.end());
+                    push(std::move(event));
+                    continue;
+                }
+                if (frame->type == static_cast<std::uint32_t>(MessageType::ping)) {
+                    if (const auto ping = net::v2::decode_ping(frame->body)) {
+                        const net::v2::Pong pong{.sequence = ping->sequence, .sent_us = ping->sent_us, .answered_us = steady_microseconds()};
+                        enqueue(*connection, net::v2::frame_of(MessageType::pong, pong));
+                    }
+                    continue;
+                }
+                push({.kind = NetEvent::Kind::message, .connection = id, .type = frame->type, .body = std::move(frame->body)});
+            }
+            if (!frames.error().empty()) {
+                why = frames.error();
+                return;
+            }
+        }
+    }
+
     void sender(const ConnectionId id, const std::shared_ptr<Connection> connection) {
         core::name_this_thread(("network: sending to connection " + std::to_string(id)).c_str());
         std::string why;
@@ -315,8 +405,8 @@ struct TcpServer::Impl {
                     if (!connection->gone) why = tr("closed by the server");
                     break;
                 }
-                while (!connection->queue.empty() && (next.empty() || next.size() + connection->queue.front().size() <= send_batch)) {
-                    auto& front = connection->queue.front();
+                while (!connection->queue.empty() && (next.empty() || next.size() + connection->queue.front().bytes.size() <= send_batch)) {
+                    auto& front = connection->queue.front().bytes;
                     connection->queued_bytes -= std::min(connection->queued_bytes, front.size());
                     next.insert(next.end(), front.begin(), front.end());
                     connection->queue.pop_front();
@@ -518,24 +608,53 @@ void TcpServer::send(const ConnectionId to, net::Bytes bytes) {
         if (it == impl_->connections.end()) return;
         connection = it->second;
     }
+    // A v2 connection takes each RTS-format package in a legacy envelope,
+    // each queued on its own (its own key); what is not packages (the RTS
+    // login reply, a code alone) has no place in v2.
+    std::vector<Impl::Queued> items;
+    bool v2 = false;
+    {
+        std::lock_guard lock(connection->mutex);
+        if (connection->closing) return;
+        v2 = connection->v2;
+    }
+    if (v2) {
+        const auto frames = net::split_frames(bytes);
+        if (!frames.error.empty() || frames.frames.empty()) {
+            impl_->push({.kind = NetEvent::Kind::note, .connection = to,
+                         .why = trf("%zu bytes that are not RTS packages for a protocol 2 connection: not sent", bytes.size())});
+            return;
+        }
+        for (const auto& f : frames.frames) {
+            const auto whole = net::ByteView(bytes).subspan(f.offset, f.body.size() + 6);
+            const net::Bytes rts(whole.begin(), whole.end());
+            items.push_back({net::v2::frame_of(net::v2::MessageType::legacy, net::v2::Legacy{.id = f.id, .body = f.body}), superseding_key(rts)});
+        }
+    } else {
+        const auto key = superseding_key(bytes);
+        items.push_back({std::move(bytes), key});
+    }
     std::string note;
     {
         std::lock_guard lock(connection->mutex);
         if (connection->closing) return;
-        // The older one goes, the newer one is queued in its own turn: put in
-        // the older one's place it could come before what was sent between
-        // (a world sent whole lost its train's place to before its start).
-        if (const auto key = connection->queue.empty() ? 0 : superseding_key(bytes); key != 0) {
-            for (auto it = connection->queue.begin(); it != connection->queue.end(); ++it) {
-                if (superseding_key(*it) == key) {
-                    connection->queued_bytes -= std::min(connection->queued_bytes, it->size());
-                    connection->queue.erase(it);
-                    break;
+        for (auto& item : items) {
+            // The older one goes, the newer one is queued in its own turn:
+            // put in the older one's place it could come before what was
+            // sent between (a world sent whole lost its train's place to
+            // before its start).
+            if (item.key != 0) {
+                for (auto it = connection->queue.begin(); it != connection->queue.end(); ++it) {
+                    if (it->key == item.key) {
+                        connection->queued_bytes -= std::min(connection->queued_bytes, it->bytes.size());
+                        connection->queue.erase(it);
+                        break;
+                    }
                 }
             }
+            connection->queued_bytes += item.bytes.size();
+            connection->queue.push_back(std::move(item));
         }
-        connection->queued_bytes += bytes.size();
-        connection->queue.push_back(std::move(bytes));
         if (connection->marks_told < std::size(queue_marks) && connection->queued_bytes >= queue_marks[connection->marks_told]) {
             ++connection->marks_told;
             note = trf("%.0f MB in %zu packages wait to be sent: the player's link is slower than what goes to him",
@@ -545,6 +664,25 @@ void TcpServer::send(const ConnectionId to, net::Bytes bytes) {
     connection->wake.notify_all();
     if (!note.empty()) impl_->push({.kind = NetEvent::Kind::note, .connection = to, .why = std::move(note)});
 }
+
+void TcpServer::send_message(const ConnectionId to, const std::uint32_t type, net::Bytes body) {
+    std::shared_ptr<Impl::Connection> connection;
+    {
+        std::lock_guard lock(impl_->mutex);
+        const auto it = impl_->connections.find(to);
+        if (it == impl_->connections.end()) return;
+        connection = it->second;
+    }
+    {
+        std::lock_guard lock(connection->mutex);
+        if (connection->closing || !connection->v2) return;
+    }
+    Impl::enqueue(*connection, net::v2::make_frame(type, body));
+}
+
+void TcpServer::set_protocol(const int protocol) noexcept { impl_->protocol = protocol == 2 ? 2 : 1; }
+
+int TcpServer::protocol() const noexcept { return impl_->protocol; }
 
 void TcpServer::close(const ConnectionId to) {
     std::shared_ptr<Impl::Connection> connection;

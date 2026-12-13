@@ -324,6 +324,12 @@ struct GpuTexture;
 struct TextureOverride {
     std::uint32_t image{};
     std::shared_ptr<const GpuTexture> texture;
+    // The primitives with this image drawn unlit too (RTS prim_state flag
+    // 0x100 on the instance, rts1.exe 0x4AC17C): a cab TextureChange whose
+    // Change is 1 or 2 while it is on (0x51514C). The lit variant (gauges
+    // backlit, a КЛУБ keyboard, a cab's night textures) shows at its own
+    // brightness instead of in the cab's light.
+    bool unlit = false;
 };
 
 struct NodeAdjustment {

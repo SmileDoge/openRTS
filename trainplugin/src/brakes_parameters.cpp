@@ -204,6 +204,12 @@ simulation::CabBrakeControls cab_brake_controls(const BrakesParameters& p, const
         c.by_controller = valve.by_controller && ids.controller >= 0;
         // The train's DLL takes the handle as IV (var + 32 0x8000, the 2ЭС6).
         if (exchange.before & 0x8000u) c.valve = simulation::ValvePosition::lap_feed;
+        // The handle commands the ЭПТ as a 395's controller does, but not a
+        // 394's (it has none: its Va only lowers the УР slowly), nor where
+        // the cab has a КПТ: Brakes.dll's handle gives the ЭПТ no command in
+        // III .. VI then, the КПТ does (below). The ЭП2Д's 394 in Va filled
+        // every cylinder by the ЭПТ (testers 2026-12-13; in RTS it does not).
+        c.valve_ep = !valve.valve394 && ids.controller < 0;
     } else {
         c.valve.reset();
     }

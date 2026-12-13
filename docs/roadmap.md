@@ -365,6 +365,15 @@ yet. Each stage ends with something that runs and is checked:
    station routes of the route database, the signal modes from the console
    (the server has them, stage 3),
    brakes and the other forms, RTS compatibility (`rts_server_DSP.exe`).
+   **The АРМ as a program of its own** (decided 2026-12-13): `openrts-arm`,
+   the consoles without the game (no world, no trains, no models; the
+   track's lines from the server, no route installed needed); the game
+   client keeps its console mode with the same windows; one program for
+   the ДСП, the ДНЦ and ГИД by the server's role; any window drags out into
+   a Windows window of its own (other monitors); drawn by OpenGL, no
+   WebGPU, to run on weak computers; a browser build later (stage 4b)
+   (`native-signalling-implementation.md`, "A program of its own", stage
+   4a: today's console first, before the native signals).
 6. **Panels and forms** (planned, 2026-11-06): RmlUi (HTML/CSS-like
    markup, MIT) drawn by the renderer, with the logic in Lua; Luau is the
    candidate for client scripts and UI (built for a sandbox). Players and

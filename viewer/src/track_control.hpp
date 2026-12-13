@@ -32,8 +32,10 @@ public:
     TrackControl(simulation::TrackNetwork& network, formats::RoutePosition origin);
 
     void toggle() noexcept { open_ = !open_; }
-    // Signal names (route database, Ctrl+F7) by signal object.
+    // Signal names (route database, Ctrl+F7) by signal object, and by head
+    // (each name by the track of its own heads, trackmap::TrackMap).
     void set_signal_names(std::function<std::string(std::uint32_t)> names) { map_.signal_name = std::move(names); }
+    void set_signal_head_names(std::function<std::string(std::uint32_t head)> names) { map_.signal_head_name = std::move(names); }
     [[nodiscard]] bool is_open() const noexcept { return open_; }
     // A consist is being placed (Esc drops it).
     [[nodiscard]] bool placing() const noexcept { return placement_.active; }
@@ -364,6 +366,7 @@ private:
     [[nodiscard]] int placement_car_at(float mouse_x, float mouse_y) const;
     bool show_all_paths_ = false;
     bool show_electrification_ = false;
+    bool name_settings_loaded_ = false; // the signal names' size and plates read from viewer_state.ini
     // The electrification layer: each node's stretches, built when first drawn.
     std::vector<std::vector<simulation::Electrification::Stretch>> electro_stretches_;
     std::vector<bool> electro_built_;

@@ -72,6 +72,13 @@ public:
     // The server's time of day, once after it came.
     [[nodiscard]] std::optional<double> take_time_of_day() { return std::exchange(time_of_day_, std::nullopt); }
     [[nodiscard]] bool down() const noexcept { return down_; }
+    // The link (docs/net.md, "Protocol v2"): 2 logged in by openRTS's
+    // protocol v2, 1 by RTS's; the last ping's round trip (ms, -1 none yet,
+    // and always in RTS's protocol); every train's cars as the server last
+    // told them in v2 (train_structure), by server train.
+    [[nodiscard]] int protocol() const noexcept { return connection_ ? connection_->protocol() : 1; }
+    [[nodiscard]] double round_trip_ms() const noexcept { return connection_ ? connection_->round_trip_ms() : -1.0; }
+    [[nodiscard]] const std::map<std::uint32_t, net::v2::TrainStructure>& structures() const noexcept { return structures_; }
     // The dispatcher paused the game (0x4616): time and trains stand.
     [[nodiscard]] bool paused() const noexcept { return paused_; }
 
@@ -207,6 +214,14 @@ public:
     // What came since the last take (the chat's lines, the talks' frames).
     [[nodiscard]] std::vector<net::ChatMessage> take_chat() { return std::exchange(chat_in_, {}); }
     [[nodiscard]] std::vector<net::VoiceFrame> take_voice() { return std::exchange(voice_in_, {}); }
+    // The radio call (protocol v2's radio_call, net/v2/messages.hpp): an
+    // openRTS server of protocol 2 takes it (one of RTS's protocol has
+    // none); ours sent bare (the server says who calls); the calls that
+    // came since the last take, ours back too (`echo`), those older than
+    // 10 s left out (they came while no game window took them).
+    [[nodiscard]] bool radio_calls() const noexcept { return connection_ && connection_->protocol() == 2; }
+    void send_radio_call();
+    [[nodiscard]] std::vector<net::v2::RadioCall> take_radio_calls();
     // The approach bells come since the last take (a console's, 0x45DC).
     [[nodiscard]] std::vector<net::ConsoleApproach> take_approaches() { return std::exchange(approaches_, {}); }
     // The dispatcher's radio zone (a console's, net/voice.hpp): his own,
@@ -411,6 +426,16 @@ private:
     std::map<std::uint16_t, std::size_t> not_handled_; // of them, the ones the observer leaves
     double report_at_ = 10.0;
     std::map<std::uint32_t, Owned> owned_;
+    // Protocol v2: the structures (structures()); the trains asked for again
+    // after a digest that differed, and when; the trains whose cars differed
+    // from this game's at the last report, and those already told.
+    std::map<std::uint32_t, net::v2::TrainStructure> structures_;
+    std::map<std::uint32_t, double> structure_asked_;
+    std::set<std::uint32_t> structure_differed_;
+    std::set<std::uint32_t> structure_told_;
+    bool bye_told_ = false; // the server's goodbye written to the console
+    void v2_messages(double t);
+    void compare_structures();
     // The car keys the game's other records hold now (all but `record`'s):
     // a server uid already given to one of them gets a new car (uids repeat
     // with train numbers).
@@ -515,6 +540,7 @@ private:
     net::RadioZone radio_zone_;
     std::vector<net::DispatcherZone> radio_zones_;
     std::vector<net::VoiceFrame> voice_in_;
+    std::vector<std::pair<double, net::v2::RadioCall>> radio_calls_; // as they came (now()), with the call
     std::map<std::string, std::uint8_t> grants_;
     bool grants_loaded_ = false;
     void send_rights();

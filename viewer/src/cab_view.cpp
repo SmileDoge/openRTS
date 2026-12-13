@@ -1,6 +1,9 @@
 #include "cab_view.hpp"
+#include "walk_rules.hpp"
 
 #include <openrts/assets/model_loader.hpp>
+#include <openrts/assets/texture.hpp>
+#include <openrts/renderer/model_assets.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -65,13 +68,14 @@ bool skipped(const std::vector<std::uint8_t>& skip, const std::int32_t node) {
 
 } // namespace
 
-CabCollision CabCollision::build(const assets::Model& model) {
+CabCollision CabCollision::build(const assets::Model& model, const std::vector<std::uint8_t>& leave_out) {
     CabCollision out;
     glm::vec2 lo{1e9f}, hi{-1e9f};
     out.lower_ = glm::vec3{1e9f};
     out.upper_ = glm::vec3{-1e9f};
-    for (const auto& draw : model.draws) {
-        if (draw.level != 0) continue;
+    for (std::size_t d = 0; d < model.draws.size(); ++d) {
+        const auto& draw = model.draws[d];
+        if (draw.level != 0 || (d < leave_out.size() && leave_out[d] != 0)) continue;
         for (std::uint32_t i = 0; i + 2 < draw.index_count; i += 3) {
             Triangle t;
             glm::vec3* corners[3] = {&t.a, &t.b, &t.c};
@@ -190,10 +194,50 @@ std::optional<CabCollision::Hit> CabCollision::ray(const glm::vec3& origin, cons
     return best;
 }
 
-std::shared_ptr<CabCollision> CabCollision::load(const core::Vfs& vfs, const core::VirtualPath& shape) {
+std::shared_ptr<CabCollision> CabCollision::load(const core::Vfs& vfs, const core::VirtualPath& shape, const bool walking) {
     const auto model = assets::load_msts_shape(vfs, shape).model;
     if (!model.ok()) return nullptr;
-    return std::make_shared<CabCollision>(build(model));
+    if (!walking) return std::make_shared<CabCollision>(build(model));
+    // The see-through primitives (walk_rules.hpp): BlendATex ones whose
+    // texture keeps little of them. A texture not found or not read leaves
+    // its primitive a surface, as before.
+    std::vector<std::uint8_t> leave_out(model.draws.size(), 0);
+    std::map<std::uint32_t, std::optional<formats::AceRgbaImage>> images; // by Model::images index
+    for (std::size_t d = 0; d < model.draws.size(); ++d) {
+        const auto& draw = model.draws[d];
+        if (draw.level != 0 || draw.material >= model.materials.size()) continue;
+        const auto& material = model.materials[draw.material];
+        if (viewer::lower(material.shader).rfind("blendatex", 0) != 0) continue;
+        const auto* slot = material.drawn_texture();
+        if (!slot || slot->image >= model.images.size()) continue;
+        auto image = images.find(slot->image);
+        if (image == images.end()) {
+            std::optional<formats::AceRgbaImage> read;
+            for (const auto& candidate : renderer::shape_texture_candidates(shape, model.images[slot->image], {})) {
+                if (!assets::exists(vfs, candidate)) continue;
+                if (auto decoded = assets::load_texture_image(vfs, candidate); decoded.ok()) read = std::move(*decoded.image);
+                break;
+            }
+            image = images.emplace(slot->image, std::move(read)).first;
+        }
+        if (!image->second) continue;
+        std::vector<float> uvs;
+        const auto last = (std::min)(draw.first_index + draw.index_count, static_cast<std::uint32_t>(model.indices.size()));
+        for (auto i = draw.first_index; i + 2 < last; i += 3) {
+            bool valid = true;
+            for (std::uint32_t k = 0; k < 3; ++k) valid = valid && model.indices[i + k] < model.vertices.size();
+            if (!valid) continue;
+            for (std::uint32_t k = 0; k < 3; ++k) {
+                const auto& v = model.vertices[model.indices[i + k]];
+                uvs.push_back(v.uv[0]);
+                uvs.push_back(v.uv[1]);
+            }
+        }
+        const auto& texture = *image->second;
+        if (see_through_for_walking(material.shader, material.alpha_test != 0, uvs, texture.width, texture.height, texture.pixels))
+            leave_out[d] = 1;
+    }
+    return std::make_shared<CabCollision>(build(model, leave_out));
 }
 
 template <class F> void CabCollision::visit(float x0, float z0, float x1, float z1, F&& f) const {

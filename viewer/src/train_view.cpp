@@ -47,6 +47,7 @@
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
+#include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/game_view.hpp>
 #endif
 
@@ -6581,13 +6582,22 @@ void TrainView::draw_profile_strip(const Unit& unit) {
                 const bool front_leads = !front || (front->node() == lead->node() && std::abs(front->offset() - lead->offset()) < 1e-3);
                 for (const auto& at : signals_->positions(train, front_leads)) {
                     if (!(at.flags & 1u) || at.distance > ahead) continue; // a normal head
-                    // The lamp of its normal heads' strongest aspect.
-                    const auto aspect = at.aspect[0];
-                    const std::uint32_t colour = aspect <= 1 ? IM_COL32(230, 50, 40, 255)
-                                                 : aspect == 2 ? IM_COL32(240, 240, 240, 255)
-                                                 : aspect <= 5 ? IM_COL32(250, 210, 40, 255)
-                                                 : aspect <= 7 ? IM_COL32(60, 210, 90, 255)
-                                                               : IM_COL32(120, 120, 120, 255);
+                    // The lamp of its normal heads' strongest aspect, in the
+                    // map's palette; dark if that head lights nothing (the
+                    // map's rule, 2026-12-13).
+                    const auto aspect = static_cast<int>(at.aspect[0]);
+                    bool dark = false;
+                    if (at.object < signals_->objects().size()) {
+                        const auto& heads = signals_->heads();
+                        const simulation::SignalHead* strongest = nullptr;
+                        for (const auto h : signals_->objects()[at.object].heads) {
+                            const auto& head = heads[h];
+                            if (!head.type || head.type->function != formats::SignalFunction::normal || static_cast<int>(head.state) != aspect) continue;
+                            if (!strongest || simulation::head_dark(*strongest)) strongest = &head;
+                        }
+                        dark = strongest && simulation::head_dark(*strongest);
+                    }
+                    const std::uint32_t colour = trackmap::signal_aspect_colour(aspect, dark);
                     profile_marks_.push_back({ProfileMark::Kind::signal, at.distance, signal_names_ ? signal_names_(at.object) : std::string(), colour});
                 }
             }
@@ -8343,7 +8353,7 @@ void TrainView::gather_walk_world(const glm::vec3& around, renderer::ModelLibrar
             ++in_flight;
             WalkMesh entry;
             entry.loading = std::async(std::launch::async, [vfs = vfs_, path = object.source_path] {
-                return CabCollision::load(*vfs, path);
+                return CabCollision::load(*vfs, path, true);
             });
             walk_meshes_.emplace(key, std::move(entry));
             continue;
@@ -13800,7 +13810,13 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                                     i == cab_before_car_ ? &blend : nullptr, gauges ? &*gauges : nullptr);
                 const glm::mat4 to_scene = transform * inside->placement();
                 // TextureChanges a DLL switched on (TexChange SetState): the
-                // cab's image TexID drawn as the change's file.
+                // cab's image TexID drawn as the change's file. With Change 1
+                // or 2 RTS also draws its primitives unlit while it is on
+                // (0x51514C -> 0x4AC17C, prim_state flag 0x100): the lit
+                // variant (the 2ЭС6's gauges, a ЧС7's КЛУБ keys, a ТЭП70БС's
+                // or ЧС4т's night cab textures) is its own light, not lit by
+                // the dark cab (testers 2026-12-13: backlights and the
+                // "texture lighting" dim at night).
                 std::vector<renderer::TextureOverride> textures;
                 if (const auto* out = &unit == &units_.front() ? interior_output(i) : nullptr) {
                     const auto& changes = inside->description().texture_changes;
@@ -13810,7 +13826,8 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                         if (!path) continue;
                         auto& texture = cab_textures_[path->key()];
                         if (!texture) texture = renderer.texture(*vfs_, *path);
-                        if (texture) textures.push_back({changes[k].texture, texture});
+                        const bool unlit = changes[k].values[0] == 1 || changes[k].values[0] == 2;
+                        if (texture) textures.push_back({.image = changes[k].texture, .texture = texture, .unlit = unlit});
                     }
                 }
                 // RTS draws the cab in object pass 3 (0x438D50).

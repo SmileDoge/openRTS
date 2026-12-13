@@ -30,6 +30,7 @@
 #include <openrts/formats/signal_script.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
+#include <openrts/net/bots.hpp>
 #include <openrts/net/datagram.hpp>
 #include <openrts/net/connection.hpp>
 #include <openrts/net/packages.hpp>
@@ -121,9 +122,13 @@ std::unique_ptr<simulation::TrackNetwork> switch_track() {
 struct Recorder final : server::Transport {
     std::map<server::ConnectionId, net::Bytes> out;
     std::set<server::ConnectionId> closed;
+    std::map<server::ConnectionId, std::vector<net::v2::Message>> messages; // protocol v2's own
     void send(const server::ConnectionId to, net::Bytes bytes) override {
         auto& b = out[to];
         b.insert(b.end(), bytes.begin(), bytes.end());
+    }
+    void send_message(const server::ConnectionId to, const std::uint32_t type, net::Bytes body) override {
+        messages[to].push_back({type, std::move(body)});
     }
     void close(const server::ConnectionId to) override { closed.insert(to); }
 };
@@ -574,7 +579,9 @@ void game() {
     got = take(rec, 1);
     check(got.size() == 1 && got[0].id == P(Package::train_id), "Alice: her part's id from the server");
     if (const auto change = got.empty() ? std::nullopt : net::decode_train_id_change(got[0].body)) {
-        check(change->first == 100244 && change->second == 2, "local 100244 -> 2");
+        // A new number, not train 2's freed by the coupling (protocol v2:
+        // never twice in a session, v0.72.0).
+        check(change->first == 100244 && change->second == 3, "local 100244 -> 3");
     }
     got = take(rec, 2);
     check(ids(got) == std::vector<std::uint16_t>{P(Package::uncouple), P(Package::train_pos), P(Package::train_pos)},
@@ -1547,6 +1554,8 @@ void map_routes() {
     const auto shunt = game.preview_route(1, onto);
     const auto shunt_end = shunt.leg.spans.empty() ? simulation::RouteSpan{} : shunt.leg.spans.back();
     check(shunt.ok && shunt_end.node == 2 && std::abs(shunt_end.to - 55.0) < 0.5, "a shunting order onto B: to 55 m (" + shunt.error + ")");
+    check(shunt.warning.find("the track is occupied") != std::string::npos && shunt.block == 2,
+          "and said: the track occupied, the plate (" + shunt.warning + ")");
     onto.shunting = false;
     onto.invitation = true;
     const auto invited = game.preview_route(1, onto);
@@ -1830,11 +1839,204 @@ SCRIPT TestHead
     }
 }
 
-// Over TCP with openRTS's own client: the reply, the assignment, the world.
-void over_tcp() {
+// Protocol v2 (docs/net.md, "Protocol v2"): the hello and its refusals,
+// the trains' structures with lasting car numbers, train numbers never
+// given twice, one writer per train, pings and the silent closed.
+void protocol_v2() {
+    namespace v2 = net::v2;
+    using v2::MessageType;
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.counts = {20, 0, 1, 2};
+    options.protocol = 2;
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto type = [](const MessageType m) { return static_cast<std::uint32_t>(m); };
+    const auto hello = [](const std::string& nick) { return v2::encode(v2::Hello{.program = "test", .nick = nick}); };
+    // The messages of a type a connection got since the last call; all of them taken.
+    const auto take_messages = [&](const server::ConnectionId c, const MessageType m) {
+        std::vector<v2::Message> got;
+        for (auto& message : rec.messages[c])
+            if (message.type == static_cast<std::uint32_t>(m)) got.push_back(std::move(message));
+        rec.messages[c].clear();
+        return got;
+    };
+    const auto user = [&](const std::string& nick) -> std::optional<server::UserSummary> {
+        for (const auto& u : game.users())
+            if (u.nick == nick) return u;
+        return std::nullopt;
+    };
+
+    // The hello: welcomed; the first message not a hello, no common
+    // revision, an RTS login: refused and closed.
+    game.connected(1, "127.0.0.1:1");
+    game.received_message(1, type(MessageType::hello), hello("Ann"));
+    {
+        const auto got = take_messages(1, MessageType::welcome);
+        const auto w = got.size() == 1 ? v2::decode_welcome(got[0].body) : std::nullopt;
+        check(w && w->revision == v2::revision && w->route == "testroute" && w->counts[3] == 2 && w->largest_frame == server::client_frame_limit &&
+                  !rec.closed.contains(1),
+              "v2: Ann's hello welcomed");
+        const auto ann = user("Ann");
+        check(ann && ann->v2 && ann->program == "test", "v2: Ann a protocol 2 user");
+    }
+    game.connected(2, "127.0.0.1:2");
+    game.received_message(2, type(MessageType::ping), v2::encode(v2::Ping{.sequence = 1}));
+    {
+        const auto got = take_messages(2, MessageType::refuse);
+        const auto r = got.size() == 1 ? v2::decode_refuse(got[0].body) : std::nullopt;
+        check(r && r->reason == v2::RefuseReason::not_a_hello && rec.closed.contains(2), "v2: a ping first: refused, closed");
+    }
+    game.connected(3, "127.0.0.1:3");
+    game.received_message(3, type(MessageType::hello), v2::encode(v2::Hello{.oldest = 5, .newest = 6, .nick = "Future"}));
+    {
+        const auto got = take_messages(3, MessageType::refuse);
+        const auto r = got.size() == 1 ? v2::decode_refuse(got[0].body) : std::nullopt;
+        check(r && r->reason == v2::RefuseReason::revision && r->oldest == v2::oldest_revision && r->newest == v2::revision &&
+                  rec.closed.contains(3),
+              "v2: revisions 5 to 6: refused with the server's range");
+    }
+    game.connected(4, "127.0.0.1:4");
+    game.received(4, P(Package::login), login(u"Old"));
+    check(rec.out[4] == net::Bytes{0x05, 0x47} && rec.closed.contains(4), "v2: an RTS login on a protocol 2 server: 0x4705, closed");
+
+    // A train for Ann: its structure comes with the world, each car with
+    // its own lasting number.
+    const auto a = game.add_train(new_train(car, 1, 45.0, 101), error);
+    check(a.has_value(), "v2: train placed: " + error);
+    check(a && game.assign(*a, "Ann", error), "v2: train to Ann: " + error);
+    game.tick(now += 0.1);
+    check(take_messages(1, MessageType::train_structure).empty(), "v2: no structures before the world");
+    game.received(1, P(Package::snapshot), {});
+    std::vector<v2::StructureCar> cars;
+    {
+        const auto got = take_messages(1, MessageType::train_structure);
+        const auto s = got.size() == 1 ? v2::decode_train_structure(got[0].body) : std::nullopt;
+        if (s) cars = s->cars;
+        std::set<v2::CarId> distinct;
+        for (const auto& c : cars) distinct.insert(c.id);
+        check(s && a && v2::value(s->train) == *a && s->version == 1 && !cars.empty() && distinct.size() == cars.size() &&
+                  !distinct.contains(v2::CarId::none),
+              "v2: the world brings the train's structure, version 1, lasting car numbers");
+    }
+    // A second player, Bob, with the world: a new train comes as a
+    // structure; one taken off goes as train_gone; a number never twice.
+    game.connected(5, "127.0.0.1:5");
+    game.received_message(5, type(MessageType::hello), hello("Bob"));
+    const auto b = game.add_train(new_train(car, 2, 60.0, 102), error);
+    check(b && game.assign(*b, "Bob", error), "v2: train for Bob: " + error);
+    game.received(5, P(Package::snapshot), {});
+    check(take_messages(5, MessageType::train_structure).size() == 2, "v2: Bob gets both trains' structures with the world");
+    {
+        const auto got = take_messages(1, MessageType::train_structure);
+        const auto s = got.size() == 1 ? v2::decode_train_structure(got[0].body) : std::nullopt;
+        check(s && b && v2::value(s->train) == *b, "v2: Ann gets the new train's structure");
+        bool overlap = false;
+        for (const auto& c : s ? s->cars : std::vector<v2::StructureCar>{})
+            for (const auto& mine : cars) overlap = overlap || c.id == mine.id;
+        check(!overlap, "v2: its cars' numbers not Ann's cars'");
+    }
+    // One writer: Bob's train_pos for Ann's train dropped and counted.
+    {
+        net::TrainPos pos;
+        pos.node = 1;
+        pos.offset = 18.0f;
+        pos.speed = 2.0f;
+        pos.cars = {{24.0, 2.0f, 0.0f}, {8.0, 2.0f, 0.0f}};
+        rec.out[1].clear();
+        game.received(5, P(Package::train_pos), net::encode_train_pos(*a, pos));
+        check(!has(take(rec, 1), P(Package::train_pos)), "v2: Bob's train_pos for Ann's train not relayed");
+        const auto bob = user("Bob");
+        check(bob && bob->refused == 1, "v2: and counted as refused");
+    }
+    // Asked again: the structure; an unknown train: train_gone.
+    game.received_message(1, type(MessageType::structure_ask), v2::encode(v2::StructureAsk{.trains = {static_cast<v2::TrainId>(*a), static_cast<v2::TrainId>(77)}}));
+    check(take_messages(1, MessageType::train_structure).size() == 1 && rec.messages[1].empty(), "v2: asked again: the structure");
+    game.received_message(1, type(MessageType::structure_ask), v2::encode(v2::StructureAsk{.trains = {static_cast<v2::TrainId>(77)}}));
+    check(take_messages(1, MessageType::train_gone).size() == 1, "v2: an unknown train asked: train_gone");
+    check(game.remove_train(*b, error), "v2: Bob's train taken off: " + error);
+    game.tick(now += 0.1);
+    {
+        const auto got = take_messages(1, MessageType::train_gone);
+        const auto gone = got.size() == 1 ? v2::decode_train_gone(got[0].body) : std::nullopt;
+        check(gone && v2::value(gone->train) == *b && gone->version == 1, "v2: the train taken off: train_gone with its last version");
+    }
+    const auto c = game.add_train(new_train(car, 2, 60.0, 103), error);
+    check(c && b && *c > *b, "v2: a new train gets a new number, not the freed one");
+
+    // The keep-alive: pings every 2 s, the pong's round trip, a digest
+    // every 5 s; nothing heard for 15 s: goodbye, closed.
+    rec.messages[1].clear();
+    rec.messages[5].clear();
+    game.tick(now += 2.5);
+    {
+        const auto got = take_messages(1, MessageType::ping);
+        const auto ping = got.size() == 1 ? v2::decode_ping(got[0].body) : std::nullopt;
+        check(ping.has_value(), "v2: a ping after 2 s");
+        if (ping) {
+            game.received_message(1, type(MessageType::pong), v2::encode(v2::Pong{.sequence = ping->sequence, .sent_us = ping->sent_us}));
+            const auto ann = user("Ann");
+            check(ann && ann->round_trip_ms >= 0.0, "v2: the pong gives the round trip");
+        }
+    }
+    game.tick(now += 3.0);
+    {
+        bool digest = false;
+        for (const auto& m : rec.messages[1]) {
+            if (m.type != type(MessageType::structure_digest)) continue;
+            const auto d = v2::decode_structure_digest(m.body);
+            digest = d && d->trains.size() == 2 && d->versions.size() == 2;
+        }
+        check(digest, "v2: the digest names both trains");
+        rec.messages[1].clear();
+    }
+    // Ann keeps talking, Bob is silent.
+    for (int i = 0; i < 4; ++i) {
+        game.received(1, P(Package::player_pos), player_pos());
+        game.tick(now += 3.0);
+    }
+    {
+        const auto got = take_messages(5, MessageType::bye);
+        const auto bye = got.size() == 1 ? v2::decode_bye(got[0].body) : std::nullopt;
+        check(bye && bye->reason == v2::ByeReason::timed_out && rec.closed.contains(5), "v2: Bob silent 15 s: goodbye, closed");
+        check(!rec.closed.contains(1), "v2: Ann stays");
+    }
+    // A kick says goodbye first.
+    check(game.kick("Ann", error), "v2: Ann kicked: " + error);
+    {
+        const auto got = take_messages(1, MessageType::bye);
+        const auto bye = got.size() == 1 ? v2::decode_bye(got[0].body) : std::nullopt;
+        check(bye && bye->reason == v2::ByeReason::kicked && rec.closed.contains(1), "v2: the kick: goodbye, closed");
+    }
+    // The server stops: the v2 users told.
+    game.closed(1);
+    game.closed(5);
+    game.connected(6, "127.0.0.1:6");
+    game.received_message(6, type(MessageType::hello), hello("Cy"));
+    rec.messages[6].clear();
+    check(game.farewell() == 1, "v2: the stop tells one user");
+    {
+        const auto got = take_messages(6, MessageType::bye);
+        const auto bye = got.size() == 1 ? v2::decode_bye(got[0].body) : std::nullopt;
+        check(bye && bye->reason == v2::ByeReason::server_stops && rec.closed.contains(6), "v2: the stop: goodbye, closed");
+    }
+}
+
+// Over TCP with openRTS's own client: the reply, the assignment, the world;
+// by the protocol the server speaks (1: RTS's, the client falls back to
+// it; 2: openRTS's v2, its train structures and pings as well).
+void over_tcp(const int protocol) {
+    const std::string by = protocol == 2 ? " (protocol 2)" : " (RTS's protocol)";
     auto network = switch_track();
     const auto car = car_definition();
     server::TcpServer tcp;
+    tcp.set_protocol(protocol);
     std::string error;
     if (!tcp.listen(0, error, true)) {
         check(false, "listen: " + error);
@@ -1845,35 +2047,50 @@ void over_tcp() {
     options.description = server::game_description("TestRoute", 2);
     options.season = 2;
     options.counts = {20, 0, 0, 0};
+    options.protocol = protocol;
     server::GameServer game(tcp, options, *network, nullptr);
     std::atomic<bool> done = false;
+    std::atomic<double> server_round_trip = -1.0; // the player's, as the server measured it
     std::thread pump([&] {
         const auto start = std::chrono::steady_clock::now();
+        bool given = false;
         while (!done) {
             for (auto& e : tcp.take_events()) {
                 if (e.kind == server::NetEvent::Kind::connected) game.connected(e.connection, e.address);
                 if (e.kind == server::NetEvent::Kind::package) game.received(e.connection, e.id, e.body);
+                if (e.kind == server::NetEvent::Kind::message) game.received_message(e.connection, e.type, e.body);
                 if (e.kind == server::NetEvent::Kind::closed) game.closed(e.connection);
             }
             // The dispatcher gives the player a train once it has logged in.
-            static bool given = false;
-            if (!given) {
-                for (const auto& u : game.users()) {
-                    if (u.nick != "Looper" || !u.connected) continue;
-                    std::string why;
-                    if (const auto id = game.add_train(new_train(car, 1, 45.0, 101), why)) game.assign(*id, "Looper", why);
-                    given = true;
-                }
+            for (const auto& u : game.users()) {
+                if (u.nick != "Looper" || !u.connected) continue;
+                server_round_trip = u.round_trip_ms;
+                if (given) continue;
+                std::string why;
+                if (const auto id = game.add_train(new_train(car, 1, 45.0, 101), why)) game.assign(*id, "Looper", why);
+                given = true;
             }
             game.tick(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
     });
+    const auto address = "127.0.0.1:" + std::to_string(tcp.port());
+    if (protocol == 1) {
+        // v2 alone to a server of RTS's protocol: refused, said why.
+        const auto alone = net::RtsConnection().connect(address, u"Looper", 5000, false, {}, net::Protocol::v2);
+        check(!alone.ok() && alone.refused == P(Package::bad_version), "protocol 2 alone to an RTS server: refused" + by);
+    } else {
+        // RTS's login alone to a v2 server: 0x4705.
+        const auto alone = net::RtsConnection().connect(address, u"Looper", 5000, false, {}, net::Protocol::rts);
+        check(!alone.ok() && alone.refused == P(Package::bad_version), "RTS's login to a protocol 2 server: 0x4705" + by);
+    }
     net::RtsConnection client;
-    const auto result = client.connect("127.0.0.1:" + std::to_string(tcp.port()), u"Looper", 5000);
-    check(result.ok(), "openRTS's client logs in over TCP: " + result.error);
+    client.set_program("openRTS test");
+    const auto result = client.connect(address, u"Looper", 5000);
+    check(result.ok(), "openRTS's client logs in over TCP" + by + ": " + result.error);
+    check(result.protocol == protocol && client.protocol() == protocol, "by the server's protocol" + by);
     if (result.ok()) {
-        check(result.reply->route == u"testroute" && result.reply->season == 2 && result.reply->counts[0] == 20, "its reply");
+        check(result.reply->route == u"testroute" && result.reply->season == 2 && result.reply->counts[0] == 20, "its reply" + by);
         bool asked = false, ended = false;
         net::WireWriter world;
         bool collecting = false;
@@ -1895,11 +2112,110 @@ void over_tcp() {
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        check(asked, "the dispatcher's train reaches the player");
+        check(asked, "the dispatcher's train reaches the player" + by);
         const auto read = net::read_snapshot(world.data());
-        check(ended && read.ok() && read.snapshot.trains.size() == 1 && read.snapshot.trains[0].mine(), "the world comes whole with its train");
+        check(ended && read.ok() && read.snapshot.trains.size() == 1 && read.snapshot.trains[0].mine(), "the world comes whole with its train" + by);
+        if (protocol == 2) {
+            // The train's structure after the world; both sides' pings
+            // answered within 2.5 s.
+            bool structure = false;
+            const auto since = std::chrono::steady_clock::now();
+            while ((!structure || client.round_trip_ms() < 0.0 || server_round_trip < 0.0) &&
+                   std::chrono::steady_clock::now() - since < std::chrono::seconds(6)) {
+                for (const auto& m : client.messages()) {
+                    if (m.type != static_cast<std::uint32_t>(net::v2::MessageType::train_structure)) continue;
+                    const auto s = net::v2::decode_train_structure(m.body);
+                    structure = structure || (s && s->version == 1 && s->cars.size() == read.snapshot.trains[0].cars.size());
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            check(structure, "the train's structure comes after the world" + by);
+            check(client.round_trip_ms() >= 0.0, "the client's ping answered" + by);
+            check(server_round_trip >= 0.0, "the server's ping answered" + by);
+        }
     }
     client.close();
+    done = true;
+    pump.join();
+    tcp.stop();
+}
+
+// Bots over a slow link (docs/net.md, "Bots"): 16 headless players log in
+// by protocol 2 through a link that holds every byte 30 to 50 ms, come in
+// without a train, take the world, hold a train's structure and lose it
+// when it is taken off; the pings measured at both ends.
+void bots_over_a_slow_link() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    server::TcpServer tcp;
+    tcp.set_protocol(2);
+    std::string error;
+    if (!tcp.listen(0, error, true)) {
+        check(false, "bots: listen: " + error);
+        return;
+    }
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 2);
+    options.counts = {20, 0, 0, 0};
+    options.protocol = 2;
+    server::GameServer game(tcp, options, *network, nullptr);
+    std::atomic<bool> done = false;
+    std::atomic<int> remove = 0; // 1: take the train off (the pump's), 2: done
+    std::atomic<std::size_t> pinged = 0; // users with a round trip
+    std::thread pump([&] {
+        const auto start = std::chrono::steady_clock::now();
+        std::optional<std::uint32_t> train;
+        while (!done) {
+            for (auto& e : tcp.take_events()) {
+                if (e.kind == server::NetEvent::Kind::connected) game.connected(e.connection, e.address);
+                if (e.kind == server::NetEvent::Kind::package) game.received(e.connection, e.id, e.body);
+                if (e.kind == server::NetEvent::Kind::message) game.received_message(e.connection, e.type, e.body);
+                if (e.kind == server::NetEvent::Kind::closed) game.closed(e.connection);
+            }
+            if (!train) {
+                std::string why;
+                train = game.add_train(new_train(car, 1, 45.0, 101), why);
+            }
+            if (remove == 1 && train) {
+                std::string why;
+                game.remove_train(*train, why);
+                remove = 2;
+            }
+            std::size_t with_ping = 0;
+            for (const auto& u : game.users()) with_ping += u.connected && u.round_trip_ms >= 0.0 ? 1 : 0;
+            pinged = with_ping;
+            game.tick(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
+    net::LinkProxy link;
+    const bool linked = link.start({.target = "127.0.0.1:" + std::to_string(tcp.port()), .delay_ms = 30, .jitter_ms = 20}, error);
+    check(linked, "bots: the slow link: " + error);
+    if (linked) {
+        net::BotSwarm swarm({.address = "127.0.0.1:" + std::to_string(link.port()), .prefix = "bot", .count = 16});
+        swarm.start();
+        auto r = swarm.report();
+        check(r.logged_in == 16 && r.protocol2 == 16 && r.failed == 0, "bots: 16 logged in by protocol 2 through the link");
+        const auto wait = [&](const auto& done_when, const int seconds) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+            while (std::chrono::steady_clock::now() < until) {
+                swarm.step();
+                r = swarm.report();
+                if (done_when()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return false;
+        };
+        check(wait([&] { return r.in_world == 16 && r.structures == 16; }, 10), "bots: all in the world, each with the train's structure");
+        check(wait([&] { return r.ping_median_ms >= 0.0 && pinged == 16; }, 6), "bots: pings answered at both ends");
+        check(r.ping_median_ms >= 60.0, "bots: the link's delay in the round trip (" + std::to_string(r.ping_median_ms) + " ms)");
+        remove = 1;
+        check(wait([&] { return r.structures == 0; }, 5), "bots: the train taken off, its structure gone from every bot");
+        check(r.gone == 0 && link.connections() == 16, "bots: none lost, 16 connections relayed");
+        swarm.stop();
+        link.stop();
+    }
     done = true;
     pump.join();
     tcp.stop();
@@ -3228,8 +3544,14 @@ void placement_format() {
     net::Placement p{.route = "Kuban_RTS", .includes = {"депо"}};
     p.trains.push_back({.number = 7, .name = u"Маневровый", .notes = u"строка 1\r\nстрока 2", .kind = 3, .subtype = 2, .state = 1, .node = 10,
                         .offset = 2.5, .forward = true});
-    p.trains.back().cars.push_back({.flags = 0x301u, .handbrake = 0.5f, .file = u"ChME3\\chme3.eng", .shoes = "composite,composite"});
+    p.trains.back().cars.push_back({.flags = 0x301u, .handbrake = 0.5f, .file = u"ChME3\\chme3.eng", .shoes = "composite,composite",
+                                     .id = 0x123456789ull});
     const auto again = net::parse_placement(net::write_placement(p), error);
+    check(!again.trains.empty() && !again.trains.front().cars.empty() && again.trains.front().cars.front().id == 0x123456789ull,
+          "written and read back: the car's lasting number (protocol v2)");
+    check(!again.trains.empty() && !net::place_of(again.trains.front()).cars.empty() &&
+              net::place_of(again.trains.front()).cars.front().lasting == 0x123456789ull,
+          "the console's placing carries it");
     check(error.empty() && again.includes == p.includes && again.trains.size() == 1 && again.trains.front().notes == p.trains.front().notes &&
               again.trains.front().cars.front().chocks() == 3 && again.trains.front().cars.front().shoes == "composite,composite" &&
               again.trains.front().cars.front().handbrake && std::abs(*again.trains.front().cars.front().handbrake - 0.5f) < 1e-3,
@@ -4060,6 +4382,128 @@ void chat_voice() {
     check(voices(2).empty(), "voice off: nothing relayed");
     game.received(1, P(Package::openrts_chat), net::encode_chat({.text = u"а чат есть"}));
     check(chats(2).size() == 1, "voice off: the chat stays");
+}
+
+// The radio call (protocol v2's radio_call, 2026-12-13): to those who would
+// hear the caller on the radio, each told how, filled in by the server
+// whatever the client wrote; back to the caller with how many it reached;
+// one in net::v2::radio_call_interval s; the dispatcher within his radio
+// zone; to one nick alone; another channel dropped.
+void radio_call() {
+    namespace v2 = net::v2;
+    using v2::MessageType;
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.counts = {20, 0, 1, 2};
+    options.protocol = 2;
+    options.consoles = true;
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto type = [](const MessageType m) { return static_cast<std::uint32_t>(m); };
+    const auto features = net::encode_openrts_hello(net::openrts_player_features);
+    // A protocol 2 player at tile_x (2048 m each) of the route, in `train`.
+    const auto join = [&](const server::ConnectionId c, const std::string& nick, const std::int16_t tile_x, const std::uint32_t train) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received_message(c, type(MessageType::hello), v2::encode(v2::Hello{.program = "test", .nick = nick}));
+        game.received(c, P(Package::openrts_hello), features);
+        game.received(c, P(Package::snapshot), {});
+        net::PlayerPosition p;
+        p.train = train;
+        p.tile_x = tile_x;
+        p.x = 10.0f;
+        p.z = 50.0f;
+        game.received(c, P(Package::player_pos), net::encode_player_pos(p));
+    };
+    // The calls a connection got since the last look; its messages taken.
+    const auto calls = [&](const server::ConnectionId c) {
+        std::vector<v2::RadioCall> got;
+        for (const auto& m : rec.messages[c])
+            if (m.type == type(MessageType::radio_call))
+                if (auto call = v2::decode_radio_call(m.body)) got.push_back(*call);
+        rec.messages[c].clear();
+        return got;
+    };
+    const auto call = [&](const server::ConnectionId c, const v2::RadioCall& m) {
+        game.received_message(c, type(MessageType::radio_call), v2::encode(m));
+    };
+
+    auto made = new_train(car, 1, 45.0, 2104);
+    made.name = u"Ласточка";
+    const auto a = game.add_train(made, error);
+    check(a.has_value(), "radio call: train placed: " + error);
+    join(1, "Alice", 0, a ? *a : 0);
+    join(2, "Bob", 2, 0);   // 4096 m from Alice
+    join(3, "Carol", 8, 0); // 16 km from Alice
+    game.connected(4, "127.0.0.1:4");
+    game.received_message(4, type(MessageType::hello), v2::encode(v2::Hello{.program = "test", .nick = "DSP", .role = v2::Role::console}));
+    for (const server::ConnectionId c : {1, 2, 3, 4}) calls(c);
+
+    // Alice calls (what her client wrote in it is not taken): Bob 4 km off
+    // hears it as her voice, with her train's number and name; Carol 16 km
+    // off not; the dispatcher at 70 %; she is told 2 heard it.
+    call(1, {.caller = 99, .nick = "Mallory", .dispatcher = true, .number = 1});
+    {
+        const auto bob = calls(2);
+        check(bob.size() == 1 && bob[0].caller != 99 && bob[0].nick == "Alice" && !bob[0].dispatcher && a && bob[0].train == *a &&
+                  bob[0].number == 2104 && bob[0].train_name == "Ласточка" && bob[0].distance == 4096 && std::abs(bob[0].gain - 0.672f) < 0.01f &&
+                  std::abs(bob[0].signal - 0.59f) < 0.01f && !bob[0].echo,
+              "radio call: Bob 4 km off gets Alice's, her train 2104 \"Ласточка\", 4096 m, at about 67%");
+        check(calls(3).empty(), "radio call: not beyond 10 km");
+        const auto dsp = calls(4);
+        check(dsp.size() == 1 && std::abs(dsp[0].gain - 0.7f) < 0.01f && dsp[0].distance == net::voice_no_distance && dsp[0].nick == "Alice",
+              "radio call: the dispatcher at 70%, no distance");
+        const auto echo = calls(1);
+        check(echo.size() == 1 && echo[0].echo && echo[0].heard == 2 && echo[0].nick == "Alice", "radio call: back to Alice, 2 heard it");
+    }
+    // Again at once: dropped, no answer either.
+    call(1, {});
+    check(calls(1).empty() && calls(2).empty() && calls(4).empty(), "radio call: one in 4 s, the next dropped");
+
+    // The dispatcher calls (his own interval): everyone, 16 km off too.
+    call(4, {});
+    {
+        const auto carol = calls(3);
+        check(carol.size() == 1 && carol[0].dispatcher && carol[0].nick == "DSP" && carol[0].train == 0 && std::abs(carol[0].gain - 0.7f) < 0.01f,
+              "radio call: the dispatcher's heard 16 km off at 70%");
+        const auto echo = calls(4);
+        check(calls(1).size() == 1 && calls(2).size() == 1 && echo.size() == 1 && echo[0].echo && echo[0].heard == 3,
+              "radio call: the dispatcher's by all three, told so");
+    }
+
+    // His radio zone, a circle of 5 km round Alice: Alice and Bob get his
+    // call, Carol not; Carol's reaches nobody (Bob 12 km off, outside the
+    // zone), told so.
+    game.received(4, P(Package::openrts_radio_zone),
+                  net::encode_radio_zone({.circles = {{.tile_x = 0, .tile_z = 0, .x = 10.0f, .z = 50.0f, .radius = 5000.0f}}}));
+    game.tick(now += 4.5);
+    call(4, {});
+    check(calls(1).size() == 1 && calls(2).size() == 1 && calls(3).empty(), "radio call: the dispatcher's within his zone alone");
+    check(calls(4).size() == 1, "radio call: and back to him");
+    call(3, {});
+    {
+        const auto echo = calls(3);
+        check(calls(4).empty() && calls(2).empty() && echo.size() == 1 && echo[0].echo && echo[0].heard == 0,
+              "radio call: Carol outside the zone and 12 km from Bob: nobody, told so");
+    }
+
+    // To one nick: the dispatcher alone; another channel: nothing, its
+    // interval not taken.
+    game.tick(now += 4.5);
+    call(1, {.channel = static_cast<v2::RadioChannel>(5)});
+    check(calls(1).empty() && calls(2).empty() && calls(4).empty(), "radio call: another channel dropped");
+    call(1, {.to = "DSP"});
+    {
+        const auto dsp = calls(4);
+        const auto echo = calls(1);
+        check(dsp.size() == 1 && dsp[0].to == "DSP" && calls(2).empty() && echo.size() == 1 && echo[0].heard == 1,
+              "radio call: to the dispatcher alone");
+    }
 }
 
 // The voice recorded (VoiceRecorder, 2026-12-06): the players told, each
@@ -4894,9 +5338,13 @@ int main(int argc, char** argv) {
     hand_route();
     map_routes();
     section_hold();
-    over_tcp();
+    protocol_v2();
+    over_tcp(1);
+    over_tcp(2);
+    bots_over_a_slow_link();
     over_udp();
     chat_voice();
+    radio_call();
     voice_records();
     coupling_guards();
     chocks_kept();

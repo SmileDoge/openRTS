@@ -56,6 +56,7 @@ constexpr const char* usage =
     "                      [--no-admit] [--data <folder>] [--dispatcher-password <text>]\n"
     "                      [--discord-join] [--public-address <host:port>] [--max-players <n>] [--autosave <minutes>]\n"
     "                      [--no-fast-positions] [--udp-positions] [--server-runs-trains] [--no-voice] [--record-voice] [--run <seconds>] [--command \"<line>\"]... [--no-window]\n"
+    "                      [--protocol 1|2]\n"
     "  without --no-window (or --run) the server's window opens: its start form, then its map console;\n"
     "  --no-window runs it at the console (--route needed)\n"
     "  --data      where the server keeps its files (openRTS's user data folder by default)\n"
@@ -69,6 +70,8 @@ constexpr const char* usage =
     "                      here, the players at the controls as its helpers\n"
     "  --udp-positions      experimental: those positions by UDP (the same port number) where it gets through\n"
     "  --no-voice           no voice between openRTS players and dispatchers (the text chat stays)\n"
+    "  --protocol 1|2       the network protocol: 2, openRTS's protocol v2 (openRTS v0.72.0 and newer; the default);\n"
+    "                      1, RTS's (older openRTS and RTS's programs). One game speaks one of them\n"
     "  --record-voice       each talk kept as an .opus file in <data>/voice_records/<the start>, with talks.csv\n"
     "  --packet-dump [file] every package in and out written from the start, into <data>/packet_dumps/<the start>.mpdump\n"
     "                      or that file (tools/mp-capture/mp_dump.py reads it; also the console's packets on|off)\n"
@@ -203,6 +206,7 @@ int main(int argc, char** argv) {
     fs::path capture;          // the window's picture to this file (a check), then it closes
     double capture_at = 3.0;   // s after the start
     std::string crash_kind;    // --crash-test
+    int protocol = 2;          // --protocol
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& a = args[i];
         const bool has_value = i + 1 < args.size();
@@ -218,6 +222,13 @@ int main(int argc, char** argv) {
             fast_positions = false;
         } else if (a == "--udp-positions") {
             udp_positions = true;
+        } else if (a == "--protocol" && has_value) {
+            const auto& value = args[++i];
+            if (value != "1" && value != "2") {
+                std::cerr << usage;
+                return 2;
+            }
+            protocol = value == "1" ? 1 : 2;
         } else if (a == "--server-runs-trains") {
             server_runs_trains = true;
         } else if (a == "--no-voice") {
@@ -292,7 +303,7 @@ int main(int argc, char** argv) {
                                      .public_address = public_address, .max_players = max_players,
                                      .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains,
                                      .voice = voice, .record_voice = voice && record_voice, .autosave_minutes = autosave_minutes,
-                                     .packet_dump = packet_dump, .packet_dump_file = packet_dump_file};
+                                     .packet_dump = packet_dump, .packet_dump_file = packet_dump_file, .protocol = protocol};
     // The journal from the first line on, and the crash report into it
     // (server_log.hpp): testers 2026-12-12, the server fell with many players
     // and left no trace.

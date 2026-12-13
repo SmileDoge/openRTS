@@ -516,7 +516,8 @@ void connection_loopback() {
     });
 
     RtsConnection connection;
-    const auto login = connection.connect("127.0.0.1:" + std::to_string(port), u"Test", 5000);
+    // RTS's protocol alone: this stand-in server speaks only it.
+    const auto login = connection.connect("127.0.0.1:" + std::to_string(port), u"Test", 5000, false, {}, Protocol::rts);
     check(login.ok() && login.reply->route == u"testroute" && login.reply->description == u"Маршрут: Test" &&
               login.reply->season == 1 && login.reply->counts[3] == 4,
           "the login reply without a length field");

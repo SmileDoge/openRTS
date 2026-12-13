@@ -194,6 +194,21 @@ void NetSession::send_voice(const net::VoiceFrame& frame) {
     connection_->send(net::id(net::Package::openrts_voice), body);
 }
 
+void NetSession::send_radio_call() {
+    if (!radio_calls()) return;
+    connection_->send_message(net::v2::MessageType::radio_call, net::v2::encode(net::v2::RadioCall{}));
+    std::cout << tr("net: radio call sent") << std::endl;
+}
+
+std::vector<net::v2::RadioCall> NetSession::take_radio_calls() {
+    std::vector<net::v2::RadioCall> out;
+    const double t = now();
+    for (auto& [at, call] : radio_calls_)
+        if (t - at < 10.0) out.push_back(std::move(call));
+    radio_calls_.clear();
+    return out;
+}
+
 void NetSession::send_command(const std::string_view line) {
     if (!connection_ || line.empty()) return;
     net::WireWriter w;
@@ -555,6 +570,7 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
             ++received_[package.id];
             apply(package, network, signals, trains, t);
         }
+        if (connection_->protocol() == 2) v2_messages(t);
     }
     move_trains(network, trains, t);
     if (!handover_pending_.empty()) put_handovers(trains);
@@ -589,9 +605,108 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
         }
         // Not yet written to the server: grows when the link chokes.
         if (const auto queued = connection_->queued_bytes(); queued > 0) std::cout << trf("net: %zu bytes queued to send", queued) << std::endl;
+        if (connection_->protocol() == 2) {
+            std::cout << trf("net: protocol 2: ping %.0f ms; %zu trains' structures", connection_->round_trip_ms(), structures_.size())
+                      << std::endl;
+            compare_structures();
+        }
         received_.clear();
         not_handled_.clear();
     }
+}
+
+void NetSession::v2_messages(const double t) {
+    using net::v2::MessageType;
+    const auto number = [](const net::v2::TrainId id) { return static_cast<std::uint32_t>(net::v2::value(id)); };
+    for (const auto& message : connection_->messages()) {
+        switch (static_cast<MessageType>(message.type)) {
+        case MessageType::train_structure:
+            if (auto s = net::v2::decode_train_structure(message.body)) {
+                const auto id = number(s->train);
+                auto& kept = structures_[id];
+                if (s->version >= kept.version) kept = std::move(*s);
+                structure_asked_.erase(id);
+            }
+            break;
+        case MessageType::train_gone:
+            if (const auto gone = net::v2::decode_train_gone(message.body)) {
+                const auto it = structures_.find(number(gone->train));
+                if (it != structures_.end() && it->second.version <= gone->version) structures_.erase(it);
+            }
+            break;
+        case MessageType::structure_digest:
+            // Every train's version: one this game has another of (or not
+            // at all) asked for again, at most every 4 s; one the digest
+            // has not, dropped.
+            if (const auto digest = net::v2::decode_structure_digest(message.body)) {
+                net::v2::StructureAsk ask;
+                std::set<std::uint32_t> listed;
+                for (std::size_t i = 0; i < digest->trains.size() && i < digest->versions.size(); ++i) {
+                    const auto id = number(digest->trains[i]);
+                    listed.insert(id);
+                    const auto it = structures_.find(id);
+                    if (it != structures_.end() && it->second.version == digest->versions[i]) continue;
+                    const auto asked = structure_asked_.find(id);
+                    if (asked != structure_asked_.end() && t - asked->second < 4.0) continue;
+                    structure_asked_[id] = t;
+                    ask.trains.push_back(digest->trains[i]);
+                }
+                for (auto it = structures_.begin(); it != structures_.end();) it = listed.contains(it->first) ? std::next(it) : structures_.erase(it);
+                if (!ask.trains.empty()) {
+                    std::cout << trf("net: protocol 2: %zu trains' structures not as the server's: asked again", ask.trains.size()) << std::endl;
+                    connection_->send_message(MessageType::structure_ask, net::v2::encode(ask));
+                }
+            }
+            break;
+        case MessageType::radio_call:
+            // Another's call (the chat window rings and shows it), or ours
+            // back with how many it reached.
+            if (auto call = net::v2::decode_radio_call(message.body)) {
+                if (call->echo) std::cout << trf("net: our radio call reached %u", static_cast<unsigned>(call->heard)) << std::endl;
+                else std::cout << trf("net: radio call from %s", call->nick.c_str()) << std::endl;
+                radio_calls_.emplace_back(t, std::move(*call));
+                if (radio_calls_.size() > 20) radio_calls_.erase(radio_calls_.begin());
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    if (const auto bye = connection_->bye(); bye && !bye_told_) {
+        // Told once: the server_down that follows ends the game.
+        bye_told_ = true;
+        {
+            std::cout << trf("net: the server said goodbye (%u)%s%s", static_cast<unsigned>(bye->reason), bye->text.empty() ? "" : ": ",
+                             bye->text.c_str())
+                      << std::endl;
+        }
+    }
+}
+
+// The server's cars of each train beside this game's (the trains it drives
+// and sees): a train that differs at two reports in a row told once. Until
+// step 3 of docs/net-protocol-v2.md the clients still change the trains'
+// cars themselves, so this is the check that they agree.
+void NetSession::compare_structures() {
+    std::set<std::uint32_t> differs;
+    const auto check = [&](const std::uint32_t id, const net::SnapshotTrain& record) {
+        const auto it = structures_.find(id);
+        if (it == structures_.end()) return;
+        const auto& cars = it->second.cars;
+        bool same = cars.size() == record.cars.size();
+        bool reversed = same;
+        for (std::size_t i = 0; same && i < cars.size(); ++i) same = cars[i].uid == record.cars[i].uid;
+        for (std::size_t i = 0; reversed && i < cars.size(); ++i) reversed = cars[i].uid == record.cars[cars.size() - 1 - i].uid;
+        if (same || reversed) return;
+        differs.insert(id);
+        if (structure_differed_.contains(id) && structure_told_.insert(id).second) {
+            std::cout << trf("net: protocol 2: train %u has %zu cars on the server, %zu here", id, cars.size(), record.cars.size()) << std::endl;
+        }
+    };
+    for (const auto& [id, remote] : remotes_) check(id, remote.record);
+    for (const auto& [id, own] : owned_) check(id, own.record);
+    for (auto it = structure_told_.begin(); it != structure_told_.end();) it = differs.contains(*it) ? std::next(it) : structure_told_.erase(it);
+    structure_differed_ = std::move(differs);
 }
 
 void NetSession::position(Remote& remote, const net::TrainPos& pos, simulation::TrackNetwork& network, TrainView& trains,

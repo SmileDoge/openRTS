@@ -433,10 +433,14 @@ terrain).
   HalfBright is full brightness in RTS. The shadow pass (`0x4B1664`, flag
   0x10) leaves the same primitives out.
   - **CONFIRMED** `prim_state` flags: the first field of a `prim_state` in
-    the .s, read as hex (`0x43A944`, `wcstoul(.., 16)`); nothing else sets
-    it. Bit 0x100 draws the primitive unlit. No shape of this installation
-    sets it (Kuban_RTS, GLOBAL\SHAPES: 9706 shapes, the ED9M and its cabs:
-    every `prim_state` has flags 0; `train-check --prim-flags <folder>`).
+    the .s, read as hex (`0x43A944`, `wcstoul(.., 16)`). Bit 0x100 draws
+    the primitive unlit. No shape of this installation sets it in its file
+    (Kuban_RTS, GLOBAL\SHAPES: 9706 shapes, the ED9M and its cabs: every
+    `prim_state` has flags 0; `train-check --prim-flags <folder>`), but a
+    cab's TextureChange with Change 1 or 2 sets it on the instance's copy
+    of the prim_states with its texture while it is on (`0x4AC17C`, called
+    by `0x51514C`; train-dll.md, texture changes; corrected 2026-12-13, it
+    said nothing else sets it). openRTS: `TextureOverride::unlit`.
   - **CONFIRMED** node state flags (per instance, 120 bytes a node, found by
     the node's matrix): 0x01 / 0x20 not drawn, 0x80 its own colour
     (`glColor4fv`), 0x40 drawn unlit. 0x40 and 0x01 are set by the lamp

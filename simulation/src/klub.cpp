@@ -88,20 +88,24 @@ void alsn(KlubState& s, const KlubInputs& in) {
                     s.signal.flags |= 0x20;
                 }
                 if (s.signal.aspect[0] >= 3 && s.signal.aspect[0] <= 7 && (s.flags & f::train_mode)) s.train_order = true;
-                if (no_codes(s.signal.aspect[0])) {
+                // The signal that gave КЖ, not passed yet (as near as it
+                // was, give or take a roll back), opened to a shunting
+                // aspect: without codes, or white on its train head (code Б:
+                // RESTRICTING, as the dispatcher's shunting order sets it;
+                // testers 2026-12-12, a train running on КЖ got К at once).
+                // Its section still gives КЖ; К once the train is past it
+                // (Brakes.dll showed К at once, as the old RTS).
+                const bool kzh_ahead = (s.device & d::after_kzh) && !lost && klub_kzh_until_passed() && s.kzh_distance >= 0.0f &&
+                                       g.distance <= s.kzh_distance + 5.0f;
+                if (kzh_ahead && (no_codes(s.signal.aspect[0]) || s.signal.aspect[0] == 2)) {
+                    s.signal.aspect[0] = 1;
+                    s.signal.speed_limit = 0.0f;
+                    s.kzh_distance = g.distance;
+                } else if (no_codes(s.signal.aspect[0])) {
                     if (!(s.device & d::after_kzh)) {
                         s.signal.aspect[0] = 2;
                         s.signal.speed_limit = white_limit;
                         s.signal.flags |= 0x20;
-                    } else if (!lost && klub_kzh_until_passed() && s.kzh_distance >= 0.0f && g.distance <= s.kzh_distance + 5.0f) {
-                        // The signal that gave КЖ, not passed yet (as near
-                        // as it was, give or take a roll back), opened
-                        // without codes: a shunting signal. Its section
-                        // still gives КЖ; К once the train is past it, the
-                        // codes gone (Brakes.dll showed К at once, as the
-                        // old RTS).
-                        s.signal.aspect[0] = 1;
-                        s.kzh_distance = g.distance;
                     } else {
                         s.kzh_distance = -1.0f;
                     }
