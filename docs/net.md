@@ -3,6 +3,8 @@
 Stage 1 of the multiplayer plan (`roadmap.md`, "6. Multiplayer"): the RTS
 protocol without a network. The packages are catalogued in
 `reverse/multiplayer-protocol.md`; this is what openRTS does with them.
+Who decides each piece of shared state, its weak points and the plan to
+give the server the last word: `net-authority.md`.
 
 ## The libraries
 
@@ -646,6 +648,18 @@ what it had; at most twice a second per car while one pours. A body that
 is not openRTS's (RTS's own) is left alone. A train placed later (another
 player's not yet on the screen) gets the bodies kept with its record.
 
+## Car menu items (openRTS's own `0x45FE`)
+
+A car menu item done on any train (a chock, the handbrake, a valve, a
+hose, a cock, a cable) goes as `0x45FE openrts_car_action` (`u32` train,
+`u32` car, `u8` coupling, `u8` front, `u32` item) and is carried out on
+every openRTS computer and console. A bogie's chocks and handbrake (items
+1-4 and 5-6) the server also keeps in the train's record (the car flags
+`0x100` / `0x200`, its handbrake) and in its run when it runs the train,
+so one who joins later, comes back or gets the train from a placement
+sees them as they are (2026-12-12: chocks its owner had taken away stood
+on another player's screen, and the console could not tell).
+
 ## Fast positions (openRTS's own, 2026-11-26)
 
 RTS sends a moving train's position every 1.5 s, so the others draw it
@@ -917,7 +931,18 @@ The server decides who hears a talk and how loud, the listener mixes:
   is let go. Enter, Escape, a click outside it or "Закончить
   редактирование круга" ends the editing. A player outside every circle neither
   hears him nor is heard by him; no circles: the whole route, as before;
-  two dispatchers hear each other everywhere. The console sends it to the
+  two dispatchers reach each other everywhere, but a console plays the other
+  dispatchers' talks only with "Слышать других диспетчеров" in its voice
+  settings (off at first, 2026-12-12, the organiser: dispatchers of their
+  own stations talked over each other; the console drops the frames whose
+  speaker is a dispatcher, `viewer_state.ini`'s `voice_hear_dispatchers`).
+  A player's chat line from inside the console's circles (by his last
+  `player_pos`, as the server's zone takes him) is shown "[в вашем круге]"
+  on a green ground (2026-12-12, the organiser); no circles: none marked.
+  With circles the console's chat window also lists the players in the
+  game now inside them ("В вашем круге (N): …": connected, not a console,
+  by their last place).
+  The console sends it to the
   server (`0x45DB` `openrts_radio_zone`: u8 the count, at most 16, and per
   circle i16 tile x, i16 tile z, f32 x, f32 z, f32 the radius in m, kept
   within 100 m..100 km) and keeps it for the route (`viewer_state.ini`'s

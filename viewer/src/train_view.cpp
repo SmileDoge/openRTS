@@ -2354,9 +2354,13 @@ audio::SoundCategory TrainView::sound_category(const Unit& unit, const std::size
     return aboard(unit, u) ? audio::SoundCategory::own_train : audio::SoundCategory::other_trains;
 }
 
-std::string TrainView::help(const std::uint64_t id, const std::size_t seat, const bool owner, const int guest) {
+std::string TrainView::help(const std::uint64_t id, const std::size_t seat, const bool owner, const int guest, const bool by_server) {
     guest_hands_ = guest != 1;
-    if (helping_ == id) return {};
+    if (helping_ == id) {
+        helping_owner_ = owner;
+        helping_by_server_ = by_server && guest == 0;
+        return {};
+    }
     const auto feet = engineer_.feet();
     const bool on_foot = engineer_.mode() == Engineer::Mode::outside;
     auto* unit = find_unit(id);
@@ -2375,6 +2379,8 @@ std::string TrainView::help(const std::uint64_t id, const std::size_t seat, cons
     const auto index = static_cast<std::size_t>(unit - units_.data());
     if (index != 0) std::swap(units_.front(), units_[index]);
     helping_ = id;
+    helping_owner_ = owner;
+    helping_by_server_ = by_server && guest == 0;
     helper_outputs_.clear();
     helper_hands_.clear();
     set_engineer(false);
@@ -2426,9 +2432,15 @@ std::string TrainView::help(const std::uint64_t id, const std::size_t seat, cons
     if (cab_) set_engineer(true);
     helper_enter_pending_ = !cab_;
     follow_train(id);
-    message_ = owner ? trf("%s is yours with others: at its controls.", units_.front().name.c_str())
-                     : trf("You help the engineer of %s: its cab is his.", units_.front().name.c_str());
-    std::cout << trf("net: the player helps in train %s, cab car %zu", units_.front().name.c_str(), cab_car_ + 1) << std::endl;
+    // The server runs it: he is its engineer, not anyone's helper (testers
+    // 2026-12-13: "given a train, it says I am a helper").
+    message_ = helping_by_server_ ? trf("You drive %s; the server computes the train.", units_.front().name.c_str())
+               : owner            ? trf("%s is yours with others: at its controls.", units_.front().name.c_str())
+                                  : trf("You help the engineer of %s: its cab is his.", units_.front().name.c_str());
+    std::cout << (helping_by_server_ ? trf("net: the player drives train %s (the server computes it), cab car %zu", units_.front().name.c_str(),
+                                           cab_car_ + 1)
+                                     : trf("net: the player helps in train %s, cab car %zu", units_.front().name.c_str(), cab_car_ + 1))
+              << std::endl;
     return {};
 }
 
@@ -2440,6 +2452,7 @@ void TrainView::stop_helping() {
     helper_outputs_.clear();
     helper_hands_.clear();
     helping_ = 0;
+    helping_owner_ = helping_by_server_ = false;
     set_engineer(false);
     cab_.reset();
     visit_cab_.reset();
@@ -6476,8 +6489,29 @@ void TrainView::car_info_key(const bool shift) {
     if (car_page_ >= unit->cars.size()) car_info_ = false;
 }
 
+std::vector<bool> TrainView::engine_cars(const std::uint64_t id) const {
+    std::vector<bool> out;
+    if (const auto* unit = find_unit(id)) {
+        out.reserve(unit->cars.size());
+        for (const auto& car : unit->cars) out.push_back(car.definition && car.definition->engine.has_value());
+    }
+    return out;
+}
+
 const TrainView::Unit* TrainView::shown_unit() const {
-    const Unit* unit = follow_id_ != 0 ? find_unit(follow_id_) : nullptr;
+    // The train he is in or was last in first: his driven one, or another's
+    // he is aboard (an owner, helper or guest; help() puts it first). The
+    // followed one only without such (2026-12-12: after a coupling and a
+    // cut the camera still followed the freight part, under the old number,
+    // and F5 showed it, not his engine).
+    const Unit* unit = nullptr;
+    // One he chose on Track control, the camera still on it (the cut-off
+    // cars he loads, another's train), first.
+    if (follow_chosen_ != 0 && follow_chosen_ == follow_id_) unit = find_unit(follow_chosen_);
+    if (!unit && !units_.empty() && units_.front().train
+        && (units_.front().role == Role::driven || (helping_ != 0 && units_.front().train->id() == helping_)))
+        unit = &units_.front();
+    if (!unit && follow_id_ != 0) unit = find_unit(follow_id_);
     if (!unit && !units_.empty()) unit = &units_.front();
     return unit && unit->train && unit->train->placed() ? unit : nullptr;
 }
@@ -7169,6 +7203,11 @@ void TrainView::draw_hud() {
 void TrainView::follow_train(const std::uint64_t id) {
     follow_id_ = id;
     follow_ = true;
+}
+
+void TrainView::jump_to_train(const std::uint64_t id) {
+    follow_train(id);
+    follow_chosen_ = id;
 }
 
 std::string TrainView::path_status(const std::uint64_t id) const {
@@ -8508,9 +8547,14 @@ void TrainView::update_engineer(const SceneInput& input, ViewerCamera& camera, c
             }
             if (input.engineer_action) {
                 const auto* boarded = find_unit(target->train);
-                if (is_player(target->train)) {
+                // The train he is an owner of, a helper or a guest on (the
+                // server has him aboard still, out on foot): back into its
+                // cab as into his own, not "another player drives this
+                // train" (2026-12-12: an owner out of another's ЧМЭ3 could
+                // not climb back in).
+                if (is_player(target->train) || (helping_ && target->train == helping_)) {
                     walk_up_to_cab(target->car, engineer_.feet());
-                } else if (boarded && boarded->remote && !(helping_ && target->train == helping_)) {
+                } else if (boarded && boarded->remote) {
                     // Another's train: the server says whether he comes aboard.
                     const auto& doors = doors_of(boarded->cars[target->car]);
                     guest_asks_.push_back({target->train, target->car, doors.group_sent_open(1) || doors.group_sent_open(2)});
@@ -8758,6 +8802,7 @@ void TrainView::enter_cab() {
 void TrainView::set_engineer(const bool on) {
     visit_cab_.reset();
     visit_requested_ = false;
+    if (on) follow_chosen_ = 0; // in a cab: F5 his train again
     engineer_car_ = cab_car_;
     hovered_.reset();
     if (on) {
@@ -9764,6 +9809,9 @@ std::vector<TrainView::CargoCar> TrainView::cargo_cars(const glm::vec3& near, co
     for (std::size_t u = 0; u < units_.size(); ++u) {
         auto& unit = units_[u];
         if (!unit.train || unit.current.empty()) continue;
+        // Another's train is loaded by whoever runs it, not by a pickup
+        // switched on here; the one we are aboard is ours to load.
+        if (others_trains_.contains(unit.train->id()) && unit.train->id() != helping_) continue;
         const auto& states = unit.train->cars();
         for (std::size_t i = 0; i < unit.cars.size() && i < states.size() && i < unit.current.size(); ++i) {
             auto& car = unit.cars[i];
@@ -14476,8 +14524,10 @@ void TrainView::draw_panel() {
     // track and another client's is first now; nothing below is his.
     if (units_.front().remote) {
         if (helping_ && units_.front().train->id() == helping_) {
-            ImGui::TextWrapped("%s", trf("You are the engineer's helper in %s: its cab shows what his DLLs show, your hands work it.",
-                                         units_.front().name.c_str()).c_str());
+            const auto* name = units_.front().name.c_str();
+            ImGui::TextWrapped("%s", helping_by_server_ ? trf("You drive %s: the server computes the train, its cab shows the server's state, your hands work it.", name).c_str()
+                                     : helping_owner_   ? trf("%s is yours with others: its cab shows what the openRTS that runs it shows, your hands work it.", name).c_str()
+                                                        : trf("You are the engineer's helper in %s: its cab shows what his DLLs show, your hands work it.", name).c_str());
             return;
         }
         ImGui::TextUnformatted(tr("You have no train: the free camera (the dispatcher assigns one)"));

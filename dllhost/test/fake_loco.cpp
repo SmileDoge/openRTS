@@ -136,6 +136,7 @@ void __cdecl Run(ElectricEngine* eng, ElectricLocomotive* loco, unsigned state, 
     // velocity it sees is already in its own direction.
     eng->force = 1000.0f * static_cast<float>(eng->throttle_position) * static_cast<float>(eng->reverse);
     eng->brake_force = loco->velocity; // echo for the test
+    eng->flags = loco->flags & 1u;     // the turn it is shown (Flags bit 0)
     // At 61 m/s: the cab doors' CanBeOpened (flag 4) turned round.
     if (loco->velocity >= 60.5f && loco->velocity <= 61.5f) {
         if (auto* cab = static_cast<Cabin*>(g_loco_object(g_dll, loco, ot_cabin, 0, 0))) {

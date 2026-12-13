@@ -324,9 +324,10 @@ default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
   `--sections 1..4`. `--loco vl10`: a 3 kV DC electric as a ВЛ10's
   section (92 t, 307 kN at the start, 2600 kW, 37 positions) for the AC
   one; `--loco te10m`: a diesel as a 2ТЭ10М's (138 t, 400 kN at the start,
-  1610 kW at the rims, 15 notches); `--spin-up s`: the engine takes up a
-  thrown controller no faster than idle to the last notch in s (0, the
-  default: at once, as the keyboard driver's engine). `--forces name,...|all`: every joint's force each
+  1610 kW at the rims, 15 notches); `--spin-up s`: any of the locomotives
+  takes up a thrown controller no faster than idle to the last notch in s
+  (a diesel's engine, an electric's positions and current protection; 0,
+  the default: at once, as the keyboard driver's). `--forces name,...|all`: every joint's force each
   0.1 s from 10 s before the scenario's event, for a heat map of the
   forces along the train. Wrong handling, for the largest forces (testers: a
   coupler break model): the throttle opened as the brakes release across a
@@ -359,6 +360,34 @@ default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
   ВЛ80с sections, 0.84-1.02 behind two ВЛ10 ones, 1.59-1.87 behind three,
   1.31-1.34 behind two diesel sections and 2.33-3.64 behind three at once;
   with `--spin-up 15` no more than the steady pull (0.81 and 1.19 MN).
+  With the force built up in 20-30 s, as testers give for reaching the
+  current protection or adhesion limit in service, every start and
+  traction error of all three locomotives stays within 1.26 times the
+  steady pull (the most: the throttle opened from a stand on a hump with
+  the tail still braked, the train's head running down the far side); the
+  hard starts leave the steady pull once the force comes in under 10 s
+  (three ВЛ80с sections: 1.29-1.45 MN in 5 s, 1.46-1.6 in 3 s).
+  From the testers' review of RZD's recommendations against coupler breaks
+  (the release after a braking, the start before the tail has let go, the
+  traction lost): `release_*_level|sag|hump`, a release after a 0.7 atm
+  step from 60 km/h, correct (IV until the last wagon's cylinder has
+  stopped rising and 5 s on, I to 0.6 atm over the charging pressure, the
+  locomotive's brake at 1.5 atm until the tail has let go, the throttle
+  after that) or with one fault (`short_lap`: IV 3 s; `low_overcharge`: I
+  1 s; `no_loco_brake`; `early_traction`: the throttle as soon as in II;
+  `all_faults`); `start_*_level|sag|hump` after a stop on a 1.0 atm step
+  (`after_release`: once the last wagon's cylinder is under 0.1 atm;
+  `wait30`, `wait10`: that long after I; `at_once_thrown`: at once, the last
+  notch); `trip_sag|hump` (the protection: 5 s without traction, then the
+  positions again), `slip_rise` (three 1 s losses), `drop_sag|hump` (the
+  controller thrown back to 0). Over ВЛ80с and 2ТЭ10М, 2 and 3 sections, 5
+  consists, condition 10 and 1, the force at once or in 20 s: at most 1.36
+  times the steady pull (a start 10 s after I with the train on a hump),
+  swings up to 1.6 MN (a start at once on the last notch); the release
+  faults bring up to 2.4 times the swing of the correct release, not more
+  tension; the traction lost under way little at all. The release wave
+  runs faster than RZD's 17-20 s over 100 wagons: over 75 wagons the last
+  one's cylinder starts down 8.5 s after I in condition 10, 11 s in 1.
 
 ### Brakes
 

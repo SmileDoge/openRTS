@@ -713,6 +713,7 @@ void TrackControl::draw_map(TrainView& trains, const simulation::SignalSystem* s
                  : summary.role == TrainView::Role::ai     ? IM_COL32(40, 60, 220, 255)
                                                            : IM_COL32(140, 120, 20, 255);
         for (const auto& car : train->placements()) t.cars.emplace_back(car.front, car.rear);
+        if (auto engines = trains.engine_cars(summary.id); engines.size() == t.cars.size()) t.engines = std::move(engines);
         auto title = summary.name;
         if (network_actions_.train_names) {
             if (auto names = network_actions_.train_names(summary.id).first; !names.empty()) title = std::move(names);
@@ -1120,7 +1121,7 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
         if (it == summaries.end()) break;
         selected_ = id;
         ImGui::TextDisabled(tr("%s (%s, %zu cars)"), it->name.c_str(), role_name(it->role), it->cars);
-        if (ImGui::MenuItem(tr("Jump to train"))) trains.follow_train(id);
+        if (ImGui::MenuItem(tr("Jump to train"))) trains.jump_to_train(id);
         // A player's map: the train's number and name as the server keeps
         // them, nothing more to do with it.
         if (read_only_) {
@@ -1860,7 +1861,7 @@ void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signa
                           summary.asleep ? "STATIC" : role_name(summary.role), std::abs(summary.speed) * 3.6,
                           summary.derailed ? tr("  DERAILED") : "", static_cast<unsigned long long>(summary.id));
             if (ImGui::Selectable(label, summary.id == selected_)) selected_ = summary.id;
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) trains.follow_train(summary.id);
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) trains.jump_to_train(summary.id);
         }
         ImGui::EndListBox();
     }
@@ -1899,7 +1900,7 @@ void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signa
                 }
             }
         }
-        if (ImGui::Button(tr("Jump to"))) trains.follow_train(selected->id);
+        if (ImGui::Button(tr("Jump to"))) trains.jump_to_train(selected->id);
         // A player's map: nothing to change on a train.
         if (!read_only_) {
             ImGui::SameLine();
@@ -2214,6 +2215,17 @@ void TrackControl::routing_banner() {
                                  r.ask.branches.size(), r.free ? r.from_name.c_str() : r.ask.rear_first ? tr("the rear") : tr("the head"))
                                  .c_str());
     const bool ok = r.preview && r.preview->ok && r.ask.end;
+    // The plate (a dispatcher, 2026-12-12): a hostile route or the track
+    // occupied, big and red above the server's words.
+    if (r.ask.end && r.preview && r.preview->block != 0) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.08f, 0.08f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.72f, 0.08f, 0.08f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.72f, 0.08f, 0.08f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        ImGui::Button(r.preview->block == 1 ? tr("HOSTILE ROUTE") : tr("TRACK OCCUPIED"),
+                      ImVec2(-FLT_MIN, ImGui::GetFrameHeight() * 1.6f));
+        ImGui::PopStyleColor(4);
+    }
     if (ok) {
         double length = 0.0;
         for (const auto& s : r.preview->spans) length += s.forward ? s.to - s.from : s.from - s.to;

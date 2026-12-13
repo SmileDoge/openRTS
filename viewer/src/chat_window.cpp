@@ -81,12 +81,13 @@ void ChatWindow::load_settings() {
     talk_key_ = number_or(remembered("voice_talk_key"), 0, 0, 2);
     aloud_key_ = number_or(remembered("voice_aloud_key"), 0, 0, 2);
     radio_ = remembered("voice_radio").value_or("1") == "1";
+    hear_dispatchers_ = remembered("voice_hear_dispatchers").value_or("0") == "1";
     hidden_ = remembered("chat_hidden").value_or("0") == "1";
 }
 
-void ChatWindow::add_line(net::ChatMessage message, const double now) {
+void ChatWindow::add_line(net::ChatMessage message, const double now, const bool in_zone) {
     if (message.kind == net::ChatKind::server && message.dispatcher) server_message_ = net::to_utf8(message.text);
-    lines_.push_back({.message = std::move(message), .time = clock_now(), .at = now});
+    lines_.push_back({.message = std::move(message), .time = clock_now(), .at = now, .in_zone = in_zone});
     while (lines_.size() > lines_kept) lines_.pop_front();
     ++lines_added_;
 }
@@ -100,9 +101,24 @@ void ChatWindow::frame(NetSession& net, audio::AudioEngine* sound, const std::op
     if (ImGui::GetFrameCount() == last_frame_) return;
     last_frame_ = ImGui::GetFrameCount();
     origin_ = origin;
+    console_ = net.console();
     load_settings();
     const double now = ImGui::GetTime();
-    for (auto& message : net.take_chat()) add_line(std::move(message), now);
+    for (auto& message : net.take_chat()) {
+        // A console with circles: a player's line from inside them marked
+        // (his place as his player_pos last had it, as the server's zone
+        // has it for the voice).
+        bool in_zone = false;
+        if (console_ && !message.dispatcher && message.kind != net::ChatKind::server && !net.radio_zone().circles.empty()) {
+            const auto from = net::to_utf8(message.from);
+            for (const auto& p : net.players()) {
+                if (p.nick != from) continue;
+                in_zone = net::in_radio_zone(net.radio_zone(), p.at.tile_x, p.at.tile_z, p.at.x, p.at.z);
+                break;
+            }
+        }
+        add_line(std::move(message), now, in_zone);
+    }
     hear(net, sound, now);
     talk(net, sound, now);
     draw(net, sound, now);
@@ -206,6 +222,9 @@ std::vector<std::string> ChatWindow::talkers(const double now) const {
 
 void ChatWindow::hear(NetSession& net, audio::AudioEngine* sound, const double now) {
     auto frames = net.take_voice();
+    // A console: the other dispatchers not heard unless asked for (a talk
+    // going on when it is switched off plays out what came).
+    if (console_ && !hear_dispatchers_) std::erase_if(frames, [](const net::VoiceFrame& f) { return f.dispatcher; });
     if (!sound || !voice_on_) {
         close_talks(sound);
         return;
@@ -549,6 +568,31 @@ void ChatWindow::draw(NetSession& net, audio::AudioEngine* sound, const double n
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55f, 1.0f, 0.55f, 1.0f));
         for (const auto& line : speaking) ui::wrapped_text(line.c_str());
         ImGui::PopStyleColor();
+        // A console with circles: the players in the game now inside them
+        // (connected, not a console, their last place in a circle;
+        // 2026-12-12, the organiser).
+        if (net.console() && !net.radio_zone().circles.empty()) {
+            std::vector<std::string> inside;
+            if (const auto& state = net.console_state()) {
+                const auto places = net.players();
+                for (const auto& u : state->users) {
+                    if (!u.connected || u.console) continue;
+                    const auto nick = net::to_utf8(u.nick);
+                    for (const auto& p : places) {
+                        if (p.nick != nick) continue;
+                        if (net::in_radio_zone(net.radio_zone(), p.at.tile_x, p.at.tile_z, p.at.x, p.at.z)) inside.push_back(nick);
+                        break;
+                    }
+                }
+            }
+            std::sort(inside.begin(), inside.end());
+            std::string names;
+            for (const auto& n : inside) names += (names.empty() ? "" : ", ") + n;
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.95f, 0.65f, 1.0f));
+            ui::wrapped_text(inside.empty() ? tr("Nobody in your circle now.")
+                                            : trf("In your circle (%zu): %s", inside.size(), names.c_str()).c_str());
+            ImGui::PopStyleColor();
+        }
 
         // The lines.
         const float footer = ImGui::GetFrameHeightWithSpacing() * 2.0f + ImGui::GetTextLineHeightWithSpacing() * 2.0f;
@@ -573,9 +617,26 @@ void ChatWindow::draw(NetSession& net, audio::AudioEngine* sound, const double n
                 text = trf("%s %s: %s", line.time.c_str(), who.c_str(), net::to_utf8(m.text).c_str());
                 break;
             }
+            // From inside this dispatcher's circles: said and shown on a
+            // green ground behind the text (its own draw channel).
+            auto* draw = ImGui::GetWindowDrawList();
+            if (line.in_zone) {
+                text = std::string(tr("[in your circle] ")) + text;
+                colour = ImVec4(0.7f, 1.0f, 0.7f, 1.0f);
+                draw->ChannelsSplit(2);
+                draw->ChannelsSetCurrent(1);
+            }
             ImGui::PushStyleColor(ImGuiCol_Text, colour);
             ui::wrapped_text(text.c_str());
             ImGui::PopStyleColor();
+            if (line.in_zone) {
+                draw->ChannelsSetCurrent(0);
+                const ImVec2 lo = ImGui::GetItemRectMin();
+                const ImVec2 hi = ImGui::GetItemRectMax();
+                const float right = (std::max)(hi.x, lo.x + ImGui::GetContentRegionAvail().x);
+                draw->AddRectFilled(ImVec2(lo.x - 3.0f, lo.y - 1.0f), ImVec2(right + 2.0f, hi.y + 1.0f), IM_COL32(40, 120, 55, 140), 3.0f);
+                draw->ChannelsMerge();
+            }
         }
         if (lines_shown_ != lines_added_) {
             lines_shown_ = lines_added_;
@@ -671,6 +732,12 @@ void ChatWindow::draw_settings(const double now, audio::AudioEngine* sound) {
         return;
     }
     if (ui::wrapped_checkbox(tr("Voice: hear and talk"), &voice_on_)) remember("voice_on", voice_on_ ? "1" : "0");
+    if (console_) {
+        if (ui::wrapped_checkbox(tr("Hear the other dispatchers"), &hear_dispatchers_))
+            remember("voice_hear_dispatchers", hear_dispatchers_ ? "1" : "0");
+        ui::wrapped_hint(hear_dispatchers_ ? tr("The other dispatchers' talks are heard, as the players'.")
+                                           : tr("Only the players are heard; the other dispatchers' talks are not (they hear you as they choose)."));
+    }
 
     if (!mics_listed_) {
         mic_names_ = audio::Microphone::devices();

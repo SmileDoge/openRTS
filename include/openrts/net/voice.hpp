@@ -114,7 +114,9 @@ struct VoiceLevel {
 // stations heard all over the route): circles on the route's map, set at
 // his console. A player outside every circle neither hears him nor is
 // heard by him; no circles: the whole route, as before. Dispatchers hear
-// each other everywhere. The console keeps it and sends it when it comes.
+// each other everywhere, but a console hears the others only with its
+// "Hear the other dispatchers" (off at first, 2026-12-12; the console drops
+// their frames). The console keeps it and sends it when it comes.
 //
 // 0x45DB openrts_radio_zone, console -> server: u8 the count (at most
 // radio_zone_circles) and so many circles: i16 tile x, i16 tile z, f32 x,

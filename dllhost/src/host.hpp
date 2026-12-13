@@ -91,6 +91,11 @@ struct CarMirror {
     std::uint32_t train{};        // which of the host's trains (0: the player's)
     bool has_engine = false;      // a DLL module is bound
     bool initialised = false;     // Init returned true
+    // Turned in its train (the game's Flags bit 0). The DLLs see the turn
+    // relative to an engine (Host::show_turns), whose turn is frame_turned;
+    // the host's own speeds, signals and track items go by the real one.
+    bool turned = false;
+    bool frame_turned = false;
     Module* module = nullptr;
 
     abi::Cabin cabin{};
@@ -247,6 +252,11 @@ private:
     void regroup();
     void regroup(CarMirror& master, bool player);
     void write_inputs(const std::vector<CarInput>& inputs);
+    // The cars' Flags bit 0 as the DLLs see it: turned relative to the
+    // master of their multiple-unit group, the rest of the player's train
+    // relative to his engine (RTS makes his train up from his engine, which
+    // stands the right way in it).
+    void show_turns();
     // StepRequest::aux_parameters (at once) and aux_writes (kept for the
     // library's Run, apply_aux_writes: those before it, or those after it).
     void write_aux(const StepRequest& request);

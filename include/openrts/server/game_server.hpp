@@ -152,6 +152,7 @@ struct TrainSummary {
     std::vector<std::string> owners; // its other owners' nicks (docs/train-owners.md)
     bool by_server = false;          // the server runs it
     std::size_t cars{};
+    std::vector<bool> engines; // by car: a locomotive (the map marks them)
     bool placed = false; // on the server's track
     bool stands = false;
     float speed{};
@@ -524,6 +525,9 @@ public:
         simulation::RouteLeg leg;
         std::string error;   // no way: why, as plainly as it can be told
         std::string warning; // a way, but setting it now would be refused: why
+        // Why, for the console's plate (ConsoleRouteAnswer::block): 1 a
+        // hostile route, 2 the track occupied, 0 another reason or none.
+        std::uint8_t block = 0;
     };
     // The way such a request would take, nothing set.
     [[nodiscard]] RoutePreview preview_route(std::uint32_t train, const RouteRequest& request) const;

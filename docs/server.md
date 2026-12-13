@@ -5,7 +5,8 @@ This is its first mode, **Legacy on**: it speaks the RTS protocol, so the
 original `rts1.exe` and openRTS clients log in to it as they log in to
 `rts_server.exe`. How RTS's server behaves: `reverse/multiplayer.md`,
 `reverse/multiplayer-protocol.md`. The client side of the same protocol:
-`net.md`.
+`net.md`. Who decides what, and the plan for the server's authority:
+`net-authority.md`.
 
 Not yet:
 - the openRTS protocol (Legacy off) and its settings for everyone;
@@ -37,7 +38,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--max-players <n>` | places: a new player beyond so many connected is refused (`0x4702`, as with `--no-admit`); one coming back under his nick and the dispatcher's consoles are not counted against it; 0 (the default): no limit |
 | `--autosave <minutes>` | every train on the track saved as the placement `autosave` so often and at the stop (2 by default, 0 never); at the start the last run's kept as `autosave-previous` (Placements) |
 | `--discord-join`, `--public-address <host:port>` | openRTS players' Discord profiles get "Join" with that address (none given: the one each player connected to); net.md, "Joining from Discord" |
-| `--server-runs-trains` | experimental: the server runs the trains it gives openRTS players (their physics and DLLs here, the players at the controls as its helpers; car-architecture.md, step 5 part 6; the window's "The server runs the players' trains", the console's `serverruns on\|off`) |
+| `--server-runs-trains` | experimental: the server runs the trains it gives openRTS players (their physics and DLLs here, the players their engineers at the controls; the train menu's "Runs it: its player's openRTS" gives the train to the player at its controls at once, 2026-12-13; car-architecture.md, step 5 part 6; the window's "The server runs the players' trains", the console's `serverruns on\|off`; a dispatcher's console sees the player at such a train's controls as its driver, one of its owners first, and giving it to him again changes nothing, 2026-12-12) |
 | `--no-fast-positions` | the players send their trains' positions as RTS, every 1.5 s, not 10 times a second (net.md, "Fast positions"; the window's "Fast train positions", the console's `fastpos on\|off` at any time) |
 | `--udp-positions` | experimental: those positions by UDP on the same port number where it gets through, else TCP (net.md, "Positions by UDP"; the window's "Positions by UDP (experimental)", the console's `udppos on\|off`) |
 | `--no-voice` | no voice between openRTS players and dispatchers, the text chat alone (net.md, "Chat and voice"; the window's "Voice between players and dispatchers", the console's `voice on\|off` at any time) |
@@ -136,7 +137,9 @@ testers).
   Track control, `trackmap/`): the track, junctions, signals with their
   names, platforms, sidings, stations, the trains in the colour of their
   kind (player's, traffic, standing) with their numbers, owners and speed
-  and an arrow ahead of the head the way each faces, each train's route and the station routes' segments (waiting grey, set
+  and an arrow ahead of the head the way each faces (its locomotives with
+  a dark core: a train pushed from behind has the arrow at its cars ahead,
+  the dark engine at its rear, 2026-12-12), each train's route and the station routes' segments (waiting grey, set
   green, the train on it dark green). The wheel zooms, a right drag moves
   the map, the first train placed brings the map to it. A right click
   opens what can be done there:
@@ -515,7 +518,12 @@ openRTS itself is the console (the user's choice, 2026-11-09):
   server previews (`GameServer::preview_route`), sets
   (`set_requested_route`) and gives back the request its map kept
   (`route_request`), as its own window does; asked again each second and
-  when the request changes. Only for a console.
+  when the request changes. Only for a console. What stops the way comes
+  with it as a plate above the server's words (2026-12-12, asked by a
+  dispatcher; the answer's flags bits 2-3): "ВРАЖДЕБНЫЙ МАРШРУТ" for a
+  junction on another route or a route coming the other way, "ПУТЬ
+  ЗАНЯТ" for a train on the way, on the track it ends on or on a
+  junction.
 - **A train's route from the map, as RTS's console sets it (Legacy):**
   pick the train, right-click the track, "Route for the selected train to
   here". The console finds the way from the train's head (or its rear,
@@ -1176,7 +1184,8 @@ voice ("Voice between players and dispatchers" off) nothing is recorded.
 For taking a game apart afterwards (a coupling that went wrong, a player
 thrown out): every package in and out, as it went, with its time and
 connection (`include/openrts/server/packet_dump.hpp`). On from the start
-with `--packet-dump [file]`; at any time with the window's "Packet dump"
+with the start form's "Packet dump from the start" (remembered in
+`server_window.ini`, `packet_dump`) or `--packet-dump [file]`; at any time with the window's "Packet dump"
 (its size beside it while it writes) or the console's `packets on [<name>]`
 / `packets off` (`packets`: whether it writes, how much). A dump goes into
 `<the server's folder>/packet_dumps/<YYYY-MM-DD_HH-MM-SS>.mpdump`, or

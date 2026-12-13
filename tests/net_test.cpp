@@ -642,6 +642,49 @@ void car_cargo_round_trip() {
     rts.u32(3);
     rts.u16(4);
     check(!decode_openrts_car_cargo(rts.take()), "car_cargo: RTS's own body is not openRTS's");
+
+    // Kept with records through cuts and couplings (2026-12-12).
+    const auto at = [](const std::vector<Bytes>& bodies, const std::uint32_t car) -> std::optional<OpenrtsCarCargo> {
+        for (const auto& b : bodies)
+            if (const auto c = decode_openrts_car_cargo(b); c && c->car == car) return c;
+        return std::nullopt;
+    };
+    const auto loaded = [&](const std::uint32_t train, const std::uint32_t car, const float mass) {
+        OpenrtsCarCargo c{.train = train, .car = car};
+        c.loads.push_back({.cargo = 10, .area = 1, .volume = 1.0f, .mass = mass});
+        return encode_openrts_car_cargo(c);
+    };
+    // Train 7 of 4 cars, cars 1 and 3 loaded; cut before car 2.
+    const std::vector<Bytes> four{loaded(7, 1, 100.0f), loaded(7, 3, 300.0f)};
+    {
+        const auto [stay, part] = cut_cargo(four, 7, 2, 0, 9);
+        const auto s1 = at(stay, 1);
+        const auto p1 = at(part, 1);
+        check(stay.size() == 1 && part.size() == 1 && s1 && s1->train == 7 && p1 && p1->train == 9 && std::abs(p1->loads[0].mass - 300.0f) < 1e-3f,
+              "cut_cargo side 0: car 3 is the part's car 1");
+    }
+    {
+        const auto [stay, part] = cut_cargo(four, 7, 2, 1, 9);
+        const auto s1 = at(stay, 1);
+        const auto p1 = at(part, 1);
+        check(s1 && s1->train == 7 && std::abs(s1->loads[0].mass - 300.0f) < 1e-3f && p1 && p1->train == 9 && std::abs(p1->loads[0].mass - 100.0f) < 1e-3f,
+              "cut_cargo side 1: the part the cars before the cut, the rest from 0");
+    }
+    // B (3 cars, car 0 loaded) ahead of A (2 cars, car 1 loaded), B turned
+    // (front to front): B's car 0 is the train's car 2, A's car 1 its car 4.
+    {
+        const auto joined = coupled_cargo({loaded(4, 1, 11.0f)}, 4, 2, {loaded(5, 0, 22.0f)}, 3, 1, 1);
+        const auto c2 = at(joined, 2);
+        const auto c4 = at(joined, 4);
+        check(joined.size() == 2 && c2 && c2->train == 4 && std::abs(c2->loads[0].mass - 22.0f) < 1e-3f && c4 &&
+                  std::abs(c4->loads[0].mass - 11.0f) < 1e-3f,
+              "coupled_cargo: B turned ahead of A");
+        const auto behind = coupled_cargo({loaded(4, 1, 11.0f)}, 4, 2, {loaded(5, 0, 22.0f)}, 3, 0, 1);
+        const auto b2 = at(behind, 2);
+        check(b2 && std::abs(b2->loads[0].mass - 22.0f) < 1e-3f && at(behind, 1), "coupled_cargo: B behind A's rear");
+    }
+    const auto renamed = renamed_cargo(four, 12);
+    check(at(renamed, 3) && at(renamed, 3)->train == 12, "renamed_cargo: keyed to the new id");
 }
 
 // The chat and the voice (net/voice.hpp, 2026-12-06).

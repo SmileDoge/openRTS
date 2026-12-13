@@ -373,6 +373,23 @@ int main(int argc, char** argv) {
     check(host->step(step, reply), "step with a flipped slave");
     check(std::abs(reply.cars[1].engine.brake_force + 2.0f) < 1e-6f, "the flipped car saw -velocity");
     check(std::abs(reply.cars[1].engine.power + 1.0f) < 1e-6f, "the flipped car's TRAINDIR is -1");
+    check(reply.cars[1].engine.flags == 1u && reply.cars[0].engine.flags == 0u, "the flipped slave is shown turned");
+
+    // The player's engine turned in its train too (coupled front to front
+    // into another train, testers 2026-12-12): the DLLs see the turns
+    // relative to it, as RTS shows the player his engine; its own speed and
+    // TRAINDIR stay those of its real turn.
+    {
+        StepRequest s = step;
+        s.cars[0].flags |= 1;
+        s.train_direction = 0;
+        check(host->step(s, reply), "step with the player's engine turned");
+        check(reply.cars.size() == 3 && reply.cars[0].engine.flags == 0u && reply.cars[1].engine.flags == 0u,
+              "the turned engine and its slave turned with it are shown not turned");
+        check(reply.cars.size() == 3 && std::abs(reply.cars[0].engine.brake_force + 2.0f) < 1e-6f,
+              "the turned engine saw -velocity");
+        check(reply.cars.size() == 3 && std::abs(reply.cars[0].engine.power - 1.0f) < 1e-6f, "its TRAINDIR is 1");
+    }
 
     // Coupling and cutting (RTS 0x469ED8 / 0x469858 -> 0x4F995C): the DLLs
     // keep their state, an engine coupled on joins the group as a slave

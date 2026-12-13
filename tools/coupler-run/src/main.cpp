@@ -17,7 +17,7 @@
 // and empty (E, --empty-wagon) ones, behind a freight locomotive of this
 // tool's own (--sections of --loco: an AC electric as a ВЛ80с by default,
 // 96 t, 300 kN each at the start, 3260 kW; a DC one as a ВЛ10; a diesel as
-// a 2ТЭ10М, --spin-up its engine's time to the full notch): the keyboard
+// a 2ТЭ10М; --spin-up any one's time to the full notch): the keyboard
 // driver's traction (MaxForce up to the power hyperbola, by the notch),
 // sand below 15 km/h under traction. The settings as the game's openRTS brakes give them: the
 // realistic air, the auto mode 265А-1, the brake force limit, the
@@ -35,6 +35,13 @@
 // 61-4440 by default) with the passenger cars' rubber gear of
 // --passenger-gear (Р-2П or Р-5П, experimental estimates, testers
 // 2026-12-12) in series with the locomotive's Ш-1-ТМ.
+// From the testers' review of RZD's recommendations against coupler breaks
+// (2026-12-13): release_* (a release after a 0.7 atm step, on the level, by
+// a sag, by a hump: correct, or with too short a lap, too little
+// overcharge, no locomotive's brake, the throttle too early, all of them),
+// start_* after a stop (once the tail has let go, 30 s or 10 s after I, at
+// once on the last notch), trip_* / slip_rise / drop_* (the traction lost:
+// the protection, a wheel slip, the controller thrown back).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -394,12 +401,17 @@ struct Run {
             to_compression[j] = {hi.front().second - f, -f, time, hi.front().second, hi.front().first, kmh(), joint_at(j)};
     }
 
-    // A diesel's engine and generator take up the controller's notch no
-    // faster than idle to the last in `spin_up` s (--spin-up; 0 at once);
-    // down at once. engine_notch: what they give, the driver's handle
-    // left as he put it.
+    // The locomotive takes up the controller's notch no faster than idle
+    // to the last in `spin_up` s (--spin-up; 0 at once): a diesel's engine
+    // and generator, an electric's positions and current protection
+    // (testers: 20-30 s to the protection or adhesion limit in service);
+    // down at once. engine_notch: what it gives, the driver's handle left
+    // as it was put.
     double spin_up = 0.0;
     double engine_notch = 0.0;
+    // The traction lost without the driver (a wheel slip, the protection):
+    // no notch reaches the train while set, the handle left as it is.
+    bool cut = false;
 
     void step() {
         // The driver sands while starting.
@@ -410,6 +422,7 @@ struct Run {
             engine_notch = wanted > engine_notch ? std::min(wanted, engine_notch + driver->notches * simulation::train_step / spin_up) : wanted;
             driver->throttle = static_cast<std::uint32_t>(std::floor(engine_notch + 1e-9));
         }
+        if (cut) driver->throttle = 0;
         train->step();
         driver->throttle = handle;
         time += simulation::train_step;
@@ -708,6 +721,231 @@ std::vector<Scenario> scenarios(const Profile& profile) {
                   "Ошибка: в гору сжат вспомогательным тормозом, за горбом отпуск и сразу тяга до полной", true);
     }
     if (sag > 0.0) jerk("wrong_jerk_sag", "Ошибка: выбег в яму, в яме сразу полная тяга (рывок)");
+
+    // From the testers' review of RZD's recommendations against coupler
+    // breaks (2026-12-13): the release after a braking (about 70 % of the
+    // breaks there), the start before the tail has let go (about 25 %), the
+    // traction's jumps. Correct handling, and one fault at a time.
+    //
+    // A release after a 0.7 atm step from 60 km/h, the brakes applied with
+    // the middle at `at`. Correct: IV until the last wagon's cylinder has
+    // stopped rising (less than 0.01 atm more in 2 s) and 5 s on; I until the УР
+    // is 0.6 atm over the charging pressure, then II; the locomotive's
+    // brake at 1.5 atm from the release until the last wagon's cylinder is
+    // under 0.4 atm; the throttle back towards 60 km/h (a notch each 2 s)
+    // once the last wagon's cylinder is under 0.1 atm. The faults: IV for
+    // 3 s only (short_lap), I for 1 s only (low_overcharge), no
+    // locomotive's brake (no_loco), the throttle as soon as the handle is
+    // in II (early_traction). The peaks from the brakes on, 120 s after the
+    // release.
+    struct ReleaseFaults {
+        bool short_lap = false, low_overcharge = false, no_loco = false, early_traction = false;
+    };
+    const auto release_after_step = [&](const std::string& name, const std::string& title, const double at, const ReleaseFaults f) {
+        out.push_back({name, title, 0, 0,
+                       [gov = Governor{60.0}, again = Governor{60.0, 2.0}, at, f, phase = 0, next = 0.0, mark = 0.0, was = 0.0f, check = 0.0,
+                        settled = -1.0](Run& r) mutable {
+                           auto& d = *r.driver;
+                           const float last = r.train->cars().back().cylinder;
+                           if (phase == 0) {
+                               if (r.middle() < at) {
+                                   gov(r);
+                                   return r.time < 1500.0;
+                               }
+                               phase = 1;
+                               r.event();
+                           }
+                           if (phase == 1) {
+                               if (!throttle_off(r, next)) return true;
+                               phase = 2;
+                               mark = r.time + 3.0;
+                           }
+                           if (phase == 2) {
+                               if (r.time < mark) return true;
+                               if (d.brake != Handle::lap_feed && d.equalising > d.charging_pressure - 0.7f) {
+                                   r.brake(Handle::service);
+                                   return true;
+                               }
+                               d.brake = Handle::lap_feed;
+                               phase = 3;
+                               mark = r.time;
+                               was = last;
+                               check = r.time + 2.0;
+                           }
+                           if (phase == 3) {
+                               // Settled: less than 0.01 atm more in 2 s.
+                               if (settled < 0.0 && r.time >= check) {
+                                   if (last > 0.3f && last - was < 0.01f) settled = r.time;
+                                   was = last;
+                                   check = r.time + 2.0;
+                               }
+                               const bool ready = f.short_lap ? r.time >= mark + 3.0 : settled >= 0.0 && r.time >= settled + 5.0;
+                               if (!ready && r.time < mark + 120.0) return true;
+                               phase = 4;
+                               mark = r.time;
+                               d.brake = Handle::charge;
+                               if (!f.no_loco) d.independent = 1.5f;
+                           }
+                           if (phase == 4) {
+                               const bool enough = f.low_overcharge ? r.time >= mark + 1.0 : d.equalising >= d.charging_pressure + 0.6f;
+                               if (enough || r.time >= mark + 15.0) {
+                                   d.brake = Handle::running;
+                                   phase = 5;
+                               }
+                           }
+                           if (phase == 5 && d.independent > 0.0f && last < 0.4f) d.independent = 0.0f;
+                           if (phase == 5 && (f.early_traction || last < 0.1f)) {
+                               phase = 6;
+                               d.independent = 0.0f;
+                           }
+                           if (phase == 6) again(r);
+                           return r.time < mark + 120.0;
+                       }});
+    };
+    const auto release_set = [&](const std::string& where_name, const std::string& where_title, const double at) {
+        release_after_step("release_ok_" + where_name, "Отпуск после ступени 0,7 атм с 60 км/ч, " + where_title +
+                               ": правильно (IV до конца наполнения ТЦ хвоста, I до завышения УР на 0,6 атм, вспомогательный 1,5 атм до отпуска "
+                               "хвоста, тяга после отпуска хвоста)",
+                           at, {});
+        release_after_step("release_short_lap_" + where_name, "Отпуск после ступени, " + where_title + ": ошибка — в IV только 3 с, хвост ещё тормозится",
+                           at, {true, false, false, false});
+        release_after_step("release_low_overcharge_" + where_name, "Отпуск после ступени, " + where_title + ": ошибка — I только 1 с, мало завышение УР",
+                           at, {false, true, false, false});
+        release_after_step("release_no_loco_brake_" + where_name, "Отпуск после ступени, " + where_title + ": ошибка — без вспомогательного тормоза",
+                           at, {false, false, true, false});
+        release_after_step("release_early_traction_" + where_name,
+                           "Отпуск после ступени, " + where_title + ": ошибка — тяга сразу после перевода во II, хвост ещё не отпустил", at,
+                           {false, false, false, true});
+        release_after_step("release_all_faults_" + where_name, "Отпуск после ступени, " + where_title + ": все четыре ошибки сразу", at,
+                           {true, true, true, true});
+    };
+    release_set("level", "площадка", first_break - 1300.0);
+    if (sag > 0.0) release_set("sag", "середина поезда подходит к яме", sag - 500.0);
+    if (hump > 0.0) release_set("hump", "середина поезда подходит к горбу", hump - 500.0);
+
+    // A stop from 30 km/h on a 1.0 atm step with the middle from `at`, 20 s
+    // standing, the release (I to 0.6 atm over the charging pressure, then
+    // II); the start `wait` s after the handle went to I (< 0: once the last
+    // wagon's cylinder is under 0.1 atm, and 5 s on; at most 300 s): a notch
+    // each 2 s or (`thrown`) the last at once. The peaks from the release on.
+    const auto start_after_stop = [&](const std::string& name, const std::string& title, const double at, const double wait,
+                                      const bool thrown) {
+        out.push_back({name, title, 0, 0,
+                       [gov = Governor{30.0}, at, wait, thrown, phase = 0, next = 0.0, mark = 0.0, go = 0.0](Run& r) mutable {
+                           auto& d = *r.driver;
+                           const float last = r.train->cars().back().cylinder;
+                           if (phase == 0) {
+                               if (r.middle() < at) {
+                                   gov(r);
+                                   return r.time < 1500.0;
+                               }
+                               phase = 1;
+                           }
+                           if (phase == 1) {
+                               if (!throttle_off(r, next)) return true;
+                               phase = 2;
+                           }
+                           if (phase == 2) {
+                               if (d.brake != Handle::lap_feed && d.equalising > d.charging_pressure - 1.0f)
+                                   r.brake(Handle::service);
+                               else
+                                   d.brake = Handle::lap_feed;
+                               if (!(r.stopped_at >= 0.0 && r.time > r.stopped_at + 20.0)) return r.time < 1500.0;
+                               phase = 3;
+                               mark = r.time;
+                               r.event();
+                               d.brake = Handle::charge;
+                           }
+                           if (d.brake == Handle::charge && (d.equalising >= d.charging_pressure + 0.6f || r.time >= mark + 15.0))
+                               d.brake = Handle::running;
+                           if (phase == 3) {
+                               bool ready = false;
+                               if (wait < 0.0) {
+                                   if (go <= 0.0 && last < 0.1f) go = r.time;
+                                   ready = (go > 0.0 && r.time >= go + 5.0) || r.time >= mark + 300.0;
+                               } else {
+                                   ready = r.time >= mark + wait;
+                               }
+                               if (!ready) return true;
+                               phase = 4;
+                               go = r.time;
+                               next = r.time;
+                           }
+                           d.reverser = 1;
+                           if (thrown) {
+                               d.throttle = d.notches;
+                           } else if (r.time >= next && d.throttle < d.notches) {
+                               ++d.throttle;
+                               next = r.time + 2.0;
+                           }
+                           return r.time < go + 90.0;
+                       }});
+    };
+    const auto start_set = [&](const std::string& where_name, const std::string& where_title, const double at) {
+        start_after_stop("start_after_release_" + where_name, "Трогание после остановки ступенью 1,0 атм, " + where_title +
+                             ": правильно — после полного отпуска хвоста (ТЦ последнего меньше 0,1 атм), по позиции каждые 2 с",
+                         at, -1.0, false);
+        start_after_stop("start_wait30_" + where_name, "Трогание после остановки, " + where_title + ": ошибка — через 30 с после I, по позиции каждые 2 с",
+                         at, 30.0, false);
+        start_after_stop("start_wait10_" + where_name, "Трогание после остановки, " + where_title + ": ошибка — через 10 с после I, по позиции каждые 2 с",
+                         at, 10.0, false);
+        start_after_stop("start_at_once_thrown_" + where_name,
+                         "Трогание после остановки, " + where_title + ": ошибка — сразу после перевода в I, контроллер сразу на последнюю позицию", at,
+                         0.0, true);
+    };
+    start_set("level", "площадка", first_break - 1300.0);
+    if (sag > 0.0) start_set("sag", "середина поезда в яме", sag - 250.0);
+    if (hump > 0.0) start_set("hump", "середина поезда на горбе", hump - 300.0);
+
+    // The traction lost without the driver under the throttle holding 60
+    // km/h: `cuts` times for `off` s each `every` s from the middle at `at`;
+    // with `renotch` it comes back from idle (the protection: the positions
+    // taken again, at the --spin-up pace), else at once (a slip).
+    const auto traction_cut = [&](const std::string& name, const std::string& title, const double at, const int cuts, const double off,
+                                  const double every, const bool renotch) {
+        out.push_back({name, title, 0, 0, [gov = Governor{60.0}, at, cuts, off, every, renotch, mark = -1.0](Run& r) mutable {
+                           gov(r);
+                           if (mark < 0.0) {
+                               if (r.middle() < at) return r.time < 1500.0;
+                               mark = r.time;
+                               r.event();
+                           }
+                           const double since = r.time - mark;
+                           const int k = static_cast<int>(since / every);
+                           const bool cut = k < cuts && since - k * every < off;
+                           if (r.cut && !cut && renotch) r.engine_notch = 0.0;
+                           r.cut = cut;
+                           return since < (cuts - 1) * every + off + 60.0;
+                       }});
+    };
+    // The throttle thrown back to 0 at once under traction holding 60 km/h
+    // with the middle at `at`, then coasting.
+    const auto throttle_drop = [&](const std::string& name, const std::string& title, const double at) {
+        out.push_back({name, title, 0, 0, [gov = Governor{60.0}, at, mark = -1.0](Run& r) mutable {
+                           if (mark < 0.0) {
+                               if (r.middle() < at) {
+                                   gov(r);
+                                   return r.time < 1500.0;
+                               }
+                               mark = r.time;
+                               r.event();
+                               r.driver->throttle = 0;
+                           }
+                           return r.time < mark + 60.0;
+                       }});
+    };
+    if (sag > 0.0) {
+        traction_cut("trip_sag", "Срабатывание защиты под тягой (60 км/ч), середина поезда в яме: тяги нет 5 с, потом набор заново", sag, 1, 5.0,
+                     10.0, true);
+        traction_cut("slip_rise", "Боксование на подъёме из ямы: три раза тяга пропадает на 1 с и сразу возвращается, через 3 с", sag + 300.0, 3,
+                     1.0, 3.0, false);
+        throttle_drop("drop_sag", "Резкий сброс контроллера до нуля под тягой, середина поезда в яме, дальше выбег", sag);
+    }
+    if (hump > 0.0) {
+        traction_cut("trip_hump", "Срабатывание защиты под тягой (60 км/ч), середина поезда на горбе: тяги нет 5 с, потом набор заново", hump, 1,
+                     5.0, 10.0, true);
+        throttle_drop("drop_hump", "Резкий сброс контроллера до нуля под тягой, середина поезда на горбе, дальше выбег", hump);
+    }
     return out;
 }
 

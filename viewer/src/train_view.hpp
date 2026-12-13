@@ -327,6 +327,8 @@ public:
 
     // Track control (docs/paths.md): every train, paths, roles.
     [[nodiscard]] std::vector<Summary> summaries() const;
+    // By car of train `id`: a locomotive (the map marks them); empty: no such train.
+    [[nodiscard]] std::vector<bool> engine_cars(std::uint64_t id) const;
     // A train's cars for the inspector: what they are and where drawn.
     struct InspectedCar {
         std::size_t index{};
@@ -629,6 +631,11 @@ public:
     };
     [[nodiscard]] std::vector<GuestAsk> take_guest_asks() { return std::exchange(guest_asks_, {}); }
     void set_guest_boarding(const bool on) noexcept { guest_boarding_ = on; }
+    // A network game's trains others run (another player's, the server's
+    // traffic): pickups here leave them alone, but the one we are aboard
+    // (cargo_cars; 2026-12-12: a hopper left on here loaded another
+    // player's train under it, and its window showed his car).
+    void set_others_trains(std::set<std::uint64_t> ids) { others_trains_ = std::move(ids); }
     // A guest's hands: with the "controls" right they work the cab.
     void set_guest_hands(const bool on) noexcept { guest_hands_ = on; }
     [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint32_t>> take_junction_throws() {
@@ -864,7 +871,8 @@ public:
     // player taken in: the engine he drove), else the engineer's first.
     // `guest`: 0 at its controls (a helper, an owner), 1 a guest (stage 2;
     // at the door of car `seat`, his hands idle), 2 a guest with the controls.
-    [[nodiscard]] std::string help(std::uint64_t id, std::size_t seat = SIZE_MAX, bool owner = false, int guest = 0);
+    // `by_server`: the server runs it, he is its engineer (no one's helper).
+    [[nodiscard]] std::string help(std::uint64_t id, std::size_t seat = SIZE_MAX, bool owner = false, int guest = 0, bool by_server = false);
     void stop_helping();
     [[nodiscard]] std::uint64_t helping() const noexcept { return helping_; }
     // Car `car`'s cab as the engineer's DLLs showed it; its cab triggers play here.
@@ -1065,6 +1073,10 @@ public:
     [[nodiscard]] std::string save_path(std::uint64_t id, const std::string& name);
     // The camera follows train `id` (0: the driven train).
     void follow_train(std::uint64_t id);
+    // The player chose train `id` on Track control ("Jump to train"): the
+    // camera follows it, and F5 shows it till he takes a cab again (else
+    // F5 shows his own train: shown_unit).
+    void jump_to_train(std::uint64_t id);
     // The route's signals, for the test drivers (next signal and its aspect).
     void set_signals(const simulation::SignalSystem* signals) noexcept { signals_ = signals; }
     [[nodiscard]] const simulation::SignalSystem* signals() const noexcept { return signals_; }
@@ -1297,6 +1309,7 @@ private:
     void take_shell_asks();
     void draw_shell_asks();
     bool guest_boarding_ = false;
+    std::set<std::uint64_t> others_trains_; // set_others_trains
     bool guest_hands_ = true;
     // The cabs of engines he is not in, by car key: the ones he stood at
     // (their doors for boarding) and the ones he left, kept with their
@@ -1409,7 +1422,9 @@ private:
     std::vector<ActivityId> traffic_started_; // take_activity_started
     double traffic_logged_ = -1.0e9;          // the time of day the traffic was last logged
     void load_user_paths();
-    // The unit the information panels describe: the followed train, else the driven one.
+    // The unit the information panels describe (F5, Ctrl+F5): one chosen
+    // on Track control and followed still, else the train he is in or was
+    // last in (driven, or aboard another's), else the followed one.
     [[nodiscard]] const Unit* shown_unit() const;
     // Platforms ahead of the unit's leading end: (station and platform, metres).
     // F6: the stations and stops ahead (RTS 0x466F70) and, openRTS, the
@@ -1453,6 +1468,7 @@ private:
     float alsn_frequency_ = 0.0f;
     const simulation::SignalSystem* signals_ = nullptr;
     std::uint64_t follow_id_ = 0;
+    std::uint64_t follow_chosen_ = 0; // jump_to_train's, while followed
     std::size_t spawned_ = 0;
     std::uint32_t numbered_trains_ = 0; // RTS's train counter for car numbers
     void number_cars(Unit& unit);
@@ -1811,6 +1827,8 @@ private:
     // helps on it, else another train's.
     [[nodiscard]] audio::SoundCategory sound_category(const Unit& unit, std::size_t u) const noexcept;
     std::uint64_t helping_ = 0;                                // the train he helps on (TrainView id), 0 none
+    bool helping_owner_ = false;                               // at its controls as an owner of it
+    bool helping_by_server_ = false;                           // the server runs it: he is its engineer
     std::uint64_t helper_own_ = 0;                             // his own driven train before, to drive again after
     std::map<std::size_t, dllhost::CarOutput> helper_outputs_; // the engineer's cabs, by car
     std::map<std::size_t, dllhost::CarOutput> helper_shown_;   // as drawn: switch frames and gauges eased towards them

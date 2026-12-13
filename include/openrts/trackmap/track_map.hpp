@@ -33,6 +33,10 @@ struct MapTrain {
     // its last car, pointing past it.
     bool rear_first = false;
     std::vector<std::pair<simulation::TrackPoint, simulation::TrackPoint>> cars; // front, rear
+    // By car: a locomotive, drawn with a dark core, so a train pushed from
+    // behind shows its engine at the rear and its arrow at the cars ahead
+    // (2026-12-12: the arrow was taken for the engine). Shorter: none marked.
+    std::vector<bool> engines;
 };
 
 // An arrow just ahead of `front`, pointing away from `rear`: the way a

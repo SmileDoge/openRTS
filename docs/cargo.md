@@ -111,7 +111,16 @@ grows with its load, so the train feels it.
 
 A saved game keeps each car's loads (`cargo=` lines of its train) and the
 diesels' fuel. In a network game each car's loads go to the others as
-`0x461C` (`net.md`, "Cargo").
+`0x461C` (`net.md`, "Cargo"). A pickup switched on loads only the
+trains loaded on that computer: the player's own, the one he is aboard
+(an owner, helper or guest) and those nobody runs (STATIC, LOOSE); another
+player's train or the server's traffic under it is left to whoever runs
+it (2026-12-12: a hopper left on loaded another player's train, and its
+window showed his car). The loads kept with a train on the server and on
+each computer go with their cars at a cut and a coupling, keyed by the
+car's new train and place (`net::cut_cargo`, `coupled_cargo`; 2026-12-12:
+a loaded part cut off from another's train came up empty, and stayed so
+in the train that took it in).
 
 ## Not yet
 

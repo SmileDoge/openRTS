@@ -268,6 +268,10 @@ See "Multiplayer: feasibility" below. The network carries train, switch and
 signal state, so it builds on steps 1–4. The chunk dumper for `multdata`
 and capture tooling do not depend on the simulation and can start earlier.
 
+Who decides what in a network game today, and the plan to give the server
+the last word on shared things (the audit of 2026-12-13):
+`net-authority.md`.
+
 **Order (2026-11-04).** Steps 1–5 are done, and there is no network code
 yet. Each stage ends with something that runs and is checked:
 

@@ -791,10 +791,11 @@ TrackMap::Frame TrackMap::draw(const simulation::SignalSystem* signals, const bo
     // Trains: their cars; the selected one outlined.
     for (const auto& train : trains) {
         const float width = std::clamp(static_cast<float>(scale_ * 3.2), 4.0f, 14.0f);
-        for (const auto& [front, rear] : train.cars) {
-            const auto a = at(front), b = at(rear);
+        for (std::size_t i = 0; i < train.cars.size(); ++i) {
+            const auto a = at(train.cars[i].first), b = at(train.cars[i].second);
             if (train.id == selected_train) draw->AddLine(a, b, IM_COL32(255, 255, 255, 255), width + 4.0f);
             draw->AddLine(a, b, train.derailed ? IM_COL32(255, 0, 0, 255) : train.colour, width);
+            if (i < train.engines.size() && train.engines[i]) draw->AddLine(a, b, IM_COL32(25, 25, 25, 255), (std::max)(width * 0.45f, 2.0f));
         }
         // The way it faces: an arrow ahead of its head, along its first car
         // (the whole train when that is too short on the screen to tell).

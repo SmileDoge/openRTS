@@ -15,6 +15,9 @@ device creation (`create_wgpu_device`, `renderer/src/wgpu_context.cpp`).
 ## Where to see it
 
 - **The log**, at start, lines beginning «графика:» / "graphics:":
+  - every video card the API offers, discrete, integrated or software
+    («видеокарты (dx12): …»): a laptop whose discrete card goes unused
+    shows there;
   - the adapter, the API and the driver;
   - what is on the device;
   - what the adapter offers that is not taken;
@@ -27,6 +30,12 @@ device creation (`create_wgpu_device`, `renderer/src/wgpu_context.cpp`).
   - `opacity_micromaps` — a micromap made.
 - **MCP** (the editor, `--editor` with MCP on): the tool
   `renderer_capabilities` returns all of it as JSON.
+
+**Choosing the card.** openRTS asks for the fastest card. The environment
+variable `OPENRTS_GPU` takes the first card whose name holds its value, in
+any case (`OPENRTS_GPU=amd`, `OPENRTS_GPU=intel`): to measure on built-in
+graphics on a PC with a discrete card too. A value no card matches is said
+in the log and the fastest is taken.
 
 ## The limits asked for
 

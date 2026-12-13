@@ -48,6 +48,10 @@ private:
         net::ChatMessage message;
         std::string time; // hh:mm, this computer's clock
         double at{};      // ImGui's time
+        // A console's: its writer was in this dispatcher's radio zone (one
+        // with circles) when it came, by his last place (2026-12-12, the
+        // organiser): the line highlighted, "in your circle".
+        bool in_zone = false;
     };
     // A talk heard: its stream in the mix, its decoder and radio.
     struct Talk {
@@ -68,7 +72,7 @@ private:
     };
 
     void load_settings();
-    void add_line(net::ChatMessage message, double now);
+    void add_line(net::ChatMessage message, double now, bool in_zone = false);
     void send(NetSession& net, double now);
     void hear(NetSession& net, audio::AudioEngine* sound, double now);
     void talk(NetSession& net, audio::AudioEngine* sound, double now);
@@ -121,6 +125,12 @@ private:
     int talk_key_ = 0;       // the radio's: 0 the mouse's forward side button, 1 Backspace, 2 Right Ctrl
     int aloud_key_ = 0;      // aloud: 0 Right Ctrl, 1 Backspace, 2 the mouse's forward side button
     bool radio_ = true;
+    // A dispatcher's console (2026-12-12, the organiser): the other
+    // dispatchers' talks heard or not ("Hear the other dispatchers", off at
+    // first; their frames say a dispatcher speaks). `console_`: this game is
+    // a console's (the setting shown then alone).
+    bool hear_dispatchers_ = false;
+    bool console_ = false;
     std::vector<std::string> mic_names_;
     bool mics_listed_ = false;
     // The talk.

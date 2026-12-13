@@ -356,6 +356,14 @@ wrote in the previous frame.
     back in `Engine::Wheelslip` before its next step (`CarInput::wheelslip`);
     F5 marks "[БОКСОВАНИЕ]".
 - **Car force:** `Force` = `Engine::Force` (sign flipped for a flipped car).
+  DLLs turn their force by their own `Flags` bit 0 for the sections their
+  master leads. RTS makes the player's train up from his engine, so that
+  engine stands the right way in it; with the player's own engine turned in
+  the train (coupled front to front into another train) some DLLs pulled
+  against the reverser (testers 2026-12-12). openRTS shows the DLLs a car's
+  turn relative to the master of its group, the rest of the player's train
+  relative to his engine (`dllhost/src/host.cpp`, `show_turns`); the force,
+  the speeds, signals and track items keep the real turn.
 - **Brakes:** `BrakeSystemsEngaged` bit 1 → `TrainPipeRate` drives the pipe;
   bit 2 → `EPTvalue` is spread along the EP line in both directions until a
   car without EP or a disconnected EP cable; bit 3 → `ChargingRate` drives the

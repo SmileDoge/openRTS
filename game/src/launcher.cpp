@@ -1938,7 +1938,7 @@ void Launcher::State::draw_graphics(const float height) {
         if (begin_group("##renderer", label_width)) {
             group_row(tr("Experimental renderer"), Load::negligible, Load::medium);
             ImGui::Checkbox("##experimental", &g.experimental);
-            row_note(tr("openRTS's own lighting, with the shadows, the ambient occlusion and the lamps below. Off: as RTS draws."));
+            row_note(tr("openRTS's own lighting, with the shadows, the ambient occlusion and the lamps below. Off: as RTS draws. On graphics built into the processor (Intel HD/UHD, AMD Radeon Graphics) it draws about twice as slowly as RTS's way even with the shadows off: at a low frame rate switch it off first."));
             group_row("HDR", Load::none, Load::negligible);
             ImGui::Checkbox("##hdr", &g.hdr);
             ImGui::SameLine();

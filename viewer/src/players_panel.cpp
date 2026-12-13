@@ -81,14 +81,18 @@ bool draw_players_section(NetSession& net, const TrainView& trains, const glm::v
         ImGui::TextWrapped("%s", tr("Its doors are shut: in when its passenger doors stand open, or with an owner's \"doors\" right."));
     } else if (help && help->state == net::HelperState::owner) {
         const auto label = net.train_label(help->train);
-        ImGui::TextWrapped("%s", help->engineer == 0 ? trf("Train %s is yours with others; the server runs it.", label.c_str()).c_str()
+        // The server runs it: he is its engineer (testers 2026-12-13).
+        ImGui::TextWrapped("%s", help->engineer == 0 ? trf("You drive train %s; the server computes it.", label.c_str()).c_str()
                                                      : trf("Train %s is yours with others; %s's openRTS runs it.", label.c_str(), help->nick.c_str()).c_str());
-        if (ImGui::Button(tr("Give my share of the train up"))) net.stop_helping();
+        if (ImGui::Button(help->engineer == 0 ? tr("Give the train up") : tr("Give my share of the train up"))) net.stop_helping();
     } else if (help && help->state == net::HelperState::owner_away) {
         ImGui::TextWrapped("%s", trf("Train %s is yours with others; it stands: %s is not in the game.", net.train_label(help->train).c_str(),
                                      help->nick.c_str())
                                      .c_str());
         if (ImGui::Button(tr("Give my share of the train up"))) net.stop_helping();
+    } else if (helping && help->engineer == 0) {
+        ImGui::TextWrapped("%s", trf("You drive train %s; the server computes it.", net.train_label(help->train).c_str()).c_str());
+        if (ImGui::Button(tr("Give the train up"))) net.stop_helping();
     } else if (helping) {
         ImGui::TextWrapped("%s", trf("You are %s's helper (train %s).", help->nick.c_str(), net.train_label(help->train).c_str()).c_str());
         if (ImGui::Button(tr("Stop helping"))) net.stop_helping();

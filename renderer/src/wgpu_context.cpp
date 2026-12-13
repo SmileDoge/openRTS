@@ -3,10 +3,12 @@
 #include <webgpu/wgpu.h>
 #include <openrts/renderer/ray_scene.hpp>
 #include <openrts/renderer/renderer_capabilities.hpp>
+#include <openrts/ui/text.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <atomic>
@@ -14,6 +16,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -225,6 +228,56 @@ std::string string_of(const WGPUStringView view) {
     return std::string(view.data, view.length == WGPU_STRLEN ? std::strlen(view.data) : view.length);
 }
 
+std::string lower_ascii(std::string text) {
+    for (char& c : text)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return text;
+}
+
+const char* adapter_type_name(const WGPUAdapterType type) {
+    switch (type) {
+    case WGPUAdapterType_DiscreteGPU: return ui::tr("discrete card");
+    case WGPUAdapterType_IntegratedGPU: return ui::tr("integrated card");
+    case WGPUAdapterType_CPU: return ui::tr("software (CPU)");
+    default: return "?";
+    }
+}
+
+// Says every video card `backends` offers ("graphics: video cards") and
+// returns the first whose name holds OPENRTS_GPU (any case), with its own
+// reference, or null (none named or none matched: the fastest is asked for).
+WGPUAdapter choose_named_adapter(const WGPUInstance instance, const WGPUInstanceBackend backends, const std::string_view api) {
+    const WGPUInstanceEnumerateAdapterOptions options{.nextInChain = nullptr, .backends = backends};
+    const std::size_t count = wgpuInstanceEnumerateAdapters(instance, &options, nullptr);
+    std::vector<WGPUAdapter> adapters(count, nullptr);
+    if (count != 0) wgpuInstanceEnumerateAdapters(instance, &options, adapters.data());
+    const char* named = std::getenv("OPENRTS_GPU");
+    const std::string wanted = named ? lower_ascii(named) : std::string();
+    WGPUAdapter chosen = nullptr;
+    std::string list;
+    for (const WGPUAdapter adapter : adapters) {
+        if (!adapter) continue;
+        WGPUAdapterInfo info{};
+        if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
+            const std::string name = string_of(info.device);
+            if (!list.empty()) list += "; ";
+            list += name + " (" + adapter_type_name(info.adapterType) + ")";
+            if (!chosen && !wanted.empty() && lower_ascii(name).find(wanted) != std::string::npos) {
+                chosen = adapter;
+                wgpuAdapterAddRef(adapter);
+            }
+            wgpuAdapterInfoFreeMembers(info);
+        }
+        wgpuAdapterRelease(adapter);
+    }
+    const std::string api_text(api);
+    std::fprintf(stdout, "%s%c", ui::trf("graphics: video cards (%s): %s", api_text.c_str(), list.empty() ? "-" : list.c_str()).c_str(), 10);
+    if (!wanted.empty() && !chosen)
+        std::fprintf(stdout, "%s%c", ui::trf("graphics: no video card's name holds OPENRTS_GPU=%s; the fastest taken", wanted.c_str()).c_str(), 10);
+    std::fflush(stdout);
+    return chosen;
+}
+
 // Every limit unset (wgpu-native keeps its own for those), then raised to
 // what openRTS wants where the adapter has as much (else the adapter's).
 WGPULimits wanted_limits(const WGPUAdapter adapter) {
@@ -383,6 +436,16 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
         context.instance_ = wgpuCreateInstance(&instance_descriptor);
         if (!context.instance_) return {.error = "wgpuCreateInstance returned null."};
 
+        // The video card OPENRTS_GPU names (a part of its name, any case)
+        // in place of the fastest one, and every card this API offers said
+        // in the log: a laptop's discrete card unused shows there (testers
+        // 2026-12-13: an Intel HD 630 at 5-10 fps, whether the PC has
+        // another card unknown).
+        WGPUAdapter named = choose_named_adapter(context.instance_, extras.backends, graphics_backend_key(single));
+        if (named) {
+            context.adapter_ = named;
+        }
+
         AdapterRequest adapter_request;
         const WGPURequestAdapterOptions adapter_options{
             .nextInChain = nullptr,
@@ -399,11 +462,13 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
             .userdata1 = &adapter_request,
             .userdata2 = nullptr,
         };
-        wgpuInstanceRequestAdapter(context.instance_, &adapter_options, adapter_callback);
-        if (!wait_for_request(context.instance_, adapter_request)
-            || adapter_request.status != WGPURequestAdapterStatus_Success || !adapter_request.adapter)
-            return {.error = "WebGPU adapter request failed or timed out."};
-        context.adapter_ = adapter_request.adapter;
+        if (!named) {
+            wgpuInstanceRequestAdapter(context.instance_, &adapter_options, adapter_callback);
+            if (!wait_for_request(context.instance_, adapter_request)
+                || adapter_request.status != WGPURequestAdapterStatus_Success || !adapter_request.adapter)
+                return {.error = "WebGPU adapter request failed or timed out."};
+            context.adapter_ = adapter_request.adapter;
+        }
 
         DeviceRequest device_request;
         const WGPURequestDeviceCallbackInfo device_callback{

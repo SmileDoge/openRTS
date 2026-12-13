@@ -310,6 +310,7 @@ struct StartForm {
     bool udp_positions = false; // ServerOptions::udp_positions (experimental)
     bool voice = true; // ServerOptions::voice
     bool record_voice = false; // SessionSettings::record_voice
+    bool packet_dump = false;  // SessionSettings::packet_dump
     std::string error;
     int loading = 0; // frames since "Start": the load runs after "Loading" is shown
 
@@ -355,6 +356,7 @@ struct StartForm {
                 else if (key == "udp_positions") udp_positions = value == "1";
                 else if (key == "voice") voice = value == "1";
                 else if (key == "record_voice") record_voice = value == "1";
+                else if (key == "packet_dump") packet_dump = value == "1";
             } catch (const std::exception&) {
                 // a number spoilt by hand: the default kept
             }
@@ -369,7 +371,7 @@ struct StartForm {
             << "\ndispatcher_password=" << password << "\nplaces=" << places << "\ndiscord_join=" << (discord ? 1 : 0) << "\npublic_address=" << address
             << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) << "\nserver_runs_trains=" << (server_runs_trains ? 1 : 0)
             << "\nudp_positions=" << (udp_positions ? 1 : 0) << "\nvoice=" << (voice ? 1 : 0)
-            << "\nrecord_voice=" << (record_voice ? 1 : 0) << '\n';
+            << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << '\n';
     }
 };
 
@@ -485,7 +487,9 @@ public:
             routing_banner();
             ImGui::BeginDisabled();
         }
-        if (ImGui::BeginTabBar("tabs")) {
+        // Tabs at their full names, scrolled with the arrows or picked from
+        // the list, not squeezed till their names are cut (2026-12-12).
+        if (ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
             if (ImGui::BeginTabItem(tr("Trains"))) {
                 trains_tab();
                 ImGui::EndTabItem();
@@ -769,6 +773,7 @@ private:
                          : t.kind == kind_static    ? IM_COL32(140, 120, 20, 255)
                                                     : IM_COL32(120, 120, 120, 255);
             for (const auto& car : cars) train.cars.emplace_back(car.front, car.rear);
+            if (t.engines.size() == cars.size()) train.engines = t.engines;
             train.label = std::to_string(t.number) + (t.owner.empty() ? std::string() : ' ' + t.owner);
             for (const auto& o : t.owners) train.label += '+' + o;
             train.label += ' ' + trf("%.0f km/h", std::abs(t.speed) * 3.6);
@@ -1549,8 +1554,8 @@ private:
                 ImGui::Separator();
             }
             // Who runs it (docs/car-architecture.md step 5 part 6): the server
-            // (its physics and DLLs here, its player at the controls as the
-            // server's helper) or its player's openRTS.
+            // (its physics and DLLs here, its player its engineer at the
+            // controls) or its player's openRTS (given to him at once).
             if (it->kind != kind_traffic) {
                 const bool by_server = game.server_runs(id);
                 if (ImGui::BeginMenu(trf("Runs it: %s", by_server ? tr("the server") : tr("its player's openRTS")).c_str())) {
@@ -3050,8 +3055,12 @@ bool draw_form(StartForm& form) {
     ImGui::TextWrapped("%s", form.voice && form.record_voice
                                  ? tr("Each talk an .opus file in voice_records in the server's folder, with a table of the talks' times (talks.csv); the players are told it is recorded.")
                                  : tr("The talks are not kept."));
+    ImGui::Checkbox(tr("Packet dump from the start"), &form.packet_dump);
+    ImGui::TextWrapped("%s", form.packet_dump
+                                 ? tr("Every package in and out into packet_dumps in the server's folder, for taking a game apart (tools/mp-capture/mp_dump.py reads it); no passwords, voice or chat text.")
+                                 : tr("No packet dump at the start (the top bar's \"Packet dump\" turns it on at any time)."));
     ImGui::Checkbox(tr("The server runs the players' trains (experimental)"), &form.server_runs_trains);
-    ImGui::TextDisabled("%s", form.server_runs_trains ? tr("A train given to an openRTS player runs here (its physics and DLLs); he is at its controls as the server's helper.")
+    ImGui::TextDisabled("%s", form.server_runs_trains ? tr("A train given to an openRTS player runs here (its physics and DLLs); the player is its engineer. \"Runs it: its player's openRTS\" in the train's menu gives it to his openRTS.")
                                                     : tr("Each player's openRTS runs his own train (as always)."));
     ImGui::TextUnformatted(tr("The server's folder (the route database it saves)"));
     ImGui::SetNextItemWidth(-1.0f);
@@ -3151,6 +3160,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         form.udp_positions = settings.udp_positions;
         form.voice = settings.voice;
         form.record_voice = settings.record_voice;
+        form.packet_dump = settings.packet_dump;
         if (settings.max_players > 0) form.places = static_cast<int>(settings.max_players);
         std::snprintf(form.address, sizeof form.address, "%s", settings.public_address.c_str());
         form.list_routes();
@@ -3232,6 +3242,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.udp_positions = form.udp_positions;
                 chosen.voice = form.voice;
                 chosen.record_voice = form.voice && form.record_voice;
+                chosen.packet_dump = form.packet_dump;
                 chosen.max_players = static_cast<std::uint32_t>(form.places);
                 chosen.public_address = form.address;
                 std::string error;

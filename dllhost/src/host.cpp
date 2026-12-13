@@ -1255,6 +1255,7 @@ bool Host::enter(const EnterRequest& request, const std::vector<CarInput>& input
     player_ = request.car;
     car.wagon()->flags |= 4;
     l->loco_flags |= 0x10 | 0x40;
+    show_turns(); // relative to the engine entered, before its Init
     if (l->loco_flags & 0x88) { // cold or AI: no DLL
         collect(reply);
         collect_air(reply);
@@ -1326,6 +1327,7 @@ std::pair<std::size_t, std::size_t> Host::cable_span(const CarMirror& car) const
 }
 
 void Host::group(CarMirror& player, const bool players) {
+    show_turns(); // the slaves' Init below sees them relative to their master
     const auto& train = train_of(player);
     const std::size_t at = player.index;
     const auto [first, last] = cable_span(player);
@@ -1385,6 +1387,7 @@ void Host::group(CarMirror& player, const bool players) {
     }
     master->num_slaves = static_cast<std::uint32_t>(player.slaves.size());
     master->slaves = player.slaves.empty() ? nullptr : player.slaves.data();
+    show_turns();
 }
 
 // --- each step ---------------------------------------------------------------------
@@ -1437,7 +1440,9 @@ void Host::write_inputs(const std::vector<CarInput>& inputs) {
         CarMirror& car = *cars_[i];
         const CarInput& in = inputs[i];
         abi::Wagon* w = car.wagon();
-        // The player bit is the host's (set on enter); the rest is the game's.
+        // The player bit is the host's (set on enter); the rest is the game's,
+        // the turn (bit 0) as show_turns has it below.
+        car.turned = (in.flags & 1u) != 0;
         w->flags = (in.flags & ~4u) | (w->flags & 4u);
         w->coupling = in.coupling;
         w->mass = in.mass;
@@ -1480,6 +1485,49 @@ void Host::write_inputs(const std::vector<CarInput>& inputs) {
             else
                 car.loco()->loco_flags &= ~0x200u;
         }
+    }
+    show_turns();
+}
+
+// RTS turns a turned car's Engine::Force round (0x424488), and DLLs turn
+// their force by their own Flags bit 0 for the sections their master leads.
+// Written for RTS, where the player's train is made up from his engine and
+// that engine stands the right way in it, not all of them hold when the
+// engine the player drives is the turned one: such an engine pulled against
+// its reverser (testers 2026-12-12: an engine coupled front to front into
+// another player's train, the train taking it in turned). The DLLs here see
+// a car's turn relative to the master of its group (the cars its control
+// cable joins), the rest of the player's train relative to his engine, as
+// in a train made up from it; the force, the speeds, signals and track
+// items keep the real turn. Nothing changes while that engine is not turned.
+void Host::show_turns() {
+    std::vector<const CarMirror*> frame(cars_.size(), nullptr);
+    const auto masters = [&](const auto& each) {
+        for (const auto& c : cars_)
+            if (c->is_loco() && (c->loco()->loco_flags & 1u)) each(*c);
+    };
+    // A master and its slaves; then the cars the control cable joins to a
+    // master (the group being made up, wagons in it).
+    masters([&](const CarMirror& master) {
+        frame[master.index] = &master;
+        for (const auto* slave : master.slaves)
+            if (const CarMirror* s = car_of(slave); s && s->index < frame.size()) frame[s->index] = &master;
+    });
+    const auto claim = [&](const CarMirror& master) {
+        const auto [first, last] = cable_span(master);
+        for (std::size_t k = first; k <= last && k < frame.size(); ++k)
+            if (!frame[k]) frame[k] = &master;
+    };
+    const CarMirror* driver = player_ < cars_.size() && cars_[player_]->is_loco() ? cars_[player_].get() : nullptr;
+    if (driver) claim(*driver);
+    masters(claim);
+    for (std::size_t i = 0; i < cars_.size(); ++i) {
+        CarMirror& car = *cars_[i];
+        const CarMirror* by = frame[i];
+        if (!by && driver && car.train == driver->train) by = driver;
+        car.frame_turned = by && by->turned;
+        abi::Wagon* w = car.wagon();
+        w->flags = (w->flags & ~1u) | (car.turned != car.frame_turned ? 1u : 0u);
     }
 }
 
@@ -1671,7 +1719,8 @@ void Host::run_car(CarMirror& car, float dt, float air_temperature) {
     abi::Wagon* w = car.wagon();
     const std::uint32_t state = run_state(car);
     if (car.spec.kind == car_electric) w->panto_raised = car.eng_e()->panto;
-    const bool flipped = (w->flags & 1) != 0;
+    // The speed along the engine's own front: by its real turn.
+    const bool flipped = car.turned;
     if (flipped) {
         w->velocity = -w->velocity;
         w->acceleration = -w->acceleration;
@@ -1814,7 +1863,7 @@ void Host::signals(const StepRequest& request) {
         // C being passed, the lowest limit, the next speed post's limit and
         // its distance (floats in the two integer slots), the locomotive
         // facing against the train's direction).
-        const bool reversed = ((car.wagon()->flags & 1) != 0) != train_reversed_;
+        const bool reversed = car.turned != train_reversed_;
         std::int32_t x = 0, y = 0;
         std::memcpy(&x, &request.next_limit, sizeof x);
         std::memcpy(&y, &request.next_limit_distance, sizeof y);
@@ -2561,9 +2610,9 @@ void Host::collect_car(CarMirror& car, CarOutput& out) {
             // in a turned cab sends its side so already: the ED4M's rear head
             // car sends 2 for its left doors. Taken as the sender's side, the
             // rear cabs of the ED4M and ER9P opened the far side (testers
-            // 2026-11-30).
+            // 2026-11-30). Turned as the sender sees it (show_turns).
             for (auto& other : cars_) {
-                const bool turned = (other->wagon()->flags & 1) != 0;
+                const bool turned = other->turned != car.frame_turned;
                 const std::uint32_t id = turned && (m.id == 1 || m.id == 2) ? 3u - m.id : m.id;
                 for (std::size_t k = 0; k < other->doors.size(); ++k) {
                     auto& door = other->doors[k];
@@ -2626,8 +2675,7 @@ int Host::get_integer(const abi::Locomotive* loco, std::uint32_t code, int index
         return night_ ? 1 : 0;
     case 6: { // RTS_TRAINDIR: the train's direction relative to this locomotive
         if (!car) return 0;
-        const bool flipped = (car->wagon()->flags & 1) != 0;
-        return flipped != train_reversed_ ? -1 : 1;
+        return car->turned != train_reversed_ ? -1 : 1;
     }
     case 7: // RTS_TAPEROLL (0x43929C): 0 not rolling, 1 on another locomotive, 3 on this one
         if (tape_car_ < 0) return 0;
@@ -2641,7 +2689,7 @@ int Host::get_integer(const abi::Locomotive* loco, std::uint32_t code, int index
 int Host::set_integer(const abi::Locomotive* loco, std::uint32_t code, int value) {
     CarMirror* car = loco ? car_of(loco) : nullptr;
     if (code == 6 && car) { // set the train's direction (only a lone engine, 0x43939C)
-        if (car->wagon()->flags & 1) value = -value;
+        if (car->turned) value = -value;
         if (value && train_of(*car).count == 1) {
             set_direction_ = value;
             return 2;
@@ -3134,7 +3182,7 @@ int Host::track_items(const abi::Locomotive* loco, std::uint32_t code, float dis
     trace_once(L"items" + std::to_wstring(code), L"RTSGetTrackItems code " + std::to_wstring(code) + L" distance "
                                                      + std::to_wstring(static_cast<int>(distance)) + L", "
                                                      + std::to_wstring(window_.size()) + L" items in the list");
-    const bool flipped = (const_cast<CarMirror*>(car)->wagon()->flags & 1) != 0;
+    const bool flipped = car->turned;
     std::uint32_t want = code & 0xFFFFu;
     if (flipped) {
         if ((want & 1) && !(want & 2)) want = (want & ~3u) | 2u;
