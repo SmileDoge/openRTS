@@ -5,6 +5,7 @@ one), so the start page is made here from the documents' own first
 headings: no second list to keep in step. Sections get readable names.
 """
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -13,6 +14,14 @@ from mkdocs.structure.nav import Section
 
 CSS = Path(__file__).with_name("site.css")
 
+
+
+def on_config(config):
+    """site.css by a version mark from its contents: a browser that kept an
+    old copy (the name never changes) fetches the new one after an edit."""
+    mark = hashlib.sha256(CSS.read_bytes()).hexdigest()[:10]
+    config.extra_css = [f"stylesheets/site.css?v={mark}"]
+    return config
 
 
 def _title(text, fallback):

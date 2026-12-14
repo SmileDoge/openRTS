@@ -55,9 +55,6 @@ markdown_extensions:
   - pymdownx.superfences
   - pymdownx.details
 
-extra_css:
-  - stylesheets/site.css
-
 hooks:
   - tools/docs-site/hooks.py
 
