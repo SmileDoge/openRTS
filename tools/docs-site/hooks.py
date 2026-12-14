@@ -9,6 +9,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from mkdocs.plugins import event_priority
 from mkdocs.structure.files import File
 from mkdocs.structure.nav import Section
 
@@ -159,3 +160,16 @@ def on_nav(nav, config, files):
     for before, page, after in zip([None] + nav.pages[:-1], nav.pages, nav.pages[1:] + [None]):
         page.previous_page, page.next_page = before, after
     return nav
+
+
+@event_priority(-100)  # after the search plugin has written its index
+def on_post_build(config):
+    """The search index in plain UTF-8: the search plugin writes every
+    Cyrillic letter as a 6-byte escape, not 2 bytes, and a 10 MB index failed
+    to load in a browser, which stopped the rest of the theme's script
+    (the side menu ran over the footer)."""
+    import json
+    index = Path(config.site_dir) / "search" / "search_index.json"
+    if index.exists():
+        data = json.loads(index.read_text(encoding="utf-8"))
+        index.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
