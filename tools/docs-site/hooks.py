@@ -173,3 +173,8 @@ def on_post_build(config):
     if index.exists():
         data = json.loads(index.read_text(encoding="utf-8"))
         index.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    # The language switch asks for /ru/sitemap.xml to keep the reader on the
+    # same page; the one sitemap covers both languages.
+    sitemap = Path(config.site_dir) / "sitemap.xml"
+    if sitemap.exists():
+        (Path(config.site_dir) / "ru" / "sitemap.xml").write_bytes(sitemap.read_bytes())
