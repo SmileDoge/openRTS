@@ -290,6 +290,8 @@ add_subdirectory(assets)
 add_subdirectory(project)
 add_subdirectory(renderer)
 add_subdirectory(platform)
+# The component pneumatics (docs/pneumatics.md): no other openRTS library.
+add_subdirectory(pneumatics)
 add_subdirectory(simulation)
 add_subdirectory(trainplugin)
 add_subdirectory(sdk)

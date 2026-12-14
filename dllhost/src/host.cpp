@@ -1590,6 +1590,15 @@ bool Host::step(const StepRequest& request, StepReply& reply) {
         }
     set_direction_ = 0;
     items_wanted_ = 0.0f;
+    // The clicks on the displays' buttons since the last step, each car's
+    // own (OpenRTS_NextDisplayEvent); those not taken are dropped.
+    for (auto& car : cars_) {
+        car->display_events.clear();
+        car->display_event_next = 0;
+    }
+    for (const auto& e : request.display_events) {
+        if (e.car < cars_.size() && cars_[e.car]->display_events.size() < 64) cars_[e.car]->display_events.push_back(e);
+    }
     tape_car_ = request.tape_car;
     want_aux_vars_ = request.want_aux_vars != 0;
     tape_set_ = tape_started_ = false;
@@ -2439,6 +2448,8 @@ void Host::collect_car(CarMirror& car, CarOutput& out) {
     out.light_flags.resize(car.lights.size());
     for (std::size_t i = 0; i < car.lights.size(); ++i) out.light_flags[i] = car.lights[i].flags;
     out.display_variables = car.display_variables;
+    out.display_canvases = std::move(car.canvases_done);
+    car.canvases_done.clear();
     out.messages.clear();
     out.switches.resize(car.switches.size());
     for (std::size_t i = 0; i < car.switches.size(); ++i) {
@@ -2688,27 +2699,109 @@ int Host::get_integer(const abi::Locomotive* loco, std::uint32_t code, int index
     }
 }
 
+namespace {
+
+// The car of a DLL's object: its Locomotive, its library's AuxLibrary or its Cabin.
+CarMirror* display_car(Host& host, const void* object) {
+    if (!object) return nullptr;
+    CarMirror* car = host.car_of(object);
+    if (!car) car = host.car_of_aux(static_cast<const abi::AuxLibrary*>(object));
+    if (!car) car = host.car_of_cabin(object);
+    return car;
+}
+
+void lower_case(std::string& text) {
+    for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+}
+
+} // namespace
+
 int Host::set_display_variable(const void* object, const int scope, std::string display, std::string variable, std::string text,
-                               const double number, const bool is_number) {
-    CarMirror* car = object ? car_of(object) : nullptr;
-    if (!car && object) car = car_of_aux(static_cast<const abi::AuxLibrary*>(object));
-    if (!car && object) car = car_of_cabin(object);
-    if (!car || display.empty() || variable.empty() || display.size() > 64 || variable.size() > 64) return 0;
+                               const double number, const std::uint8_t kind, const std::int32_t index, std::string field) {
+    CarMirror* car = display_car(*this, object);
+    if (!car || display.empty() || variable.empty() || display.size() > 64 || variable.size() > 64 || field.size() > 64) return 0;
+    if (kind > display_list_size || index < -1 || index >= 256) return 0;
+    if (kind == display_list_size && index != -1) return 0;
     if (text.size() > 4096) text.resize(4096);
-    for (auto& c : display) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    lower_case(display);
     const auto train = static_cast<std::uint8_t>(scope == 1 ? 1 : 0);
     for (auto& v : car->display_variables) {
-        if (v.display == display && v.variable == variable && v.train == train) {
+        // A list's length is one entry, each of its items' fields another.
+        const bool size_entry = v.kind == display_list_size;
+        if (v.display == display && v.variable == variable && v.train == train && v.index == index && v.field == field
+            && size_entry == (kind == display_list_size)) {
             v.text = std::move(text);
             v.number = number;
-            v.is_number = is_number ? 1 : 0;
+            v.kind = kind;
             return 1;
         }
     }
-    if (car->display_variables.size() >= 256) return 0;
+    if (car->display_variables.size() >= 1024) return 0;
     car->display_variables.push_back({.display = std::move(display), .variable = std::move(variable), .text = std::move(text),
-                                      .number = number, .is_number = static_cast<std::uint8_t>(is_number ? 1 : 0), .train = train});
+                                      .field = std::move(field), .number = number, .kind = kind, .train = train, .index = index});
     return 1;
+}
+
+int Host::canvas_begin(const void* object, const int scope, std::string display) {
+    CarMirror* car = display_car(*this, object);
+    if (!car || display.empty() || display.size() > 64) return 0;
+    lower_case(display);
+    car->canvas_open = DisplayCanvas{.display = std::move(display), .train = static_cast<std::uint8_t>(scope == 1 ? 1 : 0)};
+    return 1;
+}
+
+int Host::canvas_command(const void* object, const int op, const float* values, const int count, const char* utf8) {
+    CarMirror* car = display_car(*this, object);
+    if (!car || !car->canvas_open || count < 0 || (count > 0 && !values)) return 0;
+    if (car->canvas_open->commands.size() >= formats::canvas_max_commands) return 0;
+    formats::CanvasCommand command{.op = static_cast<formats::CanvasOp>(op), .values = std::vector<float>(values, values + count)};
+    if (utf8) {
+        command.text = utf8;
+        if (command.text.size() > formats::canvas_max_text) command.text.resize(formats::canvas_max_text);
+    }
+    if (op < 1 || op > 255 || !formats::canvas_command_valid(command)) return 0;
+    car->canvas_open->commands.push_back(std::move(command));
+    return 1;
+}
+
+int Host::canvas_end(const void* object) {
+    CarMirror* car = display_car(*this, object);
+    if (!car || !car->canvas_open) return 0;
+    // One drawing a display a step: a later one replaces it.
+    auto& done = car->canvases_done;
+    for (auto it = done.begin(); it != done.end(); ++it) {
+        if (it->display == car->canvas_open->display && it->train == car->canvas_open->train) {
+            done.erase(it);
+            break;
+        }
+    }
+    if (done.size() < 32) done.push_back(std::move(*car->canvas_open));
+    car->canvas_open.reset();
+    return 1;
+}
+
+int Host::next_display_event(const void* object, const int scope, std::string& display, std::string& event, std::string& value,
+                             double& number, int& car_index) {
+    CarMirror* car = display_car(*this, object);
+    if (!car) return 0;
+    // The DLL's own car's first, then (scope 1) its train's others'.
+    const auto take = [&](CarMirror& from) {
+        if (from.display_event_next >= from.display_events.size()) return false;
+        const auto& e = from.display_events[from.display_event_next++];
+        display = e.display;
+        event = e.event;
+        value = e.value;
+        number = e.number;
+        car_index = static_cast<int>(e.car);
+        return true;
+    };
+    if (take(*car)) return 1;
+    if (scope != 1) return 0;
+    const auto& train = train_of(*car);
+    for (std::size_t i = 0; i < cars_.size(); ++i) {
+        if (cars_[i].get() != car && &train_of(*cars_[i]) == &train && take(*cars_[i])) return 1;
+    }
+    return 0;
 }
 
 int Host::set_integer(const abi::Locomotive* loco, std::uint32_t code, int value) {

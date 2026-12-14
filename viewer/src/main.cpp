@@ -394,6 +394,24 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     std::filesystem::path load_game; // --load: a saved game to start from (docs/saves.md)
     for (std::size_t i = 0; i < flags.size(); ++i) {
         const bool has_value = i + 1 < flags.size();
+        // The trains' displays (docs/train-displays.md); apart from the
+        // chain below, which is as long as the compiler takes.
+        if (flags[i] == "--capture-display-click" && has_value) {
+            // <display>:<x>:<y>, the display's name may hold no ':'.
+            const std::string value(flags[++i]);
+            const auto second = value.rfind(':');
+            const auto first = second == std::string::npos || second == 0 ? std::string::npos : value.rfind(':', second - 1);
+            if (first != std::string::npos)
+                options.capture_display_click = openrts::viewer::WindowOptions::DisplayClick{
+                    .display = value.substr(0, first),
+                    .x = static_cast<float>(std::atof(value.substr(first + 1, second - first - 1).c_str())),
+                    .y = static_cast<float>(std::atof(value.substr(second + 1).c_str()))};
+            continue;
+        }
+        if (flags[i] == "--watch-displays") {
+            options.watch_displays = true;
+            continue;
+        }
         if (flags[i] == "--view" && has_value) {
             ++i;
         } else if (flags[i] == "--root" && has_value) {
@@ -564,6 +582,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             const char* tabs[] = {"general", "graphics", "train", "world", "performance", "controls"};
             for (int k = 0; k < 6; ++k)
                 if (tab == tabs[k]) openrts::viewer::set_capture_panel(k);
+            options.capture_ui = true;
+        } else if (flags[i] == "--capture-car-info") {
+            // F5's car table shown from the start (its first page).
+            openrts::viewer::set_capture_car_info(true);
             options.capture_ui = true;
         } else if (flags[i] == "--capture-cab") {
             options.capture_cab = true;

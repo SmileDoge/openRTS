@@ -1548,6 +1548,9 @@ void test_ept_own_requests() {
 // openRTS's couplers: the Ш-1-ТМ draft gear (draft_gear.hpp) and a freight
 // train on it (testers 2026-12-10: no spring-back after the locomotive's
 // brake is released).
+// openRTS's couplers' swing: each side at least this (N).
+constexpr float coupler_swing_least_for_test = simulation::coupler_swing_least;
+
 void test_draft_gears() {
     using formats::DraftGear;
     check(formats::draft_gear_from("Ш-1-ТМ") == DraftGear::sh1tm && formats::draft_gear_from("sh-1-tm") == DraftGear::sh1tm &&
@@ -1671,6 +1674,69 @@ void test_draft_gears() {
     std::cerr << "  Ш-1-ТМ by the condition: 10 peak " << new_force / 1000.0 << " kN, length " << new_long << " m, speed-up " << fresh
               << " m/s; 1 peak " << worn_force / 1000.0 << " kN, length " << worn_long << " m, speed-up " << worn << " m/s" << std::endl;
     check(worn_long > new_long + 0.2 && worn < rts, "worn couplers: a longer train, still no spring back");
+    // openRTS's couplers' swing and jerks (testers 2026-12-13): the limits
+    // by the condition; a train pulled, braked by its locomotive, then
+    // pulled again: each joint heard as it is pulled out; a swing past the
+    // condition's limit breaks the coupler (TrainEvent::amount, MN), none
+    // from 5 up; RTS's couplers neither.
+    check(simulation::coupler_swing_limit(1) == 450000.0f && simulation::coupler_swing_limit(2) == 500000.0f &&
+              simulation::coupler_swing_limit(3) == 550000.0f && simulation::coupler_swing_limit(4) == 600000.0f &&
+              simulation::coupler_swing_limit(5) == 0.0f && simulation::coupler_swing_limit(0) == 0.0f,
+          "the swing's limits: 0.45, 0.50, 0.55, 0.60 MN at 1-4, none from 5");
+    struct Swung {
+        std::size_t jerks = 0, swing_breaks = 0, jerking_joints = 0;
+        float largest = 0.0f, first_break = 0.0f;
+    };
+    const auto swinging = [&](const simulation::CouplerModel model, const int condition) {
+        Swung out;
+        std::vector<simulation::CarSetup> cars{{.definition = &geared.engine}};
+        for (int i = 0; i < 40; ++i) cars.push_back({.definition = &geared.wagon});
+        simulation::TrainSettings settings;
+        settings.coupler_model = model;
+        auto network = simulation::straight_test_track(6000.0);
+        simulation::Train train(cars, settings);
+        train.set_brake_condition(condition, 3u);
+        std::string error;
+        check(train.place(*network, 1, 5000.0, true, &error), "swing train placed: " + error);
+        auto driver = simulation::attach_keyboard_driver(train);
+        std::set<std::uint32_t> jerked;
+        const auto steps = [&](const double seconds) {
+            for (int i = 0; i < static_cast<int>(seconds / simulation::train_step); ++i) {
+                train.step();
+                for (const auto& e : train.take_events()) {
+                    if (e.kind == simulation::TrainEventKind::coupler_jerk) {
+                        ++out.jerks;
+                        jerked.insert(e.car);
+                    }
+                    if (e.kind == simulation::TrainEventKind::coupler_break && e.amount > 0.0f && out.swing_breaks++ == 0) out.first_break = e.amount;
+                }
+            }
+        };
+        steps(60.0);
+        driver->reverser = 1;
+        driver->throttle = 10;
+        steps(30.0);
+        driver->throttle = 0;
+        driver->independent = 4.0f;
+        steps(12.0);
+        driver->independent = 0.0f;
+        driver->throttle = 10;
+        steps(15.0);
+        out.largest = train.largest_swing().swing;
+        out.jerking_joints = jerked.size();
+        return out;
+    };
+    const auto good = swinging(simulation::CouplerModel::openrts, 10);
+    const auto bad = swinging(simulation::CouplerModel::openrts, 1);
+    const auto old = swinging(simulation::CouplerModel::rts, 1);
+    std::cerr << "  swing: condition 10 largest " << good.largest / 1e6f << " MN, " << good.jerks << " jerks at " << good.jerking_joints
+              << " joints, " << good.swing_breaks << " breaks; condition 1 largest " << bad.largest / 1e6f << " MN, " << bad.swing_breaks
+              << " breaks (first at " << bad.first_break << " MN); RTS's " << old.jerks << " jerks, " << old.largest << std::endl;
+    check(good.largest > coupler_swing_least_for_test && good.swing_breaks == 0, "condition 10: a swing measured, no break by it");
+    check(good.jerking_joints >= 30, "the train pulled out: most joints jerk");
+    check(bad.largest >= 450000.0f ? bad.swing_breaks > 0 && bad.first_break >= 0.45f : bad.swing_breaks == 0,
+          "condition 1: a break exactly where the swing reaches 0.45 MN");
+    check(old.jerks == 0 && old.largest == 0.0f && old.swing_breaks == 0, "RTS's couplers: no swing, no jerks");
     // Either couplers move the train alike once its joints have settled:
     // the gears' sub-steps once carried the step's average velocity on, and
     // the train got half of every force (a = F / 2m: half the speed after a

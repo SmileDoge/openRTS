@@ -500,6 +500,10 @@ public:
     virtual void report_hand_switch() const {}
     // --capture-screen-click: a click on object `object` of the screen of display `display` in the driven cab.
     virtual void click_screen(std::uint32_t /*display*/, std::size_t /*object*/) {}
+    // --capture-display-click: a click at (x, y) of the driven cab's train display `display`.
+    virtual bool click_display(const std::string& /*display*/, float /*x*/, float /*y*/) { return false; }
+    // --watch-displays: the trains' displays read anew when their files change.
+    virtual void set_watch_displays(bool /*on*/) {}
     // --capture-passage: the engineer at the passage door of car `index`.
     virtual void stand_at_passage(std::size_t) {}
     // How closed in the listener is, for the sounds' echo (openRTS, the

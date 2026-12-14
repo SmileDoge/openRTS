@@ -69,6 +69,7 @@
 #include "object_bounds.hpp"
 #include "crossing_view.hpp"
 #include "retarder_sounds.hpp"
+#include "coupler_sounds.hpp"
 #include "speed_post_view.hpp"
 #include "particle_effects.hpp"
 #include "road_traffic.hpp"
@@ -514,6 +515,7 @@ public:
         displays_.reset();
         displays_ = std::make_unique<TrainDisplays>(gpu.device, *content_.vfs());
         if (!displays_->ready()) displays_.reset();
+        if (displays_) displays_->set_watch(watch_displays_);
         if (train_) train_->set_displays(displays_.get());
 #endif
         // The speed posts' numbers: drawn straight (never prepared into
@@ -905,6 +907,7 @@ public:
         if (train_ && audio_) train_->stop_sound(*audio_);
         if (crossings_ && audio_) crossings_->stop_sound(*audio_);
         if (retarder_sounds_ && audio_) retarder_sounds_->stop(*audio_);
+        if (coupler_sounds_ && audio_) coupler_sounds_->stop(*audio_);
         if (cargo_ && audio_) cargo_->stop_sound(*audio_);
         weather_stop(weather_out_);
         weather_stop(weather_in_);
@@ -1407,6 +1410,13 @@ public:
                 retarder_sounds_->update(clock.elapsed, *retarders, trains, origin_, camera.eye(), audio_, outside_gain);
             }
         }
+        // openRTS's couplers' jerks (coupler_sounds.hpp): taken every frame.
+        if (train_) {
+            std::vector<CouplerJerkSound> jerks;
+            for (const auto& jerk : train_->take_coupler_jerks()) jerks.push_back({.at = jerk.at, .speed = jerk.speed});
+            if (!coupler_sounds_) coupler_sounds_ = std::make_unique<CouplerSounds>(content_.vfs());
+            coupler_sounds_->update(clock.elapsed, jerks, camera.eye(), audio_, outside_gain);
+        }
         if (roads_ && effects_.traffic) roads_->update(clock.elapsed, streamer_->visible_instances(), crossings_.get(), *library_);
         if (cargo_ && train_) cargo_->update(clock.elapsed, streamer_->visible_instances(), *library_, *train_, camera.eye(), audio_, outside_gain);
         if (precipitation_ || smoke_) {
@@ -1780,7 +1790,7 @@ public:
     void set_screens_late(const bool late) override { screens_late_ = late; }
 
     bool draw_screens_late(const WGPURenderPassEncoder pass, const FrameView& frame, const bool last = true) override {
-        if (!screens_late_ || !screens_ || !train_ || train_->screen_batches().empty()) return false;
+        if (!screens_late_ || !screens_ || !train_ || !screen_work()) return false;
         if (!screens_set_) set_screens();
         screens_->render(pass, frame.projection * frame.view, frame.eye, true);
         if (last) screens_set_ = false;
@@ -2138,7 +2148,7 @@ public:
         draw_post_digits(pass, frame);
         // Over DLAA's or the temporal AA's output instead (draw_screens_late).
         if (screens_late_) return;
-        if (screens_ && train_ && !train_->screen_batches().empty()) {
+        if (screens_ && train_ && screen_work()) {
             // Not laid out before the pass (no before_main_pass this frame):
             // straight onto the panel.
             if (!screens_set_) set_screens();
@@ -2153,13 +2163,7 @@ public:
         if (!post_digits_ || !posts_ || !streamer_) return;
         const auto batches = posts_->collect(streamer_->visible_instances(), frame.eye);
         if (batches.empty()) return;
-        const auto& lighting = environment().lighting;
-        const float factor = std::clamp(-lighting.sun_direction.y * 2.0f, 0.0f, 1.0f);
-        const glm::vec3 light = glm::clamp(glm::vec3{glm::max(glm::max(lighting.sun_ambient, lighting.sun_diffuse * factor), glm::vec4{0.0f})
-                                                     + lighting.flash},
-                                           glm::vec3{0.0f}, glm::vec3{1.0f});
-        const auto byte = [](const float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-        const std::uint32_t colour = byte(light.r) | byte(light.g) << 8 | byte(light.b) << 16 | 0xFFu << 24;
+        const std::uint32_t colour = scene_light_colour();
         std::vector<renderer::ScreenQuadVertex> vertices;
         std::vector<renderer::ScreenQuadDraw> draws;
         for (const auto& batch : batches) {
@@ -2171,6 +2175,22 @@ public:
         if (draws.empty()) return;
         post_digits_->set(std::move(vertices), std::move(draws), {});
         post_digits_->render(pass, frame.projection * frame.view, frame.eye);
+    }
+    // The scene's light (the sun's and the sky's, a flash) as an RGBA8 tint,
+    // never brighter than white: what lights the post digits and the trains'
+    // displays that do not glow.
+    [[nodiscard]] std::uint32_t scene_light_colour() {
+        const auto& lighting = environment().lighting;
+        const float factor = std::clamp(-lighting.sun_direction.y * 2.0f, 0.0f, 1.0f);
+        const glm::vec3 light = glm::clamp(glm::vec3{glm::max(glm::max(lighting.sun_ambient, lighting.sun_diffuse * factor), glm::vec4{0.0f})
+                                                     + lighting.flash},
+                                           glm::vec3{0.0f}, glm::vec3{1.0f});
+        const auto byte = [](const float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+        return byte(light.r) | byte(light.g) << 8 | byte(light.b) << 16 | 0xFFu << 24;
+    }
+    // Cab screens or trains' displays on triangles to draw this frame.
+    [[nodiscard]] bool screen_work() const {
+        return train_ && (!train_->screen_batches().empty() || !train_->scene_displays().empty());
     }
     std::uint32_t post_texture(const core::VirtualPath& path) {
         if (const auto it = post_textures_.find(path.key()); it != post_textures_.end()) return it->second;
@@ -2206,6 +2226,23 @@ public:
                                 glm::length(plane.bottom_right - plane.top_right)});
         }
         screens_->set(std::move(vertices), std::move(draws), std::move(surfaces));
+        // The trains' displays on planes of their own and on parts of their
+        // images (docs/train-displays.md): after the screens, the same way;
+        // those that do not glow in the scene's light.
+        std::vector<renderer::ScreenImageVertex> image_vertices;
+        std::vector<renderer::ScreenImageDraw> image_draws;
+        const auto& displays = train_->scene_displays();
+        const std::uint32_t lit = displays.empty() ? 0xFFFFFFFFu : scene_light_colour();
+        for (const auto& display : displays) {
+            if (!display.view || display.vertices.empty()) continue;
+            image_draws.push_back({display.view, static_cast<std::uint32_t>(image_vertices.size()),
+                                   static_cast<std::uint32_t>(display.vertices.size())});
+            for (auto v : display.vertices) {
+                if (!display.glow) v.colour = lit;
+                image_vertices.push_back(v);
+            }
+        }
+        screens_->set_images(std::move(image_vertices), std::move(image_draws));
     }
     bool screens_set_ = false; // set_screens() this frame
 
@@ -2231,7 +2268,7 @@ public:
         // The trains' displays seen this frame, into their images.
         if (displays_ && train_) displays_->render(encoder);
 #endif
-        if (screens_ && train_ && !train_->screen_batches().empty()) {
+        if (screens_ && train_ && screen_work()) {
             set_screens();
             screens_->prepare(encoder);
         }
@@ -2559,6 +2596,17 @@ public:
     }
     void click_screen(const std::uint32_t display, const std::size_t object) override {
         if (train_) train_->click_screen(display, object);
+    }
+    bool click_display(const std::string& display, const float x, const float y) override {
+        return train_ && train_->click_display(display, x, y);
+    }
+    void set_watch_displays(const bool on) override {
+#ifdef OPENRTS_HAS_RMLUI
+        watch_displays_ = on;
+        if (displays_) displays_->set_watch(on);
+#else
+        (void)on;
+#endif
     }
     void report_hand_switch() const override {
         if (train_) train_->report_hand_switch();
@@ -3381,6 +3429,7 @@ private:
     std::unique_ptr<renderer::ScreenQuadRenderer> screens_;
 #ifdef OPENRTS_HAS_RMLUI
     std::unique_ptr<TrainDisplays> displays_; // outlives train_ (declared before it), which points at it
+    bool watch_displays_ = false;             // set_watch_displays
 #endif
     std::unique_ptr<renderer::GlowSpriteRenderer> train_glows_; // the train's lamps
     std::unordered_map<std::string, std::uint32_t> train_glow_textures_;
@@ -4184,6 +4233,7 @@ private:
     bool snapshot_signals_ = false; // the snapshot's aspects wait for the signals to load
     std::unique_ptr<CrossingView> crossings_;
     std::unique_ptr<RetarderSounds> retarder_sounds_;
+    std::unique_ptr<CouplerSounds> coupler_sounds_; // openRTS's couplers' jerks
     std::unique_ptr<CargoView> cargo_; // pickups and the cars' cargo (docs/cargo.md)
     std::unique_ptr<SpeedPostView> posts_;                        // the speed posts' numbers
     std::unique_ptr<renderer::ScreenQuadRenderer> post_digits_;

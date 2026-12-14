@@ -197,14 +197,58 @@ int main(int argc, char** argv) {
         // openRTS's extension of ts.h (openrts_ts.h): the display variables
         // its DLL set, each once with its last value.
         const auto& shown = reply.cars[0].display_variables;
-        check(shown.size() == 2, "two display variables");
-        if (shown.size() == 2) {
-            check(shown[0].display == "board" && shown[0].variable == "Destination" && shown[0].train == 1 && !shown[0].is_number
-                      && shown[0].text == "\xD0\x9A\xD0\xB8\xD1\x97\xD0\xB2",
+        check(shown.size() == 7, ("seven display variables, got " + std::to_string(shown.size())).c_str());
+        if (shown.size() == 7) {
+            check(shown[0].display == "board" && shown[0].variable == "Destination" && shown[0].train == 1
+                      && shown[0].kind == display_text && shown[0].text == "\xD0\x9A\xD0\xB8\xD1\x97\xD0\xB2",
                   "the train's destination, UTF-16 to UTF-8, the display's name in lower case");
-            check(shown[1].display == "cab" && shown[1].variable == "Figure" && shown[1].train == 0 && shown[1].is_number
-                      && shown[1].number == 42.5,
+            check(shown[1].display == "cab" && shown[1].variable == "Figure" && shown[1].train == 0 && shown[1].kind == display_number
+                      && shown[1].number == 42.5 && shown[1].index == -1,
                   "the car's figure: its last value");
+            // Version 2.
+            check(shown[2].variable == "Lit" && shown[2].kind == display_bool && shown[2].number == 1.0, "a yes / no");
+            check(shown[3].variable == "Stations" && shown[3].kind == display_list_size && shown[3].number == 3.0 && shown[3].index == -1,
+                  "a list's length, its last one");
+            check(shown[4].variable == "Stations" && shown[4].index == 0 && shown[4].field == "Name" && shown[4].kind == display_text
+                      && shown[4].text == "\xD0\x9A\xD0\xB8\xD1\x97\xD0\xB2",
+                  "a list item's text field");
+            check(shown[5].index == 1 && shown[5].field == "Km" && shown[5].kind == display_number && shown[5].number == 12.5,
+                  "a list item's number field");
+            check(shown[6].variable == "Clicks" && shown[6].number == 0.0, "no clicks taken without any");
+        }
+        const auto& drawn = reply.cars[0].display_canvases;
+        check(drawn.size() == 1, "one drawing finished");
+        if (drawn.size() == 1) {
+            check(drawn[0].display == "cab" && drawn[0].train == 0, "the drawing's display in lower case");
+            check(drawn[0].commands.size() == 4, "its four commands, a rect of two numbers refused");
+            if (drawn[0].commands.size() == 4) {
+                check(drawn[0].commands[0].op == openrts::formats::CanvasOp::draw_color && drawn[0].commands[0].values.size() == 4,
+                      "the draw colour");
+                check(drawn[0].commands[1].op == openrts::formats::CanvasOp::rect && drawn[0].commands[1].values[2] == 3.0f, "the rect");
+                check(drawn[0].commands[3].op == openrts::formats::CanvasOp::text
+                          && drawn[0].commands[3].text == "\xD0\xA1\xD1\x82\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB0",
+                      "the text in UTF-8");
+            }
+        }
+        // The player's clicks on the cab's buttons: each to its car's DLL,
+        // the step after (OpenRTS_NextDisplayEvent).
+        {
+            StepRequest clicked = step;
+            clicked.display_events = {{.car = 0, .display = "cab", .event = "horn", .value = "1", .number = 1.0},
+                                      {.car = 1, .display = "cab", .event = "other", .value = "", .number = 0.0}};
+            StepReply after;
+            check(host->step(clicked, after), "step with clicks on the displays");
+            std::string event, value;
+            double clicks = -1.0;
+            for (const auto& v : after.cars[0].display_variables) {
+                if (v.variable == "Clicked") event = v.text;
+                if (v.variable == "ClickedValue") value = v.text;
+                if (v.variable == "Clicks") clicks = v.number;
+            }
+            check(clicks == 1.0 && event == "horn" && value == "1", "the DLL took its car's click, not the other car's");
+            check(host->step(step, after), "step after the clicks");
+            for (const auto& v : after.cars[0].display_variables)
+                if (v.variable == "Clicks") check(v.number == 0.0, "a click is given once");
         }
         StepRequest s = step;
         s.cars[0].velocity = 61.0f; // the fake DLL turns them round

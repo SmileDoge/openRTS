@@ -254,6 +254,20 @@ void test_arabic_numerals() {
     state.redraw = 0.0f;
     draw_klub(state, rig.settings, in, screen);
     check(screen.bil[22].text == u"Ч2", "line 22: Ч2, got a text of " + std::to_string(screen.bil[22].text.size()));
+
+    // The track's number with its sign also "без ЭК" (testers 2026-12-13: a
+    // number the map has nothing for was shown without ПР or НП).
+    Rig off;
+    off.track(7);
+    off.ek = {.given = true, .matched = false};
+    off.run(25.0f);
+    auto off_state = off.state;
+    off_state.redraw = 0.0f;
+    KlubScreen off_screen;
+    draw_klub(off_state, off.settings, in, off_screen);
+    const auto& shown = off_screen.bil[17].text;
+    check(shown.size() >= 3 && shown.front() == u'7' && (shown.ends_with(u"ПР") || shown.ends_with(u"НП")),
+          "без ЭК: track 7 with its sign, got a text of " + std::to_string(shown.size()));
 }
 
 // The next object line (KlubScreenInputs::objects_line): a crossing 300 m

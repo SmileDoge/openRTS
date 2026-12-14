@@ -124,6 +124,16 @@ openrts_configure_target(openrts_scene_test)
 target_link_libraries(openrts_scene_test PRIVATE openrts_scene openrts_simulation openrts_text)
 add_test(NAME openrts.scene COMMAND openrts_scene_test)
 
+add_executable(openrts_pneumatics_test pneumatics_test.cpp)
+openrts_configure_target(openrts_pneumatics_test)
+target_link_libraries(openrts_pneumatics_test PRIVATE openrts_pneumatics)
+add_test(NAME openrts.pneumatics COMMAND openrts_pneumatics_test)
+
+add_executable(openrts_pneumatics_devices_test pneumatics_devices_test.cpp)
+openrts_configure_target(openrts_pneumatics_devices_test)
+target_link_libraries(openrts_pneumatics_devices_test PRIVATE openrts_pneumatics)
+add_test(NAME openrts.pneumatics.devices COMMAND openrts_pneumatics_devices_test)
+
 add_executable(openrts_train_test train_test.cpp)
 openrts_configure_target(openrts_train_test)
 target_link_libraries(openrts_train_test PRIVATE openrts_simulation openrts_formats)
@@ -156,6 +166,14 @@ add_executable(openrts_shape_text_test shape_text_test.cpp)
 openrts_configure_target(openrts_shape_text_test)
 target_link_libraries(openrts_shape_text_test PRIVATE openrts_formats)
 add_test(NAME openrts.shape_text COMMAND openrts_shape_text_test)
+
+# A train display's canvas (docs/train-displays.md, "The canvas"): the
+# commands checked and carried out, a display's Luau script drawing with
+# Garry's Mod's surface functions. No GPU.
+add_executable(openrts_display_canvas_test display_canvas_test.cpp ../viewer/src/display_canvas.cpp ../viewer/src/display_script.cpp)
+openrts_configure_target(openrts_display_canvas_test)
+target_link_libraries(openrts_display_canvas_test PRIVATE openrts_formats openrts_script)
+add_test(NAME openrts.display_canvas COMMAND openrts_display_canvas_test)
 
 add_executable(openrts_sound_test sound_test.cpp)
 openrts_configure_target(openrts_sound_test)

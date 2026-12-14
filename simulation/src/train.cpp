@@ -787,6 +787,25 @@ float Train::equalising_leak(const int condition) noexcept {
     return per_3_min[(std::min)(condition, 10) - 1] / 3.0f;
 }
 
+float Train::joint_swing(const std::size_t joint) const noexcept { return joint < swings_.size() ? swings_[joint].swing : 0.0f; }
+
+double Train::joint_swing_at(const std::size_t joint) const noexcept { return joint < swings_.size() ? swings_[joint].swing_at : -1.0; }
+
+void Train::reset_swings() {
+    swings_.clear();
+    largest_swing_ = {};
+    size_swings();
+}
+
+void Train::size_swings() {
+    // A joint each pair of cars; the train coupled or cut: anew.
+    const std::size_t joints = cars_.empty() ? 0 : cars_.size() - 1;
+    if (swings_.size() == joints) return;
+    swings_.assign(joints, JointSwing{});
+    largest_swing_ = {};
+    swing_settled_at_ = swing_clock_ + coupler_swing_settle;
+}
+
 void Train::set_brake_condition(const int condition, const std::uint32_t seed) {
     brake_condition_ = std::clamp(condition, 0, 10);
     brake_seed_ = seed;
@@ -2268,6 +2287,37 @@ void Train::step() {
             }
         }
     }
+    // openRTS's couplers: each joint's swing (coupler_swing_limit; testers
+    // 2026-12-13: a compression then a tension within 30 s, each at least
+    // 0.05 MN, their sum), the break at the condition's limit; the jerks.
+    if (gears) {
+        swing_clock_ += train_step;
+        size_swings();
+        const float swing_limit = coupler_swing_limit(brake_condition_);
+        const bool settling = swing_clock_ < swing_settled_at_ - 1e-9;
+        for (std::size_t i = 0; i + 1 < n && i < swings_.size(); ++i) {
+            auto& s = swings_[i];
+            const float f = cars_[i].coupler_force;
+            if (settling) {
+                s.lows.clear();
+                continue;
+            }
+            if (f <= -coupler_swing_least) {
+                while (!s.lows.empty() && s.lows.back().second >= f) s.lows.pop_back();
+                s.lows.emplace_back(swing_clock_, f);
+            }
+            while (!s.lows.empty() && s.lows.front().first < swing_clock_ - coupler_swing_window - 1e-9) s.lows.pop_front();
+            if (f >= coupler_swing_least && !s.lows.empty()) {
+                s.swing = f - s.lows.front().second;
+                s.swing_at = swing_clock_;
+                if (s.swing > largest_swing_.swing) largest_swing_ = {.swing = s.swing, .joint = static_cast<std::uint32_t>(i), .at = swing_clock_};
+                if (settings_.coupler_break && swing_limit > 0.0f && s.swing >= swing_limit && !cars_[i].derailed && !cars_[i + 1].derailed)
+                    impl.events.push_back({.kind = TrainEventKind::coupler_break, .car = static_cast<std::uint32_t>(i), .amount = s.swing * 1e-6f});
+            }
+            if (s.jerk >= coupler_jerk_least)
+                impl.events.push_back({.kind = TrainEventKind::coupler_jerk, .car = static_cast<std::uint32_t>(i), .amount = s.jerk});
+        }
+    }
     move_and_update(front_moved, last_moved);
     sway();
     derailment();
@@ -2413,6 +2463,8 @@ void Train::draft_gears(std::vector<double>& velocity, std::vector<double>& move
         velocity[i] = cars_[i].velocity;
         cars_[i].coupler_force = 0.0f;
     }
+    size_swings();
+    for (auto& s : swings_) s.jerk = 0.0f;
     for (std::uint32_t pass = 0; pass < substeps; ++pass) {
         for (std::size_t j = 0; j < n; ++j) {
             active[j] = active_frame[j];
@@ -2430,6 +2482,16 @@ void Train::draft_gears(std::vector<double>& velocity, std::vector<double>& move
             const double gap = joint_gap(ahead, behind, moved[j], moved[j + 1]);
             const double travel = (std::max)(0.0, std::abs(gap) - cars_[j].coupler_slack * 0.5);
             const double opening = velocity[j] - velocity[j + 1];
+            // Pulled out to its end (the play taken up in tension): a jerk,
+            // how fast it opened then (testers 2026-12-11: each coupler is
+            // heard as a train is stretched); armed again 3 mm back in its
+            // play, so a joint resting at its end is not heard each step.
+            if (auto& s = swings_[j]; gap >= 0.0 && travel > 0.0) {
+                if (!s.taut && opening > s.jerk) s.jerk = static_cast<float>(opening);
+                s.taut = true;
+            } else if (gap < cars_[j].coupler_slack * 0.5 - 0.003) {
+                s.taut = false;
+            }
             const double rate = travel > 0.0 ? (gap >= 0.0 ? opening : -opening) : 0.0;
             // The stuck wedges a little damped (about 0.2 of critical for the
             // pair), so a train standing stretched does not ring.

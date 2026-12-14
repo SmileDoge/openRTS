@@ -1,6 +1,7 @@
 #include <openrts/formats/shape_override.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #include <openrts/formats/shape_binary.hpp>
@@ -86,6 +87,7 @@ ShapeOverride parse_shape_override(std::string_view text) {
             if (!node.values.empty()) display.name = node.values[0];
             if (const auto* image = node.child("image"); image && !image->values.empty()) display.image = file_name_lower(image->values[0]);
             if (const auto* document = node.child("document"); document && !document->values.empty()) display.document = document->values[0];
+            if (const auto* script = node.child("script"); script && !script->values.empty()) display.script = script->values[0];
             if (const auto* size = node.child("size"); size && size->values.size() >= 2) {
                 display.width = static_cast<std::uint32_t>(std::clamp(size->number(0, 0.0), 0.0, 4096.0));
                 display.height = static_cast<std::uint32_t>(std::clamp(size->number(1, 0.0), 0.0, 4096.0));
@@ -100,7 +102,47 @@ ShapeOverride parse_shape_override(std::string_view text) {
                 if (item.name == "value" && !item.values.empty())
                     display.values.emplace_back(item.values[0], item.values.size() > 1 ? item.values[1] : std::string());
             }
-            if (!display.name.empty() && !display.image.empty() && !display.document.empty()) result.displays.push_back(std::move(display));
+            // A part of the image (pixels, or 0..1 with RectUV).
+            const auto* rect = node.child("rect");
+            const bool uv = !rect && node.child("rectuv");
+            if (!rect) rect = node.child("rectuv");
+            if (rect && rect->values.size() >= 4) {
+                std::array<float, 4> r{};
+                for (std::size_t k = 0; k < 4; ++k) r[k] = static_cast<float>(rect->number(k, 0.0));
+                if (r[2] > 0.0f && r[3] > 0.0f && std::isfinite(r[0]) && std::isfinite(r[1]) && std::isfinite(r[2]) && std::isfinite(r[3])) {
+                    display.rect = r;
+                    display.rect_uv = uv;
+                }
+            }
+            // A plane of its own: nine numbers, or its corners as a .sd's
+            // DisplayScreen names them.
+            if (const auto* plane = node.child("plane")) {
+                std::array<float, 9> corners{};
+                bool given = false;
+                if (plane->values.size() >= 9) {
+                    for (std::size_t k = 0; k < 9; ++k) corners[k] = static_cast<float>(plane->number(k, 0.0));
+                    given = true;
+                } else {
+                    const char* names[3] = {"topleft", "topright", "bottomright"};
+                    given = true;
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        const auto* corner = plane->child(names[c]);
+                        if (!corner || corner->values.size() < 3) {
+                            given = false;
+                            break;
+                        }
+                        for (std::size_t k = 0; k < 3; ++k) corners[c * 3 + k] = static_cast<float>(corner->number(k, 0.0));
+                    }
+                }
+                for (const float v : corners) given = given && std::isfinite(v);
+                if (given) display.plane = corners;
+            }
+            if (const auto* matrix = node.child("matrix"); matrix && !matrix->values.empty()) display.matrix = matrix->values[0];
+            if (const auto* offset = node.child("offset"); offset && !offset->values.empty())
+                display.offset = static_cast<float>(std::clamp(offset->number(0, 0.001), 0.0, 0.5));
+            // Its document, its script and its DLL's drawing all optional:
+            // a display drawn by its DLL alone names neither.
+            if (!display.name.empty() && (!display.image.empty() || display.plane)) result.displays.push_back(std::move(display));
             continue;
         }
         if (node.name != "primstate" || node.values.empty()) continue;
@@ -149,10 +191,26 @@ std::string write_shape_override(const ShapeOverride& data) {
         out += " )\n";
     }
     for (const auto& display : data.displays) {
-        char number[64];
+        char number[160];
         out += "\tDisplay ( " + quoted_text(display.name) + "\n";
-        out += "\t\tImage ( " + quoted_text(display.image) + " )\n";
-        out += "\t\tDocument ( " + quoted_text(display.document) + " )\n";
+        if (!display.image.empty()) out += "\t\tImage ( " + quoted_text(display.image) + " )\n";
+        if (display.rect) {
+            std::snprintf(number, sizeof number, "\t\t%s ( %g %g %g %g )\n", display.rect_uv ? "RectUV" : "Rect", (*display.rect)[0],
+                          (*display.rect)[1], (*display.rect)[2], (*display.rect)[3]);
+            out += number;
+        }
+        if (display.plane) {
+            const auto& p = *display.plane;
+            char corners[256];
+            std::snprintf(corners, sizeof corners, "\t\tPlane ( TopLeft ( %g %g %g ) TopRight ( %g %g %g ) BottomRight ( %g %g %g ) )\n", p[0],
+                          p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8]);
+            out += corners;
+            if (!display.matrix.empty()) out += "\t\tMatrix ( " + quoted_text(display.matrix) + " )\n";
+            std::snprintf(number, sizeof number, "\t\tOffset ( %g )\n", display.offset);
+            out += number;
+        }
+        if (!display.document.empty()) out += "\t\tDocument ( " + quoted_text(display.document) + " )\n";
+        if (!display.script.empty()) out += "\t\tScript ( " + quoted_text(display.script) + " )\n";
         if (display.width && display.height) {
             std::snprintf(number, sizeof number, "\t\tSize ( %u %u )\n", display.width, display.height);
             out += number;

@@ -408,13 +408,18 @@ void draw_klub(const KlubState& s, const KlubSettings& k, const KlubScreenInputs
         }
     }
     if (bil2) show(b[(s.flags & f::second_set) ? 36 : 35]);
+    // The track entered with its sign, ПР or НП, the map's or not (testers
+    // 2026-12-13: a number the map has nothing for was shown bare); 0 bare.
+    const auto track_text = [&]() -> std::u16string {
+        if ((s.track & 0x7F) == 0) return u"0";
+        return ascii("%d", static_cast<int>(s.track & 0x7F)) + (block ? u" " : u"") + ((s.track & 0x80) ? u"ПР" : u"НП");
+    };
     if (klub_ek(s)) {
         text(b[16], u"ЭК");
-        text(b[17], ascii("%d", static_cast<int>(s.track & 0x7F)) + (block ? u" " : u"") + ((s.track & 0x80) ? u"ПР" : u"НП"));
+        text(b[17], track_text());
     } else {
         text(b[16], alsn_kind(s, in));
-        // A number entered the map has nothing for (openRTS's map): that number.
-        text(b[17], (s.track & 0x7F) ? ascii("%d", static_cast<int>(s.track & 0x7F)) : u"0");
+        text(b[17], track_text());
     }
     if ((s.device & d::saut_on) && (k.setup & 1) && !(s.flags & f::white_799) && (!(s.flags & f::white_809) || aspect != 2) &&
         (s.flags & f::train_mode) && s.saut_rules)

@@ -11,6 +11,8 @@
 //       [--swing-window 5] [--swing-min 100] [--coupler openrts|rts]
 //       [--coach folder/name] [--passenger-gear r2p|r5p]
 //       [--loco vl80s|vl10|te10m] [--spin-up s]
+//       [--release-speed km/h] [--release-at km/h] [--wagon-mass t]
+//       [--before name=m[,name=m]] [--half-mass t] [--forces-before s]
 //
 // The cars: --wagon from the installation at <root> (a loaded four-axle
 // gondola by default), or --consist's blocks from the head of loaded (L)
@@ -26,7 +28,7 @@
 // train goes), of one grade each as RTS's sections, so a break has no
 // vertical curve. --out: per scenario <name>_joints.csv (each joint's peak
 // tension and compression, when and where) and <name>_time.csv (every 0.5 s);
-// --forces: <name>_forces.csv, every joint's force each 0.1 s from 10 s
+// --forces: <name>_forces.csv, every joint's force each 0.1 s from 10 s (--forces-before)
 // before the scenario's event (for a heat map of the forces along the train).
 // The swing: a joint's compression followed by tension (and the other way)
 // within --swing-window s, each at least --swing-min kN, the range between
@@ -51,6 +53,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -62,6 +65,7 @@
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
+#include <openrts/simulation/auto_mode.hpp>
 #include <openrts/simulation/train.hpp>
 
 #ifdef _WIN32
@@ -203,6 +207,10 @@ constexpr LocomotiveKind vl10{"vl10", "VL10-like DC electric", 92.0, 16.4, 0.625
 constexpr LocomotiveKind te10m{"te10m", "2TE10M-like diesel", 138.0, 17.0, 0.525, 12, 15, 1610.0, 400.0, 140.0, 100.0, nullptr};
 constexpr const LocomotiveKind* locomotive_kinds[] = {&vl80s, &vl10, &te10m};
 
+// MaxReleaseRate 10 psi/s as the installed ВЛ80 and 2ТЭ10М files have it:
+// the independent brake lets its cylinder out at the engine's own rate, and
+// the 254 releases it fully within 13 s (Крылов, p. 114); the 0.8 here
+// before took 37 s from 2 atm (testers 2026-12-13, case 8).
 std::string locomotive_text(const LocomotiveKind& k) {
     std::ostringstream s;
     s << "Wagon ( coupler_run_loco\n"
@@ -218,7 +226,7 @@ std::string locomotive_text(const LocomotiveKind& k) {
          "    BrakeSystemType ( \"Air_single_pipe\" )\n"
          "    MaxBrakeForce ( " << k.brake_kn << "kN )\n"
          "    TripleValveRatio ( 2.5 )\n"
-         "    MaxReleaseRate ( 0.8 )\n"
+         "    MaxReleaseRate ( 10 )\n"
          "    MaxApplicationRate ( 8 )\n"
          "    MaxAuxilaryChargingRate ( 0.5 )\n"
          "    BrakeCylinderPressureForMaxBrakeBrakeForce ( 57 )\n"
@@ -483,6 +491,18 @@ struct Scenario {
     std::function<bool(Run&)> control;
 };
 
+// The release_* scenarios' speed before the step (--release-speed, km/h)
+// and, if above 0, the speed at which the handle goes to I whether the
+// tail has settled or not (--release-at; testers 2026-12-13: a release at
+// 30-40 km/h on 100 wagons, the head under traction while the tail still
+// brakes).
+double release_speed = 60.0;
+double release_at = 0.0;
+// --before name=m[,name=m]: where the tester's cases t3-t8 begin, m before
+// the first break (t3-t5 50, t6-t7 300, t8 and t8b 400), so that the release
+// comes with the head past the break and the tail before it.
+std::map<std::string, double> tester_before;
+
 std::vector<Scenario> scenarios(const Profile& profile) {
     const auto breaks = profile.breaks();
     // The first sag (a fall then a rise) and hump (a rise then a fall).
@@ -743,7 +763,7 @@ std::vector<Scenario> scenarios(const Profile& profile) {
     };
     const auto release_after_step = [&](const std::string& name, const std::string& title, const double at, const ReleaseFaults f) {
         out.push_back({name, title, 0, 0,
-                       [gov = Governor{60.0}, again = Governor{60.0, 2.0}, at, f, phase = 0, next = 0.0, mark = 0.0, was = 0.0f, check = 0.0,
+                       [gov = Governor{release_speed}, again = Governor{release_speed, 2.0}, at, f, phase = 0, next = 0.0, mark = 0.0, was = 0.0f, check = 0.0,
                         settled = -1.0](Run& r) mutable {
                            auto& d = *r.driver;
                            const float last = r.train->cars().back().cylinder;
@@ -779,7 +799,9 @@ std::vector<Scenario> scenarios(const Profile& profile) {
                                    was = last;
                                    check = r.time + 2.0;
                                }
-                               const bool ready = f.short_lap ? r.time >= mark + 3.0 : settled >= 0.0 && r.time >= settled + 5.0;
+                               const bool ready = f.short_lap ? r.time >= mark + 3.0
+                                                  : release_at > 0.0 ? r.kmh() <= release_at
+                                                                     : settled >= 0.0 && r.time >= settled + 5.0;
                                if (!ready && r.time < mark + 120.0) return true;
                                phase = 4;
                                mark = r.time;
@@ -946,6 +968,167 @@ std::vector<Scenario> scenarios(const Profile& profile) {
                      5.0, 10.0, true);
         throttle_drop("drop_hump", "Резкий сброс контроллера до нуля под тягой, середина поезда на горбе, дальше выбег", hump);
     }
+    // The brakes tester's cases (testers 2026-12-13), for a profile of a
+    // level then a fall ("6000:0,8000:-5"): starts at a notch each 5 s or
+    // 1 s (as placed and bunched); releases after a step with the head past
+    // the first break and the tail still on the level, the handle in IV
+    // until 5 s after the exhaust ends (testers) (t3: a 0.85 step, I to
+    // 0.65 over the charging pressure, the locomotive's brake at 2 atm (let off over 10 s) for
+    // 30 s, the throttle 30 s after that at a notch each 5 s; t4: a 0.75
+    // step released by II alone, no throttle; t5: t4 with the throttle at a
+    // notch each 1 s at once in II; t6: t3's release below 20 km/h, no
+    // throttle; t7: t6 with the throttle at a notch each 1 s at once in II;
+    // t3-t5 from 80 km/h, the step 50 m before the break, so that the
+    // release comes under way; t6-t7 from 60 km/h, 300 m before);
+    // t8: coasting from the level onto the fall bunched by the locomotive's
+    // brake at 2 atm, released once half the train is on the fall. The
+    // event: the handle to I or II (t8: the locomotive's brake released),
+    // the forces recorded from 10 s before it.
+    const auto start_at = [&](const std::string& name, const std::string& title, const double pace, const int slack) {
+        out.push_back({name, title, 0, slack, [pace](Run& r) {
+                           r.event();
+                           r.driver->reverser = 1;
+                           const auto notch = static_cast<std::uint32_t>(r.time / pace + 1.0);
+                           r.driver->throttle = std::min(notch, r.driver->notches);
+                           return r.time < r.driver->notches * pace + 90.0;
+                       }});
+    };
+    start_at("t1_start_5s_placed", "Случай 1: трогание, по позиции каждые 5 с (зазоры посередине)", 5.0, 0);
+    start_at("t1_start_5s_bunched", "Случай 1: трогание сжатого поезда, по позиции каждые 5 с", 5.0, 1);
+    start_at("t2_start_1s_placed", "Случай 2: трогание, по позиции каждую 1 с (зазоры посередине)", 1.0, 0);
+    start_at("t2_start_1s_bunched", "Случай 2: трогание сжатого поезда, по позиции каждую 1 с", 1.0, 1);
+    // Their break: the crest of the first hump if the profile has one
+    // (a level, a rise, then a fall: head on the fall, tail on the rise),
+    // else the first break. The throttle after a release notches up to
+    // the last notch at its pace (its target above any speed here).
+    const double tester_break = hump > 0.0 ? hump : first_break;
+    struct TesterRelease {
+        float step = 0.75f;          // atm off the equalising reservoir
+        double approach = 80.0;      // km/h before the step
+        double before = 50.0;        // m before the first break: the step when the head is here
+        bool overcharge = false;     // I to 0.65 over the charging pressure, else II at once
+        float aux = 0.0f;            // the locomotive's brake at the release, atm, for aux_s
+        double aux_s = 30.0;
+        double hold = 5.0;           // s in IV after the exhaust ends
+        double aux_ramp = 10.0;      // s the locomotive's brake is let off over, smoothly (testers 2026-12-13)
+        double below = 0.0;          // the release once under this speed too, km/h
+        double traction_after = -1;  // s after the release (t3: after the locomotive's brake), < 0 none
+        double pace = 5.0;           // s a notch
+    };
+    const auto tester_release = [&](const std::string& name, const std::string& title, const TesterRelease c) {
+        const auto given = tester_before.find(name);
+        const double before = given != tester_before.end() ? given->second : c.before;
+        out.push_back({name, title, 0, 0,
+                       [gov = Governor{c.approach}, c, before, first_break = tester_break, phase = 0, next = 0.0, mark = 0.0, was = 0.0f, check = 0.0,
+                        settled = -1.0, released = -1.0, traction = Governor{100.0}](Run& r) mutable {
+                           auto& d = *r.driver;
+                           if (phase == 0) {
+                               if (r.head() < first_break - before) {
+                                   gov(r);
+                                   return r.time < 2000.0;
+                               }
+                               phase = 1;
+                           }
+                           if (phase == 1) {
+                               if (!throttle_off(r, next)) return true;
+                               phase = 2;
+                               mark = r.time + 3.0;
+                           }
+                           if (phase == 2) {
+                               if (r.time < mark) return true;
+                               if (d.brake != Handle::lap_feed && d.equalising > d.charging_pressure - c.step) {
+                                   r.brake(Handle::service);
+                                   return true;
+                               }
+                               d.brake = Handle::lap_feed;
+                               phase = 3;
+                               was = r.train->cars().front().pipe;
+                               check = r.time + 0.5;
+                               mark = r.time;
+                           }
+                           if (phase == 3) {
+                               // The exhaust ends once the pipe at the head
+                               // stops falling (under 0.01 atm in 0.5 s).
+                               const float pipe = r.train->cars().front().pipe;
+                               if (settled < 0.0 && r.time >= check) {
+                                   if (was - pipe < 0.01f) settled = r.time;
+                                   was = pipe;
+                                   check = r.time + 0.5;
+                               }
+                               const bool ready = settled >= 0.0 && r.time >= settled + c.hold && (c.below <= 0.0 || r.kmh() <= c.below);
+                               if (!ready && r.time < mark + 300.0) return true;
+                               phase = 4;
+                               released = r.time;
+                               r.event();
+                               d.brake = c.overcharge ? Handle::charge : Handle::running;
+                               if (c.aux > 0.0f) d.independent = c.aux;
+                           }
+                           if (phase >= 4) {
+                               if (d.brake == Handle::charge &&
+                                   (d.equalising >= d.charging_pressure + 0.65f || r.time >= released + 15.0))
+                                   d.brake = Handle::running;
+                               if (c.aux > 0.0f && r.time >= released + c.aux_s) {
+                                   const double off = (r.time - released - c.aux_s) / (std::max)(c.aux_ramp, 0.1);
+                                   d.independent = static_cast<float>(c.aux * (std::max)(0.0, 1.0 - off));
+                               }
+                               // t3: the throttle that long after the locomotive's brake is off.
+                               const double from =
+                                   released + (c.aux > 0.0f && c.traction_after > 0.0 ? c.aux_s + c.aux_ramp : 0.0) + c.traction_after;
+                               if (c.traction_after >= 0.0 && r.time >= from && d.brake == Handle::running) {
+                                   traction.pace = c.pace;
+                                   traction(r);
+                               }
+                           }
+                           return r.time < released + 150.0 || released < 0.0;
+                       }});
+    };
+    tester_release("t3_release_overcharge_aux", "Случай 3: ступень 0,85, голова на спуске, хвост на площадке; I до +0,65, вспомогательный 2 атм 30 с, "
+                   "тяга ещё через 30 с, по позиции каждые 5 с",
+                   {.step = 0.85f, .overcharge = true, .aux = 2.0f, .traction_after = 30.0, .pace = 5.0});
+    tester_release("t4_release_ii", "Случай 4: ступень 0,75, голова на спуске, хвост на площадке; отпуск II без завышения, без вспомогательного, без тяги",
+                   {.step = 0.75f});
+    tester_release("t5_release_ii_traction", "Случай 5: как 4, тяга сразу после отпуска, по позиции каждую 1 с",
+                   {.step = 0.75f, .traction_after = 0.0, .pace = 1.0});
+    tester_release("t6_release_slow", "Случай 6: отпуск ниже 20 км/ч: ступень 0,75, I до +0,65, вспомогательный 2 атм 30 с, без тяги",
+                   {.step = 0.75f, .approach = 60.0, .before = 300.0, .overcharge = true, .aux = 2.0f, .below = 18.0});
+    tester_release("t7_release_slow_traction", "Случай 7: как 6, тяга сразу после отпуска, по позиции каждую 1 с",
+                   {.step = 0.75f, .approach = 60.0, .before = 300.0, .overcharge = true, .aux = 2.0f, .below = 18.0, .traction_after = 0.0, .pace = 1.0});
+    // t9 (testers 2026-12-13): 30 s on the brakes, then a sharp release (I
+    // to 0.65 over) with the throttle at once, a notch a second, no
+    // locomotive's brake.
+    tester_release("t9_long_brake_traction", "Случай 9: ступень 0,75, 30 с на тормозах, резкий отпуск I до +0,65 и сразу тяга, по позиции каждую 1 с",
+                   {.step = 0.75f, .before = 350.0, .overcharge = true, .hold = 30.0, .traction_after = 0.0, .pace = 1.0});
+    // t8b: the same released with the head 200 m on the fall, the whole
+    // train still bunched (t8 releases it once its middle is there).
+    const auto aux_fall = [&](const std::string& name, const std::string& title, const double head_past) {
+        const auto given = tester_before.find(name);
+        const double before = given != tester_before.end() ? given->second : 400.0;
+        out.push_back({name, title, 0, 0, [gov = Governor{50.0}, first_break = tester_break, before, head_past, phase = 0, next = 0.0, mark = 0.0](Run& r) mutable {
+                           auto& d = *r.driver;
+                           if (phase == 0) {
+                               if (r.head() < first_break - before) {
+                                   gov(r);
+                                   return r.time < 2000.0;
+                               }
+                               phase = 1;
+                           }
+                           if (phase == 1) {
+                               if (!throttle_off(r, next)) return true;
+                               d.independent = 2.0f;
+                               phase = 2;
+                           }
+                           if (phase == 2) {
+                               if (head_past < 0.0 ? r.middle() < first_break : r.head() < first_break + head_past) return r.time < 2000.0;
+                               d.independent = 0.0f;
+                               r.event();
+                               mark = r.time;
+                               phase = 3;
+                           }
+                           return r.time < mark + 120.0;
+                       }});
+    };
+    aux_fall("t8_aux_bunched_fall", "Случай 8: выбег с площадки на спуск, поезд сжат вспомогательным 2 атм; отпущен, когда половина поезда на спуске", -1.0);
+    aux_fall("t8b_aux_bunched_head", "Случай 8б: как 8, но отпущен, когда голова в 200 м на спуске, а весь поезд ещё сжат", 200.0);
     return out;
 }
 
@@ -967,11 +1150,16 @@ int main(int raw_argc, char** raw_argv) {
                      "       [--consist \"E30,L30\"] [--empty-wagon folder/name] [--sections 1..4]\n"
                      "       [--condition 1..10] [--scenario name[,name]|all] [--out folder] [--forces name[,name]|all]\n"
                      "       [--swing-window seconds] [--swing-min kN] [--coupler openrts|rts]\n"
-                     "       [--coach folder/name] [--passenger-gear r2p|r5p] [--loco vl80s|vl10|te10m] [--spin-up seconds]\n";
+                     "       [--coach folder/name] [--passenger-gear r2p|r5p] [--loco vl80s|vl10|te10m] [--spin-up seconds]\n"
+                     "       [--release-speed km/h] [--release-at km/h] [--wagon-mass t]\n"
+                     "       [--before name=m[,name=m]] [--half-mass t] [--forces-before s]\n";
         return 2;
     }
     const std::filesystem::path root = core::utf8_path(args[1]);
     std::string wagon_folder = "tsrFr_Gondola", wagon_name = "mdd_Gondola-0001f_01";
+    double wagon_mass = 0.0; // --wagon-mass t: the loaded wagon's mass instead of its file's
+    double half_mass = 0.0;  // --half-mass t: an H wagon's mass (else half its load)
+    double forces_before = 10.0; // --forces-before s: how long before the event <name>_forces.csv begins
     std::string empty_folder = "tsrFr_Gondola", empty_name = "mdd_Gondola-0001e";
     std::string coach_folder = "mdd_Pass_TVZ", coach_name = "mdd_TVZ_61-4440";
     auto passenger_gear = formats::DraftGear::r2p;
@@ -1031,6 +1219,8 @@ int main(int raw_argc, char** raw_argv) {
             swing_window = std::clamp(std::atof(args[++i].c_str()), 0.1, 60.0);
         } else if (a == "--forces" && more) {
             forces_wanted = args[++i];
+        } else if (a == "--forces-before" && more) {
+            forces_before = std::clamp(std::atof(args[++i].c_str()), 0.0, 600.0);
         } else if (a == "--scenario" && more) {
             wanted = args[++i];
         } else if (a == "--loco" && more) {
@@ -1042,6 +1232,25 @@ int main(int raw_argc, char** raw_argv) {
                 return 2;
             }
             loco = *kind;
+        } else if (a == "--before" && more) {
+            std::stringstream list(args[++i]);
+            std::string one;
+            while (std::getline(list, one, ',')) {
+                const auto eq = one.find('=');
+                if (eq == std::string::npos) {
+                    std::cerr << "--before: name=m[,name=m]\n";
+                    return 2;
+                }
+                tester_before[one.substr(0, eq)] = std::atof(one.c_str() + eq + 1);
+            }
+        } else if (a == "--half-mass" && more) {
+            half_mass = std::clamp(std::atof(args[++i].c_str()), 10.0, 200.0);
+        } else if (a == "--wagon-mass" && more) {
+            wagon_mass = std::clamp(std::atof(args[++i].c_str()), 10.0, 200.0);
+        } else if (a == "--release-speed" && more) {
+            release_speed = std::clamp(std::atof(args[++i].c_str()), 10.0, 120.0);
+        } else if (a == "--release-at" && more) {
+            release_at = std::clamp(std::atof(args[++i].c_str()), 0.0, 120.0);
         } else if (a == "--spin-up" && more) {
             spin_up = std::clamp(std::atof(args[++i].c_str()), 0.0, 120.0);
         } else if (a == "--condition" && more) {
@@ -1061,6 +1270,7 @@ int main(int raw_argc, char** raw_argv) {
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
     auto wagon = formats::load_wagon(vfs, wagon_folder, wagon_name, false);
+    if (wagon_mass > 0.0 && wagon.ok()) wagon.mass = static_cast<float>(wagon_mass * 1000.0);
     if (!wagon.ok()) {
         std::cerr << wagon_folder << '/' << wagon_name << ": " << wagon.error << '\n';
         return 1;
@@ -1094,6 +1304,13 @@ int main(int raw_argc, char** raw_argv) {
     empty.draft_gear = formats::DraftGear::sh1tm;
     locomotive.draft_gear = formats::DraftGear::sh1tm;
     locomotive.brakes.distributor = formats::BrakeDistributor::vr483;
+    // H: the loaded wagon with half its load, between its auto mode's tare
+    // and gross (its auto mode sets its cylinder by that).
+    auto half = wagon;
+    {
+        const auto masses = simulation::auto_mode_masses(half);
+        half.mass = half_mass > 0.0 ? static_cast<float>(half_mass * 1000.0) : masses.tare + 0.5f * (masses.gross - masses.tare);
+    }
     std::vector<simulation::CarSetup> cars(sections, simulation::CarSetup{.definition = &locomotive});
     std::string kinds; // per wagon: L, E or P
     {
@@ -1102,12 +1319,12 @@ int main(int raw_argc, char** raw_argv) {
         while (std::getline(in, block, ',')) {
             const char kind = block.empty() ? '?' : static_cast<char>(std::toupper(static_cast<unsigned char>(block[0])));
             const int count = block.size() > 1 ? std::atoi(block.c_str() + 1) : 0;
-            if ((kind != 'L' && kind != 'E' && kind != 'P') || count <= 0) {
-                std::cerr << "--consist: blocks as \"E20,L40\" or \"P15\"\n";
+            if ((kind != 'L' && kind != 'E' && kind != 'P' && kind != 'H') || count <= 0) {
+                std::cerr << "--consist: blocks as \"E20,L40\", \"L25,H30\" or \"P15\"\n";
                 return 2;
             }
             for (int k = 0; k < count; ++k) {
-                cars.push_back({.definition = kind == 'L' ? &wagon : kind == 'P' ? &coach : &empty});
+                cars.push_back({.definition = kind == 'L' ? &wagon : kind == 'H' ? &half : kind == 'P' ? &coach : &empty});
                 kinds += kind;
             }
         }
@@ -1135,6 +1352,7 @@ int main(int raw_argc, char** raw_argv) {
         stock += one.str();
     };
     add_stock('L', wagon_folder, wagon_name, wagon.mass / 1000.0);
+    add_stock('H', wagon_folder, wagon_name, half.mass / 1000.0);
     add_stock('E', empty_folder, empty_name, empty.mass / 1000.0);
     add_stock('P', coach_folder, coach_name, coach.mass / 1000.0);
     std::cout << "train: " << sections << " x " << loco->title << " section (" << loco->mass_t << " t, " << loco->force_kn << " kN at the start"
@@ -1323,7 +1541,7 @@ int main(int raw_argc, char** raw_argv) {
                 ff << "time_s,speed_kmh";
                 for (std::size_t j = 0; j < joints; ++j) ff << ",j" << j + 1;
                 ff << '\n';
-                const double from = std::max(0.0, r.event_at - 10.0);
+                const double from = std::max(0.0, r.event_at - forces_before);
                 for (std::size_t k = 0; k < r.force_times.size(); ++k) {
                     if (r.force_times[k] + 1e-9 < from) continue;
                     char head[64];

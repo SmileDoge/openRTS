@@ -1824,6 +1824,7 @@ bool LegacyConsist::step(double dt, const std::vector<const simulation::Train*>&
     request.night = world.night ? 1 : 0;
     request.keyboard = world.keyboard ? 1 : 0;
     if (world.keyboard) request.pad_keys = world.pad_keys;
+    request.display_events = world.display_events;
     if (!world.cab_windows.empty() && player_ < cars_.size()) {
         request.cab_windows_car = static_cast<std::uint32_t>(player_);
         request.cab_windows = world.cab_windows;

@@ -46,6 +46,7 @@
 #include <openrts/renderer/model_library.hpp>
 #include <openrts/renderer/wide_lines.hpp>
 #include <openrts/renderer/model_renderer.hpp>
+#include <openrts/renderer/screen_quads.hpp>
 #include <openrts/renderer/glow_sprites.hpp>
 #include <openrts/renderer/route_streamer.hpp>
 #include <openrts/renderer/light_shafts.hpp>
@@ -918,6 +919,15 @@ public:
     [[nodiscard]] const std::vector<ScreenBatch>& screen_batches() const noexcept { return screen_batches_; }
     // Those screens (the batches' `screen`), in scene coordinates.
     [[nodiscard]] const std::vector<ScreenPlane>& screen_planes() const noexcept { return screen_planes_; }
+    // The trains' displays drawn on triangles of the scene this frame (a
+    // plane of their own, a glowing part of an image: docs/train-displays.md),
+    // scene coordinates (filled by submit()).
+    struct SceneDisplay {
+        WGPUTextureView view = nullptr;
+        std::vector<renderer::ScreenImageVertex> vertices;
+        bool glow = true; // false: lit by the scene
+    };
+    [[nodiscard]] const std::vector<SceneDisplay>& scene_displays() const noexcept { return scene_displays_; }
     // The cars drawn this frame (filled by submit()), each with its key, the
     // matrix it was drawn with and its model's box: their moves for the
     // screen's motion and the rays' light kept (renderer::MovingCars).
@@ -1024,6 +1034,9 @@ public:
     void report_hand_switch() const;
     // --capture-screen-click: as a mouse click on that screen object of the driven cab.
     void click_screen(std::uint32_t display, std::size_t object);
+    // --capture-display-click: as the mouse's click at (x, y) (its pixels)
+    // of the driven cab's car's display `display`; false: no such display.
+    bool click_display(const std::string& display, float x, float y);
     // A test (--capture-passage): the engineer on foot in car `car`'s cab or
     // salon, at its passage door towards the next car, the door opened.
     void stand_at_passage(std::size_t car);
@@ -1092,6 +1105,16 @@ public:
     // train's cars (again: the next page; with Shift: the train as a whole),
     // Ctrl+F5 the speed limits and the kilometre, F6 the stations ahead.
     void car_info_key(bool shift);
+    // openRTS's couplers' jerks since the last take (a joint pulled out to
+    // its end, Train's coupler_jerk events): the joint's place in the
+    // scene and how fast it opened, m/s; for their sound (coupler_sounds.hpp).
+    struct CouplerJerk {
+        std::size_t unit{};
+        std::uint32_t car{}; // the car before the joint
+        float speed{};
+        glm::vec3 at{};
+    };
+    [[nodiscard]] std::vector<CouplerJerk> take_coupler_jerks();
     void update_car_view(ViewerCamera& camera);
     void toggle_limits_panel() noexcept { limits_panel_ = !limits_panel_; }
     void toggle_stations_panel() noexcept { stations_panel_ = !stations_panel_; }
@@ -1495,6 +1518,7 @@ private:
     };
     std::unordered_map<std::uint32_t, CarViewMemory> car_view_memory_;
     bool car_info_overall_ = false;
+    bool car_info_shown_once_ = false; // --capture-car-info opened it
     std::size_t car_page_ = 0;
     static constexpr std::size_t car_page_size = 15;
     bool limits_panel_ = false;
@@ -1711,6 +1735,16 @@ private:
     bool keys_were_live_ = true;             // cab_keys_live() the last frame
     glm::vec2 drag_cursor_{};                // where the cursor was when a dragged control last moved
     std::vector<ScreenBatch> screen_batches_; // this frame's cab screens, scene coordinates
+    std::vector<SceneDisplay> scene_displays_; // this frame's displays on triangles, scene coordinates
+    bool display_pressed_ = false;             // the mouse pressed on a display's button, not let go yet
+    // The next station for the displays (Station), each train's, looked up
+    // once a second.
+    struct DisplayStation {
+        double at = -1e9; // s of the steady clock when looked up
+        std::string name;
+        double distance = 0.0;
+    };
+    std::unordered_map<const void*, DisplayStation> display_stations_;
     std::vector<ScreenPlane> screen_planes_;  // their screens, scene coordinates
     std::vector<renderer::MovingCar> drawn_cars_; // this frame's cars as drawn (drawn_cars())
     // The cab shape's placement in the last submitted frame: the mouse ray and
@@ -1947,6 +1981,7 @@ private:
     bool follow_ = true;
     bool free_after_look_ = false; // look_once_then_free
     std::size_t joints_ = 0, junctions_ = 0, coupler_breaks_ = 0, derailments_ = 0;
+    std::vector<CouplerJerk> coupler_jerks_; // since the last take_coupler_jerks (`at` set there)
     bool end_of_track_ = false;
     std::unique_ptr<audio::SoundBank> bank_;
     // openRTS's own braking sound (train_extra_sounds.hpp), and which scripts

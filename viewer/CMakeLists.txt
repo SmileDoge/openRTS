@@ -8,6 +8,7 @@ add_library(openrts_viewer_core STATIC
     src/chat_window.cpp
     src/sound_mixer.cpp
     src/retarder_sounds.cpp
+    src/coupler_sounds.cpp
     src/console_panel.cpp
     src/players_panel.cpp
     src/track_view.cpp
@@ -49,6 +50,8 @@ add_library(openrts_viewer_core STATIC
     src/walk_rules.cpp
     src/rml_render.cpp
     src/train_displays.cpp
+    src/display_canvas.cpp
+    src/display_script.cpp
     src/key_layout.cpp
     src/frame_limiter.cpp
     src/head_motion.cpp
@@ -64,6 +67,8 @@ add_library(openrts_viewer_core STATIC
 openrts_configure_target(openrts_viewer_core)
 target_include_directories(openrts_viewer_core PUBLIC src)
 target_link_libraries(openrts_viewer_core PUBLIC openrts_assets openrts_formats openrts_renderer openrts_platform openrts_simulation openrts_audio openrts_trainplugin openrts_net_world)
+# Luau: the trains' displays' scripts (docs/train-displays.md, "The canvas").
+target_link_libraries(openrts_viewer_core PRIVATE openrts_script)
 # The helper's cab streams (net_session.cpp) are zlib-packed.
 target_link_libraries(openrts_viewer_core PRIVATE ZLIB::ZLIB)
 # RmlUi: the trains' displays (docs/train-displays.md).

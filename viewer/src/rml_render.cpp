@@ -87,6 +87,14 @@ fn vs_full(@builtin(vertex_index) index: u32) -> VertexOut {
 fn fs_down(input: VertexOut) -> @location(0) vec4<f32> {
     return textureSampleLevel(above, above_sampler, input.uv, 0.0);
 }
+
+// A display drawn over a part of an image back into the image's copy: its
+// alpha straight again, as the image's own pixels are.
+@fragment
+fn fs_straight(input: VertexOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleLevel(above, above_sampler, input.uv, 0.0);
+    return vec4<f32>(select(texel.rgb / texel.a, vec3<f32>(0.0), texel.a <= 0.0), texel.a);
+}
 )";
 
 [[nodiscard]] WGPUStringView name_of(const char* name) { return {.data = name, .length = WGPU_STRLEN}; }
@@ -109,14 +117,14 @@ struct RmlRender::Impl {
         WGPUTextureView view = nullptr;
         WGPUBindGroup group = nullptr;
     };
-    struct Target {
-        WGPUTexture texture = nullptr; // the image, with its mipmaps
-        WGPUTexture multisampled = nullptr;
-        WGPUTextureView multisampled_view = nullptr;
+    // A texture with its levels, each a view to draw into and a bind group
+    // sampling the one above (the mipmaps made on the GPU).
+    struct Levels {
+        WGPUTexture texture = nullptr;
         WGPUTextureView view = nullptr; // every level
         std::vector<WGPUTextureView> level_views;
         std::vector<WGPUBindGroup> down_groups; // [l]: level l - 1 to sample (none at 0)
-        std::uint32_t width = 0, height = 0, levels = 0, samples = 1;
+        std::uint32_t width = 0, height = 0, levels = 0;
 
         void release() {
             for (auto* group : down_groups)
@@ -124,11 +132,27 @@ struct RmlRender::Impl {
             for (auto* level : level_views)
                 if (level) wgpuTextureViewRelease(level);
             if (view) wgpuTextureViewRelease(view);
-            if (multisampled_view) wgpuTextureViewRelease(multisampled_view);
-            if (multisampled) wgpuTextureRelease(multisampled);
             if (texture) wgpuTextureRelease(texture);
             *this = {};
         }
+    };
+    // A copy of a shape's image a display is drawn over a part of (set_canvas).
+    struct Canvas {
+        Levels image;
+        WGPUBindGroup source = nullptr; // the target's level 0, to copy into the part
+        Texture* background = nullptr; // the part as painted, premultiplied (each drawing starts from it)
+        Geometry* quad = nullptr;      // the target's whole area
+        std::uint32_t x = 0, y = 0, w = 0, h = 0;
+        bool fresh = true; // its mipmaps not made yet
+    };
+    struct Target {
+        Levels image; // the image, with its mipmaps
+        WGPUTexture multisampled = nullptr;
+        WGPUTextureView multisampled_view = nullptr;
+        std::uint32_t samples = 1;
+        std::unique_ptr<Canvas> canvas;
+
+        void release();
     };
     struct Command {
         Geometry* geometry = nullptr;
@@ -147,6 +171,7 @@ struct RmlRender::Impl {
     ImageLoader loader;
     WGPUBindGroupLayout uniform_layout = nullptr, texture_layout = nullptr;
     WGPURenderPipeline pipeline_single = nullptr, pipeline_multi = nullptr, down = nullptr;
+    WGPURenderPipeline straight = nullptr; // a display drawn over a part of an image back into its copy
     WGPUSampler sampler = nullptr, down_sampler = nullptr;
     WGPUBuffer uniforms = nullptr;
     std::uint64_t uniform_capacity = 0; // slots
@@ -175,7 +200,7 @@ struct RmlRender::Impl {
         if (uniforms) wgpuBufferRelease(uniforms);
         for (auto* s : {sampler, down_sampler})
             if (s) wgpuSamplerRelease(s);
-        for (auto* p : {pipeline_single, pipeline_multi, down})
+        for (auto* p : {pipeline_single, pipeline_multi, down, straight})
             if (p) wgpuRenderPipelineRelease(p);
         for (auto* l : {uniform_layout, texture_layout})
             if (l) wgpuBindGroupLayoutRelease(l);
@@ -191,6 +216,78 @@ struct RmlRender::Impl {
         if (t->group) wgpuBindGroupRelease(t->group);
         if (t->view) wgpuTextureViewRelease(t->view);
         delete t;
+    }
+
+    // A texture of `width` x `height` with every mip level, its views and
+    // the bind groups to make each level from the one above.
+    [[nodiscard]] bool make_levels(Levels& out, const std::uint32_t width, const std::uint32_t height, const WGPUTextureUsage usage,
+                                   const char* label) const {
+        out.width = width;
+        out.height = height;
+        out.levels = 1;
+        for (std::uint32_t side = (std::max)(width, height); side > 1; side >>= 1) ++out.levels;
+        const WGPUTextureDescriptor descriptor{
+            .label = name_of(label),
+            .usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | usage,
+            .dimension = WGPUTextureDimension_2D,
+            .size = {.width = width, .height = height, .depthOrArrayLayers = 1},
+            .format = image_format,
+            .mipLevelCount = out.levels,
+            .sampleCount = 1,
+        };
+        out.texture = wgpuDeviceCreateTexture(device, &descriptor);
+        if (!out.texture) return false;
+        for (std::uint32_t level = 0; level < out.levels; ++level) {
+            const WGPUTextureViewDescriptor view{
+                .format = image_format,
+                .dimension = WGPUTextureViewDimension_2D,
+                .baseMipLevel = level,
+                .mipLevelCount = 1,
+                .baseArrayLayer = 0,
+                .arrayLayerCount = 1,
+                .aspect = WGPUTextureAspect_All,
+            };
+            out.level_views.push_back(wgpuTextureCreateView(out.texture, &view));
+            out.down_groups.push_back(level == 0 ? nullptr : texture_group(out.level_views[level - 1], down_sampler));
+        }
+        out.view = wgpuTextureCreateView(out.texture, nullptr);
+        return out.view != nullptr;
+    }
+
+    // Levels `first`.. of `levels` from the one above each, within the
+    // part of level 0 `x0, y0` .. `x1, y1` (pixels, end not included;
+    // everything when x1 is 0), the rest kept.
+    void make_mipmaps(const WGPUCommandEncoder encoder, const Levels& levels, const std::uint32_t first, const std::uint32_t x0,
+                      const std::uint32_t y0, const std::uint32_t x1, const std::uint32_t y1) const {
+        const bool part = x1 != 0;
+        WGPURenderPassColorAttachment colour{
+            .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+            .loadOp = part ? WGPULoadOp_Load : WGPULoadOp_Clear,
+            .storeOp = WGPUStoreOp_Store,
+            .clearValue = {0.0, 0.0, 0.0, 0.0},
+        };
+        const WGPURenderPassDescriptor descriptor{.colorAttachmentCount = 1, .colorAttachments = &colour};
+        for (std::uint32_t level = (std::max)(first, 1u); level < levels.levels; ++level) {
+            const std::uint32_t w = (std::max)(levels.width >> level, 1u), h = (std::max)(levels.height >> level, 1u);
+            colour.view = levels.level_views[level];
+            const auto down_pass = wgpuCommandEncoderBeginRenderPass(encoder, &descriptor);
+            wgpuRenderPassEncoderSetPipeline(down_pass, down);
+            wgpuRenderPassEncoderSetBindGroup(down_pass, 0, levels.down_groups[level], 0, nullptr);
+            if (part) {
+                // The texels of this level any of the part's pixels fall in.
+                const std::uint32_t lx0 = (std::min)(x0 >> level, w - 1), ly0 = (std::min)(y0 >> level, h - 1);
+                const std::uint32_t lx1 = (std::min)((x1 + (1u << level) - 1) >> level, w), ly1 = (std::min)((y1 + (1u << level) - 1) >> level, h);
+                if (lx1 <= lx0 || ly1 <= ly0) {
+                    wgpuRenderPassEncoderEnd(down_pass);
+                    wgpuRenderPassEncoderRelease(down_pass);
+                    continue;
+                }
+                wgpuRenderPassEncoderSetScissorRect(down_pass, lx0, ly0, lx1 - lx0, ly1 - ly0);
+            }
+            wgpuRenderPassEncoderDraw(down_pass, 3, 1, 0, 0);
+            wgpuRenderPassEncoderEnd(down_pass);
+            wgpuRenderPassEncoderRelease(down_pass);
+        }
     }
 
     [[nodiscard]] WGPUBuffer buffer_with(const WGPUBufferUsage usage, const void* data, const std::uint64_t size) const {
@@ -350,6 +447,10 @@ RmlRender::RmlRender(const WGPUDevice device, ImageLoader loader) : impl_(std::m
             .fragment = &fragment,
         };
         impl.down = wgpuDeviceCreateRenderPipeline(device, &pipeline);
+        const WGPUFragmentState straight{.module = down, .entryPoint = name_of("fs_straight"), .targetCount = 1, .targets = &target};
+        WGPURenderPipelineDescriptor back = pipeline;
+        back.fragment = &straight;
+        impl.straight = wgpuDeviceCreateRenderPipeline(device, &back);
         wgpuShaderModuleRelease(down);
     }
     if (down_layout) wgpuPipelineLayoutRelease(down_layout);
@@ -364,26 +465,31 @@ bool RmlRender::ready() const noexcept {
     return impl_->pipeline_single && impl_->pipeline_multi && impl_->down && impl_->white && impl_->queue;
 }
 
+void RmlRender::Impl::Target::release() {
+    image.release();
+    if (multisampled_view) wgpuTextureViewRelease(multisampled_view);
+    if (multisampled) wgpuTextureRelease(multisampled);
+    multisampled_view = nullptr;
+    multisampled = nullptr;
+    if (canvas) {
+        canvas->image.release();
+        if (canvas->source) wgpuBindGroupRelease(canvas->source);
+        if (canvas->background) Impl::release(canvas->background);
+        if (canvas->quad) Impl::release(canvas->quad);
+        canvas.reset();
+    }
+    samples = 1;
+}
+
 std::uint32_t RmlRender::create_target(const std::uint32_t width, const std::uint32_t height, const std::uint32_t samples) {
     auto& impl = *impl_;
     if (!ready() || width == 0 || height == 0 || width > 4096 || height > 4096) return 0;
     Impl::Target target;
-    target.width = width;
-    target.height = height;
     target.samples = samples >= 2 ? 4u : 1u;
-    target.levels = 1;
-    for (std::uint32_t side = (std::max)(width, height); side > 1; side >>= 1) ++target.levels;
-    const WGPUTextureDescriptor descriptor{
-        .label = name_of("train display"),
-        .usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding,
-        .dimension = WGPUTextureDimension_2D,
-        .size = {.width = width, .height = height, .depthOrArrayLayers = 1},
-        .format = image_format,
-        .mipLevelCount = target.levels,
-        .sampleCount = 1,
-    };
-    target.texture = wgpuDeviceCreateTexture(impl.device, &descriptor);
-    if (!target.texture) return 0;
+    if (!impl.make_levels(target.image, width, height, WGPUTextureUsage_None, "train display")) {
+        target.release();
+        return 0;
+    }
     if (target.samples > 1) {
         const WGPUTextureDescriptor multi{
             .label = name_of("train display (multisampled)"),
@@ -401,24 +507,6 @@ std::uint32_t RmlRender::create_target(const std::uint32_t width, const std::uin
             return 0;
         }
     }
-    for (std::uint32_t level = 0; level < target.levels; ++level) {
-        const WGPUTextureViewDescriptor view{
-            .format = image_format,
-            .dimension = WGPUTextureViewDimension_2D,
-            .baseMipLevel = level,
-            .mipLevelCount = 1,
-            .baseArrayLayer = 0,
-            .arrayLayerCount = 1,
-            .aspect = WGPUTextureAspect_All,
-        };
-        target.level_views.push_back(wgpuTextureCreateView(target.texture, &view));
-        target.down_groups.push_back(level == 0 ? nullptr : impl.texture_group(target.level_views[level - 1], impl.down_sampler));
-    }
-    target.view = wgpuTextureCreateView(target.texture, nullptr);
-    if (!target.view) {
-        target.release();
-        return 0;
-    }
     std::uint32_t id = 0;
     if (!impl.free_targets.empty()) {
         id = impl.free_targets.back();
@@ -433,7 +521,7 @@ std::uint32_t RmlRender::create_target(const std::uint32_t width, const std::uin
 
 void RmlRender::release_target(const std::uint32_t id) {
     auto& impl = *impl_;
-    if (id == 0 || id >= impl.targets.size() || !impl.targets[id].texture) return;
+    if (id == 0 || id >= impl.targets.size() || !impl.targets[id].image.texture) return;
     // Not while a pass recorded for it waits.
     impl.passes.erase(std::remove_if(impl.passes.begin(), impl.passes.end(), [&](const Impl::Pass& p) { return p.target == id; }),
                       impl.passes.end());
@@ -443,7 +531,76 @@ void RmlRender::release_target(const std::uint32_t id) {
 
 WGPUTextureView RmlRender::target_view(const std::uint32_t id) const {
     const auto& impl = *impl_;
-    return id != 0 && id < impl.targets.size() ? impl.targets[id].view : nullptr;
+    if (id == 0 || id >= impl.targets.size()) return nullptr;
+    const auto& target = impl.targets[id];
+    return target.canvas ? target.canvas->image.view : target.image.view;
+}
+
+bool RmlRender::set_canvas(const std::uint32_t id, const std::uint32_t width, const std::uint32_t height,
+                           const std::vector<std::uint8_t>& straight_rgba, std::uint32_t x, std::uint32_t y, std::uint32_t w,
+                           std::uint32_t h) {
+    auto& impl = *impl_;
+    if (id == 0 || id >= impl.targets.size() || !impl.targets[id].image.texture || !impl.straight) return false;
+    if (width == 0 || height == 0 || width > 4096 || height > 4096 || straight_rgba.size() != static_cast<std::size_t>(width) * height * 4)
+        return false;
+    x = (std::min)(x, width - 1);
+    y = (std::min)(y, height - 1);
+    w = std::clamp(w, 1u, width - x);
+    h = std::clamp(h, 1u, height - y);
+    auto& target = impl.targets[id];
+    auto canvas = std::make_unique<Impl::Canvas>();
+    if (!impl.make_levels(canvas->image, width, height, WGPUTextureUsage_CopyDst, "train display over an image")) {
+        canvas->image.release();
+        return false;
+    }
+    const WGPUTexelCopyTextureInfo destination{.texture = canvas->image.texture, .mipLevel = 0, .origin = {0, 0, 0},
+                                               .aspect = WGPUTextureAspect_All};
+    const WGPUTexelCopyBufferLayout layout{.offset = 0, .bytesPerRow = width * 4, .rowsPerImage = height};
+    const WGPUExtent3D size{.width = width, .height = height, .depthOrArrayLayers = 1};
+    wgpuQueueWriteTexture(impl.queue, &destination, straight_rgba.data(), straight_rgba.size(), &layout, &size);
+    // The part as painted, premultiplied as RmlUi draws: each drawing of the
+    // document starts from it.
+    std::vector<std::uint8_t> part(static_cast<std::size_t>(w) * h * 4);
+    for (std::uint32_t row = 0; row < h; ++row) {
+        for (std::uint32_t column = 0; column < w; ++column) {
+            const auto* from = &straight_rgba[((static_cast<std::size_t>(y) + row) * width + x + column) * 4];
+            auto* to = &part[(static_cast<std::size_t>(row) * w + column) * 4];
+            const unsigned a = from[3];
+            for (int c = 0; c < 3; ++c) to[c] = static_cast<std::uint8_t>((from[c] * a + 127) / 255);
+            to[3] = from[3];
+        }
+    }
+    canvas->background = impl.make_texture(w, h, part);
+    const float tw = static_cast<float>(target.image.width), th = static_cast<float>(target.image.height);
+    const Rml::Vertex corners[4] = {{{0.0f, 0.0f}, {255, 255, 255, 255}, {0.0f, 0.0f}},
+                                    {{tw, 0.0f}, {255, 255, 255, 255}, {1.0f, 0.0f}},
+                                    {{tw, th}, {255, 255, 255, 255}, {1.0f, 1.0f}},
+                                    {{0.0f, th}, {255, 255, 255, 255}, {0.0f, 1.0f}}};
+    const int indices[6] = {0, 1, 2, 0, 2, 3};
+    canvas->quad = new Impl::Geometry;
+    canvas->quad->vertices = impl.buffer_with(WGPUBufferUsage_Vertex, corners, sizeof corners);
+    canvas->quad->indices = impl.buffer_with(WGPUBufferUsage_Index, indices, sizeof indices);
+    canvas->quad->index_count = 6;
+    canvas->source = impl.texture_group(target.image.level_views[0], impl.down_sampler);
+    canvas->x = x;
+    canvas->y = y;
+    canvas->w = w;
+    canvas->h = h;
+    if (!canvas->background || !canvas->quad->vertices || !canvas->quad->indices || !canvas->source) {
+        canvas->image.release();
+        if (canvas->source) wgpuBindGroupRelease(canvas->source);
+        if (canvas->background) Impl::release(canvas->background);
+        Impl::release(canvas->quad);
+        return false;
+    }
+    if (target.canvas) {
+        target.canvas->image.release();
+        if (target.canvas->source) wgpuBindGroupRelease(target.canvas->source);
+        if (target.canvas->background) Impl::release(target.canvas->background);
+        if (target.canvas->quad) Impl::release(target.canvas->quad);
+    }
+    target.canvas = std::move(canvas);
+    return true;
 }
 
 void RmlRender::begin(const std::uint32_t id) {
@@ -452,6 +609,18 @@ void RmlRender::begin(const std::uint32_t id) {
     impl.current = &impl.passes.back();
     impl.scissor = false;
     impl.transformed = false;
+    // Over a part of an image: that part as painted first.
+    if (id != 0 && id < impl.targets.size() && impl.targets[id].canvas) {
+        const auto& target = impl.targets[id];
+        const auto projection = Rml::Matrix4f::ProjectOrtho(0.0f, static_cast<float>(target.image.width),
+                                                             static_cast<float>(target.image.height), 0.0f, -10000.0f, 10000.0f);
+        DrawUniform uniform;
+        std::memcpy(uniform.transform.data(), projection.data(), sizeof(float) * 16);
+        impl.frame_uniforms.push_back(uniform);
+        impl.current->commands.push_back({.geometry = target.canvas->quad,
+                                          .texture = target.canvas->background,
+                                          .uniform = static_cast<std::uint32_t>(impl.frame_uniforms.size() - 1)});
+    }
 }
 
 void RmlRender::end() { impl_->current = nullptr; }
@@ -470,7 +639,17 @@ void RmlRender::encode(const WGPUCommandEncoder encoder) {
         for (auto* t : impl.retired_textures) Impl::release(t);
         impl.retired_textures.clear();
     };
-    if (!ready() || impl.passes.empty() || !encoder) {
+    if (!ready() || !encoder) {
+        finish();
+        return;
+    }
+    // A copy of an image just made: its mipmaps from its pixels.
+    for (auto& target : impl.targets) {
+        if (!target.canvas || !target.canvas->fresh) continue;
+        impl.make_mipmaps(encoder, target.canvas->image, 1, 0, 0, 0, 0);
+        target.canvas->fresh = false;
+    }
+    if (impl.passes.empty()) {
         finish();
         return;
     }
@@ -487,12 +666,13 @@ void RmlRender::encode(const WGPUCommandEncoder encoder) {
     for (const auto& pass : impl.passes) {
         if (pass.target == 0 || pass.target >= impl.targets.size()) continue;
         const auto& target = impl.targets[pass.target];
-        if (!target.texture) continue;
+        const auto& image = target.image;
+        if (!image.texture) continue;
         const bool multi = target.samples > 1;
         WGPURenderPassColorAttachment colour{
-            .view = multi ? target.multisampled_view : target.level_views[0],
+            .view = multi ? target.multisampled_view : image.level_views[0],
             .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-            .resolveTarget = multi ? target.level_views[0] : nullptr,
+            .resolveTarget = multi ? image.level_views[0] : nullptr,
             .loadOp = WGPULoadOp_Clear,
             .storeOp = multi ? WGPUStoreOp_Discard : WGPUStoreOp_Store,
             .clearValue = {0.0, 0.0, 0.0, 0.0},
@@ -507,15 +687,15 @@ void RmlRender::encode(const WGPUCommandEncoder encoder) {
             wgpuRenderPassEncoderSetBindGroup(encoded, 0, impl.uniform_group, 1, &offset);
             wgpuRenderPassEncoderSetBindGroup(encoded, 1, (command.texture ? command.texture : impl.white)->group, 0, nullptr);
             if (command.scissor) {
-                const int x0 = std::clamp(command.rect.Left(), 0, static_cast<int>(target.width));
-                const int y0 = std::clamp(command.rect.Top(), 0, static_cast<int>(target.height));
-                const int x1 = std::clamp(command.rect.Left() + command.rect.Width(), x0, static_cast<int>(target.width));
-                const int y1 = std::clamp(command.rect.Top() + command.rect.Height(), y0, static_cast<int>(target.height));
+                const int x0 = std::clamp(command.rect.Left(), 0, static_cast<int>(image.width));
+                const int y0 = std::clamp(command.rect.Top(), 0, static_cast<int>(image.height));
+                const int x1 = std::clamp(command.rect.Left() + command.rect.Width(), x0, static_cast<int>(image.width));
+                const int y1 = std::clamp(command.rect.Top() + command.rect.Height(), y0, static_cast<int>(image.height));
                 if (x1 <= x0 || y1 <= y0) continue;
                 wgpuRenderPassEncoderSetScissorRect(encoded, static_cast<std::uint32_t>(x0), static_cast<std::uint32_t>(y0),
                                                     static_cast<std::uint32_t>(x1 - x0), static_cast<std::uint32_t>(y1 - y0));
             } else {
-                wgpuRenderPassEncoderSetScissorRect(encoded, 0, 0, target.width, target.height);
+                wgpuRenderPassEncoderSetScissorRect(encoded, 0, 0, image.width, image.height);
             }
             wgpuRenderPassEncoderSetVertexBuffer(encoded, 0, command.geometry->vertices, 0, WGPU_WHOLE_SIZE);
             wgpuRenderPassEncoderSetIndexBuffer(encoded, command.geometry->indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
@@ -524,23 +704,30 @@ void RmlRender::encode(const WGPUCommandEncoder encoder) {
         }
         wgpuRenderPassEncoderEnd(encoded);
         wgpuRenderPassEncoderRelease(encoded);
-        // The mipmaps, each from the one above (seen from afar: no shimmer).
-        WGPURenderPassColorAttachment level_colour{
-            .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-            .loadOp = WGPULoadOp_Clear,
-            .storeOp = WGPUStoreOp_Store,
-            .clearValue = {0.0, 0.0, 0.0, 0.0},
-        };
-        const WGPURenderPassDescriptor level_descriptor{.colorAttachmentCount = 1, .colorAttachments = &level_colour};
-        for (std::uint32_t level = 1; level < target.levels; ++level) {
-            level_colour.view = target.level_views[level];
-            const auto down = wgpuCommandEncoderBeginRenderPass(encoder, &level_descriptor);
-            wgpuRenderPassEncoderSetPipeline(down, impl.down);
-            wgpuRenderPassEncoderSetBindGroup(down, 0, target.down_groups[level], 0, nullptr);
-            wgpuRenderPassEncoderDraw(down, 3, 1, 0, 0);
-            wgpuRenderPassEncoderEnd(down);
-            wgpuRenderPassEncoderRelease(down);
+        if (const auto* canvas = target.canvas.get()) {
+            // Over a part of an image: the drawing back into that part of
+            // the copy (its alpha straight again), the copy's mipmaps redone
+            // about it.
+            WGPURenderPassColorAttachment into{
+                .view = canvas->image.level_views[0],
+                .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                .loadOp = WGPULoadOp_Load,
+                .storeOp = WGPUStoreOp_Store,
+            };
+            const WGPURenderPassDescriptor into_descriptor{.colorAttachmentCount = 1, .colorAttachments = &into};
+            const auto back = wgpuCommandEncoderBeginRenderPass(encoder, &into_descriptor);
+            wgpuRenderPassEncoderSetPipeline(back, impl.straight);
+            wgpuRenderPassEncoderSetBindGroup(back, 0, canvas->source, 0, nullptr);
+            wgpuRenderPassEncoderSetViewport(back, static_cast<float>(canvas->x), static_cast<float>(canvas->y), static_cast<float>(canvas->w),
+                                             static_cast<float>(canvas->h), 0.0f, 1.0f);
+            wgpuRenderPassEncoderDraw(back, 3, 1, 0, 0);
+            wgpuRenderPassEncoderEnd(back);
+            wgpuRenderPassEncoderRelease(back);
+            impl.make_mipmaps(encoder, canvas->image, 1, canvas->x, canvas->y, canvas->x + canvas->w, canvas->y + canvas->h);
+            continue;
         }
+        // The mipmaps, each from the one above (seen from afar: no shimmer).
+        impl.make_mipmaps(encoder, image, 1, 0, 0, 0, 0);
     }
     finish();
 }
@@ -562,7 +749,7 @@ Rml::CompiledGeometryHandle RmlRender::CompileGeometry(const Rml::Span<const Rml
 void RmlRender::RenderGeometry(const Rml::CompiledGeometryHandle geometry, const Rml::Vector2f translation, const Rml::TextureHandle texture) {
     auto& impl = *impl_;
     if (!impl.current || geometry == 0 || impl.current->target >= impl.targets.size()) return;
-    const auto& target = impl.targets[impl.current->target];
+    const auto& target = impl.targets[impl.current->target].image;
     if (!target.texture) return;
     // The image's projection: x right, y down in its pixels.
     const auto projection = Rml::Matrix4f::ProjectOrtho(0.0f, static_cast<float>(target.width), static_cast<float>(target.height), 0.0f,

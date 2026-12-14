@@ -241,6 +241,17 @@ struct WindowOptions {
     // --capture-screen-click <display>:<object>: 10 s before the capture, a
     // click on that object of that display's screen in the driven cab.
     std::optional<std::pair<std::uint32_t, std::size_t>> capture_screen_click;
+    // --capture-display-click <display>:<x>:<y>: 10 s before the capture, a
+    // click at (x, y) (its pixels) on that train display of the driven cab
+    // (docs/train-displays.md), through its document as the mouse's.
+    struct DisplayClick {
+        std::string display;
+        float x = 0.0f, y = 0.0f;
+    };
+    std::optional<DisplayClick> capture_display_click;
+    // --watch-displays: the trains' displays read anew when their files
+    // change (their documents, styles, scripts, the shapes' .openrts).
+    bool watch_displays = false;
     // --capture-passage <index>: at 0.3 of capture_at the engineer stands in
     // the cab or salon of car `index` (from 0) of the driven train, at its
     // passage door to the next car, the door opened (the next car's room

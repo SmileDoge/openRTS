@@ -31,9 +31,12 @@ constexpr float pipe_area = 0.0008f;
 // (Крылов, table 9: 18 and 48 s to 0.35 MPa; 46.8 with r 0.025 alone); II
 // releases the last in 42.4 s (60 s; 40.9; 58 s since 2026-12-13, the 483
 // releasing by its ЗК, distributor.cpp); its pipe charges from empty in
-// II to 4.5 at the tail in 653 s (614; 516). Its service brake wave is
-// about 385 m/s (Крылов: 270), a 16-car passenger train's about 550 (120):
-// a stiffer pipe that slowed it would leave a long freight train uncharged
+// II to 4.5 at the tail in 653 s (614; 516). Its service brake wave by
+// Крылов's measure (§10: the handle put to braking to the air starting into
+// the last car's cylinder) is about 262 m/s (Крылов: 270; 385 and 550
+// written here until 2026-12-13 were the old "along the wagons" measure,
+// the head's delay left out), a ЧС7 and 15 coaches' about 136 (120): a
+// stiffer pipe that slowed it would leave a long freight train uncharged
 // for half an hour.
 constexpr float sound_speed = 330.0f;      // m/s
 constexpr float pipe_resistance = 0.006f;  // atm·s/m³ per metre of pipe (0.025 till 2026-12-04)
@@ -55,10 +58,13 @@ constexpr float pipe_turbulence = 4.0f;    // atm²·s²/m⁶ per metre of pipe
 // (R·q0 at most, about 0.004 atm a joint at condition 6). It grows with
 // the cars' wear as the square of their pipes' leak (the same draw: worn
 // hoses' inner layers part and narrow them, dust catchers fill), by
-// 1 + joint_wear·leak²: about 1.6 at condition 6, 3.3 at 1. Fitted to the
+// 1 + joint_wear·leak²: about 1.8 at condition 6, 4.2 at 1. Fitted to the
 // testers' practice for 300 axles in II (75 tank cars behind a ВЛ10,
-// openrts-train-check --charge, four draws): head to tail 0.10-0.15 at
-// condition 6 (0.116-0.135), 0.31-0.35 at 1 (0.310-0.354), 0.04 at 10;
+// openrts-train-check --charge): head to tail 0.4 at condition 1 (the
+// testers 2026-12-13: 0.39-0.40; braking by itself in III at 1 is fine,
+// such a train may not run), 0.34-0.36 at 2, 0.28-0.30 at 3, 0.22-0.24
+// at 4, 0.17-0.18 at 5, 0.13-0.14 at 6, 0.10 at 7, 0.07 at 8, 0.05 at 9,
+// 0.04 at 10 (joint_wear 12 before: 0.31-0.35 at 1, 0.116-0.135 at 6);
 // 0.013, 0.025 and 0.003 with the pipe's friction alone; 100 cars 0.18-0.22
 // at 6, 0.47-0.56 at 1. The tail charges the slower and its reservoirs to
 // its pipe (the testers: a slower tail is fine): at condition 6 from empty
@@ -66,12 +72,11 @@ constexpr float pipe_turbulence = 4.0f;    // atm²·s²/m⁶ per metre of pipe
 // cylinder at 90 % of a full service in about 46 s (27; Крылов, table 9:
 // 48 s with 100 cars), at 3.56-3.60 (3.78; at condition 1 3.11-3.26). In
 // III the head's pipe also falls as the drop evens out, at first faster
-// than a 483's stability: a long train brakes by itself in III at 1-3
-// (the testers chose 0.31-0.35 at 1 over III working there; 0.35-0.40
-// first). Since the 483s give their chambers' air back (2026-12-13,
-// distributor.cpp) 75 cars no longer do; 100 cars still at 1 and 3.
+// than a 483's stability: with 75 cars only at condition 1 (its first car
+// for 15-19 s), not at 2-10; at 1 the tail charges from empty to 4.5 in
+// about 930 s (740 with 12), after VI about 440 s (250).
 constexpr float joint_resistance = 1.0f;   // s/m³ (atm per m³·atm/s)
-constexpr float joint_wear = 12.0f;        // per (atm/min)² of the pipe's leak (BrakeWear::pipe_leak)
+constexpr float joint_wear = 16.5f;        // per (atm/min)² of the pipe's leak (BrakeWear::pipe_leak)
 constexpr float joint_flow = 0.0025f;      // m³·atm/s
 constexpr float max_substep = 1.0f / 600.0f; // s
 // The emergency front, m/s, by the distributor of the car it reaches: a

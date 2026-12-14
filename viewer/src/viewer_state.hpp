@@ -33,6 +33,9 @@ void apply_settings_defaults();
 // tab (the viewer's PanelState::Tab, -1 none) with their sections open.
 void set_capture_panel(int tab) noexcept;
 [[nodiscard]] int capture_panel() noexcept;
+// Captures of F5's car table (--capture-car-info): shown from the start.
+void set_capture_car_info(bool on) noexcept;
+[[nodiscard]] bool capture_car_info() noexcept;
 
 // "For developers" (2026-11-22, the settings redesign's stage 2): the
 // debug settings and readouts, the Performance tab and the inspector shown
@@ -57,6 +60,9 @@ struct SoundExtras {
     // The track retarders' squeal and release, openRTS's own sound where a
     // retarder has none (retarder_sounds.hpp; a mod's clips).
     bool track_retarders = true;
+    // openRTS's couplers' jerk as a train is pulled out (coupler_sounds.hpp;
+    // a mod's clips).
+    bool coupler_jerks = true;
 };
 [[nodiscard]] const SoundExtras& sound_extras();
 void set_sound_extras(const SoundExtras& extras);

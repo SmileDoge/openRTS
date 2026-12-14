@@ -360,10 +360,12 @@ mods, servers and trains show.
   place), or a sub-object of the shape named in its `.openrts`. Built
   first (2026-12-13) for trains: a display over one of a car's or a
   cab's images, its variables set by the locomotive's DLL
-  (`train-displays.md`);
+  (`train-displays.md`); since 2026-12-14 also over a part of an image or
+  on a plane of its own, and drawn by code (`surface`, below);
 - **clicks on a surface:** the cursor's ray hits it → its UV → a point of
   the document → RmlUi's mouse events, so a touch screen in a cab works as
-  a panel of buttons.
+  a panel of buttons. Built for the train displays (2026-12-14): the
+  click goes to the display's script and to the car's DLL.
 
 **The logic is Luau, the document is markup.** A document's buttons name
 the handlers of the mod's script (`data-event-click="done"`); a document
@@ -470,6 +472,41 @@ limits):
 - no code in documents: the handlers are the mod's Luau, in its sandbox;
 - a player's events to the server are checked by the server, as any
   `net` event.
+
+### Drawing for mods: one canvas, render targets, shaders (plan, 2026-12-14)
+
+A plan only. What is built: a train display is drawn by code as well as
+by a document: Garry's Mod's `surface` commands (`surface.DrawRect`,
+`DrawText`, `DrawTexturedRectRotated`, `SetScissor`...) from a display's
+Luau script or its DLL, into the same image after the document
+(`train-displays.md`, "The canvas"). The steps after it:
+
+- **One canvas for every surface.** The same command list
+  (`include/openrts/formats/display_canvas.hpp`) draws into any document's
+  image: a mod's window or HUD on the screen (`ui.Open`), a cab's screen
+  (`ui.Screen`), a world screen (`UiScreen`). A mod writes one drawing for
+  all of them; a document and the drawing share one image, so a gauge's
+  needle drawn by code lies on a dial the document lays out.
+- **Render targets.** A mod asks for an image of its own
+  (`render.Target(w, h)`), draws into it with the canvas or with a camera
+  of the scene (a rear-view camera, a station's CCTV, a mirror), and puts
+  it on a surface or into a document's `<img>`. Limits per mod on count,
+  size and rate; the player's settings can switch them off.
+- **Shaders.** A mod's WGSL fragment for a material slot
+  (`pbr-materials.md`), with named parameters its script sets
+  (`material:SetFloat("Wet", 0.4)`); checked when loaded (naga), no
+  bindings but its own; a shader that fails falls back to the plain
+  material.
+- **Post effects.** A mod's full-screen pass after the tone mapping (rain
+  on the glass, a night-vision device), in an order and a time budget the
+  game sets; off by default, switched per mod in the settings.
+- **A browser view (CEF), maybe.** Web pages as one more source of an
+  image for the same surfaces and windows. Heavy (a process of its own,
+  ~100 MB and more), so only if mods really need it, and opt-in.
+- **Safety.** The GPU is not sandboxed as Luau is: a shader can stall it.
+  Shaders and post effects come only from mods the player installed, not
+  from a server at joining; each is timed per frame and switched off when
+  it runs over. A server's mods get documents and the canvas only.
 
 ### The reflection: one description of types
 

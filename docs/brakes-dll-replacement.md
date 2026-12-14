@@ -770,7 +770,8 @@ Brakes.dll's way above.
   (a side track's way out made the throat a "line" of its number: with 6
   entered at Деревянковка the distance stood at 548 m), along MainRoute
   from each end up to the next station's track, 40 km at most (not on
-  where a side track joins: its number stops there; a node led onto by two
+  where a side track joins: its number stops there; nor through another
+  station's or a block post's switches, below; a node led onto by two
   numbers, a single line, gets none). The front on one of another number
   than the entered, not in a station with the entered track nor left off
   its way, takes the entered one's next train signal abreast (within
@@ -800,7 +801,9 @@ Brakes.dll's way above.
   map's: at each station with the routes' table by the route the train
   runs (Ч… even, Н… odd), so it changes where the line's numbering does
   (Бахметьево-1 → Бахметьево-2); none known yet, the sign as entered.
-  The ЭК does not take the sign yet.
+  The ЭК does not take the sign yet. The number is shown with its sign
+  also "без ЭК", a number the map has nothing for too (testers
+  2026-12-13: it was shown bare); 0, no track, stays bare.
 - **The next object line** (2026-11-21, the testers: checking the ЭК they
   could not see which signal it took): the Train window's "КЛУБ:
   platforms, crossings and limits in the next object line", off by
@@ -1015,6 +1018,35 @@ Brakes.dll's way above.
     б/п 343 км, an even train with 1 entered: ЧД, then Ч1 along 1 (was:
     Ч2, the route along 2 taken, the one along 1 ending at a wrong
     track's signal).
+  - **Another station's switches stop a line's number** (testers
+    2026-12-13, Uspensk): a number carried along MainRoute from a
+    station's main track stops where it would run on through the
+    switches of another station's routes (their ways from the entry to a
+    track and from a track out) or a block post's (a station of no
+    numbered tracks whose routes all run from the line to the line).
+    Uspensk's Пост 890 км joins the single line from Песчаная Балка to
+    Федосово's double one: track II had Федосово's 2 and, through the
+    post's switch, Песчаная Балка's 1, so none (with 1 entered the ЭК
+    took II's signals, with 2 "без ЭК"); now the single line keeps
+    Песчаная Балка's 1, I and II Федосово's 1 and 2. Kievskij_hod's
+    Солнечная's 2 no longer runs on through Внуково's throat either. The
+    test goes over every route of the installation: no line node gets
+    two numbers through a third station's switches. Left as they are and
+    only listed: a single line straight between two stations whose main
+    tracks there are 1 and 2 (Chernyshevsk's разъезды, Novokuznetsk,
+    Pavlovsk, Stepy), and two tracks of one station meeting in its throat
+    (Малохитовка 1/2, Ильичёвск-II, Таганрог-II).
+  - **The wrong track's block signals with their backs, on the routes
+    too** (testers 2026-12-13, Uspensk): past the last route of the chain
+    planned, on a line track the train runs against the way of (its
+    signals' way known), that way's block signals with their backs to
+    the train, then the next station's entry facing it, as on the line;
+    the train itself on such a track, its routes left behind, the same
+    (`ElectronicMap::against_line`). Out of Малохитовка's 4 with 1
+    entered on the way out, the ЭК showed Федосово's ЧД 3.3 km on up to
+    the route's end and line 1's «1» only then; on the wrong track 1
+    itself ЧД all the way. Now «1» at once. No station's signal with its
+    back to the train.
   - The way's signals are the chain's, its limits the switches its routes
     take off the straight (43 km/h, as above), then 1.5 km on along
     MainRoute; with 1 or 2 entered no switch limits at all (testers
@@ -1039,7 +1071,10 @@ Brakes.dll's way above.
   Ейский: out of 3 with 3, then 1 and 3 again on the routes out and
   past them; Novokuznetsk's б/п 343 км: an even train along 1 with 1
   entered and along 2 with 2, on to Зеньково along 2 with 1 (ЧД), the
-  …УКСПС units on their heads),
+  …УКСПС units on their heads; Uspensk's Пост 890 км: II, I and the single
+  line numbered 2, 1, 1; out of Малохитовка's 4 onto line 2 and onto the
+  wrong track 1 with 1 entered on the way: «1» with its back; every
+  route: no line number through a third station's switches),
   `tests/klub_test.cpp` (`test_electronic_map`).
 
 ## Open

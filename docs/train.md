@@ -296,10 +296,39 @@ default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
   Sergeev's and not used: no return curve is published for it.
 - The solver: 20 sub-steps of 2.5 ms a step, forces and static friction as
   RTS's, no velocity equalisation; the joint's force (its peak in the step)
-  is the coupler force. Breaking as before, by the files' Break. The cars
+  is the coupler force. Breaking by the files' Break, and by the swing
+  (below). The cars
   move by the step's average velocity and go on from its last sub-step's
   (2026-12-12: going on from the average lost half of each step's change,
   and a train on these couplers gathered speed and braked at half the rate).
+- Breaking by the swing (2026-12-13, testers; openRTS's couplers only): a
+  joint's swing is a compression and then a tension, each at least 0.05 MN
+  (`coupler_swing_least`), their forces summed. At each tension the
+  strongest compression of the 30 s before it counts
+  (`coupler_swing_window`). The limit by the train's condition
+  (`coupler_swing_limit`): 0.45 MN at 1, 0.50 at 2, 0.55 at 3, 0.60 at 4;
+  from 5 up and "off" no break by the swing, only by the files' Break (the
+  testers named no limit there yet). A swing at the limit breaks the coupler
+  as the force does (`TrainEventKind::coupler_break`, its `amount` the swing
+  in MN; the journal: "coupler behind car N broke by the swing"). F5's car
+  pages: each joint's last swing within 30 s ("Swing, MN (30 s)"), the
+  train's row the largest and its joint, and under the table the condition's
+  limit and the trip's largest (`Train::largest_swing`). For 5 s after a
+  train is made, loaded, coupled or cut (`coupler_swing_settle`) no swing
+  or jerk counts: the draft gears settle. A saved train started at speed
+  gave a swing of 0.24 MN there, which would have broken a heavy train at
+  the start.
+- The jerk (2026-12-11 and 2026-12-13, testers: each coupler heard as a
+  train is stretched, a jerk, not the coupling sound): a joint pulled out to
+  the end of its play within the draft gears' sub-steps, opening at least
+  0.05 m/s (`coupler_jerk_least`), gives `TrainEventKind::coupler_jerk`, its
+  `amount` how fast it opened (m/s); heard again once it is 3 mm back in its
+  play. The viewer plays it at the joint (`viewer/src/coupler_sounds.*`):
+  SOUND/OPENRTS/COUPLER/coupler.sms when the content has it, else openRTS's
+  own script, `coupler_jerk.wav` once, louder the faster (quiet at 0.05 m/s,
+  full at 1), within 400 m, at most 8 at once. openRTS ships no clip, and
+  RTS has none: a mod lays it down (MODS_OPENRTS/<mod>/SOUND/OPENRTS/COUPLER).
+  Off with the sound settings' "Couplers jerking".
 - Tests: `test_draft_gears` in `tests/train_test.cpp`: the cycle's work
   (62 kJ in, the loop about 50), the stop, and a 40-car train pulled, braked
   by its locomotive alone and released: RTS's springs push the head on by
@@ -308,7 +337,10 @@ default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
   energies and the Р-5П's lower force, two gears in series at one force,
   and a passenger train behind a locomotive with the Ш-1-ТМ: on RTS's
   solver with the files' couplings, on the gears with either rubber gear,
-  the whole pull passed.
+  the whole pull passed. The swing's limits; the 40-car train pulled,
+  braked by its locomotive and pulled again: at 10 a swing measured, every
+  joint jerking, no break by it; at 1 the breaks exactly where the swing
+  reaches 0.45 MN; on RTS's couplers no swing and no jerks.
 - `openrts-coupler-run <root>` (`tools/coupler-run`; testers 2026-12-12): a
   freight train (60 loaded gondolas of the installation by default, behind
   a two-section AC electric as a ВЛ80с of the tool's own) on these couplers
@@ -328,8 +360,8 @@ default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
   takes up a thrown controller no faster than idle to the last notch in s
   (a diesel's engine, an electric's positions and current protection; 0,
   the default: at once, as the keyboard driver's). `--forces name,...|all`: every joint's force each
-  0.1 s from 10 s before the scenario's event, for a heat map of the
-  forces along the train. Wrong handling, for the largest forces (testers: a
+  0.1 s from 10 s before the scenario's event (`--forces-before s` for
+  longer), for a heat map of the forces along the train. Wrong handling, for the largest forces (testers: a
   coupler break model): the throttle opened as the brakes release across a
   hump, the tail still braked on the rise, moving and from a stand; the
   locomotive's brake held up to a hump and let go with a third of the train
@@ -385,9 +417,49 @@ default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
   times the steady pull (a start 10 s after I with the train on a hump),
   swings up to 1.6 MN (a start at once on the last notch); the release
   faults bring up to 2.4 times the swing of the correct release, not more
-  tension; the traction lost under way little at all. The release wave
-  runs faster than RZD's 17-20 s over 100 wagons: over 75 wagons the last
-  one's cylinder starts down 8.5 s after I in condition 10, 11 s in 1.
+  tension; the traction lost under way little at all. The release wave is
+  RZD's (17-20 s over 100 wagons) since the 483's rework of 2026-12-13
+  (v0.72.0): after a 0.7 step and I the last of 100 loaded wagons starts
+  down 18 s after I in condition 10 and 24.5 s in 1, of 75 wagons 12.5 and
+  17 s (the 8.5 and 11 s over 75 written here before were measured before
+  that rework). `--release-speed km/h` sets the release scenarios' speed
+  before the step and `--release-at km/h` puts the handle to I at that
+  speed whatever the tail does (testers 2026-12-13: a release under way on
+  100 wagons): from 80 km/h with the correct hold, or I at 35 km/h, over
+  100 loaded and mixed wagons behind two and three ВЛ80с sections, the
+  throttle at once in II raises the swing up to 0.99 MN (2.4 times the
+  correct release's 0.56) and the tension to 1.43 times; no locomotive's
+  brake and too little overcharge stay within the correct release's
+  swing. Over every run (60, 75 and 100 wagons, the starts on the last
+  notch at once left out) the swing in correct handling is at most
+  0.60 MN (an emergency in a sag), the traction lost gives none, the
+  locomotive's brake at 4 atm from 40 km/h 0.84-0.90 in condition 1, and
+  the faults up to 1.19 MN (a release with the throttle across a hump).
+  The brakes tester's cases `t1`-`t9` (2026-12-13), for a profile of a
+  level and a fall (`--profile "6000:0,8000:-5"`) or a hump
+  (`"4000:0,1500:6,8000:-6"`: their break is the crest), `--wagon-mass 90`
+  for 70 wagons of 6300 t or `--consist L5,H6,L5,H6,L5,H6,L5,H6,L5,H6
+  --half-mass 40` for a mixed 3450 t (`H`: the loaded wagon at that mass,
+  by default half its load, its auto mode by that): starts at a notch
+  each 5 s and 1 s (`t1`, `t2`, as placed and bunched); releases with the
+  head past the break and the tail before it, the handle in IV until 5 s
+  after the exhaust ends (`t3`: a 0.85 step, I to 0.65 over, the
+  locomotive's brake at 2 atm for 30 s, let off smoothly over 10 s, the
+  throttle 30 s after that; `t4`: a 0.75 step by II alone; `t5`: `t4`
+  with the throttle at once, a notch a second; `t6`, `t7`: the same under
+  20 km/h); `t8`, the train bunched by the locomotive's brake released
+  with half of it past the break, `t8b` with the head 200 m past it;
+  `t9`, a 0.75 step held 30 s, then I to 0.65 over and the throttle from
+  II on, a notch a second. `--before name=m` moves where a case begins.
+  Behind three ВЛ80с or three 2ТЭ10М sections, in conditions 4 and 1
+  (nearly alike), with a swing as compression then tension in one coupler
+  within 10 s, each at least 0.05 MN: none at the starts but ВЛ80с in
+  condition 1 on the level (0.28-0.37; tension 0.67-1.20 MN), 0.20-0.67
+  for the right releases `t3`, `t4`, `t6` (tension up to 0.43 MN),
+  0.46-0.75 for `t5`, 0.65-1.02 for `t7` (tension up to 1.05 MN),
+  0.36-0.56 for `t8`, `t8b`, 0.37-0.69 for `t9`. The locomotive here let
+  its brake off at a wagon's rate (37 s from 2 atm) until 2026-12-13; now
+  at the installed ВЛ80 and 2ТЭ10М files' 10 psi/s.
 
 ### Brakes
 
@@ -540,9 +612,10 @@ built, against the proposal below:
   second ("Emergency" below).
   The joints (2026-12-10, testers' note on the steady drop in II): the
   hoses, end cocks, tees and dust catchers of each joint as one more
-  resistance, `R_j / (1 + |q| / q0)`, with `R_j = 1.0 · (1 + 12 · leak²)`
+  resistance, `R_j / (1 + |q| / q0)`, with `R_j = 1.0 · (1 + 16.5 · leak²)`
   s/m³ (the two cars' pipe leak in atm/min, the same wear draw: worn hoses
-  narrow, dust catchers fill; about 1.6 at condition 6 and 3.3 at 1) and
+  narrow, dust catchers fill; about 1.8 at condition 6 and 4.2 at 1; 12
+  until 2026-12-14, the figures below with it, "Brakes' condition") and
   `q0 = 0.0025` m³·atm/s. It tells at the small flows of the leaks and
   gives way at a charge's or a brake's (at most `R_j · q0`, about 0.004
   atm a joint at condition 6). Fitted to the testers' practice for 300
@@ -975,7 +1048,14 @@ built, against the proposal below:
     no car brakes by itself at any condition. 100 gondolas (one draw) still
     brake by themselves at 1 (the first after 9 s; 8 s before) and at 3
     (22 s; 12 s before): there the drop of 0.4-0.5 evens out at the head
-    faster than the chambers give back. 100 cars
+    faster than the chambers give back. Since 2026-12-14 the joints' wear
+    factor is 16.5, not 12 (the testers: 0.4 at condition 1; braking by
+    itself in III at 1 is fine, such a train may not run): the same 75
+    tank cars, two draws, head to tail in II 0.39-0.40 at 1, 0.34-0.36 at
+    2, 0.28-0.30 at 3, 0.22-0.24 at 4, 0.17-0.18 at 5, 0.13-0.14 at 6, 0.10
+    at 7, 0.07 at 8, 0.05 at 9, 0.04 at 10; III brakes by itself at 1 only
+    (the first car after 15-19 s); at 1 the tail's pipe at 4.5 from empty
+    in about 930 s (740 before), after VI about 440 s (250). With 12: 100 cars
     (400 axles; gondolas a little more, their pipe 14 % longer a car):
     0.06 at 10, 0.18-0.20 at 6 (the testers: 0.226 is right), 0.29-0.33
     at 4, 0.36-0.41 at 3, 0.43-0.48 at 2, 0.47-0.52 at 1; III brakes the

@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <span>
 #include <optional>
@@ -309,10 +310,30 @@ enum class TrainEventKind : std::uint8_t {
     joint,        // a bogie passed a section boundary
     junction,     // a bogie passed a junction
     end_of_track, // the train ran onto an end node and stopped
-    coupler_break, // the coupler behind `car` broke (the owner uncouples there)
+    coupler_break, // the coupler behind `car` broke (the owner uncouples there; `amount`: the swing, MN, when by it)
     derailment,
     wheel_flat,    // a wheel set of `bogie` struck the rail at its flat (`amount`: the flat's depth, mm)
+    coupler_jerk,  // openRTS's couplers: the joint behind `car` pulled out to its end (`amount`: how fast, m/s)
 };
+
+// openRTS's couplers' swing (testers 2026-12-13): at a joint a compression,
+// then a tension within coupler_swing_window s, each at least
+// coupler_swing_least; the swing their sum. At the train's condition's
+// limit (coupler_swing_limit) the coupler breaks.
+inline constexpr double coupler_swing_window = 30.0;
+inline constexpr float coupler_swing_least = 50000.0f; // N
+// The draft gears settling after the train is made, loaded, coupled or cut
+// (a saved train at speed gave 0.24 MN at the start): no swings or jerks
+// counted for this long, s.
+inline constexpr double coupler_swing_settle = 5.0;
+// The swing that breaks a coupler at the train's condition, N; 0 none
+// (testers: 0.45 MN at 1, 0.60 at 4, 2 and 3 between; from 5 up and with
+// the condition off only the force as before).
+[[nodiscard]] constexpr float coupler_swing_limit(const int condition) noexcept {
+    return condition >= 1 && condition <= 4 ? 450000.0f + 50000.0f * static_cast<float>(condition - 1) : 0.0f;
+}
+// A joint pulled out to its end at least this fast (m/s) is a jerk.
+inline constexpr float coupler_jerk_least = 0.05f;
 
 // Brake pipe ends of a car (ts.h Wagon flags byte 2).
 inline constexpr std::uint8_t pipe_hose_front = 0x01; // hose disconnected
@@ -633,6 +654,20 @@ public:
     // Another condition, the train's own seed kept.
     void set_brake_condition(int condition) { set_brake_condition(condition, brake_seed_); }
     [[nodiscard]] int brake_condition() const noexcept { return brake_condition_; }
+    // openRTS's couplers' swing (coupler_swing_limit): the last one at the
+    // joint behind car `joint` (N, 0 none yet) and its time (s of the
+    // train's clock), the largest of the train since `reset_swings`, its
+    // joint and time. Off with RTS's couplers: all 0.
+    struct SwingPeak {
+        float swing = 0.0f;
+        std::uint32_t joint{};
+        double at = -1.0;
+    };
+    [[nodiscard]] float joint_swing(std::size_t joint) const noexcept;
+    [[nodiscard]] double joint_swing_at(std::size_t joint) const noexcept;
+    [[nodiscard]] const SwingPeak& largest_swing() const noexcept { return largest_swing_; }
+    [[nodiscard]] double swing_clock() const noexcept { return swing_clock_; }
+    void reset_swings();
     [[nodiscard]] std::uint32_t brake_seed() const noexcept { return brake_seed_; }
     // The driver's valve's УР's own leaks at `condition`, atm/min at 5 atm
     // (testers 2026-12-11: its norm, at most 0.1 atm in 3 min, measured in
@@ -865,6 +900,22 @@ private:
     std::uint64_t id_;
     int brake_condition_ = 0;
     std::uint32_t brake_seed_ = 0;
+    // openRTS's couplers, by joint: the swing window's compressions (time,
+    // force; a monotonic queue, its front the strongest), the last swing,
+    // and whether it is pulled out to its end (a jerk once; armed again
+    // back in its play).
+    struct JointSwing {
+        std::deque<std::pair<double, float>> lows;
+        float swing = 0.0f;
+        double swing_at = -1.0;
+        bool taut = false;
+        float jerk = 0.0f; // this step's, m/s
+    };
+    std::vector<JointSwing> swings_;
+    double swing_clock_ = 0.0;
+    double swing_settled_at_ = 0.0; // swing_clock_ from which swings count
+    SwingPeak largest_swing_;
+    void size_swings();
     bool asleep_ = false;
     bool kinematic_ = false;
     float drive_acceleration_ = 0.0f;

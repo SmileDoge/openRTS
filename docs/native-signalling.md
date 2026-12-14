@@ -47,6 +47,13 @@ Changed, and why:
 5. **One kind of detection.** Track circuits, axle counters and "virtual
    detection" are the same to the simulation: a section occupied or not.
    Their faults (a lost shunt) can come later as fault injection.
+   A dispatcher among the testers (2026-12-13): the circuit itself (its
+   feed and relay ends, shunt sensitivity, faults) is not needed; the ALS
+   coding by insulated sections is: each section carries the code its
+   signal ahead gives, and the train's cab takes the code of the section
+   it is on. It can be a layer over the RTS database as it is, the
+   sections' ends at first the signals (their markers); stage 2a in the
+   implementation plan.
 
 ## What exists (2026-12-13)
 
@@ -178,12 +185,20 @@ Resources: sections, switches, signal permissions, stretch directions.
 timed release (3 min a train route, 1 min a shunting one, as now). The
 ДСП's artificial release of a stuck section, with the same delay.
 **Invitation:** a command on a signal; its invitation lights (ИСИ: flashing
-white with the red) until the train passes or a time-out from the
-settings. **Auto working** *(corrected)*: the route stays set after its
+white with the red) only while the ДСП holds it: as in МПЦ, the route
+prepared, the directive given, then ПКМ (the right mouse button) held until
+the train's head has passed the signal (the dispatcher among the testers,
+2026-12-13); no time-out. **Auto working** *(corrected)*: the route stays set after its
 train and locks again; a manual cancel ends it. Routes that ask for
 themselves (by a plan, or when a train approaches) are the automation's,
 outside the interlocking. **Changing a stretch's direction:** allowed
-when the stretch is free and no route is set onto it. **Switches:**
+when the stretch is free and no route is set onto it; per track, the same
+order on single- and double-track stretches (in life they differ; a
+dispatcher among the testers, 2026-12-11): the ДСП of the station that is
+to send presses «Смена направления» for the track, the receiving ДСП
+«Дача согласия»; then on two-way automatic block the block signals of the
+opposing direction go dark and those of the set direction light. Turning
+back, and turning a neighbouring track, go the same way. **Switches:**
 thrown one by one (refused locked or occupied), locked against throwing,
 later handed to local control. **A track closed:** its sections refused to
 routes.
@@ -281,8 +296,16 @@ station's topology:
   track numbers say); the throats at both ends, their switches as
   diagonals in the order they come along the track; the entry signals at
   the outer ends, the exit signals at the tracks' ends, shunting signals
-  where they stand; the stretches leaving left and right, their block
-  sections drawn to the neighbour station's name.
+  where they stand; the stretches leaving left and right to the
+  neighbour station's name, each track of a stretch with its approach and
+  departure sections only, two of them, and no block signals (a
+  dispatcher among the testers, 2026-12-13: a ДСП's console does not show
+  them). A stretch block by block is the ДНЦ's view. Per track of each
+  adjacent stretch the console has its cells (the same dispatcher): the
+  stretch control lamp (occupied or free), two direction lamps (the
+  block's direction: yellow when the station receives, green when it
+  sends; both flashing during a change), the «Смена направления» and «Дача согласия»
+  buttons.
 - **Made, then corrected:** the layout is computed (the order of tracks
   across, of switches along, compacted to a grid); the author or the
   dispatcher may move a track up or down or a switch along, kept as a
@@ -291,14 +314,26 @@ station's topology:
   testers, 2026-12-13): a train route set green, a shunting route yellow,
   a track or section occupied red, free grey, an occupancy shown within
   its signals (each signal stands at an insulated joint, the end of a
-  track circuit: the sections end there); switches with their position, flashing while they move or
-  without control; signals as
+  track circuit: the sections end there); switches with their position, flashing while they move, a
+  small red circle on the point without control, each with its number close to it and its position as
+  a short stroke along the track at the switch, normal (plus) or reverse
+  (minus), no stroke on either branch while it moves, and a constant bar
+  over or under the number on the plus branch's side (the same
+  dispatcher); signals as
   their lenses (or the RTS aspect's colour in RTS mode); the routes
   waiting and why; train numbers on their sections.
-- **Worked as an ЭЦ panel:** a click on the start signal, then on the end
-  (signal or track) sets a route (the same command as everywhere);
-  cancels, invitation, switches, artificial release from the elements'
-  menus.
+- **Worked as an ЭЦ panel:** as on an МПЦ (a dispatcher among the
+  testers, 2026-12-13): a left click on the start signal, a left click on
+  the end (the route's end signal, for a reception from Ч onto track I its
+  НI, not ЧI; or the track), then a confirmation by the right button, in a
+  free place or on the end signal, sets the route (the same command as
+  everywhere); Esc before the confirmation drops the choice. Every
+  action needs the right button's confirmation (the same dispatcher): its
+  directive on the command bar by the left button, its object(s) by the
+  left button, then the right button; a route's cancel is «Отмена», the
+  start signal, the right button; so are switches, invitation, artificial
+  release, blocks. Responsible commands keep their reason and second
+  confirmation on top.
 - **Parks:** a ДСП opens his station or only his park (the diagram, the
   routes list, the bell's stations); a large station split between
   several dispatchers.
@@ -350,7 +385,8 @@ station's topology:
 
 Nothing here comes before the multiplayer is stable (the testers'
 advice); stage 1 goes with protocol v2 step 3. The implementation plan adds
-stage 1a (the diagram builder, no play change, any time) and stage 9 (train
+stage 1a (the diagram builder, no play change, any time), stage 2a (ALS
+codes by section over the RTS database, after stage 2) and stage 9 (train
 plans, forecast, automatic route setting, the graph, after stage 6).
 
 ## Tests

@@ -236,6 +236,33 @@ void __cdecl Run(ElectricEngine* eng, ElectricLocomotive* loco, unsigned state, 
         ext.SetDisplayText(loco, OPENRTS_DISPLAY_CAR, "cab", "Figure", "replaced by the number"); // the same variable: one entry
         ext.SetDisplayNumber(loco, OPENRTS_DISPLAY_CAR, "cab", "Figure", 42.5);
     }
+    // Version 2: a yes / no, a list of two stations, a drawing, and the
+    // player's clicks on the cab's buttons shown back on the cab.
+    if (ext.ExtensionVersion && ext.ExtensionVersion() >= 2 && ext.SetDisplayBool && ext.SetDisplayListSize && ext.CanvasBegin
+        && ext.NextDisplayEvent) {
+        ext.SetDisplayBool(loco, OPENRTS_DISPLAY_CAR, "cab", "Lit", 1);
+        ext.SetDisplayListSize(loco, OPENRTS_DISPLAY_CAR, "cab", "Stations", 2);
+        ext.SetDisplayListText(loco, OPENRTS_DISPLAY_CAR, "cab", "Stations", 0, "Name", "\xD0\x9A\xD0\xB8\xD1\x97\xD0\xB2"); // Київ
+        ext.SetDisplayListNumber(loco, OPENRTS_DISPLAY_CAR, "cab", "Stations", 1, "Km", 12.5);
+        ext.SetDisplayListSize(loco, OPENRTS_DISPLAY_CAR, "cab", "Stations", 3); // the same list: its length replaced
+        ext.CanvasBegin(loco, OPENRTS_DISPLAY_CAR, "Cab");
+        OpenRTS_SetDrawColor(&ext, loco, 255, 0, 0, 255);
+        OpenRTS_DrawRect(&ext, loco, 1.0f, 2.0f, 3.0f, 4.0f);
+        OpenRTS_SetTextPos(&ext, loco, 5.0f, 6.0f);
+        OpenRTS_DrawText(&ext, loco, "\xD0\xA1\xD1\x82\xD1\x80\xD0\xBE\xD0\xBA\xD0\xB0", 0); // Строка
+        const float half[2] = {1.0f, 2.0f};
+        ext.CanvasCommand(loco, OPENRTS_CANVAS_RECT, half, 2, 0); // refused: a rect of two numbers
+        ext.CanvasEnd(loco);
+        OpenRTS_DisplayEvent event;
+        int taken = 0;
+        while (ext.NextDisplayEvent(loco, OPENRTS_DISPLAY_CAR, &event)) {
+            ++taken;
+            ext.SetDisplayText(loco, OPENRTS_DISPLAY_CAR, "cab", "Clicked", event.event);
+            ext.SetDisplayText(loco, OPENRTS_DISPLAY_CAR, "cab", "ClickedValue", event.value);
+            ext.SetDisplayNumber(loco, OPENRTS_DISPLAY_CAR, "cab", "ClickedNumber", event.number);
+        }
+        ext.SetDisplayNumber(loco, OPENRTS_DISPLAY_CAR, "cab", "Clicks", taken);
+    }
 }
 
 } // extern "C"

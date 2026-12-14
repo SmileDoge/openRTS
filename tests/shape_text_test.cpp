@@ -308,7 +308,7 @@ void override_checks() {
         "\t\tFont ( \"displays/led.ttf\" )\n"
         "\t\tValue ( \"Destination\" \"Москва\" ) Value ( \"Route\" \"7012\" )\n"
         "\t)\n"
-        "\tDisplay ( \"broken\" Image ( \"a.ace\" ) )\n"
+        "\tDisplay ( \"broken\" Document ( \"a.rml\" ) )\n"
         ")\n");
     const auto display_same = [](const ShapeOverride& o) {
         if (o.displays.size() != 1) return false;
@@ -317,14 +317,47 @@ void override_checks() {
             && d.height == 128 && d.rate == 20.0f && d.samples == 1 && !d.glow && d.fonts.size() == 1 && d.fonts[0] == "displays/led.ttf"
             && d.values.size() == 2 && d.values[0].first == "Destination" && d.values[0].second == "Москва" && d.values[1].second == "7012";
     };
-    check(display_same(shown) && !shown.empty(), "a display read (one without its document left out)");
+    check(display_same(shown) && !shown.empty(), "a display read (one with neither an image nor a plane left out)");
     check(display_same(parse_shape_override(write_shape_override(shown))), "a display written and read back");
     ShapeOverride plain_display;
     plain_display.displays.push_back({.name = "screen", .image = "screen.ace", .document = "screen.rml"});
     const auto plain_again = parse_shape_override(write_shape_override(plain_display));
     check(plain_again.displays.size() == 1 && plain_again.displays[0].width == 0 && plain_again.displays[0].rate == 30.0f
-              && plain_again.displays[0].samples == 4 && plain_again.displays[0].glow,
+              && plain_again.displays[0].samples == 4 && plain_again.displays[0].glow && !plain_again.displays[0].rect
+              && !plain_again.displays[0].plane,
           "a display's defaults written and read back");
+    // Placed without touching the shape (testers 2026-12-14): a part of an
+    // image, or a plane of its own by its corners (nine numbers, or as a
+    // cab's .sd names a SCREEN's corners), with the node it moves with.
+    const auto placed = parse_shape_override(
+        "OpenRTSShapeOverride ( 1\n"
+        "\tDisplay ( \"Part\" Image ( \"PULTN.ace\" ) Rect ( 10 512 450 76 ) Document ( \"a.rml\" ) )\n"
+        "\tDisplay ( \"PartUV\" Image ( \"pultn.ace\" ) RectUV ( 0.5 0.25 0.25 0.125 ) Document ( \"a.rml\" ) )\n"
+        "\tDisplay ( \"Flat\" Plane ( -0.2 1.5 3.1  0.2 1.5 3.1  0.2 1.2 3.0 ) Document ( \"b.rml\" ) )\n"
+        "\tDisplay ( \"Screen\"\n"
+        "\t\tPlane ( TopLeft ( 1 2 3 ) TopRight ( 4 5 6 ) BottomRight ( 7 8 9 ) )\n"
+        "\t\tMatrix ( \"KLUB_COVER\" ) Offset ( 0.0005 ) Document ( \"c.rml\" )\n"
+        "\t)\n"
+        "\tDisplay ( \"NoArea\" Image ( \"x.ace\" ) Rect ( 1 2 0 4 ) Document ( \"d.rml\" ) )\n"
+        "\tDisplay ( \"HalfPlane\" Plane ( 1 2 3 4 5 ) Document ( \"e.rml\" ) )\n"
+        "\tDisplay ( \"Ticker\" Image ( \"t.ace\" ) Script ( \"displays/ticker.luau\" ) )\n"
+        ")\n");
+    const auto placed_same = [](const ShapeOverride& o) {
+        if (o.displays.size() != 6) return false;
+        const auto& part = o.displays[0];
+        const auto& part_uv = o.displays[1];
+        const auto& flat = o.displays[2];
+        const auto& screen = o.displays[3];
+        const auto& no_area = o.displays[4];
+        return part.rect && !part.rect_uv && (*part.rect)[0] == 10.0f && (*part.rect)[1] == 512.0f && (*part.rect)[2] == 450.0f
+            && (*part.rect)[3] == 76.0f && !part.plane && part_uv.rect && part_uv.rect_uv && (*part_uv.rect)[1] == 0.25f
+            && part_uv.image == "pultn.ace" && flat.plane && flat.image.empty() && (*flat.plane)[0] == -0.2f && (*flat.plane)[8] == 3.0f
+            && flat.matrix.empty() && flat.offset == 0.001f && screen.plane && (*screen.plane)[3] == 4.0f && (*screen.plane)[8] == 9.0f
+            && screen.matrix == "KLUB_COVER" && screen.offset == 0.0005f && no_area.name == "NoArea" && !no_area.rect
+            && o.displays[5].name == "Ticker" && o.displays[5].document.empty() && o.displays[5].script == "displays/ticker.luau";
+    };
+    check(placed_same(placed), "displays on a part of an image and on planes read (a plane of five numbers left out), one drawn by a script");
+    check(placed_same(parse_shape_override(write_shape_override(placed))), "displays on a part of an image and on planes written and read back");
 
     ShapeModel model;
     model.images = {"sign.ace", "platform.ace"};

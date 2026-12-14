@@ -340,6 +340,10 @@ struct LegacyWorld {
     // The player's train's coordinate (simulation/milepost.hpp): each
     // engine's Engine::CurrentMilepost.
     simulation::MilepostState milepost;
+    // The player's clicks on his train's displays' buttons since the last
+    // step (openrts_ts.h's OpenRTS_NextDisplayEvent); LegacyDriver::step
+    // clears them once given.
+    std::vector<dllhost::DisplayEventInput> display_events;
 };
 
 class LegacyConsist {
