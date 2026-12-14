@@ -15,6 +15,7 @@ theme:
   language: ru
   font: false
   features:
+    - navigation.tabs
     - navigation.sections
     - navigation.indexes
     - navigation.top
@@ -53,6 +54,9 @@ markdown_extensions:
   - pymdownx.highlight
   - pymdownx.superfences
   - pymdownx.details
+
+extra_css:
+  - stylesheets/site.css
 
 hooks:
   - tools/docs-site/hooks.py
