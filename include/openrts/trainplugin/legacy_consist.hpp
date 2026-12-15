@@ -504,6 +504,10 @@ public:
     [[nodiscard]] static bool own_savpe() noexcept;
     // The module is the installed САВПЭ's (Usavp.dll; not the locomotives' Usavpl.dll).
     [[nodiscard]] static bool is_savpe_module(const std::string& module);
+    // The engine's Usavp.dll also runs an ИТП (its ITP_* keys: the screen and
+    // keys of the route indicator, ЭД4М, ЭД9М, ЭР9). openRTS's САВПЭ has no
+    // ИТП yet, so such a consist keeps the installed Usavp.dll.
+    [[nodiscard]] static bool savpe_runs_itp(const formats::EngineDefinition& engine);
     // Made with openRTS's САВПЭ: its cars' Usavp.dll not loaded.
     [[nodiscard]] bool savpe_stubbed() const noexcept { return savpe_stubbed_; }
     [[nodiscard]] bool bits64() const noexcept { return bits64_; }

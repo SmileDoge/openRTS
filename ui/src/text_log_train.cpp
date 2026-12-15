@@ -89,6 +89,7 @@ constexpr TextPair texts[] = {
     {"КЛУБ: the codes are back (%u Hz)", "КЛУБ: коды снова принимаются (%u Гц)"},
     // The locomotive DLLs and the native plugins.
     {"locomotive DLLs: the consist changed, starting them again", "DLL локомотивов: состав изменился, запускаем их заново"},
+    {"САВПЭ: the train has an ИТП, the installed one runs (Usavp.dll)", "САВПЭ: у поезда есть ИТП, работает установленная (Usavp.dll)"},
     {"locomotive DLLs: kept through the change, the player is in car %zu", "DLL локомотивов: сохранены после изменения, игрок в вагоне %zu"},
     {"locomotive DLLs: the player's other trains not taken in", "DLL локомотивов: другие поезда игрока не приняты"},
     {"locomotive DLLs: running, the player is in car %zu", "DLL локомотивов: работают, игрок в вагоне %zu"},

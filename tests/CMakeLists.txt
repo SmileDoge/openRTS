@@ -833,7 +833,7 @@ add_test(NAME openrts.gamepad COMMAND openrts_gamepad_test)
 
 add_executable(openrts_savpe_test savpe_test.cpp)
 openrts_configure_target(openrts_savpe_test)
-target_link_libraries(openrts_savpe_test PRIVATE openrts_simulation)
+target_link_libraries(openrts_savpe_test PRIVATE openrts_simulation openrts_trainplugin openrts_formats)
 add_test(NAME openrts.savpe COMMAND openrts_savpe_test)
 
 add_executable(openrts_ray_mask_test ray_mask_test.cpp)

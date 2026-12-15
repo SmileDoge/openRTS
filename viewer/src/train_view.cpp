@@ -2068,6 +2068,14 @@ void TrainView::attach_legacy() {
         std::cerr << tr("locomotive DLLs: ") << legacy_status_ << std::endl;
     }
     if (legacy_) std::fprintf(stderr, "%s\n", trf("locomotive DLLs: running, the player is in car %zu", legacy_->player() + 1).c_str());
+    // openRTS's САВПЭ chosen, the installed one kept: its Usavp.dll also
+    // runs the train's ИТП (LegacyConsist::savpe_runs_itp).
+    if (legacy_ && own_savpe_ == 1 && !legacy_->savpe_stubbed())
+        for (const auto& car : unit.cars)
+            if (car.definition && car.definition->engine && trainplugin::LegacyConsist::savpe_runs_itp(*car.definition->engine)) {
+                std::cerr << tr("САВПЭ: the train has an ИТП, the installed one runs (Usavp.dll)") << std::endl;
+                break;
+            }
     attach_native();
 }
 

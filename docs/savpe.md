@@ -99,14 +99,19 @@ setting "САВПЭ: openRTS / installed (Usavp.dll)" (remembered as
 `own_savpe`; openRTS's by default since stage 3, see below).
 With openRTS's the next train's `Usavp.dll` (an AuxLibrary, not the
 locomotives' `Usavpl.dll`) is not loaded, and the driven train's route
-gives the stops: the dispatcher's (an activity, a timetable, Track
+gives the stops. A train whose `Usavp.dll` also runs an ИТП (its `ITP_*`
+keys: ЭД4М, ЭД9М, ЭР9, some ЭР2) keeps the installed САВПЭ, since openRTS
+has no ИТП yet and the route indicator would go dark with it
+(`LegacyConsist::savpe_runs_itp`; the log says
+`САВПЭ: у поезда есть ИТП, работает установленная (Usavp.dll)`). The
+stops come from the dispatcher's (an activity, a timetable, Track
 control's path), else the path the player was put on. The voice files are
 the installed `Usavp.sms`'s (the AuxLibrarySound of the car with
 `Usavp.dll`), relative to its folder; an announcement's files play one
 after another in the cab. The log has each one:
 `САВПЭ (о.п. 343 км): savpe_tch33_z_sib/belovo_nkz/сл343км.wav`.
 
-Checked on Novokuznetsk, ЭД9М-0032 on "Прокопьевск п.3(приг)": 6 stops, 5
+Checked on Novokuznetsk (before the ИТП exception), ЭД9М-0032 on "Прокопьевск п.3(приг)": 6 stops, 5
 voiced from line 33; standing at the start, "следующая о.п. 343 км" after
 15 s.
 

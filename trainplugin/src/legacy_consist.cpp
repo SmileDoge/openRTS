@@ -1210,7 +1210,8 @@ dllhost::AnimSpec anim_spec(const formats::CabAnimation& a) {
 }
 
 BuiltCar build_spec(const core::Vfs& vfs, const std::filesystem::path& cache_root, const LegacyCar& car,
-                    const core::VirtualPath* route, SoundTables& tables, std::string& problems, const bool without_brakes_dll) {
+                    const core::VirtualPath* route, SoundTables& tables, std::string& problems, const bool without_brakes_dll,
+                    const bool own_savpe) {
     BuiltCar out;
     CarSpec& spec = out.spec;
     spec.uid = car.uid;
@@ -1276,7 +1277,7 @@ BuiltCar build_spec(const core::Vfs& vfs, const std::filesystem::path& cache_roo
                 out.stubbed = true;
             }
             // openRTS's САВПЭ speaks in its place (TrainView's SavpeVoice).
-            if (own_savpe_choice.load() && LegacyConsist::is_savpe_module(a.module)) aux.stub = true;
+            if (own_savpe && LegacyConsist::is_savpe_module(a.module)) aux.stub = true;
             auto path = find_module(vfs, cache_root, car.file, a.module);
             if (!path) path = find_module64(vfs, cache_root, car.file, a.module);
             if (path) {
@@ -1486,7 +1487,11 @@ std::unique_ptr<LegacyConsist> LegacyConsist::create(const core::Vfs& vfs, const
     std::unique_ptr<LegacyConsist> consist(new LegacyConsist());
     const bool without_brakes_dll_next = without_brakes_dll_choice.load();
     consist->without_brakes_dll_ = without_brakes_dll_next;
-    consist->savpe_stubbed_ = own_savpe_choice.load();
+    // openRTS's САВПЭ in place of Usavp.dll, unless a car's Usavp.dll also
+    // runs its ИТП (testers 2026-12-15: v0.74.0 left the ЭД4М's ИТП dark).
+    consist->savpe_stubbed_ = own_savpe_choice.load() && std::none_of(cars.begin(), cars.end(), [](const LegacyCar& c) {
+        return c.definition && c.definition->engine && savpe_runs_itp(*c.definition->engine);
+    });
     SetupRequest setup;
     setup.rts_root = rts_root.u16string();
     setup.train_type = 1;
@@ -1499,7 +1504,7 @@ std::unique_ptr<LegacyConsist> LegacyConsist::create(const core::Vfs& vfs, const
     std::vector<BuiltCar> builts;
     builts.reserve(cars.size());
     for (std::size_t i = 0; i < cars.size(); ++i)
-        builts.push_back(build_spec(vfs, cache_root, cars[i], route, tables, problems, without_brakes_dll_next));
+        builts.push_back(build_spec(vfs, cache_root, cars[i], route, tables, problems, without_brakes_dll_next, consist->savpe_stubbed_));
     // One host for the consist: the 64-bit one when every DLL car has 64-bit
     // builds and the player prefers them or some car has nothing else.
     bool all32 = true, all64 = true;
@@ -1983,7 +1988,8 @@ bool LegacyConsist::reconsist(const core::Vfs& vfs, std::vector<std::vector<Lega
             if (dll[i]) ++restored_;
             parked_.erase(p);
         } else {
-            auto built = build_spec(vfs, cache_root_, cars[i], route_ ? &*route_ : nullptr, tables, problems, without_brakes_dll_);
+            auto built = build_spec(vfs, cache_root_, cars[i], route_ ? &*route_ : nullptr, tables, problems, without_brakes_dll_,
+                                    savpe_stubbed_);
             // The host is the consist's: a car joining runs its DLL on it or
             // goes without.
             std::string why;
@@ -3631,6 +3637,15 @@ bool LegacyConsist::is_savpe_module(const std::string& module) {
         const std::string n = name;
         if (m == n || (m.size() > n.size() && m.ends_with(n) && (m[m.size() - n.size() - 1] == '/' || m[m.size() - n.size() - 1] == '\\')))
             return true;
+    }
+    return false;
+}
+
+bool LegacyConsist::savpe_runs_itp(const formats::EngineDefinition& engine) {
+    for (const auto& library : engine.aux_libraries) {
+        if (!is_savpe_module(library.module)) continue;
+        for (const auto& p : library.parameters)
+            if (core::fold_case(p.name).starts_with("itp_")) return true;
     }
     return false;
 }

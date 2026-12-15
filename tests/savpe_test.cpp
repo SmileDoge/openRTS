@@ -11,6 +11,7 @@
 #include <openrts/simulation/savpe.hpp>
 #include <openrts/simulation/savpe_panel.hpp>
 #include <openrts/simulation/savpe_timetable.hpp>
+#include <openrts/trainplugin/legacy_consist.hpp>
 
 namespace {
 
@@ -312,6 +313,28 @@ void timetable_checks() {
 
 } // namespace
 
+// A consist whose Usavp.dll also runs an ИТП keeps the installed САВПЭ
+// (testers 2026-12-15: openRTS's in v0.74.0 left the ЭД4М's ИТП dark).
+void itp_checks() {
+    using namespace openrts;
+    formats::AuxLibraryDefinition usavp;
+    usavp.module = "..\\Libraries\\Usavp\\Usavp.dll";
+    usavp.parameters = {{"USAVP_SW", 14.0f, {}}, {"USAVP_DISP", 499.0f, {}}, {"ITP_F1B", 154.0f, {}}};
+    formats::EngineDefinition with_itp;
+    with_itp.aux_libraries.push_back(usavp);
+    check(trainplugin::LegacyConsist::savpe_runs_itp(with_itp), "ЭД4М: Usavp.dll with ITP_ keys runs an ИТП");
+    usavp.parameters = {{"USAVP_SW", 14.0f, {}}, {"USAVP_DISP", 499.0f, {}}};
+    formats::EngineDefinition without_itp;
+    without_itp.aux_libraries.push_back(usavp);
+    check(!trainplugin::LegacyConsist::savpe_runs_itp(without_itp), "ЭП2К: Usavp.dll without ITP_ keys, openRTS's САВПЭ takes it");
+    formats::AuxLibraryDefinition other = usavp;
+    other.module = "..\\Libraries\\Usavpl\\Usavpl.dll";
+    other.parameters = {{"itp_f1b", 154.0f, {}}};
+    formats::EngineDefinition other_library;
+    other_library.aux_libraries.push_back(other);
+    check(!trainplugin::LegacyConsist::savpe_runs_itp(other_library), "ITP keys of another library are not the САВПЭ's");
+}
+
 int main() {
     using namespace openrts;
     const auto parsed = formats::parse_sound_script(script);
@@ -347,6 +370,7 @@ int main() {
     check(simulation::match_savpe_voices(one, lines) == -1, "a single stop fits no line (two at least)");
     device_checks();
     panel_checks();
+    itp_checks();
     timetable_checks();
     if (failures == 0) std::cout << "savpe: ok" << std::endl;
     return failures == 0 ? 0 : 1;

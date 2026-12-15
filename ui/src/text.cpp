@@ -655,8 +655,10 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Passenger cars and multiple units: a rubber draft gear, its curves estimated from the handbooks' figures (no published diagram). The locomotive's Ш-1-ТМ works in series with it.",
          "Пассажирские вагоны и электрички: резинометаллический поглощающий аппарат, его характеристика — оценка по цифрам из справочников (опубликованной диаграммы нет). Ш-1-ТМ локомотива работает с ним последовательно."},
         {"The files' couplings, as in RTS.", "Сцепка из файлов вагонов, как в RTS."},
-        {"Announces the stops of the train's path by its place; the cab's screen and keys are openRTS's, a timetable is made in the Train window. From the next train.",
-         "Объявляет остановки пути поезда по его месту; табло и кнопки в кабине — openRTS, расписание составляется в окне «Поезд». Со следующего поезда."},
+        {"Announces the stops of the train's path by its place; the cab's screen and keys are openRTS's, a timetable is made in the Train window. "
+         "Trains with an ИТП (ЭД4М, ЭД9М, ЭР9) keep the installed one: openRTS has no ИТП yet. From the next train.",
+         "Объявляет остановки пути поезда по его месту; табло и кнопки в кабине — openRTS, расписание составляется в окне «Поезд». "
+         "У поездов с ИТП (ЭД4М, ЭД9М, ЭР9) остаётся установленная: ИТП в openRTS пока нет. Со следующего поезда."},
         {"САВПЭ: the path's stops not in the timetable of train %u: %zu (it passes them)", "САВПЭ: остановок пути, которых нет в расписании поезда %u: %zu (их он проследует)"},
         {"САВПЭ: the timetable of train %u has the stop %s, the path has not", "САВПЭ: в расписании поезда %u есть остановка %s, а на пути её нет"},
         {"САВПЭ: train %u by its timetable, %zu stops of %zu", "САВПЭ: поезд %u по расписанию, остановок %zu из %zu"},

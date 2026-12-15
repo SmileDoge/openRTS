@@ -386,6 +386,10 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
             // none: Brakes.dll not loaded where every part of it is openRTS's
             // (docs/brakes-dll-replacement.md "The rest", 7).
             trainplugin::LegacyConsist::set_without_brakes_dll(args[++i] == "none");
+        } else if (args[i] == "--own-savpe") {
+            // openRTS's САВПЭ chosen: Usavp.dll not loaded, unless it runs
+            // the train's ИТП too (LegacyConsist::savpe_runs_itp).
+            trainplugin::LegacyConsist::set_own_savpe(true);
         } else if (args[i] == "--dll64") {
             // The DLLs' 64-bit builds (name_64.dll) on openrts-dllhost64.
             trainplugin::LegacyConsist::set_prefer_64bit_dlls(true);
