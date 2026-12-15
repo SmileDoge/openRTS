@@ -306,7 +306,8 @@ struct StartForm {
     bool discord = false; // the players' Discord "Join"
     char address[128]{};  // the address it hands over (empty: the one each connected to)
     bool fast_positions = true; // ServerOptions::fast_positions
-    bool server_runs_trains = false; // ServerOptions::server_runs_trains (experimental)
+    bool server_runs_trains = true;  // ServerOptions::server_runs_trains (on by default since 2026-12-14)
+    bool physical_air = false;       // ServerOptions::physical_air (experimental)
     bool udp_positions = false; // ServerOptions::udp_positions (experimental)
     bool voice = true; // ServerOptions::voice
     bool record_voice = false; // SessionSettings::record_voice
@@ -354,6 +355,7 @@ struct StartForm {
                 else if (key == "public_address") std::snprintf(address, sizeof address, "%s", value.c_str());
                 else if (key == "fast_positions") fast_positions = value == "1";
                 else if (key == "server_runs_trains") server_runs_trains = value == "1";
+                else if (key == "physical_air") physical_air = value == "1";
                 else if (key == "udp_positions") udp_positions = value == "1";
                 else if (key == "voice") voice = value == "1";
                 else if (key == "record_voice") record_voice = value == "1";
@@ -372,6 +374,7 @@ struct StartForm {
             << "\nweather=" << weather << "\ntime=" << time << "\nport=" << port << "\nadmit=" << (admit ? 1 : 0)
             << "\ndispatcher_password=" << password << "\nplaces=" << places << "\ndiscord_join=" << (discord ? 1 : 0) << "\npublic_address=" << address
             << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) << "\nserver_runs_trains=" << (server_runs_trains ? 1 : 0)
+            << "\nphysical_air=" << (physical_air ? 1 : 0)
             << "\nudp_positions=" << (udp_positions ? 1 : 0) << "\nvoice=" << (voice ? 1 : 0)
             << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << "\nprotocol=" << (protocol2 ? 2 : 1)
             << '\n';
@@ -3073,9 +3076,15 @@ bool draw_form(StartForm& form) {
     ImGui::TextWrapped("%s", form.packet_dump
                                  ? tr("Every package in and out into packet_dumps in the server's folder, for taking a game apart (tools/mp-capture/mp_dump.py reads it); no passwords, voice or chat text.")
                                  : tr("No packet dump at the start (the top bar's \"Packet dump\" turns it on at any time)."));
-    ImGui::Checkbox(tr("The server runs the players' trains (experimental)"), &form.server_runs_trains);
+    ImGui::Checkbox(tr("The server runs the players' trains"), &form.server_runs_trains);
     ImGui::TextDisabled("%s", form.server_runs_trains ? tr("A train given to an openRTS player runs here (its physics and DLLs); the player is its engineer. \"Runs it: its player's openRTS\" in the train's menu gives it to his openRTS.")
                                                     : tr("Each player's openRTS runs his own train (as always)."));
+    ImGui::BeginDisabled(!form.server_runs_trains);
+    ImGui::Checkbox(tr("Its trains' pneumatics of parts (not ready)"), &form.physical_air);
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("%s", tr("Not ready: its numbers are not calibrated yet; for checks, not for driving."));
+    ImGui::TextDisabled("%s", form.physical_air ? tr("The trains the server runs: the pipe, the 395 and the cars' ВР 483, 292 and ЭВР 305 of parts (docs/pneumatics.md).")
+                                                : tr("The trains the server runs: the realistic air as in openRTS."));
     ImGui::TextUnformatted(tr("The server's folder (the route database it saves)"));
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputText("##data", form.data, sizeof form.data);
@@ -3171,6 +3180,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         form.discord = settings.discord_join;
         form.fast_positions = settings.fast_positions;
         form.server_runs_trains = settings.server_runs_trains;
+        form.physical_air = settings.physical_air;
         form.udp_positions = settings.udp_positions;
         form.voice = settings.voice;
         form.record_voice = settings.record_voice;
@@ -3254,6 +3264,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.discord_join = form.discord;
                 chosen.fast_positions = form.fast_positions;
                 chosen.server_runs_trains = form.server_runs_trains;
+                chosen.physical_air = form.physical_air;
                 chosen.udp_positions = form.udp_positions;
                 chosen.voice = form.voice;
                 chosen.record_voice = form.voice && form.record_voice;

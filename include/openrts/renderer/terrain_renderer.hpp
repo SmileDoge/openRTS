@@ -118,6 +118,18 @@ inline bool& native_water() {
 // openRTS's grass (docs/grass.md; the experimental path only): how dense
 // (0: none, 1 as made, up to 2) and how far from the eye it grows, m. Read
 // each frame.
+// The grass near the eye built again (GrassField::update with a change: the
+// eye 2 m on, the season, the density, the blockers) and its upload, summed
+// until the window reads and clears it (the perf update: line).
+struct GrassUpdateStats {
+    double ms = 0.0;
+    std::uint32_t rebuilds = 0;
+};
+inline GrassUpdateStats& grass_update_stats() {
+    static GrassUpdateStats stats;
+    return stats;
+}
+
 inline float& grass_density() {
     static float density = 1.0f;
     return density;

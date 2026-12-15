@@ -396,6 +396,16 @@ private:
     void assigned(const net::TrainAssignUpdate& a, simulation::TrackNetwork& network, TrainView& trains, double now);
     // Couplings and cuts: ours to the server, the others' from it.
     void send_couplings(TrainView& trains);
+    // Protocol v2 revision 2: the couplings and cuts asked here, to the
+    // server by its train ids; its refusals said on the screen.
+    void send_structure_asks(TrainView& trains);
+    struct CutAsked {
+        std::uint32_t car{};
+        bool close_cocks = false, keep_open = false;
+        double at{};
+    };
+    std::map<std::uint32_t, CutAsked> cut_asked_; // our trains' cuts asked (the cocks and couplers as asked once it cuts)
+    std::vector<std::string> refusals_;           // the server's, for the screen
     // Another client's coupling, or the server's own into one of ours.
     void coupled(const net::Coupling& c, simulation::TrackNetwork& network, TrainView& trains);
     void uncoupled(const net::Uncoupling& u, TrainView& trains);
@@ -430,6 +440,16 @@ private:
     // after a digest that differed, and when; the trains whose cars differed
     // from this game's at the last report, and those already told.
     std::map<std::uint32_t, net::v2::TrainStructure> structures_;
+    // Per-car packages' stamps (protocol v2, step 3; net.md, "Stamped
+    // per-car packages"): by server train, the structure version our cars
+    // of it last matched (the server's cars in order, by uid), set each
+    // frame before the sends (match_stamps); stamp() for a package about
+    // that train. Cars not as the server's for over 3 s (unmatched_since):
+    // no stamp, as before stamps, rather than every package dropped.
+    std::map<std::uint32_t, std::uint64_t> matched_;
+    std::map<std::uint32_t, double> unmatched_since_;
+    void match_stamps(double t);
+    [[nodiscard]] net::v2::Stamp stamp(std::uint32_t train) const;
     std::map<std::uint32_t, double> structure_asked_;
     std::set<std::uint32_t> structure_differed_;
     std::set<std::uint32_t> structure_told_;

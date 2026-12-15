@@ -6,6 +6,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <openrts/core/load_budget.hpp>
 #include <openrts/core/profile.hpp>
 
 #ifdef OPENRTS_HAS_WGPU
@@ -18,6 +19,7 @@
 #include <openrts/renderer/lightning.hpp>
 #include <openrts/renderer/terrain_renderer.hpp>
 #include <openrts/renderer/webgpu_texture.hpp>
+#include <openrts/renderer/model_library.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/formats/block_compression.hpp>
 #include <openrts/renderer/screen_quads.hpp>
@@ -55,10 +57,12 @@
 #include <openrts/renderer/ray_scene.hpp>
 #include <openrts/renderer/renderer_capabilities.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
+#include <openrts/renderer/gpu_ledger.hpp>
 
 #include "controls_help.hpp"
 #include "discord_status.hpp"
 #include "frame_limiter.hpp"
+#include "game_menu.hpp"
 #include "graphics_presets_ui.hpp"
 #include "sound_extras_ui.hpp"
 #include "sound_mixer.hpp"
@@ -81,6 +85,9 @@
 
 #include "exit_codes.hpp"
 #include "gamepad.hpp"
+#include "update_parts.hpp"
+#include "hang_watch.hpp"
+#include "benchmark.hpp"
 
 #if defined(OPENRTS_HAS_GLFW) && defined(_WIN32)
 #include <GLFW/glfw3.h>
@@ -958,6 +965,8 @@ struct PanelState {
     // The frame rate in a corner of the screen, the panel shown or not
     // (remembered as fps_counter).
     bool fps_counter = false;
+    // The benchmark's course at the screen's top (--benchmark), empty: none.
+    std::string benchmark_note;
     // RTS's clock (Num4 / Shift+-, 0x402C88 byte_61D55C): the world's time
     // in the top right corner; shown too while time runs faster (0x408574).
     bool show_clock = false;
@@ -1041,7 +1050,27 @@ struct PanelState {
     // The MSAA samples this start asked for (the device may draw with
     // fewer: renderer::render_sample_count()).
     std::uint32_t msaa_asked = 4;
+    // The menu on Esc (game_menu.hpp) and what it asked the frame loop for.
+    GameMenuState game_menu;
+    bool track_control_request = false;
+    std::optional<BrakeSettings> brake_request;
+    GameMenuResult::Exit exit_request = GameMenuResult::Exit::none;
+    std::optional<int> exit_code; // the window closed by the menu: the run's code
 };
+
+// The local time, "14:02" (the menu's last save).
+std::string local_clock_text() {
+    const std::time_t now = std::time(nullptr);
+    std::tm at{};
+#ifdef _WIN32
+    localtime_s(&at, &now);
+#else
+    localtime_r(&now, &at);
+#endif
+    char text[8];
+    std::snprintf(text, sizeof text, "%02d:%02d", at.tm_hour, at.tm_min);
+    return text;
+}
 
 // The panel's graphics settings from and to the start menu's
 // (graphics_settings.hpp): at the start, and for a preset.
@@ -1182,6 +1211,7 @@ public:
         }();
         ImGui::GetIO().IniFilename = layout_file_.c_str();
         ImGui::StyleColorsDark();
+        ImGui::GetStyle().Colors[ImGuiCol_ModalWindowDimBg] = {0.0f, 0.0f, 0.0f, 0.55f};
         load_font();
         // Callbacks are forwarded by the viewer's own GLFW handlers.
         ImGui_ImplGlfw_InitForOther(window, false);
@@ -1259,7 +1289,9 @@ public:
         }
         panel.console.editor = host != nullptr;
         const int game_windows = ui::game_windows_start();
+        if (panel.game_menu.open) ui::set_game_covered();
         build_panels(scene, camera, renderer, clock, time_of_day_applies, panel, host != nullptr);
+        if (!host) build_game_menu(scene, renderer, panel);
         // The editor's Map tab in front: the game's windows not over it.
         ui::game_windows_end(game_windows);
         if (host) host->end_frame(scene.vfs());
@@ -1352,6 +1384,104 @@ private:
                                         uv1, IM_COL32(255, 255, 255, static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f)));
     }
 
+    // The menu on Esc (game_menu.hpp) over the game, and what it changed:
+    // the graphics and the screen as the panel's controls change them, the
+    // rest asked of the frame loop (the scene is not changed here).
+    void build_game_menu(const ViewerScene& scene, renderer::ModelRenderer& renderer, PanelState& panel) const {
+        if (panel.menu || !scene.loading().done) return;
+        if (const auto page = capture_game_menu()) {
+            panel.game_menu.open = true;
+            panel.game_menu.page = *page;
+        }
+        const bool experimental_now = renderer.shading_path() == renderer::ShadingPath::experimental;
+        GameMenuFrame frame;
+        frame.pauses = menu_pauses() && !scene.networked();
+        if (ImGui::GetTime() < panel.game_status_until) frame.status = panel.game_status;
+        auto graphics = panel_graphics(panel);
+        graphics.experimental = experimental_now;
+        frame.graphics = graphics;
+        frame.renderer_choice = panel.experimental_supported;
+        auto& screen = frame.screen;
+        screen.window_mode = panel.window_mode;
+        screen.window_mode_fixed = panel.window_mode_fixed;
+        screen.vsync = panel.vsync;
+        screen.vsync_optional = panel.vsync_optional;
+        screen.fps_limit = panel.fps_limit;
+        screen.msaa = panel.kept_graphics.msaa;
+        screen.msaa_now = panel.msaa_asked;
+        screen.temporal_possible = panel.hdr && experimental_now;
+        screen.taa = panel.effects.temporal_aa;
+        screen.taa_scale = panel.taa_scale;
+        screen.dlss = panel.dlss_mode;
+        screen.dlss_error = panel.dlss_error;
+        screen.fov = panel.fov;
+        screen.backend = panel.backend_choice;
+        screen.backend_now = std::string(panel.backend_now);
+        const MenuScreen before = screen;
+        frame.sound = panel.sound;
+        const auto result = draw_game_menu(panel.game_menu, scene, frame);
+        if (result.graphics) {
+            // As a preset of the panel's: kept for the next start too.
+            save_graphics_settings(frame.graphics, graphics);
+            set_panel_graphics(panel, frame.graphics);
+            panel.kept_graphics = frame.graphics;
+            panel.kept_graphics.msaa = before.msaa;
+            if (panel.experimental_supported && frame.graphics.experimental != experimental_now)
+                renderer.set_shading_path(frame.graphics.experimental ? renderer::ShadingPath::experimental : renderer::ShadingPath::rts_compatible);
+        }
+        if (result.screen) {
+            if (screen.window_mode != before.window_mode) {
+                panel.window_mode = screen.window_mode;
+                if (panel.window_mode != WindowMode::windowed) panel.full_mode = panel.window_mode;
+                remember("window_mode", window_mode_key(panel.window_mode));
+            }
+            if (screen.vsync != before.vsync) {
+                panel.vsync = screen.vsync;
+                remember("launcher_vsync", screen.vsync ? "1" : "0"); // the start menu passes it on
+            }
+            if (screen.fps_limit != before.fps_limit) {
+                panel.fps_limit = screen.fps_limit;
+                remember("fps_limit", std::to_string(panel.fps_limit));
+            }
+            if (screen.msaa != before.msaa) {
+                auto now = panel_graphics(panel);
+                now.msaa = screen.msaa;
+                save_graphics_settings(now, panel_graphics(panel));
+                panel.kept_graphics.msaa = screen.msaa;
+            }
+            if (screen.taa != before.taa) {
+                panel.effects.temporal_aa = screen.taa;
+                remember("effect_taa", screen.taa ? "1" : "0");
+            }
+            if (screen.taa_scale != before.taa_scale) {
+                panel.taa_scale = screen.taa_scale;
+                remember("effect_taa_scale", std::to_string(panel.taa_scale));
+            }
+            if (screen.dlss != before.dlss) {
+                panel.dlss_mode = screen.dlss;
+                remember("effect_dlss", std::to_string(panel.dlss_mode));
+            }
+            if (screen.fov != before.fov) {
+                panel.fov = screen.fov;
+                remember("fov", std::to_string(panel.fov));
+            }
+            if (screen.backend != before.backend) {
+                panel.backend_choice = screen.backend;
+                remember("backend", renderer::graphics_backend_key(static_cast<renderer::GraphicsBackend>(panel.backend_choice)));
+            }
+        }
+        if (result.brakes) panel.brake_request = *result.brakes;
+        if (result.track_control) panel.track_control_request = true;
+        if (result.panel) set_panels_shown(true);
+        if (result.load) panel.load_request = *result.load;
+        if (!result.save.empty()) panel.save_request = result.save;
+        if (result.exit != GameMenuResult::Exit::none) {
+            panel.exit_request = result.exit;
+            // Saved first: one name, kept over (a network game keeps its own train).
+            if (result.exit == GameMenuResult::Exit::save_and_menu) panel.save_request = tr("saved on exit");
+        }
+    }
+
     void build_panels(const ViewerScene& scene,
                       const ViewerCamera& camera,
                       renderer::ModelRenderer& renderer,
@@ -1388,7 +1518,7 @@ private:
                 drop_picture();
             }
         }
-        if (panel.paused && !editor) {
+        if (panel.paused && !editor && !panel.game_menu.open) {
             // As RTS writes it over the picture (the map editor's toolbar says it there).
             const char* text = tr("PAUSE (Pause or F1)");
             const auto view = ui::game_view();
@@ -1400,12 +1530,26 @@ private:
         }
         draw_lock_dot(panel);
         draw_lock_note(panel);
-        // Esc shows and hides this panel and the DLL cab window, hidden at
-        // the start (testers: they cluttered the picture); not while Esc
-        // closes something of the scene's, nor in a text field.
-        if (!editor && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !scene.escape_taken() && !ImGui::GetIO().WantTextInput) {
-            set_panels_shown(!panels_shown());
-            if (!panels_shown()) panel.panels_hint_until = ImGui::GetTime() + 8.0;
+        // Esc: the menu (game_menu.hpp; a page of it back to its tiles, the
+        // tiles closed). Shift+Esc shows and hides this panel and the DLL cab
+        // window, hidden at the start (testers: they cluttered the picture);
+        // Esc hides them too. Not while Esc closes something of the
+        // scene's, nor in a text field.
+        if (!editor && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput) {
+            if (ImGui::GetIO().KeyShift) {
+                panel.game_menu.open = false;
+                set_panels_shown(!panels_shown());
+                if (!panels_shown()) panel.panels_hint_until = ImGui::GetTime() + 8.0;
+            } else if (panel.game_menu.open) {
+                game_menu_escape(panel.game_menu);
+            } else if (!scene.escape_taken()) {
+                if (panels_shown()) {
+                    set_panels_shown(false);
+                    panel.panels_hint_until = ImGui::GetTime() + 8.0;
+                } else {
+                    open_game_menu(panel.game_menu);
+                }
+            }
         }
         if (capture_panel() >= 0) set_panels_shown(true);
         // The map editor's windows are always there (docked).
@@ -1424,8 +1568,8 @@ private:
             if (panel.panels_hint_until < 0.0) panel.panels_hint_until = ImGui::GetTime() + 10.0;
             draw_fps_counter(panel);
             draw_world_clock(panel, clock);
-            if (key_hints() && ImGui::GetTime() < panel.panels_hint_until) {
-                const char* text = tr("Esc: the openRTS panel and the DLL cab window");
+            if (key_hints() && ImGui::GetTime() < panel.panels_hint_until && !panel.game_menu.open) {
+                const char* text = tr("Esc: the menu; Shift+Esc: the openRTS panel and the DLL cab window");
                 auto* list = ImGui::GetForegroundDrawList();
                 const auto size = ImGui::CalcTextSize(text);
                 list->AddRectFilled({6.0f, 6.0f}, {14.0f + size.x, 14.0f + size.y}, 0x90000000u, 3.0f);
@@ -1556,7 +1700,7 @@ private:
                 set_mouse_lock(lock);
                 remember("mouse_lock", lock ? "1" : "0");
             }
-            disabled_note(tr("(the view always turns with the mouse, the cursor hidden; a dot in the middle clicks the cab's controls; while the panel (Esc) is shown the cursor is free)"));
+            disabled_note(tr("(the view always turns with the mouse, the cursor hidden; a dot in the middle clicks the cab's controls; while the menu (Esc) or the panel (Shift+Esc) is shown the cursor is free)"));
             if (ImGui::Checkbox(tr("Gamepad as the keyboard and the mouse (its buttons: F1)"), &gamepad_on)) remember("gamepad", gamepad_on ? "1" : "0");
             if (gamepad_found.empty()) {
                 disabled_note(tr("(no gamepad connected now)"));
@@ -2492,6 +2636,16 @@ private:
     // The frame rate in the screen's top right corner (the panel's "FPS on
     // screen"), whether the panel shows or not.
     static void draw_fps_counter(const PanelState& panel) {
+        if (!panel.benchmark_note.empty()) {
+            // The benchmark's course, at the top in the middle.
+            const char* note = panel.benchmark_note.c_str();
+            auto* list = ui::game_foreground();
+            const auto size = ImGui::CalcTextSize(note);
+            const auto view = ui::game_view();
+            const ImVec2 at = view.offset((view.size.x - size.x) * 0.5f, 8.0f);
+            list->AddRectFilled({at.x - 8.0f, at.y - 4.0f}, {at.x + size.x + 8.0f, at.y + size.y + 4.0f}, 0xb0000000u, 3.0f);
+            list->AddText(at, 0xff80e0ffu, note);
+        }
         if (!panel.fps_counter) return;
         char text[160];
         // The map editor: the game picture's rate, not its windows'.
@@ -2526,7 +2680,7 @@ private:
     static void draw_lock_note(const PanelState& panel) {
         if (ImGui::GetTime() >= panel.lock_note_until) return;
         const char* text = !mouse_lock()     ? tr("Mouse lock off (the side button or Caps Lock: on)")
-                           : panels_shown() ? tr("Mouse lock on: in force once the panel (Esc) is hidden")
+                           : panels_shown() ? tr("Mouse lock on: in force once the panel (Shift+Esc) is hidden")
                                             : tr("Mouse lock on: the view turns with the mouse, a click works what the dot is on (the side button or Caps Lock: off)");
         const auto view = ui::game_view();
         const auto size = ImGui::CalcTextSize(text);
@@ -3538,8 +3692,16 @@ void apply_view(const DebugView& view, const std::optional<formats::RoutePositio
 }
 
 // Prints the adapter and the optional features GPU-driven rendering would
-// use (compute culling with indirect draws).
-void report_adapter(const WGPUAdapter adapter) {
+// use (compute culling with indirect draws). Returns the API and the card
+// ("OpenGL, AMD Radeon HD 7520G") for the hang watch.
+// The adapter's names: the graphics API, the card, its driver as the API
+// tells it (Vulkan's driver version; empty where none is given).
+struct AdapterNames {
+    std::string api, device, driver;
+    [[nodiscard]] std::string graphics() const { return api + ", " + device; }
+};
+
+AdapterNames report_adapter(const WGPUAdapter adapter) {
     WGPUAdapterInfo info{};
     wgpuAdapterGetInfo(adapter, &info);
     const auto text = [](const WGPUStringView view) { return std::string(view.data ? view.data : "", view.data ? view.length : 0); };
@@ -3549,6 +3711,7 @@ void report_adapter(const WGPUAdapter adapter) {
         : info.backendType == WGPUBackendType_OpenGL                  ? "OpenGL"
                                                                       : "other";
     std::cout << trf("GPU: %s (%s, %s)", text(info.device).c_str(), backend, text(info.description).c_str()) << '\n';
+    AdapterNames names{.api = backend, .device = text(info.device), .driver = text(info.description)};
     wgpuAdapterInfoFreeMembers(info);
     const auto has = [&](const WGPUFeatureName feature) { return wgpuAdapterHasFeature(adapter, feature) ? "yes" : "no"; };
     std::cout << "  compute shaders: " << (backend[0] == 'O' ? "GLES 3.1+ only" : "yes")
@@ -3559,6 +3722,7 @@ void report_adapter(const WGPUAdapter adapter) {
               << has(static_cast<WGPUFeatureName>(WGPUNativeFeature_SampledTextureAndStorageBufferArrayNonUniformIndexing))
               << ", timestamps: " << has(WGPUFeatureName_TimestampQuery)
               << ", BC textures: " << has(WGPUFeatureName_TextureCompressionBC) << std::endl;
+    return names;
 }
 
 // The experiment (the panel's "Near plane seated in the cab"): the near
@@ -4183,7 +4347,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         return exit_code::device_failed;
     }
     const auto device = context.context.device();
-    report_adapter(context.context.adapter());
+    const auto adapter_names = report_adapter(context.context.adapter());
+    const std::string graphics_name = adapter_names.graphics();
     // The card's memory budget (DXGI; Windows only).
     std::unique_ptr<renderer::VideoMemoryProbe> video_memory_probe;
     {
@@ -4196,6 +4361,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // OpenGL: the experimental path's compute shaders read depth textures
     // with textureLoad, which wgpu's GLSL output cannot do.
     const bool experimental_supported = renderer::adapter_backend_name(context.context.adapter()).substr(0, 6) != "OpenGL";
+    // Its pipelines left unmade there (they would not link on some drivers).
+    renderer::experimental_path_possible() = experimental_supported;
+    renderer::texture_kinds_by_layers() = !experimental_supported;
 
     const GlfwSession glfw;
     if (!glfw.ok()) {
@@ -4203,6 +4371,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         return exit_code::platform_failed;
     }
     const bool capture = !options.capture_path.empty();
+    // The main thread watched from the start's steps on (hang_watch.hpp): a
+    // step stuck in the video card's driver is said in the log, before the
+    // first frames are shown also in a window.
+    HangWatch hang_watch(graphics_name, !capture);
     if (capture) {
         // Off the screen and without focus: the user's desktop stays as it is.
         glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
@@ -4327,6 +4499,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     const std::string startup_title = scene.loading().title;
     const std::string startup_picture = scene.loading().picture;
     const auto startup_frame = [&](const char* stage) {
+        hang_watch.beat(stage, 120);
         glfwPollEvents();
         int width = 0, height = 0;
         glfwGetFramebufferSize(window.get(), &width, &height);
@@ -4391,7 +4564,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         wgpuTextureRelease(texture);
     };
 #else
-    const auto startup_frame = [](const char*) {};
+    const auto startup_frame = [&](const char* stage) { hang_watch.beat(stage, 120); };
 #endif
     // Drawn, shown, drawn again (what a hidden window was given may not stay).
     startup_frame("Starting the graphics");
@@ -4432,10 +4605,25 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     effects.set_shadow_cache_check(options.shadow_cache_check);
     // The sky's light from its probe (PBR stage 2).
     renderer::SkyLight sky_light(device);
-    if (!sky_light.ready())
+    if (!sky_light.ready() && renderer::experimental_path_possible())
         std::cerr << tr("The sky's light could not be made: the physically based light keeps the old sky light.") << '\n';
     // Workers for the parallel recording: a cascade or the pre-pass each.
-    renderer::TaskPool recording_pool((std::min)((std::max)(std::thread::hardware_concurrency(), 2u) - 1u, 5u));
+    // The processors this process may run on (its affinity: a process held
+    // to two of them has two, whatever the machine's count).
+    renderer::TaskPool recording_pool((std::min)((std::max)(static_cast<unsigned>(core::available_processors()), 2u) - 1u, 5u));
+    if (const auto budget = core::load_budget(); budget.legacy) {
+        std::cout << trf("loading threads: %zu logical processors; OPENRTS_LOAD_THREADS=legacy: each loader by its old limits", budget.processors)
+                  << std::endl;
+    } else if (budget.game_low_priority) {
+        std::cout << trf("loading threads: %zu logical processors; %zu jobs at once while loading, %zu in the game (below normal priority)",
+                         budget.processors, budget.loading_slots, budget.game_slots)
+                  << std::endl;
+    } else {
+        std::cout << trf("loading threads: %zu logical processors; %zu jobs at once while loading, %zu in the game (normal priority: "
+                         "too few processors to lower it)",
+                         budget.processors, budget.loading_slots, budget.game_slots)
+                  << std::endl;
+    }
     renderer.set_task_pool(&recording_pool);
     std::cout << trf("graphics: the effects' shaders ready, %.2f s from the start of the graphics", seconds_since(shaders_started)) << std::endl;
     if (!effects.ready()) {
@@ -4551,6 +4739,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     double capture_series_last = 0.0;
     bool capture_turned = false; // --capture-turn: the view round now
     bool capture_taped = false;
+    bool capture_air_inspected = false;
     bool capture_profiled = false;
     bool capture_boarded = false;
     int capture_minimise_step = 0; // --capture-minimise: 1 minimised, 2 back
@@ -4740,12 +4929,26 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     StageTimes stages{};
     std::unique_ptr<std::ofstream> frame_log;
     const double frame_log_start = glfwGetTime();
+    // The benchmark (--benchmark, docs/benchmark.md): its frames, and the
+    // anti-aliasing the frames were drawn with (the result says it).
+    std::optional<BenchmarkRecorder> benchmark;
+    std::string benchmark_aa = "msaa-" + std::to_string(renderer::render_sample_count());
+    if (const auto* bench_scene = benchmark_scene(options.benchmark_scene); bench_scene && !options.benchmark_file.empty())
+        benchmark.emplace(bench_scene->seconds);
+    // The update stage's parts summed since the last perf line (update_parts.hpp):
+    // the scene's parts, the window's own, the grass's ms and rebuilds, the lamps.
+    std::array<double, update_part_count + 4> update_sums{};
+    std::size_t update_frames = 0;
     auto effects_later = options.effects_later;
+    auto experimental_later = options.experimental_later;
     if (!options.frame_log.empty()) {
         frame_log = std::make_unique<std::ofstream>(std::filesystem::path(std::u8string(options.frame_log.begin(), options.frame_log.end())));
         *frame_log << "t,frame_ms";
         for (const auto* name : frame_stage_names) *frame_log << ',' << name;
-        *frame_log << ",gpu_ms,lights,lamp_shadows,instances,ray_shadows_ms,ray_sky_ms,ray_sky_denoise_ms,ray_reflect_ms,light_cache_ms\n";
+        *frame_log << ",gpu_ms,lights,lamp_shadows,instances,ray_shadows_ms,ray_sky_ms,ray_sky_denoise_ms,ray_reflect_ms,light_cache_ms";
+        // The stages above in seconds; the update's parts in milliseconds.
+        for (const auto* name : update_part_names) *frame_log << ",upd_" << name << "_ms";
+        *frame_log << ",upd_window_ms,grass_ms,grass_rebuilds,lamps\n";
     }
     FovKeys fov_keys;
     double last_time = glfwGetTime();
@@ -4893,6 +5096,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     } editor_gone;
 #endif
     while (!glfwWindowShouldClose(window.get())) {
+        hang_watch.frame_step("the frame: input and the scene's update");
         // The device lost (renderer::device_lost: the driver reset it, as a
         // full screen switch did on Vulkan with DLSS, testers 2026-11-28):
         // the game ends here with its own code, the menu says why, instead
@@ -4964,7 +5168,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             remember("mouse_lock", mouse_lock() ? "1" : "0");
             panel.lock_note_until = ImGui::GetTime() + 3.0;
         }
-        input.locked = mouse_lock() && !capture && !panel.menu && loading.done && !panels_shown() && !options.editor;
+        input.locked = mouse_lock() && !capture && !panel.menu && loading.done && !panels_shown() && !panel.game_menu.open && !options.editor;
         input.control_in_hand = scene.control_in_hand();
         update_cursor_capture(window.get(), input);
         center_locked_cursor(window.get(), input);
@@ -4977,6 +5181,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             apply_effects(effects_later->second);
             std::fprintf(stderr, "[test] effects %s at %.2f s\n", effects_later->second.c_str(), now - frame_log_start);
             effects_later.reset();
+        }
+        if (experimental_later && now - frame_log_start >= *experimental_later) {
+            if (panel.experimental_supported) renderer.set_shading_path(renderer::ShadingPath::experimental);
+            std::fprintf(stderr, "[test] experimental path at %.2f s\n", now - frame_log_start);
+            experimental_later.reset();
         }
         if (!panel.window_mode_fixed) {
             // Alt+Enter: the window, or the full screen kind chosen last.
@@ -5039,7 +5248,94 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     if (const auto at = static_cast<std::size_t>(pass); gpu_times.frames > 0 && gpu_times.seen[at])
                         *frame_log << gpu_times.ms[at] / gpu_times.frames;
                 }
+                // The update's parts (update_parts.hpp), the window's own, the grass, the lamps.
+                const auto& parts = update_parts();
+                for (const double ms : parts.ms) *frame_log << ',' << ms;
+                *frame_log << ',' << (std::max)(stages[static_cast<std::size_t>(FrameStage::update)] * 1000.0 - parts.sum(), 0.0) << ','
+                           << parts.grass_ms << ',' << parts.grass_rebuilds << ',' << parts.lamps;
                 *frame_log << '\n';
+            }
+            if (benchmark) {
+                // The frame to the benchmark; its course on the screen; at
+                // its end the result written and the game closed.
+                double cpu_seconds = 0.0;
+                for (const double seconds : stages) cpu_seconds += seconds;
+                const double wait_seconds = stages[static_cast<std::size_t>(FrameStage::wait)];
+                const bool behind = glfwGetWindowAttrib(window.get(), GLFW_FOCUSED) == GLFW_FALSE
+                                    || glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) == GLFW_TRUE;
+                const bool ended = benchmark->frame({
+                    .now = now,
+                    .loaded = loading.done,
+                    .frame_ms = static_cast<float>((now - last_time) * 1000.0),
+                    .cpu_ms = (cpu_seconds - wait_seconds) * 1000.0,
+                    .update_ms = stages[static_cast<std::size_t>(FrameStage::update)] * 1000.0,
+                    .wait_ms = wait_seconds * 1000.0,
+                    .gpu_ms = gpu_times.frames > 0 ? gpu_times.frame_ms / gpu_times.frames : -1.0,
+                    .background = behind,
+                    .vram_mb = panel.video_memory.known ? panel.video_memory.usage / 1048576 : 0,
+                });
+                switch (benchmark->phase()) {
+                case BenchmarkRecorder::Phase::loading: panel.benchmark_note = tr("Benchmark: loading the scene"); break;
+                case BenchmarkRecorder::Phase::warming: panel.benchmark_note = tr("Benchmark: warming up"); break;
+                case BenchmarkRecorder::Phase::measuring:
+                    panel.benchmark_note = trf("Benchmark: measuring, %d of %d s", static_cast<int>(benchmark->progress(now) * benchmark->seconds()),
+                                               benchmark->seconds());
+                    break;
+                case BenchmarkRecorder::Phase::done: panel.benchmark_note = tr("Benchmark: done"); break;
+                }
+                if (ended) {
+                    BenchmarkResult result;
+                    result.scene = options.benchmark_scene;
+                    result.version = core::version_text();
+                    {
+                        const std::time_t at = std::time(nullptr);
+                        std::tm local{};
+#ifdef _WIN32
+                        localtime_s(&local, &at);
+#else
+                        localtime_r(&at, &local);
+#endif
+                        char date[32];
+                        std::strftime(date, sizeof date, "%Y-%m-%d %H:%M", &local);
+                        result.date = date;
+                    }
+                    const auto computer = computer_info();
+                    result.cpu = computer.cpu;
+                    result.processors = computer.processors;
+                    result.ram_mb = computer.ram_mb;
+                    result.os = computer.os;
+                    result.gpu = adapter_names.device;
+                    result.api = adapter_names.api;
+                    result.driver = adapter_names.driver;
+                    result.vram_mb = panel.video_memory.known ? panel.video_memory.total / 1048576 : 0;
+                    result.vram_budget_mb = panel.video_memory.known ? panel.video_memory.budget / 1048576 : 0;
+                    glfwGetFramebufferSize(window.get(), &result.width, &result.height);
+                    result.window = window_mode_key(window_mode.applied());
+                    const bool new_renderer = renderer.shading_path() == renderer::ShadingPath::experimental;
+                    result.renderer = new_renderer ? "new" : "rts";
+                    const auto settings = load_graphics_settings();
+                    static constexpr const char* preset_keys[] = {"low", "medium", "high", "ultra", "watt_burning"};
+                    const auto preset = matching_graphics_preset(settings);
+                    result.preset = preset ? preset_keys[static_cast<int>(*preset)] : "custom";
+                    result.aa = benchmark_aa;
+                    result.hdr = options.hdr;
+                    // Grass is the new renderer's.
+                    result.grass = new_renderer && settings.grass;
+                    result.draw_distance = static_cast<int>(settings.world_draw_distance);
+                    benchmark->fill(result);
+                    const auto peaks = process_peaks();
+                    result.peak_commit_mb = peaks.commit_mb;
+                    result.peak_working_set_mb = peaks.working_set_mb;
+                    const std::filesystem::path file(std::u8string(options.benchmark_file.begin(), options.benchmark_file.end()));
+                    if (write_benchmark(file, result)) {
+                        std::cout << trf("benchmark: %.0f FPS, 1%% low %.0f, 0.1%% low %.0f, P99 %.1f ms; the result in %s", result.frames.fps,
+                                         result.frames.low1, result.frames.low01, result.frames.p99, core::path_text(file).c_str())
+                                  << std::endl;
+                    } else {
+                        std::cerr << trf("benchmark: the result could not be written to %s", core::path_text(file).c_str()) << std::endl;
+                    }
+                    glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
+                }
             }
             panel.stats.add(now - last_time, stages, gpu_times);
         }
@@ -5132,7 +5428,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         }
         // The map editor: the world stands but in a play session (Play).
 #ifdef OPENRTS_HAS_IMGUI
-        const bool world_stands = panel.paused || (editor && !session);
+        const bool menu_stands = panel.game_menu.open && menu_pauses() && !scene.networked() && !editor;
+        const bool world_stands = panel.paused || menu_stands || (editor && !session);
 #else
         const bool world_stands = panel.paused;
 #endif
@@ -5148,7 +5445,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         renderer::signal_lights_real_size() = panel.signal_lights_real_size;
         renderer::cab_screens_supersampled() = panel.screen_supersampling;
         renderer::cloud_cover() = panel.cloud_cover_weather ? -1.0f : panel.cloud_cover / 100.0f;
-        renderer::cloud_shadows() = panel.cloud_shadows;
+        // Only the experimental path reads the clouds' shadow map
+        // (SceneEffects): the RTS-like one does not draw it (every fourth
+        // frame, 1.4 ms of a GTX 750 Ti's time).
+        renderer::cloud_shadows() = panel.cloud_shadows && renderer.shading_path() == renderer::ShadingPath::experimental;
         renderer::cloud_shadow_darkness() = panel.cloud_shadow_darkness / 100.0f;
         renderer::cloud_shadow_sharpness() = panel.cloud_shadow_sharpness;
         renderer::night_ambient_scale() = panel.night_ambient;
@@ -5297,7 +5597,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (const auto view_camera = capture_view()) frame_input.light_eye = view_camera->eye();
         std::erase_if(input.window_keys, [&](const int key) { return !key_down(window.get(), key); });
         frame_input.keyboard = glfwGetWindowAttrib(window.get(), GLFW_FOCUSED) == GLFW_TRUE && glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) == GLFW_FALSE
-                               && !ImGui::GetIO().WantTextInput && input.window_keys.empty();
+                               && !ImGui::GetIO().WantTextInput && input.window_keys.empty() && !panel.game_menu.open;
         if (frame_input.keyboard) frame_input.pad_keys = game_pad.virtual_keys();
         if (capture && !capture_switched && glfwGetTime() - capture_start >= options.capture_at * 0.5) {
             if (options.capture_cab) scene.enter_cab();
@@ -5403,6 +5703,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (capture && options.capture_profile && !capture_profiled && glfwGetTime() - capture_start >= options.capture_at * 0.2) {
             frame_input.profile_strip = true;
             capture_profiled = true;
+        }
+        if (capture && options.capture_air_inspector && !capture_air_inspected && glfwGetTime() - capture_start >= options.capture_at * 0.2) {
+            scene.open_air_inspector(*options.capture_air_inspector);
+            capture_air_inspected = true;
         }
         if (capture && options.capture_tape && !capture_taped && glfwGetTime() - capture_start >= options.capture_at * 0.2) {
             frame_input.tape = true;
@@ -5589,8 +5893,30 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                     : scene.networked() ? std::string(tr("your train saved: on the server and here (offered back when you join again)"))
                                                         : trf("saved: %s", name.c_str());
                 panel.game_status_until = ImGui::GetTime() + 8.0;
-                if (error.empty()) panel.save_choice = 0;
+                if (error.empty()) {
+                    panel.save_choice = 0;
+                    panel.game_menu.last_saved = local_clock_text();
+                    panel.game_menu.saves_read = false;
+                }
+                // "Save and exit": out once saved; a failed save keeps the
+                // menu (its Exit page says why).
+                if (panel.exit_request == GameMenuResult::Exit::save_and_menu) {
+                    if (error.empty()) {
+                        panel.exit_code = exit_code::success;
+                        glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
+                    }
+                    panel.exit_request = GameMenuResult::Exit::none;
+                }
             }
+            // The menu's exit without a save.
+            if (panel.exit_request == GameMenuResult::Exit::to_menu || panel.exit_request == GameMenuResult::Exit::quit) {
+                panel.exit_code = panel.exit_request == GameMenuResult::Exit::quit ? exit_code::quit_game : exit_code::success;
+                glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
+                panel.exit_request = GameMenuResult::Exit::none;
+            }
+            // The menu's track map and brakes (the scene changed out of the panels).
+            if (std::exchange(panel.track_control_request, false)) scene.open_track_control();
+            if (panel.brake_request) scene.apply_brake_settings(*std::exchange(panel.brake_request, std::nullopt));
             if (panel.load_request) {
                 const auto file = *std::exchange(panel.load_request, std::nullopt);
                 const auto error = scene.load_game(file);
@@ -5616,6 +5942,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (options.snow_volume) renderer::snow_eddies() = renderer::snow_wind_volume() = true;
         if (options.wind >= 0.0f) renderer::wind_override() = options.wind;
         frame_input.lamp_strength = effects.stats().lamp_strength;
+        update_parts().clear();
+        update_parts().start();
         scene.update(renderer, camera, scene_clock, frame_input);
 #ifdef OPENRTS_HAS_IMGUI
         // The Play tab shown: the Edit tab's camera kept, moved with the
@@ -5695,6 +6023,22 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         }
         const auto environment = scene.environment();
         stage_clock.mark(FrameStage::update, stages);
+        {
+            // The update's parts (perf update:, the frame log): the grass's
+            // from the renderer, the window's own as the rest of the stage.
+            auto& parts = update_parts();
+            auto& grass = renderer::grass_update_stats();
+            parts.grass_ms = grass.ms;
+            parts.grass_rebuilds = grass.rebuilds;
+            grass = {};
+            for (std::size_t i = 0; i < update_part_count; ++i) update_sums[i] += parts.ms[i];
+            // The stages in seconds, the parts in milliseconds.
+            update_sums[update_part_count] += (std::max)(stages[static_cast<std::size_t>(FrameStage::update)] * 1000.0 - parts.sum(), 0.0);
+            update_sums[update_part_count + 1] += parts.grass_ms;
+            update_sums[update_part_count + 2] += parts.grass_rebuilds;
+            update_sums[update_part_count + 3] += parts.lamps;
+            ++update_frames;
+        }
 #ifdef OPENRTS_HAS_IMGUI
         // Ctrl+F6 (F6 alone is RTS's stations-ahead panel).
         const bool save_keys = key_down(window.get(), GLFW_KEY_F6)
@@ -5733,6 +6077,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // depth makes wgpu's GL frame several times slower.
         const bool reshade_depth = panel.reshade_depth && panel.experimental_supported && !options.editor;
         surface.set_depth_export(reshade_depth);
+        hang_watch.frame_step("the frame: waiting for the window's image");
         const auto frame_texture = surface.acquire();
         stage_clock.mark(FrameStage::wait, stages);
         if (!frame_texture) continue;
@@ -5872,6 +6217,17 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
         }
         const bool taa_frame = experimental_frame && panel.effects.temporal_aa && !dlss_frame;
+        if (benchmark) {
+            static constexpr const char* dlss_keys[] = {"msaa", "dlaa", "dlss-quality", "dlss-balanced", "dlss-performance", "dlss-ultra-performance"};
+            static constexpr const char* taa_keys[] = {"taa", "taau-77", "taau-67", "taau-58", "taau-50"};
+            if (dlss_frame) {
+                benchmark_aa = dlss_keys[std::clamp(panel.dlss_mode, 0, 5)];
+            } else if (taa_frame) {
+                benchmark_aa = taa_keys[std::clamp(panel.taa_scale, 0, 4)];
+            } else if (!benchmark_aa.starts_with("msaa-")) {
+                benchmark_aa = "msaa-" + std::to_string(renderer::render_sample_count());
+            }
+        }
         // TAAU: the scene at a part of the window's size in a frame of its
         // own, the TAA upscaling it into its history at the window's.
         if (taa_frame && panel.taa_scale > 0) {
@@ -6491,6 +6847,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // The passes' timestamps resolved last, the workers' passes with them.
         if (const auto timing = pass_timer.finish()) submitted.push_back(timing);
         const auto queue = wgpuDeviceGetQueue(device);
+        hang_watch.frame_step("the frame: handing the commands to the video card");
         wgpuQueueSubmit(queue, submitted.size(), submitted.data());
 #ifdef OPENRTS_HAS_IMGUI
         if (editor_pick) editor_pick->submitted();
@@ -6557,6 +6914,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (options.capture_menu) std::cout << "car menu: " << scene.car_menu_report() << std::endl;
             if (options.capture_inspect) std::cout << "inspector: " << scene.inspector_report() << std::endl;
             if (options.capture_tape) std::cout << "tape window: " << scene.tape_report() << std::endl;
+            if (options.capture_air_inspector) std::cout << "air inspector: " << scene.air_inspector_report() << std::endl;
             if (options.capture_boarding) std::cout << "timetable: " << scene.timetable_report() << std::endl;
             const auto effect_stats = effects.stats();
             std::cout << "effects: " << effect_stats.cascades << " cascades (" << effect_stats.cascades_drawn << " drawn, nearest texel "
@@ -6613,7 +6971,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             wgpuTextureRelease(frame_texture);
             return written ? exit_code::success : exit_code::device_failed;
         }
+        hang_watch.frame_step("the frame: showing the image");
         surface.present();
+        hang_watch.frame_shown();
         wgpuTextureRelease(frame_texture);
         renderer.collect_retired();
         stage_clock.mark(FrameStage::submit, stages);
@@ -6637,10 +6997,16 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // models' textures are a quarter of what is used at least: a 4 GB
         // laptop card had 2.7 GB of the frame's targets, the effects and the
         // models', each step took its textures down to 256 for nothing, the
-        // cars blurred and the memory as short (testers 2026-12-10).
+        // cars blurred and the memory as short (testers 2026-12-10). Not
+        // again while the models are still reloaded at the last size, and
+        // looked at 10 s after they are in: while they reload, the old ones
+        // and the new are both on the card, so the memory looks shorter than
+        // it is, and a 4 GB card went down to 256 in half a minute, then
+        // crashed (testers 2026-12-15).
         {
             static double stepped_at = -1.0e9;
             static bool told_not_textures = false;
+            if (renderer::texture_size_reloads_left() > 0) stepped_at = now;
             const auto& memory = panel.video_memory;
             const bool ran_out = renderer::video_memory_ran_out();
             const bool nearly = memory.known && memory.budget > 0 && memory.usage > memory.budget / 100 * 95;
@@ -6691,6 +7057,59 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                           << " MB, terrain buffers " << renderer::terrain_tile_buffer_bytes() / 1048576 << " MB; meshes kept to choose by "
                           << renderer.stats().pick_mesh_bytes / 1048576 << " MB" << std::endl;
             }
+            // The models made in these 10 s and what their making cost
+            // (docs/profiling.md): loading's share of the CPU.
+            if (const auto made = renderer::take_model_making_times(); made.made > 0) {
+                std::cout << "perf models: " << made.made << " made in 10 s, " << made.ms << " ms of making (" << made.ms / static_cast<double>(made.made)
+                          << " ms each, longest " << made.longest_ms << " ms; geometry " << made.geometry_ms << ", textures "
+                          << made.textures_ms << ", draws " << made.draws_ms << " ms: material maps " << made.maps_ms << ", labels "
+                          << made.labels_ms << ", bind groups " << made.bindings_ms << ", texels " << made.texels_ms << " (train cut-outs' far levels "
+                          << made.mip_cut_ms << "))" << std::endl;
+            }
+            // Who holds the video memory (docs/profiling.md): what openRTS asked
+            // for, what wgpu took from the API for it, the rest of the usage.
+            {
+                constexpr std::uint64_t mb = 1048576;
+                const auto asked = renderer::ledger::totals();
+                const auto blocks = renderer::ledger::allocator_report(device);
+                std::cout << "perf vram: openRTS asked buffers " << asked.buffer_bytes / mb << " MB (" << asked.buffers << "), textures "
+                          << asked.texture_bytes / mb << " MB (" << asked.textures << ")";
+                if (blocks.known) {
+                    const bool by_heap = blocks.local_blocks + blocks.host_blocks > 0;
+                    std::cout << "; wgpu blocks " << blocks.reserved_bytes / mb << " MB in " << blocks.blocks << " (largest "
+                              << blocks.largest_block / mb << " MB";
+                    if (by_heap) std::cout << "; in video memory " << blocks.local_blocks / mb << " MB, host " << blocks.host_blocks / mb << " MB";
+                    std::cout << ") holding " << blocks.allocated_bytes / mb << " MB";
+                    if (by_heap) {
+                        std::cout << " (buffers " << blocks.buffers / mb << ", textures " << blocks.textures / mb << ", acceleration structures "
+                                  << blocks.acceleration_structures / mb << ", micromaps " << blocks.micromaps / mb << ")";
+                    }
+                    if (const auto& memory = panel.video_memory; memory.known) {
+                        const auto in_video = static_cast<long long>(by_heap ? blocks.local_blocks : blocks.reserved_bytes);
+                        std::cout << "; usage beyond the blocks " << (static_cast<long long>(memory.usage) - in_video) / static_cast<long long>(mb)
+                                  << " MB (the driver, swap chain, pipelines, descriptors)";
+                    }
+                }
+                std::cout << std::endl;
+                static const std::size_t ledger_top = [] {
+                    const char* value = std::getenv("OPENRTS_GPU_LEDGER");
+                    return value != nullptr ? static_cast<std::size_t>((std::max)(0, std::atoi(value))) : std::size_t{0};
+                }();
+                if (ledger_top > 0)
+                    for (const auto& line : renderer::ledger::report(ledger_top)) std::cout << "perf vram " << line << '\n';
+            }
+            if (update_frames > 0) {
+                // The update stage's parts, ms a frame since the last line
+                // (update_parts.hpp): where `update` goes.
+                const double n = static_cast<double>(update_frames);
+                std::cout << "perf update:";
+                for (std::size_t i = 0; i < update_part_count; ++i) std::cout << ' ' << update_part_names[i] << ' ' << update_sums[i] / n;
+                std::cout << " window " << update_sums[update_part_count] / n << " ms; grass " << update_sums[update_part_count + 1] / n
+                          << " ms, " << update_sums[update_part_count + 2] << " rebuilds in " << update_frames << " frames; "
+                          << update_sums[update_part_count + 3] / n << " lamps" << std::endl;
+                update_sums = {};
+                update_frames = 0;
+            }
             const auto& times = panel.stats.stage_ms();
             double work = 0.0;
             for (std::size_t i = 0; i < frame_stage_count; ++i)
@@ -6725,7 +7144,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
         }
     }
+    hang_watch.beat("closing the game", 120);
     if (lost) return exit_code::device_lost;
+#ifdef OPENRTS_HAS_IMGUI
+    if (panel.exit_code) return *panel.exit_code;
+#endif
     return scene.close_code();
 }
 

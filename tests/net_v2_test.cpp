@@ -196,6 +196,16 @@ void messages() {
     const auto le_empty = decode_legacy(encode(Legacy{.id = 0x4612}));
     check(le_empty && le_empty->id == 0x4612 && le_empty->body.empty(), "legacy without a body");
     check(!decode_legacy(Bytes{}), "legacy without an id");
+    // A per-car package's stamp (step 3): read back; none when unstamped;
+    // a reader that knows no stamp skips its fields.
+    const auto stamped = encode(Legacy{.id = 0x461C, .body = body, .stamp = {.train = 7, .version = 0x1'0000'0003ull}});
+    const auto ls = decode_legacy(stamped);
+    check(ls && ls->id == 0x461C && ls->stamp.train == 7 && ls->stamp.version == 0x1'0000'0003ull &&
+              Bytes(ls->body.begin(), ls->body.end()) == body,
+          "legacy with a stamp");
+    check(le && le->stamp.train == 0 && le->stamp.version == 0, "legacy without a stamp");
+    check(encode(Legacy{.id = 0x4603, .body = body, .stamp = {.train = 7}}) == encode(Legacy{.id = 0x4603, .body = body}),
+          "a stamp of version 0 is none on the wire");
 
     // Numbers past 32 bits survive (refinement 7).
     TrainStructure s{.train = static_cast<TrainId>(0x1'0000'0005ull), .version = 12};

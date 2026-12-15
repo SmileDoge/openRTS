@@ -6,6 +6,8 @@
 // their distance, slow in curves and stop at a level crossing by the selected
 // mode (CrossingView). See docs/world-objects.md.
 
+#include "scene_lists.hpp"
+#include <span>
 #include <cstdint>
 #include <future>
 #include <map>
@@ -61,8 +63,9 @@ public:
     [[nodiscard]] bool ready() const noexcept { return network_ != nullptr && !types_.types.empty(); }
     void set_origin(const formats::RoutePosition& origin) { origin_ = origin; }
     // Each frame: the spawners among the streamed objects send cars and move them.
-    void update(float elapsed, const std::vector<renderer::StreamedInstance>& visible, const CrossingView* crossings,
-                renderer::ModelLibrary& library);
+    // `entries`: the visible spawners (SceneLists).
+    void update(float elapsed, const std::vector<renderer::StreamedInstance>& visible, std::span<const SceneLists::Entry> entries,
+                const CrossingView* crossings, renderer::ModelLibrary& library);
     void submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary& library, const renderer::Frustum* frustum,
                 const glm::vec3& eye, float draw_distance);
     [[nodiscard]] std::size_t cars() const noexcept;

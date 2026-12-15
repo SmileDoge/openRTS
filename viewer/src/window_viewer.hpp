@@ -25,6 +25,9 @@ struct WindowOptions {
     // --effects-later <s> <list>: that list in place of the effects <s> s
     // after the loop starts (a switch's cost measured, --frame-log).
     std::optional<std::pair<double, std::string>> effects_later;
+    // --experimental-later <s>: the experimental path chosen <s> s after the
+    // loop starts, as F10 would (its models made again, a check).
+    std::optional<double> experimental_later;
     // --light-range <m>: the experimental path's light range for this run (0: as RTS).
     std::optional<float> light_range;
     // --headlight-reach <factor>: the trains' headlights' reach for this run (1: as RTS).
@@ -93,6 +96,11 @@ struct WindowOptions {
     bool shadow_cache_check = false;
     // --fly-test <m/s> [deg/s]: the free camera flies on, turning (a check).
     float fly_speed = 0.0f;
+    // --benchmark <scene> <file> (benchmark.hpp, docs/benchmark.md): once
+    // the loading is over and a warm-up passed, the frames measured for the
+    // scene's seconds, the result written to the file, the game closed.
+    std::string benchmark_scene;
+    std::string benchmark_file;
     // --vr: the frames in a headset through OpenXR, seated in the cab
     // (docs/vr.md; openRTS's wgpu-native, on Vulkan).
     bool vr = false;
@@ -266,6 +274,7 @@ struct WindowOptions {
     // its window opens (Ctrl+F9); it rolls until the capture ends, when the
     // window's tape is printed.
     bool capture_tape = false;
+    std::optional<std::size_t> capture_air_inspector; // --capture-air-inspector <car, from 1>
     bool capture_profile = false; // the profile strip (Ctrl+F4) on at 0.2 of capture_at
     // --frame-log <file>: a CSV line a frame (its time, the CPU stages, the
     // GPU's frame when measured, the lamps), for finding stutters.

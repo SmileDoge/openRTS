@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <openrts/formats/rolling_stock.hpp>
+#include <openrts/simulation/air_inspection.hpp>
 #include <openrts/simulation/adhesion.hpp>
 #include <openrts/simulation/body_motion.hpp>
 #include <openrts/simulation/car_registry.hpp>
@@ -86,6 +87,13 @@ struct TrainSettings {
     // an auto mode that sets the ТЦ by the car's load, and composite shoes
     // on every freight car. Off: the 483's load mode by hand or by the mass.
     bool freight_auto_mode = false;
+    // openRTS, the realistic air, experimental: the pipe, its hoses and end
+    // cocks, the driver's valve 395 (its relay after the УР the controller
+    // keeps) and every freight car's ВР 483 with its ЗР and cylinder built
+    // of the component pneumatics library (docs/pneumatics.md); the other
+    // distributors (the engines', 292, 305, scripts, the auto mode) work as
+    // in the realistic air on that pipe. Off: the realistic air's own pipe.
+    bool physical_air = false;
 };
 
 struct CarSetup {
@@ -740,6 +748,11 @@ public:
 
     // One step of train_step seconds; nothing while asleep.
     void step();
+    // Its step's junction writes queued (take_junction_writes) instead of
+    // made: step_physics steps every train so and applies them after the
+    // last one (docs/net-protocol-v2.md, "State ownership" 6).
+    void set_defer_junction_writes(bool on) noexcept;
+    [[nodiscard]] std::vector<JunctionWrite> take_junction_writes();
     // A STATIC consist (RTS train type 0, 0x424488): not simulated at all;
     // it keeps its place, its cars stand and their brakes stay as they
     // were. It still occupies the track, couples and is hit like any train;
@@ -826,6 +839,14 @@ public:
     [[nodiscard]] bool draft_gears_everywhere() const noexcept;
     // The air brake model from the next step on.
     void set_brake_model(BrakeModel model) noexcept;
+    // TrainSettings::physical_air from the next step on (the cars' air as
+    // it stands goes over to the other model).
+    void set_physical_air(bool on) noexcept;
+    [[nodiscard]] bool physical_air() const noexcept { return settings_.physical_air; }
+    // Car `car`'s physical air as it stands (the pneumatics inspector,
+    // docs/pneumatics.md); none without the physical air, before its first
+    // step or past the end.
+    [[nodiscard]] std::optional<AirInspection> inspect_air(std::size_t car) const;
     // What car `car`'s controller asked at the last step (its УР, ЭПТ ...);
     // null past the end.
     [[nodiscard]] const EngineDemands* demands_of(std::size_t car) const noexcept;
@@ -952,6 +973,14 @@ struct ContactResult {
     // owner to apply (Train::set_push).
     float push{};
     bool push_front = false;
+    // Couplings asked, not made (resolve_contacts' `ask_couplings`): the
+    // couplers would have locked; the trains met as buffers (ours held at
+    // another computer's train as at a wall, two of ours at a common
+    // speed), and the coupling is the server's to make. The ends that met:
+    // the survivor's, the absorbed's (true: its front).
+    bool couple_asked = false;
+    bool survivor_front = false;
+    bool absorbed_front = false;
 };
 
 // Finds trains whose ends will meet within the next step and resolves each
@@ -963,8 +992,15 @@ struct ContactResult {
 // others exchange momentum inelastically. The ends meet at the couplers'
 // slack (r0 / 2 of each end, r0 of a rigid one).
 // `passive` (by train, optional): trains another program moves (the
-// network's remote trains); two of them never meet here.
-std::vector<ContactResult> resolve_contacts(std::span<Train* const> trains, std::span<const std::uint8_t> passive = {});
+// network's remote trains); two of them never meet here. 1: one this
+// program may couple to (nobody's cars on the server); 2: one only its
+// owner's program asks to couple (a player's train on the server): such a
+// coupling is reported asked, never made here.
+// `ask_couplings` (a network game whose server alone couples, protocol v2
+// revision 2): no coupling is made here, each one is reported asked
+// (ContactResult::couple_asked) for the caller to ask the server.
+std::vector<ContactResult> resolve_contacts(std::span<Train* const> trains, std::span<const std::uint8_t> passive = {},
+                                            bool ask_couplings = false);
 
 // The nearest end of another train in `trains` facing `train`'s front (or
 // rear) end along the track within `reach` metres: that train, which of its

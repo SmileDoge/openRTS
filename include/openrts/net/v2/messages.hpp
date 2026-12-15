@@ -20,8 +20,13 @@ namespace openrts::net::v2 {
 
 // The protocol revisions this build speaks: the hello offers the range, the
 // server takes the newest both speak or refuses with its own range.
-inline constexpr std::uint32_t revision = 1;
+// Revision 2 (2026-12-14, step 3 of docs/net-protocol-v2.md): couplings and
+// cuts are asked of the server (CouplingAsk, CutAsk), the clients no longer
+// make them on their own.
+inline constexpr std::uint32_t revision = 2;
 inline constexpr std::uint32_t oldest_revision = 1;
+// The revision from which the server alone couples and cuts trains.
+inline constexpr std::uint32_t structure_by_server_revision = 2;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first
@@ -36,6 +41,9 @@ enum class MessageType : std::uint32_t {
     structure_digest = 18, // server -> clients: every train's version, every 5 s
     structure_ask = 19,    // client -> server: send these trains' structure again
     radio_call = 20,       // both ways: a call on the radio (RadioCall)
+    coupling_ask = 21,     // client -> server: our train met another, couple them (revision 2)
+    cut_ask = 22,          // client -> server: cut our train there (revision 2)
+    structure_refused = 23, // server -> client: a coupling or cut asked and not made, why
 };
 
 [[nodiscard]] std::string_view message_name(std::uint32_t type) noexcept;
@@ -113,10 +121,22 @@ struct Pong {
     std::uint64_t answered_us{};
 };
 
-// An RTS-format package (u16 id, its body as net/play.hpp writes it).
+// A per-car package's stamp (2026-12-14): the train it is about and the
+// structure version of it whose cars the sender wrote it for (its cars as
+// the sender had them matched that version's). Version 0: no stamp.
+struct Stamp {
+    std::uint32_t train{};
+    std::uint64_t version{};
+};
+
+// An RTS-format package (u16 id, its body as net/play.hpp writes it), with
+// a stamp when it addresses cars of a train (fields 3 and 4, skipped by
+// older peers): a server drops one whose train's cars changed since
+// (net.md, "Stamped per-car packages").
 struct Legacy {
     std::uint16_t id{};
     ByteView body;
+    Stamp stamp;
 };
 
 // A train's cars as the server has them, front first. The version grows by
@@ -181,6 +201,51 @@ struct RadioCall {
     std::uint32_t heard{};   // with `echo`: how many it reached
 };
 
+// Revision 2: a train's structure is the server's alone (step 3 of
+// docs/net-protocol-v2.md, "State ownership" 5). A client whose train meets
+// another one it would couple to holds it at the buffers and asks
+// (CouplingAsk); a player's cut is asked too (CutAsk). The server checks the
+// asker may, that the trains are as he saw them (their structure versions)
+// and that their ends are close, makes it and tells everyone, the asker
+// too, as before (the couple / uncouple packages, then the new structures);
+// or it answers StructureRefused. A coupler that breaks is no ask: the
+// train's owner's simulation broke it, and it tells the cut as it did.
+struct CouplingAsk {
+    TrainId train = TrainId::none; // the asker's
+    TrainId other = TrainId::none; // the train it met
+    bool front = false;            // the asker's end that met: its front
+    bool other_front = false;      // the other's end that met: its front
+    std::uint64_t version{};       // the structures the asker saw (0: not known)
+    std::uint64_t other_version{};
+};
+
+struct CutAsk {
+    TrainId train = TrainId::none;
+    std::uint32_t car{};      // cut before this car (1 .. cars - 1), front first
+    bool front_part = false;  // the part that leaves (a train of its own): the cars before the cut, else those from it
+    bool close_cocks = false; // the end cocks at the cut closed first (Train::uncouple)
+    bool keep_open = false;   // the couplers held open till the parts are apart
+    std::uint64_t version{};  // the structure the asker saw (0: not known)
+};
+
+enum class StructureRefusal : std::uint32_t {
+    other = 0,
+    not_yours = 1, // the asker neither owns the train nor is of its crew
+    no_train = 2,  // a train named is not (any more)
+    changed = 3,   // a train's cars changed since the asker saw them
+    too_far = 4,   // the ends are not close on the server's track
+    same = 5,      // the train met itself, or they are one train already
+    no_cut = 6,    // no coupling there (the first car, past the last)
+    moving = 7,    // the train is moving: stop it to uncouple
+};
+
+struct StructureRefused {
+    MessageType asked = MessageType::coupling_ask; // which ask
+    TrainId train = TrainId::none;                 // the asker's train
+    StructureRefusal reason = StructureRefusal::other;
+    std::string text; // the server's words
+};
+
 // A caller's calls: one every radio_call_interval s at most, the server
 // drops the rest; the client offers the next one a second later still
 // (RTS's call tone is 4.3 s long).
@@ -198,6 +263,9 @@ inline constexpr double radio_call_interval = 4.0;
 [[nodiscard]] Bytes encode(const StructureDigest& m);
 [[nodiscard]] Bytes encode(const StructureAsk& m);
 [[nodiscard]] Bytes encode(const RadioCall& m);
+[[nodiscard]] Bytes encode(const CouplingAsk& m);
+[[nodiscard]] Bytes encode(const CutAsk& m);
+[[nodiscard]] Bytes encode(const StructureRefused& m);
 
 [[nodiscard]] std::optional<Hello> decode_hello(ByteView body);
 [[nodiscard]] std::optional<Welcome> decode_welcome(ByteView body);
@@ -211,6 +279,9 @@ inline constexpr double radio_call_interval = 4.0;
 [[nodiscard]] std::optional<StructureDigest> decode_structure_digest(ByteView body);
 [[nodiscard]] std::optional<StructureAsk> decode_structure_ask(ByteView body);
 [[nodiscard]] std::optional<RadioCall> decode_radio_call(ByteView body);
+[[nodiscard]] std::optional<CouplingAsk> decode_coupling_ask(ByteView body);
+[[nodiscard]] std::optional<CutAsk> decode_cut_ask(ByteView body);
+[[nodiscard]] std::optional<StructureRefused> decode_structure_refused(ByteView body);
 
 // A whole frame of a message (frames.hpp).
 template <class M>

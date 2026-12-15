@@ -260,10 +260,15 @@ struct Texture {
                                    const std::uint32_t width, const std::uint32_t height, const std::uint32_t layers,
                                    const WGPUTextureViewDimension dimension) {
     Texture result{.width = width, .height = height, .layers = layers};
+    // OpenGL: an array of one layer, or of six of a square, would be made
+    // 2D or a cube (texture_kinds_by_layers): a layer more, never viewed.
+    const bool taken_for_another = layers == 1 || (layers % 6 == 0 && width == height);
+    const std::uint32_t made_layers =
+        texture_kinds_by_layers() && dimension == WGPUTextureViewDimension_2DArray && taken_for_another ? layers + 1 : layers;
     const WGPUTextureDescriptor descriptor{
         .usage = usage,
         .dimension = WGPUTextureDimension_2D,
-        .size = {.width = width, .height = height, .depthOrArrayLayers = layers},
+        .size = {.width = width, .height = height, .depthOrArrayLayers = made_layers},
         .format = format,
         .mipLevelCount = 1,
         .sampleCount = 1,
@@ -1178,8 +1183,10 @@ struct SceneEffects::Impl {
             ao.release();
             ray_mask.release();
             ray_raw.release();
+            // OpenGL (texture_kinds_by_layers): made an array, as it is bound
+            // (ao_array); its 2D view is bound only with the occlusion real.
             ao = make_texture(device, ao_format, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, 1, 1, 1,
-                              WGPUTextureViewDimension_2D);
+                              texture_kinds_by_layers() ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D);
             make_ao_array();
             const float one = 1.0f;
             if (ao.texture) {
@@ -1955,7 +1962,11 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
     impl.blur_low = make_compute(device, impl.blur_layout, header + detail::shader_code("effects/gtao_blur"), "blur",
                                  {{.key = name("scale"), .value = 2.0}, {.key = name("reach"), .value = 1.0}});
     impl.cluster = make_compute(device, impl.cluster_layout, header + detail::shader_code("effects/light_clusters"), "assign");
-    impl.prefilter = make_compute(device, impl.prefilter_layout, header + detail::shader_code("effects/prefilter"), "prefilter");
+    // Read depth with textureLoad, which wgpu's GLSL cannot (OpenGL: the
+    // experimental path not possible, experimental_path_possible): left
+    // unmade there, as the sun's shadow cache's unwrap and check below.
+    const bool depth_loads = experimental_path_possible();
+    if (depth_loads) impl.prefilter = make_compute(device, impl.prefilter_layout, header + detail::shader_code("effects/prefilter"), "prefilter");
 
     {
         // The sun's shadow cache: the unwrap (its offsets, the cache's
@@ -1973,7 +1984,7 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
         impl.unwrap_layout = wgpuDeviceCreateBindGroupLayout(device, &descriptor);
         const WGPUPipelineLayoutDescriptor with{.bindGroupLayoutCount = 1, .bindGroupLayouts = &impl.unwrap_layout};
         const auto unwrap_layout = wgpuDeviceCreatePipelineLayout(device, &with);
-        impl.unwrap = make_full_pipeline(device, unwrap_layout, detail::shader_code("effects/shadow_cache_still"), "fs_unwrap");
+        if (depth_loads) impl.unwrap = make_full_pipeline(device, unwrap_layout, detail::shader_code("effects/shadow_cache_still"), "fs_unwrap");
         wgpuPipelineLayoutRelease(unwrap_layout);
         const WGPUPipelineLayoutDescriptor none{.bindGroupLayoutCount = 0, .bindGroupLayouts = nullptr};
         const auto far_layout = wgpuDeviceCreatePipelineLayout(device, &none);
@@ -1995,7 +2006,7 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
         entries[2].buffer.type = WGPUBufferBindingType_Storage;
         const WGPUBindGroupLayoutDescriptor descriptor{.entryCount = entries.size(), .entries = entries.data()};
         impl.check_layout = wgpuDeviceCreateBindGroupLayout(device, &descriptor);
-        impl.check = make_compute(device, impl.check_layout, detail::shader_code("effects/shadow_cache_check"), "compare");
+        if (depth_loads) impl.check = make_compute(device, impl.check_layout, detail::shader_code("effects/shadow_cache_check"), "compare");
         impl.check_counts = make_buffer(device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc, 8 * sizeof(std::uint32_t));
     }
 
@@ -2971,7 +2982,7 @@ void SceneEffects::Impl::record_camera(const WGPUCommandEncoder encoder, const D
             wgpuComputePassEncoderRelease(compute);
         };
         // The sun's shadows by rays: a ray a pixel from the pre-pass's depth.
-        if (frame.flags[1] != 0u && prefilter_group) {
+        if (frame.flags[1] != 0u && prefilter_group && prefilter) {
             // The view depth's levels, then GTAO: one pass (its time the two's).
             const auto writes = compute_pass_timestamps(GpuPass::occlusion);
             const WGPUComputePassDescriptor compute_descriptor{.timestampWrites = writes ? &*writes : nullptr};

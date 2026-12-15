@@ -16,6 +16,9 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::structure_digest: return "structure_digest";
     case MessageType::structure_ask: return "structure_ask";
     case MessageType::radio_call: return "radio_call";
+    case MessageType::coupling_ask: return "coupling_ask";
+    case MessageType::cut_ask: return "cut_ask";
+    case MessageType::structure_refused: return "structure_refused";
     }
     return {};
 }
@@ -210,11 +213,15 @@ std::optional<Pong> decode_pong(const ByteView body) {
     return done(r, m);
 }
 
-// Legacy: 1 the package id, 2 its body.
+// Legacy: 1 the package id, 2 its body, 3 the stamp's train, 4 its version.
 Bytes encode(const Legacy& m) {
     Writer w;
     w.uint(1, m.id);
     if (!m.body.empty()) w.bytes(2, m.body);
+    if (m.stamp.version != 0) {
+        w.uint(3, m.stamp.train);
+        w.uint(4, m.stamp.version);
+    }
     return w.take();
 }
 
@@ -232,6 +239,13 @@ std::optional<Legacy> decode_legacy(const ByteView body) {
             break;
         }
         case 2: m.body = r.bytes(); break;
+        case 3: {
+            const auto train = r.uint();
+            if (train > 0xFFFFFFFFu) return std::nullopt;
+            m.stamp.train = static_cast<std::uint32_t>(train);
+            break;
+        }
+        case 4: m.stamp.version = r.uint(); break;
         default: break;
         }
     }
@@ -385,6 +399,91 @@ std::optional<RadioCall> decode_radio_call(const ByteView body) {
         case 11: m.distance = static_cast<std::uint32_t>(r.uint()); break;
         case 12: m.echo = r.boolean(); break;
         case 13: m.heard = static_cast<std::uint32_t>(r.uint()); break;
+        default: break;
+        }
+    }
+    return done(r, std::move(m));
+}
+
+// CouplingAsk: 1 train, 2 other, 3 front, 4 other's front, 5 version,
+// 6 other's version.
+Bytes encode(const CouplingAsk& m) {
+    Writer w;
+    w.uint_if(1, value(m.train));
+    w.uint_if(2, value(m.other));
+    if (m.front) w.boolean(3, true);
+    if (m.other_front) w.boolean(4, true);
+    w.uint_if(5, m.version);
+    w.uint_if(6, m.other_version);
+    return w.take();
+}
+
+std::optional<CouplingAsk> decode_coupling_ask(const ByteView body) {
+    CouplingAsk m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.train = static_cast<TrainId>(r.uint()); break;
+        case 2: m.other = static_cast<TrainId>(r.uint()); break;
+        case 3: m.front = r.boolean(); break;
+        case 4: m.other_front = r.boolean(); break;
+        case 5: m.version = r.uint(); break;
+        case 6: m.other_version = r.uint(); break;
+        default: break;
+        }
+    }
+    return done(r, std::move(m));
+}
+
+// CutAsk: 1 train, 2 car, 3 front part, 4 close cocks, 5 keep open,
+// 6 version.
+Bytes encode(const CutAsk& m) {
+    Writer w;
+    w.uint_if(1, value(m.train));
+    w.uint_if(2, m.car);
+    if (m.front_part) w.boolean(3, true);
+    if (m.close_cocks) w.boolean(4, true);
+    if (m.keep_open) w.boolean(5, true);
+    w.uint_if(6, m.version);
+    return w.take();
+}
+
+std::optional<CutAsk> decode_cut_ask(const ByteView body) {
+    CutAsk m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.train = static_cast<TrainId>(r.uint()); break;
+        case 2: m.car = static_cast<std::uint32_t>(r.uint()); break;
+        case 3: m.front_part = r.boolean(); break;
+        case 4: m.close_cocks = r.boolean(); break;
+        case 5: m.keep_open = r.boolean(); break;
+        case 6: m.version = r.uint(); break;
+        default: break;
+        }
+    }
+    return done(r, std::move(m));
+}
+
+// StructureRefused: 1 the ask's message type, 2 train, 3 reason, 4 text.
+Bytes encode(const StructureRefused& m) {
+    Writer w;
+    w.uint(1, static_cast<std::uint64_t>(m.asked));
+    w.uint_if(2, value(m.train));
+    w.uint_if(3, static_cast<std::uint64_t>(m.reason));
+    w.text_if(4, m.text);
+    return w.take();
+}
+
+std::optional<StructureRefused> decode_structure_refused(const ByteView body) {
+    StructureRefused m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.asked = static_cast<MessageType>(static_cast<std::uint32_t>(r.uint())); break;
+        case 2: m.train = static_cast<TrainId>(r.uint()); break;
+        case 3: m.reason = static_cast<StructureRefusal>(static_cast<std::uint32_t>(r.uint())); break;
+        case 4: m.text = r.text(); break;
         default: break;
         }
     }

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -557,8 +558,98 @@ void test_mechanics_state() {
 
 } // namespace
 
+// A pusher closes its gap and pushes a preloaded piston; a valve opened by
+// the travel between them; a spring that engages at a travel. Each at its
+// force balance in closed form.
+void test_contact() {
+    const double area = circle_area(0.05);
+    for (const double force : {40.0, 80.0, 160.0}) {
+        Network net;
+        const auto supply = net.add_atmosphere(standard_atmosphere + force / area);
+        const auto air = net.add_atmosphere();
+        const auto box = net.add_volume(1.0 * litre, standard_atmosphere);
+        PistonDef pusher;
+        pusher.faces = {{supply, area}, {air, -area}};
+        pusher.spring_rate = 10000.0;
+        pusher.damping = 300.0;
+        pusher.max = 0.02;
+        PistonDef pushed;
+        pushed.springs = {{.rate = 20000.0, .preload = 50.0, .from = 0.0}};
+        pushed.damping = 300.0;
+        pushed.max = 0.02;
+        const auto a = net.add_piston(pusher);
+        const auto b = net.add_piston(pushed);
+        net.add_contact(a, b, 0.005);
+        const auto valve = net.add_valve(box, air, OrificeDef::bore(1.0 * millimetre, 0.7), a, 0.0049, 1000.0, 1.0, b);
+        PistonDef staged;
+        staged.faces = {{supply, area}, {air, -area}};
+        staged.spring_rate = 5000.0;
+        staged.springs = {{.rate = 10000.0, .preload = 20.0, .from = 0.004}};
+        staged.damping = 300.0;
+        staged.max = 0.05;
+        const auto c = net.add_piston(staged);
+        for (int i = 0; i < 400; ++i) net.advance(0.05);
+        // Alone below 50 N; against the held piston to 100 N; then both:
+        // F = 10000·xa + 50 + 20000·(xa − 0.005).
+        const double xa = force < 50.0 ? force / 10000.0 : force < 100.0 ? 0.005 : (force + 50.0) / 30000.0;
+        const double xb = (std::max)(0.0, xa - 0.005);
+        // 5000·x up to 4 mm (20 N), then 15000·x − 20.
+        const double xc = force / 5000.0 < 0.004 ? force / 5000.0 : (force + 20.0) / 15000.0;
+        const double open = std::clamp((xa - xb - 0.0049) * 1000.0, 0.0, 1.0);
+        std::cerr << "  contact at " << force << " N: pusher " << net.piston_position(a) * 1000.0 << " mm (" << xa * 1000.0 << "), pushed "
+                  << net.piston_position(b) * 1000.0 << " mm (" << xb * 1000.0 << "), valve " << net.opening(valve) << " (" << open
+                  << "), staged spring " << net.piston_position(c) * 1000.0 << " mm (" << xc * 1000.0 << ")" << std::endl;
+        check(std::abs(net.piston_position(a) - xa) < 2e-6 && std::abs(net.piston_position(b) - xb) < 2e-6,
+              "a pusher and the piston it pushes settle at their joint balance");
+        check(std::abs(net.opening(valve) - open) < 3e-3, "a valve opens by the travel between two pistons");
+        check(std::abs(net.piston_position(c) - xc) < 2e-6, "a spring engages at its travel");
+    }
+}
+
+// A joint's obstruction (LineDef::obstruction, the hoses' wear): R·q/(1 +
+// |q|/q0) holds back the small flows of leaks and gives way to big ones
+// (R·q0 at most).
+double obstructed_flow(const double dp, const double resistance) {
+    Network net;
+    const double p = from_kgf(5.0);
+    const auto pipe = net.add_pipe(PipeDef{.diameter = 0.0343, .length = 2.0, .cell = 1.0}, p);
+    const auto in = net.add_atmosphere(p + dp);
+    const auto out = net.add_atmosphere(p);
+    const auto joint = net.add_line(in, pipe.cells.front(), LineDef{.segments = {{0.5 * pipe.cell_length, 0.0343, 0.045e-3}}});
+    net.add_line(pipe.cells.back(), out, LineDef{.segments = {{0.5 * pipe.cell_length, 0.0343, 0.045e-3}}});
+    net.set_obstruction(joint, resistance, 2.91e-3);
+    for (double time = 0.0; time < 20.0; time += 0.05) net.advance(0.05);
+    return net.flow(joint);
+}
+
+void test_obstruction() {
+    const double r = 84150.0;
+    // A leak's 100 Pa: R·q/(1 + q/q0) = Δp gives q = Δp/(R − Δp/q0), 2.0 g/s.
+    const double small_free = obstructed_flow(100.0, 0.0), small = obstructed_flow(100.0, r);
+    const double expected = 100.0 / (r - 100.0 / 2.91e-3);
+    std::printf("obstruction: 100 Pa %.2f g/s (%.2f expected, %.1f g/s without); ", small * 1e3, expected * 1e3, small_free * 1e3);
+    check(std::abs(small - expected) < 0.15 * expected, "an obstruction holds a leak's flow to dp/(R - dp/q0)");
+    check(small_free > 5.0 * small, "without it the same drop passes much more");
+    // A charge's 5 kPa: it takes at most R·q0 (245 Pa) of the drop.
+    const double big_free = obstructed_flow(5000.0, 0.0), big = obstructed_flow(5000.0, r);
+    std::printf("5 kPa %.0f g/s (%.0f without)\n", big * 1e3, big_free * 1e3);
+    check(big > 0.9 * big_free && big < big_free, "an obstruction gives way to a big flow");
+    // The setter wakes the network only on a change, and only lines take one.
+    Network net;
+    const auto a = net.add_volume(0.01, from_kgf(5.0));
+    const auto b = net.add_volume(0.01, from_kgf(4.0));
+    bool threw = false;
+    try {
+        net.set_obstruction(net.add_orifice(a, b, OrificeDef::bore(0.001)), r, 2.91e-3);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    check(threw, "an obstruction only on a line");
+}
+
 int main() {
     test_orifice();
+    test_obstruction();
     test_blowdown();
     conservation_run(true);
     test_wave();
@@ -571,6 +662,7 @@ int main() {
     test_reducing_valve();
     test_selector_and_check();
     test_mechanics_state();
+    test_contact();
     if (failures) {
         std::cerr << failures << " pneumatics checks failed" << std::endl;
         return 1;

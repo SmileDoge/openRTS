@@ -202,8 +202,10 @@ little and keeps every fault of two authorities.
 ## State ownership (decided 2026-12-13)
 
 Requirements for the server's simulation, from step 3 on; the threaded
-tick of step 4 rests on them. None of them is met yet: the server's tick
-changes trains, cars and the infrastructure from wherever it stands.
+tick of step 4 rests on them. Where they stand (2026-12-14): the trains'
+junction writes (6) and the order of the trains' step (4) are done (step 3,
+first part); the rest of the tick still changes trains, cars and the
+infrastructure from wherever it stands.
 
 1. **One owner per mutable object.** Every object that changes (a train,
    its cars, a switch, a signal, a route, a section's occupancy, a
@@ -248,26 +250,101 @@ user's PC).
 3. All motion on the server: the driver's client sends its hands, moves
    them at once and draws its own train smoothly from the server's state;
    couplings, contacts, nobody's cars and handovers on the server (6–8). It
-   grows from what works: the server runs trains already
-   (`--server-runs-trains`, the engineer of v0.71.0).
+   grows from what works: the server runs trains already (the engineer of
+   v0.71.0; the server program's default since 2026-12-14).
 
-   Done when (none of it done yet; the first three moved here from step 1):
+   Done when (the first three moved here from step 1):
    - every mutable object has one owner, and the server's tick changes
      another owner's objects only by commands applied in their phase
-     ("State ownership", 1–3);
+     ("State ownership", 1–3) - *done 2026-12-14 for what the tick has*:
+     a train's step writes only its own cars (its DLLs too: their host is
+     its); the junctions are written in their phase after the trains
+     (below); the dispatcher's waiting points from traffic are passed
+     after every train's orders, by the trains' ids, and the dispatcher
+     and the signals step apart from the trains; the substations' loads are
+     summed as integers; meetings and couplings change two trains only in
+     the world's first phase, coupler breaks only in its fifth (after the
+     physics, from the last train back), each by the server; players'
+     packages are applied between ticks (the inputs), each checked for its
+     writer. The islands on threads and mods' commands are step 4's;
    - a test steps the same world with its independent islands in shuffled
-     orders and gets the same state, bit for bit ("State ownership", 4);
+     orders and gets the same state, bit for bit ("State ownership", 4) -
+     *done 2026-12-14*: `tests/world_order_test.cpp` steps a passing loop
+     as given, backwards and shuffled and compares the junctions after
+     every step and the trains' saved state at the end; it fails with the
+     old order (a switch left free under a train following another 25 m
+     behind);
    - the infrastructure is written only in its own phase, never from the
-     trains' steps ("State ownership", 6);
+     trains' steps ("State ownership", 6) - *done 2026-12-14 for the
+     junctions*: a train's step queues its occupations, releases, holds
+     and run-throughs (`JunctionWrite`), `step_physics` applies them after
+     the last train, releases before occupations, by the trains' ids
+     (`apply_junction_writes`); the train counts its tail's ClearanceDist
+     itself, and its own walks see its queued run-throughs; the track
+     counts writes made while the trains step (`writes_while_trains_step`,
+     the test's check: none). The line's substation loads are summed as
+     integers and its burns given by train, whatever the order the trains
+     were applied in. Still written from the train's step: nothing of the
+     track; the signals and the dispatcher step apart from the trains' step.
+     A junction keeps the trains on it (`JunctionState::occupants`): a
+     train letting it go leaves it occupied, and its switch where it lies,
+     while another is still on it (before: a train following another
+     closer than ClearanceDist stood on a free switch that could be thrown
+     under it; `tests/junction_occupancy_test.cpp` reproduces it). A
+     stop-gap until the native signalling's `OccupancyBuilder`; trains no
+     longer in the world are forgotten each step (`keep_occupants`);
    - couplings and cuts are made on the server and move cars between
      islands keeping their lasting numbers and state; the clients no
-     longer change trains' structure ("State ownership", 5);
-   - per-car packages carry the structure's version; cargo has its writer;
+     longer change trains' structure ("State ownership", 5) - *done
+     2026-12-14 for players' couplings and cuts* (revision 2, `net.md`,
+     "Couplings and cuts by the server"): the client asks
+     (`coupling_ask`, `cut_ask`), the server checks the crew, the
+     structure versions and the distance, makes it and tells everyone,
+     the asker too, or refuses with why (`structure_refused`). Since
+     2026-12-14 the server's trains meet players' trains in its step (held
+     at them, the pushes sent to their owners, `net.md`, the pusher; a
+     coupling with one is still asked by the player's client), and the
+     trains it steps itself are no longer moved a second time by the
+     players' trains' extrapolation (they went twice as far as their
+     speed). A broken coupler of a train the server steps is cut by the
+     server (`net.md`, "Every motion on the server"); of a train its
+     player's openRTS runs (`--client-runs-trains`, or chosen in the
+     train's menu) still on that computer;
+   - per-car packages carry the structure's version - *done 2026-12-14*
+     (`net.md`, "Stamped per-car packages": the `legacy` envelope's
+     stamp, the version the client's cars match, dropped on the server
+     when the train's cars changed since); cargo has its writer - *done
+     2026-12-14*: its crew, anyone for nobody's cars, a console (`net.md`,
+     "One writer per train");
    - all motion on the server for every train, the driver's client sending
-     its hands; the bots measure it over a slow link.
+     its hands; the bots measure it over a slow link - *done 2026-12-14*:
+     the server program runs the trains it gives openRTS players by
+     default, its TRAFFIC, and nobody's cars (asleep till moved; a push or
+     a train running in moves them); coupler breaks and derailments of the
+     trains it steps are its own and told to everyone; the trains it runs
+     keep their state for placements and go on from a kept one (`net.md`,
+     "Every motion on the server"). The bots drive (`--drive`): 8 engineers
+     through 40 ms ± 20 ms in `openrts.server`, and on Kuban 6 ЭД9М of 4 cars the
+     server ran (their DLLs in its host) with 6 bot engineers through
+     60 ms ± 30 ms (a round trip of 155–172 ms): all at their controls for
+     50 s, about 10 hands a second each, some 25 cabs a second each back,
+     their places, none lost; the server late once, 500 ms, as it took the
+     six trains (their DLL hosts starting). The trains stood: the hands
+     were on no control. Still on a
+     player's computer: a train its player's openRTS runs by choice, an RTS
+     player's, and every train when the server has no content. Not done
+     here: the driver's client moving its controls at once and drawing its
+     own train smoothly from the server's state is the engineer's of
+     v0.71.0, not measured on a slow link (the bots do not draw).
 4. The threaded tick: islands on a job system, the phases, sleeping trains,
    one Luau VM per train; one server core for the listen and the dedicated
-   server.
+   server. Mods are one more source of commands: they read the tick's
+   snapshot in a mods' slot at the start of the inputs phase; their
+   commands are applied in their phases after the console's, the
+   dispatchers' and the players' of the same tick (the first applied wins
+   between sources, the latest within one), each checked for rights,
+   staleness (the snapshot's versions) and conflicts (`mods-api.md`
+   §2.4–2.5, decided 2026-12-14).
 5. Switches, logins, roles, checks, transport, tooling (9–13, 15), in the
    order the games show they are needed.
 

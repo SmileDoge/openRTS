@@ -23,6 +23,8 @@
 #include <thread>
 #include <vector>
 
+#include <zlib.h>
+
 #include <openrts/formats/cargo.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
@@ -2219,6 +2221,123 @@ void bots_over_a_slow_link() {
     done = true;
     pump.join();
     tcp.stop();
+}
+
+// Bots as engineers of trains the server runs (protocol v2 step 3, every
+// motion on the server), through a slow link: each is given a train, sits
+// at its controls, sends its hands; the server's tick is measured, its
+// places come back, nothing is refused and nobody is lost. (The test cars
+// have no DLLs: the hands go the whole way to the server and do nothing;
+// a run with engines: openrts-bots --drive against a server with content.)
+void bots_drive_server_trains() {
+    auto network = simulation::straight_test_track(4000.0);
+    const auto car = car_definition();
+    server::TcpServer tcp;
+    tcp.set_protocol(2);
+    std::string error;
+    if (!tcp.listen(0, error, true)) {
+        check(false, "bots drive: listen: " + error);
+        return;
+    }
+    constexpr std::size_t count = 8;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 2);
+    options.counts = {20, 0, 0, 0};
+    options.protocol = 2;
+    options.server_runs_trains = true;
+    server::GameServer game(tcp, options, *network, nullptr);
+    // No route's files: the server runs trains with content only.
+    core::Vfs vfs;
+    game.set_content(&vfs, {}, nullptr);
+    std::atomic<bool> done = false;
+    std::atomic<std::size_t> given = 0, run_here = 0;
+    std::atomic<std::uint32_t> refused = 0;
+    std::atomic<double> worst_tick_ms = 0.0;
+    std::thread pump([&] {
+        const auto start = std::chrono::steady_clock::now();
+        std::set<std::string> served;
+        while (!done) {
+            for (auto& e : tcp.take_events()) {
+                if (e.kind == server::NetEvent::Kind::connected) game.connected(e.connection, e.address);
+                if (e.kind == server::NetEvent::Kind::package) game.received(e.connection, e.id, e.body, {.train = e.stamp_train, .version = e.stamp_version});
+                if (e.kind == server::NetEvent::Kind::message) game.received_message(e.connection, e.type, e.body);
+                if (e.kind == server::NetEvent::Kind::closed) game.closed(e.connection);
+            }
+            // Each openRTS bot in the game given a train of its own.
+            std::uint32_t told = 0;
+            for (const auto& u : game.users()) {
+                told += u.refused;
+                if (!u.connected || !u.openrts || served.contains(u.nick)) continue;
+                std::string why;
+                const auto id = game.add_train(new_train(car, 1, 100.0 + 120.0 * static_cast<double>(served.size()), 200 + served.size()), why);
+                if (id && game.assign(*id, u.nick, why)) {
+                    served.insert(u.nick);
+                    given = served.size();
+                    run_here = run_here + (game.server_runs(*id) ? 1 : 0);
+                }
+            }
+            refused = told;
+            const auto before = std::chrono::steady_clock::now();
+            game.tick(std::chrono::duration<double>(before - start).count());
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
+            if (ms > worst_tick_ms) worst_tick_ms = ms;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
+    net::LinkProxy link;
+    const bool linked = link.start({.target = "127.0.0.1:" + std::to_string(tcp.port()), .delay_ms = 40, .jitter_ms = 20}, error);
+    check(linked, "bots drive: the slow link: " + error);
+    if (linked) {
+        net::BotSwarm swarm(
+            {.address = "127.0.0.1:" + std::to_string(link.port()), .prefix = "eng", .count = count, .drive = true, .hand_every_ms = 100});
+        swarm.start();
+        auto r = swarm.report();
+        const auto wait = [&](const auto& done_when, const int seconds) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+            while (std::chrono::steady_clock::now() < until) {
+                swarm.step();
+                r = swarm.report();
+                if (done_when()) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return false;
+        };
+        check(wait([&] { return r.driving == count; }, 10) && given == count && run_here == count,
+              "bots drive: each given a train the server runs, at its controls (" + std::to_string(r.driving) + " of " +
+                  std::to_string(count) + "; given " + std::to_string(given.load()) + ", run by the server " + std::to_string(run_here.load()) + ")");
+        const auto hands_before = r.hands;
+        worst_tick_ms = 0.0;
+        // Three seconds of hands at 10 a second each.
+        wait([] { return false; }, 3);
+        check(r.hands >= hands_before + count * 20, "bots drive: their hands sent (" + std::to_string(r.hands - hands_before) + ")");
+        check(r.own_places >= count, "bots drive: their trains' places came back (" + std::to_string(r.own_places) + ")");
+        check(refused == 0, "bots drive: nothing they sent refused");
+        check(r.gone == 0 && r.failed == 0 && r.ping_median_ms >= 0.0 && r.ping_worst_ms < 1000.0,
+              "bots drive: none lost, pings " + std::to_string(r.ping_median_ms) + " ms median, " + std::to_string(r.ping_worst_ms) + " worst");
+        std::cerr << "  bots drive: " << count << " engineers through 40+-20 ms, server tick worst " << worst_tick_ms.load() << " ms, hands "
+                  << (r.hands - hands_before) << ", places " << r.own_places << ", ping median " << r.ping_median_ms << " ms\n";
+        check(worst_tick_ms < 250.0, "bots drive: the server's tick under 250 ms at worst (" + std::to_string(worst_tick_ms.load()) + ")");
+        swarm.stop();
+        link.stop();
+    }
+    done = true;
+    pump.join();
+    tcp.stop();
+    // The trains it runs keep their own state for placements (every 30 s,
+    // the first at once): its cars by uid and their state.
+    std::size_t kept = 0;
+    for (const auto& s : game.standing_trains()) {
+        if (s.own_state.size() < 4) continue;
+        std::uint32_t size = 0;
+        std::memcpy(&size, s.own_state.data(), 4);
+        std::string text(size, '\0');
+        uLongf length = size;
+        if (uncompress(reinterpret_cast<Bytef*>(text.data()), &length, s.own_state.data() + 4, static_cast<uLong>(s.own_state.size() - 4)) == Z_OK &&
+            text.rfind("cars=", 0) == 0 && text.find("\nstate=") != std::string::npos)
+            ++kept;
+    }
+    check(kept == count, "bots drive: each train the server ran kept its own state (" + std::to_string(kept) + ")");
 }
 
 // The positions by UDP (experimental, net/datagram.hpp): on the loopback
@@ -4663,7 +4782,6 @@ void industry() {
         game.received(c, P(Package::snapshot), {});
         rec.out[c].clear();
     }
-    check(game.assign(1, "Bob", error), "industry: Bob drives it: " + error);
     const auto& stats = game.industry();
     const auto record = [&](const std::string& nick) {
         const auto found = stats.players().find(nick);
@@ -4673,7 +4791,8 @@ void industry() {
     check(coal != nullptr, "industry: RTS's coal");
     if (!coal) return;
 
-    // Alice pours 60 t of coal into the first car, in two messages.
+    // Alice pours 60 t of coal into the first car, in two messages, while
+    // the cars are nobody's (anyone loads those).
     net::OpenrtsCarCargo cargo{.train = 1, .car = 0};
     cargo.loads.push_back({.cargo = coal->code, .area = 1, .volume = 20.0f, .mass = 20000.0f});
     game.received(1, P(Package::car_cargo), net::encode_openrts_car_cargo(cargo));
@@ -4682,6 +4801,15 @@ void industry() {
     auto alice = record("Alice");
     check(std::abs(alice.loaded_kg - 60000.0) < 1.0 && alice.cars_loaded == 1 && alice.cargo.contains("coal"),
           "industry: Alice loaded 60 t of coal into one car");
+    check(game.assign(1, "Bob", error), "industry: Bob drives it: " + error);
+    // Bob's now: Alice's cargo for it refused (step 3, its crew loads it).
+    {
+        net::OpenrtsCarCargo more{.train = 1, .car = 1};
+        more.loads.push_back({.cargo = coal->code, .area = 1, .volume = 20.0f, .mass = 20000.0f});
+        game.received(1, P(Package::car_cargo), net::encode_openrts_car_cargo(more));
+        check(record("Alice").cars_loaded == 1 && game.train_cargo(1).size() == 2 && game.train_cargo(1)[1].empty(),
+              "industry: Alice's cargo into Bob's train refused");
+    }
 
     // Bob's positions at 10 m/s for 30 s: 300 m with 60 t.
     simulation::Train ghost({{.definition = &car}, {.definition = &car}});
@@ -4721,6 +4849,307 @@ void industry() {
 // sends its place every 0.5 s while it moves, turns, stops when told on the
 // move, takes the console's speed (0x4508), couples when allowed, and is
 // left standing once another kind.
+// A train the server steps itself (here TRAFFIC) moves by its own physics
+// alone: the players' trains' extrapolation between their places (5 s at
+// their last speed) leaves it. Until 2026-12-14 both moved it, some twice
+// as far as its speed took it.
+void own_trains_move_once() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u && game.set_kind(1, 2, error) && game.traffic_go(1, true, error),
+          "move once: a TRAFFIC train going: " + error);
+    const auto place = [&] {
+        unsigned node = 0;
+        double offset = 0.0;
+        float speed = 0.0f;
+        for (const auto& t : game.trains()) {
+            if (t.id != 1) continue;
+            (void)std::sscanf(t.where.c_str(), "node %u at %lf m", &node, &offset);
+            speed = t.speed;
+        }
+        return std::tuple{node, offset, speed};
+    };
+    for (int i = 0; i < 60; ++i) game.tick(now += 0.05);
+    const auto [node0, from, speed0] = place();
+    double by_speed = 0.0;
+    for (int i = 0; i < 20; ++i) {
+        game.tick(now += 0.05);
+        by_speed += std::abs(static_cast<double>(std::get<2>(place()))) * 0.05;
+    }
+    const auto [node1, to, speed1] = place();
+    const double moved = std::abs(to - from);
+    check(node0 == 1 && node1 == 1 && by_speed > 0.3, "move once: moving along node 1 (" + std::to_string(by_speed) + " m by its speed)");
+    check(std::abs(moved - by_speed) < 0.25 * by_speed + 0.05,
+          "move once: it moved as far as its speed took it: " + std::to_string(moved) + " m, by its speed " + std::to_string(by_speed) + " m");
+}
+
+// Nobody's cars on the server (step 3, 2026-12-14; until then walls here,
+// moved by nobody): a TRAFFIC train runs into a standing train nobody runs
+// and moves it, its places going to the players; a player's push moves
+// one; a derailment in a train the server steps is told. (A coupler break
+// is not made here: the test cars' joints stay closed under a push.)
+void nobodys_cars_on_the_server() {
+    const auto network = switch_track();
+    // `strong`: couplers and buffers that hold, locks that do not catch at
+    // these speeds (they meet as buffers: the cars pushed on, not coupled
+    // to the TRAFFIC train); else the test car's zeros (any force breaks a
+    // coupler, any hit derails).
+    const auto make_car = [](const bool strong) {
+        auto car = car_definition();
+        if (strong) {
+            car.derail_buffer_force = 1.0e8f;
+            for (auto& c : car.couplings) {
+                c.break_tension = c.break_compression = 1.0e9f;
+                c.velocity = 50.0f;
+            }
+        }
+        return car;
+    };
+    const auto strong = make_car(true);
+    const auto weak = make_car(false);
+    struct World {
+        Recorder rec;
+        std::unique_ptr<server::GameServer> game;
+        double now = 0.0;
+        std::string error;
+    };
+    const auto world = [&](World& w) {
+        server::ServerOptions options;
+        options.route_id = "testroute";
+        w.game = std::make_unique<server::GameServer>(w.rec, options, *network, nullptr);
+        w.game->tick(w.now);
+        w.game->connected(1, "127.0.0.1:1");
+        w.game->received(1, P(Package::login), login(u"Alice"));
+        take_reply(w.rec, 1);
+        w.game->received(1, P(Package::openrts_hello), net::encode_openrts_hello());
+    };
+    const auto rear_of = [](server::GameServer& game, const std::uint32_t id) {
+        double offset = -1.0;
+        for (const auto& t : game.trains()) {
+            unsigned node = 0;
+            if (t.id == id) (void)std::sscanf(t.where.c_str(), "node %u at %lf m", &node, &offset);
+        }
+        return offset;
+    };
+    const auto about = [](const std::vector<Got>& got, const std::uint16_t package, const std::uint32_t train) {
+        std::size_t n = 0;
+        for (const auto& g : got) {
+            if (g.id != package) continue;
+            net::WireReader r(g.body);
+            if (r.u32() == train) ++n;
+        }
+        return n;
+    };
+    // A TRAFFIC train going; nobody's two cars put 0.8 m ahead of it once
+    // it has its speed (too near to stop short).
+    const auto traffic_into = [&](World& w, const formats::WagonDefinition& car) -> std::uint32_t {
+        check(w.game->add_train(new_train(car, 1, 45.0, 101), w.error) == 1u && w.game->set_kind(1, 2, w.error) &&
+                  w.game->traffic_go(1, true, w.error),
+              "nobody's: a TRAFFIC train going: " + w.error);
+        for (int i = 0; i < 160; ++i) w.game->tick(w.now += 0.05);
+        const double front = rear_of(*w.game, 1) + 32.0;
+        const auto loose = w.game->add_train(new_train(car, 1, front + 0.8 + 32.0, 102), w.error);
+        check(loose.has_value(), "nobody's: two cars nobody runs just ahead: " + w.error);
+        w.game->received(1, P(Package::snapshot), {});
+        w.rec.out[1].clear();
+        return loose.value_or(0);
+    };
+    {
+        World w;
+        world(w);
+        const auto loose = traffic_into(w, strong);
+        const double before = rear_of(*w.game, loose);
+        std::vector<Got> got;
+        for (int i = 0; i < 60; ++i) {
+            w.game->tick(w.now += 0.05);
+            for (auto& g : take(w.rec, 1)) got.push_back(std::move(g));
+        }
+        const double after = rear_of(*w.game, loose);
+        check(after > before + 0.05, "nobody's: the TRAFFIC train moved the cars nobody runs (" + std::to_string(before) + " -> " +
+                                         std::to_string(after) + " m)");
+        check(about(got, P(Package::openrts_train_motion), loose) + about(got, P(Package::train_pos), loose) > 0,
+              "nobody's: their places go to the players");
+        check(rear_of(*w.game, 1) + 32.0 < after + 0.1, "nobody's: the TRAFFIC train held at them, not through them");
+    }
+    {
+        // Alice's train with nobody's ahead: her openRTS's push moves them.
+        World w;
+        world(w);
+        const auto alice = w.game->add_train(new_train(strong, 1, 45.0, 101), w.error);
+        const auto loose = w.game->add_train(new_train(strong, 1, 45.0 + 0.8 + 32.0, 102), w.error);
+        check(alice && loose && w.game->assign(*alice, "Alice", w.error), "nobody's: Alice's train behind two cars nobody runs: " + w.error);
+        w.game->received(1, P(Package::snapshot), {});
+        const double before = rear_of(*w.game, loose.value_or(0));
+        for (int i = 0; i < 40; ++i) {
+            net::WireWriter push;
+            push.u32(loose.value_or(0));
+            push.u32((102u << 18) | 1u); // its rear car
+            push.f32(2.0e5f);
+            w.game->received(1, P(Package::openrts_push), push.data());
+            w.game->tick(w.now += 0.05);
+        }
+        const double after = rear_of(*w.game, loose.value_or(0));
+        check(after > before + 0.05, "nobody's: Alice's push moved them (" + std::to_string(before) + " -> " + std::to_string(after) + " m)");
+        // Nor do her packages move or derail them: the server does.
+        net::Derail d;
+        d.train = loose.value_or(0);
+        d.derailed = {1, 0};
+        w.rec.out[1].clear();
+        w.game->received(1, P(Package::derail), net::encode_derail(d));
+        check(about(take(w.rec, 1), P(Package::derail), loose.value_or(0)) == 0, "nobody's: Alice's derail of them refused");
+    }
+    {
+        // A hit that derails (the test car's zero DerailBufferForce): told.
+        World w;
+        world(w);
+        const auto loose = traffic_into(w, weak);
+        std::vector<Got> got;
+        for (int i = 0; i < 60; ++i) {
+            w.game->tick(w.now += 0.05);
+            for (auto& g : take(w.rec, 1)) got.push_back(std::move(g));
+        }
+        check(about(got, P(Package::derail), 1) + about(got, P(Package::derail), loose) > 0,
+              "nobody's: a derailment in a train the server steps told to the players");
+    }
+}
+
+// Per-car packages stamped with the structure version their cars were
+// written for (step 3): one for the train's cars as they are taken, one
+// for its cars before a cut dropped (counted, the cargo not kept), the
+// unpublished cut too (a fresh hash of its cars); unstamped as before.
+void stamped_packages() {
+    namespace v2 = net::v2;
+    using v2::MessageType;
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.protocol = 2;
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto type = [](const MessageType m) { return static_cast<std::uint32_t>(m); };
+    game.connected(1, "127.0.0.1:1");
+    game.received_message(1, type(MessageType::hello), v2::encode(v2::Hello{.oldest = 1, .newest = v2::revision, .program = "test", .nick = "Ann"}));
+    auto made = new_train(car, 1, 80.0, 101);
+    made.cars.push_back(made.cars.back());
+    made.records.push_back(made.records.back());
+    made.records.back().uid = (101u << 18) | 2u;
+    const auto a = game.add_train(made, error);
+    check(a && game.assign(*a, "Ann", error), "stamps: Ann's train of 3 cars: " + error);
+    if (!a) return;
+    game.received(1, P(Package::snapshot), {});
+    game.tick(now += 0.1);
+    const auto version = [&]() -> std::uint64_t {
+        rec.messages[1].clear();
+        game.received_message(1, type(MessageType::structure_ask), v2::encode(v2::StructureAsk{.trains = {static_cast<v2::TrainId>(*a)}}));
+        for (const auto& m : rec.messages[1])
+            if (m.type == type(MessageType::train_structure))
+                if (const auto s = v2::decode_train_structure(m.body)) return s->version;
+        return 0;
+    };
+    const auto stale = [&] {
+        for (const auto& u : game.users())
+            if (u.nick == "Ann") return u.stale;
+        return 0xFFFFFFFFu;
+    };
+    const auto kept = [&](const std::uint32_t c) {
+        for (const auto& t : game.standing_trains())
+            if (t.id == *a) return c < t.cargo.size() && !t.cargo[c].empty();
+        return false;
+    };
+    const auto cargo = [&](const std::uint32_t c, const std::uint64_t v) {
+        net::OpenrtsCarCargo body{.train = *a, .car = c};
+        body.loads.push_back({.cargo = 1, .mass = 1000.0f});
+        game.received(1, P(Package::car_cargo), net::encode_openrts_car_cargo(body), {.train = *a, .version = v});
+    };
+    const auto v1 = version();
+    check(v1 != 0, "stamps: the train has a version");
+    cargo(0, v1);
+    check(stale() == 0 && kept(0), "stamps: one for its cars as they are taken");
+    check(game.cut(*a, 2, error), "stamps: the console cuts it before car 3: " + error);
+    game.tick(now += 0.1);
+    const auto v_cut = version();
+    check(v_cut > v1, "stamps: the cut gives the train a new version");
+    cargo(1, v1);
+    check(stale() == 1 && !kept(1), "stamps: one for its cars before the cut dropped (" + std::to_string(stale()) + ")");
+    cargo(1, v_cut);
+    check(stale() == 1 && kept(1), "stamps: one for its cars since taken");
+    cargo(0, 0);
+    check(stale() == 1, "stamps: an unstamped one taken as before");
+    // A cut not yet published: the version the same, its cars not.
+    check(game.cut(*a, 1, error), "stamps: cut again, before car 2: " + error);
+    cargo(0, v_cut);
+    check(stale() == 2, "stamps: one for its cars before an unpublished cut dropped (" + std::to_string(stale()) + ")");
+}
+
+// A train the server steps (TRAFFIC) up against a player's train: held at
+// it on the server, its pushes to the player's openRTS (openrts_push at
+// that train's rear car). Until 2026-12-14 it ran through on the server.
+void server_trains_meet_players() {
+    auto network = switch_track();
+    auto car = car_definition();
+    car.derail_buffer_force = 1.0e6f; // a touch is no collision
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    game.received(1, P(Package::openrts_hello), net::encode_openrts_hello());
+    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u && game.set_kind(1, 2, error) && game.traffic_go(1, true, error),
+          "meet: a TRAFFIC train going: " + error);
+    const auto rear_of = [&](const std::uint32_t id) {
+        double offset = -1.0;
+        for (const auto& t : game.trains()) {
+            unsigned node = 0;
+            if (t.id == id) (void)std::sscanf(t.where.c_str(), "node %u at %lf m", &node, &offset);
+        }
+        return offset;
+    };
+    for (int i = 0; i < 160; ++i) game.tick(now += 0.05);
+    // Its front 32 m ahead of its rear; Alice's train 0.8 m ahead of that,
+    // too near for its driver to stop short of it at its speed.
+    const double front = rear_of(1) + 32.0;
+    const auto alice = game.add_train(new_train(car, 1, front + 0.8 + 32.0, 102), error);
+    check(alice && game.assign(*alice, "Alice", error), "meet: Alice's train just ahead: " + error);
+    const std::uint32_t id = alice ? *alice : 0;
+    game.received(1, P(Package::snapshot), {});
+    rec.out[1].clear();
+    std::size_t pushes = 0;
+    bool at_rear = true;
+    for (int i = 0; i < 60; ++i) {
+        game.tick(now += 0.05);
+        for (const auto& g : take(rec, 1)) {
+            if (g.id != P(Package::openrts_push)) continue;
+            net::WireReader r(g.body);
+            const auto train = r.u32();
+            const auto uid = r.u32();
+            const float force = r.f32();
+            if (train != id || force <= 0.0f) continue;
+            ++pushes;
+            at_rear = at_rear && uid == ((102u << 18) | 1u);
+        }
+    }
+    check(pushes > 0 && at_rear, "meet: Alice's openRTS gets the pushes at her train's rear car (" + std::to_string(pushes) + ")");
+    check(rear_of(1) + 32.0 < rear_of(id) + 0.1, "meet: the TRAFFIC train held at Alice's, not through it (" + std::to_string(rear_of(1) + 32.0) +
+                                                    " m, hers from " + std::to_string(rear_of(id)) + " m)");
+}
+
 void traffic() {
     auto network = switch_track();
     const auto car = car_definition();
@@ -5312,6 +5741,185 @@ void server_runs_given_back(const std::filesystem::path& root) {
     check(game.assign(*id, "Alice", error) && !game.server_runs(*id), "server runs: given again, still her openRTS's: " + error);
 }
 
+// Protocol v2 revision 2 (step 3 of docs/net-protocol-v2.md): couplings and
+// cuts asked of the server, which alone makes them and tells everyone, the
+// asker too; refused with why (not his train, changed since, too far, no
+// coupling there); an older revision's asks left.
+void structure_asks() {
+    namespace v2 = net::v2;
+    using v2::MessageType;
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.protocol = 2;
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto type = [](const MessageType m) { return static_cast<std::uint32_t>(m); };
+    const auto take_messages = [&](const server::ConnectionId c, const MessageType m) {
+        std::vector<v2::Message> got;
+        for (auto& message : rec.messages[c])
+            if (message.type == static_cast<std::uint32_t>(m)) got.push_back(std::move(message));
+        rec.messages[c].clear();
+        return got;
+    };
+    const auto join = [&](const server::ConnectionId c, const std::string& nick, const std::uint32_t newest) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received_message(c, type(MessageType::hello), v2::encode(v2::Hello{.oldest = 1, .newest = newest, .program = "test", .nick = nick}));
+    };
+    join(1, "Ann", v2::revision);
+    join(2, "Bob", v2::revision);
+    join(3, "Old", 1);
+    // Ann's train faces along node 1, its front at 45 m (cars 13..45 m);
+    // Bob's ahead of it (48..80 m): Ann's front meets Bob's rear.
+    const auto a = game.add_train(new_train(car, 1, 45.0, 101), error);
+    const auto b = game.add_train(new_train(car, 1, 80.0, 102), error);
+    const auto o = game.add_train(new_train(car, 2, 60.0, 103), error);
+    check(a && b && o && game.assign(*a, "Ann", error) && game.assign(*b, "Bob", error) && game.assign(*o, "Old", error),
+          "asks: three trains given: " + error);
+    // The world once each has a train: playing.
+    for (const server::ConnectionId c : {1, 2, 3}) {
+        game.received(c, P(Package::snapshot), {});
+        rec.out[c].clear();
+        rec.messages[c].clear();
+    }
+    game.tick(now += 0.1);
+    const auto version_of = [&](const std::uint32_t train) -> std::uint64_t {
+        game.received_message(1, type(MessageType::structure_ask), v2::encode(v2::StructureAsk{.trains = {static_cast<v2::TrainId>(train)}}));
+        const auto got = take_messages(1, MessageType::train_structure);
+        const auto s = got.size() == 1 ? v2::decode_train_structure(got[0].body) : std::nullopt;
+        return s ? s->version : 0;
+    };
+    // The refusal a connection got, the other messages left.
+    const auto refused = [&](const server::ConnectionId c) -> std::optional<v2::StructureRefused> {
+        std::optional<v2::StructureRefused> got;
+        std::size_t count = 0;
+        for (const auto& m : rec.messages[c])
+            if (m.type == type(MessageType::structure_refused)) {
+                got = v2::decode_structure_refused(m.body);
+                ++count;
+            }
+        std::erase_if(rec.messages[c], [&](const v2::Message& m) { return m.type == type(MessageType::structure_refused); });
+        return count == 1 ? got : std::nullopt;
+    };
+    const auto coupling = [&](const server::ConnectionId c, const std::uint32_t train, const std::uint32_t other, const bool front,
+                              const bool other_front, const std::uint64_t version, const std::uint64_t other_version) {
+        for (const auto x : {1, 2, 3}) {
+            rec.out[x].clear();
+            rec.messages[x].clear();
+        }
+        game.received_message(c, type(MessageType::coupling_ask),
+                              v2::encode(v2::CouplingAsk{.train = static_cast<v2::TrainId>(train),
+                                                         .other = static_cast<v2::TrainId>(other),
+                                                         .front = front,
+                                                         .other_front = other_front,
+                                                         .version = version,
+                                                         .other_version = other_version}));
+    };
+    if (!a || !b || !o) return;
+    const auto va = version_of(*a);
+    const auto vb = version_of(*b);
+    check(va == 1 && vb == 1, "asks: both trains at version 1");
+
+    // Bob asks for Ann's train: not his.
+    coupling(2, *a, *b, true, false, va, vb);
+    {
+        const auto r = refused(2);
+        check(r && r->reason == v2::StructureRefusal::not_yours && r->asked == MessageType::coupling_ask && v2::value(r->train) == *a,
+              "asks: Bob asks to couple Ann's train: refused, not his");
+        check(!has(take(rec, 1), P(Package::couple)), "asks: nothing coupled");
+    }
+    // Ann with a version she did not see: changed since.
+    coupling(1, *a, *b, true, false, va + 5, vb);
+    {
+        const auto r = refused(1);
+        check(r && r->reason == v2::StructureRefusal::changed, "asks: an older structure seen: refused, changed since");
+    }
+    // Ann's front against Bob's front: they do not face each other.
+    coupling(1, *a, *b, true, true, va, vb);
+    {
+        const auto r = refused(1);
+        check(r && r->reason == v2::StructureRefusal::too_far, "asks: ends that do not meet: refused, too far");
+    }
+    // Ann's train and the Old one's, on another track: too far.
+    coupling(1, *a, *o, true, false, va, 0);
+    {
+        const auto r = refused(1);
+        check(r && r->reason == v2::StructureRefusal::too_far, "asks: a train on another track: refused, too far");
+    }
+    // An older revision's ask: left, no answer.
+    coupling(3, *o, *b, true, false, 0, 0);
+    check(rec.messages[3].empty() && !has(take(rec, 2), P(Package::couple)), "asks: revision 1's ask left");
+
+    // Ann's front to Bob's rear: coupled on the server, told to all, Ann
+    // too; the structures: Ann's 4 cars at version 2, Bob's gone.
+    coupling(1, *a, *b, true, false, va, vb);
+    {
+        check(!refused(1).has_value(), "asks: Ann's coupling not refused");
+        const auto ann = take(rec, 1);
+        const auto bob = take(rec, 2);
+        const auto old = take(rec, 3);
+        check(has(ann, P(Package::couple)) && has(bob, P(Package::couple)) && has(old, P(Package::couple)),
+              "asks: the coupling to everyone, the asker too");
+        std::optional<v2::TrainStructure> s;
+        for (auto& m : rec.messages[1])
+            if (m.type == type(MessageType::train_structure)) s = v2::decode_train_structure(m.body);
+        bool gone = false;
+        for (auto& m : rec.messages[1])
+            if (m.type == type(MessageType::train_gone))
+                if (const auto g = v2::decode_train_gone(m.body)) gone = gone || v2::value(g->train) == *b;
+        rec.messages[1].clear();
+        check(s && v2::value(s->train) == *a && s->version == 2 && s->cars.size() == 4, "asks: Ann's train at version 2 with 4 cars");
+        check(gone, "asks: Bob's train gone");
+    }
+    // The same coupling asked again (Bob's would be the second): no train.
+    coupling(1, *a, *b, true, false, 2, vb);
+    {
+        const auto r = refused(1);
+        check(r && r->reason == v2::StructureRefusal::no_train, "asks: asked again after it was made: refused, no such train");
+    }
+
+    // The cuts: before car 0 none; by Bob (in Ann's train now? his train
+    // went into hers: not his); Ann's before car 2: cut, told to all, her
+    // too, and no local id named back.
+    const auto cut = [&](const server::ConnectionId c, const std::uint32_t train, const std::uint32_t at, const std::uint64_t version) {
+        for (const auto x : {1, 2, 3}) {
+            rec.out[x].clear();
+            rec.messages[x].clear();
+        }
+        game.received_message(c, type(MessageType::cut_ask),
+                              v2::encode(v2::CutAsk{.train = static_cast<v2::TrainId>(train), .car = at, .close_cocks = true, .keep_open = true,
+                                                    .version = version}));
+    };
+    cut(1, *a, 0, 2);
+    {
+        const auto r = refused(1);
+        check(r && r->reason == v2::StructureRefusal::no_cut && r->asked == MessageType::cut_ask, "asks: a cut before car 0: refused, none there");
+    }
+    cut(1, *a, 2, 1);
+    {
+        const auto r = refused(1);
+        check(r && r->reason == v2::StructureRefusal::changed, "asks: a cut of the train as it was: refused, changed since");
+    }
+    cut(1, *a, 2, 2);
+    {
+        check(!refused(1).has_value(), "asks: Ann's cut not refused");
+        const auto ann = take(rec, 1);
+        const auto bob = take(rec, 2);
+        check(has(ann, P(Package::uncouple)) && has(bob, P(Package::uncouple)), "asks: the cut to everyone, the asker too");
+        check(!has(ann, P(Package::train_id)), "asks: no local part id named back");
+        std::size_t structures = 0;
+        for (auto& m : rec.messages[1])
+            if (m.type == type(MessageType::train_structure))
+                if (const auto s = v2::decode_train_structure(m.body); s && s->cars.size() == 2) ++structures;
+        check(structures == 2, "asks: both parts' structures, 2 cars each");
+    }
+}
+
 int main(int argc, char** argv) {
     // The checks read the server's messages in English (they are Russian by
     // default, 2026-12-03).
@@ -5340,13 +5948,19 @@ int main(int argc, char** argv) {
     retarders();
     industry();
     traffic();
+    own_trains_move_once();
+    server_trains_meet_players();
+    stamped_packages();
+    nobodys_cars_on_the_server();
     hand_route();
     map_routes();
     section_hold();
     protocol_v2();
+    structure_asks();
     over_tcp(1);
     over_tcp(2);
     bots_over_a_slow_link();
+    bots_drive_server_trains();
     over_udp();
     chat_voice();
     radio_call();

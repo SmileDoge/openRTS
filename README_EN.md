@@ -335,6 +335,7 @@ The game can also be started directly:
 | `--situation <name\|file>` | put the trains of a saved situation back |
 | `--spawn cab\|car\|above` | start in the cab, beside the car or above the train |
 | `--realistic-air` | every train on the openRTS realistic air (as the Train window's checkbox) |
+| `--physical-air` | the same with the pneumatics of parts for this run (experimental, `docs/pneumatics.md`); the Train window's choice stays |
 | `--time 06:30:00`, `--speed <x>` | time of day and how fast it runs |
 | `--season spring\|summer\|autumn\|winter` | season |
 | `--weather clear\|snow\|rain` | weather |
@@ -444,7 +445,8 @@ the Train window)
 
 | Keys | Action |
 |---|---|
-| Esc | the openRTS panel and the DLL cab window: show / hide (hidden at the start) |
+| Esc | the menu: saves, settings, the track map, the exit |
+| Shift+Esc | the openRTS panel and the DLL cab window: show / hide (hidden at the start) |
 | Tab | a network game: to the chat's line; a chat hidden by its cross shown again |
 | F5, Shift+F5, Ctrl+F5 | cars (a car a row: pipe, auxiliary, cylinder, force, brake, coupler), the whole train (with the driven car's pipe, equalising reservoir and cylinder), limits and the kilometre |
 | Ctrl+F4 | the track's profile at the top: the grades (by colour and per mille by element), kilometres, limits, signals, stations, the train with its mass; the wheel: the span, a drag: a shift |
@@ -473,7 +475,7 @@ and the like) are gamepads to Windows too.
 | Right stick | the mouse: in the mouse lock the view, else the cursor |
 | Left stick | the arrows: walk |
 | L3 (held), R3 | the radio; the wheel held (with RT / LT the zoom) |
-| View, Menu | the mouse lock (Caps Lock), the openRTS panel (Esc) |
+| View, Menu | the mouse lock (Caps Lock), the menu (Esc) |
 
 ## Tools
 

@@ -16,6 +16,8 @@
 
 #include "../viewer/src/ui_text.hpp"
 
+#include <openrts/pneumatics/inspect.hpp>
+
 namespace {
 
 int failures = 0;
@@ -134,7 +136,8 @@ int main() {
     for (const auto& [english, russian] : openrts::ui::russian_texts()) known.insert(english);
     const std::filesystem::path root = OPENRTS_SOURCE_DIR;
     std::size_t missing = 0;
-    for (const char* folder : {"server/src", "viewer/src", "renderer/src", "audio/src", "trainplugin/src", "editor/src", "mcp/src"}) {
+    for (const char* folder : {"server/src", "viewer/src", "renderer/src", "audio/src", "trainplugin/src", "editor/src", "mcp/src", "diagram/src",
+                               "dispatch/src", "arm/src"}) {
         for (const auto& entry : std::filesystem::directory_iterator(root / folder)) {
             if (entry.path().extension() != ".cpp") continue;
             for (const auto& written : keys_in(entry.path())) {
@@ -147,6 +150,19 @@ int main() {
         }
     }
     if (missing > 0) std::cerr << missing << " keys with no Russian\n";
+
+    // The pneumatics inspector's parts (their names pass through tr() as
+    // variables, so the scan above does not see them), each once; a
+    // chamber's "SHORT: description" in Russian too.
+    std::set<std::string_view> parts;
+    for (const char* name : openrts::pneumatics::part_names()) {
+        check(parts.insert(name).second, "a part's name twice: " + std::string(name));
+        check(known.contains(name), "no Russian for the part \"" + std::string(name) + "\"");
+        const std::string_view english(name);
+        const std::string_view russian(openrts::ui::tr(name));
+        if (english.find(": ") != std::string_view::npos && russian.find(": ") == std::string_view::npos && known.contains(name))
+            check(false, "the part's Russian lost its short name: " + std::string(name));
+    }
 
     if (failures == 0) std::cout << "ui text: all checks passed\n";
     return failures == 0 ? 0 : 1;

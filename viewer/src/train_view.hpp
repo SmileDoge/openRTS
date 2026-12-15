@@ -67,6 +67,7 @@
 #include <openrts/simulation/traffic.hpp>
 #include <openrts/trainplugin/native_plugin.hpp>
 
+#include "air_inspector.hpp"
 #include "brake_settings_ui.hpp"
 #include "camera.hpp"
 #include "cab_view.hpp"
@@ -77,7 +78,9 @@
 #include "legacy_cab.hpp"
 #include "particle_effects.hpp"
 #include "profile_strip.hpp"
+#include "savpe_maker.hpp"
 #include "savpe_voice.hpp"
+#include <openrts/simulation/savpe_panel.hpp>
 #include "viewer_scene.hpp"
 
 namespace openrts::viewer {
@@ -207,6 +210,9 @@ public:
     // The panel's Train tab: the buttons and switches on top, what the train
     // is doing below.
     void draw_panel();
+    // The brakes' settings from the Esc menu (game_menu.hpp), as the Train
+    // tab's section takes them.
+    void take_brake_settings(const BrakeSettings& settings);
     // The 3-D cab and the engineer on foot (the Train tab and the DLL's cab window).
     void draw_cab_controls();
     void set_origin(const formats::RoutePosition& origin);
@@ -304,6 +310,12 @@ public:
     void set_realistic_air(bool on) noexcept {
         realistic_air_ = on;
         realistic_air_loaded_ = true;
+    }
+    // --physical-air: the pneumatics of parts (docs/pneumatics.md) for this
+    // run, over the remembered choice; nothing is remembered.
+    void set_physical_air_run() noexcept {
+        physical_air_run_ = true;
+        physical_air_ = true;
     }
     // Switch `id` of the player's cab to `state` (--capture-switch).
     // 100000 + n: the cab's InteriorWindow n opened (state 1) or shut, as by
@@ -654,6 +666,27 @@ public:
     // A network game (--mp-connect): the panel leaves out what puts trains
     // on the track (paths, consists, situations).
     void set_network(bool on) noexcept { network_game_ = on; }
+    // A network game whose server alone couples and cuts (protocol v2
+    // revision 2, step 3 of docs/net-protocol-v2.md): a coupling met or
+    // asked from the car menu and a player's cut are asked of the server
+    // (take_coupling_asks / take_cut_asks), not made here; this game makes
+    // them when the server tells it (join_trains, cut_train). A broken
+    // coupler still cuts here (its train's physics are this game's).
+    void set_structure_by_server(bool on) noexcept { structure_by_server_ = on; }
+    [[nodiscard]] bool structure_by_server() const noexcept { return network_game_ && structure_by_server_; }
+    // By the trains' object ids (NetSession names them by the server's).
+    struct CouplingAsk {
+        std::uint64_t train{}, other{}; // ours, the one it met
+        bool front = false, other_front = false;
+    };
+    struct CutAsk {
+        std::uint64_t train{};
+        std::size_t index{};    // before this car
+        bool front_part = false; // the part that leaves: the cars before the cut (the driver stays behind it)
+        bool close_cocks = false, keep_open = false;
+    };
+    [[nodiscard]] std::vector<CouplingAsk> take_coupling_asks() { return std::exchange(coupling_asks_, {}); }
+    [[nodiscard]] std::vector<CutAsk> take_cut_asks() { return std::exchange(cut_asks_, {}); }
     // The dispatcher's placements of the network game (net/placement.hpp):
     // the single player's folder, one file format for both (a player's
     // placement sent to the organiser is put there and seen by both).
@@ -1041,6 +1074,10 @@ public:
     // salon, at its passage door towards the next car, the door opened.
     void stand_at_passage(std::size_t car);
     [[nodiscard]] std::string car_menu_report() const;
+    // The pneumatics inspector on car `car` of the driven train
+    // (--capture-air-inspector) and what it shows.
+    void open_air_inspector(std::size_t car);
+    [[nodiscard]] std::string air_inspector_report() const { return air_inspector_.report(); }
     // For the capture report: lights, pantographs, the line, cables, the
     // native plugin, of every train.
     [[nodiscard]] std::string systems_report() const;
@@ -1131,6 +1168,8 @@ public:
     // train's first step has its signal ahead (SignalView::take_new_trains).
     void set_signal_intake(std::function<void(std::span<const simulation::Train* const>)> intake) { signal_intake_ = std::move(intake); }
     void draw_hud();
+    void draw_air_inspector();
+    AirInspector air_inspector_; // F5's right click on a car: "Pneumatics inspector"
     // Where Track control keeps saved paths: user_paths/<route> in
     // user_data_directory().
     [[nodiscard]] std::filesystem::path user_path_folder() const;
@@ -1245,9 +1284,18 @@ private:
     std::function<bool(const std::string&)> shape_keeper_;
     std::chrono::steady_clock::time_point shapes_checked_{};
     // Shapes of cars and of their freight asked of the loader (by key): one
-    // load each for every train; the freight's loads on their way.
+    // load each for every train.
     std::unordered_set<std::string> shapes_asked_;
-    std::vector<std::future<renderer::StreamedModelAsset>> freight_loading_;
+    // The loads on their way by shape key, the cars' and the freight's (and
+    // the cargo's): held here, not by the car, so a train removed or rebuilt
+    // mid-load (a network game's train sent again, a coupling, a cut) loses
+    // none and leaves no shape asked for ever with no car ever drawn.
+    std::unordered_map<std::string, std::future<renderer::StreamedModelAsset>> shape_loads_;
+    std::unordered_map<std::string, std::future<renderer::StreamedModelAsset>> freight_loads_;
+    // Shapes whose file failed to load (never asked again), and how often a
+    // shape that went missing on its way to the library was asked again.
+    std::unordered_set<std::string> shapes_failed_;
+    std::unordered_map<std::string, int> shape_retries_;
     std::shared_ptr<const formats::Activity> pending_activity_;
     std::vector<std::pair<ActivityId, ActivityId>> activity_couplings_; // take_activity_couplings
     std::vector<ActivityCut> activity_cuts_;                             // take_activity_cuts
@@ -1323,6 +1371,10 @@ private:
     std::vector<CarAction> car_actions_;   // take_car_actions
     std::vector<Coupling> couplings_;      // take_couplings
     std::vector<Cut> cuts_;                // take_cuts
+    bool structure_by_server_ = false;     // set_structure_by_server
+    std::vector<CouplingAsk> coupling_asks_; // take_coupling_asks
+    std::vector<CutAsk> cut_asks_;           // take_cut_asks
+    std::map<std::pair<std::uint64_t, std::uint64_t>, double> coupling_asked_at_; // ask_coupling: a pair's last ask (steady s)
     std::string board_prompt_;             // Enter at another cab's door (his other trains, the far end of his own)
     // Hand switches (RTS 0x414D24 / 0x4121BC): the junction the engineer on
     // foot stands by, and the throws a network game sends to the server.
@@ -1858,6 +1910,7 @@ private:
     void spin_slipping_wheels(float elapsed);
     // The cab state the 3-D cab of car `car` shows: a DLL's or the native plugin's.
     [[nodiscard]] const dllhost::CarOutput* cab_state(std::size_t car) const;
+    [[nodiscard]] const dllhost::CarOutput* cab_state_base(std::size_t car) const; // before openRTS's САВПЭ screen
     // What lights and textures car `car`'s interior: its DLL's output, or for
     // a helper the engineer's.
     [[nodiscard]] const dllhost::CarOutput* interior_output(std::size_t car) const;
@@ -2010,6 +2063,25 @@ private:
     // the dispatcher follows no route for it, the САВПЭ does.
     std::unique_ptr<simulation::TrainRoute> placed_route_;
     std::string placed_path_; // its file
+    // Stage 3: its screen, lamp and keys on the cab car (savpe_car_) of the
+    // driven train, from the cab's switches (their states' edges), drawn
+    // over the unloaded Usavp.dll's (cab_state).
+    void update_savpe_panel(float elapsed);
+    std::optional<simulation::SavpePanel> savpe_panel_;
+    simulation::SavpeControls savpe_controls_;
+    std::size_t savpe_car_ = SIZE_MAX;
+    std::vector<std::uint8_t> savpe_keys_; // the keys held last frame
+    mutable dllhost::CarOutput savpe_output_;
+    // Stage 4: the timetable it goes by (made in the game, or taken by its
+    // number on the keys), its maker's window.
+    std::optional<simulation::SavpeTimetable> savpe_timetable_;
+    std::uint64_t savpe_timetable_version_ = 0;
+    std::uint64_t savpe_maker_train_ = 0; // the train the maker opened by itself for (the start menu's choice)
+    SavpeMaker savpe_maker_;
+    [[nodiscard]] std::filesystem::path savpe_timetables_file() const;
+    void open_savpe_maker();
+    void draw_savpe_maker();
+    void take_savpe_train(std::uint32_t number);
     std::uint64_t placed_train_{};
     // openRTS's arcs at the pantographs (pantograph_arcs.hpp): worked out
     // with the lights, their cracks played with the sounds.
@@ -2078,6 +2150,10 @@ private:
     // (load_brake_choices), on unless turned off (2026-12-03); applied with
     // the realistic air only.
     bool freight_auto_mode_ = true;
+    // TrainSettings::physical_air, remembered as physical_air (experimental,
+    // off unless turned on); applied with the realistic air only.
+    bool physical_air_ = false;
+    bool physical_air_run_ = false; // --physical-air
     // The speed posts' limits without the routes' +3 km/h
     // (SpeedLimits::set_without_tolerance), remembered as
     // limits_without_tolerance.
@@ -2171,10 +2247,12 @@ public:
     // (take_couplings). False when either train is not here or not placed.
     bool join_trains(std::uint64_t survivor, std::uint64_t absorbed, bool at_front, bool other_front, double gap);
     // The server cut train `id` before car `index` (another player at its
-    // joint, 0x460E): the same cut here, not told to it again. The ids of
-    // the part with the cars before the cut (the train's own) and of the
+    // joint, 0x460E; or the cut this game asked, with its cocks and
+    // couplers as asked): the same cut here, not told to it again. The ids
+    // of the part with the cars before the cut (the train's own) and of the
     // rest; none when the train is not here.
-    [[nodiscard]] std::optional<std::pair<std::uint64_t, std::uint64_t>> cut_train(std::uint64_t id, std::size_t index);
+    [[nodiscard]] std::optional<std::pair<std::uint64_t, std::uint64_t>> cut_train(std::uint64_t id, std::size_t index, bool close_cocks = true,
+                                                                                   bool keep_open = true);
 
 private:
     // The car menu's "Couple" (0x469ED8): unit `unit_index` coupled at its
@@ -2183,6 +2261,14 @@ private:
     // `keep_this`: this train goes on as the coupled one (a traffic train
     // coupling to cars), else the earlier unit does.
     bool couple_standing(std::size_t unit_index, std::size_t car, bool front, bool keep_this_train = false);
+    // structure_by_server(): the cut asked of the server instead (true), the
+    // part leaving as split() would make it; false: not such a game.
+    bool ask_cut(std::size_t unit_index, std::size_t index, bool close_cocks, bool keep_open);
+    // A coupling asked of the server (once a second at most for a pair).
+    void ask_coupling(const simulation::Train& ours, const simulation::Train& other, bool front, bool other_front);
+    // The car split() keeps the driver with (his cab's in the driven
+    // train, else the first engine's), if any.
+    [[nodiscard]] std::optional<std::size_t> driver_car(std::size_t unit_index) const;
     // Joins `absorbed`'s unit into `survivor`'s after Train::couple (as
     // resolve_contacts reports it); returns the survivor's index.
     // `announce` false: the server's own coupling, not told to it again.

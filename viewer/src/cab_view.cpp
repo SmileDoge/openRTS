@@ -1,6 +1,8 @@
 #include "cab_view.hpp"
+#include <openrts/core/guarded_job.hpp>
 #include "walk_rules.hpp"
 
+#include <openrts/core/load_budget.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/renderer/model_assets.hpp>
@@ -423,6 +425,7 @@ std::unique_ptr<CabView> CabView::create(const core::Vfs& vfs, const formats::Wa
     // The cab shape's surfaces and nodes for the engineer on foot, read
     // aside (the renderer keeps no vertices on the CPU).
     view->loading_ = std::async(std::launch::async, [&vfs, path = *shape]() -> std::shared_ptr<Geometry> {
+        const core::LoadSlot load_slot; // the loading threads' budget
         const auto model = assets::load_msts_shape(vfs, path).model;
         if (!model.ok()) return nullptr;
         auto g = std::make_shared<Geometry>();
@@ -573,7 +576,7 @@ void CabView::step_displays(const float elapsed) {
 void CabView::poll() {
     if (geometry_ || !loading_.valid()) return;
     if (loading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    geometry_ = loading_.get();
+    geometry_ = core::guarded_job([&] { return loading_.get(); }, [](const std::string&) { return std::shared_ptr<Geometry>(); });
     if (!geometry_) return;
     free_anims_.clear();
     for (const auto& animation : cab_.animations) {

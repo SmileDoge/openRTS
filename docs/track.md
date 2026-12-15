@@ -133,8 +133,13 @@ types:
   - **`TrackGraph`:** vector, junction and end nodes, pins, per-section
     lengths (taken from geometry) and item offsets along vector nodes.
   - **`JunctionState`:** selected branch, default `MainRoute`, occupied flag,
-    reservation list, clearance countdown. Manual switching and reservations
-    share it.
+    reservation list, the trains on it (`occupants`: a train letting it go
+    leaves it occupied and the switch as it lies while another is still on
+    it), the trains whose tails hold it (each train counts its
+    `ClearanceDist` down itself). Manual switching and reservations share
+    it; an occupied junction cannot be thrown. A train's step does not write it: the step queues its writes
+    (`JunctionWrite`) and `step_physics` applies them after the last train
+    (`docs/net-protocol-v2.md`, step 3).
 - **Movement:**
   - **`TrackTraveller`** (RTS `0x481440` semantics):
     - topological position: node, section, offset in section, offset from

@@ -69,6 +69,7 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     options.max_players = settings.max_players;
     options.fast_positions = settings.fast_positions;
     options.server_runs_trains = settings.server_runs_trains;
+    options.physical_air = settings.physical_air;
     options.udp_positions = settings.udp_positions;
     options.voice = settings.voice;
     if (settings.voice && settings.record_voice) {
@@ -160,7 +161,7 @@ void ServerSession::step(const double now) {
             // broken one) costs that package, not the server with everyone on
             // it; the journal says which.
             try {
-                game_->received(event.connection, event.id, event.body);
+                game_->received(event.connection, event.id, event.body, {.train = event.stamp_train, .version = event.stamp_version});
             } catch (const std::exception& e) {
                 const auto name = net::package_name(event.id);
                 game_->log_line(trf("error in package 0x%04X %s (%zu bytes) from connection %u: %s", static_cast<unsigned>(event.id),

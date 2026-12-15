@@ -1,3 +1,5 @@
+#include <openrts/core/load_budget.hpp>
+#include <openrts/core/guarded_job.hpp>
 #include <openrts/assets/container.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/terrain_tile.hpp>
@@ -659,6 +661,8 @@ struct TerrainRenderer::Impl {
         std::uint32_t ray_patch_triangles = 0;
         std::uint32_t ray_entry = 0;
         bool ray_surface_tried = false;
+        // Made without the rays' data (the experimental path not chosen yet).
+        bool rays_left_out = false;
 #endif
     };
 
@@ -737,6 +741,9 @@ struct TerrainRenderer::Impl {
     bool native_this_frame = false;
     std::size_t last_surface_draws = 0;
     ShadingPath shading = ShadingPath::rts_compatible;
+    // The experimental path chosen in this run: tiles made with the rays'
+    // data (with ray queries; upload()).
+    bool ray_data = false;
     // Group 2 (SceneEffects), read by the experimental pipeline; a built-in
     // one with every effect off when none is given.
     WGPUBindGroupLayout effects_layout = nullptr;
@@ -908,7 +915,7 @@ struct TerrainRenderer::Impl {
         auto& texture = it->second;
         if (inserted) {
             texture.path = path;
-            texture.decoding = std::async(std::launch::async, [vfs = vfs, path = *path] { return assets::load_texture_image(*vfs, path); });
+            texture.decoding = std::async(std::launch::async, [vfs = vfs, path = *path] { const core::LoadSlot load_slot; return assets::load_texture_image(*vfs, path); });
         }
         if (is_ready(texture.decoding)) {
             auto decoded = texture.decoding.get();
@@ -1018,10 +1025,10 @@ struct TerrainRenderer::Impl {
         if (!path) return &none;
         auto [it, inserted] = ground_materials.try_emplace(path->key());
         auto& ground = it->second;
-        if (inserted) ground.loading = std::async(std::launch::async, [vfs = vfs, path = *path] { return load_terrain_material(*vfs, path); });
+        if (inserted) ground.loading = std::async(std::launch::async, [vfs = vfs, path = *path] { const core::LoadSlot load_slot; return load_terrain_material(*vfs, path); });
         if (ground.ready) return &ground;
         if (!is_ready(ground.loading)) return nullptr;
-        const auto asset = ground.loading.get();
+        const auto asset = core::guarded_job([&] { return ground.loading.get(); }, [](const std::string&) { return TerrainMaterialAsset{}; });
         ground.ready = true;
         if (!asset.found) return &ground;
         const auto upload = [&](const std::shared_ptr<const formats::AceDecodeResult>& image, WgpuTextureUploadResult& texture,
@@ -1189,7 +1196,13 @@ struct TerrainRenderer::Impl {
         tile.own = own;
         WGPUBufferUsage rays = WGPUBufferUsage_None;
 #ifdef OPENRTS_HAS_RAY_QUERY
-        if (ray_queries()) rays = WGPUBufferUsage_BlasInput;
+        // The rays' mesh, BLAS and surface once the experimental path was
+        // chosen (the editor's tiles at once: they are not read again); a
+        // tile made before then is read again then (update()). On the RTS
+        // path alone a 4 GB card kept them for nothing: 384 MB of 2.4 GB at
+        // Uspensk (2026-12-15).
+        if (ray_queries() && (ray_data || given_tiles.contains(key))) rays = WGPUBufferUsage_BlasInput;
+        tile.rays_left_out = ray_queries() && rays == WGPUBufferUsage_None;
 #endif
         // An own tile's mesh is the rays' alone.
         if (!own || rays != WGPUBufferUsage_None) {
@@ -1830,14 +1843,30 @@ void TerrainRenderer::update(const formats::RoutePosition& camera) {
     auto& impl = *impl_;
     const auto tiles = impl.route.resolve(std::string_view("TILES")).value_or(impl.route);
 
+    // The experimental path chosen for the first time: the tiles made
+    // without the rays' data read again (the old drawn meanwhile).
+    if (!impl.ray_data && impl.shading == ShadingPath::experimental) {
+        impl.ray_data = true;
+        for (const auto& [key, tile] : impl.tiles) {
+            if (tile.rays_left_out && !impl.given_tiles.contains(key)) impl.reload_tiles.insert(key);
+        }
+    }
+
     // Collect finished tile meshes.
     for (auto it = impl.tile_jobs.begin(); it != impl.tile_jobs.end();) {
         if (!is_ready(it->second)) {
             ++it;
             continue;
         }
-        auto job = it->second.get();
         const TileKey key = it->first;
+        // A throw while it read (core/guarded_job.hpp): the tile's error.
+        auto job = core::guarded_job([&] { return it->second.get(); }, [&](const std::string& what) {
+            TileJob failed;
+            failed.mesh.tile_x = key.first;
+            failed.mesh.tile_z = key.second;
+            failed.mesh.error = "exception: " + what;
+            return failed;
+        });
         it = impl.tile_jobs.erase(it);
         // The editor's tile came meanwhile: it stays.
         if (impl.given_tiles.contains(key)) continue;
@@ -1865,6 +1894,7 @@ void TerrainRenderer::update(const formats::RoutePosition& camera) {
     });
     const auto start = [&](const TileKey& key) {
         impl.tile_jobs.emplace(key, std::async(std::launch::async, [vfs = impl.vfs, route = impl.route, tiles, key] {
+                                   const core::LoadSlot load_slot; // the loading threads' budget
                                    return read_tile(*vfs, route, tiles, key.first, key.second);
                                }));
     };
@@ -1911,7 +1941,18 @@ void TerrainRenderer::update(const formats::RoutePosition& camera) {
 
     // The grass near the eye (the experimental path; docs/grass.md).
     const bool grass_on = impl.shading == ShadingPath::experimental && impl.grass_pipeline;
+    const auto grass_from = std::chrono::steady_clock::now();
+    struct GrassTimed {
+        std::chrono::steady_clock::time_point from;
+        bool rebuilt = false;
+        ~GrassTimed() {
+            auto& stats = grass_update_stats();
+            stats.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            if (rebuilt) ++stats.rebuilds;
+        }
+    } grass_timed{grass_from};
     if (impl.grass.update(camera, impl.season, impl.weather, grass_reach(), grass_on ? grass_density() : 0.0f)) {
+        grass_timed.rebuilt = true;
         const auto& blades = impl.grass.instances();
         impl.grass_count = static_cast<std::uint32_t>(blades.size());
         if (!blades.empty()) {

@@ -12,6 +12,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <imgui.h>
+#include <openrts/core/load_budget.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/ui/game_view.hpp>
@@ -367,7 +368,7 @@ const formats::WorldObjectPlacement* CargoView::world_object(const Key& key) {
         if (job == loading_.end()) {
             const auto file = route_.resolve(std::string_view("WORLD")).value_or(route_).resolve(world_file_name(tile.first, tile.second));
             if (!file) return nullptr;
-            loading_.emplace(tile, std::async(std::launch::async, [vfs = vfs_, path = *file] { return *assets::RouteContent::for_world_file(*vfs, path)->world_tile(path); }));
+            loading_.emplace(tile, std::async(std::launch::async, [vfs = vfs_, path = *file] { const core::LoadSlot load_slot; return assets::RouteContent::world_tile_copy(*vfs, path); }));
             return nullptr;
         }
         if (job->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
@@ -380,9 +381,12 @@ const formats::WorldObjectPlacement* CargoView::world_object(const Key& key) {
     return nullptr;
 }
 
-void CargoView::scan(const std::vector<renderer::StreamedInstance>& visible, renderer::ModelLibrary& library) {
+void CargoView::scan(const std::vector<renderer::StreamedInstance>& visible, const std::span<const SceneLists::Entry> entries,
+                     renderer::ModelLibrary& library) {
     for (auto& [_, place] : pickups_) place.seen = false;
-    for (const auto& instance : visible) {
+    for (const auto& entry : entries) {
+        if (entry.index >= visible.size()) break;
+        const auto& instance = visible[entry.index];
         using Kind = formats::WorldObjectKind;
         if (instance.kind == Kind::signal || instance.kind == Kind::forest || instance.kind == Kind::transfer
             || instance.kind == Kind::car_spawner || instance.kind == Kind::level_crossing || instance.kind == Kind::speed_post)
@@ -405,7 +409,7 @@ void CargoView::scan(const std::vector<renderer::StreamedInstance>& visible, ren
             }
         }
         if (!description) {
-            auto* model = library.find(instance.source_path);
+            auto* model = entry.model ? entry.model : library.find(instance.source_path);
             if (!model || !model->pickup()) continue;
             description = *model->pickup();
         }
@@ -470,11 +474,11 @@ std::uint32_t CargoView::crane_trigger(const std::uint32_t loading, const bool u
     return code + (unloading ? 1u : 0u);
 }
 
-void CargoView::update(float elapsed, const std::vector<renderer::StreamedInstance>& visible, renderer::ModelLibrary& library,
-                       TrainView& trains, const glm::vec3& listener, audio::VoiceSink* sink, const float gain) {
+void CargoView::update(float elapsed, const std::vector<renderer::StreamedInstance>& visible, const std::span<const SceneLists::Entry> entries,
+                       renderer::ModelLibrary& library, TrainView& trains, const glm::vec3& listener, audio::VoiceSink* sink, const float gain) {
     since_scan_ += elapsed;
     if (since_scan_ >= 1.0f || scanned_generation_ == ~0ull) {
-        scan(visible, library);
+        scan(visible, entries, library);
         since_scan_ = 0.0f;
         scanned_generation_ = 0;
     }
@@ -965,6 +969,7 @@ void CargoView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
         if (std::find(stream_models_asked_.begin(), stream_models_asked_.end(), stream.path) != stream_models_asked_.end()) continue;
         stream_models_asked_.push_back(stream.path);
         model_loading_.push_back(std::async(std::launch::async, [vfs = vfs_, path = stream.path] {
+            const core::LoadSlot load_slot; // the loading threads' budget
             return renderer::load_model_asset(*vfs, path, {});
         }));
     }

@@ -8,6 +8,7 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
 
+#include <openrts/core/load_budget.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/formats/track_database.hpp>
@@ -133,7 +134,7 @@ const formats::WorldObjectPlacement* RoadTraffic::world_object(const Key& key) {
         if (job == loading_.end()) {
             const auto file = route_.resolve(std::string_view("WORLD")).value_or(route_).resolve(world_file_name(tile.first, tile.second));
             if (!file) return nullptr;
-            loading_.emplace(tile, std::async(std::launch::async, [vfs = vfs_, path = *file] { return *assets::RouteContent::for_world_file(*vfs, path)->world_tile(path); }));
+            loading_.emplace(tile, std::async(std::launch::async, [vfs = vfs_, path = *file] { const core::LoadSlot load_slot; return assets::RouteContent::world_tile_copy(*vfs, path); }));
             return nullptr;
         }
         if (job->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
@@ -217,7 +218,7 @@ void RoadTraffic::request_model(const std::size_t type, renderer::ModelLibrary& 
     if (!model.shape) return;
     if (!model.requested && !library.find(*model.shape)) {
         model.requested = true;
-        model.loading = std::async(std::launch::async, [vfs = vfs_, path = *model.shape] { return renderer::load_model_asset(*vfs, path, {}); });
+        model.loading = std::async(std::launch::async, [vfs = vfs_, path = *model.shape] { const core::LoadSlot load_slot; return renderer::load_model_asset(*vfs, path, {}); });
     }
     if (model.loading.valid() && model.loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         auto asset = model.loading.get();
@@ -319,11 +320,13 @@ void RoadTraffic::move(Spawner& spawner, const float elapsed, const CrossingView
     std::erase_if(spawner.cars, [&](const Car& car) { return car.along - car.length > spawner.end; });
 }
 
-void RoadTraffic::update(const float elapsed, const std::vector<renderer::StreamedInstance>& visible, const CrossingView* crossings,
-                         renderer::ModelLibrary& library) {
+void RoadTraffic::update(const float elapsed, const std::vector<renderer::StreamedInstance>& visible,
+                         const std::span<const SceneLists::Entry> entries, const CrossingView* crossings, renderer::ModelLibrary& library) {
     if (!ready()) return;
     for (auto& [_, spawner] : spawners_) spawner.seen = false;
-    for (const auto& instance : visible) {
+    for (const auto& entry : entries) {
+        if (entry.index >= visible.size()) break;
+        const auto& instance = visible[entry.index];
         if (instance.kind != formats::WorldObjectKind::car_spawner) continue;
         const Key key{instance.world_tile_x, instance.world_tile_z, instance.uid};
         auto found = spawners_.find(key);

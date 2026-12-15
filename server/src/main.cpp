@@ -55,7 +55,7 @@ constexpr const char* usage =
     "                      [--season spring|summer|autumn|winter] [--weather clear|snow|rain|storm] [--time HH:MM]\n"
     "                      [--no-admit] [--data <folder>] [--dispatcher-password <text>]\n"
     "                      [--discord-join] [--public-address <host:port>] [--max-players <n>] [--autosave <minutes>]\n"
-    "                      [--no-fast-positions] [--udp-positions] [--server-runs-trains] [--no-voice] [--record-voice] [--run <seconds>] [--command \"<line>\"]... [--no-window]\n"
+    "                      [--no-fast-positions] [--udp-positions] [--client-runs-trains] [--physical-air] [--no-voice] [--record-voice] [--run <seconds>] [--command \"<line>\"]... [--no-window]\n"
     "                      [--protocol 1|2]\n"
     "  without --no-window (or --run) the server's window opens: its start form, then its map console;\n"
     "  --no-window runs it at the console (--route needed)\n"
@@ -66,8 +66,10 @@ constexpr const char* usage =
     "              at --public-address (else the address each one connected to)\n"
     "  --max-players  places: a new player beyond so many is refused (0, as by default: no limit)\n"
     "  --no-fast-positions  openRTS players send their trains' positions as RTS, every 1.5 s, not 10 times a second\n"
-    "  --server-runs-trains (experimental) the server runs the trains it gives openRTS players: their physics and DLLs\n"
-    "                      here, the players at the controls as its helpers\n"
+    "  --client-runs-trains each openRTS player's game runs the train given to him (its physics and DLLs), as before\n"
+    "                      v0.74.0; by default the server runs them, the players at the controls as its helpers\n"
+    "  --physical-air       (experimental) the trains the server runs take the physical air: the pipe, the 395 and\n"
+    "                      the cars' ВР 483, 292 and ЭВР 305 of parts (docs/pneumatics.md)\n"
     "  --udp-positions      experimental: those positions by UDP (the same port number) where it gets through\n"
     "  --no-voice           no voice between openRTS players and dispatchers (the text chat stays)\n"
     "  --protocol 1|2       the network protocol: 2, openRTS's protocol v2 (openRTS v0.72.0 and newer; the default);\n"
@@ -192,7 +194,8 @@ int main(int argc, char** argv) {
     bool discord_join = false;
     bool fast_positions = true;
     bool udp_positions = false;
-    bool server_runs_trains = false;
+    bool server_runs_trains = true;
+    bool physical_air = false;
     bool voice = true;
     bool record_voice = false;
     bool packet_dump = false;
@@ -229,8 +232,12 @@ int main(int argc, char** argv) {
                 return 2;
             }
             protocol = value == "1" ? 1 : 2;
-        } else if (a == "--server-runs-trains") {
+        } else if (a == "--server-runs-trains") { // the default since 2026-12-14
             server_runs_trains = true;
+        } else if (a == "--client-runs-trains") {
+            server_runs_trains = false;
+        } else if (a == "--physical-air") {
+            physical_air = true;
         } else if (a == "--no-voice") {
             voice = false;
         } else if (a == "--record-voice") {
@@ -301,7 +308,7 @@ int main(int argc, char** argv) {
                                      .weather = weather, .time_of_day = time_of_day, .admit = admit,
                                      .dispatcher_password = dispatcher_password, .discord_join = discord_join,
                                      .public_address = public_address, .max_players = max_players,
-                                     .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains,
+                                     .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains, .physical_air = physical_air,
                                      .voice = voice, .record_voice = voice && record_voice, .autosave_minutes = autosave_minutes,
                                      .packet_dump = packet_dump, .packet_dump_file = packet_dump_file, .protocol = protocol};
     // The journal from the first line on, and the crash report into it

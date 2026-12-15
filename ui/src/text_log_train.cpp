@@ -39,6 +39,8 @@ constexpr TextPair texts[] = {
     {"cab shape '%s': %s", "модель кабины '%s': %s"},
     {"freight shape '%s': %s", "модель груза '%s': %s"},
     {"train shape '%s': %s", "модель вагона '%s': %s"},
+    {"train shape '%s': lost on its way to the library, asked again", "модель вагона '%s': потерялась по пути в библиотеку, запрошена снова"},
+    {"train shape '%s': still not made after %d tries, left out", "модель вагона '%s': не создана и после %d попыток, оставлена"},
     {"pantographs of %s by where they stand (as RTS):%s", "токоприёмники %s пронумерованы по месту (как в RTS):%s"},
     {"train: car %zu %s: WheelRadius %g m, the drawn wheel's %g m: the drawn one puts it on the rails",
      "поезд: вагон %zu %s: WheelRadius %g м, у нарисованного колеса %g м: на рельсы ставим по нарисованному"},

@@ -2,9 +2,11 @@
 #include <bit>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 
 #include <openrts/assets/assets.hpp>
 #include <openrts/core/core.hpp>
+#include <openrts/core/system_fonts.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/ace_file.hpp>
 #include <openrts/formats/shape_binary.hpp>
@@ -227,8 +229,24 @@ int main() {
     const std::u8string odd_name = u8"быстрое → 中.save";
     const bool path_text_ok = openrts::core::path_text(fs::path(odd_name)) == std::string(odd_name.begin(), odd_name.end());
 
+    // The system's fonts by file and by family (a tester's Windows was on
+    // drive V:, 2026-12-15): Windows's font list gives Arial's file under
+    // any name; a font that is not there is not found.
+    bool fonts_ok = !openrts::core::system_font_file({"no-such-font-1215.ttf", "No Such Family 1215"});
+#ifdef _WIN32
+    {
+        const auto by_file = openrts::core::system_font_file({"arial.ttf"});
+        const auto by_family = openrts::core::system_font_file({"Arial"});
+        const auto both = openrts::core::system_font_files({"arial.ttf", "Arial"});
+        if (by_file) fonts_ok = fonts_ok && by_family && !both.empty();
+        if (!fonts_ok) std::cerr << "system fonts: arial.ttf " << (by_file ? *by_file : "-") << ", Arial " << (by_family ? *by_family : "-")
+                                 << ", both " << both.size() << std::endl;
+    }
+#endif
+
     const bool passed = openrts::core::module_name() == "openrts_core"
         && path_text_ok
+        && fonts_ok
         && openrts::assets::module_name() == "openrts_assets"
         && (openrts::renderer::backend_name() == "null"
             || openrts::renderer::backend_name() == "wgpu-native")

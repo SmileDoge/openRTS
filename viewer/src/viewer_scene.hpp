@@ -285,6 +285,8 @@ struct SceneLoading {
 
 // What the player's Discord profile says the game is doing
 // (platform::DiscordPresence): two lines, in the game's language.
+struct BrakeSettings;
+
 struct ScenePresence {
     std::string details; // what the player does ("Ведёт VL80s-606")
     std::string state;   // where ("Маршрут Lviv")
@@ -482,6 +484,12 @@ public:
     // The panel's Train tab: whether the scene has one, and its contents.
     [[nodiscard]] virtual bool has_train_panel() const { return false; }
     virtual void draw_train_panel() const {}
+    // The Esc menu (game_menu.hpp): the track map there (Track control, or
+    // the network player's map) and opened; the brakes' settings for the
+    // driven train (remembered already; the next train takes them anyway).
+    [[nodiscard]] virtual bool has_track_control() const { return false; }
+    virtual void open_track_control() {}
+    virtual void apply_brake_settings(const BrakeSettings& /*settings*/) {}
     // --capture-menu: pick an item of the open car menu; the menu as text.
     virtual void choose_car_menu_item(int) {}
     // --capture-uncouple: uncouple the driven train before car `index` (from 0).
@@ -519,6 +527,10 @@ public:
     [[nodiscard]] virtual std::string inspector_report() const { return {}; }
     // The tape window's tape as text (--capture-tape).
     [[nodiscard]] virtual std::string tape_report() const { return {}; }
+    // The pneumatics inspector on car `car` of the driven train and what it
+    // shows (--capture-air-inspector).
+    virtual void open_air_inspector(std::size_t) {}
+    [[nodiscard]] virtual std::string air_inspector_report() const { return {}; }
     // The player's train's timetable as it stands (--capture-boarding).
     [[nodiscard]] virtual std::string timetable_report() const { return {}; }
     // What the shadows look at most closely this frame (after submit): the
@@ -569,6 +581,9 @@ struct SceneContent {
     // Route scenes: every train on the openRTS realistic air (--realistic-air,
     // the Train window's "Realistic air (openRTS)" from the start).
     bool realistic_air = false;
+    // Route scenes: the realistic air with the pneumatics of parts for this
+    // run (--physical-air; docs/pneumatics.md), nothing remembered.
+    bool physical_air = false;
     // Route scenes: save the situation under this name once the train
     // stands on the track (--save-situation).
     std::string save_situation;

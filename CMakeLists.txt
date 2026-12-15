@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(openRTS
-    VERSION 0.73.0
+    VERSION 0.74.0
     DESCRIPTION "Modular RTS/MSTS-compatible train simulator"
     LANGUAGES C CXX)
 if(WIN32)
@@ -281,7 +281,9 @@ add_subdirectory(mcp)
 # The interface's text in its languages (tr, trf: ui/src/text*.cpp) without
 # ImGui: the server's messages and log use it too, with or without its window.
 add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_editor.cpp ui/src/text_server.cpp ui/src/text_console.cpp ui/src/text_log_train.cpp
-    ui/src/text_log_net.cpp ui/src/text_log_window.cpp ui/src/text_log_scene.cpp ui/src/text_fields.cpp)
+    ui/src/text_log_net.cpp ui/src/text_log_window.cpp ui/src/text_log_scene.cpp ui/src/text_fields.cpp ui/src/text_air.cpp
+    ui/src/text_dispatch.cpp ui/src/text_benchmark.cpp
+    ui/src/text_menu.cpp)
 openrts_configure_target(openrts_text)
 target_link_libraries(openrts_text PUBLIC openrts_core)
 add_subdirectory(script)
@@ -318,20 +320,35 @@ if(OPENRTS_BUILD_VIEWER)
             GIT_TAG v1.91.9b-docking
             GIT_SHALLOW TRUE)
         FetchContent_MakeAvailable(imgui)
+        # ImGui split by what draws it (docs/native-signalling-implementation.md,
+        # "A program of its own"): openrts_imgui is ImGui and its GLFW side,
+        # no renderer (ui/, trackmap/, diagram/, dispatch/ link only it);
+        # openrts_imgui_wgpu draws it with WebGPU (the game, the server's
+        # window, the editor); openrts_imgui_gl with OpenGL (openrts-arm,
+        # which never loads wgpu_native.dll).
         add_library(openrts_imgui STATIC
             "${imgui_SOURCE_DIR}/imgui.cpp"
             "${imgui_SOURCE_DIR}/imgui_draw.cpp"
             "${imgui_SOURCE_DIR}/imgui_tables.cpp"
             "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
-            "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
-            "${imgui_SOURCE_DIR}/backends/imgui_impl_wgpu.cpp")
+            "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp")
         target_compile_features(openrts_imgui PUBLIC cxx_std_20)
         target_include_directories(openrts_imgui SYSTEM PUBLIC
             "${imgui_SOURCE_DIR}"
-            "${imgui_SOURCE_DIR}/backends"
-            "${OPENRTS_WGPU_INCLUDE_DIR}")
-        target_compile_definitions(openrts_imgui PRIVATE IMGUI_IMPL_WEBGPU_BACKEND_WGPU=1)
-        target_link_libraries(openrts_imgui PUBLIC glfw openrts_wgpu_native)
+            "${imgui_SOURCE_DIR}/backends")
+        target_link_libraries(openrts_imgui PUBLIC glfw)
+        add_library(openrts_imgui_wgpu STATIC "${imgui_SOURCE_DIR}/backends/imgui_impl_wgpu.cpp")
+        target_include_directories(openrts_imgui_wgpu SYSTEM PUBLIC "${OPENRTS_WGPU_INCLUDE_DIR}")
+        target_compile_definitions(openrts_imgui_wgpu PRIVATE IMGUI_IMPL_WEBGPU_BACKEND_WGPU=1)
+        target_link_libraries(openrts_imgui_wgpu PUBLIC openrts_imgui openrts_wgpu_native)
+        add_library(openrts_imgui_gl STATIC "${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp")
+        target_link_libraries(openrts_imgui_gl PUBLIC openrts_imgui)
+        if(WIN32)
+            target_link_libraries(openrts_imgui_gl PUBLIC opengl32)
+        else()
+            find_package(OpenGL REQUIRED)
+            target_link_libraries(openrts_imgui_gl PUBLIC OpenGL::GL)
+        endif()
         # ImGuizmo (MIT): the inspector's lamp gizmo, rings to turn and
         # arrows to move (viewer/src/inspector_lamps.cpp).
         FetchContent_Declare(imguizmo
@@ -375,6 +392,13 @@ if(OPENRTS_BUILD_VIEWER)
         endif()
         add_subdirectory(ui)
         add_subdirectory(trackmap)
+        # The station diagram (layout and its drawing) and the consoles'
+        # windows (docs/native-signalling-implementation.md, "Modules"), with
+        # the АРМ program hosting them; for now its mock-ups (--demo), screens
+        # of the plan drawn by the real windows.
+        add_subdirectory(diagram)
+        add_subdirectory(dispatch)
+        add_subdirectory(arm)
         # The map editor's shell (docs/editor.md, stage 1).
         add_subdirectory(editor)
         # The server's window (server/src/server_window.cpp: its start form and
@@ -383,7 +407,7 @@ if(OPENRTS_BUILD_VIEWER)
         # without it).
         if(TARGET openrts_server_app)
             target_sources(openrts_server_app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/server/src/server_window.cpp")
-            target_link_libraries(openrts_server_app PRIVATE openrts_imgui openrts_ui openrts_trackmap openrts_renderer)
+            target_link_libraries(openrts_server_app PRIVATE openrts_imgui_wgpu openrts_ui openrts_trackmap openrts_renderer)
             target_compile_definitions(openrts_server_app PRIVATE OPENRTS_SERVER_WINDOW=1)
             if(MSVC)
                 target_link_options(openrts_server_app PRIVATE /DELAYLOAD:wgpu_native.dll)

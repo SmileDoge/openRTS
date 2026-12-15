@@ -104,6 +104,10 @@ struct DriverValve395 {
     PistonId feed_valve{};
     PistonId stabiliser_valve{};
     SelectorId handle{};
+    // Its holes, channels and valves (an inspector's names: inspect.cpp).
+    LinkId hole_g{}, release_pipe{}, release_chamber{}, running_chamber{}, running_stabiliser{}, lap_chamber{}, lap_check{};
+    LinkId slow_service{}, service{}, emergency_pipe{}, emergency_chamber{};
+    LinkId supply{}, exhaust{}, feed_port{}, stabiliser_port{}, stabiliser_hole{};
 };
 
 // Builds the valve between the main reservoir, the brake pipe (its head

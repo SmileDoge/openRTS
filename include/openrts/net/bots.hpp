@@ -52,6 +52,14 @@ struct BotOptions {
     std::size_t count = 1;
     Protocol protocol = Protocol::automatic;
     int timeout_ms = 10000;      // each login's
+    // Engineers (protocol v2 step 3): a bot given a train the server runs
+    // sits at its controls as the game's client does: it says the car it
+    // is in (helper_input watch, every second: the server sends that cab
+    // while it hears it) and puts its hand on a control every
+    // `hand_every_ms` (operate on a control no cab has, 0xFFFFFFF0: the
+    // whole way to the DLLs and back, nothing changed in the train).
+    bool drive = false;
+    int hand_every_ms = 200;
 };
 
 struct BotReport {
@@ -65,6 +73,13 @@ struct BotReport {
     std::size_t structures{};     // train structures held, all bots together
     std::uint64_t packages{};     // RTS packages received, all bots together
     std::uint64_t messages{};     // protocol 2's own messages received
+    // BotOptions::drive: the bots at the controls of a train the server
+    // runs, their hands sent, the cabs and the places of their own trains
+    // that came back.
+    std::size_t driving{};
+    std::uint64_t hands{};
+    std::uint64_t cabs{};
+    std::uint64_t own_places{};
     std::vector<std::string> problems; // the first few, "botN: what"
 };
 

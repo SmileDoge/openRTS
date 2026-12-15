@@ -38,6 +38,7 @@ struct SessionSettings {
     bool fast_positions = true;    // ServerOptions::fast_positions
     bool udp_positions = false;    // ServerOptions::udp_positions (experimental)
     bool server_runs_trains = false; // ServerOptions::server_runs_trains (experimental)
+    bool physical_air = false;     // ServerOptions::physical_air (experimental)
     bool voice = true;             // ServerOptions::voice
     // Each talk kept (VoiceRecorder) in <data>/voice_records/<the start's
     // date and time> (ServerOptions::voice_records).

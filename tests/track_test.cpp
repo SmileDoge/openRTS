@@ -181,8 +181,10 @@ void test_junctions() {
     tail.move(10.0, JunctionMode::release, 1);
     check(state->clearance.contains(1) && near(state->clearance[1], 25.0), "facing release starts clearance");
 
-    // Trailing from branch 1 runs through and throws the switch.
-    state->occupied = false;
+    // Trailing from branch 1 runs through and throws the switch (owner 1's
+    // hold over first: while a train is on a junction it stays occupied).
+    net->release_junction(20, 1);
+    check(!state->occupied && state->occupants.empty(), "the hold over: free");
     TrackTraveller trailing(*net, 3, 5.0, false);
     result = trailing.move(10.0, JunctionMode::occupy, 2);
     check(result.ok() && trailing.node() == 1 && !trailing.forward() && near(trailing.offset(), 95.0)

@@ -198,7 +198,13 @@ dispatcher among the testers, 2026-12-11): the ДСП of the station that is
 to send presses «Смена направления» for the track, the receiving ДСП
 «Дача согласия»; then on two-way automatic block the block signals of the
 opposing direction go dark and those of the set direction light. Turning
-back, and turning a neighbouring track, go the same way. **Switches:**
+back, and turning a neighbouring track, go the same way. **Entries from the
+wrong track:** on two-way automatic block each stretch track has at the
+station an entry signal for trains on the wrong track too (НД, ЧД), by the
+right track's entry, on the left of the way its trains run; they work as
+the right track's entries: the same reception routes, commands and display
+(a dispatcher among the testers, 2026-12-14); a reception from the wrong
+track needs that track's direction set towards the station. **Switches:**
 thrown one by one (refused locked or occupied), locked against throwing,
 later handed to local control. **A track closed:** its sections refused to
 routes.
@@ -236,6 +242,13 @@ without block (the 2026-11-19 notes, checked against ИСИ).
 world, a time budget), for other countries. The CIS module is C++ with
 tables. The automation (a dispatcher algorithm, an LLM on top) is a
 client of the command API, a server mod, never inside the interlocking.
+Whether a route has it and in which form, its **national profile** and the
+server's setting «Автоматика маршрутов» decide (2026-12-14: CIS stays CIS,
+Japan stays Japan): in the CIS the ДСП and the ДНЦ set routes, the
+automation is off by default (a server may let it hold the stations nobody
+took, or the trains a ДСП gives it); the Japanese
+PRC with AUTO/MANUAL comes only with the Japanese profile. Details in the
+implementation plan, "National profiles".
 
 *Why this boundary:* national systems differ in their aspects and what
 they mean, not in how routes lock. The inputs above cover CIS AB-3/AB-4,
@@ -305,7 +318,7 @@ station's topology:
   stretch control lamp (occupied or free), two direction lamps (the
   block's direction: yellow when the station receives, green when it
   sends; both flashing during a change), the «Смена направления» and «Дача согласия»
-  buttons.
+  buttons, drawn under the diagram (screen 01).
 - **Made, then corrected:** the layout is computed (the order of tracks
   across, of switches along, compacted to a grid); the author or the
   dispatcher may move a track up or down or a switch along, kept as a
@@ -314,13 +327,15 @@ station's topology:
   testers, 2026-12-13): a train route set green, a shunting route yellow,
   a track or section occupied red, free grey, an occupancy shown within
   its signals (each signal stands at an insulated joint, the end of a
-  track circuit: the sections end there); switches with their position, flashing while they move, a
-  small red circle on the point without control, each with its number close to it and its position as
-  a short stroke along the track at the switch, normal (plus) or reverse
-  (minus), no stroke on either branch while it moves, and a constant bar
-  over or under the number on the plus branch's side (the same
-  dispatcher); signals as
-  their lenses (or the RTS aspect's colour in RTS mode); the routes
+  track circuit: the sections end there); switches with their position, a
+  small red circle on the point without control; the branch it is
+  set to joins the point, the other has a wide gap (both while it moves, nothing else: no flashing), and a
+  short constant stroke along the plus branch marks the normal position,
+  the switch's number over or under that stroke (the same dispatcher,
+  2026-12-14); signals as micro-signals with all their lenses as on site,
+  the lit ones in their colours, the dark ones dark («Розжиг настоящий»,
+  the same dispatcher; in RTS mode the lenses its aspect lights), the
+  entries from the wrong track among them; the routes
   waiting and why; train numbers on their sections.
 - **Worked as an ЭЦ panel:** as on an МПЦ (a dispatcher among the
   testers, 2026-12-13): a left click on the start signal, a left click on

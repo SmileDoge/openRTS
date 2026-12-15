@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <set>
 
@@ -18,6 +19,7 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/signal_script.hpp>
 #include <openrts/net/wire.hpp>
+#include <openrts/simulation/pneumatic_devices.hpp>
 #include <openrts/ui/text.hpp>
 
 namespace openrts::server {
@@ -105,6 +107,41 @@ const std::vector<ServerRoute::ConsistSummary>* ServerRoute::consist_summaries()
     return summaries_ready_ ? &summaries_ : nullptr;
 }
 
+namespace {
+
+// The physical air's device data files (simulation/pneumatic_devices.hpp):
+// loaded once for the process, what they changed and their mistakes told.
+void use_device_data(const openrts::core::Vfs& vfs, std::ostream& out) {
+    using openrts::simulation::DeviceDataIssue;
+    auto load = openrts::simulation::load_device_data(vfs);
+    for (const auto& issue : load.issues) {
+        const char* file = issue.file.c_str();
+        const char* detail = issue.detail.c_str();
+        switch (issue.kind) {
+        case DeviceDataIssue::Kind::syntax: out << trf("pneumatics: %s, line %d, column %d: %s", file, issue.line, issue.column, detail); break;
+        case DeviceDataIssue::Kind::unknown:
+            out << trf("pneumatics: %s, line %d, column %d: unknown parameter %s", file, issue.line, issue.column, detail);
+            break;
+        case DeviceDataIssue::Kind::not_number:
+            out << trf("pneumatics: %s, line %d, column %d: %s needs a number", file, issue.line, issue.column, detail);
+            break;
+        case DeviceDataIssue::Kind::not_object:
+            if (issue.detail.empty()) out << trf("pneumatics: %s: the file needs an object { }", file);
+            else out << trf("pneumatics: %s, line %d, column %d: %s needs its members in { }", file, issue.line, issue.column, detail);
+            break;
+        }
+        out << '\n';
+    }
+    if (!load.files.empty()) {
+        std::string files;
+        for (const auto& f : load.files) files += (files.empty() ? "" : ", ") + f;
+        out << trf("pneumatics: device data from %s: %zu values differ from the built-in ones", files.c_str(), load.changed.size()) << '\n';
+    }
+    openrts::simulation::set_device_data(std::move(load.set));
+}
+
+} // namespace
+
 std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root, const std::string& route, std::string& error,
                                                const std::filesystem::path& data) {
     std::unique_ptr<ServerRoute> result(new ServerRoute());
@@ -112,6 +149,7 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     r.data_ = data;
     core::mount_installation(r.vfs_, root, core::load_installation_config(root));
     r.vfs_.build_index();
+    use_device_data(r.vfs_, std::cerr);
     // The route folder as written, found case-blind.
     std::string folder = route;
     if (const auto routes = core::VirtualPath::parse("ROUTES")) {

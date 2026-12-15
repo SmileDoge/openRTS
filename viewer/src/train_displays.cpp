@@ -20,6 +20,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <openrts/core/system_fonts.hpp>
+
 #include <RmlUi/Core.h>
 #include <glm/geometric.hpp>
 #include <glm/mat4x4.hpp>
@@ -1031,12 +1033,11 @@ TrainDisplays::TrainDisplays(const WGPUDevice device, const core::Vfs& vfs) : im
     }
     // Windows' fonts, the first a fallback for letters others lack; a
     // display's own (its Font) load as it is first drawn.
-    for (const char* font : {"C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/ariali.ttf",
-                             "C:/Windows/Fonts/arialbi.ttf", "C:/Windows/Fonts/consola.ttf", "C:/Windows/Fonts/consolab.ttf",
-                             "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/times.ttf",
-                             "C:/Windows/Fonts/timesbd.ttf"}) {
-        if (std::filesystem::exists(std::filesystem::u8path(font))) impl.load_font(font, impl.fonts_loaded.empty());
-    }
+    for (const auto& file : core::system_font_files({"arial.ttf", "Arial", "arialbd.ttf", "Arial Bold", "ariali.ttf", "Arial Italic", "arialbi.ttf",
+                                                     "Arial Bold Italic", "consola.ttf", "Consolas", "consolab.ttf", "Consolas Bold", "segoeui.ttf",
+                                                     "Segoe UI", "segoeuib.ttf", "Segoe UI Bold", "times.ttf", "Times New Roman", "timesbd.ttf",
+                                                     "Times New Roman Bold", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf"}))
+        impl.load_font(file, impl.fonts_loaded.empty());
 }
 
 TrainDisplays::~TrainDisplays() = default;

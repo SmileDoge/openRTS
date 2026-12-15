@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef OPENRTS_HAS_WGPU
+#include "scene_lists.hpp"
 #include <functional>
 #include <future>
 #include <map>
@@ -49,8 +50,9 @@ public:
     // Lights of the signal instances drawn this frame. `zoom`: the view's
     // zoom (ViewerCamera::view_zoom); a light far off keeps its size on the
     // screen through it.
-    void collect_lights(std::span<const renderer::StreamedInstance> instances, renderer::ModelLibrary& library,
-                        const glm::vec3& eye, float draw_distance, float zoom = 1.0f);
+    // `entries`: the visible signals (SceneLists).
+    void collect_lights(std::span<const renderer::StreamedInstance> instances, std::span<const SceneLists::Entry> entries,
+                        renderer::ModelLibrary& library, const glm::vec3& eye, float draw_distance, float zoom = 1.0f);
     // The signal lights (where RTS draws its lights: after the glass, before the cab).
     // The lights as drawn by draw_lights, into the bloom's source.
     void draw_bloom(WGPURenderPassEncoder pass, const FrameView& frame, float viewport_height);
@@ -108,6 +110,24 @@ private:
     std::unique_ptr<renderer::DebugLineRenderer> markers_;
     std::map<std::string, std::uint32_t> light_textures_; // LightTex name (lower case) -> sprite texture
     std::map<std::string, std::uint32_t> light_texture_widths_; // pixels
+    // What collect_lights found by names (the shape by its file, a head's
+    // lens texture, its sub-object's matrix, a light's colour), kept: it
+    // looked them up and lower-cased them every frame (SceneLists::enabled;
+    // off: as before).
+    struct ObjectNames {
+        const void* rig = nullptr; // the model's rig they were found in
+        const formats::SignalShape* shape = nullptr;
+        std::vector<glm::vec3> head_offsets; // by the object's heads
+        bool found = false;
+    };
+    std::vector<ObjectNames> found_names_; // by system_->objects()
+    struct LensTexture {
+        std::uint32_t texture = 0;
+        glm::vec4 uv{0.0f, 0.0f, 1.0f, 1.0f};
+        float far_scale = 0.012f;
+    };
+    std::map<const formats::SignalType*, LensTexture> lens_textures_;
+    std::map<const formats::SignalLight*, const formats::SignalLightColour*> light_colours_;
     bool textures_uploaded_ = false;
     bool show_markers_ = false;
     std::vector<renderer::GlowSprite> sprites_;

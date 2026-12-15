@@ -27,3 +27,13 @@ Then a package as the official one's: `include/webgpu/` (`ffi/wgpu.h`,
 with VR; a separate build folder) or `-DOPENRTS_XR_WGPU_ROOT=<package>`
 (the probe only). Without it the game builds with the official wgpu-native
 and no VR.
+
+Later openRTS commits on the fork's `openrts` branch (its
+`patches/wgpu-hal`, `patches/naga` and `src/lib.rs`): ray queries, opacity
+micromaps, shared fences and D3D12's ray tracing tier (releases
+`openrts.5` and `.6`). For `openrts.7` (2026-12-15): video memory on Vulkan
+from gpu-alloc's free-list allocator instead of its buddy one, which
+rounded every request up to a power of two (`OPENRTS_VK_BUDDY=1` brings it
+back), and `wgpuOpenrtsDeviceMemoryReport`, the allocator's blocks
+(docs/profiling.md, "Who holds the video memory"). openRTS's CI downloads
+the release named by `WGPU_VERSION` in `.github/workflows/build.yml`.

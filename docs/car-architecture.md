@@ -447,8 +447,9 @@ parts, each built and checked on its own, the trains behaving as before:
      triggers; his hand (`helper_input` operate, drag) works its DLLs on
      the server. Other players may join its controls (`helper` ask). The
      setting "the server runs the players' trains" (`ServerOptions::
-     server_runs_trains`: `--server-runs-trains`, the console's
-     `serverruns on|off`, the start form's checkbox, off by default)
+     server_runs_trains`: the console's `serverruns on|off`, the start
+     form's checkbox; off by default until v0.74.0, on since, off with
+     `--client-runs-trains`)
      runs every train given to an openRTS player so; the server window's
      train menu has "Runs it: the server | its player's openRTS".
      Checked: an ЭД9М the server runs given to EngA: his openRTS came in,

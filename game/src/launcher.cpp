@@ -39,7 +39,9 @@
 #include <openrts/formats/train_path.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 
+#include "benchmark.hpp"
 #include "controls_help.hpp"
+#include "debug_view.hpp"
 #include "discord_status.hpp"
 #include "file_dialog.hpp"
 #include "frame_limiter.hpp"
@@ -208,9 +210,11 @@ constexpr int no_train = 3;
 
 // The menu's tabs, remembered by their keys.
 // info: the version, the project's links and the keys (until 2026-11-14 a
-// Controls tab of the keys alone, remembered as "controls").
-enum class Tab { single, network, settings, graphics, info };
-constexpr const char* tab_keys[] = {"single", "network", "settings", "graphics", "info"};
+// Controls tab of the keys alone, remembered as "controls"). benchmark: the
+// benchmark's scene, its results and their message for Discord
+// (docs/benchmark.md).
+enum class Tab { single, network, settings, graphics, benchmark, info };
+constexpr const char* tab_keys[] = {"single", "network", "settings", "graphics", "benchmark", "info"};
 constexpr const char* discord_invite = "https://discord.openrts.dev";
 constexpr const char* project_page = "https://github.openrts.dev";
 constexpr int tab_count = static_cast<int>(std::size(tab_keys));
@@ -275,6 +279,9 @@ struct Launcher::State {
     bool sound = true;
     // The train on chocks at both ends when its consist has none (--chocks).
     bool chocks = false;
+    // openRTS's САВПЭ: its timetable maker opens once the train is on its
+    // path (docs/savpe.md, stage 4; the game reads savpe_maker_on_spawn).
+    bool savpe_maker = false;
     bool vr = false; // the game in a headset (--vr, docs/vr.md)
     int vr_scale = 150; // its resolution, % of the headset's recommended (--vr-scale)
     float volume = 0.5f;
@@ -289,6 +296,15 @@ struct Launcher::State {
     int fps_limit = 0; // the game's FPS limit, shared with its panel ("fps_limit"): 0 none, 30..500
     viewer::WindowMode window_mode = viewer::WindowMode::windowed; // the game's window ("window_mode"), shared with its panel
     std::string status;
+    // The benchmark (docs/benchmark.md): the scene chosen, the results kept
+    // (the newest first) and the one shown, the running one's file.
+    int bench_scene = 0;
+    std::vector<fs::path> bench_files;
+    int bench_chosen = -1;
+    std::optional<viewer::BenchmarkResult> bench_shown;
+    fs::path bench_file;      // the running benchmark's result
+    bool bench_game = false;  // the running game is a benchmark
+    std::string bench_note;   // under the buttons: copied, or why not
     bool registry_missing = false; // "From the registry" found nothing
     // MVer = 1 in RTS's registry key (core/installation.hpp), read once;
     // "Set MVer" pressed and still not 1.
@@ -338,6 +354,7 @@ struct Launcher::State {
     bool update_writable = true;  // the game's folder can be written to
     update::Updater::Stage update_seen = update::Updater::Stage::idle;
     bool restart = false;         // installed: the menu closes and starts again
+    bool quit = false;            // the game's menu: "Quit the game", this one closes too
     std::chrono::steady_clock::time_point old_files_again{}; // the last update's .old files deleted once more
 
     [[nodiscard]] fs::path update_folder() const { return viewer::user_data_directory() / "update"; }
@@ -463,6 +480,7 @@ struct Launcher::State {
         start = std::clamp(remembered_int("launcher_start", 0), 0, 2);
         sound = remembered_int("launcher_sound", 1) != 0;
         chocks = remembered_int("launcher_chocks", 0) != 0;
+        savpe_maker = remembered_int("savpe_maker_on_spawn", 0) != 0;
         vr = remembered_int("launcher_vr", 0) != 0;
         vr_scale = std::clamp(remembered_int("launcher_vr_scale", 150), 50, 250);
         volume = std::clamp(remembered_float("volume", 0.5f), 0.0f, 1.0f);
@@ -536,6 +554,7 @@ struct Launcher::State {
         remember("launcher_start", std::to_string(start));
         remember("launcher_sound", sound ? "1" : "0");
         remember("launcher_chocks", chocks ? "1" : "0");
+        remember("savpe_maker_on_spawn", savpe_maker ? "1" : "0");
         remember("launcher_vr", vr ? "1" : "0");
         remember("launcher_vr_scale", std::to_string(vr_scale));
         remember("volume", std::to_string(volume));
@@ -731,7 +750,34 @@ struct Launcher::State {
     // A server can be joined: the RTS folder (the server's route is opened
     // from it), an address and a nick.
     [[nodiscard]] bool network_ready() const { return vfs != nullptr && !address_text().empty() && nick_fits(); }
-    [[nodiscard]] bool ready_for(const Tab which) const { return which == Tab::network ? network_ready() : ready(); }
+    [[nodiscard]] bool ready_for(const Tab which) const {
+        return which == Tab::network ? network_ready() : which == Tab::benchmark ? benchmark_ready() : ready();
+    }
+
+    // The benchmark's scene, its route in the RTS folder.
+    [[nodiscard]] const viewer::BenchmarkScene& chosen_bench_scene() const {
+        const auto scenes = viewer::benchmark_scenes();
+        return scenes[static_cast<std::size_t>(std::clamp(bench_scene, 0, static_cast<int>(scenes.size()) - 1))];
+    }
+    [[nodiscard]] bool has_route(const std::string_view folder) const {
+        return std::any_of(routes.begin(), routes.end(), [&](const std::string& r) { return core::fold_case(r) == core::fold_case(std::string(folder)); });
+    }
+    [[nodiscard]] bool benchmark_ready() const { return vfs != nullptr && has_route(chosen_bench_scene().route); }
+
+    // The results kept, the newest chosen (or the one given).
+    void load_bench_results(const fs::path& choose = {}) {
+        bench_files = viewer::benchmark_files();
+        bench_chosen = bench_files.empty() ? -1 : 0;
+        for (std::size_t i = 0; i < bench_files.size() && !choose.empty(); ++i)
+            if (bench_files[i] == choose) bench_chosen = static_cast<int>(i);
+        show_bench_result();
+    }
+    void show_bench_result() {
+        bench_shown.reset();
+        bench_note.clear();
+        if (bench_chosen >= 0 && bench_chosen < static_cast<int>(bench_files.size()))
+            bench_shown = viewer::read_benchmark(bench_files[static_cast<std::size_t>(bench_chosen)]);
+    }
 
     void load_paths() {
         load_situations();
@@ -795,6 +841,26 @@ struct Launcher::State {
         const auto exe = game_exe();
         if (exe.empty()) return {};
         std::vector<std::string> args{utf8(exe), "--window"};
+        if (which == Tab::benchmark && !editor) {
+            // The scene's view (written beside the results), its flight
+            // measured; no sound, no vertical sync, no FPS limit: the
+            // frames as fast as the computer draws them (docs/benchmark.md).
+            const auto& scene = chosen_bench_scene();
+            const auto view = viewer::benchmark_folder() / "scene.view";
+            std::string error;
+            if (!viewer::save_debug_view(view, viewer::benchmark_view(scene, utf8(root), graphics.experimental), error)) return {};
+            args.insert(args.end(), {"--view", utf8(view), "--root", utf8(root), "--benchmark", scene.key, utf8(bench_file), "--no-sound",
+                                     "--no-vsync", "--fps-limit", "0"});
+            if (graphics.msaa != 4) args.insert(args.end(), {"--msaa", std::to_string(graphics.msaa)});
+            if (graphics.experimental) args.push_back("--experimental");
+            if (graphics.hdr) args.push_back("--hdr");
+            if (graphics.hdr && graphics.hdr_output)
+                args.insert(args.end(), {"--hdr-output", "--hdr-paper-white", std::to_string(graphics.hdr_paper_white), "--hdr-peak",
+                                         std::to_string(graphics.hdr_peak)});
+            std::string command;
+            for (const auto& a : args) command += (command.empty() ? "" : " ") + quoted(a);
+            return command;
+        }
         if (editor) {
             args.insert(args.end(), {"--route", routes[static_cast<std::size_t>(route)], "--root", utf8(root), "--editor"});
         } else if (which == Tab::network) {
@@ -938,6 +1004,8 @@ struct Launcher::State {
 
     void launch(const Tab which, const bool editor = false) {
         if (running() || (editor ? route < 0 : !ready_for(which))) return;
+        bench_game = which == Tab::benchmark && !editor;
+        if (bench_game) bench_file = viewer::new_benchmark_file();
         const auto command = command_line(which, editor);
         if (command.empty()) {
             status = tr("openrts_viewer.exe is not found next to the menu.");
@@ -1007,7 +1075,10 @@ struct Launcher::State {
         }
         CloseHandle(info.hThread);
         process = info.hProcess;
-        status = network_game ? net_message() : std::string(tr("The game is running. The menu comes back when it is closed."));
+        status = network_game ? net_message()
+               : bench_game   ? viewer::trf("The benchmark is running: the scene loads, then the camera flies for %d s and the game closes by itself.",
+                                            chosen_bench_scene().seconds)
+                              : std::string(tr("The game is running. The menu comes back when it is closed."));
 #else
         status = tr("Starting the game is only done on Windows yet.");
 #endif
@@ -1120,11 +1191,27 @@ struct Launcher::State {
         // Situations saved in the game are there at once.
         refresh_situations();
         add_built_routes();
-        // The game's panel may have changed it.
+        // The game's panel or menu may have changed them.
         fps_limit = viewer::clamp_fps_limit(remembered_int("fps_limit", 0));
+        volume = std::clamp(remembered_float("volume", 0.5f), 0.0f, 1.0f);
+        vsync = remembered_int("launcher_vsync", 1) != 0;
+        if (code == static_cast<DWORD>(viewer::exit_code::quit_game)) quit = true;
         window_mode = viewer::parse_window_mode(remembered("window_mode").value_or("")).value_or(viewer::WindowMode::windowed);
         load_graphics();
-        if (cancelled) {
+        if (bench_game) {
+            bench_game = false;
+            std::error_code error;
+            if (fs::is_regular_file(bench_file, error)) {
+                load_bench_results(bench_file);
+                status = bench_shown ? viewer::trf("The benchmark is done: %.0f FPS, 1%% low %.0f. Copy the result for Discord below.",
+                                                   bench_shown->frames.fps, bench_shown->frames.low1)
+                                     : std::string(tr("The benchmark is done, but its result could not be read."));
+            } else {
+                status = code == 0 ? std::string(tr("The benchmark did not finish: the game was closed before the measure's end."))
+                                   : viewer::trf("The benchmark did not finish: the game ended with code %lu (see openrts.log in %s).",
+                                                 static_cast<unsigned long>(code), utf8(viewer::user_data_directory()).c_str());
+            }
+        } else if (cancelled) {
             net_step = NetStep::none;
             status = tr("The connection was cancelled.");
         } else if (!network_game || net_step != NetStep::failed) {
@@ -1146,6 +1233,7 @@ struct Launcher::State {
     void draw_network(float height);
     void draw_settings(float height);
     void draw_graphics(float height);
+    void draw_benchmark(float height);
     void draw_info(float height);
     void draw_bar(float button_width, float button_height, float status_height);
 #endif
@@ -1164,7 +1252,7 @@ void Launcher::State::draw_tabs() {
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTooltip)) {
         const std::string labels[] = {std::string(tr("Single player")) + "###single", std::string(tr("Network game")) + "###network",
                                       std::string(tr("Settings")) + "###settings", std::string(tr("Graphics")) + "###graphics",
-                                      std::string(tr("Information")) + "###info"};
+                                      std::string(tr("Benchmark")) + "###benchmark", std::string(tr("Information")) + "###info"};
         for (int i = 0; i < tab_count; ++i) {
             const auto which = static_cast<Tab>(i);
             const ImGuiTabItemFlags flags = forcing && tab == which ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
@@ -1345,6 +1433,15 @@ void Launcher::State::draw_single(const float height) {
                 ImGui::TableNextColumn();
                 ImGui::TableNextColumn();
                 hint(tr("Put under the train at the start when its consist has none of its own; taken off with the car menu's \"Remove drag\"."));
+            }
+            form_row("САВПЭ");
+            // Short: the column is narrow; what it does is in the hint below.
+            ImGui::Checkbox(tr("timetable window##savpe_maker_on_spawn"), &savpe_maker);
+            if (savpe_maker) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TableNextColumn();
+                hint(tr("Electric trains with a САВПЭ (ЭД4М, ЭД2Т and others) and openRTS's САВПЭ: its timetable maker opens once the train stands on its path."));
             }
             const char* spawns[4];
             for (int i = 0; i < 4; ++i) spawns[i] = tr(spawn_names[i]);
@@ -2229,6 +2326,110 @@ namespace {
 void open_page(const std::string& url);
 }
 
+// The benchmark (docs/benchmark.md): what it does, the scene, the results
+// kept and the chosen one's message for Discord, copied with a button.
+void Launcher::State::draw_benchmark(const float height) {
+    if (ImGui::BeginChild("##benchmark", {0.0f, height}, panel_flags)) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(tr("The benchmark shows how openRTS runs on this computer: the game opens a fixed scene, the camera flies "
+                                  "over the station, and the game closes by itself. It runs with the settings of the Graphics tab, "
+                                  "without sound, the vertical sync and the FPS limit."));
+        ImGui::TextUnformatted(tr("Then press \"Copy for Discord\" and paste the message in our Discord: the numbers, the computer and "
+                                  "the settings in one message. Nothing is sent by the game itself."));
+        ImGui::PopTextWrapPos();
+
+        ImGui::SeparatorText(tr("Scene"));
+        const auto scenes = viewer::benchmark_scenes();
+        for (int i = 0; i < static_cast<int>(scenes.size()); ++i) {
+            const auto& scene = scenes[static_cast<std::size_t>(i)];
+            const bool there = has_route(scene.route);
+            const std::string label = std::string(tr(scene.name)) + (there ? "" : viewer::trf(" (no route %s)", scene.route)) + "##scene" + std::to_string(i);
+            if (ImGui::RadioButton(label.c_str(), bench_scene == i)) bench_scene = i;
+        }
+        {
+            const auto& scene = chosen_bench_scene();
+            disabled_note(viewer::trf("%s: %d s of flight at %.0f km/h, 7 m over the line, over a tile's edge; noon, summer, clear.", scene.route,
+                                      scene.seconds, scene.speed * 3.6f)
+                              .c_str());
+            const std::string renderer = graphics.experimental ? tr("the new renderer") : tr("the RTS renderer");
+            disabled_note(viewer::trf("Now: %s, MSAA %dx%s. The Graphics tab changes them.", renderer.c_str(), graphics.msaa, graphics.hdr ? ", HDR" : "").c_str());
+        }
+
+        ImGui::SeparatorText(tr("Results"));
+        if (bench_files.empty()) {
+            disabled_note(tr("No results yet: run the benchmark with the button below."));
+        } else {
+            // The kept results, the newest first: a row chosen shows its message.
+            constexpr ImGuiTableFlags table_flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY |
+                                                    ImGuiTableFlags_SizingFixedFit;
+            const float rows_height = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>((std::min)(bench_files.size(), std::size_t{6}) + 1) + 6.0f;
+            if (ImGui::BeginTable("##bench_results", 7, table_flags, {0.0f, rows_height})) {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn(tr("When"));
+                ImGui::TableSetupColumn("FPS");
+                ImGui::TableSetupColumn("1% low");
+                ImGui::TableSetupColumn("0.1% low");
+                ImGui::TableSetupColumn("P99");
+                ImGui::TableSetupColumn(tr("Renderer"));
+                ImGui::TableSetupColumn(tr("Graphics API"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+                // Each file read for its row (a few dozen at most).
+                for (std::size_t i = 0; i < bench_files.size(); ++i) {
+                    const auto row = viewer::read_benchmark(bench_files[i]);
+                    if (!row) continue;
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    const bool chosen = bench_chosen == static_cast<int>(i);
+                    const std::string label = (row->date.empty() ? utf8(bench_files[i].stem()) : row->date) + "##bench" + std::to_string(i);
+                    if (ImGui::Selectable(label.c_str(), chosen, ImGuiSelectableFlags_SpanAllColumns) && !chosen) {
+                        bench_chosen = static_cast<int>(i);
+                        show_bench_result();
+                    }
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%.0f", row->frames.fps);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%.0f", row->frames.low1);
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%.0f", row->frames.low01);
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(viewer::trf("%.1f ms", row->frames.p99).c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(row->renderer == "new" ? tr("new") : "RTS");
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(row->api.c_str());
+                }
+                ImGui::EndTable();
+            }
+        }
+        if (bench_shown) {
+            const auto message = viewer::benchmark_discord_text(*bench_shown);
+            if (ImGui::Button(tr("Copy for Discord"))) {
+                ImGui::SetClipboardText(message.c_str());
+                bench_note = tr("Copied: paste it in a Discord channel with Ctrl+V.");
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Discord: join the server"))) open_page(discord_invite);
+#ifdef _WIN32
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Open the results folder"))) {
+                std::error_code error;
+                fs::create_directories(viewer::benchmark_folder(), error);
+                ShellExecuteW(nullptr, L"open", viewer::benchmark_folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+#endif
+            if (!bench_note.empty()) disabled_note(bench_note.c_str());
+            // The message as it goes, wrapped at the panel's edge.
+            if (ImGui::BeginChild("##bench_message", {0.0f, 0.0f}, ImGuiChildFlags_Borders)) {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextUnformatted(message.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            ImGui::EndChild();
+        }
+    }
+    ImGui::EndChild();
+}
+
 // The version, the project's Discord and GitHub, then the simulator's keys
 // and mouse (the game's panel has the same in its Controls tab).
 void Launcher::State::draw_info(const float height) {
@@ -2260,7 +2461,17 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
     const float bar_top = ImGui::GetCursorPosY() + (std::max)(0.0f, (bar_height - button_height) * 0.5f);
     ImGui::SetCursorPosY(bar_top + (std::max)(0.0f, (button_height - 2.0f * line) * 0.5f));
     ImGui::BeginGroup();
-    if (tab == Tab::network) {
+    if (tab == Tab::benchmark) {
+        const auto& scene = chosen_bench_scene();
+        ImGui::TextUnformatted(tr(scene.name));
+        if (!vfs) {
+            disabled_note(tr("Give the RTS folder in Settings."));
+        } else if (!has_route(scene.route)) {
+            disabled_note(viewer::trf("The route %s is not in the RTS folder.", scene.route).c_str());
+        } else {
+            disabled_note(viewer::trf("%d s of flight after the loading, with the settings of the Graphics tab", scene.seconds).c_str());
+        }
+    } else if (tab == Tab::network) {
         const auto server = address_text();
         const auto who = nick_text();
         ImGui::Text("%s  ·  %s", server.empty() ? tr("no server address") : server.c_str(), who.empty() ? tr("no nick") : who.c_str());
@@ -2298,7 +2509,7 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.16f, 0.52f, 0.30f, 1.0f});
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.20f, 0.62f, 0.36f, 1.0f});
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.14f, 0.45f, 0.26f, 1.0f});
-        const char* label = busy ? tr("The game is running") : tab == Tab::network ? tr("Connect") : tr("Start");
+        const char* label = busy ? tr("The game is running") : tab == Tab::network ? tr("Connect") : tab == Tab::benchmark ? tr("Run the benchmark") : tr("Start");
         if (ImGui::Button(label, {button_width, button_height})) launch(tab);
         ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
@@ -2731,6 +2942,7 @@ Launcher::Launcher(std::filesystem::path exe_dir) : state_(std::make_unique<Stat
     state_->update_check = remembered_int("update_check", 1) != 0;
     state_->load_settings();
     state_->scan();
+    state_->load_bench_results();
     // No RTS folder yet: the settings first, where it is given.
     if (!state_->vfs) state_->tab = Tab::settings;
 }
@@ -2771,7 +2983,9 @@ void Launcher::set_whats_new_at_start(const bool on) { state_->whats_new_at_star
 
 void Launcher::show_whats_new() { state_->open_whats_new_all(); }
 
-bool Launcher::wants_close() const { return state_->restart; }
+bool Launcher::wants_close() const { return state_->restart || state_->quit; }
+
+bool Launcher::restarting() const { return state_->restart; }
 
 void Launcher::discord_join(const std::string& secret) { state_->join_from_discord(secret); }
 
@@ -2817,7 +3031,7 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
     // The bottom keeps its height (the separator with its spacing, on a game
     // tab the button, a status line or two); the tab's panels take the rest.
     constexpr float button_width = 240.0f, button_height = 46.0f;
-    const bool game_tab = s.tab == Tab::single || s.tab == Tab::network;
+    const bool game_tab = s.tab == Tab::single || s.tab == Tab::network || s.tab == Tab::benchmark;
     const auto& style_now = ImGui::GetStyle();
     const float status_height = s.status.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 2.0f;
     const float bar = (game_tab ? button_height + style_now.ItemSpacing.y * 4.0f : style_now.ItemSpacing.y * 2.0f) + 6.0f;
@@ -2829,6 +3043,7 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
     case Tab::network: s.draw_network(middle); break;
     case Tab::settings: s.draw_settings(middle); break;
     case Tab::graphics: s.draw_graphics(middle); break;
+    case Tab::benchmark: s.draw_benchmark(middle); break;
     case Tab::info: s.draw_info(middle); break;
     }
     ImGui::EndDisabled();

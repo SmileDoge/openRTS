@@ -180,13 +180,17 @@ void Network::bind_volume(const NodeId node, const PistonId piston, const double
 }
 
 LinkId Network::add_valve(const NodeId a, const NodeId b, const OrificeDef& port, const PistonId piston, const double offset,
-                          const double gain, const double sign) {
+                          const double gain, const double sign, const PistonId relative) {
     if (piston >= pistons_.size()) throw std::invalid_argument("pneumatics: a valve's piston");
+    if (relative != no_piston && (relative >= pistons_.size() || relative == piston))
+        throw std::invalid_argument("pneumatics: a valve's second piston");
     const auto id = add_orifice(a, b, port, 0.0);
     pistons_[piston].valves.push_back(id);
+    if (relative != no_piston) pistons_[relative].valves.push_back(id);
     auto& link = links_[id];
     link.driver = Driver::piston;
     link.by = piston;
+    link.rel = relative;
     link.offset = offset;
     link.gain = gain;
     link.sign = sign;
@@ -194,8 +198,20 @@ LinkId Network::add_valve(const NodeId a, const NodeId b, const OrificeDef& port
 }
 
 LinkId Network::add_poppet(const NodeId a, const NodeId b, const double port, const double seat, const PistonId piston, const double offset,
-                           const double sign, const double cd) {
-    return add_valve(a, b, OrificeDef::bore(port, cd), piston, offset, pi * seat / circle_area(port), sign);
+                           const double sign, const double cd, const PistonId relative) {
+    return add_valve(a, b, OrificeDef::bore(port, cd), piston, offset, pi * seat / circle_area(port), sign, relative);
+}
+
+void Network::add_contact(const PistonId pusher, const PistonId pushed, const double gap) {
+    if (pusher >= pistons_.size() || pushed >= pistons_.size() || pusher == pushed)
+        throw std::invalid_argument("pneumatics: a contact's pistons");
+    contacts_.push_back({.pusher = pusher, .pushed = pushed, .gap = gap});
+    wake();
+}
+
+void Network::set_springs(const PistonId piston, std::vector<Spring> springs) {
+    pistons_.at(piston).def.springs = std::move(springs);
+    wake();
 }
 
 SelectorId Network::add_selector(const std::uint32_t positions, const std::uint32_t position) {
@@ -245,6 +261,16 @@ void Network::set_opening(const LinkId id, const double opening) {
     if (value == link.opening) return;
     link.opening = value;
     if (link.kind == LinkKind::line && value == 0.0) link.flow = 0.0;
+    wake();
+}
+
+void Network::set_obstruction(const LinkId id, const double resistance, const double flow) {
+    auto& link = links_.at(id);
+    if (link.kind != LinkKind::line) throw std::invalid_argument("pneumatics: an obstruction on a line only");
+    const double r = (std::max)(resistance, 0.0), q0 = (std::max)(flow, 0.0);
+    if (r == link.line.obstruction && q0 == link.line.obstruction_flow) return;
+    link.line.obstruction = r;
+    link.line.obstruction_flow = q0;
     wake();
 }
 
@@ -369,6 +395,18 @@ void Network::line_friction() {
             }
         }
         link.turbulent += link.line.loss / (2.0 * link.line.loss_area * link.line.loss_area);
+        // The obstruction, R·q/(1 + |q|/q0) as a laminar share (the line's
+        // drop is laminar·q/ρ).
+        if (link.line.obstruction > 0.0) {
+            const auto& a = nodes_[link.a];
+            const auto& b = nodes_[link.b];
+            const auto density = [&](const Node& node) {
+                return node.boundary ? node.boundary_pressure / (gas_.r * node.temperature) : node.mass / node.volume;
+            };
+            const double rho = 0.5 * (density(a) + density(b));
+            const double give = link.line.obstruction_flow > 0.0 ? 1.0 + q / link.line.obstruction_flow : 1.0;
+            link.laminar += link.line.obstruction * rho / give;
+        }
     }
 }
 
@@ -443,19 +481,111 @@ void Network::advance(const double tick) {
     }
 }
 
+namespace {
+
+// The springs' push towards −x at x, N, and their rate there, N/m: the
+// springs engaged past their seats. A spring on its seat (x == from)
+// pushes nothing until the piston presses into it: seat_holds.
+double spring_force(const PistonDef& def, const double x) {
+    double force = def.spring_rate * x + def.preload;
+    for (const auto& spring : def.springs) {
+        if (spring.below) {
+            if (x < spring.from) force -= spring.preload + spring.rate * (spring.from - x);
+        } else if (x > spring.from) {
+            force += spring.preload + spring.rate * (x - spring.from);
+        }
+    }
+    return force;
+}
+double spring_rate(const PistonDef& def, const double x) {
+    double rate = def.spring_rate;
+    for (const auto& spring : def.springs)
+        if (spring.below ? x < spring.from : x > spring.from) rate += spring.rate;
+    return rate;
+}
+
+} // namespace
+
+PistonForces Network::piston_forces(const PistonId id) const {
+    const auto& piston = pistons_.at(id);
+    const auto& def = piston.def;
+    PistonForces out;
+    for (const auto& face : def.faces) out.air += face.area * node_pressure(nodes_[face.node]);
+    out.springs = -spring_force(def, piston.x);
+    const double raw = out.air + out.springs;
+    // The seats it stands on hold what presses into them, up to their preloads.
+    double hold_up = 0.0, hold_down = 0.0;
+    for (const auto& spring : def.springs) {
+        if (piston.x != spring.from) continue;
+        (spring.below ? hold_down : hold_up) += spring.preload;
+    }
+    out.seats = raw > 0.0 ? -(std::min)(raw, hold_up) : (std::min)(-raw, hold_down);
+    out.unbalanced = raw + out.seats;
+    // Its stops hold whatever presses it into them.
+    if ((piston.x <= def.min && out.unbalanced < 0.0) || (piston.x >= def.max && out.unbalanced > 0.0)) {
+        out.seats -= out.unbalanced;
+        out.unbalanced = 0.0;
+    }
+    out.static_friction = def.static_friction;
+    out.sliding_friction = def.sliding_friction;
+    out.min = def.min;
+    out.max = def.max;
+    out.moving = piston.moving;
+    return out;
+}
+
+std::pair<NodeId, NodeId> Network::link_ends(const LinkId link) const {
+    const auto& l = links_.at(link);
+    return {l.a, l.b};
+}
+
 void Network::move_pistons(const double dt) {
-    for (auto& piston : pistons_) {
+    // A preloaded spring's seat is a stop until the force pressing into it
+    // passes its preload: moving onto a seat the piston stops there (else a
+    // sub-step's travel would jump past it on the force without the spring,
+    // a diaphragm between two seats chattering from side to side).
+    const auto seat = [](Piston& piston) {
+        double nearest = piston.x;
+        bool hit = false;
+        for (const auto& spring : piston.def.springs) {
+            if (spring.preload <= 0.0) continue;
+            if (!spring.below && piston.from < spring.from && piston.x > spring.from && (!hit || spring.from < nearest))
+                nearest = spring.from, hit = true;
+            if (spring.below && piston.from > spring.from && piston.x < spring.from && (!hit || spring.from > nearest))
+                nearest = spring.from, hit = true;
+        }
+        if (!hit) return false;
+        piston.x = nearest;
+        return true;
+    };
+    for (std::size_t index = 0; index < pistons_.size(); ++index) {
+        auto& piston = pistons_[index];
         const auto& def = piston.def;
-        const double from = piston.x;
-        double force = -def.spring_rate * piston.x - def.preload;
-        for (const auto& face : def.faces) force += face.area * node_pressure(nodes_[face.node]);
+        piston.from = piston.x;
+        double raw = -spring_force(def, piston.x);
+        for (const auto& face : def.faces) raw += face.area * node_pressure(nodes_[face.node]);
+        // The seats it stands on and what they hold.
+        piston.hold_up = piston.hold_down = 0.0;
+        double seat_rate_up = 0.0, seat_rate_down = 0.0;
+        for (const auto& spring : def.springs) {
+            if (piston.x != spring.from) continue;
+            if (spring.below) {
+                piston.hold_down += spring.preload;
+                seat_rate_down += spring.rate;
+            } else {
+                piston.hold_up += spring.preload;
+                seat_rate_up += spring.rate;
+            }
+        }
+        piston.raw = raw;
+        const double force = raw > 0.0 ? (std::max)(0.0, raw - piston.hold_up) : (std::min)(0.0, raw + piston.hold_down);
         piston.force = force;
         // The stiffness taken implicitly: the spring's and the gas's in the
         // volumes it moves, A_face·A_volume·γ·p/V (else a brake cylinder's
         // piston would ring at a tick of 0.05 s).
-        double stiffness = def.spring_rate;
-        for (const auto index : piston.bound) {
-            const auto& binding = bindings_[index];
+        double stiffness = spring_rate(def, piston.x) + (force > 0.0 ? seat_rate_up : force < 0.0 ? seat_rate_down : 0.0);
+        for (const auto bound : piston.bound) {
+            const auto& binding = bindings_[bound];
             const auto& node = nodes_[binding.node];
             const double gamma = node.thermal.isothermal ? 1.0 : gas_.kappa;
             for (const auto& face : def.faces)
@@ -474,14 +604,20 @@ void Network::move_pistons(const double dt) {
             double valves = 0.0;
             for (const auto id : piston.valves) {
                 const auto& link = links_[id];
-                const double now = (link.sign * piston.x - link.offset) * link.gain;
-                const double then = (link.sign * ahead - link.offset) * link.gain;
+                // Its travel against the valve's other piston (held where it
+                // stands): a relative valve's second piston closes it.
+                const bool driver = link.by == index;
+                const double other =
+                    driver ? (link.rel == no_piston ? 0.0 : pistons_[link.rel].x) : pistons_[link.by].x;
+                const double side = driver ? 1.0 : -1.0;
+                const double now = (link.sign * side * (piston.x - other) - link.offset) * link.gain;
+                const double then = (link.sign * side * (ahead - other) - link.offset) * link.gain;
                 if ((std::max)(now, then) <= 0.0 || (std::min)(now, then) >= 1.0) continue;
                 const auto& a = nodes_[link.a];
                 const auto& b = nodes_[link.b];
                 const double open =
                     orifice_flow(link.orifice, 1.0, node_pressure(a), a.temperature, node_pressure(b), b.temperature, gas_).flow;
-                const double by_x = open * link.gain * link.sign; // kg/s a metre
+                const double by_x = open * link.gain * link.sign * side; // kg/s a metre
                 for (const auto& face : def.faces) {
                     if (face.node == link.a && !a.boundary) valves += face.area * a.rt_v * dt * by_x;
                     if (face.node == link.b && !b.boundary) valves -= face.area * b.rt_v * dt * by_x;
@@ -489,6 +625,7 @@ void Network::move_pistons(const double dt) {
             }
             stiffness += (std::max)(valves, 0.0);
         }
+        piston.drag = def.damping + stiffness * dt;
         if (def.mass <= 0.0) {
             // Over-damped: stuck below its friction, else at (force −
             // sliding friction)/damping, the spring taken implicitly.
@@ -498,7 +635,7 @@ void Network::move_pistons(const double dt) {
                 piston.moving = false;
             } else {
                 const double drive = force - std::copysign(def.sliding_friction, force);
-                piston.v = drive / (def.damping + stiffness * dt);
+                piston.v = drive / piston.drag;
                 piston.moving = true;
             }
         } else {
@@ -509,12 +646,13 @@ void Network::move_pistons(const double dt) {
                 const double friction = piston.v != 0.0 ? std::copysign(def.sliding_friction, piston.v)
                                                         : std::copysign((std::min)(def.sliding_friction, std::abs(force)), force);
                 const double before = piston.v;
-                piston.v = (piston.v + dt * (force - friction) / def.mass) / (1.0 + dt * (def.damping + stiffness * dt) / def.mass);
+                piston.v = (piston.v + dt * (force - friction) / def.mass) / (1.0 + dt * piston.drag / def.mass);
                 if (before != 0.0 && piston.v * before < 0.0 && std::abs(force) <= def.static_friction) piston.v = 0.0;
                 piston.moving = piston.v != 0.0;
             }
         }
         piston.x += piston.v * dt;
+        if (seat(piston)) piston.v = 0.0, piston.moving = false;
         if (piston.x <= def.min) {
             piston.x = def.min;
             if (piston.v < 0.0) piston.v = 0.0, piston.moving = false;
@@ -522,8 +660,38 @@ void Network::move_pistons(const double dt) {
             piston.x = def.max;
             if (piston.v > 0.0) piston.v = 0.0, piston.moving = false;
         }
-        piston.travel += std::abs(piston.x - from) / (def.max - def.min);
     }
+    // The contacts: moved apart they would overlap, so they move as one
+    // over-damped body this sub-step: the sum of their forces past their
+    // seats, less their friction, over the sum of their drags, from where
+    // the pushed one stood, the pusher at its gap behind it. Either way: the
+    // pusher pushing, or the pushed one's spring pushing the pusher back.
+    for (const auto& contact : contacts_) {
+        auto& a = pistons_[contact.pusher];
+        auto& b = pistons_[contact.pushed];
+        if (a.x - b.x - contact.gap <= 0.0) continue;
+        if (a.def.mass > 0.0 || b.def.mass > 0.0) {
+            a.x = (std::max)(b.x + contact.gap, a.def.min);
+            continue;
+        }
+        const double raw = a.raw + b.raw;
+        const double force = raw > 0.0 ? (std::max)(0.0, raw - a.hold_up - b.hold_up) : (std::min)(0.0, raw + a.hold_down + b.hold_down);
+        const bool moving = a.moving || b.moving;
+        const double threshold =
+            moving ? a.def.sliding_friction + b.def.sliding_friction : a.def.static_friction + b.def.static_friction;
+        double v = 0.0;
+        if (std::abs(force) > threshold)
+            v = (force - std::copysign(a.def.sliding_friction + b.def.sliding_friction, force)) / (a.drag + b.drag);
+        b.x = std::clamp(b.from + v * dt, b.def.min, b.def.max);
+        seat(b);
+        a.x = std::clamp(b.x + contact.gap, a.def.min, a.def.max);
+        b.x = (std::max)(b.x, a.x - contact.gap);
+        for (auto* piston : {&a, &b}) {
+            piston->v = (piston->x - piston->from) / dt;
+            piston->moving = piston->v != 0.0;
+        }
+    }
+    for (auto& piston : pistons_) piston.travel += std::abs(piston.x - piston.from) / (piston.def.max - piston.def.min);
     // The volumes that follow them: the air kept; an adiabatic one does the
     // work p·dV.
     const double cv = gas_.cv();
@@ -545,9 +713,12 @@ void Network::drive_openings() {
         switch (link.driver) {
         case Driver::none:
             break;
-        case Driver::piston:
-            link.opening = std::clamp((link.sign * pistons_[link.by].x - link.offset) * link.gain, 0.0, 1.0);
+        case Driver::piston: {
+            double x = pistons_[link.by].x;
+            if (link.rel != no_piston) x -= pistons_[link.rel].x;
+            link.opening = std::clamp((link.sign * x - link.offset) * link.gain, 0.0, 1.0);
             break;
+        }
         case Driver::selector:
             link.opening = std::clamp(link.openings[selectors_[link.by].position], 0.0, 1.0);
             break;

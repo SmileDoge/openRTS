@@ -118,7 +118,8 @@ void draw_controls_help() {
     note("The 3D cab: \"3D cab view\" in the Train window.");
 
     if (begin_section("Information (as in RTS)", "##controls_info")) {
-        row("Esc", "the openRTS panel and the DLL cab window: show / hide");
+        row("Esc", "the menu: saves, settings, the track map, the exit");
+        row("Shift+Esc", "the openRTS panel and the DLL cab window: show / hide");
         row("F5", "the train's cars; again: the next page");
         row("Shift+F5", "the train as a whole");
         row("Ctrl+F5", "speed limits and the kilometre");
@@ -162,7 +163,7 @@ void draw_controls_help() {
             } else if (b.code == GLFW_KEY_CAPS_LOCK) {
                 action = tr("Caps Lock: the mouse lock (the right stick turns the view)");
             } else if (b.code == GLFW_KEY_ESCAPE) {
-                action = tr("Esc: the openRTS panel");
+                action = tr("Esc: the menu");
             } else {
                 action = trf("the key %s", pad_target_name(b).c_str());
             }

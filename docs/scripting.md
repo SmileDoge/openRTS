@@ -159,6 +159,8 @@ has.
 
 ## Mods and their API (planned, 2026-12-05)
 
+The API as a reference, with signatures, phases and example mods: `mods-api.md`.
+
 The user's wish: scripts live in one ecosystem. A mod, the server's or the
 client's, works with the world, its objects and their components, and the
 trains through one API split into modules (the world, rendering,
@@ -171,7 +173,7 @@ is Luau only.
 
 ```
 MODS_OPENRTS/barrier/
-  mod.json5        id, name, version, api: 1, dependencies, permissions
+  mod.json5        id, name, version, api: "1.0", dependencies, permissions
   shared/          runs on both sides
   server/          only where the world is run
   client/          only at the player's
@@ -554,12 +556,15 @@ the first change that needs a migration; `t.method`, `t.event` and
   copies, read only (in single player too): a write is
   an error with the hint "ask the server through `net`". Objects of its
   own for the view a client makes freely, and changes how objects look
-  (`obj.Visual`); neither joins the world. A train the player's openRTS
-  runs (`runby client`) is the exception: its cars' components are
-  written there, and the server passes them on.
-- A mod drives the trains by the commands people use (as MCP does):
-  switches, parting, signals through the ДСП. It drives only the trains
-  the server runs, never a player's.
+  (`obj.Visual`); neither joins the world.
+- Server mods read an immutable snapshot of the previous tick and change
+  the simulation only by commands, applied in their phases of the current
+  tick and checked for rights, staleness and conflicts (decided
+  2026-12-14, `mods-api.md` §2). A train's owners, crew (driver,
+  assistant), authority and per-equipment control rights are separate; a
+  mod controls a train only with the permission `trains` and the train's
+  control rights for it, and does the dispatcher's (ДСП, ДНЦ) work for any
+  train through the interlocking with the permission `track`.
 - Train plugins (`roadmap.md`, "Lua plugins") are car modules on the same
   base: a Luau thread per car, the `Cab` / `Engine` / `Loco` context in
   the style of `ts.h`, the train wires. The shared modules are theirs too.
@@ -638,8 +643,11 @@ Weighed and not chosen:
   `.luaurc`.
 - The "Scripts" window: the mods, the time and memory of each, the errors
   (file, line, stack), live values through `Debug`.
-- A hot reload: a saved file reloads its module; the state is kept by
-  `Save` / `Load` or lives in the components' fields.
+- A hot reload: a saved file reloads its whole mod at a boundary between
+  ticks; the state is kept by `Save` / `Load` or lives in the components'
+  fields; handlers, timers and resources are cleared; if the new version
+  fails to load, the old one keeps running (decided 2026-12-14,
+  `mods-api.md` §9.3).
 
 ```lua
 -- server/main.luau

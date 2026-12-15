@@ -414,9 +414,12 @@ and start when the engineer stepped out (testers).
   mass times 3 m/s²). The pusher's openRTS sends it 10 times a second
   (`0x45DD openrts_push`: u32 the pushed train, u32 the uid of its end car
   pushed at, f32 the force in N over that time); the server sends it on to
-  the train's owner, or puts it on a train it runs itself (its own trains
-  do not meet players' trains in its step yet: those meet them on the
-  player's computer). The owner's simulation
+  the train's owner, or puts it on a train it runs itself. The trains the
+  server runs (its own, TRAFFIC) meet players' trains in its step too
+  (2026-12-14; until then they ran through them on the server): held at
+  one as at a wall, the force they put in sent to its owner the same way,
+  10 times a second; a coupling with it is the player's to ask. The
+  owner's simulation
   puts that force on the end car for 0.3 s (`Train::set_push`; an asleep
   standing train wakes), so his train moves off by its own brakes and
   mass, and the pusher follows it at its buffers. An older openRTS on
@@ -1148,15 +1151,21 @@ skipped, so a newer peer's additions do not break an older one.
 | 4 | bye (either way) | 1 reason, 2 text |
 | 5 | ping (either way, every 2 s) | 1 sequence, 2 sent (µs, the sender's steady clock) |
 | 6 | pong | 1 sequence, 2 sent, 3 answered |
-| 7 | legacy | 1 RTS package id, 2 its body |
+| 7 | legacy | 1 RTS package id, 2 its body, 3 and 4 a per-car package's stamp: the train and its structure version (2026-12-14) |
 | 16 | train_structure (server) | 1 train, 2 version, 3 lasting car numbers (packed), 4 RTS uids (packed), 5 turned cars' indices (packed) |
 | 17 | train_gone (server) | 1 train, 2 its last version |
 | 18 | structure_digest (server, every 5 s) | 1 trains (packed), 2 their versions (packed) |
 | 19 | structure_ask (client) | 1 trains (packed) |
 | 20 | radio_call (either way; "The radio call") | 1 caller, 2 nick, 3 dispatcher, 4 train, 5 its number, 6 its name, 7 channel (0 the train radio), 8 to (a nick), 9 gain and 10 signal (f32, absent 1), 11 distance (m, absent none), 12 echo, 13 heard |
+| 21 | coupling_ask (client, revision 2) | 1 train (the asker's), 2 the other, 3 its front met, 4 the other's front met, 5 and 6 the structure versions the asker saw (absent: not known) |
+| 22 | cut_ask (client, revision 2) | 1 train, 2 car (cut before it), 3 the part that leaves is the cars before the cut, 4 close the end cocks, 5 hold the couplers open, 6 the structure version seen |
+| 23 | structure_refused (server, revision 2) | 1 the ask's type, 2 train, 3 reason (0 other, 1 not his, 2 no such train, 3 changed since, 4 too far, 5 the same train, 6 no coupling there, 7 moving), 4 text |
 
-The revision is 1. The hello offers a range; the server takes the newest
-both speak (`common_revision`) or refuses with its own range. Refusals:
+The revision is 2 (1 until 2026-12-14). The hello offers a range; the
+server takes the newest both speak (`common_revision`) or refuses with its
+own range. Revision 2 adds the couplings and cuts asked of the server
+("Couplings and cuts by the server" below); with revision 1 they go as
+before. Refusals:
 other, revision, not a hello, bad nick, nick busy, not admitted, full, wrong
 password, consoles off, not a dispatcher, broken. Goodbyes: other, kicked,
 flooding, the server stops, taken over (the nick logged in elsewhere),
@@ -1189,13 +1198,69 @@ it last published; a train that changed gets the next version and a
 `train_structure` to the v2 players in the game and the consoles; one that
 is no more, a `train_gone`. A player gets every train's structure right
 after the world. Every 5 s a digest lists every train's version; a client
-asks again (`structure_ask`) for those it has another version of. Until
-step 3 the clients still change trains' cars themselves (couplings, cuts),
-so the viewer only compares: a train whose cars differ at two reports in a
-row is written to the console ("train N has … cars on the server, … here").
-Per-car packages are not stamped with the structure's version yet: while
-clients change structures themselves the stamp could not be exact; it comes
-with step 3.
+asks again (`structure_ask`) for those it has another version of. With
+revision 1 the clients still change trains' cars themselves (couplings,
+cuts), so the viewer only compares: a train whose cars differ at two
+reports in a row is written to the console ("train N has … cars on the
+server, … here").
+
+**Couplings and cuts by the server** (revision 2, 2026-12-14; step 3 of
+`net-protocol-v2.md`, "State ownership" 5). The client no longer couples or
+cuts on its own:
+- a meeting whose couplers would lock (`resolve_contacts` with
+  `ask_couplings`) holds ours at the other train as at a wall (two of ours
+  go on at a common speed) and asks (`coupling_ask`, the ends that met, the
+  versions it saw), once a second for a pair till the answer; the car
+  menu's "Couple" asks the same;
+- a cut from the car menu, Track control or the test key asks (`cut_ask`:
+  the car, which part leaves - the driver stays with his cab -, the cocks
+  and couplers);
+- the server checks that the asker is of the train's crew (its owner, one
+  of its owners, at its controls), that the versions are still the trains'
+  (both drivers asking at one meeting: the second finds it made), that the
+  ends are within 30 m on its copies of the trains, and for a cut that
+  there is a coupling there and the owner's fresh motion is under 1 m/s;
+  then makes it with `couple_trains` / `cut_train` and tells everyone, the
+  asker too (`couple` / `uncouple`, no local part id: the part has the
+  server's id at once), and the new structures; or answers
+  `structure_refused` with why, said on the asker's screen (not when the
+  other's ask came first);
+- the client makes it only when the server tells it: `NetSession::coupled`
+  joins the trains, `uncoupled` cuts with the cocks and couplers it asked.
+
+A broken coupler still cuts on the owner's computer (its train's physics
+are his) and is told as before. A revision 1 client next to revision 2
+ones couples and cuts itself as before; the first coupling the server
+takes wins, as between two older clients.
+
+**Stamped per-car packages** (2026-12-14, step 3; fields 3 and 4 of the
+`legacy` envelope, which older peers skip). A package that addresses cars
+of a train by their place in it can arrive after the train's cars changed
+(a coupling or a cut made on the server meanwhile): car 3 is another car
+then. The client stamps such packages with the train and the structure
+version its cars of it were written for, and the server drops one whose
+train has another version now, or whose cars changed since the last
+version it published (a fresh hash of them: a coupling in the trains' step
+is published on the next tick). Dropped ones are told in the journal once
+a minute per player and package and counted per player
+(`UserSummary::stale`; no window shows it yet).
+- Stamped: `car_cargo`, `openrts_car_action`, `openrts_doors`,
+  `openrts_train_state`, `train_pos`, `openrts_train_motion` by TCP (its
+  datagrams go unstamped), `derail`, `openrts_car_view`, `sound_trigger`,
+  `sound_values`, `sound_state`, `car_light`, `car_state`,
+  `openrts_helper_cars`.
+- The version is the one the client's own cars of the train match (the
+  server's in order, by uid; `NetSession::match_stamps` each frame before
+  the sends), not simply the newest it was told: the structure and the
+  `couple` / `uncouple` that made it arrive by different queues, and a
+  package for the old cars under the new version would be taken.
+- A train of ours whose matched version moved on sends its looks, lights,
+  sounds, doors and views again under the new stamp (some under the old
+  may have been dropped).
+- Cars not as the server's for over 3 s (a client's record gone apart):
+  its packages go unstamped, as before stamps, said once in the log, rather
+  than every one dropped. Unstamped packages (version 0, older clients) are
+  taken as before.
 
 **One writer per train.** The server drops a package about a train from one
 who does not drive it (its owner, one of its owners, a helper on it), told
@@ -1206,12 +1271,41 @@ list:
   `train_stands`, `openrts_train_motion`, lights, sounds, `car_state`, car
   views, signals passed): its driver; motion of a train the server runs, no
   one;
-- `train_wake`, `derail`: its driver, anyone for nobody's train, a console;
+- `train_wake`, `derail`: its driver or a console; nobody's train, no player
+  (the server steps nobody's cars since 2026-12-14, below);
 - `couple`: one of the two trains his, or both nobody's; `uncouple`: the
   train his or nobody's (another's is asked of its owner by the car menu,
   `openrts_car_action`, which stays open);
-- cargo (`car_cargo`) stays open to all: a player's openRTS loads cars at its
-  industries whoever drives them; the server takes cargo over in step 3.
+- cargo (`car_cargo`, since 2026-12-14; open to all before): its crew (its
+  owner, one of its owners, a helper on it: the engineer of a train the
+  server runs loads it at the industries), anyone for nobody's cars, a
+  console; no player for the server's TRAFFIC. A player's openRTS loads at
+  its pickups its own trains, the one it is aboard and nobody's cars, so
+  the rule refuses only what another program might send.
+
+**Every motion on the server (step 3, 2026-12-14).** The server program
+runs the trains it gives openRTS players by default (`--client-runs-trains`
+or the start form's checkbox for the old way; `ServerOptions::
+server_runs_trains` stays off for those who embed the server); its TRAFFIC
+it ran already. Nobody's cars (STATIC, LOOSE, left, cut off) are its own
+bodies too: standing asleep at no cost, woken and moved by a train running
+into them (coupled when the locks catch, else shoved by the buffers) or a
+player's push (`openrts_push`, set on its copy as for its own trains), their
+places sent to everyone as its own trains' are. Before, they were walls on
+the server and moved by nobody. In the trains it steps:
+
+- a coupler that breaks is cut there after the step (`cut_train`'s
+  `broke`: the hoses torn, the couplers left closed), the part a train of
+  its own, TRAFFIC's or nobody's as the train was, told to everyone as any
+  cut, with a journal note; before, the train went on whole;
+- a derailment goes to everyone (`0x4636 derail`: the cars off, their
+  rolls), once more each time one more car comes off, kept for those who
+  join; before, it was only in the journal;
+- the trains it runs keep their own state every 30 s as a player's openRTS
+  sends its own (`0x45FB`), so a placement saved keeps their air, cabs and
+  DLLs, and a train given to the server with a state kept (a placement's,
+  its last player's openRTS's) goes on from it (`own_state_into`: of the
+  same cars only) instead of RTS's air from the start.
 
 **Placements** keep each car's lasting number (an `id` line after its
 `car` line; older openRTS skips it), so a server restarted from its
@@ -1240,10 +1334,23 @@ Headless players over the real protocol and sockets
   TCP loses nothing, so a bad link shows as delays, jitter and stalls.
 - `openrts-bots --server <host:port> [--count 16] [--prefix bot]
   [--seconds 60] [--delay <ms>] [--jitter <ms>] [--rate <bytes a second>]
-  [--protocol auto|1|2]`: the bots against a server, a line a second; with
-  `--delay`, `--jitter` or `--rate`, through a link of its own. 32 bots
-  through 40 ms ± 20 ms on Kuban: all in the world in about 8 s, a round trip
-  of 110 ms.
+  [--protocol auto|1|2] [--drive [--hand <ms>]]`: the bots against a
+  server, a line a second; with `--delay`, `--jitter` or `--rate`, through a
+  link of its own. 32 bots through 40 ms ± 20 ms on Kuban: all in the world
+  in about 8 s, a round trip of 110 ms.
+- Engineers (`BotOptions::drive`, `--drive`, step 3): a bot given a train
+  the server runs (the `helper` note "at its controls", user 0) sits at its
+  controls as the game's client does: `helper_input` watch for its first
+  car every second (the server sends that cab while it hears it) and a hand
+  every `hand_every_ms` (operate on a control no cab has, `0xFFFFFFF0`: the
+  whole way to the train's DLLs and back, nothing changed). `report()` adds
+  the bots driving, their hands, the cabs and their trains' places that
+  came back. `openrts.server` (`bots_drive_server_trains`): 8 engineers
+  through 40 ms ± 20 ms, each given a train the server runs; their hands,
+  their places, nothing refused, none lost, the server's tick measured. On
+  Kuban 2026-12-14: 6 ЭД9М the server ran and 6 engineers through
+  60 ms ± 30 ms, about 10 hands and 25 cabs a second each, none lost
+  (`net-protocol-v2.md`, step 3).
 
 ## Tests
 

@@ -6,6 +6,8 @@
 //
 //   openrts-bots --server <host:port> [--count 16] [--prefix bot] [--seconds 60]
 //                [--delay <ms>] [--jitter <ms>] [--rate <bytes a second>] [--protocol auto|1|2]
+//                [--drive [--hand <ms>]]
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -20,9 +22,13 @@ namespace {
 constexpr const char* usage =
     "usage: openrts-bots --server <host:port> [--count 16] [--prefix bot] [--seconds 60]\n"
     "                    [--delay <ms>] [--jitter <ms>] [--rate <bytes a second>] [--protocol auto|1|2]\n"
+    "                    [--drive [--hand <ms>]]\n"
     "  headless players: each logs in as <prefix><n>, comes in without a train, takes the world and keeps reading;\n"
     "  a line a second: logged in, by protocol 2, in the world, gone, failed, the pings, the structures held.\n"
-    "  --delay/--jitter/--rate put a slow link of their own between the bots and the server.\n";
+    "  --delay/--jitter/--rate put a slow link of their own between the bots and the server.\n"
+    "  --drive: a bot given a train the server runs sits at its controls, says its car every second and puts its\n"
+    "  hand on a control no cab has every --hand ms (200); the line adds the bots driving, their hands, the cabs\n"
+    "  and the places of their trains that came back.\n";
 
 } // namespace
 
@@ -39,6 +45,8 @@ int main(int argc, char** argv) {
         if (a == "--server" && has_value) server = argv[++i];
         else if (a == "--count" && has_value) bots.count = static_cast<std::size_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--prefix" && has_value) bots.prefix = argv[++i];
+        else if (a == "--drive") bots.drive = true;
+        else if (a == "--hand" && has_value) bots.hand_every_ms = (std::max)(std::atoi(argv[++i]), 10);
         else if (a == "--seconds" && has_value) seconds = std::strtod(argv[++i], nullptr);
         else if (a == "--delay" && has_value) link.delay_ms = std::atoi(argv[++i]);
         else if (a == "--jitter" && has_value) link.jitter_ms = std::atoi(argv[++i]);
@@ -84,6 +92,10 @@ int main(int argc, char** argv) {
                         "structures %zu; packages %llu, messages %llu\n",
                         elapsed(), r.logged_in, r.protocol2, r.in_world, r.gone, r.failed, r.ping_median_ms, r.ping_worst_ms, r.structures,
                         static_cast<unsigned long long>(r.packages), static_cast<unsigned long long>(r.messages));
+            if (bots.drive)
+                std::printf("         driving %zu; hands %llu, cabs %llu, their trains' places %llu\n", r.driving,
+                            static_cast<unsigned long long>(r.hands), static_cast<unsigned long long>(r.cabs),
+                            static_cast<unsigned long long>(r.own_places));
             for (const auto& problem : r.problems) std::printf("  %s\n", problem.c_str());
             std::fflush(stdout);
             if (r.logged_in == 0 && r.failed + r.gone == bots.count) break;

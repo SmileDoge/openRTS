@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -278,6 +279,10 @@ struct BotSwarm::Bot {
     std::map<std::uint32_t, std::uint64_t> structures; // train, version
     std::map<std::uint32_t, double> asked_at;
     std::uint64_t packages = 0, messages = 0;
+    // BotOptions::drive: the train at whose controls it sits (0: none).
+    std::uint32_t driving = 0;
+    double next_watch = 0.0, next_hand = 0.0;
+    std::uint64_t hands = 0, cabs = 0, own_places = 0;
     std::string problem;
 };
 
@@ -332,8 +337,45 @@ void BotSwarm::step() {
                 if (p.id == id(Package::login) && p.body.empty()) b.collecting = true;
                 if (b.collecting && p.id == id(Package::snapshot)) b.state = Bot::State::in_world;
             }
+            if (!options_.drive) continue;
+            // At the controls of a train the server runs (the note with
+            // user 0, «сервер»), or no longer.
+            if (p.id == id(Package::helper)) {
+                if (const auto note = decode_helper_note(p.body); note && note->kind == HelperKind::helping) {
+                    const auto state = static_cast<HelperState>(note->value);
+                    if (state == HelperState::owner || state == HelperState::helping) {
+                        b.driving = note->train;
+                        b.next_watch = b.next_hand = 0.0;
+                    } else if (note->train == b.driving) {
+                        b.driving = 0;
+                    }
+                }
+            } else if (p.id == id(Package::helper_cab)) {
+                ++b.cabs;
+            } else if (b.driving != 0 && (p.id == id(Package::openrts_train_motion) || p.id == id(Package::train_pos))) {
+                if (p.body.size() >= 4) {
+                    std::uint32_t train = 0;
+                    std::memcpy(&train, p.body.data(), 4);
+                    if (train == b.driving) ++b.own_places;
+                }
+            }
         }
         if (b.state == Bot::State::gone) continue;
+        if (options_.drive && b.driving != 0) {
+            if (now >= b.next_watch) {
+                b.next_watch = now + 1.0;
+                b.connection.send(id(Package::helper_input), encode_helper_input({.kind = HelperInputKind::watch, .train = b.driving, .car = 0}));
+            }
+            if (now >= b.next_hand) {
+                b.next_hand = now + options_.hand_every_ms / 1000.0;
+                b.connection.send(id(Package::helper_input), encode_helper_input({.kind = HelperInputKind::operate,
+                                                                                  .train = b.driving,
+                                                                                  .car = 0,
+                                                                                  .id = 0xFFFFFFF0u,
+                                                                                  .state = static_cast<std::uint32_t>(b.hands & 1u)}));
+                ++b.hands;
+            }
+        }
         using v2::MessageType;
         for (const auto& m : b.connection.messages()) {
             ++b.messages;
@@ -378,6 +420,9 @@ BotReport BotSwarm::report() const {
         const auto& b = *bot;
         r.packages += b.packages;
         r.messages += b.messages;
+        r.hands += b.hands;
+        r.cabs += b.cabs;
+        r.own_places += b.own_places;
         if (!b.problem.empty() && r.problems.size() < 8) r.problems.push_back(b.nick + ": " + b.problem);
         switch (b.state) {
         case Bot::State::failed: ++r.failed; continue;
@@ -388,6 +433,7 @@ BotReport BotSwarm::report() const {
         ++r.logged_in;
         if (b.protocol == 2) ++r.protocol2;
         if (b.state == Bot::State::in_world) ++r.in_world;
+        if (b.driving != 0) ++r.driving;
         r.structures += b.structures.size();
         if (const auto ping = b.connection.round_trip_ms(); ping >= 0.0) pings.push_back(ping);
     }

@@ -141,6 +141,28 @@ constexpr TextPair texts[] = {
     {"--activity needs a route", "Для --activity нужен маршрут"},
     {"No scenario %s in %s/RTS_ACT", "Нет сценария %s в %s/RTS_ACT"},
     {"activity: %s: \"%s\", %zu services, %zu events, starts %d:%d%d", "сценарий: %s: «%s», сервисов %zu, событий %zu, начало в %d:%d%d"},
+    // The hang watch (hang_watch.cpp) and the graphics' diagnostics (wgpu_context.cpp).
+    {"step: %s", "шаг: %s"},
+    {"the frame: input and the scene's update", "кадр: ввод и обновление сцены"},
+    {"the frame: waiting for the window's image", "кадр: ожидание картинки окна"},
+    {"the frame: handing the commands to the video card", "кадр: передача команд видеокарте"},
+    {"the frame: showing the image", "кадр: показ картинки"},
+    {"closing the game", "закрытие игры"},
+    {"hang watch: \"%s\" ended after %lld s", "сторож: шаг «%s» закончился через %lld с"},
+    {"hang watch: no answer for %lld s at: %s (%s, limit %d s); the main thread waits there, most likely "
+     "on the video card's driver",
+     "сторож: нет ответа %lld с на шаге: %s (%s, предел %d с); главный поток ждёт там, скорее всего, драйвер видеокарты"},
+    {"openRTS does not answer", "openRTS не отвечает"},
+    {"openRTS has waited %lld s at: %s.\n\nThe video card's driver (%s) has most likely stopped there. Try another "
+     "graphics API: the launcher, Settings, Graphics, Graphics API. Updating the video card's driver may help too.\n\n"
+     "The game keeps waiting; if nothing changes, close it in the Task Manager and send the game's log to the "
+     "developers.",
+     "openRTS ждёт уже %lld с на шаге: %s.\n\nСкорее всего, там остановился драйвер видеокарты (%s). Попробуйте другой "
+     "графический API: меню запуска → Настройки → Графика → Графический API. Может помочь и обновление драйвера "
+     "видеокарты.\n\nИгра продолжает ждать; если ничего не изменится, закройте её в диспетчере задач и пришлите "
+     "журнал игры разработчикам."},
+    {"graphics: the GPU's timers off (OPENRTS_GPU_TIMERS=on turns them on)",
+     "графика: таймеры видеокарты выключены (OPENRTS_GPU_TIMERS=on включает их)"},
 };
 
 } // namespace

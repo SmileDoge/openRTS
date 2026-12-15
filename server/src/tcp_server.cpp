@@ -374,6 +374,8 @@ struct TcpServer::Impl {
                     }
                     NetEvent event{.kind = NetEvent::Kind::package, .connection = id, .id = legacy->id};
                     event.body.assign(legacy->body.begin(), legacy->body.end());
+                    event.stamp_train = legacy->stamp.train;
+                    event.stamp_version = legacy->stamp.version;
                     push(std::move(event));
                     continue;
                 }

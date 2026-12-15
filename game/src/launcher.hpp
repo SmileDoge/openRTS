@@ -54,8 +54,10 @@ public:
     void set_whats_new_at_start(bool on);
     // Opens "What's new" with every version, folded (--whats-new).
     void show_whats_new();
-    // An update is installed: the window closes and the menu is started again.
+    // An update is installed (the menu is started again), or the game's
+    // "Quit the game": the window closes.
     [[nodiscard]] bool wants_close() const override;
+    [[nodiscard]] bool restarting() const;
     // The Discord profile: "in the menu"; nothing while the game runs (the
     // game says its own).
     [[nodiscard]] std::optional<viewer::ScenePresence> presence() const override;

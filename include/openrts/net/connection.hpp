@@ -81,7 +81,9 @@ public:
     // froze till TCP gave up). A package with a `replace` key takes the
     // place of a queued one of the same id and key not yet sent (a newer
     // cab, motion or camera supersedes it); false when not connected.
-    bool send(std::uint16_t id, ByteView body, std::uint64_t replace = 0);
+    // `stamp` (protocol v2 only): a per-car package's train and the
+    // structure version its cars were written for (net/v2/messages.hpp).
+    bool send(std::uint16_t id, ByteView body, std::uint64_t replace = 0, v2::Stamp stamp = {});
     // Bytes queued and not yet written (for the network report).
     [[nodiscard]] std::size_t queued_bytes() const;
     // The packages the server sent since the last call, in order.
@@ -95,6 +97,8 @@ public:
     // last ping answered (ms, -1 none yet); the server's goodbye when it
     // said one before it closed.
     [[nodiscard]] int protocol() const noexcept { return v2_ ? 2 : 1; }
+    // The v2 revision the server agreed to (0: RTS's protocol).
+    [[nodiscard]] std::uint32_t revision() const noexcept { return v2_ ? revision_.load() : 0; }
     bool send_message(v2::MessageType type, ByteView body);
     // The program's name for v2's hello ("openRTS 0.72.0"), before connect().
     void set_program(std::string program) { program_ = std::move(program); }
@@ -151,6 +155,7 @@ private:
     // its number), the last round trip (µs, -1 none) and when the server
     // was last heard from (steady ms); its goodbye.
     std::atomic<bool> v2_ = false;
+    std::atomic<std::uint32_t> revision_ = 0;
     v2::FrameReader frames_;
     std::vector<v2::Message> messages_;
     long long ping_at_ms_ = 0;

@@ -233,6 +233,7 @@ LoginResult RtsConnection::connect(const std::string& address, const std::u16str
     bye_.reset();
     round_trip_us_ = -1;
     v2_ = false;
+    revision_ = 0;
 
     // Protocol v2 first: the preamble alone, the server's answer, then the
     // hello and its welcome or refusal. The preamble goes by itself so that
@@ -294,6 +295,7 @@ LoginResult RtsConnection::connect(const std::string& address, const std::u16str
                         reply.route = from_utf8(welcome->route);
                         reply.counts = welcome->counts;
                         result.reply = std::move(reply);
+                        revision_ = welcome->revision;
                         v2_ = true;
                         start_threads(static_cast<std::uintptr_t>(s));
                         return result;
@@ -478,11 +480,11 @@ constexpr std::size_t send_batch = 64u << 10;
 
 } // namespace
 
-bool RtsConnection::send(const std::uint16_t package, const ByteView body, const std::uint64_t replace) {
+bool RtsConnection::send(const std::uint16_t package, const ByteView body, const std::uint64_t replace, const v2::Stamp stamp) {
     if (!connected_) return false;
     Bytes bytes;
     if (v2_) {
-        bytes = v2::frame_of(v2::MessageType::legacy, v2::Legacy{.id = package, .body = body});
+        bytes = v2::frame_of(v2::MessageType::legacy, v2::Legacy{.id = package, .body = body, .stamp = stamp});
     } else {
         WireWriter w;
         w.frame(package, body);

@@ -376,6 +376,68 @@ void record_capabilities(const WGPUAdapter adapter, const WGPUDevice device) {
     set_renderer_capabilities(std::move(capabilities));
 }
 
+// wgpu-native's own log: its checks, and the drivers' shader compilers and
+// linkers on OpenGL (testers 2026-12-15: a Radeon HD 7520G hung in its first
+// frame, and nothing of wgpu's own was in the log). Errors and warnings by
+// default (its adapters' warnings: a driver's limits it does not believe,
+// as an AMD's 0 storage buffers for vertex shaders), at most 200 lines;
+// OPENRTS_WGPU_LOG=error, warn, info, debug or trace that much, with no
+// limit; =off nothing.
+std::atomic<bool> wgpu_log_limited{true};
+
+void on_wgpu_log(const WGPULogLevel level, const WGPUStringView message, void*) {
+    static std::atomic<int> lines{0};
+    if (wgpu_log_limited.load()) {
+        const int n = ++lines;
+        if (n > 200) {
+            if (n % 1000 == 0) {
+                std::fprintf(stderr, "wgpu: %d log lines so far%c", n, 10);
+                std::fflush(stderr);
+            }
+            return;
+        }
+    }
+    const char* name = level == WGPULogLevel_Error ? "error"
+        : level == WGPULogLevel_Warn               ? "warning"
+        : level == WGPULogLevel_Info               ? "info"
+        : level == WGPULogLevel_Debug              ? "debug"
+                                                   : "trace";
+    const std::size_t length = message.data ? (message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length) : 0;
+    std::fprintf(stderr, "wgpu %s: %.*s%c", name, static_cast<int>(length), message.data ? message.data : "", 10);
+    std::fflush(stderr);
+}
+
+void start_wgpu_log() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        WGPULogLevel level = WGPULogLevel_Warn;
+        if (const char* value = std::getenv("OPENRTS_WGPU_LOG")) {
+            const std::string setting = lower_ascii(value);
+            if (setting == "off") return;
+            if (setting == "error") level = WGPULogLevel_Error;
+            if (setting == "info") level = WGPULogLevel_Info;
+            if (setting == "debug") level = WGPULogLevel_Debug;
+            if (setting == "trace") level = WGPULogLevel_Trace;
+            wgpu_log_limited = false;
+        }
+        wgpuSetLogCallback(on_wgpu_log, nullptr);
+        wgpuSetLogLevel(level);
+    });
+}
+
+// The GPU's timestamps (the passes' timer, the overlay's GPU times) on this
+// API: not on OpenGL unless OPENRTS_GPU_TIMERS=on, where wgpu reads each
+// result back waiting for the video card (glGetQueryObject), and an old
+// driver hung in the first frames (testers 2026-12-15, under suspicion, not
+// proven); OPENRTS_GPU_TIMERS=off: on no API.
+bool gpu_timers_wanted(const GraphicsBackend single) {
+    const char* value = std::getenv("OPENRTS_GPU_TIMERS");
+    const std::string setting = value ? lower_ascii(value) : std::string{};
+    if (setting == "off") return false;
+    if (setting == "on") return true;
+    return single != GraphicsBackend::opengl;
+}
+
 } // namespace
 
 WgpuDeviceContext::~WgpuDeviceContext() {
@@ -412,6 +474,7 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
     // instance makes wgpu open DXGI, Direct3D 12 and OpenGL even when it ends
     // on Vulkan, and a hook on all of them (ReShade installed for the game)
     // crashed in dxgi.dll there.
+    start_wgpu_log();
     const auto try_backend = [](const GraphicsBackend single) -> WgpuDeviceContextResult {
         WgpuDeviceContext context;
         WGPUInstanceExtras extras{};
@@ -486,6 +549,13 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
         for (const auto feature : {WGPUFeatureName_TimestampQuery, WGPUFeatureName_IndirectFirstInstance,
                                    WGPUFeatureName_TextureCompressionBC,
                                    static_cast<WGPUFeatureName>(WGPUNativeFeature_TextureAdapterSpecificFormatFeatures)}) {
+            if (feature == WGPUFeatureName_TimestampQuery && !gpu_timers_wanted(single)) {
+                if (wgpuAdapterHasFeature(context.adapter_, feature)) {
+                    std::fprintf(stdout, "%s%c", ui::tr("graphics: the GPU's timers off (OPENRTS_GPU_TIMERS=on turns them on)"), 10);
+                    std::fflush(stdout);
+                }
+                continue;
+            }
             if (wgpuAdapterHasFeature(context.adapter_, feature)) features.push_back(feature);
         }
 #ifdef OPENRTS_HAS_XR
@@ -495,9 +565,12 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
             features.push_back(shared);
 #endif
 #ifdef OPENRTS_HAS_RAY_QUERY
-        // openRTS's wgpu-native: ray queries (ray-traced shadows) where the GPU has them.
+        // openRTS's wgpu-native: ray queries (ray-traced shadows) where the GPU
+        // has them; OPENRTS_NO_RAY_QUERY=1 leaves them off (what they cost
+        // measured, a driver's trouble with them ruled out).
+        const char* no_rays = std::getenv("OPENRTS_NO_RAY_QUERY");
         if (const auto rays = static_cast<WGPUFeatureName>(WGPUNativeFeature_RayQuery);
-            wgpuAdapterHasFeature(context.adapter_, rays))
+            !(no_rays && *no_rays && *no_rays != '0') && wgpuAdapterHasFeature(context.adapter_, rays))
             features.push_back(rays);
 #endif
         // The limits above WebGPU's least (8 storage buffers a stage, 4

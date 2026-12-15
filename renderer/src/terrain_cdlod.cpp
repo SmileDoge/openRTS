@@ -1,4 +1,5 @@
 #include "terrain_cdlod.hpp"
+#include <openrts/core/guarded_job.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -6,6 +7,7 @@
 
 #include <glm/glm.hpp>
 
+#include <openrts/core/load_budget.hpp>
 #include <openrts/assets/terrain_tile.hpp>
 
 namespace openrts::renderer::detail {
@@ -462,6 +464,16 @@ struct LoadedLayer {
     return Rgba{image.image->width, image.image->height, std::move(image.image->pixels)};
 }
 
+// A layer whose files threw while read: the layer of a file not found, and why.
+[[nodiscard]] LoadedLayer failed_layer(const core::VirtualPath& material_file, const std::string& what) {
+    LoadedLayer out;
+    out.base = solid(128, 128, 128, 128);
+    out.normal = solid(128, 128, 255, 255);
+    out.orm = solid(255, 255, 255, 255);
+    out.messages.push_back(material_file.str() + ": exception: " + what);
+    return out;
+}
+
 [[nodiscard]] LoadedLayer load_layer(const core::Vfs& vfs, const core::VirtualPath& material_file, const rts::Season season,
                                      const rts::Weather weather) {
     LoadedLayer out;
@@ -654,11 +666,15 @@ struct CdlodTerrain::Impl {
 
     [[nodiscard]] WGPUTexture make_array(const char* label, const WGPUTextureFormat format, const std::uint32_t size, const std::uint32_t layers_count,
                                          const std::uint32_t mips, WGPUTextureView& view) {
+        // OpenGL: one layer, or six or twelve of a square, would be made 2D
+        // or a cube (texture_kinds_by_layers): a layer more, never viewed.
+        const bool taken_for_another = layers_count == 1 || layers_count % 6 == 0;
+        const std::uint32_t made_layers = texture_kinds_by_layers() && taken_for_another ? layers_count + 1 : layers_count;
         const WGPUTextureDescriptor descriptor{
             .label = name_of(label),
             .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst,
             .dimension = WGPUTextureDimension_2D,
-            .size = {.width = size, .height = size, .depthOrArrayLayers = layers_count},
+            .size = {.width = size, .height = size, .depthOrArrayLayers = made_layers},
             .format = format,
             .mipLevelCount = mips,
             .sampleCount = 1,
@@ -831,7 +847,7 @@ struct CdlodTerrain::Impl {
         PaletteEntry entry;
         entry.material = *path;
         entry.generation = conditions;
-        entry.loading = std::async(std::launch::async, [vfs = vfs, file = *path, s = season, w = weather] { return load_layer(*vfs, file, s, w); });
+        entry.loading = std::async(std::launch::async, [vfs = vfs, file = *path, s = season, w = weather] { const core::LoadSlot load_slot; return load_layer(*vfs, file, s, w); });
         palette.push_back(std::move(entry));
         return static_cast<std::int32_t>(palette.size() - 1);
     }
@@ -1197,7 +1213,7 @@ void CdlodTerrain::set_conditions(const rts::Season season, const rts::Weather w
     for (auto& entry : impl.palette) {
         if (entry.loading.valid()) entry.loading.wait();
         entry.generation = impl.conditions;
-        entry.loading = std::async(std::launch::async, [vfs = impl.vfs, file = entry.material, s = season, w = weather] { return load_layer(*vfs, file, s, w); });
+        entry.loading = std::async(std::launch::async, [vfs = impl.vfs, file = entry.material, s = season, w = weather] { const core::LoadSlot load_slot; return load_layer(*vfs, file, s, w); });
     }
 }
 
@@ -1206,7 +1222,7 @@ void CdlodTerrain::update() {
     for (std::size_t i = 0; i < impl.palette.size(); ++i) {
         auto& entry = impl.palette[i];
         if (!is_ready(entry.loading)) continue;
-        auto data = entry.loading.get();
+        auto data = core::guarded_job([&] { return entry.loading.get(); }, [&](const std::string& what) { return failed_layer(entry.material, what); });
         for (const auto& message : data.messages) std::cout << ui::trf("terrain layer: %s", message.c_str()) << '\n';
         entry.data = std::move(data);
         if (impl.ensure_palette_capacity(static_cast<std::uint32_t>(impl.palette.size()))) impl.upload_palette(static_cast<std::uint32_t>(i));

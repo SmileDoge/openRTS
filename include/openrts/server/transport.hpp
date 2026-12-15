@@ -45,6 +45,9 @@ struct NetEvent {
     std::uint16_t id{};
     std::uint32_t type{}; // message: its type (net::v2::MessageType)
     net::Bytes body;
+    // package: a per-car package's stamp from its v2 envelope (none: 0).
+    std::uint32_t stamp_train{};
+    std::uint64_t stamp_version{};
     std::string address; // connected: "a.b.c.d:port"
     std::string why;     // closed: why (the other side, an error, a package over the limit); note: the note
 };

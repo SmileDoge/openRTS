@@ -9,6 +9,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <array>
 #include <vector>
@@ -23,6 +24,8 @@
 #include <openrts/simulation/dispatcher.hpp>
 #include <openrts/simulation/speed_limits.hpp>
 #include <openrts/simulation/train_run.hpp>
+#include <openrts/simulation/pneumatic_devices.hpp>
+#include <openrts/pneumatics/params.hpp>
 
 namespace {
 
@@ -347,9 +350,10 @@ void test_sway(const Stock& stock) {
 // A saved game (Train::save_state / restore_state): a train saved while it
 // runs and brakes, put back into a new one placed elsewhere, goes on exactly
 // as the first: the same place, speed, pipe and cylinders, step by step.
-void test_save_restore(const Stock& stock, const simulation::BrakeModel model, const bool auto_mode = false) {
+void test_save_restore(const Stock& stock, const simulation::BrakeModel model, const bool auto_mode = false, const bool physical = false) {
     simulation::TrainSettings settings;
     settings.freight_auto_mode = auto_mode; // the 265А-1's line and damper saved too
+    settings.physical_air = physical;        // the network's whole state saved
     Run a(stock, settings, 1500.0);
     a.train.set_brake_model(model);
     a.driver->reverser = 1;
@@ -386,7 +390,9 @@ void test_save_restore(const Stock& stock, const simulation::BrakeModel model, c
                                     std::abs(a.train.cars()[k].cylinder - b.train.cars()[k].cylinder)});
         }
     }
-    const char* name = model == simulation::BrakeModel::realistic ? (auto_mode ? "realistic air, auto mode" : "realistic air") : "RTS air";
+    const char* name = model == simulation::BrakeModel::realistic
+                           ? (physical ? "physical air" : auto_mode ? "realistic air, auto mode" : "realistic air")
+                           : "RTS air";
     std::cerr << "  save and restore (" << name << "): front apart at most " << worst * 1000.0 << " mm, air " << worst_air << " atm"
               << std::endl;
     check(worst < 1e-3, std::string("restored (") + name + "): it runs on as the saved one, within a millimetre");
@@ -2179,6 +2185,251 @@ void test_realistic_air(const Stock& stock) {
 // service fills each wagon's ТЦ by its load whatever load mode a hand set,
 // the train releases, the wagons brake on composite shoes, and the content's
 // force at full service (the brake pressing) stays as without it.
+// The physical air (TrainSettings::physical_air, docs/pneumatics.md): the
+// pipe, the 395 and the wagons' 483 of the component library under the
+// realistic air's controls. It charges and holds in II, a service step
+// applies every wagon and holds at lap, II releases, VI brings the whole
+// train on, the wagons' air goes with them through a cut and a coupling,
+// and the 395 takes its air from the main reservoir.
+// The physical air's device data files (docs/pneumatics.md, "Device data").
+void test_device_data(const Stock& stock) {
+    using Kind = simulation::DeviceDataIssue::Kind;
+    namespace pn = openrts::pneumatics;
+    {
+        pn::DeviceSet set;
+        std::vector<simulation::DeviceDataIssue> issues;
+        simulation::apply_device_data(R"({
+            // only what changes
+            vr483: { hole_32: { bore: 0.55 }, working: 12, medium: [ {}, { rate: 30000 } ] },
+            car: { joint: { wear: 12 } },
+            valve395: { charging: 5.2, nonsense: 1, hole_g: 2 },
+            parts: { stop_valve: { bore: "wide" } },
+        })", "test.json5", set, issues);
+        const auto changed = simulation::changed_device_data(set);
+        const auto has = [&](const std::string_view key) { return std::find(changed.begin(), changed.end(), key) != changed.end(); };
+        check(has("vr483.hole_32.bore") && has("vr483.working") && has("vr483.medium.1.rate") && has("car.joint.wear") && has("valve395.charging"),
+              "device data: the keys a file gives are set");
+        check(changed.size() == 5, "device data: nothing else changes (" + std::to_string(changed.size()) + ")");
+        check(std::abs(set.vr483.working - 0.012) < 1e-12 && std::abs(set.vr483.medium[1].rate - 30000.0) < 1e-9, "device data: in the files' units");
+        int unknown = 0, not_number = 0, not_object = 0;
+        for (const auto& issue : issues) {
+            unknown += issue.kind == Kind::unknown && issue.detail == "valve395.nonsense" && issue.line == 5;
+            not_number += issue.kind == Kind::not_number && issue.detail == "parts.stop_valve.bore";
+            not_object += issue.kind == Kind::not_object && issue.detail == "valve395.hole_g";
+        }
+        check(issues.size() == 3 && unknown == 1 && not_number == 1 && not_object == 1, "device data: an unknown key, a word, a group given a number told");
+        // Written and read again: the same set; only what changed when asked so.
+        pn::DeviceSet again;
+        std::vector<simulation::DeviceDataIssue> none;
+        simulation::apply_device_data(simulation::device_data_json5(set), "all.json5", again, none);
+        check(none.empty() && simulation::changed_device_data(again) == changed, "device data: the whole file reads back the same");
+        pn::DeviceSet only;
+        simulation::apply_device_data(simulation::device_data_json5(set, true), "changed.json5", only, none);
+        check(none.empty() && simulation::changed_device_data(only) == changed, "device data: the changed-only file too");
+        std::vector<simulation::DeviceDataIssue> broken;
+        simulation::apply_device_data("{ vr483: { working: 12 ", "broken.json5", only, broken);
+        check(broken.size() == 1 && broken.front().kind == Kind::syntax && broken.front().line > 0, "device data: a broken file told with its place");
+    }
+    // A train built after the set changed takes it.
+    {
+        auto set = std::make_shared<pn::DeviceSet>();
+        set->vr483.working = 12.0e-3;
+        simulation::set_device_data(set);
+        simulation::TrainSettings settings;
+        settings.brake_model = simulation::BrakeModel::realistic;
+        settings.physical_air = true;
+        Run r(stock, settings, 1000.0, 3);
+        r.run(1.0);
+        float working = 0.0f;
+        if (const auto wagon = r.train.inspect_air(r.train.cars().size() - 1))
+            for (const auto& c : wagon->chambers)
+                if (std::string_view(c.name) == "WC: working chamber") working = c.volume;
+        check(std::abs(working - 12.0f) < 0.01f, "device data: a train takes the set (РК " + std::to_string(working) + " l)");
+        simulation::set_device_data(nullptr);
+        check(std::abs(simulation::device_data()->vr483.working - 6.0e-3) < 1e-12, "device data: back to the built-in set");
+    }
+}
+
+void test_physical_air(const Stock& stock) {
+    using Handle = simulation::DriverHandles::BrakeHandle;
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    settings.physical_air = true;
+    const auto least_wagon = [](const Run& r) {
+        float least = 99.0f;
+        for (std::size_t i = 1; i < r.train.cars().size(); ++i) least = (std::min)(least, r.train.cars()[i].cylinder);
+        return least;
+    };
+    const auto most_wagon = [](const Run& r) {
+        float most = 0.0f;
+        for (std::size_t i = 1; i < r.train.cars().size(); ++i) most = (std::max)(most, r.train.cars()[i].cylinder);
+        return most;
+    };
+    {
+        simulation::TrainSettings old = settings;
+        old.physical_air = false;
+        Run r(stock, old, 1000.0);
+        r.run(1.0);
+        check(!r.train.inspect_air(1), "physical: no inspector on the old air");
+    }
+    {
+        Run r(stock, settings, 1000.0);
+        check(r.train.physical_air() && r.train.brake_model() == simulation::BrakeModel::realistic, "physical: the physical air runs");
+        r.run(180.0);
+        const auto& tail = r.train.cars().back();
+        std::cerr << "  physical air: II 180 s: head pipe " << r.train.cars().front().pipe << ", tail pipe " << tail.pipe << ", tail ЗР "
+                  << tail.auxiliary << ", tail РК " << tail.control << ", max cylinder " << r.max_cylinder << '\n';
+        check(r.max_cylinder < 0.05f, "physical: II keeps the train released");
+        check(near(tail.pipe, r.driver->charging_pressure, 0.2), "physical: II holds the charging pressure at the tail");
+        check(near(tail.auxiliary, tail.pipe, 0.2) && near(tail.control, tail.pipe, 0.25), "physical: the tail's ЗР and РК charged");
+        r.driver->brake = Handle::service;
+        r.run(4.0);
+        r.driver->brake = Handle::lap;
+        r.run(20.0);
+        const float applied = least_wagon(r);
+        r.run(30.0);
+        const float held = least_wagon(r);
+        std::cerr << "  physical air: V 4 s, III: УР " << r.driver->equalising << ", tail pipe " << r.train.cars().back().pipe
+                  << ", wagons' cylinders at least " << applied << ", 30 s later " << held << ", at most " << most_wagon(r) << '\n';
+        check(applied > 0.3f, "physical: a service step applies every wagon");
+        check(held > applied - 0.1f, "physical: the step holds at lap");
+        // The inspector (docs/pneumatics.md, "The inspector"): a wagon's 483
+        // of parts named, its links between its chambers, the brake applied.
+        {
+            const auto engine = r.train.inspect_air(0);
+            const auto wagon = r.train.inspect_air(r.train.cars().size() - 1);
+            check(engine && engine->driver_valve && !engine->pistons.empty(), "physical: the inspector shows the engine's 395");
+            check(wagon && wagon->distributor_parts && !wagon->old_distributor, "physical: the inspector shows a wagon's 483 of parts");
+            check(!r.train.inspect_air(r.train.cars().size()), "physical: the inspector has nothing past the end");
+            if (wagon) {
+                const auto chamber = [&](const std::string_view name) {
+                    for (const auto& c : wagon->chambers)
+                        if (name == c.name) return c.pressure;
+                    return -1.0f;
+                };
+                bool ends = true;
+                for (const auto& l : wagon->links)
+                    ends = ends && l.from >= 0 && l.to >= 0 && static_cast<std::size_t>(l.from) < wagon->chambers.size() &&
+                           static_cast<std::size_t>(l.to) < wagon->chambers.size() && l.from != l.to;
+                check(ends, "physical: the inspector's links join two of its chambers");
+                check(near(chamber("BC: brake cylinder"), r.train.cars().back().cylinder, 0.02),
+                      "physical: the inspector's ТЦ is the car's cylinder");
+                check(chamber("WC: working chamber") > chamber("MC: magistral chamber"), "physical: braked, the РК stands over the МК");
+                check(wagon->time > 0.0, "physical: the inspector's air time runs");
+                std::cerr << "  physical air: inspector: wagon " << wagon->chambers.size() << " chambers, " << wagon->pistons.size()
+                          << " pistons, " << wagon->links.size() << " links; engine " << engine->chambers.size() << " chambers\n";
+            }
+        }
+        r.driver->brake = Handle::running;
+        r.run(120.0);
+        std::cerr << "  physical air: II 120 s after the step: wagons' cylinders at most " << most_wagon(r) << '\n';
+        check(most_wagon(r) < 0.05f, "physical: II releases after a service step");
+    }
+    {
+        Run r(stock, settings, 1000.0);
+        r.run(120.0);
+        r.driver->brake = Handle::emergency;
+        r.run(10.0);
+        std::cerr << "  physical air: VI 10 s: tail pipe " << r.train.cars().back().pipe << ", tail cylinder " << r.train.cars().back().cylinder
+                  << ", in emergency " << r.train.emergency_cars() << '\n';
+        check(r.train.cars().back().cylinder > 2.0f, "physical: VI applies the whole train within 10 s");
+        check(r.train.emergency_cars() >= r.train.cars().size() - 1, "physical: the wagons count in emergency");
+    }
+    {
+        // The 395's air from the main reservoir: a charge from a low pipe
+        // takes it, the valve's feed shows.
+        Run r(stock, settings, 1000.0);
+        r.run(120.0);
+        r.driver->brake = Handle::service;
+        r.run(5.0);
+        r.driver->brake = Handle::lap;
+        r.run(5.0);
+        const float before = r.train.cars().front().main_reservoir;
+        r.driver->brake = Handle::running;
+        float fed = 0.0f;
+        for (int i = 0; i < 20; ++i) {
+            r.run(simulation::train_step);
+            fed = (std::max)(fed, r.train.cars().front().valve_feed);
+        }
+        std::cerr << "  physical air: II after a step: main reservoir " << before << " -> " << r.train.cars().front().main_reservoir
+                  << ", the valve's feed up to " << fed << " atm/s\n";
+        check(fed > 0.1f, "physical: the valve's feed shows while it charges");
+        check(r.train.cars().front().main_reservoir < before - 0.01f || r.train.cars().front().main_reservoir > 7.0f,
+              "physical: the charge takes air from the main reservoir");
+    }
+    {
+        // A cut and a coupling: the wagons' РК and ЗР go with them.
+        Run r(stock, settings, 1500.0, 4);
+        r.run(240.0);
+        const float charged = r.train.cars()[2].control;
+        auto rear = r.train.uncouple(3, true, false);
+        check(rear != nullptr, "physical: cut");
+        if (rear) {
+            check(rear->physical_air(), "physical: the cut keeps the physical air");
+            r.run(1.0);
+            for (int i = 0; i < 20; ++i) rear->step();
+            check(near(r.train.cars()[2].control, charged, 0.2), "physical: the front part's wagon keeps its РК (" +
+                                                                       std::to_string(r.train.cars()[2].control) + ")");
+            check(rear->cars().front().auxiliary > 4.0f, "physical: the cut's wagons keep their ЗР (" +
+                                                              std::to_string(rear->cars().front().auxiliary) + ")");
+        }
+    }
+    {
+        // Passenger cars with the ЭПТ: a 292 and a 305 of parts. A 0.5 step
+        // brakes every car, I then II releases them, VI fires their
+        // accelerators; the inspector names their parts. (A 0.32 step brakes
+        // only the first two: further back the pipe falls slower than the
+        // ЗР flows back through holes 5 and 6, the 292's softness. The
+        // stand's norm for 0.3 is 0.4 ± 0.1 in the cylinder, Крылов p. 307:
+        // open, docs/pneumatics.md.)
+        const Stock ep(true);
+        Run r(ep, settings, 1000.0);
+        r.driver->charging_pressure = 5.2f;
+        r.run(400.0);
+        r.driver->brake = Handle::service;
+        while (r.driver->equalising > 5.2f - 0.5f) r.run(0.05);
+        r.driver->brake = Handle::lap;
+        r.run(15.0);
+        const float least = least_wagon(r);
+        if (least <= 0.3f) {
+            for (std::size_t i = 0; i < r.train.cars().size(); ++i) {
+                const auto& car = r.train.cars()[i];
+                std::cerr << "    car " << i << ": pipe " << car.pipe << ", ЗР " << car.auxiliary << ", ТЦ " << car.cylinder << '\n';
+            }
+        }
+        r.driver->brake = Handle::charge;
+        r.run(6.0);
+        r.driver->brake = Handle::running;
+        r.run(240.0);
+        const float most = most_wagon(r);
+        std::cerr << "  physical air, 292/305: a 0.5 step: cylinders at least " << least << ", I then II: at most " << most << '\n';
+        check(least > 0.3f, "physical, 292/305: a 0.5 step brakes every car");
+        {
+            const auto car = r.train.inspect_air(r.train.cars().size() - 1);
+            check(car && car->distributor_parts && !car->old_distributor, "physical, 292/305: the inspector shows the car's 292 of parts");
+            if (car) {
+                const auto has = [&](const std::string_view name) {
+                    for (const auto& c : car->chambers)
+                        if (name == c.name) return true;
+                    return false;
+                };
+                check(has("C40: chamber 40 over the accelerator") && has("RL: 305's relay to the switching valve"),
+                      "physical, 292/305: the inspector names the 292's and the 305's chambers");
+                check(!car->pistons.empty(), "physical, 292/305: the inspector shows their pistons");
+            }
+        }
+        check(most < 0.05f, "physical, 292/305: I then II releases");
+        (void)r.train.take_accelerators_fired();
+        r.driver->brake = Handle::emergency;
+        r.run(10.0);
+        const auto fired = r.train.take_accelerators_fired();
+        std::cerr << "  physical air, 292/305: VI 10 s: tail cylinder " << r.train.cars().back().cylinder << ", accelerators fired "
+                  << fired.size() << '\n';
+        check(least_wagon(r) > 2.0f, "physical, 292/305: VI applies every car within 10 s");
+        check(fired.size() + 1 >= r.train.cars().size() - 1, "physical, 292/305: the cars' accelerators fire down the train");
+    }
+}
+
 void test_auto_mode() {
     using Handle = simulation::DriverHandles::BrakeHandle;
     struct Result {
@@ -3351,6 +3602,111 @@ void test_air_carried_over_couplings(const Stock& stock) {
     check(near(r.train.cars()[2].control, before, 0.2), "carried air: the front part's wagon keeps its РК");
 }
 
+// The server's world step meets the trains outside it (the players', its
+// `others`) as another computer's: its train is held at one as at a wall,
+// the force told to `met` for that train's owner, no coupling made (its
+// owner's game asks it); the other train is not moved. Until 2026-12-14
+// the server's trains ran through the players' trains.
+void test_world_others(const Stock& stock) {
+    auto network = simulation::straight_test_track(3000.0);
+    auto run = std::make_unique<simulation::TrainRun>();
+    run->train = std::make_unique<simulation::Train>(std::vector<simulation::CarSetup>{{.definition = &stock.engine}});
+    simulation::Train players(stock.cars(3));
+    check(players.place(*network, 1, 1500.0, true), "others: the player's train placed");
+    check(run->train->place(*network, 1, players.rear_end()->offset() - 3.0, true), "others: the server's engine placed");
+    run->train->add_velocity(1.0f);
+    const double rear = players.rear_end()->offset();
+    const auto players_cars = players.cars().size();
+    simulation::Dispatcher dispatcher(*network);
+    simulation::SpeedLimits limits(*network, 0.0f);
+    int coupled = 0, asked = 0;
+    float pushed = 0.0f;
+    simulation::WorldHooks hooks;
+    hooks.met = [&](const simulation::ContactResult& result) {
+        if (result.outcome == simulation::ContactOutcome::coupled) ++coupled;
+        if (result.couple_asked) ++asked;
+        if (result.absorbed == &players && !result.push_front) pushed = (std::max)(pushed, result.push);
+        return false;
+    };
+    const auto runs = [&] { return std::vector<simulation::TrainRun*>{run.get()}; };
+    std::array<simulation::Train*, 1> others{&players};
+    const simulation::TrainWorld world{.dispatcher = dispatcher, .signals = nullptr, .limits = limits, .others = others};
+    for (int i = 0; i < 200; ++i) simulation::step_world(runs, world, hooks);
+    check(coupled == 0 && asked > 0, "others: no coupling made, asked (" + std::to_string(asked) + ")");
+    check(pushed > 0.0f, "others: the force into the player's train's rear end told (" + std::to_string(pushed) + " N)");
+    check(run->train->front_end()->offset() < rear + 0.05, "others: the server's train held at it, not through it");
+    check(std::abs(players.rear_end()->offset() - rear) < 1e-6 && players.cars().size() == players_cars, "others: the player's train not moved here");
+}
+
+// A network game whose server alone couples (protocol v2 revision 2): a
+// meeting that would couple is reported asked, nothing coupled here; ours
+// held at another computer's train as at a wall, two of ours at a common
+// speed; the ends that met told.
+void test_couple_asks(const Stock& stock) {
+    auto network = simulation::straight_test_track(3000.0);
+    std::vector<simulation::CarSetup> setups(5, simulation::CarSetup{.definition = &stock.wagon});
+    std::string error;
+    {
+        simulation::Train far(setups);
+        simulation::Train own(std::vector<simulation::CarSetup>{{.definition = &stock.engine}});
+        check(far.place(*network, 1, 1500.0, true, &error), "asks: the cars placed: " + error);
+        check(own.place(*network, 1, far.rear_end()->offset() - 0.3, true, &error), "asks: the engine placed: " + error);
+        own.add_velocity(0.5f);
+        std::array<simulation::Train*, 2> trains{&own, &far};
+        const std::array<std::uint8_t, 2> passive{0, 1};
+        int asked = 0, coupled = 0;
+        bool ends = true;
+        for (int i = 0; i < 100; ++i) {
+            for (const auto& result : simulation::resolve_contacts(trains, passive, true)) {
+                if (result.outcome == simulation::ContactOutcome::coupled) ++coupled;
+                if (result.couple_asked) {
+                    ++asked;
+                    ends = ends && result.survivor == &own && result.absorbed == &far && result.survivor_front && !result.absorbed_front;
+                }
+            }
+            own.step();
+        }
+        check(asked > 0 && coupled == 0 && ends, "asks: ours at another's train: asked (" + std::to_string(asked) + "), not coupled, its front to the rear");
+        check(own.cars().size() == 1 && far.cars().size() == 5, "asks: both trains as they were");
+        check(own.speed() < 0.05 && own.front_end()->offset() < far.rear_end()->offset() + 0.05, "asks: ours held at it as at a wall");
+    }
+    {
+        // Two of ours: the common speed, nothing coupled.
+        simulation::Train ahead(setups);
+        simulation::Train behind(std::vector<simulation::CarSetup>{{.definition = &stock.engine}});
+        check(ahead.place(*network, 1, 2500.0, true, &error), "asks: ours ahead placed: " + error);
+        check(behind.place(*network, 1, ahead.rear_end()->offset() - 0.3, true, &error), "asks: ours behind placed: " + error);
+        behind.add_velocity(0.5f);
+        std::array<simulation::Train*, 2> trains{&ahead, &behind};
+        int asked = 0, coupled = 0;
+        for (int i = 0; i < 100; ++i) {
+            for (const auto& result : simulation::resolve_contacts(trains, {}, true)) {
+                if (result.outcome == simulation::ContactOutcome::coupled) ++coupled;
+                if (result.couple_asked) ++asked;
+            }
+            ahead.step();
+            behind.step();
+        }
+        check(asked > 0 && coupled == 0 && ahead.cars().size() == 5 && behind.cars().size() == 1, "asks: two of ours: asked, not coupled");
+        check(ahead.speed() > 0.01 && std::abs(ahead.speed() - behind.speed()) < 0.1,
+              "asks: two of ours go on at a common speed (" + std::to_string(ahead.speed()) + ", " + std::to_string(behind.speed()) + " m/s)");
+        // Without the server: they couple here, as ever.
+        simulation::Train again(setups);
+        simulation::Train engine(std::vector<simulation::CarSetup>{{.definition = &stock.engine}});
+        check(again.place(*network, 1, 900.0, true, &error) && engine.place(*network, 1, again.rear_end()->offset() - 0.3, true, &error),
+              "asks: a pair placed: " + error);
+        engine.add_velocity(0.5f);
+        std::array<simulation::Train*, 2> pair{&again, &engine};
+        for (int i = 0; i < 100 && coupled == 0; ++i) {
+            for (const auto& result : simulation::resolve_contacts(pair))
+                if (result.outcome == simulation::ContactOutcome::coupled) ++coupled;
+            again.step();
+            engine.step();
+        }
+        check(coupled == 1 && again.cars().size() == 6, "asks: not asking: coupled here");
+    }
+}
+
 // The network game's pusher (2026-12-07): ours meeting another computer's
 // train (passive) stops at it as at a wall and tells the force; the other
 // is not moved here; the force put on a train (Train::set_push) moves it.
@@ -3444,6 +3800,7 @@ int main() {
     test_save_restore(stock, simulation::BrakeModel::rts);
     test_save_restore(stock, simulation::BrakeModel::realistic);
     test_save_restore(stock, simulation::BrakeModel::realistic, true);
+    test_save_restore(stock, simulation::BrakeModel::realistic, false, true);
     test_module_blocks(stock);
     test_restore_other_consist(stock);
     test_restore_without_place(stock);
@@ -3459,11 +3816,15 @@ int main() {
     test_light_contacts();
     test_air_carried_over_couplings(stock);
     test_pusher(stock);
+    test_couple_asks(stock);
+    test_world_others(stock);
     test_step_world(stock);
     test_car_ids(stock);
     test_ept();
     test_ept_own_requests();
     test_realistic_air(stock);
+    test_physical_air(stock);
+    test_device_data(stock);
     test_auto_mode();
     test_brake_condition(stock);
     test_distributor_stability(stock);

@@ -8,6 +8,7 @@
 
 #include <glm/geometric.hpp>
 
+#include <openrts/core/load_budget.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/formats/sound.hpp>
@@ -66,7 +67,7 @@ const formats::WorldObjectPlacement* CrossingView::world_object(const Key& key) 
         if (job == loading_.end()) {
             const auto file = route_.resolve(std::string_view("WORLD")).value_or(route_).resolve(world_file_name(tile.first, tile.second));
             if (!file) return nullptr;
-            loading_.emplace(tile, std::async(std::launch::async, [vfs = vfs_, path = *file] { return *assets::RouteContent::for_world_file(*vfs, path)->world_tile(path); }));
+            loading_.emplace(tile, std::async(std::launch::async, [vfs = vfs_, path = *file] { const core::LoadSlot load_slot; return assets::RouteContent::world_tile_copy(*vfs, path); }));
             return nullptr;
         }
         if (job->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
@@ -109,10 +110,12 @@ void CrossingView::start_sound(Crossing& crossing) {
 }
 
 void CrossingView::update(const float elapsed, const std::vector<renderer::StreamedInstance>& visible,
-                          const std::vector<const simulation::Train*>& trains, const glm::vec3& listener, audio::VoiceSink* sink,
+                          const std::span<const SceneLists::Entry> entries, const std::vector<const simulation::Train*>& trains, const glm::vec3& listener, audio::VoiceSink* sink,
                           const float gain, const simulation::SpeedLimits* limits) {
     for (auto& [_, crossing] : crossings_) crossing.seen = false;
-    for (const auto& instance : visible) {
+    for (const auto& entry : entries) {
+        if (entry.index >= visible.size()) break;
+        const auto& instance = visible[entry.index];
         if (instance.kind != formats::WorldObjectKind::level_crossing) continue;
         const Key key{instance.world_tile_x, instance.world_tile_z, instance.uid};
         auto found = crossings_.find(key);

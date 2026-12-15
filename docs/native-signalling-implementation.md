@@ -40,11 +40,16 @@ The words the code, the interface and `tr()` use, one meaning each:
   interlocking. *Correction:* the first plan used the word for "a route that
   asks for itself when its approach is occupied"; that is automatic route
   setting.
+- **National profile** (национальный профиль): a country's whole set: the
+  aspects and rules, the interlocking's functions, the roles and station
+  modes, the console and the automation's form. One per route; "National
+  profiles" below.
 - **Automatic route setting** (автоустановка, PRC): a client of the command
   API that asks for routes by a plan or by trains approaching. Never part of
-  the interlocking.
+  the interlocking. Its form and default come with the profile and the
+  server's setting «Автоматика маршрутов».
 - **AUTO / MANUAL** (АВТО / РУЧН): whether automatic route setting works on
-  a district (or a throat) in one direction.
+  a district (or a throat) in one direction. The Japanese profile only.
 - **District** (район управления): the objects one controller commands.
   **Park** (парк): a group of a station's tracks for viewing. *Correction:*
   the first plan mixed them; a ДСП opens a park to see it and commands his
@@ -58,8 +63,13 @@ The words the code, the interface and `tr()` use, one meaning each:
   prepared, the directive given, then ПКМ, the right mouse button, held
   until the train's head has passed the signal; the dispatcher among the
   testers, 2026-12-13), no timer.
-- **Variant route** (вариантный): chosen by a "through" point. **Compound
-  route** (составной): a chain of routes set as one.
+- **Variant route** (вариантный): chosen by a variant button, «В<n>», a
+  point on the scheme with no signal and no joint, on a piece of track only
+  the other path uses; set as start, then the variant button (several in
+  order if needed), then the end (the dispatcher among the testers,
+  2026-12-14, an МПЦ console's photo: «В4 — это кнопка вариантного
+  маршрута», «начало — вариант — вариант (если надо несколько) — конец»).
+  **Compound route** (составной): a chain of routes set as one.
 - **Train plan** (план поезда): stops, tracks, times, order and holds; drawn
   as a train's line on the graph.
 
@@ -165,7 +175,7 @@ a link from `openrts_simulation`, `openrts_trainplugin` or `openrts_net` to
 ### Files
 
 - **`signalling.json5`**, in the route's mod (authored): the mode
-  (`rts` or `openrts`), the rules' variant, the sources' prints
+  (`rts` or `openrts`), the national profile (`cis`), the rules' variant, the sources' prints
   (`base`: sha1 of the TDB, the world files, sigcfg), and **only the
   author's edits**, each with `was` (the derived value it replaced). The
   diagram's edits, the districts, the parks, the stations' names and
@@ -174,7 +184,7 @@ a link from `openrts_simulation`, `openrts_trainplugin` or `openrts_net` to
   cache (never in the mod): every derived value with `from` (which rule or
   data gave it) and `doubts`. The author sees it; the game never needs it
   (it derives again if the prints differ).
-- **The rules' templates**, `signalling/data/cis/*.json5`, embedded in the
+- **The rules' templates**, `signalling/data/<profile>/*.json5` (`cis` first), embedded in the
   binary at build time (a `cmake/embed_data.cmake` beside
   `embed_shaders.cmake`) and overridable by a mod file of the same name.
 - **A personal layout** (a dispatcher's own diagram edits) in the user's
@@ -183,6 +193,64 @@ a link from `openrts_simulation`, `openrts_trainplugin` or `openrts_net` to
 A derived value that changed under an edit whose `was` no longer matches is
 a conflict in the report, never silently overwritten (research B: TSW's and
 Zusi's lesson).
+
+### National profiles (decided 2026-12-14)
+
+The developer, 2026-12-14: «надо сделать чтобы СНГ было
+СНГ, а япония была японией, и так с другими странами»; automatic route
+setting from the Japanese research is «по сути лишнее» for the CIS and
+stays only «отдельной настройкой где-то аж на сервере». So the countries of
+the research are not merged into one console: a route has one **profile**,
+and a profile brings its whole set.
+
+- **Where:** `signalling.json5` names it (`profile: "cis"`), set by the
+  route's author; the derivation's default is `cis`. The server shows it
+  and cannot change it. The rules' templates are per profile,
+  `signalling/data/<profile>/`.
+- **What it decides:** the aspects and the rules; the interlocking's
+  functions (auto working, invitation, auxiliary throw…); the roles and the
+  station modes; the console's commands and screens; the automation's form
+  and the default of the server's setting below. In code a `Profile`
+  (`signalling/include/openrts/signalling/profile.hpp`), data read by the
+  interlocking, the server and the consoles. A function outside the profile
+  is not offered: its command is refused «нет в профиле», its screen not
+  shown.
+- **СНГ** (`cis`, the only one built in stages 1–9): the ДСП and the ДНЦ
+  set routes (start, end, ПКМ); station modes диспетчерское (the ДНЦ, ДЦ),
+  автономное and резервное (the ДСП), local control of throats and
+  switches given by the ДНЦ; auto working (the blue base); the ГИД that
+  writes itself; the ДНЦ's orders and the radio. No AUTO/MANUAL by
+  direction and no route suggestions (research E §7: route setting by the
+  graph is not described for CIS systems).
+- **Япония** (`jp`, research E): the graph runs the routes (PRC): AUTO /
+  MANUAL by station, direction and throat, in MANUAL the suggestions
+  «задать / отложить / пропустить», station handling (駅扱い), notices to
+  drivers from graph edits with «Принял». Built only with a Japanese route;
+  its screens are drawn then (research E's concept В5 is the reference).
+- **Other countries** (research D: Poland, Germany, Great Britain, the USA,
+  ETCS/CBTC): each a profile of its own when its research and a route come.
+- **No mixing:** a function of one profile never appears in another; the
+  server's setting below narrows or widens only what the profile allows.
+
+**The server's setting «Автоматика маршрутов»** (screen 48): three values,
+the profile's default:
+- **выкл** (**the CIS default**, the developer,
+  2026-12-14): only people set routes; at an empty station trains wait at
+  the signals, routes on auto working still open again; the ДНЦ takes an
+  empty station into ДЦ, or a ДСП asks for it and gets it by the ДНЦ's
+  directive (screen 23);
+- **только пустые станции**: the automation holds the
+  stations nobody took; a station a ДСП or the ДНЦ holds is theirs alone,
+  the automation sets no route there and suggests none; a person taking an
+  empty station takes it whole, the automation's requests there dropped;
+- **разрешена**: also at a held station, in the profile's form. CIS: the
+  holder gives the automation trains (one, several or all) and takes any
+  back at any time (screens 15, 30, 33); still no AUTO/MANUAL and no
+  suggestions. Japan: AUTO/MANUAL by direction and throat, as PRC (the
+  Japanese default).
+
+In every form the automation is a client of the same interlocking as the
+consoles (research E §10.2): its routes are checked as anyone's.
 
 ### Keys (what an edit names)
 
@@ -251,6 +319,11 @@ struct Switch {
     bool movable_frog = false;                  // optional, set by the author only: the label reads "N/NС"
 };
 
+struct VariantPoint {                           // a variant button, «В4»: a white dot and its name
+    VariantPointId id; std::string name;        // numbered per station
+    SectionId section; float at;                // where on the piece; no signal, no joint
+};
+
 enum class Function : std::uint16_t {          // a set: a mast may be several
     entry = 1, exit = 2, route = 4, block = 8, shunting = 16,
     protection = 32, repeater = 64, distant = 128, barrier = 256 };
@@ -259,6 +332,7 @@ struct SignalPoint {
     SignalId id; WorldKey key; simulation::TrackLocation at;
     std::string name;                           // литера; generated ones marked
     std::uint16_t functions;
+    bool wrong_track = false;                   // an entry from the wrong track (НД, ЧД): left of its trains' way
     std::vector<Lens> lenses;                   // all the shape's heads, merged by place
     std::vector<Indicator> indicators;          // route indicators, invitation lamp
     StationId station{}; StretchId stretch{};
@@ -276,6 +350,7 @@ struct Route {
     SignalId start; RouteEnd end;
     std::vector<SectionId> sections;            // in order
     std::vector<SwitchSetting> switches;
+    std::vector<VariantPointId> variants;       // the variant buttons it passes, in order
     std::vector<SwitchSetting> flank;           // derived (the Zusi rule), editable
     std::vector<SectionId> approach;
     std::vector<SectionId> out_of_gauge;        // must be free, not locked
@@ -381,24 +456,27 @@ struct Actor { std::uint32_t user; std::uint64_t session; Role role;
                std::vector<DistrictId> districts; };
 enum class Role : std::uint8_t { dsp, dnc, admin, automation, server };
 
-struct SetRoute    { SignalId start; RouteEnd end; std::vector<SectionId> via;
+struct SetRoute    { SignalId start; RouteEnd end; std::vector<VariantPointId> via;
                      RouteKind kind; bool queue_if_waiting = true; };
 struct CancelRoute { RouteInstanceId instance; };
 struct ArtificialRelease { std::vector<SectionId> sections; };      // responsible
 struct ThrowSwitch { SwitchId sw; bool minus; bool auxiliary = false; }; // aux: responsible
 struct Block       { ObjectRef object; bool on; };                   // signal, switch, section
-struct Invitation  { SignalId signal; bool held; };   // responsible; lit while held: the client repeats it, a missed beat puts it out
+struct Invitation  { SignalId signal; SignalId end; bool held; };   // «ПС», responsible; lit while held: the client repeats it, a missed beat puts it out
 struct ChangeDirection { StretchId stretch; std::uint8_t track; bool auxiliary = false; }; // the sending ДСП
 struct GiveConsent { StretchId stretch; std::uint8_t track; bool on; };        // the receiving ДСП
 struct CloseTrack  { SectionId section; bool closed; };              // opening: responsible
 struct SetAutoWorking { RouteInstanceId instance; bool on; };   // off: its whole series
-struct SetAutomation  { DistrictId district; bool odd; bool automatic; }; // AUTO/MANUAL
+struct SetAutomation  { DistrictId district; bool odd; bool automatic; }; // jp only: AUTO/MANUAL
+struct GiveToAutomation { StationId station; std::vector<TrainId> trains; bool all; bool take_back; }; // cis, «разрешена»
 struct Handover    { DistrictId district; std::uint32_t to_user; Role to_role; bool when_free; };
+struct RequestControl { DistrictId district; };             // the ДСП's «Запрос управления» to the ДНЦ
+struct AcceptControl  { DistrictId district; bool accept; }; // the ДСП's «Принять» after the ДНЦ's directive (a Handover)
 struct Reopen      { SignalId signal; };
 
 using CommandBody = std::variant<SetRoute, CancelRoute, ArtificialRelease, ThrowSwitch,
     Block, Invitation, ChangeDirection, GiveConsent, CloseTrack, SetAutoWorking, SetAutomation,
-    Handover, Reopen>;
+    GiveToAutomation, Handover, RequestControl, AcceptControl, Reopen>;
 struct Command {
     std::uint64_t id; Actor actor; CommandBody body;
     std::string reason;                          // required for responsible ones
@@ -478,7 +556,10 @@ public:
 
 A route's life, each step a function with its test:
 1. **Request** (`SetRoute`): candidates from the table by start, end and
-   via; none: refused «нет пути». Several: the main one unless a via picks.
+   the variant buttons pressed, in order (a route passes each of them);
+   none: refused «нет пути» (what an МПЦ does when a variant cannot be
+   built is asked; refusing with the reason is the assumption). Several:
+   the main one unless a variant button picks.
 2. **Check** (`check_route`): sections free of other routes and in the
    direction; switches free or right and not blocked; flank switches
    settable; out-of-gauge sections free; no conflicting route set; the
@@ -508,7 +589,10 @@ occupied → `cancel_train_s` / `cancel_shunting_s`; **interrupted** if the
 section beyond the signal becomes occupied (the train passed the signal);
 across districts, each district's part by its own controller.
 **Artificial release** of sections: prepared, then executed as a group,
-timed as a cancel, interrupted by opening a signal over them.
+timed as a cancel, interrupted by opening a signal over them. On the
+console (the dispatcher, 2026-12-14): a cancelled route's band stays until
+its time delay ends, its signal closed at once; the sections of an
+artificial release flash until they are released.
 
 ### Occupancy
 
@@ -728,7 +812,9 @@ its report lines:
    **values** (1 entry, 4 automatic, 5 entry under auto working; the first
    plan read them as bits) → sub-object descriptions → topology → `.rtsdb`
    routes → the name as a check; names generated by the CIS rules for
-   nameless signals, marked;
+   nameless signals, marked; an entry at the station's border facing
+   against its track's normal direction is an entry from the wrong track
+   (`wrong_track`; НД, ЧД by the CIS rule when nameless);
 7. joints and sections (signals, fouling points, stretch borders);
 8. routes in two levels: elementary from each signal along its facing to
    every end of its kind (bounded by length and switches, a limit per
@@ -783,8 +869,22 @@ The colours of the `arm` style (a dispatcher among the testers,
 section occupied red, free grey; a track's or section's occupancy is
 shown within its signals (the same dispatcher): each signal stands at an
 insulated joint, the end of a track circuit, so the diagram's sections end
-at the signals. A joint is a short white stroke across the track, an
-out-of-gauge one (негабаритный) red («Да, красный — негабаритный»). A real
+at the signals. A joint is a short white stroke across the track (on a
+crossover or a branch it is turned with the track, square to it, not
+upright: the same dispatcher, 2026-12-14), an
+out-of-gauge one (негабаритный) red («Да, красный — негабаритный»). The
+sample station has one switch per switch section, a joint mid-way on the
+diagonal between two switches (5СП and 7СП, not 5-7СП): a section of two
+switches lit three tracks at once («надо добавить изостыков. А то у тебя
+сразу на три пути участок горит», the same dispatcher, 2026-12-14). An
+occupied switch section, truly or falsely, lights red only the way its
+switch stands: the stem and the set branch; the other branch stays grey
+with its gap («Стрелка при занятости или ложной занятости горит только в
+том направлении, в котором переведена!», the same dispatcher). Both
+branches red means occupied with the switch's control lost (or trailed);
+a switch without control on a free section has a red circle with a red
+«!» in it («Только в кружке должен быть еще нарисован красный
+восклицательный знак», the same dispatcher). A real
 МПЦ console's photo (the same dispatcher) shows the
 same: a shunting route yellow, its occupied sections red. The screens'
 images are drawn in these colours (redrawn 2026-12-13; a shunting route is
@@ -796,31 +896,65 @@ signal on its track.
 
 The switches (the same dispatcher, on screen 01): a switch's number stands
 close to it, not across the track or away by the next one; every switch
-has a normal (plus) and a reverse (minus) position, shown on the console
-as a short stroke parallel to the track at the switch, on the branch the
-switch is set to (plus on the straight or the switch's own normal branch,
-as the signalling file gives it, minus on the other). The stroke is the
-position's indication: while the switch moves there is none on either
-branch (the dispatcher: «Переводится — нет черты в обоих направлениях»), as
-when it has lost control; what tells them apart: while it moves the switch
-flashes yellow, without control a small red circle stands on its point,
-the number as usual («Только кружок», a real МПЦ console's photo; state
-17). A
-switch locked individually by the ДСП (the directive): an empty red square
-on its point, the number as usual, no lock sign (a real МПЦ console's
-photo, the same dispatcher). Apart from the stroke, a constant bar over or
-under the number shows on which side the plus branch lies («так
-обозначается плюсовое положение стрелок»: the bar on the plus side, the
-stroke the present position, two marks; the same photos). A switch locked
+has a normal (plus) and a reverse (minus) position (plus on the straight
+or the switch's own normal branch, as the signalling file gives it, minus
+on the other). The branch the switch is set to joins its point, the other
+has a gap: that is the position's indication. The normal position has a
+mark of its own, a short stroke parallel to the track at the switch along
+the plus branch; it is constant and does not move when the switch is
+thrown («черточки нормального положения стрелок статичны», the dispatcher,
+2026-12-14). While the switch moves both branches have a gap (the
+dispatcher: «Переводится — нет черты в обоих направлениях»), as when it
+has lost control; what tells them apart: while it moves nothing else
+(no flashing, no yellow square: «При переводе разрывы в обе стороны! Не
+нужен „мигает“ и жёлтый квадратик», the dispatcher, 2026-12-14; the gaps
+wide enough to see, «Разрывы чуть побольше»), without control a red circle stands on its point with a red «!» in it,
+the number as usual («Только кружок», a real МПЦ console's photo; the «!»
+added by the same dispatcher, 2026-12-14; state 17). A
+switch locked individually by the ДСП (the directive «ИЗ»): its position
+drawn as usual (the gap on the way not set) and a red frame over its
+point, the number as usual, no lock sign (a real МПЦ console's photo; «у
+заблокированных стрелок директивой «ИЗ» их положение рисуется», the same
+dispatcher, 2026-12-14; the first mock-ups drew an empty square). The number has no mark of its own: a bar
+over or under it, drawn on the first mock-ups, was taken out («черточки
+под цифрами зачем?», the dispatcher, 2026-12-14). A switch locked
 by a route has no sign of its own: the route's band runs over it. A switch
 with a movable frog (its own drive) is labelled «N/NС», as «11/11С» on the
 photos (С: «оборудован переводным сердечником крестовины»); optional, only
 where the signalling file marks it (`movable_frog`, set by the author: no
 RTS data says so, the builder never guesses it). The
-builder places a number
-in the free cell nearest its switch on the side away from the track it
-would cross; stage 1a's label count checks it is within one cell of its
-switch.
+number stands at the normal position's stroke, over or under it on the
+stroke's side away from the track («номера стрелок у черты должен быть.
+Либо над ней, либо под ней, в зависимости от схемы», the dispatcher,
+2026-12-14), and the stroke with its number stands right at the switch
+(«Номера стрелок с чертой нормального положения должны быть прямо над ней
+(рядом)», the same dispatcher); only where two numbers facing each other
+across the gap between two tracks would overlap on a small view (5 and 9,
+6 and 10 on Берёзово) does the later stroke slide further along its
+branch, by the drawing, not by the data; stage 1a's label count checks
+every number touches its stroke. A trailed switch has the same sign as
+lost control, the red circle with «!» («Взрез имеет такое же обозначение
+как и потеря контроля»); which of the two it is, the protocol and the
+object panel say.
+
+The signals (the same dispatcher, 2026-12-14: «Розжиг настоящий»): a
+micro-signal has every lens of its signal, top to bottom as on site, the
+bottom one at the mast; the lit lenses in their colours, a flashing one
+ringed, the dark ones dark with a trace of their colour, so the diagram
+shows the aspect as the driver sees it (two yellows are the upper and the
+lower yellow lens, not one dot). The mast stands at the joint, the head
+points the way its trains go, as on the panels the dispatchers know, and
+the name stands behind the mast («поверни как было», the same
+dispatcher). Where a head would reach a switch the signal is moved, not
+turned («подвинь их»): on Берёзово the exits stand two units back from
+the throats, and the names of the sections under the entries' heads sit
+one row further out. A builder from a route (stage 1a) keeps the same
+rule: the head must fit between the joint and the next switch or label.
+`SignalGlyph` carries the lens letters (`SignalPoint::lenses`),
+`LiveState` the lit and flashing bits (`SignalView::lit, flashing`); in
+RTS mode the lit lenses are those the RTS aspect lights. The object
+panel's «Огни на месте» stays, larger. The screens are drawn so
+(2026-12-14).
 
 The stretches (the same dispatcher): a ДСП's console shows no block
 signals; each track of an adjacent stretch shows its approach and
@@ -833,10 +967,30 @@ plain line («Белые стрелки это участки приближен
 pointing away from the station, with no names on them («Не надо их
 подписывать»); НП (ЧП) is the station's section from the entry signal to
 the first joint («НП это участок от входного до первого изостыка»), drawn
-as track, part of a route from that signal. The screens' images show them so, without block signals
+as track, part of a route from that signal. The scheme is not to scale
+here (2026-12-14, the same dispatcher: «Участки приближения ближе друг к
+другу. Участок от входного до первого изостыка удлини, а то каша»): the
+approach and departure arrows stand close together next to the entry,
+and НП (ЧП) is drawn long enough for the entry's head, its name and the
+section's name side by side, wherever the joint really is. The screens' images show them so, without block signals
 (redrawn 2026-12-13); the author's views (editor, topology) keep the block
 signals. The whole stretch, block by block, stays the
 ДНЦ's view (stage 9's graph and the line).
+
+On two-way automatic block each stretch track has at the station an entry
+signal from the wrong track as well («Почему тогда нет входных светофоров с
+неправильных путей!?», the dispatcher, 2026-12-14): НД and ЧД on Берёзово,
+by the right track's entry (Н, Ч), on the left of the way their trains
+run, each with its own section to the first joint (НДП, ЧДП). They work as
+the right track's entries (the dispatcher: «Входные с неправильных путей
+работают так же, как и по правильному»): the same reception routes onto
+the station's tracks (НД → IIП, 4П, 6П; ЧД → IП, 3П, 5П), the same commands
+(set, cancel, invitation, blocking) and the same display; a reception from
+the wrong track needs that track's direction set towards the station (the
+cells below). In the data they are `Function::entry` with `wrong_track`,
+found by the derivation (step 6); the infrastructure's report lists them
+with their routes (each `Route::wrong_track`); the builder draws them on
+their side. The screens show them (2026-12-14).
 
 Per track of each adjacent stretch (the same dispatcher, 2026-12-11 and
 2026-12-13), next to the two sections, the console has its cells: the
@@ -850,10 +1004,14 @@ receiving one's, lit while a change waits for it). The order is the same
 on single- and double-track stretches and for turning back: change, then
 consent, then the block signals of the opposing direction go dark and
 those of the set one light (two-way automatic block); refused while the
-track is occupied or a route is set onto it. The auxiliary change is for a
+track is occupied or a route is set onto it. From the consent to the
+switch-over the change takes 5–7 s (the same dispatcher, 2026-12-15:
+«5-7 секунд»): 6 s by default, a stretch's own time in the route's data;
+the direction lamps keep flashing until the switch-over («Мигают»). The auxiliary change is for a
 faulty automatic block only (the same dispatcher): while the model has no
 block faults it is not built (`ChangeDirection::auxiliary` stays false);
-the dispatcher describes it when faults are taken up.
+the dispatcher describes it when faults are taken up. Screen 01 draws the
+cells of both stretches under the diagram (2026-12-14).
 
 ## The tick on the server
 
@@ -961,7 +1119,7 @@ them: the АРМ program and the game client ("A program of its own"):
 | `line_window.cpp` | АРМ ДНЦ: the line |
 | `train_graph_window.cpp` | ГИД |
 | `train_card_window.cpp` | a train's card |
-| `automation_window.cpp` | AUTO/MANUAL, auto working, the automation's rules and preview |
+| `automation_window.cpp` | auto working, the trains given to the automation (CIS) or AUTO/MANUAL (Japan), its rules and preview |
 | `why_window.cpp` | "why closed / why waiting / why occupied" trees |
 | `inspector_window.cpp` | the interlocking inspector (admin, author) |
 | `editor/src/signal_editor.cpp` | the signal editor |
@@ -1161,12 +1319,20 @@ because retrofitting it means finding every place that assumed one screen:
    station, its parks and stretches; the object panel; the queue and the
    journal below; the status bar (link and ping, role and nick, who
    controls, game time). The block signals drawn on its stretches go:
-   only the approach and departure sections are shown (above).
+   only the approach and departure sections are shown, with each stretch
+   track's cells under the diagram; the signals are micro-signals with all
+   their lenses, the entries from the wrong track (НД, ЧД) among them
+   (above).
 
 ![02](images/signalling/02-dsp-route-start.png)
 2. **Setting a route** (02): the start signal chosen; the possible ends lit;
    the path under the cursor previewed with its switches' positions and
-   speed; the hint line names the keys. As on an МПЦ (the dispatcher among
+   speed; the hint line names the keys. An МПЦ's АРМ hints the possible
+   ends with a dashed light-blue frame at each end signal (the dispatcher
+   among the testers, 2026-12-14); he finds the hint unneeded and leaves it
+   to the developer, so it is a view setting «Подсказывать концы маршрута»,
+   on in «Игровой вид» and off in «Профессиональный вид» (the user's
+   decision, 2026-12-14), drawn as on the МПЦ. As on an МПЦ (the dispatcher among
    the testers): left click the start, left click the end (the route's end
    signal: Ч onto track I ends at НI), then confirm by the right button in a
    free place or on the end signal; only the confirmation sends the
@@ -1178,43 +1344,80 @@ because retrofitting it means finding every place that assumed one screen:
    directive on the command bar by the left button (a train route is the
    bar's default and needs none, a shunting route its «Маневровый»
    directive, as the dispatcher confirmed), its object(s) by the
-   left button, the right button to confirm; Esc drops it. So the right
-   button opens no menu on the diagram: an element's actions are on the
-   object panel, where a left click picks the directive and the object at
-   once, still confirmed by the right button. Responsible commands then
-   ask their reason and second confirmation.
+   left button, the right button to confirm; Esc drops it. The right
+   button only confirms («Правая кнопка только для подтверждения!!!», the
+   same dispatcher, 2026-12-14). An object's menu opens by the middle button
+   (the wheel pressed) over a signal, a switch, a track or a stretch; an
+   item there picks the directive and the object at once, still confirmed
+   by the right button; the object panel has the same actions. A
+   responsible command then opens a window of its own (07).
+
+   **The messages window (протокол)**: every refusal, command, answer and
+   event of the station is a line in it, «дата и время» and «сообщение»
+   (the dispatcher: «Окно сообщений (протокол): дата и время. Сообщение»;
+   «Отказы пишутся в окне сообщений»). Two columns, no "who": a message from
+   someone else than this ДСП or the interlocking names him at its start
+   («ДНЦ: …»). Nothing pops up at the signal. The filter and the search
+   above it are openRTS's.
 
 ![03](images/signalling/03-dsp-route-variant.png)
-3. **A variant route** (03): a "through" point; the variants listed with
-   length and diverging switches.
+3. **A variant route** (03): as on an МПЦ (the dispatcher among the
+   testers, 2026-12-14): left click the start, then the variant button
+   («В<n>», a white dot with its name on the track), several in order if
+   needed, then the end, the right button to confirm; the buttons pressed
+   ringed, the path through them previewed. The station's builder (stage
+   1a) places a variant button where two paths join the same start and
+   end: on a piece only the other path uses, numbered В1… per station; the
+   author moves or renames it. The image still shows the older "through"
+   point with the variants listed; Берёзово has no such pair of paths yet,
+   the redrawn screen adds a bypass crossover to show one.
 
 ![04](images/signalling/04-dsp-route-refused.png)
-4. **Refused** (04): the reasons from the dictionary at the signal and in
-   the journal; "queue it", "show what blocks"; the blocking objects
+4. **Refused** (04): a line in the messages window with the reasons from
+   the dictionary, nothing at the signal; the signal's panel lists the
+   reasons with "queue it" and "show what blocks"; the blocking objects
    outlined.
 
 ![05](images/signalling/05-dsp-signal-menu.png)
-5. **A signal's menu** (05): route from it, shunting route, cancel,
+5. **A signal's menu** (05), by the middle button: route from it, shunting route, cancel,
    invitation (responsible), reopen, block, why closed, show in 3D,
    properties; unavailable items grey with the reason.
 
 ![06](images/signalling/06-dsp-section-menu.png)
-6. **A section's menu** (06): artificial release (responsible), close the
-   track, train number, why occupied, properties.
+6. **A section's menu** (06), by the middle button: artificial release
+   (responsible), close the track, train number, why occupied, properties.
+   Artificial release as on an МПЦ (the dispatcher, 2026-12-14): the
+   directive ИР, the route's sections to release (left clicks), ПКМ, the
+   responsible window, «Подтвердить», the counter goes up; the band's
+   sections flash until the release ends. The menu's item starts the same
+   with this section picked.
 
 ![07](images/signalling/07-dsp-responsible-confirm.png)
-7. **A responsible command** (07): what will happen, the reason, the check
-   box, the counter, two steps.
+7. **A responsible command** (07): after ПКМ, a window of its own (the
+   dispatcher: «Ответственная команда подтверждается в отдельном
+   всплывающем окне после ввода директивы»): what will happen, the reason,
+   the counter, «Подтвердить». The server checked the command at ПКМ and
+   holds the confirmation; a state changed since asks to confirm again.
 
 ![08](images/signalling/08-dsp-cancel-timer.png)
-8. **A cancel with the approach occupied** (08): the release bar and its
-   countdown on the sections; the queue's card "cancelling".
+8. **A cancel with the approach occupied** (08): the start signal closes,
+   the route's band stays as it was until the time delay ends (the
+   dispatcher: «При отмене маршрута полоса останется, светофор
+   перекрывается с выдержкой времени»); the time left in the route's panel
+   and the queue's card "cancelling". The delay with the approach occupied:
+   3 min for a train route, 1 min for a shunting one, as today's server
+   (confirmed by the dispatcher, 2026-12-14).
 
 ![09](images/signalling/09-dsp-invitation.png)
 9. **Invitation** (09): red and flashing moon-white while the ДСП holds
    ПКМ (how long, no timer, no extending), when the train's head reaches
    the signal (held till then), the journal's responsible entry; let go, it goes out at once,
-   as on a lost connection.
+   as on a lost connection. The order (the dispatcher, 2026-12-14): the
+   directive «ПС», the start signal, the end signal, ПКМ, the responsible
+   window, «Подтвердить», then ПКМ held until the train's head passes the
+   signal. After «Подтвердить» the route stands as a yellow band and the
+   invitation flashes while ПКМ is held (the dispatcher); a section occupied
+   by a faulty circuit stays red in the band.
 
 ![10](images/signalling/10-dsp-park-view.png)
 10. **A park** (10): one park open, the others collapsed into stubs naming
@@ -1233,14 +1436,18 @@ because retrofitting it means finding every place that assumed one screen:
 ![13](images/signalling/13-queue-panel.png)
 13. **The queue** (13): cards in every state (setting, waiting and why,
     set, cancelling, refused, held), who asked (ДСП, ДНЦ, automation, plan),
-    priority, hold, cancel; filters.
+    priority, hold, cancel; filters. The queue is openRTS's own: the
+    dispatcher's МПЦ has none («У меня накопления нет», 2026-12-14); it
+    comes with the «Игровые» rules (open choice 13).
 
 ![14](images/signalling/14-queue-why.png)
 14. **Why it waits** (14): the route's conditions as a tree with ✓/✗ and
     the estimate.
 
 ![15](images/signalling/15-queue-schedule.png)
-15. **Routes from the plan** (15): the automation's cards with their times.
+15. **The trains given to the automation** (15): with the server's
+    «разрешена», the cards of the trains the ДСП gave it, their times,
+    «Поднять», «Забрать у автоматики» (CIS profile).
 
 ### Switches
 
@@ -1249,9 +1456,15 @@ because retrofitting it means finding every place that assumed one screen:
     (responsible), local control, show in 3D, why it does not throw.
 
 ![17](images/signalling/17-switch-states.png)
-17. **A switch's states** (17): plus, minus, moving (no position stroke on
-    either branch), lost control, locked by a route, blocked, occupied,
-    local control, run through.
+17. **A switch's states** (17): plus, minus, moving (a gap on both
+    branches and nothing else; the normal position's stroke stays), lost control, locked by a route, blocked, occupied,
+    local control, run through; a legend: a short name and the one sign
+    that tells each, no paragraphs (the dispatcher, 2026-12-14: «просто
+    стрелка прямо»). A guide to the console comes when it is in the game.
+    The mock-ups keep their explanations; the console in the game shows
+    the main information only, its legend and explanations in a window of
+    their own (Help › Legend), not on the console's screen (the same
+    dispatcher, 2026-12-14).
 
 ![18](images/signalling/18-switch-table.png)
 18. **The station's switches** (18): a table, a filter for the troubled,
@@ -1263,11 +1476,14 @@ because retrofitting it means finding every place that assumed one screen:
 ### АРМ ДНЦ
 
 ![20](images/signalling/20-dnc-line.png)
-20. **The line** (20): stations as boxes with their control and AUTO/MANUAL,
-    stretches with block sections and direction, trains with delays, alarms.
+20. **The line** (20): stations as boxes with their control (ДЦ, a ДСП
+    on autonomous control, empty: nobody by default) and mode, stretches
+    with block sections and direction, trains with delays, alarms.
 
 ![21](images/signalling/21-dnc-station-open.png)
-21. **A station opened** (21): the diagram under central control.
+21. **A station opened** (21): the diagram under central control:
+    «Передать ДСП…», «Местное управление…», auto working on the main
+    track; the ДНЦ sets the routes, no automation at a station under ДЦ.
 
 ![22](images/signalling/22-dnc-direction.png)
 22. **Changing a stretch's direction** (22): its conditions, the neighbour's
@@ -1275,7 +1491,18 @@ because retrofitting it means finding every place that assumed one screen:
     not built until then).
 
 ![23](images/signalling/23-dnc-control-request.png)
-23. **A control request** (23): a ДСП asks for local control.
+23. **A control request** (23): a ДСП asks for a station, empty or under
+    ДЦ: it goes to him, on autonomous control, only by the ДНЦ's directive,
+    and back to ДЦ the same way; a ДСП never takes a station himself (the
+    dispatcher among the testers, 2026-12-15: «Передача ДСП и прием только
+    с соответствующей директивы ДНЦ. Сам не может»). In life the ДСП asks
+    by telephone or radio; in the game, as the same dispatcher proposed
+    (2026-12-15: «Давай сделаем кнопку», «Давай сделаем так»): the ДСП's
+    АРМ has a «Запрос управления» button, the request shows on the ДНЦ's
+    screen, the ДНЦ gives the directive, and the station passes only when
+    the ДСП presses «Принять» on his АРМ. With no ДНЦ on the server the
+    server grants the request itself, in the journal **(default)**. With
+    «только пустые станции» the automation leaves the station.
 
 ![24](images/signalling/24-dnc-order.png)
 24. **An order to a driver** (24): template, text, sent, delivered, accepted.
@@ -1288,10 +1515,37 @@ because retrofitting it means finding every place that assumed one screen:
     plan colourless, the actual (and its forecast) coloured by the train:
     passenger and suburban red, freight by its kind (transit, сборный,
     вывозной, участковый), the dispatcher among the testers 2026-12-13;
-    the freight kinds' colours asked of him (the mockups draw all freight
-    blue meanwhile). The forecast dashed, in the train's colour (the
+    each kind's colour and stroke by the numbering table's sections, which
+    he gave 2026-12-15 ("Train numbers" below; sheets 25-29 drawn by it
+    the same day: 24xx through freight light blue, 68xx suburban red, 3402
+    a pick-up light blue dashed, 4401 a light engine blue dashed). The forecast dashed, in the train's colour (the
     dispatcher: «Прогноз пунктиром, а цвет в соответствии с типом
     поезда»).
+
+    The marks on it, as the dispatcher among the testers described a real
+    ГИД (2026-12-15, with a photo of its screen):
+    - a stop is a horizontal piece of the line along its track in the
+      opened station; no track number by it (the station's opened grid
+      shows the track);
+    - no minutes late or early on the line: they are in the train's card
+      (29) and the timetable's card only;
+    - the time grid is ticks on each station's axis (the dispatcher:
+      «Линии должны быть не сплошными, а засечками на осях станций»): a
+      dot each minute, a short tick each 5 minutes, a long one each half
+      hour; only the hours are solid lines through the graph, numbered on
+      top (his second photo);
+    - a train's number is written along its line, turned to its slant,
+      not on a level label (the dispatcher: «Номера поездов должны быть
+      параллельно их ниткам»);
+    - a possession («окно») on a line between stations is a dashed
+      parallelogram over its time, its sides slanting left for the odd
+      track, right for the even one (his words, «угол влево» and «угол
+      вправо»), that is «\» for the odd track and «/» for the even one,
+      as he checked on sheet 25 (2026-12-15); in a station a horizontal
+      bar along the track (yellow and white on the photo);
+    - the photo's track labels by the possessions and small triangles at
+      the stations are not drawn: the dispatcher, «Метки и треугольники
+      нам с тобой не нужны».
 
 ![26](images/signalling/26-gid-edit-order.png)
 26. **Changing the order** (26): one train's line dragged before another's;
@@ -1324,21 +1578,146 @@ because retrofitting it means finding every place that assumed one screen:
     train leaves by; the train index (formation station, number,
     destination) where the stations have ЕСР codes.
 
+### Train numbers (the CIS profile)
+
+The dispatcher among the testers sent the numbering table the ГИД works by
+(2026-12-15, three photos of the Russian railways' table): a train's number
+says its kind. The CIS profile keeps it as data; the ГИД colours a train by
+the kind its number gives (passenger and suburban red, freight by its kind,
+25), the train card shows the kind (29), the server warns (does not forbid)
+when a number given to a train is outside its kind's ranges, and the
+traffic generator takes numbers from the right range. The sheets' numbers
+fit it: 2403, 2406 and 2408 through freight, 6812 and 6814 suburban.
+
+The lines' colours by its sections (the dispatcher, 2026-12-15); a dashed
+kind's forecast is dashed all the same, told by its colour and by being
+past the line of now:
+
+| sections | trains | line |
+|---|---|---|
+| 1.1, 1.2 | passenger, suburban | red |
+| 1.3 | technical | yellow |
+| 1.4 | specialised freight | brown, thick |
+| 1.5.1–1.5.3 | joined, empty 350–520 axles, heavy | blue, thick |
+| 1.5.4 | through | light blue |
+| 1.5.5 | district | yellow |
+| 1.5.6, 1.5.7 | pick-up, pick-up district | light blue, dashed |
+| 1.5.8–1.5.12 | trip, transfer, dispatcher's locomotives, work-train wagons, wagons by documents | brown |
+| 1.6 | locomotives | blue, dashed |
+| 1.7.1–1.7.3 | recovery, fire, snow | green |
+| 1.7.4 | track machines | brown |
+| 1.7.5 | track recording, flaw detection | green |
+| 1.7.6–1.7.11 | motor trolleys and the rest to the low-power dispatcher's locomotives and contracts | yellow |
+| 1.7.12–1.7.17 | to and from repair, running-in, test runs, unfit wagons | brown |
+
+| kind | numbers |
+|---|---|
+| **Passenger, long distance and local** | |
+| fast (скорые), all year | 1–150 |
+| fast, seasonal and one-off | 151–298 |
+| passenger, all year | 301–450, 601–698 |
+| passenger, seasonal, one-off and children's | 451–598 |
+| high-speed (скоростные) | 701–750 |
+| very high-speed (высокоскоростные) | 751–788 |
+| fast multiple units (not the two above) | 801–898 |
+| service (special) | 901–920 |
+| tourist (commercial) | 921–940 |
+| людские (people on duty) | 941–960 |
+| cargo-passenger | 961–970 |
+| mail and luggage | 971–998 |
+| **Suburban** | |
+| suburban, cross-border suburban (regional) | 6001–6998 |
+| fast suburban with reserved seats | 7001–7098 |
+| fast suburban and city | 7101–7598 |
+| service (special) | 7601–7628 |
+| **Technical, no passengers** | |
+| passenger cars: from the stations to formation, turnround, lay-over and back | 5001–5398 |
+| passenger cars: lay-over between operations | 5401–5498 |
+| passenger cars: to and from car works | 5501–5598 |
+| passenger cars: new cars to their depot, sets sent for passengers, from one depot to another | 5601–5798 |
+| passenger cars: to and from the lay-over bases | 5801–5998 |
+| multiple units: to the depot, to lay-over, to other stations | 7631–7898 |
+| multiple units to works, new ones, sent sets: suburban | 7901–7988 |
+| the same, long distance | 7989–7998 |
+| **Specialised freight** | |
+| refrigerated | 1001–1020 |
+| container | 1021–1420 |
+| piggyback (контрейлеры) | 1421–1440 |
+| specialised, in ordinary cars | 1441–1450 |
+| livestock | 1451–1460 |
+| coal, ore, fertiliser in circuits | 1461–1810 |
+| liquids in circuits and technological routes | 1811–1998 |
+| **Freight** | |
+| joined (соединённые) over one dispatcher's district | 9201–9248 |
+| joined over two | 9251–9298 |
+| empty cars, 350–520 axles, one locomotive at the head | 9301–9498 |
+| heavy (тяжеловесные); of them 8000 t 9701–9750, 9000 t and more 9751–9798 | 9501–9798 |
+| through (сквозные) | 2001–2998 |
+| district (участковые) | 3001–3398 |
+| pick-up (сборные) | 3401–3468 |
+| pick-up district (сборно-участковые) | 3471–3498 |
+| trip (вывозные): to intermediate stations and sidings | 3501–3598 |
+| transfer (передаточные): from one station to another | 3601–3798 |
+| dispatcher's locomotives: wagons to and from intermediate stations | 3801–3898 |
+| work-train wagons to the stretch for an «окно» | 3901–3978 |
+| wagons by transport documents to junctions on the stretch, within stations, to sidings | 3981–3998 |
+| **Locomotives** | |
+| bankers to push: freight 4001–4148, passenger 4151–4188, works trains 4191–4198 | 4001–4198 |
+| light engines, or with at most 10 wagons: from banking freight 4201–4228, trip and transfer 4231–4258, works trains 4261–4298 | 4201–4298 |
+| to or from passenger, людские, mail and cargo-passenger trains | 4301–4388 |
+| to or from suburban trains | 4391–4398 |
+| to or from accelerated, joined, through, district, pick-up trains | 4401–4698 |
+| to or from works | 4701–4778 |
+| rail lubricators | 4779–4798 |
+| to or from trip and transfer trains | 4801–4878 |
+| to or from shunting | 4881–4898 |
+| light engines coupled (сплотки): freight 4901–4960, passenger 4961–4990, works 4991–4994, shunting 4995–4998 | 4901–4998 |
+| **Works trains (хозяйственные)** | |
+| recovery (восстановительные) | 8001–8048 |
+| fire | 8051–8098 |
+| snow ploughs and snow clearing | 8101–8198 |
+| track machines: ballast cleaners 8201–8248, tamping and lining 8251–8298, track laying and lifting 8301–8348, hopper ballasters 8351–8398, rail carriers 8401–8448, rail grinders 8451–8498, the rest 8501–8548 | 8201–8548 |
+| track recording, flaw detection, laboratory cars | 8551–8598 |
+| motor trolleys, motor locos, special self-propelled stock | 8601–8698 |
+| water by works documents | 8701–8748 |
+| staff to and from work: in multiple units or self-propelled stock | 8751–8798 |
+| the same, in loco-hauled cars | 8801–8848 |
+| low-power dispatcher's locomotives on the stretch | 8851–8868 |
+| by contracts with railway transport companies | 8871–8898 |
+| locomotives, coupled ones, multiple units to and from repair by freight documents | 8901–8918 |
+| wagons to and from repair by freight documents (never passenger sets) | 8921–8928 |
+| running-in of locomotives and wagons | 8931–8948 |
+| running-in of empty passenger and multiple-unit sets | 8951–8988 |
+| test runs | 8991–8998 |
+| empty wagons unfit for loading, to works and depots by special documents | 9001–9098 |
+
+On the third photo the works trains' numbers stand half a row above their
+names (8001–8048 beside the section's title); counted against the rows, as
+above, every name has its range and the section's title none, as 1.7.4's.
+
 ### Automatic routes
 
 ![30](images/signalling/30-auto-station.png)
-30. **A station's automation** (30): AUTO/MANUAL by direction, auto working
-    routes, the plan's route setting, how early.
+30. **A station's automation** (30): auto working routes and, with the
+    server's «разрешена», the trains given to the automation and how early
+    it sets theirs; no AUTO/MANUAL by direction (that is the Japanese
+    profile's form).
 
 ![31](images/signalling/31-auto-rules.png)
-31. **The rules** (31): condition → route, priority, "only if free".
+31. **The rules** (31): condition → route, priority, "only if free"; for
+    the trains given to the automation and for empty stations.
 
 ![32](images/signalling/32-auto-rule-dialog.png)
 32. **A rule** (32): its dialog and its overlap check.
 
 ![33](images/signalling/33-auto-preview.png)
-33. **What the automation will do** (33): the next 15 minutes' actions,
-    skip, do now, take a train off the automation.
+33. **What the automation will do** (33): the next 15 minutes' actions
+    for the trains given to it, skip, do now, take a train back.
+
+![48](images/signalling/48-server-profile.png)
+48. **The server's profile and automation** (48): the route's profile
+    (read-only), the rules, «Автоматика маршрутов» with its three values,
+    who holds each station, what a profile decides (СНГ against Япония).
 
 ### Diagnostics
 
@@ -1693,6 +2072,36 @@ library), `server/src/game_server.cpp` (the lines at a console's login),
   same state;
 - a server without protocol v2: refused with the reason.
 
+**Built so far (2026-12-14): the screens as real windows.** The plan's
+pictures 01 and 17 are drawn by code, not by the Pillow kit (the
+developer's question through the testers' channel: can the mock-ups be
+ImGui itself):
+
+- ImGui's targets are split: `openrts_imgui` (core + GLFW),
+  `openrts_imgui_wgpu` (the game, the server's window, the editor),
+  `openrts_imgui_gl` (`openrts-arm`);
+- `diagram/`: `openrts_diagram` reads a station's layout from JSON5
+  (`arm/demo/berezovo.layout.json5`, Берёзово exported from the kit) and
+  `openrts_diagram_ui` draws it with the live state on an `ImDrawList`:
+  sections, routes, the queue's dotted line, switches in all their
+  states, micro-signals with their lights, joints square to the track,
+  train numbers, stretches, platforms, picks for the mouse;
+- `dispatch/`: the console's windows from a `Console`: the menu bar, the
+  command bar, the station window (toolbar, diagram, stretches' cells,
+  legend line), the object panel, the route queue, the journal, the
+  status line, the switch's legend; texts in `ui/src/text_dispatch.cpp`;
+- `arm/`: `openrts-arm --demo 01` (or `17`) opens a scene from
+  `arm-demo/*.json5` beside the program in a window on OpenGL 3.3 (3.0
+  where there is no more), docked as in the picture; `--capture out.png
+  [--size 1920x1080] [--no-caption]` writes a frame and quits; `--list`
+  lists the scenes.
+
+The scenes hold the words a dispatcher reads in Russian, as the server
+will send them. The other tabs (park, stretches, the train card,
+automation, responsible commands) say which picture shows them until
+they are drawn. Today's console is not moved into `dispatch/` yet: that
+and the login are what remains of this stage.
+
 ### Stage 4b: the АРМ in a browser (later, if asked for)
 
 **Builds.** The АРМ built with Emscripten (WebGL 2), served as static files;
@@ -1744,11 +2153,14 @@ the ДНЦ, the automation; requests of the automation dropped on a take-over;
 the automation adopting a leaving person's routes), the station modes
 (central, reserve, autonomous; local throats), the neighbour's consent for a
 direction change, the journal and counters visible to the ДНЦ and admins,
-interest per district, the hash at login. Needs protocol v2 steps 1–3.
+interest per district, the hash at login; the route's profile shown to
+the server and the server's setting «Автоматика маршрутов» (выкл / только
+пустые станции / разрешена, the profile's default; screen 48). Needs
+protocol v2 steps 1–3.
 
 **Files.** Changed: `server/src/signalling_host.cpp`, `server/src/game_server.cpp`
 (logins → actors), `net/v2/signalling.*`, `dispatch/src/*`
-(screens 11, 20–24), `docs/server.md`.
+(screens 11, 20–24, 48), `docs/server.md`. New: `signalling/include/openrts/signalling/profile.hpp`.
 
 **Done when:**
 - bots as two ДСП and a ДНЦ on Kuban: commands outside a district refused
@@ -1792,10 +2204,11 @@ why, three failures in a minute switch that rule off until a reload; 1 and
 (a) train plans on the server (stops, tracks, times, order, holds; edits as
 a difference with a journal; from the timetables the server runs) and the
 graph read-only (25, 29) with the executed graph written by itself and
-exported; (b) automatic route setting as a module (client of the API): AUTO
-/ MANUAL per district and direction, in MANUAL a suggestion to the ДСП,
-never cancelling a route, a manual route outside the plan taking the train
-off the automation (15, 30–33); (c) graph edits by mouse (26, 27); (d)
+exported; (b) automatic route setting as a module (client of the API) in
+the profile's form by the server's setting: CIS — empty stations and the
+trains a holder gives it; Japan — AUTO / MANUAL per district and direction
+with suggestions in MANUAL; never cancelling a route; a person's route for
+a train given to it takes the train back (15, 30–33, 48); (c) graph edits by mouse (26, 27); (d)
 forecast alarms with proposals (28); (e) notices to drivers with "accepted"
 (24, messages 41–42); (f) the forecast by block sections. The graph opens to
 a ДСП as to the ДНЦ, the whole line (open choice 15). The executed graph
@@ -1829,7 +2242,12 @@ change the automation's next actions as previewed.
 ## Open choices (defaults used above)
 
 1. A switch's throw time: **1 s (default)** as the user said; the research's
-   real times 2.5–3 s, paired 5–6 s, as a "realistic" preset.
+   real times 2.5–3 s, paired 5–6 s, as a "realistic" preset. The
+   dispatcher (2026-12-14): «Время перевода стрелок сделать как в
+   реальности» — the «Профессиональные» rules take the real times by the
+   drive; «Игровые» keep 1 s unless the user says otherwise. He confirmed
+   the times (2026-12-15): about 3 s for a single switch, about 6 s for a
+   paired one.
 2. The approach: by the CIS rules in native mode **(default)**; "one
    section" stays RTS mode's setting.
 3. Responsible commands: confirmation, reason, counter, journal
@@ -1839,8 +2257,11 @@ change the automation's next actions as previewed.
 5. Districts and shared throats: districts are powers; the author gives a
    throat to one district; a route through another district with its
    controller's consent **(default)**.
-6. A station without a person: the ДНЦ if present, else the server's
-   automation by the plan; handovers explicit **(default)**.
+6. A station without a person: the ДНЦ if he takes it (ДЦ), else empty:
+   by the server's setting nobody (the CIS default «выкл»: trains wait at
+   its signals) or the server's automation; handovers explicit
+   **(default)**. A ДСП gets a station only by the ДНЦ's directive
+   (**settled** by the dispatcher among the testers, 2026-12-15; screen 23).
 7. The console's style first: АРМ **(default)**, the relay panel second.
 8. The ИСИ reference: the Russian text as the base, Ukrainian differences as
    a variant **(default)**.
@@ -1856,16 +2277,36 @@ change the automation's next actions as previewed.
     extending, no simplified mode (holding till the head passes is short).
     ИСИ's red and flashing moon-white. A responsible command with a reason,
     in the journal, the counter of responsible commands a must (the
-    dispatcher: «Да, ответственная. Счётчик обязательно»).
+    dispatcher: «Да, ответственная. Счётчик обязательно»). Confirmed again
+    2026-12-15: «ДСП отпускает пкм после проследования светофора головой
+    поезда».
 12. The ДНЦ's console: CIS first with a graph that writes itself; plans and
     automatic route setting later as the automation's layer **(default)**.
 13. The modes: the server's rules «Игровые» and the view chosen by each
     person, «Игровой вид» for a new dispatcher **(default)**.
-14. A ДСП's stretch tabs: the station's diagram shows two approach and
-    departure sections per stretch track; a tab with the whole stretch,
-    block by block, is extra, as some МПЦ consoles have it (the dispatcher
-    among the testers leaves it to the developer): kept as a tab, off the
-    main diagram **(default)**; the user decides.
+14. A ДСП's stretch tabs, **settled** by the dispatcher among the testers
+    (2026-12-14: «Пускай будут. На некоторых мпц есть такое»): the
+    station's diagram shows two approach and departure sections per
+    stretch track; a tab with the whole stretch, block by block, stays as
+    an extra tab, off the main diagram. Its look, from his console's photo
+    (13:16): the tracks thin white lines; a block signal by its mast with
+    its number (even on one track, odd on the other), a dot on the track at
+    each signal (the joint); under each track a row of four indicators
+    «РЦ», «КОД», «КАБ», «ДТ», grey when idle; bridges and crossings marked
+    across the tracks with their name («ПЕРЕХОД»). On his console a block
+    signal is a white circle; the tab draws it as the station's signals
+    are drawn («Проходные пускай будут как и светофоры на станции», the
+    same dispatcher): a micro-signal with every lens of its head, the lit
+    ones in their colours, and so the stations' entries at the ends; the
+    neighbour station's entry is shown without its aspect, every lens
+    grey («Входные соседней без показания (серые или белые)», the same
+    dispatcher), the station's own entry with it. The indicators (13:38):
+    «РЦ» a track circuit fault, «КОД» a coding fault, «КАБ» a cable fault
+    and «ДТ» a choke transformer fault; we draw only «РЦ» and «КОД» («Каб
+    … (не надо нам)», «Дт … (не надо нам)»), each lit red on its track's
+    fault («Рц и код красные», the same dispatcher). Sheet 49.
+
+![49](images/signalling/49-dsp-stretch-tab.png)
 15. A ДСП's ГИД, **settled** by the dispatcher among the testers
     (2026-12-13): the same tools as the ДНЦ's («так же, как и для ДНЦ»);
     the whole line; the graph marks itself, and anyone, ДСП or ДНЦ, marks
@@ -1873,3 +2314,10 @@ change the automation's next actions as previewed.
     автоматически»); the train card shows each mark's source, «автомат» /
     «вручную». Two hand edits of one mark: the last stands, both in the
     journal **(default)**.
+16. The automation in the CIS profile, **settled** by the developer
+    (2026-12-14): a server's setting, «выкл» by default;
+    «разрешена» there means trains given by the station's holder and
+    taken back by him, never AUTO/MANUAL by direction or suggestions
+    (confirmed).
+    Japan and the other countries are profiles of their own, built with
+    their routes.

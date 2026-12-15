@@ -424,6 +424,46 @@ void loading_checks() {
               && std::find(keys.begin(), keys.end(), core::VirtualPath::parse("SHAPES/body_n.png")->key()) != keys.end(),
           "the material file and its maps are dependencies (hot reload)");
 
+    // For the RTS path (a renderer for it made): the base colours' maps
+    // alone, the model marked to be made again for the experimental path,
+    // the other maps' files dependencies all the same.
+    renderer::rts_path_material_maps();
+    check(!renderer::all_material_maps(), "the RTS path: the base colours' maps alone");
+    {
+        renderer::StreamedModelAsset rts;
+        rts.source_path = asset.source_path;
+        rts.model = quad_model(false);
+        rts.textures = asset.textures;
+        renderer::load_model_materials(vfs, rts);
+        check(rts.materials.size() == 1 && rts.materials[0].orm < 0 && rts.materials[0].normal < 0 && rts.material_maps.empty(),
+              "no ORM or normal map built for the RTS path");
+        check(!rts.all_material_maps, "the model marked as made without them");
+        check(rts.materials.size() == 1 && rts.materials[0].material.roughness == 0.5f, "its numbers read all the same");
+        const auto rts_keys = rts.dependency_keys();
+        check(std::find(rts_keys.begin(), rts_keys.end(), core::VirtualPath::parse("SHAPES/body_n.png")->key()) != rts_keys.end(),
+              "a map not built still a dependency");
+    }
+    // The experimental path chosen: all again, for good; a map decoded once
+    // while a model holds it (a rail's maps for hundreds of track shapes).
+    renderer::all_material_maps_wanted();
+    renderer::rts_path_material_maps();
+    check(renderer::all_material_maps(), "the experimental path once chosen: all the maps, a later renderer for the RTS path or not");
+    {
+        renderer::StreamedModelAsset first, second;
+        for (auto* each : {&first, &second}) {
+            each->source_path = asset.source_path;
+            each->model = quad_model(false);
+            each->textures = asset.textures;
+            renderer::load_model_materials(vfs, *each);
+        }
+        check(first.all_material_maps && second.all_material_maps, "made with all of them");
+        const bool shared = first.materials.size() == 1 && second.materials.size() == 1 && first.materials[0].normal >= 0
+                            && second.materials[0].normal >= 0
+                            && first.material_maps[static_cast<std::size_t>(first.materials[0].normal)].image
+                                   == second.material_maps[static_cast<std::size_t>(second.materials[0].normal)].image;
+        check(shared, "the second model takes the first one's decoded normal map");
+    }
+
     // A broken file keeps its last good reading.
     write("body.material.json5", "{ format: \"openrts-material/1\", roughness: }");
     vfs.build_index();

@@ -146,6 +146,7 @@ constexpr const char* help_text =
     "  admit on|off                   take new players or not\n"
     "  fastpos on|off                 openRTS players send their trains' motion 10 times a second, or as RTS every 1.5 s\n"
     "  serverruns on|off              the server runs the trains it gives openRTS players (experimental), or their clients\n"
+    "  physair on|off                 the trains the server runs: the pneumatics of parts (not ready, for checks), or the realistic air\n"
     "  udppos on|off                  experimental: that motion by UDP where it gets through, else TCP\n"
     "  chat <text>                    a line in the openRTS players' and dispatchers' chat, from the server\n"
     "  voice on|off                   the voice between openRTS players and dispatchers (on by default)\n"
@@ -258,6 +259,8 @@ constexpr const char* help_text_ru =
     "  fastpos on|off                 игроки openRTS шлют движение своих поездов 10 раз в секунду или, как в RTS, раз в 1,5 с\n"
     "  serverruns on|off              поезда, которые сервер выдаёт игрокам openRTS, ведёт сервер (экспериментально)\n"
     "                                 или их клиенты\n"
+    "  physair on|off                 поезда, которые ведёт сервер: пневматика из деталей (не готова, для проверки)\n"
+    "                                 или реалистичный воздух\n"
     "  udppos on|off                  экспериментально: это движение по UDP, где он проходит, иначе по TCP\n"
     "  chat <текст>                   строка в чате игроков openRTS и диспетчеров от имени сервера\n"
     "  voice on|off                   голосовая связь игроков openRTS и диспетчеров (по умолчанию включена)\n"
@@ -2118,6 +2121,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (w != "on" && w != "off") return std::string("usage: serverruns on|off (now ") + (server.server_runs_trains() ? "on" : "off") + ")";
         server.set_server_runs_trains(w == "on");
         return w == "on" ? tr("the server runs the trains it gives out: on") : tr("the server runs the trains it gives out: off");
+    }
+    if (command == "physair") {
+        const auto w = lower(arg(1));
+        if (w != "on" && w != "off") return std::string("usage: physair on|off (now ") + (server.physical_air() ? "on" : "off") + ")";
+        server.set_physical_air(w == "on");
+        return w == "on" ? tr("the pneumatics of parts in the server's trains: on") : tr("the pneumatics of parts in the server's trains: off");
     }
     if (command == "fastpos") {
         const auto w = lower(arg(1));

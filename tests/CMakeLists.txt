@@ -134,11 +134,35 @@ openrts_configure_target(openrts_pneumatics_devices_test)
 target_link_libraries(openrts_pneumatics_devices_test PRIVATE openrts_pneumatics)
 add_test(NAME openrts.pneumatics.devices COMMAND openrts_pneumatics_devices_test)
 
+add_executable(openrts_pneumatics_car_test pneumatics_car_test.cpp)
+openrts_configure_target(openrts_pneumatics_car_test)
+target_link_libraries(openrts_pneumatics_car_test PRIVATE openrts_pneumatics)
+add_test(NAME openrts.pneumatics.car COMMAND openrts_pneumatics_car_test)
+
+add_executable(openrts_pneumatics_292_test pneumatics_292_test.cpp)
+openrts_configure_target(openrts_pneumatics_292_test)
+target_link_libraries(openrts_pneumatics_292_test PRIVATE openrts_pneumatics)
+add_test(NAME openrts.pneumatics.292 COMMAND openrts_pneumatics_292_test)
+
 add_executable(openrts_train_test train_test.cpp)
 openrts_configure_target(openrts_train_test)
-target_link_libraries(openrts_train_test PRIVATE openrts_simulation openrts_formats)
+target_link_libraries(openrts_train_test PRIVATE openrts_simulation openrts_formats openrts_pneumatics)
 target_compile_definitions(openrts_train_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME openrts.train COMMAND openrts_train_test)
+
+# The world's step whatever order its trains step in (docs/net-protocol-v2.md,
+# step 3: "State ownership" 4 and 6).
+add_executable(openrts_world_order_test world_order_test.cpp)
+openrts_configure_target(openrts_world_order_test)
+target_link_libraries(openrts_world_order_test PRIVATE openrts_simulation openrts_formats)
+add_test(NAME openrts.world_order COMMAND openrts_world_order_test)
+
+# A switch under a train is never free nor thrown: a train following another
+# closer than ClearanceDist (2026-12-14).
+add_executable(openrts_junction_occupancy_test junction_occupancy_test.cpp)
+openrts_configure_target(openrts_junction_occupancy_test)
+target_link_libraries(openrts_junction_occupancy_test PRIVATE openrts_simulation openrts_formats)
+add_test(NAME openrts.junction_occupancy COMMAND openrts_junction_occupancy_test)
 
 add_executable(openrts_signal_test signal_test.cpp)
 openrts_configure_target(openrts_signal_test)
@@ -239,7 +263,7 @@ add_test(NAME openrts.net_v2 COMMAND openrts_net_v2_test)
 # TCP with openRTS's client; with an installation, Kuban against rts_server.exe.
 add_executable(openrts_server_test server_test.cpp)
 openrts_configure_target(openrts_server_test)
-target_link_libraries(openrts_server_test PRIVATE openrts_server)
+target_link_libraries(openrts_server_test PRIVATE openrts_server ZLIB::ZLIB)
 add_test(NAME openrts.server COMMAND openrts_server_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.server_kuban COMMAND openrts_server_test "${OPENRTS_TEST_ROOT}")
@@ -464,6 +488,12 @@ openrts_copy_wgpu_runtime(openrts_graphics_settings_test)
 target_link_libraries(openrts_graphics_settings_test PRIVATE openrts_renderer ZLIB::ZLIB)
 add_test(NAME openrts.graphics_settings COMMAND openrts_graphics_settings_test)
 
+add_executable(openrts_graphics_quality_test graphics_quality_test.cpp ../viewer/src/graphics_quality.cpp ../viewer/src/graphics_settings.cpp ../viewer/src/viewer_state.cpp)
+openrts_configure_target(openrts_graphics_quality_test)
+openrts_copy_wgpu_runtime(openrts_graphics_quality_test)
+target_link_libraries(openrts_graphics_quality_test PRIVATE openrts_renderer openrts_text ZLIB::ZLIB)
+add_test(NAME openrts.graphics_quality COMMAND openrts_graphics_quality_test)
+
 # openRTS's dynamic weather: deterministic, without jumps, by the season, a change by hand.
 add_executable(openrts_weather_cycle_test weather_cycle_test.cpp ../viewer/src/weather_cycle.cpp)
 openrts_configure_target(openrts_weather_cycle_test)
@@ -480,10 +510,19 @@ endif()
 
 add_executable(openrts_ui_text_test ui_text_test.cpp)
 openrts_configure_target(openrts_ui_text_test)
-target_link_libraries(openrts_ui_text_test PRIVATE openrts_text)
+target_link_libraries(openrts_ui_text_test PRIVATE openrts_text openrts_pneumatics)
 # It reads the server's sources for the keys it writes.
 target_compile_definitions(openrts_ui_text_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME openrts.ui_text COMMAND openrts_ui_text_test)
+
+# The dispatchers' station diagram (diagram/): the layout, routes, a click.
+if(TARGET openrts_diagram_ui)
+    add_executable(openrts_diagram_test diagram_test.cpp)
+    openrts_configure_target(openrts_diagram_test)
+    target_link_libraries(openrts_diagram_test PRIVATE openrts_diagram_ui openrts_text)
+    target_compile_definitions(openrts_diagram_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.diagram COMMAND openrts_diagram_test)
+endif()
 
 # The legacy DLL host end to end with its fake locomotive DLL (no RTS content needed).
 if(TARGET openrts_dllhost32)
@@ -777,6 +816,14 @@ openrts_copy_wgpu_runtime(openrts_handover_merge_test)
 target_link_libraries(openrts_handover_merge_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.handover_merge COMMAND openrts_handover_merge_test)
 
+# The benchmark: frames summarised, a run's course, the result's file and
+# its message for Discord (viewer/src/benchmark.cpp).
+add_executable(openrts_benchmark_test benchmark_test.cpp)
+openrts_configure_target(openrts_benchmark_test)
+openrts_copy_wgpu_runtime(openrts_benchmark_test)
+target_link_libraries(openrts_benchmark_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.benchmark COMMAND openrts_benchmark_test)
+
 # The gamepad as the keyboard and the mouse (viewer/src/gamepad.cpp).
 add_executable(openrts_gamepad_test gamepad_test.cpp)
 openrts_configure_target(openrts_gamepad_test)
@@ -902,3 +949,10 @@ openrts_configure_target(openrts_retarder_sounds_test)
 openrts_copy_wgpu_runtime(openrts_retarder_sounds_test)
 target_link_libraries(openrts_retarder_sounds_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.retarder_sounds COMMAND openrts_retarder_sounds_test)
+
+# A file's time on the system clock without clock_cast (MSVC's needs icu.dll,
+# missing on some Windows: a network game's join ended there, 2026-12-15).
+add_executable(openrts_file_time_test file_time_test.cpp)
+openrts_configure_target(openrts_file_time_test)
+target_include_directories(openrts_file_time_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
+add_test(NAME openrts.file_time COMMAND openrts_file_time_test)

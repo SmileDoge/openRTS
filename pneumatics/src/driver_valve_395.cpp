@@ -26,19 +26,19 @@ DriverValve395 add_driver_valve_395(Network& net, const NodeId main, const NodeI
     v.lap = net.add_volume(def.stabiliser_volume, reservoir);
     v.handle = net.add_selector(static_cast<std::uint32_t>(Handle395::count), static_cast<std::uint32_t>(position));
 
-    net.add_orifice(v.chamber, v.reservoir, def.hole_g, 1.0);
+    v.hole_g = net.add_orifice(v.chamber, v.reservoir, def.hole_g, 1.0);
 
     // The handle's channels.
-    net.add_channel(main, pipe, def.release_pipe, v.handle, only(Handle395::release));
-    net.add_channel(main, v.chamber, def.release_chamber, v.handle, only(Handle395::release));
-    net.add_channel(v.feed, v.chamber, def.running_chamber, v.handle, only(Handle395::running));
-    net.add_channel(v.chamber, v.stabiliser, def.running_stabiliser, v.handle, only(Handle395::running));
-    net.add_channel(v.chamber, v.lap, def.lap_chamber, v.handle, only(Handle395::lap));
-    net.add_check_valve(v.lap, pipe, def.lap_check, def.lap_cracking, def.lap_band);
-    net.add_channel(v.reservoir, air, def.slow_service, v.handle, only(Handle395::slow_service));
-    net.add_channel(v.reservoir, air, def.service, v.handle, only(Handle395::service));
-    net.add_channel(pipe, air, def.emergency_pipe, v.handle, only(Handle395::emergency));
-    net.add_channel(v.chamber, air, def.emergency_chamber, v.handle, only(Handle395::emergency));
+    v.release_pipe = net.add_channel(main, pipe, def.release_pipe, v.handle, only(Handle395::release));
+    v.release_chamber = net.add_channel(main, v.chamber, def.release_chamber, v.handle, only(Handle395::release));
+    v.running_chamber = net.add_channel(v.feed, v.chamber, def.running_chamber, v.handle, only(Handle395::running));
+    v.running_stabiliser = net.add_channel(v.chamber, v.stabiliser, def.running_stabiliser, v.handle, only(Handle395::running));
+    v.lap_chamber = net.add_channel(v.chamber, v.lap, def.lap_chamber, v.handle, only(Handle395::lap));
+    v.lap_check = net.add_check_valve(v.lap, pipe, def.lap_check, def.lap_cracking, def.lap_band);
+    v.slow_service = net.add_channel(v.reservoir, air, def.slow_service, v.handle, only(Handle395::slow_service));
+    v.service = net.add_channel(v.reservoir, air, def.service, v.handle, only(Handle395::service));
+    v.emergency_pipe = net.add_channel(pipe, air, def.emergency_pipe, v.handle, only(Handle395::emergency));
+    v.emergency_chamber = net.add_channel(v.chamber, air, def.emergency_chamber, v.handle, only(Handle395::emergency));
 
     // The relay.
     {
@@ -52,8 +52,8 @@ DriverValve395 add_driver_valve_395(Network& net, const NodeId main, const NodeI
         piston.min = -def.stroke;
         piston.max = def.stroke;
         v.relay = net.add_piston(piston);
-        net.add_poppet(main, pipe, def.supply_port, def.supply_seat, v.relay, def.lap_gap, 1.0, def.supply_cd);
-        net.add_poppet(pipe, air, def.exhaust_port, def.exhaust_seat, v.relay, def.lap_gap, -1.0);
+        v.supply = net.add_poppet(main, pipe, def.supply_port, def.supply_seat, v.relay, def.lap_gap, 1.0, def.supply_cd);
+        v.exhaust = net.add_poppet(pipe, air, def.exhaust_port, def.exhaust_seat, v.relay, def.lap_gap, -1.0);
     }
     // The feed valve: the УР's pressure closes it, its spring opens it.
     {
@@ -68,7 +68,7 @@ DriverValve395 add_driver_valve_395(Network& net, const NodeId main, const NodeI
         diaphragm.min = 0.0;
         diaphragm.max = def.feed_stroke;
         v.feed_valve = net.add_piston(diaphragm);
-        net.add_poppet(main, v.feed, def.feed_port, def.feed_seat, v.feed_valve, 0.0);
+        v.feed_port = net.add_poppet(main, v.feed, def.feed_port, def.feed_seat, v.feed_valve, 0.0);
     }
     // The stabiliser: C1's pressure closes it, its spring opens it; C1
     // bleeds through C2.
@@ -82,8 +82,8 @@ DriverValve395 add_driver_valve_395(Network& net, const NodeId main, const NodeI
         diaphragm.min = 0.0;
         diaphragm.max = def.stabiliser_stroke;
         v.stabiliser_valve = net.add_piston(diaphragm);
-        net.add_poppet(v.stabiliser, v.bleed, def.stabiliser_port, def.stabiliser_seat, v.stabiliser_valve, 0.0);
-        net.add_orifice(v.bleed, air, def.stabiliser_hole, 1.0);
+        v.stabiliser_port = net.add_poppet(v.stabiliser, v.bleed, def.stabiliser_port, def.stabiliser_seat, v.stabiliser_valve, 0.0);
+        v.stabiliser_hole = net.add_orifice(v.bleed, air, def.stabiliser_hole, 1.0);
     }
     return v;
 }
