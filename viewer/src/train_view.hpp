@@ -1784,7 +1784,8 @@ private:
     };
     std::unordered_map<std::string, CarMesh> car_meshes_; // by shape path
     [[nodiscard]] const CarMeshData* car_mesh(const core::VirtualPath& shape);
-    bool keys_were_live_ = true;             // cab_keys_live() the last frame
+    bool keys_were_live_ = true;
+    bool street_keys_ = false;
     glm::vec2 drag_cursor_{};                // where the cursor was when a dragged control last moved
     std::vector<ScreenBatch> screen_batches_; // this frame's cab screens, scene coordinates
     std::vector<SceneDisplay> scene_displays_; // this frame's displays on triangles, scene coordinates

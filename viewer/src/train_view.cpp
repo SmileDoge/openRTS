@@ -56,6 +56,7 @@
 #endif
 
 #include "key_layout.hpp"
+#include "cab_keys.hpp"
 #include "mod_files.hpp"
 #include "rts_config.hpp"
 #include "ui_fonts.hpp"
@@ -2268,14 +2269,8 @@ void TrainView::attach_native() {
     unit.train->set_module(native_car_, std::move(forward));
     native_->set_player(true);
     if (cab_) {
-        for (const auto& s : cab_->description().switches) {
-            for (std::size_t k = 0; k < s.keys.size() && k < 2; ++k) {
-                const auto key = parse_cab_key(s.keys[k]);
-                if (!key.key) continue;
-                const int direction = s.keys.size() >= 2 ? (k == 0 ? 1 : -1) : 0;
-                native_bindings_.push_back({s.id, key.key, key.shift, key.ctrl, direction});
-            }
-        }
+        for (auto [id, key, direction] : cab_assignments(cab_->description()))
+            native_bindings_.push_back({id, key.key, key.shift, key.ctrl, direction});
     }
 }
 
@@ -8188,6 +8183,18 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     // On foot the DLL's cab keys are on at once (the arrows walk him).
     if (legacy_) legacy_->set_on_foot(engineer_.active());
     const bool keys_live = cab_keys_live();
+    const auto& profile = cab_keys::profile();
+    const bool street = profile.outside && (engineer_.mode() == Engineer::Mode::outside ||
+                                           engineer_.mode() == Engineer::Mode::on_car);
+    const bool switches_live = keys_live || street;
+    if (keys_were_live_ != switches_live || street != street_keys_) {
+        cab_key_repeat_.clear();
+        if (keys_were_live_) {
+            if (helper_cab_) helper_cab_->release_keys();
+            else if (legacy_) legacy_->release_keys();
+        }
+    }
+    street_keys_ = street;
     if (keys_live) {
         apply_handles(input);
     } else {
@@ -8195,12 +8202,16 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     }
     // Where the engineer's eye is in his cab: a key works a CHECKDISTANCEONPRESS
     // switch within its Radius only (key_reaches: the desk he is at).
-    const auto key_eye = eye_in_cab(camera.eye());
+    auto key_eye = eye_in_cab(camera.eye());
+    if (street && cab_ && !units_.empty() && cab_car_ < units_.front().cars.size()) {
+        if (const auto body = body_pose(units_.front(), cab_car_, false))
+            key_eye = glm::vec3{glm::inverse(body->transform * cab_->placement()) * glm::vec4{camera.eye(), 1.0f}};
+    }
     // A key held works its switch again once per key delay (RTS's
     // config.ini KeyDelay, ms; 600 without it).
     key_clock_ += elapsed;
     std::vector<KeyEvent> keys;
-    if (keys_live) {
+    if (switches_live) {
         const float delay = rts_config_value(rts_config_, "keydelay").value_or(600.0f) * 0.001f;
         keys = cab_key_repeat_.step(input.keys, key_clock_, delay);
     } else {
@@ -8235,39 +8246,45 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         // The keys of the cab he is at (the other section's, walked into).
         helper_cab_->set_remote_player(engineer_car_ != SIZE_MAX && helper_outputs_.contains(engineer_car_) ? engineer_car_ : cab_car_);
         helper_cab_->set_on_foot(engineer_.active());
-        if (keys_live) {
-            for (const auto& key : keys) helper_cab_->key(key, key_eye);
+        if (switches_live) {
+            for (const auto& key : keys) helper_cab_->key(key, key_eye, street);
             // A NONFIXED switch let go (the horn's B): back to its rest, as
             // in his own cab (2026-11-30: it stayed pressed for a helper).
             helper_cab_->return_released(elapsed);
-        } else if (keys_were_live_) {
-            helper_cab_->release_keys();
         }
         helper_cab_->return_mouse(elapsed);
     } else if (legacy_) {
-        if (keys_live) {
-            for (const auto& key : keys) legacy_->key(key, key_eye);
+        if (switches_live) {
+            for (const auto& key : keys) legacy_->key(key, key_eye, street);
             legacy_->return_released(elapsed);
-        } else if (keys_were_live_) {
-            legacy_->release_keys();
         }
         legacy_->return_mouse(elapsed);
     }
-    if (native_ && keys_live) {
+    if (native_ && switches_live) {
         // The native cab's AssignKey keys (presses, and again while held).
         for (const auto& key : keys) {
             if (!key.down) continue;
-            const auto* cab = engineer_cab();
+            const auto* cab = street ? cab_.get() : engineer_cab();
             for (const auto& b : native_bindings_) {
                 if (b.key != key.key || b.shift != key.shift || b.ctrl != key.ctrl) continue;
                 const auto* spec = cab ? cab->description().find_switch(b.id) : nullptr;
-                if (spec && !key_reaches(*spec, key_eye)) continue;
+                if (!spec && street) continue;
+                if (spec && !binding_reaches(cab->description(), *spec, b.direction, key_eye, street)) continue;
                 native_operate(b.id, b.direction);
             }
         }
     }
-    keys_were_live_ = keys_live;
+    keys_were_live_ = switches_live;
     if (keys_live && !keyboard_captured()) apply_default_systems(input);
+    else if (!keys_live && !native_ && !legacy_ && !helper_cab_) {
+        SceneInput remote{};
+        remote.horn = street && profile.allowed_outside(cab_keys::horn) && input.horn;
+        remote.bell = street && profile.allowed_outside(cab_keys::whistle) && input.bell;
+        remote.sander = street && profile.allowed_outside(cab_keys::sand) && input.sander;
+        remote.doors_left = street && profile.allowed_outside(cab_keys::door_left) && input.doors_left;
+        remote.doors_right = street && profile.allowed_outside(cab_keys::door_right) && input.doors_right;
+        apply_default_systems(remote);
+    }
     // A coupling being fixed (0x424488 counts the 120 s down).
     if (repair_) {
         repair_->left -= elapsed;

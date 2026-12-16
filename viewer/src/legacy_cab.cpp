@@ -16,6 +16,7 @@
 #endif
 
 #include "key_layout.hpp"
+#include "cab_keys.hpp"
 #include "ui_text.hpp"
 
 namespace openrts::viewer {
@@ -46,7 +47,11 @@ CabKey parse_cab_key(std::string_view text) {
             break;
         }
     }
-    if (t == "space") {
+    if (t == "f11") {
+        out.key = GLFW_KEY_F11;
+    } else if (t.size() == 4 && t.starts_with("num") && t[3] >= '0' && t[3] <= '9') {
+        out.key = GLFW_KEY_KP_0 + (t[3] - '0');
+    } else if (t == "space") {
         out.key = GLFW_KEY_SPACE;
     } else if (t.size() == 1) {
         const char c = t[0];
@@ -91,14 +96,8 @@ void LegacyCab::bind_keys(const std::size_t car) {
     bindings_.clear();
     const auto* sd = cab_of(car);
     if (!sd) return;
-    for (const auto& s : sd->switches) {
-        for (std::size_t k = 0; k < s.keys.size() && k < 2; ++k) {
-            const auto key = parse_cab_key(s.keys[k]);
-            if (!key.key) continue;
-            const int direction = s.keys.size() >= 2 ? (k == 0 ? 1 : -1) : 0;
-            bindings_.push_back({s.id, key.key, key.shift, key.ctrl, direction});
-        }
-    }
+    for (auto [id, key, direction] : cab_assignments(*sd))
+        bindings_.push_back({id, key.key, key.shift, key.ctrl, direction});
     // The КЛУБ's buttons on the numeric keypad (key_layout.hpp,
     // klub_numpad): its cab's KLUB_B*ID switches there.
     const auto* definition = driver_ ? driver_->consist().car_definition(car) : nullptr;
@@ -533,13 +532,83 @@ bool key_reaches(const formats::CabSwitch& control, const std::optional<glm::vec
     return glm::distance(*eye, at) <= control.radius;
 }
 
+static cab_keys::Action switch_action(const formats::CabSwitch& s, int direction) {
+    const auto action = cab_keys::identify(s.hint);
+    if (action != cab_keys::horn || s.hint.find("висток") == std::string::npos) return action;
+    // Combined lever. Both orders of B and Space occur in installed cabs.
+    if (!direction || s.keys.size() < 2) return cab_keys::count;
+    const auto key = lower(s.keys[direction > 0 ? 0 : 1]);
+    if (key == "space") return cab_keys::horn;
+    if (key == "b") return cab_keys::whistle;
+    return cab_keys::count;
+}
+
+std::vector<CabAssignment> cab_assignments(const formats::CabDescription& cab) {
+    const auto& profile = cab_keys::profile();
+    std::vector<CabAssignment> result;
+    for (const auto& s : cab.switches) {
+        const auto action = switch_action(s, 0);
+        if (action != cab_keys::count) {
+            const auto key = parse_cab_key(profile.actions[action].key);
+            if (key.key) {
+                result.push_back({s.id, key, 0});
+                continue;
+            }
+        }
+        for (std::size_t k = 0; k < s.keys.size() && k < 2; ++k) {
+            const int direction = s.keys.size() >= 2 ? (k == 0 ? 1 : -1) : 0;
+            const auto side = switch_action(s, direction);
+            if (side != cab_keys::count && !profile.actions[side].key.empty()) {
+                const auto replacement = parse_cab_key(profile.actions[side].key);
+                if (replacement.key) {
+                    result.push_back({s.id, replacement, direction});
+                    continue;
+                }
+            }
+            const auto key = parse_cab_key(s.keys[k]);
+            if (!key.key) continue;
+            bool taken = false;
+            for (const auto& setting : profile.actions) {
+                if (setting.key.empty()) continue;
+                const auto other = parse_cab_key(setting.key);
+                if (other.key == key.key && other.shift == key.shift && other.ctrl == key.ctrl) taken = true;
+            }
+            if (!taken) result.push_back({s.id, key, direction});
+        }
+    }
+    return result;
+}
+
+bool binding_reaches(const formats::CabDescription& cab, const formats::CabSwitch& control, int direction,
+                     const std::optional<glm::vec3>& eye, bool outside) {
+    const auto& profile = cab_keys::profile();
+    const auto action = switch_action(control, direction);
+    const bool known = action != cab_keys::count;
+    const bool custom = known && !profile.actions[action].key.empty();
+    if (outside && !profile.allowed_outside(action)) return false;
+    const bool remote = outside || profile.all || (known && profile.actions[action].remote);
+    if (!remote && !key_reaches(control, eye)) return false;
+    if (!known || (!custom && !remote)) return true;
+    const auto distance = [&](const auto& s) {
+        return eye ? glm::distance(*eye, glm::vec3{s.position[0], s.position[1], s.position[2]}) : 0.0f;
+    };
+    const float here = distance(control);
+    for (const auto& s : cab.switches) {
+        if (s.id == control.id || (!custom && s.keys != control.keys) || switch_action(s, direction) != action) continue;
+        if (!remote && !key_reaches(s, eye)) continue;
+        const float d = distance(s);
+        if (d < here || (d == here && s.id < control.id)) return false;
+    }
+    return true;
+}
+
 bool LegacyCab::key_held(const std::uint32_t id, const int direction) const {
     for (const auto& b : bindings_)
         if (b.id == id && (direction == 0 || b.direction == direction) && keys_down_.contains(b.key)) return true;
     return false;
 }
 
-void LegacyCab::key(const KeyEvent& event, const std::optional<glm::vec3>& eye) {
+void LegacyCab::key(const KeyEvent& event, const std::optional<glm::vec3>& eye, bool outside) {
     if (event.down) keys_down_.insert(event.key);
     else keys_down_.erase(event.key);
     // The release's switches (pressed_by_key_), taken now: read in the loop below.
@@ -566,7 +635,7 @@ void LegacyCab::key(const KeyEvent& event, const std::optional<glm::vec3>& eye) 
         const auto& sw = out->switches[b.id];
         // A press works only the switches within reach (a release lets go
         // of what a press took, wherever he is).
-        if (event.down && !key_reaches(*spec, eye)) continue;
+        if (event.down && !binding_reaches(*sd, *spec, b.direction, eye, outside)) continue;
         // A PRECISE switch (the ВЛ82м's controller, a handbrake's wheel)
         // steps by its keys as any other, a position a press and one per key
         // delay held (RTS 0x437AA4 / 0x414340; PRECISE and SwitchPrecision
