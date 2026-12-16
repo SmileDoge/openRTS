@@ -1102,6 +1102,8 @@ struct RenderModel::Impl {
         WGPUTextureView view = nullptr; // the texture `binding` samples
         glm::mat4 world{1.0f};
         glm::vec3 center{};
+        glm::vec3 local_center{};
+        glm::vec3 local_half{-1.0f};
         std::uint32_t image = UINT32_MAX; // the shape image it samples
         std::uint32_t slot{};             // its MaterialUniform slot (draws[] in the shaders)
         // openRTS's material (PBR stage 4): with one, its surface, factors and
@@ -2337,6 +2339,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
         };
 
         glm::vec3 local_sum{};
+        BoundsAccumulator local_bounds;
         std::uint32_t point_count = 0;
         float u_low = 1e9f, u_high = -1e9f, v_low = 1e9f, v_high = -1e9f;
         glm::vec3 own_low{1e9f}, own_high{-1e9f};
@@ -2345,6 +2348,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             const auto vertex = model.indices[index];
             if (vertex >= model.vertices.size()) continue;
             const auto local = to_vec3(model.vertices[vertex].position);
+            local_bounds.add(local);
             bounds.add(glm::vec3{draw.world * glm::vec4{local, 1.0f}});
             {
                 const glm::vec3 w{draw.world * glm::vec4{local, 1.0f}};
@@ -2361,6 +2365,8 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
         }
         if (point_count > 0) {
             draw.center = glm::vec3{draw.world * glm::vec4{local_sum / static_cast<float>(point_count), 1.0f}};
+            draw.local_center = (local_bounds.min + local_bounds.max) * 0.5f;
+            draw.local_half = (local_bounds.max - local_bounds.min) * 0.5f + glm::vec3{0.01f};
             glm::vec3 size = own_high - own_low;
             if (size.x > size.y) std::swap(size.x, size.y);
             if (size.y > size.z) std::swap(size.y, size.z);
@@ -3532,9 +3538,32 @@ void ModelRenderer::prepare() {
     using Item = Impl::Item;
     auto& items = impl_->frame_items;
     items.clear();
+    const auto eye = impl_->frame.camera_position;
+    const auto eye_projection = from_reference(impl_->frame.view_projection, eye);
     const auto emit = [&](const std::size_t instance, const RenderModel::Impl::Draw& draw, const PipelineKey pipeline,
                           const int phase) {
         const auto& queued = impl_->queue[instance];
+        // GL submits each range separately. Test its animated box against
+        // the side planes before resolving textures or allocating slots.
+        // As in placement(), subtract the eye before applying projection.
+        if (impl_->frame.cull_ranges && draw.local_half.x >= 0.0f &&
+            (queued.last_pass || queued.train || queued.model->draws.size() > 1)) {
+            const auto node = draw.range.node;
+            const auto* local = &draw.world;
+            if (queued.matrices >= 0 && node >= 0 && static_cast<std::size_t>(node) < queued.matrix_count) {
+                const auto at = static_cast<std::size_t>(queued.matrices) + static_cast<std::size_t>(node);
+                if (at < impl_->frame_locals.size()) local = &impl_->frame_locals[at].matrix;
+            }
+            auto relative = queued.transform;
+            relative[3] -= glm::vec4{eye, 0.0f};
+            const auto clip = eye_projection * (relative * *local);
+            const auto center = clip * glm::vec4{draw.local_center, 1.0f};
+            const auto radius = glm::abs(clip[0]) * draw.local_half.x +
+                                glm::abs(clip[1]) * draw.local_half.y +
+                                glm::abs(clip[2]) * draw.local_half.z;
+            const float far_w = center.w + radius.w + 0.02f;
+            if (std::abs(center.x) > far_w + radius.x || std::abs(center.y) > far_w + radius.y) return;
+        }
         const auto binding = impl_->binding_for(queued, draw); // before slot_for: it makes an unlit range
         items.push_back({&draw, queued.model, pipeline, static_cast<std::uint32_t>(instance), phase, binding,
                          impl_->slot_for(queued, draw)});
