@@ -289,6 +289,7 @@ struct ModelFrameContext {
     glm::mat4 view_projection{1.0f};
     glm::vec3 camera_position{};
     ModelLighting lighting{};
+    bool cull_ranges = false;
 };
 
 using ModelTransform = glm::mat4;

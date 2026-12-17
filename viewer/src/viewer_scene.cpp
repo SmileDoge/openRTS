@@ -3830,6 +3830,13 @@ private:
         for (const auto& path : released) {
             const auto key = path.key();
             if (trains.contains(key) || (roads_ && roads_->holds_shape(key))) continue;
+            // The visible tiles may stay the same while a model is released.
+            // Invalidate borrowed pointers before destroying their owner.
+            if (let_go == 0) {
+                model_cache_.clear();
+                picks_.clear();
+                grass_blockers_generation_ = ~std::uint64_t{0};
+            }
             library_->remove(path);
             ++let_go;
         }

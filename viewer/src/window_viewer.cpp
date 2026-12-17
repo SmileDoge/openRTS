@@ -6337,6 +6337,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             .view_projection = frame.projection * frame.view,
             .camera_position = frame.eye,
             .lighting = environment.lighting,
+            .cull_ranges = !experimental_supported,
         });
         scene.submit(renderer, frame);
         // The cab or salon as this frame drew it (the environment's room was
