@@ -7,14 +7,22 @@ headings: no second list to keep in step. Sections get readable names.
 
 import hashlib
 import re
+import sys
 from pathlib import Path
 
 from mkdocs.plugins import event_priority
 from mkdocs.structure.files import File
 from mkdocs.structure.nav import Section
 
+sys.path.insert(0, str(Path(__file__).parent))
+from lists import rewrite  # noqa: E402
+
 CSS = Path(__file__).with_name("site.css")
 
+
+def on_page_markdown(markdown, page, config, files):
+    """The lists as GitHub reads them (lists.py)."""
+    return rewrite(markdown)
 
 
 def on_config(config):

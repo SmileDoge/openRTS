@@ -49,6 +49,7 @@ plugins:
 markdown_extensions:
   - admonition
   - attr_list
+  - sane_lists
   - tables
   - toc: {permalink: true}
   - pymdownx.highlight

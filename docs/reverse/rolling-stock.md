@@ -104,8 +104,8 @@ CONFIRMED unless marked.
 - **`Type`:** `Freight`, `Carriage`, `Engine`, `Tender`.
 - **`Mass`:** `_wtof(token) · 1000`, **always tonnes** whatever the unit
   written (`80kg` reads as 80 t).
-- **`Size`:** three `_wtof` values (width, height, length). Each must be
-  > 0.
+- **`Size`:** three `_wtof` values (width, height, length). Each must
+  be > 0.
 - **`WheelRadius`, `NumWheels`:** plain numbers (`0.625m` reads 0.625).
 - **`Coupling`:**
   - **Which block:** the first block is used for coupling [0]. The second is
