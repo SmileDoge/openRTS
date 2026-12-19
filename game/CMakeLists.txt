@@ -3,9 +3,11 @@
 add_library(openrts_update STATIC src/update.cpp)
 openrts_configure_target(openrts_update)
 target_include_directories(openrts_update PUBLIC src)
-target_link_libraries(openrts_update PUBLIC openrts_core)
+# openrts_text: a file not written or a disk short of room told in the
+# interface's language (tr).
+target_link_libraries(openrts_update PUBLIC openrts_core PRIVATE openrts_platform openrts_text)
 if(WIN32)
-    target_link_libraries(openrts_update PRIVATE winhttp bcrypt)
+    target_link_libraries(openrts_update PRIVATE bcrypt)
 endif()
 
 # openrts-updater: the update without the menu or the game (a dedicated
@@ -14,7 +16,7 @@ endif()
 add_executable(openrts-updater WIN32 src/updater_main.cpp)
 openrts_configure_target(openrts-updater)
 openrts_add_icon(openrts-updater)
-target_link_libraries(openrts-updater PRIVATE openrts_update openrts_core)
+target_link_libraries(openrts-updater PRIVATE openrts_update openrts_core openrts_text)
 if(WIN32)
     target_link_libraries(openrts-updater PRIVATE shell32 comctl32)
 endif()

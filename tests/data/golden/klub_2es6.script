@@ -1,7 +1,7 @@
 # openRTS's КЛУБ beside Brakes.dll's (--klub shadow) on the 2ЭС6-114 (two sections, one cab each): the БЛОК's screen (PB_SETUP 15),
 # every step: its state, each cab's screen, the ALSN's lights and lamps,
 # its sounds. The keys of every cab are pressed; only the working cab's
-# act (SwitchKLUB). Standing: the track entered (the ЭК), К799 (on white
+# act. Standing: the track entered (the ЭК), К799 (on white
 # at 35, openRTS's own way: not set against Brakes.dll until it is
 # entered), К800, aspects 3, 1, 0, 7.
 0    voltage 3000 0

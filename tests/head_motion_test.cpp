@@ -2,6 +2,7 @@
 // at rest, thrown forward by braking and back once at the stop, jolted by
 // the body, the same at any frame rate, held at the neck's reach; the
 // camera's nod and tilt from its lag.
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -102,6 +103,29 @@ int main() {
         const auto twice = head_pose(glm::vec3{0.0f, 0.0f, 0.01f}, 0.0f, ahead, 2.0f);
         const auto once = head_pose(glm::vec3{0.0f, 0.0f, 0.01f}, 0.0f, ahead, 1.0f);
         check(std::abs(twice.nod - 2.0f * once.nod) < 1e-5f, "the setting scales it");
+    }
+    {
+        // A switch's swerve at setting 1: a crossover at 40 km/h on 200 m
+        // (0.6 m/s^2 one way for 1.5 s, then the other way): the head goes
+        // aside, against the swerve, by some centimetres in the view, and
+        // tilts the view under a degree (testers 2026-12-19: on switches the
+        // head shifts rather than tilts; until then 1.5 rad per metre of the
+        // neck's lag, about 2 degrees here).
+        HeadMotion head;
+        head.reset({});
+        float widest_shift = 0.0f;
+        float widest_tilt = 0.0f;
+        for (int f = 0; f < 180; ++f) {
+            const float push = f < 90 ? 0.6f : -0.6f;
+            head.step({}, {push, 0.0f, 0.0f}, 1.0f / 60.0f);
+            // move_head: the car's lateral axis is the screen's right here.
+            const auto pose = head_pose(glm::vec3{head.lag().x * head_aside_shift, 0.0f, 0.0f}, 0.0f, ahead, 1.0f);
+            widest_shift = (std::max)(widest_shift, std::abs(pose.shift.x));
+            widest_tilt = (std::max)(widest_tilt, std::abs(pose.tilt));
+            if (f == 60) check(head.lag().x < 0.0f, "pushed towards the curve's inside, the head goes the other way");
+        }
+        check(widest_shift > 0.03f, "a switch's swerve shifts the view aside by some centimetres");
+        check(widest_tilt < 0.0175f, "and tilts it under a degree");
     }
     {
         // An electric train pulling away at 0.7 m/s^2: pressed into the seat

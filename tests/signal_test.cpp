@@ -270,6 +270,35 @@ void test_system() {
     check(system.ahead(train).object != 1, "what the train obeys still comes from the end it moves towards");
 }
 
+// Another train standing ahead (SignalSystem::other_train): openRTS's КЛУБ
+// takes no codes of the signals beyond it (testers 2026-12-17).
+void test_other_train() {
+    auto network = signal_track();
+    if (!network) return;
+    auto config = std::make_shared<formats::SignalConfig>(formats::parse_signal_config(test_config));
+    auto scripts = std::make_shared<formats::SignalScriptFile>(formats::compile_signal_scripts(test_scripts, config.get()));
+    simulation::SignalSystem system(*network, config, scripts, {});
+    const auto engine = formats::parse_wagon(engine_text);
+    simulation::Train back({{.definition = &engine}});
+    simulation::Train front({{.definition = &engine}});
+    std::string error;
+    check(back.place(*network, 1, 500.0, true, &error), "other train: the back one placed: " + error);
+    check(front.place(*network, 1, 800.0, true, &error), "other train: the front one placed: " + error);
+    const simulation::Train* trains[] = {&back, &front};
+    system.update(trains, simulation::train_step);
+    const auto gap = [](const simulation::Train& a, const simulation::Train& b) {
+        return b.rear_end()->offset() - a.front_end()->offset();
+    };
+    const auto ahead = system.other_train(back, true, 2000.0);
+    check(ahead && std::abs(*ahead - gap(back, front)) < 0.5,
+          "other train: the one ahead stands " + std::to_string(gap(back, front)) + " m beyond the front (" +
+              (ahead ? std::to_string(*ahead) : std::string("none")) + ")");
+    const auto behind = system.other_train(front, false, 2000.0);
+    check(behind && std::abs(*behind - gap(back, front)) < 0.5, "other train: the one behind the rear, as far");
+    check(!system.other_train(front, true, 2000.0), "other train: none ahead of the front one (its own cars not counted)");
+    check(!system.other_train(back, true, gap(back, front) - 10.0), "other train: none within a shorter reach");
+}
+
 // Modes and overrides (0x499948, 0x508520): an override replaces the
 // script's aspect; FAILED skips the script and lights nothing; a train in
 // shunting mode gives its chain SHUNT, which turns proceed aspects into
@@ -737,6 +766,7 @@ void test_uspensk_names(const std::filesystem::path& root) {
 int main(int argc, char* argv[]) {
     test_compiler();
     test_system();
+    test_other_train();
     test_modes();
     test_dispatched();
     test_hold_on_the_set_way();

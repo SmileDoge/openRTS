@@ -18,6 +18,7 @@
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
+#include <openrts/simulation/train_route.hpp>
 
 namespace {
 
@@ -233,6 +234,56 @@ void test_line() {
     check(gap.at(1, 100.0, point_at(*network, 100.0), &*dc.engine).state == LineState::no_wire, "start > 0 with length -1: no wire");
 }
 
+// «Ток по маршруту» (testers 2026-12-18): a route laid over the docking
+// section gives its pieces the source the train's engines work on, kept
+// till a train on the other kind of current is routed over them.
+void test_route_supply() {
+    const auto network = simulation::straight_test_track(2000.0);
+    if (!network) return;
+    const auto dc = formats::parse_wagon(engine_text("WorksOnLineVoltages ( 1 LineVoltage ( 2500 4000 0 0 ) )"));
+    const auto ac = formats::parse_wagon(engine_text("WorksOnLineVoltages ( 1 LineVoltage ( 19000 30000 50 50 ) )"));
+    const auto dual = formats::parse_wagon(engine_text(
+        "WorksOnLineVoltages ( 2 LineVoltage ( 19000 30000 50 50 ) LineVoltage ( 2400 4000 0 0 ) )"));
+    auto diesel_text = engine_text("");
+    diesel_text.replace(diesel_text.find("Type ( Electric )"), std::string("Type ( Electric )").size(), "Type ( Diesel )");
+    const auto diesel = formats::parse_wagon(diesel_text);
+    const auto train_of = [&](const formats::WagonDefinition& stock) {
+        return std::make_unique<simulation::Train>(std::vector<simulation::CarSetup>{{.definition = &stock}});
+    };
+    const auto dc_train = train_of(dc), ac_train = train_of(ac), dual_train = train_of(dual), diesel_train = train_of(diesel);
+
+    Electrification line(route(true, true, true), *network);
+    // The route from 500 m to 1800 m on node 1 (the docking section's piece 2 from 1000 m).
+    simulation::RouteLeg leg;
+    leg.spans.push_back({.node = 1, .forward = true, .from = 500.0, .to = 1800.0, .start = 0.0});
+    const auto at = [&](const formats::WagonDefinition& stock) { return line.at(1, 1500.0, point_at(*network, 1500.0), &*stock.engine); };
+    check(at(dc).supply.frequency == 50.0f, "before any route: the docking section on its chosen AC");
+
+    auto changed = line.supply_route(leg, 0.0, 1300.0, *dc_train);
+    check(changed.size() == 1 && changed[0].node == 1 && changed[0].piece == 2 && changed[0].source == 1,
+          "a DC train's route: the docking piece onto the DC source (one change)");
+    check(at(dc).supply.frequency == 0.0f && at(ac).supply.frequency == 0.0f, "the piece now gives DC to whoever is on it");
+    check(line.piece_supply(1, 2) == 1 && line.piece_supply(1, 0) == -1, "the line's own section is left alone");
+    check(line.supply_route(leg, 0.0, 1300.0, *dc_train).empty(), "a second DC route changes nothing");
+    check(line.supply_route(leg, 0.0, 1300.0, *dual_train).empty(), "a dual-system train's route keeps what the pieces have");
+    check(line.supply_route(leg, 0.0, 1300.0, *diesel_train).empty(), "a diesel's route keeps it too");
+    check(line.supply_route(leg, 0.0, 400.0, *ac_train).empty(), "a route short of the docking section changes nothing there");
+
+    changed = line.supply_route(leg, 0.0, 1300.0, *ac_train);
+    check(changed.size() == 1 && changed[0].source == 0 && at(dc).supply.frequency == 50.0f,
+          "an AC train's route turns the piece to AC");
+
+    // Backwards over the section: from 1800 m down to 1200 m.
+    simulation::RouteLeg back;
+    back.spans.push_back({.node = 1, .forward = false, .from = 1800.0, .to = 1200.0, .start = 0.0});
+    changed = line.supply_route(back, 0.0, 600.0, *dc_train);
+    check(changed.size() == 1 && changed[0].piece == 2 && changed[0].source == 1, "a route the other way sets it as well");
+
+    // The server's 0x4645 and the route agree: -1 hands the piece back to its section.
+    line.set_piece_supply(1, 2, -1);
+    check(line.piece_supply(1, 2) == -1 && at(dc).supply.frequency == 50.0f, "-1: the section's own choice again");
+}
+
 // The line current, the wire burning and the substations' load
 // (0x503CE4, 0x5B6030), and the high-voltage bus groups.
 void test_load() {
@@ -404,6 +455,7 @@ void test_content(const std::filesystem::path& root) {
 int main(const int argc, char** argv) {
     test_parse();
     test_line();
+    test_route_supply();
     test_load();
     if (argc > 1) test_content(argv[1]);
     std::cout << (failures ? "FAILED" : "passed") << '\n';

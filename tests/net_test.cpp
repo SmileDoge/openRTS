@@ -702,6 +702,7 @@ void chat_and_voice() {
                        .distance = 5680, .opus = Bytes{1, 2, 3, 250}};
     check(decode_voice(encode_voice(f)) == f, "voice round trip (the distance too)");
     check(decode_voice(encode_voice({}))->distance == voice_no_distance, "voice: no distance told");
+    check(!decode_voice(encode_voice(f))->selector && decode_voice(encode_voice({.selector = true}))->selector, "voice: the selector's mark (bit 4)");
     const auto half = decode_voice(encode_voice({.gain = 0.5f, .signal = 0.25f}));
     check(half && std::abs(half->gain - 0.5f) < 0.003f && std::abs(half->signal - 0.25f) < 0.003f && half->opus.empty(),
           "voice levels in a byte");

@@ -1,6 +1,6 @@
 // openRTS's cab brake devices (simulation/cab_brakes.hpp, the
 // replacement of Brakes.dll's, docs/brakes-dll-replacement.md): each does
-// what docs/reverse/brakes-dll.md §10 says Brakes.dll's does, with its
+// what the installed Brakes.dll's does in runs, with its
 // numbers, and the openRTS numbers differ where the books say.
 #include <algorithm>
 #include <cmath>
@@ -298,32 +298,72 @@ void ept() {
         mu.controls.valve = ValvePosition::emergency;
         mu.controls.ep_hold_asked = mu.controls.ep_apply_asked = true;
         mu.run(dt);
-        check(mu.out.ep_own_value < 0.0f, "BR_MODE 1: VI takes the car's own ЭПТ away too");
+        check(mu.out.ep_command == EpCommand::apply && mu.out.ep_own_command == EpCommand::apply && mu.out.ep_own_value >= 0.0f,
+              "BR_MODE 1: VI applies the line and the car's own ЭПТ");
+        mu.controls.valve = ValvePosition::running;
+        mu.controls.ep_hold_controller = false;
+        mu.controls.emergency = true;
+        mu.run(dt);
+        check(mu.out.ep_own_value < 0.0f, "BR_MODE 1: an emergency not of the handle takes the car's own ЭПТ away too");
     }
     rig.controls.valve = ValvePosition::running;
     rig.controls.ep_apply_button = true;
     rig.run(dt);
     check(rig.out.ep_command == EpCommand::apply, "the apply button");
     rig.controls.ep_apply_button = false;
+    // VI: the 395's controller applies the ЭПТ as in V, the pipe vented
+    // besides (testers 2026-12-17: in VI the ЭПТ added nothing).
     rig.controls.valve = ValvePosition::emergency;
     rig.run(dt);
-    check(rig.out.ep_value < 0.0f && rig.out.emergency, "VI takes the ЭПТ's demand away");
+    check(rig.out.ep_value >= 0.0f && rig.out.ep_command == EpCommand::apply && rig.out.emergency && rig.out.lamp_ep_brake,
+          "VI applies the ЭПТ, the pipe vented");
+    // ... the ЭПК tripped as well: the handle's VI still applies it.
+    rig.controls.epk = true;
+    rig.run(dt);
+    check(rig.out.ep_command == EpCommand::apply, "VI with the ЭПК tripped: the ЭПТ applies");
+    rig.controls.epk = false;
     rig.controls.valve = ValvePosition::running;
     rig.controls.emergency = true;
     rig.run(dt);
-    check(rig.out.ep_value < 0.0f && rig.out.emergency, "an emergency takes the ЭПТ's demand away");
+    check(rig.out.ep_value < 0.0f && rig.out.emergency, "an emergency not of the handle takes the ЭПТ's demand away");
     rig.controls.emergency = false;
+    {
+        // A 394's VI (no controller): the demand goes as in any emergency.
+        Rig v394(5.0f);
+        v394.controls.ep_on = true;
+        v394.controls.valve_ep = false;
+        v394.controls.valve = ValvePosition::emergency;
+        v394.run(dt);
+        check(v394.out.ep_value < 0.0f && v394.out.emergency, "a 394's VI commands no ЭПТ");
+    }
     rig.controls.ep_on = false;
     rig.controls.valve = ValvePosition::service;
     rig.run(dt);
     check(rig.out.systems == 1 && rig.out.ep_value < 0.0f && !rig.out.lamp_ep_on, "ЭПТ off: no demand, no lamps");
-    // The valve cut off gives no commands of its handle.
-    Rig cut(5.0f);
-    cut.controls.ep_on = true;
-    cut.controls.cut_off = true;
-    cut.controls.valve = ValvePosition::service;
-    cut.run(dt);
-    check(cut.out.ep_command == EpCommand::release, "a valve cut off does not command the ЭПТ");
+    // The valve cut off the pipe (the 367 or the ЭД4М's «НМ» cock, the
+    // separating cock «ТМ», double traction): its handle's controller
+    // commands the ЭПТ all the same (testers 2026-12-17: the cocks shut, the
+    // lamps П and Т lit, the cylinders released).
+    for (const bool unfed : {false, true}) {
+        Rig cut(5.0f);
+        cut.controls.ep_on = true;
+        cut.controls.cut_off = true;
+        cut.controls.unfed = unfed;
+        const std::string name = unfed ? " (the 367 shut)" : " (the separating cock shut)";
+        cut.controls.valve = ValvePosition::service;
+        cut.run(1.0f);
+        check(cut.out.ep_command == EpCommand::apply && cut.out.ep_value > 0.5f && cut.out.equalising < 0.0f && cut.out.lamp_ep_brake,
+              "a valve cut off: V applies the ЭПТ" + name);
+        cut.controls.valve = ValvePosition::lap_feed;
+        cut.run(dt);
+        check(cut.out.ep_command == EpCommand::hold && cut.out.lamp_ep_hold, "a valve cut off: IV holds the ЭПТ" + name);
+        cut.controls.valve = ValvePosition::emergency;
+        cut.run(dt);
+        check(cut.out.ep_command == EpCommand::apply && !cut.out.emergency, "a valve cut off: VI applies the ЭПТ, the pipe not vented" + name);
+        cut.controls.valve = ValvePosition::running;
+        cut.run(dt);
+        check(cut.out.ep_command == EpCommand::release, "a valve cut off: II releases the ЭПТ" + name);
+    }
 }
 
 // A 394 has no controller (Крылов 1983, §24, §25): with the ЭПТ on its Va
@@ -771,7 +811,7 @@ void sounds() {
     check(near(running.out.gauge_pipe, 5.0f - 0.8f, 0.05f), "the ТМ needle in II, 50 wagons: 0.2 + 0.6 atm/s");
 }
 
-// The 334 (the ЭР2's and ЭР9's valve, docs/reverse/brakes-dll.md §10): 0
+// The 334 (the ЭР2's and ЭР9's valve): 0
 // emergency, 1 braking (with the ЭПТ: the ЭПТ alone, the pipe held), 2 lap
 // holding the ЭПТ, 3 train holding it, 4 and 5 train and charge, the УР to
 // the charging pressure at 0.5 atm/s either way.

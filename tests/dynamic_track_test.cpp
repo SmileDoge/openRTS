@@ -179,6 +179,41 @@ SectionIdx ( 1
     check(bent.indices.size() / 3 >= 2u * 21u, "cut every 5 m: " + std::to_string(bent.indices.size() / 3) + " triangles");
     check(bent.draws.size() == 1 && bent.nodes.size() == 1, "one draw, one node");
 
+    // Along a sampled curve (the editor's track, formats::TrackCurve): a
+    // quarter circle of 100 m to the right, rising 20 per mille, rolled
+    // 0.05 rad (the left rail up), sampled every metre.
+    {
+        formats::TrackCurve sampled;
+        const double radius = 100.0, grade = 0.02, roll = 0.05, length = radius * 1.5707963267948966;
+        for (double s = 0.0; s <= length + 1e-9; s += 1.0) {
+            const double a = s / radius;
+            formats::TrackCurveSample sample;
+            sample.s = static_cast<float>(s);
+            sample.position = {static_cast<float>(radius * (1.0 - std::cos(a))), static_cast<float>(grade * s), static_cast<float>(radius * std::sin(a))};
+            sample.heading = static_cast<float>(a);
+            sample.grade = static_cast<float>(grade);
+            sample.roll = static_cast<float>(roll);
+            sampled.samples.push_back(sample);
+        }
+        const auto along = renderer::bend_track_curve(assets::import_msts_shape(piece), sampled, 20.0f, 5.0f);
+        check(along.ok(), "the piece bends along a curve: " + along.error);
+        // Each vertex 1 m across the line: its plan distance from the centre
+        // (100, 0) 99..101 m (a little less across a roll), its height the
+        // grade's there, the left edge up, the right one down by the roll.
+        bool off = false;
+        for (const auto& v : along.vertices) {
+            const double x = v.position[0], y = v.position[1], z = v.position[2];
+            const double r = std::hypot(x - radius, z);
+            const double s = radius * std::atan2(z, radius - x);
+            const double expected = grade * s + (r - radius) * std::tan(roll);
+            const bool fits = r >= radius - 1.0 - 0.02 && r <= radius + 1.0 + 0.02 && std::abs(y - expected) < 0.03;
+            if (!fits) std::cerr << "  off the curve: " << x << " " << y << " " << z << " (r " << r << ", y wanted " << expected << ")\n";
+            off = off || !fits;
+        }
+        check(!off, "every vertex on the curve, its grade and its roll");
+        check(along.indices.size() / 3 >= 2u * 32u, "cut every 5 m along it: " + std::to_string(along.indices.size() / 3) + " triangles");
+    }
+
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

@@ -374,8 +374,8 @@ int main() {
         if (endless) {
             DistributorState state;
             check(!endless->step(state, car_of(DistributorKind::vr292), 0.0f, -1.0f, 0.01f, error) &&
-                      error.find("time limit") != std::string::npos,
-                  "an endless loop is stopped by the time limit: " + error);
+                      error.find("operations limit") != std::string::npos,
+                  "an endless loop is stopped by the operations limit: " + error);
         }
         check(!ScriptDistributor::load("local f = io.open('x')\nfunction step(c, dt) end\n", "io.luau", error),
               "no io: files cannot be opened");
@@ -496,6 +496,34 @@ int main() {
         }
         // (The ЗР not yet charged again: the 292 gives 3 x (ЗР - pipe).)
         check(s.cylinder > 1.4f, "305: a pipe reduction brakes through its 292 above what the ЭПТ holds (" + std::to_string(s.cylinder) + ")");
+
+        // In an emergency (the 395's VI) the line's apply still fills the
+        // РК from the ЗР, and its relay the ТЦ ahead of the 292's emergency
+        // filling (testers 2026-12-17: after an ЭПТ step of 1 atm, VI added
+        // nothing to the ЭПТ); the wire dead lets the РК go. 2 s of it.
+        const auto emergency = [&](const EpCommand command, const float ep) {
+            auto c = car_of(DistributorKind::evr305_001);
+            c.ep = true;
+            DistributorState e;
+            e.pipe = 0.0f;
+            e.auxiliary = e.reference = 5.0f;
+            e.cylinder = e.ep_chamber = 1.0f; // the step before
+            e.ep_side = true;
+            e.emergency = true;
+            for (float t = 0.0f; t < 2.0f; t += h) {
+                e.pipe = 0.0f;
+                step_distributor(e, c, 0.0f, ep, h, command);
+            }
+            return e;
+        };
+        const auto applied = emergency(EpCommand::apply, 0.0f);
+        const auto dead = emergency(EpCommand::target, -1.0f);
+        check(applied.ep_chamber > 2.5f && applied.cylinder > 2.5f,
+              "305 in emergency: the line's apply fills its РК and ТЦ (" + std::to_string(applied.ep_chamber) + ", " +
+                  std::to_string(applied.cylinder) + ")");
+        check(applied.cylinder > dead.cylinder + 0.5f, "305 in emergency: the ЭПТ fills ahead of the 292 alone (" +
+                                                           std::to_string(dead.cylinder) + ")");
+        check(dead.ep_chamber < 0.5f, "305 in emergency, the wire dead: its РК lets go (" + std::to_string(dead.ep_chamber) + ")");
     }
 
     // The 395's ЭПТ (driver_valve.hpp): commands with the realistic air, and

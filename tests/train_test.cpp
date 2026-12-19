@@ -555,12 +555,37 @@ void test_brake_condition(const Stock& stock) {
               << " / " << mean(worn, &simulation::BrakeWear::rigging) << ", pressing " << fresh.brake_pressing() << " / "
               << worn.brake_pressing() << std::endl;
     check(mean(worn, &simulation::BrakeWear::pipe_leak) > 10.0 * mean(fresh, &simulation::BrakeWear::pipe_leak), "condition 1 leaks far more");
+    // The ЗР's leak (testers 2026-12-18): 0.01 atm in 5 min at 10, 0.1 at 1
+    // (0.002 and 0.02 atm/min), each car its own.
+    std::cerr << "  condition 10 / 1: ЗР leak " << mean(fresh, &simulation::BrakeWear::auxiliary_leak) << " / "
+              << mean(worn, &simulation::BrakeWear::auxiliary_leak) << " atm/min" << std::endl;
+    check(mean(fresh, &simulation::BrakeWear::auxiliary_leak) < 0.004 && mean(worn, &simulation::BrakeWear::auxiliary_leak) > 0.014 &&
+              mean(worn, &simulation::BrakeWear::auxiliary_leak) < 0.026 && spread(worn, &simulation::BrakeWear::auxiliary_leak) > 0.0f,
+          "condition: the ЗР's leak 0.002 at 10 .. 0.02 atm/min at 1, each car its own");
     check(spread(fresh, &simulation::BrakeWear::pace) > 0.0f, "condition 10: the cars still differ a little");
     check(spread(worn, &simulation::BrakeWear::pace) > 3.0f * spread(fresh, &simulation::BrakeWear::pace), "condition 1: far less alike");
     check(worn.brake_pressing() < 0.9 * fresh.brake_pressing(), "condition 1: the rigging presses less");
     const double pressing = fresh.brake_pressing();
     fresh.set_brake_force_factor(1.5f);
     check(near(fresh.brake_pressing(), 1.5 * pressing, 1e-6 * pressing), "the pressing factor scales the pressing");
+    // Other shoes on a car's own rigging (testers 2026-12-13: composite shoes
+    // on passenger cars left the train's pressing as it was).
+    check(near(simulation::shoe_swap_factor(formats::BrakeShoe::composite, formats::BrakeShoe::composite), 1.0, 1e-6), "own shoes: the content's force");
+    check(simulation::shoe_swap_factor(formats::BrakeShoe::cast_iron, formats::BrakeShoe::composite) > 1.8f, "composite on cast iron's rigging: more");
+    check(simulation::shoe_swap_factor(formats::BrakeShoe::composite, formats::BrakeShoe::cast_iron) < 0.6f, "cast iron on composite's rigging: less");
+    for (std::size_t i = 0; i < fresh.cars().size(); ++i) {
+        const auto* d = fresh.cars()[i].definition;
+        if (!d || d->engine || d->brakes.max_brake_force <= 0.0f) continue;
+        const auto own = simulation::shoe_of(*d);
+        const auto other = own == formats::BrakeShoe::composite ? formats::BrakeShoe::cast_iron : formats::BrakeShoe::composite;
+        const double before = fresh.brake_pressing();
+        fresh.set_brake_shoes(i, {other, other});
+        const double after = fresh.brake_pressing();
+        check(other == formats::BrakeShoe::composite ? after > before * 1.0001 : after < before * 0.9999, "other shoes on a car change the train's pressing");
+        fresh.set_brake_shoes(i, {own, own});
+        check(near(fresh.brake_pressing(), before, 1e-9 * before), "its own shoes again: the pressing as before");
+        break;
+    }
     fresh.set_brake_condition(0);
     for (const auto& car : fresh.cars()) check(car.wear == simulation::BrakeWear{}, "condition 0: none again");
     for (const auto& car : fresh.cars()) check(near(car.coupler_slack, simulation::sa3_slack, 1e-6), "condition 0: the nominal play again");
@@ -1548,6 +1573,47 @@ void test_ept_own_requests() {
     check(c[1].cylinder < 0.1f && c[1].ep_pressure < 0.01f, "own ЭПТ: the line off, the car asking released too:" + cylinders());
 }
 
+// The 395's VI applies the ЭПТ as V does, the pipe vented besides (its
+// controller, Крылов 1983 §25; testers 2026-12-17: in VI the ЭПТ added
+// nothing): each car's 305 fills its РК from its own ЗР, ahead of the 292's
+// emergency filling. The realistic air and the physical one.
+void test_ept_emergency() {
+    using Handle = simulation::DriverHandles::BrakeHandle;
+    const Stock stock(true);
+    for (const bool physical : {false, true}) {
+        const std::string name = physical ? "physical" : "realistic";
+        simulation::TrainSettings settings;
+        settings.brake_model = simulation::BrakeModel::realistic;
+        settings.physical_air = physical;
+        struct Result {
+            float cylinder = 99.0f, chamber = 99.0f; // the wagons' least
+        };
+        const auto vi = [&](const bool ep) {
+            Run r(stock, settings, 1000.0, 6);
+            r.run(300.0);
+            r.driver->ep_brake = ep;
+            r.run(1.0);
+            r.driver->brake = Handle::emergency;
+            r.run(2.0);
+            Result out;
+            for (std::size_t i = 1; i < r.train.cars().size(); ++i) {
+                out.cylinder = (std::min)(out.cylinder, r.train.cars()[i].cylinder);
+                out.chamber = (std::min)(out.chamber, r.train.cars()[i].ep_pressure);
+            }
+            return out;
+        };
+        const auto with_ep = vi(true);
+        const auto without = vi(false);
+        std::cerr << "  ЭПТ in VI (" << name << "), 2 s: wagons' cylinders at least " << with_ep.cylinder << " (РК " << with_ep.chamber
+                  << "), without the ЭПТ " << without.cylinder << '\n';
+        check(with_ep.chamber > 1.0f, name + ": VI with the ЭПТ fills every car's РК (" + std::to_string(with_ep.chamber) + ")");
+        // The physical 305's switching valve takes the higher side: no less.
+        check(physical ? with_ep.cylinder >= without.cylinder - 0.05f : with_ep.cylinder > without.cylinder + 0.3f,
+              name + ": VI with the ЭПТ fills the cylinders ahead of the emergency alone (" + std::to_string(with_ep.cylinder) + " / " +
+                  std::to_string(without.cylinder) + ")");
+    }
+}
+
 // openRTS's stability on the RTS model: an overcharge removed at the
 // stabiliser's pace creeps the cylinders on without it (as RTS), not with it;
 // a service step still brakes with it.
@@ -1684,11 +1750,12 @@ void test_draft_gears() {
     // by the condition; a train pulled, braked by its locomotive, then
     // pulled again: each joint heard as it is pulled out; a swing past the
     // condition's limit breaks the coupler (TrainEvent::amount, MN), none
-    // from 5 up; RTS's couplers neither.
+    // from 7 up; RTS's couplers neither.
     check(simulation::coupler_swing_limit(1) == 450000.0f && simulation::coupler_swing_limit(2) == 500000.0f &&
               simulation::coupler_swing_limit(3) == 550000.0f && simulation::coupler_swing_limit(4) == 600000.0f &&
-              simulation::coupler_swing_limit(5) == 0.0f && simulation::coupler_swing_limit(0) == 0.0f,
-          "the swing's limits: 0.45, 0.50, 0.55, 0.60 MN at 1-4, none from 5");
+              simulation::coupler_swing_limit(5) == 650000.0f && simulation::coupler_swing_limit(6) == 700000.0f &&
+              simulation::coupler_swing_limit(7) == 0.0f && simulation::coupler_swing_limit(0) == 0.0f,
+          "the swing's limits: 0.45 .. 0.70 MN at 1-6, none from 7");
     struct Swung {
         std::size_t jerks = 0, swing_breaks = 0, jerking_joints = 0;
         float largest = 0.0f, first_break = 0.0f;
@@ -3460,6 +3527,62 @@ void test_epk_against_feed(const Stock& base) {
     check(pipe() > 4.8f, "ЭПК: closed, II charges the train again (" + std::to_string(pipe()) + ")");
 }
 
+// The 254's I (EngineFlags 1) keeps the engine let off while its
+// distributor stays applied (Крылов p. 115), and only so long: once the
+// distributor has released, its next application brakes the engine. Until
+// 2026-12-17 a 483 released in II and applied again by a step a few seconds
+// later, its side not yet empty, kept the engine let off for good (testers,
+// a ВЛ80с: no step braked the engine after an I of the 254).
+void test_254_release_hold(const Stock& base) {
+    using Handle = simulation::DriverHandles::BrakeHandle;
+    struct Valves final : simulation::CarModule {
+        simulation::KeyboardController valve;
+        bool release = false; // the 254 in I
+        explicit Valves(std::shared_ptr<simulation::DriverHandles> handles) : valve(std::move(handles), true) {}
+        [[nodiscard]] std::string_view name() const override { return "valves"; }
+        void step(const double dt, const simulation::EngineInputs& in, simulation::EngineDemands& demands) override {
+            valve.step(dt, in, demands);
+            demands.release_train_brake = release;
+        }
+    };
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    Stock stock = base;
+    stock.engine.brakes.distributor = formats::BrakeDistributor::vr483;
+    const auto network = simulation::straight_test_track(3000.0);
+    simulation::Train train(stock.cars(10), settings);
+    std::string error;
+    check(train.place(*network, 1, 2500.0, true, &error), "254's I: placed: " + error);
+    auto handles = std::make_shared<simulation::DriverHandles>();
+    auto module = std::make_unique<Valves>(handles);
+    auto* valves = module.get();
+    train.set_module(0, std::move(module));
+    const auto run = [&](const double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds / simulation::train_step); ++i) train.step();
+    };
+    const auto engine = [&] { return train.cars().front().cylinder; };
+    const auto step = [&] { // V for 2.5 s (some 0.5 atm), then III
+        handles->brake = Handle::service;
+        run(2.5);
+        handles->brake = Handle::lap;
+        run(20.0);
+    };
+    run(600.0);
+    step();
+    check(engine() > 0.5f, "254's I: a step brakes the engine (" + std::to_string(engine()) + ")");
+    valves->release = true;
+    run(5.0);
+    valves->release = false;
+    run(10.0);
+    check(engine() < 0.1f, "254's I: let off by I, the engine stays let off in II, its distributor applied (" + std::to_string(engine()) + ")");
+    // II: the engine's 483 releases within a few seconds, its side empty
+    // some 11 s after; the next step comes before that.
+    handles->brake = Handle::running;
+    run(8.0);
+    step();
+    check(engine() > 0.5f, "254's I: released in II, the next step brakes the engine again (" + std::to_string(engine()) + ")");
+}
+
 // The УР's own leaks by the brakes' condition (testers 2026-12-11): in IV
 // the УР loses 0.1 atm in 3 min at 5, 0.3 at 1, none "off"; II makes them
 // up.
@@ -3788,6 +3911,7 @@ int main() {
     test_passenger_service_steps(stock);
     test_held_emergency_once(stock);
     test_epk_against_feed(stock);
+    test_254_release_hold(stock);
     test_equalising_leak(stock);
     test_horn_air(stock);
     test_parse(stock);
@@ -3822,6 +3946,7 @@ int main() {
     test_car_ids(stock);
     test_ept();
     test_ept_own_requests();
+    test_ept_emergency();
     test_realistic_air(stock);
     test_physical_air(stock);
     test_device_data(stock);

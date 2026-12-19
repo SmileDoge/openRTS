@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <numbers>
 #include <string>
 
@@ -744,6 +745,141 @@ end of file
         check(signal_objects == 2 && models == 0 && trees == 1, "two signal objects; ZDS's signal model left out, the tree kept");
     }
 
+    // --- an RTS route's masts by the signal's kind, the liters' plates -----
+    // The items route's tracks; track 1: a pre-entry signal (liter 1), a
+    // home one, an exit before a distant signal of the semi-automatic block
+    // (its two-light exit), that distant signal, a route signal (no style of
+    // its own here: the block one), an exit on automatic block; track 2 a
+    // block signal and a shunting one. Kuban_RTS's heights: the block
+    // signal's origin 1.75 m below the track, the older masts' 1.70; the
+    // pre-entry signal the block mast with its stripes' sign.
+    {
+        formats::ZdsRoute kind_route;
+        kind_route.name = "Kinds";
+        for (int t = 0; t < 2; ++t) {
+            for (int i = 0; i < 12; ++i) {
+                const auto x = [&](const int p) { return t == 0 || p <= 5 || p >= 10 ? 3.75 : -3.75; };
+                formats::ZdsTrackElement e;
+                e.begin = {x(i), i * 100.0, 0.0};
+                e.end = {x(i + 1), (i + 1) * 100.0, 0.0};
+                e.command = "0";
+                kind_route.tracks[static_cast<std::size_t>(t)].push_back(e);
+            }
+        }
+        kind_route.signals[0] = {{.element = 1, .type = "ab_line", .liter = "1"},    {.element = 2, .type = "ab_entr", .liter = "Н"},
+                                 {.element = 4, .type = "ab_exit", .liter = "Н1"},   {.element = 6, .type = "pabline", .liter = "ПНВ"},
+                                 {.element = 8, .type = "ab_rout", .liter = "НМ1"}, {.element = 9, .type = "ab_exit", .liter = "Н2"}};
+        kind_route.signals[1] = {{.element = 6, .type = "ab_line", .liter = "12"}, {.element = 8, .type = "ab_shnt", .liter = "М1"}};
+        const zds::SignalPlate plate{.x = -0.073, .y = -0.015, .z = 5.99, .step_z = -0.35};
+        zds::SignalSet set;
+        const auto style = [&](const char* shape, const std::uint32_t bits, const std::uint32_t sub, const char* type, const double lift) {
+            return zds::SignalStyle{.shape = shape, .sub_objects = bits, .heads = {{sub, type}}, .side = 3.1, .lift = lift, .plate = plate};
+        };
+        set.styles.emplace("main", style("T_Signal_Head_YGR-new.s", 0x1, 0, "T_Head_YGR-new", -1.75));
+        auto pre_entry = style("T_Signal_Head_YGR-new.s", 0x1, 0, "T_Head_YGR-new", -1.75);
+        pre_entry.sign = zds::SignalSign{
+            .image = "mdd_Signal_gol.ace", .uv = {0.372, 0.751, 0.389, 0.819}, .back_uv = {0.389, 0.751, 0.406, 0.819}, .y = -0.015, .z = 6.25, .width = 0.14, .height = 0.7};
+        set.styles.emplace("pre_entry", pre_entry);
+        set.styles.emplace("entry", style("T_Signal_Head_YG_RY_I-new.s", 0x20, 5, "T_Head_YG_R-new", 0.0));
+        set.styles.emplace("exit", style("T_Signal_Head_YG_RW-new.s", 0x1, 0, "T_Head_YG_RW-new", 0.0));
+        set.styles.emplace("exit_pab", style("T_Signal_Head_GR.s", 0x5, 0, "T_Head_GR", -1.70));
+        set.styles.emplace("distant", style("T_Signal_Head_YG.s", 0x5, 0, "T_Head_YG", -1.70));
+        set.styles.emplace("shunting", style("T_Signal_Small_WB-new.s", 0x1, 0, "T_Small_WB-new", 0.0));
+        zds::classify_signals(set, kind_route);
+        check(set.pab_exits.size() == 1 && set.pab_exits.contains(&kind_route.signals[0][2]), "the exit before the distant signal is the PAB one");
+        const auto image_folder = routes.parent_path() / "liters";
+        fs::create_directories(image_folder);
+        std::ofstream(image_folder / "liters.ace", std::ios::binary) << "not an image";
+        set.liter_image = image_folder / "liters.ace";
+        set.full_liters = true;
+        zds::RouteWriteOptions kind_options{.routes_folder = routes, .route_id = "ZDS-Kinds", .name = "Kinds (ZDS)"};
+        kind_options.origin_tile_x = 0;
+        kind_options.origin_tile_z = 0;
+        kind_options.signals = &set;
+        const auto kind_written = zds::write_route(kind_route, zds::lay_out(kind_route), kind_options);
+        check(kind_written.error.empty() && kind_written.signals == 8, "eight signals: " + kind_written.error);
+        // Each one's type by its kind (the route signal as the block one).
+        std::map<std::string, std::string> type_of; // liter -> its item's type
+        const auto kind_database = formats::parse_track_database(read(kind_written.folder / "ZDS-Kinds.tdb"));
+        const auto kind_names = formats::parse_route_database(read(kind_written.folder / "ZDS-Kinds.rtsdb"));
+        std::vector<std::string> types;
+        for (const auto& item : kind_database.items)
+            if (item.kind == formats::TrackItemKind::signal) types.push_back(item.name);
+        check(types.size() == kind_names.signal_units.size(), "a name a signal head");
+        for (std::size_t i = 0; i < types.size() && i < kind_names.signal_units.size(); ++i) type_of[kind_names.signal_units[i].name] = types[i];
+        check(type_of["1"] == "T_Head_YGR-new" && type_of["Н"] == "T_Head_YG_R-new" && type_of["Н1"] == "T_Head_GR" && type_of["ПНВ"] == "T_Head_YG" &&
+                  type_of["НМ1"] == "T_Head_YGR-new" && type_of["Н2"] == "T_Head_YG_RW-new" && type_of["12"] == "T_Head_YGR-new" &&
+                  type_of["М1"] == "T_Small_WB-new",
+              "each signal's head by its kind");
+        // The masts' heights and bits; a plate Static at each signal.
+        std::map<std::string, std::pair<double, std::uint32_t>> masts; // shape -> height, SignalSubObj
+        std::vector<double> plate_heights;
+        std::size_t plates = 0, signs = 0;
+        for (const auto& entry : fs::directory_iterator(kind_written.folder / "WORLD")) {
+            for (const auto& object : formats::load_world_tile(entry.path()).objects) {
+                const auto file = object.shape_file.filename().string();
+                if (object.kind == formats::WorldObjectKind::signal) masts[file] = {object.position.y, object.signal_sub_objects};
+                if (file.starts_with("ZDS_liter_")) {
+                    ++plates;
+                    plate_heights.push_back(object.position.y);
+                }
+                if (file.starts_with("ZDS_sign_")) ++signs;
+            }
+        }
+        check(masts.size() == 6, "six kinds of mast: " + std::to_string(masts.size()));
+        check(near(masts["T_Signal_Head_YGR-new.s"].first, -1.75, 0.01) && near(masts["T_Signal_Head_YG.s"].first, -1.70, 0.01) &&
+                  near(masts["T_Signal_Head_YG_RY_I-new.s"].first, 0.0, 0.01) && near(masts["T_Signal_Head_GR.s"].first, -1.70, 0.01),
+              "the masts lowered by their footing");
+        check(masts["T_Signal_Head_YG.s"].second == 0x5 && masts["T_Signal_Head_YG_RY_I-new.s"].second == 0x20 &&
+                  masts["T_Signal_Head_GR.s"].second == 0x5,
+              "the masts' sub-objects: the head's bit, the footing");
+        check(signs == 1 && kind_written.signs == 1 && kind_written.sign_shapes.size() == 1, "the pre-entry signal's stripes: " + std::to_string(signs));
+        check(plates == 8 && kind_written.liter_plates == 8 && kind_written.plates.size() == 8, "a liter plate object a signal: " + std::to_string(plates));
+        check(std::all_of(plate_heights.begin(), plate_heights.end(), [](const double y) { return near(y, -1.75, 0.01) || near(y, -1.70, 0.01) || near(y, 0.0, 0.01); }),
+              "the plates where their signals stand");
+        // The plates' shapes and the characters' image into the route.
+        std::vector<std::string> notes;
+        check(zds::write_liter_plates(set, kind_written.plates, kind_written.folder, notes) == 8, "eight plate shapes written");
+        check(fs::exists(kind_written.folder / "TEXTURES" / "ZDS_liters.ace"), "the characters' image copied");
+        check(zds::write_signal_signs(kind_written.sign_shapes, kind_written.folder, notes) == 1 &&
+                  fs::exists(kind_written.folder / "SHAPES" / kind_written.sign_shapes.begin()->first),
+              "the stripes' shape written");
+        const auto one = kind_written.plates.find(zds::liter_plate_shape(plate, "Н1", true));
+        check(one != kind_written.plates.end(), "the shape of Н1's plates by its name");
+        if (one != kind_written.plates.end()) {
+            const auto body = formats::load_binary_shape_body(kind_written.folder / "SHAPES" / one->first);
+            check(body.error.empty() && body.body.has_value(), "Н1's plates read: " + body.error);
+            if (body.body) {
+                const auto shape = formats::parse_binary_shape_model(*body.body);
+                // Two plates of a face and a back each: 8 triangles. The
+                // first face looks back down the track (MSTS -z), its top at
+                // 5.99 + 0.259 m, the next plate 0.35 m lower.
+                double top = -1e9, low = 1e9;
+                for (const auto& v : shape.vertices) {
+                    top = (std::max)(top, static_cast<double>(v.position[1]));
+                    low = (std::min)(low, static_cast<double>(v.position[1]));
+                }
+                check(shape.error.empty() && shape.indices.size() == 24 && shape.images.size() == 1, "Н1's plates parse: " + shape.error);
+                check(near(top, 5.99 + 0.259, 1e-3) && near(low, 5.99 - 0.35 - 0.059, 1e-3), "Н1's two plates down the mast");
+                if (shape.indices.size() >= 3) {
+                    const auto at = [&](std::size_t k) {
+                        const auto& v = shape.vertices[shape.indices[k]].position;
+                        return glm::dvec3{v[0], v[1], v[2]};
+                    };
+                    check(glm::cross(at(1) - at(0), at(2) - at(0)).z < 0.0, "the first plate faces the trains (-z)");
+                }
+            }
+        }
+    }
+
+    // --- a liter's characters on RTS's liters.ace -------------------------
+    check(zds::liter_cells("Н1", true) == std::vector<int>{17, 34}, "Н1: Н, 1");
+    check(zds::liter_cells("IIЧШ", true) == std::vector<int>{11, 16, zds::blank_liter_cell}, "IIЧШ: the Roman II a plate, Ш blank");
+    check(zds::liter_cells("ЧA", true) == std::vector<int>{16, 27} && zds::liter_cells("ЧA", false) == std::vector<int>{16, zds::blank_liter_cell},
+          "Latin A as А, where the image's cell is known");
+    check(zds::liter_cells("4I", false) == std::vector<int>{37, 10} && zds::liter_cells("ПНВ", false) == std::vector<int>{21, 17, 29},
+          "a Roman I after a digit; П, Н, В");
+
     // --- ZDS's own signal models lit by their configs ---------------------
     // A made-up config in ZDS's format (docs.zdsimulator.com/routes/signals):
     // three lenses, flag 4 swapping red and green, an offset.
@@ -755,7 +891,7 @@ end of file
                                                              "lens.r4=0 0 5.1 red\nlens.g4=0.1 -0.05 4.8 green 0.5\n"
                                                              "aspect.off=\naspect.red=r\naspect.yellow=y1\naspect.green=g\n"
                                                              "aspect.red[4]=r4\naspect.green[4]=g4 y1\naspect.green_clear[4]=g4\n"
-                                                             "offset=0 -1 0 0\n";
+                                                             "offset=0 -1 0 0\nplate=-0.07 0.44 3.25 0 0 -0.35\n";
         formats::ZdsRoute zds;
         zds.tracks[0].resize(12);
         zds.signals[0].push_back({.element = 3, .type = "ab_line", .liter = "6"});
@@ -782,6 +918,9 @@ end of file
         check(plain && four && plain->shape == "signal_line.s" && plain->side == 2.5 && std::abs(plain->offset_y + 1.0) < 1e-9,
               "the model, 2.5 m to the right, the config's offset");
         check(!set.style_of(zds.signals[1][0]), "no style for the exit signal");
+        check(plain && plain->plate && near(plain->plate->y, 0.44) && near(plain->plate->z, 3.25) && near(plain->plate->step_z, -0.35) &&
+                  set.record_plates.contains("signal_line"),
+              "the config's liter plates (plate=)");
         const auto config = formats::parse_signal_config(set.sigcfg);
         check(config.ok(), "the sigcfg reads: " + config.error);
         const auto* type = four ? config.find_type(four->heads.front().second) : nullptr;

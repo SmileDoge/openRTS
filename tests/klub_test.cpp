@@ -1,6 +1,6 @@
 // openRTS's КЛУБ-У (simulation/klub.hpp, the replacement of Brakes.dll's,
 // docs/brakes-dll-replacement.md step 3): each rule as
-// docs/reverse/brakes-dll.md §11 has it. The whole of it is set against
+// the installed КЛУБ follows it. The whole of it is set against
 // Brakes.dll's golden runs by `openrts-train-check --klub shadow`
 // (openrts.content.klub_*).
 #include <cmath>
@@ -44,6 +44,9 @@ struct Rig {
     // The ЭПК key turned this step (to `epk_key_to`); cleared after it.
     bool epk_key_turned = false, epk_key_to = false;
     float alsn_frequency = 0.0f; // the route's ALSN frequency, Hz (0 unknown)
+    // Cars ahead of the engine (coupled behind a train): its Cabin::Signal 8,
+    // as the host gives a cab that is not the leading one.
+    bool cars_ahead = false;
     KlubInputs::ElectronicMap ek; // openRTS's map's answer (not given: Brakes.dll's way)
     std::vector<std::uint16_t> sounds;
     // One step; the signals and the next post come closer as it runs.
@@ -53,6 +56,8 @@ struct Rig {
         in.speed = speed;
         in.signals = signals;
         in.cab_signal = signals.empty() ? KlubSignal{} : signals.front();
+        if (cars_ahead) in.cab_signal = KlubSignal{.aspect = {8, 0, 0, 0}};
+        in.cars_ahead = cars_ahead;
         in.limit = limit;
         in.next_limit = next_limit;
         in.next_limit_distance = next_distance;
@@ -95,6 +100,11 @@ struct Rig {
             if (c == code) return true;
         return false;
     }
+    int times(const std::uint16_t code) const {
+        int n = 0;
+        for (const auto c : sounds) n += c == code ? 1 : 0;
+        return n;
+    }
 };
 
 void test_aspect_delay() {
@@ -106,6 +116,18 @@ void test_aspect_delay() {
     check(rig.state.signal.aspect[0] == 7, "a new aspect is held for ALSN_DELAY");
     rig.run(1.0f);
     check(rig.state.signal.aspect[0] == 3, "and taken after it");
+}
+
+// A DISTANCE head at RESTRICTING before the train signal (a white marker,
+// "T_Always_W" of the routes' sigcfg): Б, whatever the signal beyond gives
+// (testers 2026-12-18: the next signal's aspect shown, as if no marker).
+void test_distance_marker_white() {
+    Rig rig;
+    rig.signals = {KlubSignal{.distance = 300.0f, .aspect = {0, 2, 0, 0}, .flags = 2},
+                   KlubSignal{.distance = 1500.0f, .aspect = {7, 0, 0, 0}, .flags = 1}};
+    rig.speed = 5.0f;
+    rig.run(8.0f);
+    check(rig.state.signal.aspect[0] == 2, "a white marker ahead: Б, got " + std::to_string(rig.state.signal.aspect[0]));
 }
 
 void test_curve_with_the_ek() {
@@ -541,6 +563,129 @@ void test_rising_limit_waits() {
     check(near(rig.state.limit, 120.0), "then the new one");
 }
 
+// openRTS's tone when the permitted speed shown rises (the real КЛУБ-У's and
+// the БЛОК's, testers 2026-12-17): the notice tone once a rise; none at a
+// fall, for a km/h or the curve's metres, during the start, at the ЭПК key
+// turned in, nor beside Brakes.dll's own tone; Brakes.dll's rules none.
+void test_rise_tone() {
+    const auto ready = [](Rig& rig) {
+        rig.track(1); // the ЭК: the route's limits count
+        rig.limit = 60.0f * kmh;
+        rig.run(25.0f); // past the start (20 s)
+        rig.sounds.clear();
+    };
+    const auto told = [](const Rig& rig, const std::uint16_t code) { return " (" + std::to_string(rig.times(code)) + " tones)"; };
+    {
+        Rig rig;
+        ready(rig);
+        check(near(rig.state.drawn_permitted, 60.0), "the ЭК, the limit 60: permitted 60");
+        rig.limit = 120.0f * kmh;
+        rig.run(1.0f);
+        check(near(rig.state.drawn_permitted, 120.0) && rig.times(3198) == 1, "a limit lifted: one tone" + told(rig, 3198));
+        rig.run(5.0f);
+        check(rig.times(3198) == 1, "and no more while it stays" + told(rig, 3198));
+        rig.sounds.clear();
+        rig.limit = 60.0f * kmh;
+        rig.run(2.0f);
+        rig.limit = 61.0f * kmh;
+        rig.run(2.0f);
+        check(rig.times(3198) == 0, "a fall, a rise of 1 km/h: none" + told(rig, 3198));
+        rig.limit = 100.0f * kmh;
+        rig.run(1.0f);
+        check(rig.times(3198) == 1, "the next rise: its own tone" + told(rig, 3198));
+    }
+    {
+        // Rising redraw after redraw (as САУТ's speed does, 10 km/h a
+        // second): one rise.
+        Rig rig;
+        ready(rig);
+        for (int v = 65; v <= 100; v += 5) {
+            rig.limit = static_cast<float>(v) * kmh;
+            rig.run(0.5f);
+        }
+        rig.run(1.0f);
+        check(near(rig.state.drawn_permitted, 100.0) && rig.times(3198) == 1, "a rise over redraws in a row: one tone" + told(rig, 3198));
+    }
+    {
+        // The curve to a КЖ's signal rising by its metres (rolling back):
+        // none.
+        Rig rig;
+        rig.track(1);
+        rig.signals = {KlubSignal{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1}};
+        rig.run(25.0f);
+        check(rig.state.signal.aspect[0] == 1 && near(rig.state.drawn_permitted, 24.0, 0.5), "КЖ, the curve: 24 at 300 m");
+        rig.sounds.clear();
+        rig.speed = -2.0f;
+        rig.run(10.0f);
+        check(rig.state.drawn_permitted > 25.0f && rig.times(3198) == 0, "the curve rising by its metres: none" + told(rig, 3198));
+    }
+    {
+        // During the start (its 20 s test): none.
+        Rig rig;
+        rig.track(1);
+        rig.limit = 60.0f * kmh;
+        rig.run(5.0f);
+        rig.sounds.clear();
+        rig.limit = 120.0f * kmh;
+        rig.run(20.0f);
+        check(rig.times(3198) == 0, "a rise during the start: none" + told(rig, 3198));
+    }
+    {
+        // The ЭПК key turned in (the speed shown from then): its own tone
+        // alone.
+        Rig rig;
+        ready(rig);
+        rig.epk_key_turned = true;
+        rig.epk_key_to = false;
+        rig.step();
+        rig.epk_key = false;
+        rig.run(1.0f);
+        rig.limit = 120.0f * kmh;
+        rig.run(1.0f);
+        rig.sounds.clear();
+        rig.epk_key_turned = true;
+        rig.epk_key_to = true;
+        rig.step();
+        rig.epk_key = true;
+        rig.run(2.0f);
+        check(rig.times(3198) == 1, "the ЭПК key turned in: the key's tone alone" + told(rig, 3198));
+    }
+    {
+        // A rising limit taken after the train's length: Brakes.dll's tone
+        // tells it, no second one.
+        Rig rig;
+        rig.press(KlubKey::data);
+        for (int i = 0; i < 3; ++i) rig.press(KlubKey::enter);
+        rig.press(KlubKey::digit, 6);
+        rig.press(KlubKey::enter);
+        rig.press(KlubKey::enter);
+        ready(rig);
+        rig.limit = 120.0f * kmh;
+        rig.speed = 10.0f;
+        rig.run(12.0f);
+        check(near(rig.state.limit, 120.0) && rig.times(3198) == 1, "a rising limit taken: one tone" + told(rig, 3198));
+    }
+    {
+        // The БЛОК: its tone.
+        Rig rig;
+        rig.settings.setup = 7 | 8;
+        ready(rig);
+        rig.limit = 120.0f * kmh;
+        rig.run(1.0f);
+        check(rig.times(3196) == 1 && rig.times(3198) == 0, "the БЛОК: its tone 3196" + told(rig, 3196));
+    }
+    {
+        // Brakes.dll's rules (the shadow against its golden runs): none.
+        klub_real_rules() = false;
+        Rig rig;
+        ready(rig);
+        rig.limit = 120.0f * kmh;
+        rig.run(1.0f);
+        check(rig.times(3198) == 0, "Brakes.dll's rules: none" + told(rig, 3198));
+        klub_real_rules() = true;
+    }
+}
+
 void test_kon() {
     Rig rig;
     rig.epk_key = false;
@@ -719,6 +864,227 @@ void test_shunting_mode() {
     check(red.state.flags & f::train_mode, "the МП on КЖ: refused");
 }
 
+// An engine coupled behind another train (testers 2026-12-17: a ЭП20 shunted
+// up to a train standing at a red, coupled to its last car; in the train
+// mode its БЛОК showed КЖ and refused double traction). The codes come from
+// the signal's end of the block, and the first wheels they meet shunt them:
+// behind cars none reaches the engine, in the shunting mode and in РДТ the
+// real КЛУБ-У and БЛОК take none; РДТ (the МП with the РБ held, standing)
+// from the shunting mode too, never on КЖ or К.
+void test_coupled_behind_a_train() {
+    namespace d = klub_device;
+    const KlubSignal red_far{.distance = 800.0f, .aspect = {1, 0, 0, 0}, .flags = 1};
+    const KlubSignal red_near{.distance = 20.0f, .aspect = {1, 0, 0, 0}, .flags = 1};
+    // The testers' way, the КЛУБ-У's and the БЛОК's: shunting up to the
+    // train (the red beyond it in the arrays), coupled, the train mode, РДТ.
+    for (const std::uint32_t setup : {7u, 15u}) {
+        const std::string which = (setup & 8) ? " (БЛОК)" : " (КЛУБ-У)";
+        Rig rig;
+        rig.settings.setup = setup;
+        rig.signals = {};
+        rig.run(6.0f);
+        rig.press(KlubKey::mp);
+        rig.run(0.6f);
+        check(!(rig.state.flags & f::train_mode), "Б: the shunting mode" + which);
+        rig.signals = {red_far};
+        rig.speed = 3.0f;
+        rig.run(20.0f);
+        rig.speed = 0.0f;
+        rig.run(1.0f);
+        check(rig.state.signal.aspect[0] == 2 && !(rig.state.device & d::after_kzh),
+              "shunting up to the train: no codes taken, no КЖ kept" + which);
+        rig.cars_ahead = true;
+        rig.signals = {red_near};
+        rig.press(KlubKey::mp);
+        rig.run(6.0f);
+        check((rig.state.flags & f::train_mode) && rig.state.signal.aspect[0] == 2 && rig.state.permitted > 0.0f,
+              "coupled behind the cars, the train mode: Б, not КЖ (aspect " + std::to_string(rig.state.signal.aspect[0]) + ")" + which);
+        rig.rb_held = true;
+        rig.press(KlubKey::mp);
+        rig.rb_held = false;
+        rig.run(1.0f);
+        check((rig.state.flags & f::double_traction) && (rig.state.flags & f::train_mode) && rig.state.signal.aspect[0] == 2,
+              "then the МП with the РБ held: РДТ on Б" + which);
+    }
+    // A КЖ taken leading, then coupled behind cars with that red ahead: no
+    // code, so К after the КЖ (the usual rule), not the КЖ kept until the
+    // red is passed. РДТ refused on К; the ВК with the РБ gives Б, then РДТ,
+    // the КЖ forgotten.
+    {
+        Rig rig;
+        rig.signals = {red_far};
+        rig.run(6.0f);
+        check(rig.state.signal.aspect[0] == 1, "leading, a red ahead: КЖ");
+        rig.cars_ahead = true;
+        rig.signals = {red_near};
+        rig.run(6.0f);
+        const auto aspect = rig.state.signal.aspect[0];
+        check(aspect == 0 || aspect == 8, "coupled behind cars after a КЖ: no codes, К (aspect " + std::to_string(aspect) + ")");
+        rig.rb_held = true;
+        rig.press(KlubKey::mp);
+        rig.run(0.6f);
+        check(!(rig.state.flags & f::double_traction), "РДТ on К: refused");
+        rig.press(KlubKey::vk);
+        rig.run(0.6f);
+        check(rig.state.signal.aspect[0] == 2, "the ВК with the РБ on К: Б");
+        rig.press(KlubKey::mp);
+        rig.rb_held = false;
+        rig.run(6.0f);
+        check((rig.state.flags & f::double_traction) && rig.state.signal.aspect[0] == 2 && !(rig.state.device & d::after_kzh),
+              "then the МП with the РБ: РДТ, Б, the КЖ forgotten (aspect " + std::to_string(rig.state.signal.aspect[0]) + ")");
+    }
+    // Leading on КЖ: РДТ refused (the real КЛУБ-У, the БЛОК); Brakes.dll's
+    // takes it on any aspect.
+    {
+        Rig rig;
+        rig.signals = {KlubSignal{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1}};
+        rig.run(6.0f);
+        rig.rb_held = true;
+        rig.press(KlubKey::mp);
+        rig.run(0.6f);
+        check(!(rig.state.flags & f::double_traction) && (rig.state.flags & f::train_mode) && rig.state.signal.aspect[0] == 1,
+              "the МП with the РБ on КЖ: no РДТ");
+        klub_real_rules() = false;
+        Rig old;
+        old.signals = rig.signals;
+        old.run(6.0f);
+        old.rb_held = true;
+        old.press(KlubKey::mp);
+        old.run(0.6f);
+        check(old.state.flags & f::double_traction, "Brakes.dll's: РДТ on КЖ too");
+        // Its shunting mode takes the codes on: the КЖ kept.
+        Rig shunting;
+        shunting.signals = {};
+        shunting.run(6.0f);
+        shunting.press(KlubKey::mp);
+        shunting.signals = {red_far};
+        shunting.run(6.0f);
+        check(!(shunting.state.flags & f::train_mode) && (shunting.state.device & d::after_kzh),
+              "Brakes.dll's: codes taken in the shunting mode");
+        klub_real_rules() = true;
+    }
+    // РДТ from the shunting mode on a leading engine: no codes, Б; out of it
+    // (the МП: the shunting mode, Brakes.dll's way) and the train mode
+    // again, the codes back.
+    {
+        Rig rig; // З ahead
+        rig.run(6.0f);
+        rig.press(KlubKey::mp);
+        rig.run(0.6f);
+        rig.rb_held = true;
+        rig.press(KlubKey::mp);
+        rig.rb_held = false;
+        rig.run(6.0f);
+        check((rig.state.flags & f::double_traction) && (rig.state.flags & f::train_mode) && rig.state.signal.aspect[0] == 2,
+              "the МП with the РБ in the shunting mode: РДТ, Б without codes (aspect " + std::to_string(rig.state.signal.aspect[0]) + ")");
+        rig.press(KlubKey::mp);
+        rig.run(0.6f);
+        check(!(rig.state.flags & f::double_traction) && !(rig.state.flags & f::train_mode), "the МП in РДТ: the shunting mode");
+        rig.press(KlubKey::mp);
+        rig.run(6.0f);
+        check((rig.state.flags & f::train_mode) && rig.state.signal.aspect[0] == 7, "the train mode again: З");
+    }
+}
+
+// A red beyond the signal ahead (testers 2026-12-17: a short block past a
+// yellow, the train came to the yellow at 60 and the red after it was
+// nearer than the КЖ's curve needs): on Ж in the ЭК mode the stop curve to
+// it too, at the same 0.08 km/h a metre, whichever is lower. A block of
+// 750 m and more changes nothing; neither do Brakes.dll's rules nor the
+// КЛУБ without the ЭК (no signal's distance known). The red cleared: the
+// rise's one tone.
+void test_red_beyond_short_block() {
+    const KlubSignal green{.distance = 3000.0f, .aspect = {7, 0, 0, 0}, .flags = 1};
+    // A yellow `yellow` m ahead, a red `block` m past it, a green further.
+    const auto line = [&](const float yellow, const float block) {
+        return std::vector<KlubSignal>{KlubSignal{.distance = yellow, .aspect = {3, 0, 0, 0}, .flags = 1},
+                                       KlubSignal{.distance = yellow + block, .aspect = {1, 0, 0, 0}, .flags = 1}, green};
+    };
+    const auto why = [](const Rig& rig) { return static_cast<KlubWhy>(rig.state.why); };
+    const auto permitted = [](const Rig& rig) { return " (permitted " + std::to_string(rig.state.permitted) + ")"; };
+    {
+        // A 300 m block past the yellow.
+        Rig rig;
+        rig.track(1);
+        rig.signals = line(600.0f, 300.0f);
+        rig.run(6.0f);
+        check(rig.state.signal.aspect[0] == 3 && near(rig.state.stop_beyond, 900.0), "Ж, the red 900 m ahead");
+        check(near(rig.state.permitted, 72.0, 0.05) && why(rig) == KlubWhy::curve_stop_beyond,
+              "a short block: the red's curve, 0.08 a metre over 900 m (72), not the yellow's 108" + permitted(rig));
+        rig.signals = line(100.0f, 300.0f);
+        rig.step();
+        check(near(rig.state.permitted, 32.0, 0.05), "100 m before the yellow: 32" + permitted(rig));
+        rig.signals = line(1.0f, 300.0f);
+        rig.step();
+        check(near(rig.state.permitted, 24.08, 0.05), "at the yellow: 24, under its 60" + permitted(rig));
+        // Past it the КЖ's curve goes on from there: Ж still (the ALSN's
+        // delay) with the red the target, then КЖ.
+        rig.signals = {KlubSignal{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1}, green};
+        rig.step();
+        check(rig.state.signal.aspect[0] == 3 && near(rig.state.permitted, 24.0, 0.05), "past the yellow, Ж held: 24 to the red" + permitted(rig));
+        rig.run(6.0f);
+        check(rig.state.signal.aspect[0] == 1 && near(rig.state.permitted, 24.0, 0.05), "КЖ: its curve, 24" + permitted(rig));
+    }
+    {
+        // A block of 800 m: the yellow's curve as before, 60 at the yellow.
+        Rig rig;
+        rig.track(1);
+        rig.signals = line(600.0f, 800.0f);
+        rig.run(6.0f);
+        check(near(rig.state.permitted, 108.0, 0.05) && why(rig) == KlubWhy::curve_signal, "a long block: the yellow's curve, 108" + permitted(rig));
+        rig.signals = line(1.0f, 800.0f);
+        rig.step();
+        check(near(rig.state.permitted, 60.08, 0.05) && why(rig) == KlubWhy::curve_signal, "a long block: 60 at the yellow" + permitted(rig));
+    }
+    {
+        // The map's target found in the array by its unit: the red's metres
+        // past it from the map's distance; one the array has not: nothing
+        // beyond.
+        Rig rig;
+        rig.track(1);
+        rig.signals = line(600.0f, 300.0f);
+        rig.signals[0].unit = 7;
+        rig.signals[1].unit = 8;
+        rig.ek = {.given = true, .matched = true, .has_target = true, .distance = 550.0f, .unit = 7};
+        rig.run(6.0f);
+        check(near(rig.state.permitted, 68.0, 0.05) && why(rig) == KlubWhy::curve_stop_beyond,
+              "the map's target at 550 m, the red 300 m past it: 68" + permitted(rig));
+        rig.ek.unit = 9;
+        rig.step();
+        check(rig.state.stop_beyond < 0.0f && near(rig.state.permitted, 104.0, 0.05), "the map's target not in the array: the yellow's curve" + permitted(rig));
+    }
+    {
+        // Brakes.dll's rules (the shadow against its golden runs): as before.
+        klub_real_rules() = false;
+        Rig rig;
+        rig.track(1);
+        rig.signals = line(600.0f, 300.0f);
+        rig.run(6.0f);
+        check(rig.state.stop_beyond < 0.0f && near(rig.state.permitted, 108.0, 0.05), "Brakes.dll's rules: the yellow's curve" + permitted(rig));
+        klub_real_rules() = true;
+    }
+    {
+        // Without the ЭК: KLUB_YLSPD at KLUB_BLUCH, as before.
+        Rig rig;
+        rig.signals = line(600.0f, 300.0f);
+        rig.run(6.0f);
+        check(near(rig.state.permitted, 120.0) && why(rig) != KlubWhy::curve_stop_beyond, "without the ЭК: as before" + permitted(rig));
+    }
+    {
+        // The red cleared: the yellow's curve, one tone (the rise's).
+        Rig rig;
+        rig.track(1);
+        rig.signals = line(100.0f, 300.0f);
+        rig.run(25.0f); // past the start (20 s)
+        check(near(rig.state.drawn_permitted, 32.0, 0.5), "the red's curve shown: 32");
+        rig.sounds.clear();
+        rig.signals[1].aspect[0] = 3;
+        rig.run(2.0f);
+        check(near(rig.state.drawn_permitted, 68.0, 0.5) && rig.times(3198) == 1,
+              "the red cleared: the yellow's 68, one tone (" + std::to_string(rig.times(3198)) + ")" + permitted(rig));
+    }
+}
+
 // The acceleration shown: + speeding up the way the cab faces.
 void test_acceleration_sign() {
     Rig rig;
@@ -742,6 +1108,7 @@ void test_acceleration_sign() {
 
 int main() {
     test_aspect_delay();
+    test_distance_marker_white();
     test_curve_with_the_ek();
     test_electronic_map();
     test_track_waits_for_its_sign();
@@ -754,12 +1121,15 @@ int main() {
     test_kzh_then_white_is_red();
     test_frequency();
     test_rising_limit_waits();
+    test_rise_tone();
     test_kon();
     test_kon_fourth_off();
     test_unpowered();
     test_commands();
     test_train_order();
     test_shunting_mode();
+    test_coupled_behind_a_train();
+    test_red_beyond_short_block();
     test_acceleration_sign();
     test_arabic_numerals();
     if (failures) {

@@ -136,11 +136,12 @@ void panel_checks() {
     using simulation::SavpeKey;
     using Page = simulation::SavpePanel::Page;
     const std::vector<formats::EngineParameter> parameters = {
-        {"USAVP_SW", 14.0f, {}},  {"USAVP_LAMP", 64.0f, {}}, {"USAVP_DISP", 499.0f, {}}, {"USAVP_STB", 106.0f, {}},
+        {"USAVP_SW", 14.0f, {}},  {"USAVP_LAMP", 64.0f, {}}, {"USAVP_DISP", 499.0f, {}}, {"USAVP_START", 21.0f, {}},
+        {"USAVP_STB", 106.0f, {}},
         {"USAVP_F1B", 107.0f, {}}, {"USAVP_DOPB", 110.0f, {}}, {"USAVP_TESTB", 112.0f, {}}, {"USAVP_1B", 113.0f, {}},
         {"USAVP_9B", 121.0f, {}},  {"USAVP_0B", 124.0f, {}},   {"ITP_F1B", 154.0f, {}},     {"USAVP_TRAIN", 0.0f, "ЭД4М"}};
     const auto c = simulation::savpe_controls(parameters);
-    check(c.power == 14 && c.lamp == 64 && c.screen == 499 && c.go == 106 && c.f1 == 107 && c.extra == 110 && c.test == 112 &&
+    check(c.power == 14 && c.lamp == 64 && c.screen == 499 && c.go == 106 && c.go_desk == 21 && c.f1 == 107 && c.extra == 110 && c.test == 112 &&
               c.digits[1] == 113 && c.digits[9] == 121 && c.digits[0] == 124 && c.train == "ЭД4М" && c.any(),
           "the controls from the .eng's USAVP parameters");
     simulation::SavpePanel panel(c.train);
@@ -233,6 +234,20 @@ void panel_checks() {
     panel.set_power(false);
     panel.update(0.1f, in);
     check(!panel.powered() && t(0).empty() && t(11).empty(), "power off: nothing");
+
+    // No train's number entered: no way shown, ПУСК or not (the real one
+    // knows its stops by the train's number; testers 2026-12-18).
+    simulation::SavpePanel bare(c.train);
+    bare.set_power(true);
+    simulation::SavpePanelInputs moving;
+    moving.clock = noon;
+    for (int i = 0; i < 20; ++i) bare.update(0.5f, moving);
+    bare.set_stops({0.0, 1500.0, 4000.0}, {200.0, 200.0, 200.0});
+    moving.speed = 0.0f;
+    moving.place = 0.0;
+    bare.press(SavpeKey::go);
+    bare.update(0.1f, moving);
+    check(bare.page() == Page::run && bare.train() == 0 && bare.texts()[4] == u"0", "no train entered: no way to a stop");
 }
 
 // Stage 4: the timetable maker (simulation/savpe_timetable.hpp).
@@ -335,6 +350,235 @@ void itp_checks() {
     check(!trainplugin::LegacyConsist::savpe_runs_itp(other_library), "ITP keys of another library are not the САВПЭ's");
 }
 
+// Matching a line's voices to the route's stops (testers 2026-12-17: on the
+// Moscow line names a stop out, numbered phrases silent, other routes'
+// lines by chance): line 20 of parts with two trains right and one a stop
+// out, a train of numbered phrases; line 29 of numbered phrases both ways.
+const char* const votes_script = R"(SIMISA@@@@@@@@@@JINX0x1t______
+Tr_SMS (
+    NamedTriggersTable (
+        "MDD_INFO_R20_6001_NUMBER" 6001
+        "MDD_INFO_R20_6001_COUNT" 4
+        "MDD_INFO_R20_6001_S1_SOUND" 11
+        "MDD_INFO_R20_6001_S1_POS" 0
+        "MDD_INFO_R20_6001_S2_SOUND" 12
+        "MDD_INFO_R20_6001_S2_POS" 100
+        "MDD_INFO_R20_6001_S3_SOUND" 13
+        "MDD_INFO_R20_6001_S3_POS" 0
+        "MDD_INFO_R20_6001_S4_SOUND" 14
+        "MDD_INFO_R20_6001_S4_POS" 120
+        "MDD_INFO_R20_6003_NUMBER" 6003
+        "MDD_INFO_R20_6003_COUNT" 4
+        "MDD_INFO_R20_6003_S1_SOUND" 11
+        "MDD_INFO_R20_6003_S1_POS" 0
+        "MDD_INFO_R20_6003_S2_SOUND" 12
+        "MDD_INFO_R20_6003_S2_POS" 100
+        "MDD_INFO_R20_6003_S3_SOUND" 13
+        "MDD_INFO_R20_6003_S3_POS" 0
+        "MDD_INFO_R20_6003_S4_SOUND" 14
+        "MDD_INFO_R20_6003_S4_POS" 120
+        "MDD_INFO_R20_6005_NUMBER" 6005
+        "MDD_INFO_R20_6005_COUNT" 2
+        "MDD_INFO_R20_6005_S1_SOUND" 13
+        "MDD_INFO_R20_6005_S1_POS" 0
+        "MDD_INFO_R20_6005_S2_SOUND" 14
+        "MDD_INFO_R20_6005_S2_POS" 100
+        "MDD_INFO_R20_6007_NUMBER" 6007
+        "MDD_INFO_R20_6007_COUNT" 4
+        "MDD_INFO_R20_6007_S1_SOUND" 15
+        "MDD_INFO_R20_6007_S1_POS" 0
+        "MDD_INFO_R20_6007_S2_SOUND" 16
+        "MDD_INFO_R20_6007_S2_POS" 100
+        "MDD_INFO_R20_6007_S3_SOUND" 17
+        "MDD_INFO_R20_6007_S3_POS" 0
+        "MDD_INFO_R20_6007_S4_SOUND" 18
+        "MDD_INFO_R20_6007_S4_POS" 130
+        "MDD_INFO_R29_6703_NUMBER" 6703
+        "MDD_INFO_R29_6703_COUNT" 3
+        "MDD_INFO_R29_6703_S1_SOUND" 31
+        "MDD_INFO_R29_6703_S1_POS" 500
+        "MDD_INFO_R29_6703_S2_SOUND" 32
+        "MDD_INFO_R29_6703_S2_POS" 520
+        "MDD_INFO_R29_6703_S3_SOUND" 33
+        "MDD_INFO_R29_6703_S3_POS" 540
+        "MDD_INFO_R29_6704_NUMBER" 6704
+        "MDD_INFO_R29_6704_COUNT" 3
+        "MDD_INFO_R29_6704_S1_SOUND" 41
+        "MDD_INFO_R29_6704_S1_POS" 540
+        "MDD_INFO_R29_6704_S2_SOUND" 42
+        "MDD_INFO_R29_6704_S2_POS" 520
+        "MDD_INFO_R29_6704_S3_SOUND" 43
+        "MDD_INFO_R29_6704_S3_POS" 500
+    )
+    ScalabiltyGroup( 5
+        Streams ( 1
+            Stream ( Triggers ( 14
+                Discrete_Trigger ( 11 PlayOneShot ( 3 File ( "m/sled.wav" -1 ) File ( "m/nara.wav" -1 ) File ( "m/dver.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 12 PlayOneShot ( 3 File ( "m/nara.wav" -1 ) File ( "m/sled.wav" -1 ) File ( "m/latysh.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 13 PlayOneShot ( 3 File ( "m/sled.wav" -1 ) File ( "m/latysh.wav" -1 ) File ( "m/dver.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 14 PlayOneShot ( 3 File ( "m/latysh.wav" -1 ) File ( "m/sled.wav" -1 ) File ( "m/vorsino.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 15 PlayOneShot ( 1 File ( "m/86.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 16 PlayOneShot ( 1 File ( "m/87.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 17 PlayOneShot ( 1 File ( "m/88.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 18 PlayOneShot ( 1 File ( "m/89.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 31 PlayOneShot ( 1 File ( "up/1.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 32 PlayOneShot ( 1 File ( "up/2.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 33 PlayOneShot ( 1 File ( "up/3.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 41 PlayOneShot ( 1 File ( "dn/1.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 42 PlayOneShot ( 1 File ( "dn/2.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 43 PlayOneShot ( 1 File ( "dn/3.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+            ) )
+        )
+    )
+)
+)";
+
+void voice_checks() {
+    using namespace openrts;
+    check(simulation::savpe_name_key("о.п. Калачёво") == "kalachevo" && simulation::savpe_name_key("Калачево") == "kalachevo",
+          "a name's key: the halt's mark off, ё as е, in Latin letters");
+    check(simulation::savpe_name_key("о.п. 343 км") == "343km" && simulation::savpe_name_key("343км") == "343km",
+          "a kilometre's halt");
+    check(simulation::savpe_name_key("Пл.140км.") == "140km" && simulation::savpe_name_key("pl_140_km") == "140km",
+          "a platform's mark either way");
+    check(simulation::savpe_name_key("Москва-Сорт-Киевская") == "moskvasortkievskaja", "words joined");
+    check(simulation::savpe_names_agree("matveev", "matveevskaja") && simulation::savpe_names_agree("bekasovo1", "bekasovo") &&
+              !simulation::savpe_names_agree("140km", "167km") && !simulation::savpe_names_agree("nara", "latysh") &&
+              !simulation::savpe_names_agree("kaluga1", "kaluga2") && !simulation::savpe_names_agree("", "nara"),
+          "names agreeing: the script's short names, not other numbers");
+
+    const auto parsed = formats::parse_sound_script(votes_script);
+    check(parsed.ok(), "the votes' script parses");
+    const auto lines = simulation::savpe_voice_lines(parsed);
+    check(lines.size() == 2, "two lines");
+    if (lines.size() != 2) return;
+    // Нара at 10.0 km: 6001 and 6003 say "nara" there, 6005 (a stop out) "latysh".
+    const auto& moscow = lines[0];
+    const auto nara = std::find_if(moscow.points.begin(), moscow.points.end(),
+                                   [](const auto& p) { return p.km == 10.0f && p.name == "m/nara.wav"; });
+    check(nara != moscow.points.end() && nara->weight == 2, "the same phrase at the same km: its trains counted");
+    std::vector<simulation::SavpeStop> stops(4);
+    const char* names[] = {"Нара", "Латышская", "Пл. 13 км", "Ворсино"};
+    const float kms[] = {10.0f, 12.05f, 13.0f, 14.6f};
+    for (std::size_t i = 0; i < 4; ++i) {
+        stops[i].name = names[i];
+        stops[i].km = kms[i];
+    }
+    check(simulation::match_savpe_voices(stops, lines) == 0, "line 20 by its names");
+    check(stops[0].voice == "m/nara.wav" && stops[1].voice == "m/latysh.wav",
+          "each stop the name most trains give it, not the one a train a stop out does");
+    check(stops[2].voice.empty() && stops[2].approach == std::vector<std::string>{"m/88.wav"} && stops[2].arrival.empty(),
+          "a stop of a numbered train's alone: its leaving phrase; not its arrival one, the train ends there, the route goes on");
+    check(!stops[3].voiced(), "no voice 0.6 km off by km, none by its name further");
+    check(stops[0].arrival.size() == 3 && stops[1].arrival.empty(),
+          "the arrival phrase of a train whose next stop is the route's (Латышская's trains end there)");
+    simulation::SavpeDevice device(stops, {1000.0, 3000.0, 4000.0, 6000.0}, &moscow);
+    check(device.departure_files(2) == std::vector<std::string>{"m/88.wav"}, "leaving for a stop of whole phrases: its phrase");
+    check(device.departure_files(1) == std::vector<std::string>{"m/sled.wav", "m/latysh.wav", "m/dver.wav"}, "leaving for one of parts");
+    // The route ending at the numbered train's last stop: its arrival phrase too.
+    auto ending = stops;
+    ending.pop_back();
+    simulation::match_savpe_voices(ending, lines);
+    check(ending[2].arrival == std::vector<std::string>{"m/89.wav"}, "the arrival phrase of a train ending where the route does");
+
+    // Files not installed (testers 2026-12-17: the Moscow line's names are
+    // not in every installation): a phrase missing one dropped, the parts
+    // there kept, a point left with nothing dropped.
+    auto there = lines;
+    simulation::savpe_keep_existing(there, [](const std::string& f) { return f != "m/dver.wav" && f != "m/86.wav" && f != "m/87.wav"; });
+    check(there[0].next == "m/sled.wav" && there[0].doors.empty() && !there[0].made_of_parts(), "a common phrase not installed dropped");
+    check(there[0].points.size() + 1 == moscow.points.size() &&
+              std::none_of(there[0].points.begin(), there[0].points.end(), [](const auto& p) { return p.approach.size() == 3; }),
+          "the leaving phrases with \"двери закрываются\" dropped, the numbered point at 10 km gone");
+    auto parts = stops;
+    check(simulation::match_savpe_voices(parts, there) == 0 && parts[1].voice == "m/latysh.wav" && parts[1].approach.empty(),
+          "the names there still fit");
+    simulation::SavpeDevice installed(parts, {1000.0, 3000.0, 4000.0, 6000.0}, &there[0]);
+    check(installed.departure_files(1) == std::vector<std::string>{"m/sled.wav", "m/latysh.wav"}, "leaving for Латышская: the parts installed");
+    // One file named by the stop (line 33's) is its name alone: taken
+    // whatever the train's next stop.
+    simulation::SavpeVoiceLine names_alone;
+    names_alone.route = 33;
+    names_alone.points = {{.km = 10.0f, .arrival = {"k/zenkovo.wav"}, .then_km = 12.0f}, {.km = 12.0f, .arrival = {"k/kalachevo.wav"}}};
+    std::vector<simulation::SavpeStop> kuzbass(3);
+    const char* kuzbass_names[] = {"Зеньково", "о.п. Калачёво", "о.п. Шарап"};
+    for (std::size_t i = 0; i < 3; ++i) {
+        kuzbass[i].name = kuzbass_names[i];
+        kuzbass[i].km = 10.0f + 2.0f * static_cast<float>(i);
+    }
+    check(simulation::match_savpe_voices(kuzbass, {names_alone}) == 0 && kuzbass[1].arrival == std::vector<std::string>{"k/kalachevo.wav"},
+          "a stop's name alone: its arrival phrase though its train ends there");
+
+    // Line 29 of numbered phrases: the trains of the route's way.
+    std::vector<simulation::SavpeStop> up(3);
+    for (std::size_t i = 0; i < 3; ++i) {
+        up[i].name = std::string("X") + static_cast<char>('a' + i);
+        up[i].km = 50.0f + 2.0f * static_cast<float>(i);
+    }
+    check(simulation::match_savpe_voices(up, lines) == 1, "numbered phrases: three stops near them fit");
+    check(up[1].arrival == std::vector<std::string>{"up/2.wav"}, "the phrase of the trains going the route's way");
+    // A train's next stop the route goes by: its arrival phrase not taken
+    // (testers 2026-12-17: "Переделкино, следующая Лесной Городок").
+    std::vector<simulation::SavpeStop> by = {up[0], up[2]};
+    check(simulation::match_savpe_voices(by, lines) == 1 && by[0].arrival.empty() && by[1].arrival == std::vector<std::string>{"up/3.wav"},
+          "the trains stop at Xb, the route does not: no arrival phrase at Xa; at the last, the trains' last");
+    // Two stops near numbered phrases among more: another line's km by chance.
+    std::vector<simulation::SavpeStop> other(5);
+    for (std::size_t i = 0; i < 5; ++i) {
+        other[i].name = std::string("Y") + static_cast<char>('a' + i);
+        other[i].km = 48.0f + 2.0f * static_cast<float>(i) + (i == 1 || i == 2 ? 0.0f : 0.9f);
+    }
+    check(simulation::match_savpe_voices(other, lines) == -1, "two stops of five near numbered phrases: not that line");
+}
+
+// Own voices: sound files named by the stops (docs/savpe.md, "Own voices").
+void own_voice_checks() {
+    using namespace openrts::simulation;
+    const std::string d = "SOUND/OPENRTS/SAVPE/route/";
+    SavpeOwnVoices own;
+    savpe_add_own_voices(own, {d + "Нара.wav", d + "слНара.wav", d + "Следующая.wav", d + "двери закрываются.ogg", d + "конечная.wav",
+                               d + "Добро пожаловать.wav", d + "readme.txt", d + "Слюдянка.wav", d + "Москва-Сорт.mp3"});
+    check(own.phrases.next == d + "Следующая.wav" && own.phrases.doors == d + "двери закрываются.ogg" && own.phrases.terminus == d + "конечная.wav" &&
+              own.phrases.welcome == d + "Добро пожаловать.wav" && own.phrases.all_stops.empty(),
+          "the common phrases by their names");
+    check(own.files.size() == 4, "the stops' files, a text file aside");
+    SavpeOwnVoices later = own;
+    savpe_add_own_voices(later, {"ROUTES/r/SOUND/SAVPE/нара.ogg"});
+    check(later.files.size() == 4 && later.files[0].second == "ROUTES/r/SOUND/SAVPE/нара.ogg", "a later folder's file of the same name wins");
+    std::vector<SavpeStop> stops(4);
+    const char* names[] = {"Нара", "Слюдянка", "о.п. Новая", "Москва-Сорт-Киевская"};
+    for (std::size_t i = 0; i < 4; ++i) {
+        stops[i].name = names[i];
+        stops[i].approach = {"m/sled.wav", "m/x.wav", "m/dver.wav"}; // the installed voice it had
+    }
+    check(savpe_apply_own_voices(stops, own) == 3, "three stops voiced by own files");
+    check(stops[0].own && stops[0].voice == d + "Нара.wav" && stops[0].approach == std::vector<std::string>{d + "слНара.wav"},
+          "a stop's name and its whole departure phrase");
+    check(stops[1].voice == d + "Слюдянка.wav" && stops[1].approach.empty(), "a name beginning with \"сл\" is a name");
+    check(!stops[2].own && stops[2].approach.size() == 3, "no own file: the installed voice kept");
+    check(stops[3].voice == d + "Москва-Сорт.mp3", "a file named by the beginning of a stop's name");
+    SavpePhrases phrases;
+    phrases.next = own.phrases.next;
+    phrases.doors = own.phrases.doors;
+    phrases.terminus = own.phrases.terminus;
+    phrases.welcome = own.phrases.welcome;
+    stops.erase(stops.begin() + 2);
+    SavpeDevice device(stops, {1000.0, 3000.0, 6000.0}, phrases);
+    check(device.departure_files(0) == std::vector<std::string>{d + "слНара.wav"}, "leaving for Нара: its own whole phrase");
+    check(device.departure_files(1) == std::vector<std::string>{d + "Следующая.wav", d + "Слюдянка.wav", d + "двери закрываются.ogg"},
+          "leaving for Слюдянка: следующая, the name, двери закрываются");
+    check(device.arrival_files(0) == std::vector<std::string>{d + "Нара.wav", d + "Следующая.wav", d + "Слюдянка.wav"},
+          "arriving at Нара: its name, следующая, the next");
+    check(device.arrival_files(2) == std::vector<std::string>{d + "Москва-Сорт.mp3", d + "конечная.wav"}, "the last: its name, конечная");
+    check(device.welcome_files() == std::vector<std::string>{d + "Добро пожаловать.wav", d + "Москва-Сорт.mp3"}, "the welcome");
+    check(savpe_voice_file_name("о.п. Новая") == "Новая.wav" && savpe_voice_file_name("Пл.140км.") == "140км.wav" &&
+              savpe_voice_file_name("Москва-Сорт.") == "Москва-Сорт.wav",
+          "the file a stop's voice is looked for under");
+    check(savpe_own_voice_folders("Kievskij_hod_RTS") ==
+              std::vector<std::string>{"SOUND/OPENRTS/SAVPE", "ROUTES/Kievskij_hod_RTS/SOUND/SAVPE", "SOUND/OPENRTS/SAVPE/Kievskij_hod_RTS"},
+          "the own voices' folders");
+}
+
 int main() {
     using namespace openrts;
     const auto parsed = formats::parse_sound_script(script);
@@ -356,22 +600,31 @@ int main() {
                   && kuzbass.points[0].arrival == std::vector<std::string>{"k/zenkovo.wav"} && kuzbass.points[0].name.empty(),
               "its stop: the phrases as they are");
     }
-    // The stops: the line with most of them near its points, by km.
+    // The stops: the line with most of them agreeing by name near its points.
     std::vector<simulation::SavpeStop> stops(3);
+    stops[0].name = "Матвеевская";
     stops[0].km = 6.3f;
+    stops[1].name = "Очаково";
     stops[1].km = 7.95f;
+    stops[2].name = "Солнечная";
     stops[2].km = 12.0f; // none near
     const int line = simulation::match_savpe_voices(stops, lines);
     check(line == 0, "line 20 fits the stops");
-    check(stops[0].voice == "m/matveev.wav" && stops[1].voice == "m/ochakovo.wav" && stops[2].arrival.empty(),
-          "each stop its voice within 0.3 km, none further");
+    check(stops[0].voice == "m/matveev.wav" && stops[1].voice == "m/ochakovo.wav" && !stops[2].voiced(),
+          "each stop its voice by its name, none for one without");
+    check(stops[1].next == "m/sled.wav" && stops[1].doors == "m/dver.wav", "a stop's \"следующая\" and doors in the voice of its name");
     std::vector<simulation::SavpeStop> one(1);
+    one[0].name = "Зеньково";
     one[0].km = 344.3f;
     check(simulation::match_savpe_voices(one, lines) == -1, "a single stop fits no line (two at least)");
+    check(simulation::savpe_announcement_codes(parsed) == std::vector<std::uint32_t>{100, 101, 102, 103, 104, 201, 202},
+          "the codes of the stops' announcements");
     device_checks();
     panel_checks();
     itp_checks();
     timetable_checks();
+    voice_checks();
+    own_voice_checks();
     if (failures == 0) std::cout << "savpe: ok" << std::endl;
     return failures == 0 ? 0 : 1;
 }

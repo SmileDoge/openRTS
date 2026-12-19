@@ -119,6 +119,13 @@ openrts_configure_target(openrts_car_registry_test)
 target_link_libraries(openrts_car_registry_test PRIVATE openrts_simulation)
 add_test(NAME openrts.car_registry COMMAND openrts_car_registry_test)
 
+# A car's data by its description (docs/mods-api.md §6.5): read by a path,
+# set for one car alone on its own copy, which its train reads.
+add_executable(openrts_car_data_test car_data_test.cpp)
+openrts_configure_target(openrts_car_data_test)
+target_link_libraries(openrts_car_data_test PRIVATE openrts_simulation)
+add_test(NAME openrts.car_data COMMAND openrts_car_data_test)
+
 add_executable(openrts_scene_test scene_test.cpp)
 openrts_configure_target(openrts_scene_test)
 target_link_libraries(openrts_scene_test PRIVATE openrts_scene openrts_simulation openrts_text)
@@ -264,6 +271,7 @@ add_test(NAME openrts.net_v2 COMMAND openrts_net_v2_test)
 add_executable(openrts_server_test server_test.cpp)
 openrts_configure_target(openrts_server_test)
 target_link_libraries(openrts_server_test PRIVATE openrts_server ZLIB::ZLIB)
+target_compile_definitions(openrts_server_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME openrts.server COMMAND openrts_server_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.server_kuban COMMAND openrts_server_test "${OPENRTS_TEST_ROOT}")
@@ -430,6 +438,12 @@ openrts_configure_target(openrts_tape_test)
 target_link_libraries(openrts_tape_test PRIVATE openrts_simulation)
 add_test(NAME openrts.tape COMMAND openrts_tape_test)
 
+# The tape read back (tape/): its brake journal, profile, analysis and rules, table and CSV.
+add_executable(openrts_tape_analysis_test tape_analysis_test.cpp)
+openrts_configure_target(openrts_tape_analysis_test)
+target_link_libraries(openrts_tape_analysis_test PRIVATE openrts_tape openrts_text)
+add_test(NAME openrts.tape_analysis COMMAND openrts_tape_analysis_test)
+
 # Trains with legacy DLLs under the realistic air: the DLL's valve, openRTS's
 # valve over Brakes.dll (the DLL controller on outputs made by the test).
 add_executable(openrts_dll_air_test dll_air_test.cpp)
@@ -524,6 +538,97 @@ if(TARGET openrts_diagram_ui)
     add_test(NAME openrts.diagram COMMAND openrts_diagram_test)
 endif()
 
+# The diagram's builder: synthetic stations, edits, parks; with content,
+# Краснодар-1 and every station of Kuban and Uspensk (stage 1a).
+if(TARGET openrts_diagram AND TARGET openrts_signalling_derive)
+    add_executable(openrts_diagram_builder_test diagram_builder_test.cpp)
+    openrts_configure_target(openrts_diagram_builder_test)
+    target_link_libraries(openrts_diagram_builder_test PRIVATE openrts_diagram openrts_signalling_derive openrts_simulation openrts_formats
+                                                               openrts_core openrts_text)
+    add_test(NAME openrts.diagram_builder COMMAND openrts_diagram_builder_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.diagram_builder COMMAND openrts_diagram_builder_test "${OPENRTS_TEST_ROOT}")
+    endif()
+endif()
+
+# The timetables' library (timetables/, docs/timetables.md): the file, the
+# train model and its running times, the conflicts, the forecast, a made
+# timetable; with a game folder, the timetable read from Kuban's scenarios.
+add_executable(openrts_timetables_test timetables_test.cpp)
+openrts_configure_target(openrts_timetables_test)
+target_link_libraries(openrts_timetables_test PRIVATE openrts_timetables openrts_timetables_rts openrts_core openrts_text)
+add_test(NAME openrts.timetables COMMAND openrts_timetables_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.timetables COMMAND openrts_timetables_test "${OPENRTS_TEST_ROOT}")
+endif()
+
+# The interlocking on the simulator's line (signalling/): routes, refusals,
+# time delays, responsible commands, the canonical form and its hash, the
+# session's mirror, snapshots; and the recordings of simulator sessions kept
+# as regression tests (tests/data/signalling, docs/signalling-recordings.md).
+if(TARGET openrts_signalling_sim)
+    add_executable(openrts_signalling_test signalling_test.cpp)
+    openrts_configure_target(openrts_signalling_test)
+    target_link_libraries(openrts_signalling_test PRIVATE openrts_signalling_sim openrts_text)
+    target_compile_definitions(openrts_signalling_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling COMMAND openrts_signalling_test)
+    add_executable(openrts_signalling_replay signalling_replay_test.cpp)
+    openrts_configure_target(openrts_signalling_replay)
+    target_link_libraries(openrts_signalling_replay PRIVATE openrts_signalling_sim openrts_text)
+    target_compile_definitions(openrts_signalling_replay PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_replay COMMAND openrts_signalling_replay)
+    # A server's line and its consoles over a wire, in one process: the
+    # seats, the mirrors against the server's state, the wire's faults.
+    add_executable(openrts_signalling_net_test signalling_net_test.cpp)
+    openrts_configure_target(openrts_signalling_net_test)
+    target_link_libraries(openrts_signalling_net_test PRIVATE openrts_signalling_sim openrts_text)
+    target_compile_definitions(openrts_signalling_net_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_net COMMAND openrts_signalling_net_test)
+    add_executable(openrts_signalling_graph_test signalling_graph_test.cpp)
+    openrts_configure_target(openrts_signalling_graph_test)
+    target_link_libraries(openrts_signalling_graph_test PRIVATE openrts_signalling_sim openrts_text)
+    target_compile_definitions(openrts_signalling_graph_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_graph COMMAND openrts_signalling_graph_test)
+endif()
+
+# A console's bells (dispatch/sounds.hpp): when the approach bell and the
+# selector's calls ring, what they sound like, the setting's text.
+if(TARGET openrts_dispatch)
+    # ... and the АРМ's player of them (arm/src/sound.cpp), mixed without a device.
+    add_executable(openrts_signalling_sound_test signalling_sound_test.cpp "${PROJECT_SOURCE_DIR}/arm/src/sound.cpp")
+    openrts_configure_target(openrts_signalling_sound_test)
+    target_include_directories(openrts_signalling_sound_test PRIVATE "${PROJECT_SOURCE_DIR}/arm/src")
+    target_link_libraries(openrts_signalling_sound_test PRIVATE openrts_dispatch openrts_signalling_sim openrts_audio openrts_text)
+    target_compile_definitions(openrts_signalling_sound_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_sound COMMAND openrts_signalling_sound_test)
+endif()
+
+# The interlocking's infrastructure of a real route (stage 1): a station and a
+# stretch written as the derivation gives them, built, its routes found, a
+# route set and used; with a game folder, Kuban whole. `--report <game>`
+# prints a route's numbers.
+if(TARGET openrts_signalling_route)
+    add_executable(openrts_signalling_route_test signalling_route_test.cpp)
+    openrts_configure_target(openrts_signalling_route_test)
+    target_link_libraries(openrts_signalling_route_test PRIVATE openrts_signalling_route openrts_signalling_sim openrts_timetables openrts_simulation openrts_formats openrts_core openrts_text)
+    add_test(NAME openrts.signalling_route COMMAND openrts_signalling_route_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.signalling_route COMMAND openrts_signalling_route_test "${OPENRTS_TEST_ROOT}")
+    endif()
+endif()
+# The interlocking on the server's own route (--signalling-route,
+# server/src/signalling_route_host.cpp) on Kuban: a reception asked at the
+# server's console, a TRAFFIC train running in by it, the switches thrown in
+# the game.
+if(TARGET openrts_signalling_route AND TARGET openrts_server)
+    add_executable(openrts_signalling_server_test signalling_server_test.cpp)
+    openrts_configure_target(openrts_signalling_server_test)
+    target_link_libraries(openrts_signalling_server_test PRIVATE openrts_server openrts_signalling_route openrts_signalling_sim openrts_simulation openrts_formats openrts_core openrts_text)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.signalling_server COMMAND openrts_signalling_server_test "${OPENRTS_TEST_ROOT}")
+    endif()
+endif()
+
 # The legacy DLL host end to end with its fake locomotive DLL (no RTS content needed).
 if(TARGET openrts_dllhost32)
     add_executable(openrts_dllhost_test dllhost_test.cpp)
@@ -583,6 +688,12 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.dll_ed4m_rear_doors COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll consist "ED4M-0050 4vag"
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/ed4m_rear_doors.script" --seconds 11)
+    # The ED4M's ЭПТ on openRTS's cab brakes: its «НМ» and «ТМ» cocks shut
+    # (the valve off the pipe) the handle still applies and holds it; VI
+    # applies it too (testers 2026-12-17).
+    add_test(NAME openrts.content.dll_ed4m_ept_cocks COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll consist "ED4M-0383 4 vag" --brakes openrts
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/ed4m_ept_cocks.script")
     add_test(NAME openrts.content.dll_er9p_turned_doors COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_ER9P-218 mdd_ER9P_01! mdd_ER9P_02! mdd_ER9P_08 mdd_ER9P_09
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/er9p_turned_doors.script" --seconds 11)
@@ -633,7 +744,27 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     # The САВПЭ's stops on Novokuznetsk (Prokopyevsk p.3 pass.): 14
     # platforms, each voiced from line 33 of Usavp.sms.
     add_test(NAME openrts.content.savpe_novokuznetsk COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Novokuznetsk x "#30" --savpe)
-    set_tests_properties(openrts.content.savpe_novokuznetsk PROPERTIES PASS_REGULAR_EXPRESSION "14 stops, 14 voiced \\(line 33\\)")
+    set_tests_properties(openrts.content.savpe_novokuznetsk PROPERTIES PASS_REGULAR_EXPRESSION "14 stops, 14 voiced \\(line 33\\)"
+        FAIL_REGULAR_EXPRESSION " [1-9][0-9]* files missing")
+    # The device along that path: every announcement's files there.
+    add_test(NAME openrts.content.savpe_novokuznetsk_heard COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Novokuznetsk x "#30" --savpe)
+    set_tests_properties(openrts.content.savpe_novokuznetsk_heard PROPERTIES PASS_REGULAR_EXPRESSION "heard: [1-9][0-9]* announcements, [0-9]+ silent, 0 files missing")
+    # The Moscow line (testers 2026-12-17): voiced from the files installed
+    # (this installation has none of its name files, only the trains'
+    # numbered phrases), none missing; Нара with a leaving and an arriving
+    # phrase; and a route of another line not voiced by chance (Зерново by
+    # Kuzbass's).
+    add_test(NAME openrts.content.savpe_moscow_installed COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Kievskij_hod_RTS x "#12" --savpe)
+    set_tests_properties(openrts.content.savpe_moscow_installed PROPERTIES PASS_REGULAR_EXPRESSION "39 stops, 3[0-9] voiced \\(line 20\\)"
+        FAIL_REGULAR_EXPRESSION " [1-9][0-9]* files missing")
+    add_test(NAME openrts.content.savpe_moscow_heard COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Kievskij_hod_RTS x "#12" --savpe)
+    set_tests_properties(openrts.content.savpe_moscow_heard PROPERTIES
+        PASS_REGULAR_EXPRESSION "heard: [1-9][0-9]* announcements, [0-9]+ silent, 0 files missing")
+    add_test(NAME openrts.content.savpe_moscow_nara COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Kievskij_hod_RTS x "#12" --savpe)
+    set_tests_properties(openrts.content.savpe_moscow_nara PROPERTIES
+        PASS_REGULAR_EXPRESSION "Нара +station +at +[0-9]+ m, platform +[0-9]+ m, km +[0-9.]+  name \\[[a-z0-9_.]*\\] approach \\[[a-z0-9][a-z0-9_./+ ]*\\] arrival \\[[a-z0-9]")
+    add_test(NAME openrts.content.savpe_no_chance_line COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Kievskij_hod_RTS x "#7" --savpe)
+    set_tests_properties(openrts.content.savpe_no_chance_line PROPERTIES PASS_REGULAR_EXPRESSION "12 stops, 0 voiced \\(line -1\\)")
     add_test(NAME openrts.content.ep2d_saut_permitted COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP2D-0002 mdd_EP2D_LP_01 --start on --seconds 14
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_saut_permitted.script" --klub openrts)
@@ -700,6 +831,11 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.recorder_vl80_kpd_own COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_VL80cm-3001 mdd_VL80cm-3001a mdd_VL80cm-3001b --start on --seconds 31
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/recorder_no_brakes_dll.script" --klub openrts --brakes openrts --brakes-dll none)
+    # The ЧС7 started on runs on: the УКБМ powered at the start in the driver's
+    # section alone (the second's vented the pipe after 12 s, 2026-12-19).
+    add_test(NAME openrts.content.chs7_started_on_runs COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll consist "CHS7-187" --start on --seconds 46
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/chs7_started_on_runs.script" --klub openrts --brakes openrts --numbers books --brakes-dll none)
     # The ВЛ10's compressor on openRTS's brakes: none under 25 kV AC (a DC
     # engine), its governor under 3 kV DC (testers 2026-11-23).
     foreach(kind ac dc)
@@ -809,6 +945,42 @@ openrts_copy_wgpu_runtime(openrts_console_place_test)
 target_link_libraries(openrts_console_place_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.console_place COMMAND openrts_console_place_test)
 
+# The server's car data on a player's own trains (viewer/src/game_mods_world.cpp).
+add_executable(openrts_game_car_data_test game_car_data_test.cpp)
+openrts_configure_target(openrts_game_car_data_test)
+openrts_copy_wgpu_runtime(openrts_game_car_data_test)
+target_link_libraries(openrts_game_car_data_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.game_car_data COMMAND openrts_game_car_data_test)
+
+# A train's cars made ready before the train is built (mods/train_spawn.hpp):
+# the server's way and single player's give the same train for the same mod
+# and the same draft.
+add_executable(openrts_train_spawn_test train_spawn_test.cpp)
+openrts_configure_target(openrts_train_spawn_test)
+openrts_copy_wgpu_runtime(openrts_train_spawn_test)
+target_link_libraries(openrts_train_spawn_test PRIVATE openrts_viewer_core openrts_server openrts_mods openrts_mods_engine)
+add_test(NAME openrts.train_spawn COMMAND openrts_train_spawn_test)
+
+# The budgets of openRTS's own Luau scripts (distributors, displays, track
+# formulas): operations, not real time; what they compute is the same with
+# the usual budgets and with none. `--dump <file>` writes it as exact numbers.
+add_executable(openrts_script_budget_test script_budget_test.cpp ../viewer/src/display_canvas.cpp ../viewer/src/display_script.cpp)
+openrts_configure_target(openrts_script_budget_test)
+target_link_libraries(openrts_script_budget_test PRIVATE openrts_simulation openrts_track openrts_formats openrts_script openrts_text)
+target_compile_definitions(openrts_script_budget_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME openrts.script_budget COMMAND openrts_script_budget_test)
+
+# Native modules of mods (docs/mods-api.md, "Native modules"): the SDK's
+# example module, pure C, built here as a mod author would build it, and
+# loaded through the mods host with every rule that keeps a program out.
+add_subdirectory("${PROJECT_SOURCE_DIR}/sdk/native/examples/hello" "${CMAKE_BINARY_DIR}/sdk-native-hello")
+add_executable(openrts_native_module_test native_module_test.cpp)
+openrts_configure_target(openrts_native_module_test)
+target_link_libraries(openrts_native_module_test PRIVATE openrts_mods openrts_core openrts_text)
+target_compile_definitions(openrts_native_module_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_dependencies(openrts_native_module_test openrts_native_hello)
+add_test(NAME openrts.native_module COMMAND openrts_native_module_test "$<TARGET_FILE:openrts_native_hello>")
+
 # The handover's state into the train that took the cars in (net_session.cpp).
 add_executable(openrts_handover_merge_test handover_merge_test.cpp)
 openrts_configure_target(openrts_handover_merge_test)
@@ -879,7 +1051,7 @@ add_executable(openrts_zds_rts_route_test zds_rts_route_test.cpp ${CMAKE_SOURCE_
                ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/scenery.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/lamps.cpp
                ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/signal_set.cpp ${CMAKE_SOURCE_DIR}/tools/zds-convert/src/electrification.cpp)
 openrts_configure_target(openrts_zds_rts_route_test)
-target_link_libraries(openrts_zds_rts_route_test PRIVATE openrts_simulation openrts_formats openrts_core glm::glm ZLIB::ZLIB)
+target_link_libraries(openrts_zds_rts_route_test PRIVATE openrts_simulation openrts_formats openrts_core openrts_track glm::glm ZLIB::ZLIB)
 add_test(NAME openrts.zds_rts_route COMMAND openrts_zds_rts_route_test)
 
 # The map editor's shell: a point in the game panel, the target's steady
@@ -895,6 +1067,24 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_world_test PRIVATE openrts_editor openrts_project openrts_assets openrts_scene openrts_core)
     target_include_directories(openrts_editor_world_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_world COMMAND openrts_editor_world_test)
+    # Its terrain tools (docs/editor.md 3.3): brushes, undo, heightmaps.
+    add_executable(openrts_editor_terrain_test editor_terrain_test.cpp)
+    openrts_configure_target(openrts_editor_terrain_test)
+    target_link_libraries(openrts_editor_terrain_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_terrain_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_terrain COMMAND openrts_editor_terrain_test)
+    # Its track laying (docs/editor.md stage 4, part 2): pieces, the magnet, drawing, joints.
+    add_executable(openrts_editor_track_test editor_track_test.cpp)
+    openrts_configure_target(openrts_editor_track_test)
+    target_link_libraries(openrts_editor_track_test PRIVATE openrts_editor openrts_track openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_track_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_track COMMAND openrts_editor_track_test)
+    # Its map overlays (docs/editor.md 3.4): images, map tiles, their cache.
+    add_executable(openrts_editor_overlay_test editor_overlay_test.cpp)
+    openrts_configure_target(openrts_editor_overlay_test)
+    target_link_libraries(openrts_editor_overlay_test PRIVATE openrts_editor openrts_project openrts_formats openrts_platform openrts_core)
+    target_include_directories(openrts_editor_overlay_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_overlay COMMAND openrts_editor_overlay_test)
 endif()
 
 add_executable(openrts_moving_cars_test moving_cars_test.cpp)
@@ -915,8 +1105,28 @@ endif()
 # openRTS's own terrain tile and the height sampler (docs/editor.md 3.2).
 add_executable(openrts_terrain_tile_test terrain_tile_test.cpp)
 openrts_configure_target(openrts_terrain_tile_test)
-target_link_libraries(openrts_terrain_tile_test PRIVATE openrts_assets openrts_formats openrts_core)
+target_link_libraries(openrts_terrain_tile_test PRIVATE openrts_renderer openrts_assets openrts_formats openrts_core)
 add_test(NAME openrts.terrain_tile COMMAND openrts_terrain_tile_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.terrain_tile COMMAND openrts_terrain_tile_test "${OPENRTS_TEST_ROOT}")
+endif()
+
+# The track's model (docs/editor.md stage 4): clothoids, alignments,
+# pieces, the components' files; the installed routes' track as the scene.
+add_executable(openrts_track_model_test track_model_test.cpp)
+openrts_configure_target(openrts_track_model_test)
+target_link_libraries(openrts_track_model_test PRIVATE openrts_track openrts_text)
+add_test(NAME openrts.track_model COMMAND openrts_track_model_test)
+add_executable(openrts_track_build_test track_build_test.cpp)
+openrts_configure_target(openrts_track_build_test)
+target_link_libraries(openrts_track_build_test PRIVATE openrts_track openrts_simulation openrts_formats)
+add_test(NAME openrts.track_build COMMAND openrts_track_build_test)
+add_executable(openrts_track_scene_test track_scene_test.cpp)
+openrts_configure_target(openrts_track_scene_test)
+target_link_libraries(openrts_track_scene_test PRIVATE openrts_track openrts_assets openrts_simulation openrts_formats openrts_core)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.track_scene COMMAND openrts_track_scene_test "${OPENRTS_TEST_ROOT}")
+endif()
 
 # The glTF importer (docs/editor.md 3.1): a small glTF made by the test.
 add_executable(openrts_gltf_import_test gltf_import_test.cpp)
@@ -956,3 +1166,15 @@ add_executable(openrts_file_time_test file_time_test.cpp)
 openrts_configure_target(openrts_file_time_test)
 target_include_directories(openrts_file_time_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
 add_test(NAME openrts.file_time COMMAND openrts_file_time_test)
+
+# Script mods, stage 1 (docs/mods-api.md, "the base"): manifests, where mods
+# are found, the host of each side and its sandbox, the SDK's examples
+# (it reads them from the sources). `openrts_mods_test --bench` measures.
+add_executable(openrts_mods_test mods_test.cpp)
+openrts_configure_target(openrts_mods_test)
+target_link_libraries(openrts_mods_test PRIVATE openrts_mods openrts_scene openrts_script openrts_text openrts_trainplugin)
+target_compile_definitions(openrts_mods_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME openrts.mods COMMAND openrts_mods_test)
+# Its misbehaving mods are timed (a 50 ms limit, a tick's 10 ms): alone, not
+# beside seven other tests on the CPU.
+set_tests_properties(openrts.mods PROPERTIES RUN_SERIAL TRUE)

@@ -330,7 +330,7 @@ EngExtended ( AuxLibraries ( AuxLibrary (
     }
 
     // Two cabs (the ЭП2К-025's ids): each cab's KLUB_*<n> and PB_*<n>, and
-    // the working one by its 367 in BR_367OPPOL (Brakes.dll's SwitchKLUB).
+    // the working one by its 367 in BR_367OPPOL (as Brakes.dll's КЛУБ finds it).
     {
         const auto text = "Wagon ( loco\n Type ( Engine )\n Mass ( 100t )\n" + common + R"()
 Engine ( loco Type ( Electric ) MaxPower ( 3000kW ) MaxForce ( 300kN ) )

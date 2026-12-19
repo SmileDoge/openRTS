@@ -12,7 +12,9 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <openrts/core/json5.hpp>
@@ -92,6 +94,67 @@ void describe(openrts::reflect::Type<Sample>& type) {
     type.property("twice", &Sample::twice);
     type.property("secret", &Sample::secret, &Sample::set_secret);
     type.renamed("count", "whole");
+}
+
+// A type with methods, events, a version and its migrations, a field kept
+// to the engine, fields sent over the network.
+struct Gate {
+    bool open = false;
+    float angle = 0.0f;
+    std::string title = "gate";
+    int slot = 0;
+    bool quick = false;
+
+    [[nodiscard]] double angle_at(const double share) const { return static_cast<double>(angle) * share; }
+    bool swing(const float degrees, const std::optional<bool> fast) {
+        if (degrees > 90.0f) return false;
+        angle = degrees;
+        open = degrees > 0.0f;
+        quick = fast.value_or(false);
+        return true;
+    }
+    void reset() noexcept {
+        angle = 0.0f;
+        open = false;
+    }
+};
+
+void describe(openrts::reflect::Type<Gate>& type) {
+    using namespace openrts::reflect;
+    type.name("Gate");
+    type.field("open", &Gate::open, {.replicated = true});
+    type.field("angle", &Gate::angle, {.replicated = true});
+    type.field("title", &Gate::title, {.replicated = true, .initial = true});
+    type.field("slot", &Gate::slot, {.internal = true});
+    type.field("quick", &Gate::quick);
+    type.method("angle_at", &Gate::angle_at, {.parameters = {"share"}});
+    type.method("swing", &Gate::swing, {.side = Side::server, .phase = Phase::command, .parameters = {"degrees", "fast"}});
+    type.method("reset", &Gate::reset, {.phase = Phase::command});
+    type.method("label", [](const Gate& gate, const std::string& prefix) { return prefix + gate.title; });
+    type.method("neighbours", {.side = Side::client, .signature = "() -> { Gate }"});
+    type.event("opened", {.side = Side::server, .signature = "(angle: number)"});
+    // Version 1 had "turn" in half degrees; version 2 named the gate "name".
+    type.version(3);
+    type.migrate(2, [](openrts::core::json5::Value& members) {
+        if (auto name = take_member(members, "name")) set_member(members, "title", std::move(*name));
+    });
+    type.migrate(1, [](openrts::core::json5::Value& members) {
+        if (!rename_member(members, "turn", "angle")) return;
+        for (auto& [name, value] : members.members) {
+            if (name == "angle" && value.is_number()) value.number *= 2.0;
+        }
+    });
+}
+
+// A wrong description: a step from a version the type never had.
+struct Wrong {
+    int value = 0;
+};
+void describe(openrts::reflect::Type<Wrong>& type) {
+    type.name("Wrong");
+    type.field("value", &Wrong::value);
+    type.version(2);
+    type.migrate(2, [](openrts::core::json5::Value&) {});
 }
 
 } // namespace sample
@@ -499,6 +562,130 @@ void car_components() {
     check(mass && mass->read_only && std::get<double>(mass->get(&cargo)) == 20000.0, "a read-only property: the load's mass");
 }
 
+// Methods, events, versions, the engine's own fields, the network's
+// (docs/scripting.md "The reflection").
+void methods_events_versions() {
+    using sample::Gate;
+    const auto& type = reflect::type_of<Gate>();
+    check(type.methods.size() == 5 && type.events.size() == 1 && type.version == 3, "Gate: 5 methods, an event, version 3");
+
+    // A method by values.
+    Gate gate;
+    gate.angle = 40.0f;
+    const auto* angle_at = type.find_method("angle_at");
+    Value result;
+    const Value half[] = {Value{0.5}};
+    check(angle_at && angle_at->call && angle_at->phase == reflect::Phase::read && angle_at->side == reflect::Side::both, "angle_at: read, both sides");
+    check(angle_at && angle_at->call(&gate, half, result) && std::get<double>(result) == 20.0, "angle_at(0.5) = 20");
+    check(angle_at && angle_at->signature == "(share: number) -> number", "its signature: " + (angle_at ? angle_at->signature : ""));
+    const Value text[] = {Value{std::string("far")}};
+    check(angle_at && !angle_at->call(&gate, text, result), "a text for a number: not called");
+    check(angle_at && !angle_at->call(&gate, {}, result), "an argument left out: not called");
+
+    const auto* swing = type.find_method("swing");
+    check(swing && swing->phase == reflect::Phase::command && swing->side == reflect::Side::server, "swing: a command of the server");
+    check(swing && swing->signature == "(degrees: number, fast: boolean?) -> boolean", "its signature: " + (swing ? swing->signature : ""));
+    const Value one[] = {Value{30.0}};
+    check(swing && swing->call(&gate, one, result) && std::get<bool>(result) && gate.angle == 30.0f && gate.open && !gate.quick,
+          "swing(30): the optional one left out");
+    const Value two[] = {Value{60.0}, Value{true}};
+    check(swing && swing->call(&gate, two, result) && gate.angle == 60.0f && gate.quick, "swing(60, true)");
+    const Value far[] = {Value{120.0}};
+    check(swing && swing->call(&gate, far, result) && !std::get<bool>(result) && gate.angle == 60.0f, "swing(120): its own false");
+    const Value three[] = {Value{1.0}, Value{true}, Value{2.0}};
+    check(swing && !swing->call(&gate, three, result), "too many arguments: not called");
+
+    const auto* reset = type.find_method("reset");
+    check(reset && !reset->returns && reset->call(&gate, {}, result) && gate.angle == 0.0f && std::holds_alternative<std::monostate>(result),
+          "reset(): nothing given back");
+    const auto* label = type.find_method("label");
+    gate.title = "north";
+    const Value prefix[] = {Value{std::string("the ")}};
+    check(label && label->call(&gate, prefix, result) && std::get<std::string>(result) == "the north", "a lambda with the object first");
+    check(label && label->parameters.size() == 1 && label->parameters[0].name == "a1", "a parameter not named: a1");
+
+    // One the host binds: described, not callable by values.
+    const auto* neighbours = type.find_method("neighbours");
+    check(neighbours && !neighbours->call && neighbours->side == reflect::Side::client && neighbours->signature == "() -> { Gate }",
+          "a host-bound method: its side and signature");
+    check(!type.find_method("open") && !type.find_method("Swing"), "a field is no method; names as described");
+    const auto* opened = type.find_event("opened");
+    check(opened && opened->side == reflect::Side::server && opened->signature == "(angle: number)" && !type.find_event("closed"), "the event");
+
+    // The version: written first, the members after.
+    gate = Gate{};
+    gate.angle = 12.5f;
+    const auto written = json5::write(reflect::to_json5(gate));
+    check(written.rfind("{ version: 3,", 0) == 0 || contains(written.substr(0, 24), "version: 3"), "the version written first: " + written);
+    check(json5::write(reflect::to_json5(sample::Nested{})).find("version") == std::string::npos, "a type of version 1 writes none");
+
+    // An old file: version 1 (none written) with "turn" in half degrees and "name".
+    const auto read = [](const std::string& source, Gate& into, reflect::Reading& reading) {
+        const auto parsed = json5::parse(source);
+        check(parsed.ok(), "parsed: " + source);
+        if (parsed.ok()) reflect::from_json5(into, *parsed.value, reading);
+    };
+    {
+        Gate old;
+        reflect::Reading reading;
+        read(R"({ open: true, turn: 21, name: "south", slot: 4 })", old, reading);
+        check(reading.issues.empty(), "version 1 read with no issue");
+        check(old.open && old.angle == 42.0f && old.title == "south" && old.slot == 4, "version 1: both steps ran, in order");
+    }
+    {
+        Gate old;
+        reflect::Reading reading;
+        read(R"({ version: 2, angle: 21, name: "east" })", old, reading);
+        check(reading.issues.empty() && old.angle == 21.0f && old.title == "east", "version 2: the last step only");
+    }
+    {
+        Gate now;
+        reflect::Reading reading;
+        read(R"({ version: 3, angle: 21, title: "west", name: "kept out" })", now, reading);
+        check(now.angle == 21.0f && now.title == "west", "version 3: read as it is");
+        check(reading.issues.size() == 1 && any_contains(reading.issues, "name"), "version 3: 'name' is not known any more");
+    }
+    {
+        Gate newer;
+        reflect::Reading reading;
+        read(R"({ version: 9, angle: 5, hinge: "left" })", newer, reading);
+        check(newer.angle == 5.0f && any_contains(reading.issues, "version 9 is a newer openRTS's"), "a newer version: read what is known, told");
+    }
+    {
+        // The network's values are never migrated.
+        Gate live;
+        reflect::Reading reading{.live = true};
+        read(R"({ angle: 21, version: 1 })", live, reading);
+        check(reading.issues.empty() && live.angle == 21.0f, "live values: as they are");
+    }
+    {
+        const auto parsed = json5::parse(R"({ turn: 3 })");
+        auto members = *parsed.value;
+        check(reflect::stored_version(type, members) == 1, "no version: 1");
+        reflect::migrate(type, members, 1);
+        check(json5::write(members) == json5::write(*json5::parse(R"({ version: 3, angle: 6 })").value), "migrate(): " + json5::write(members));
+    }
+
+    // What the network sends: the replicated fields, the changed ones, the initial ones only whole.
+    gate = Gate{};
+    gate.angle = 7.0f;
+    const auto whole = reflect::replicated_to_json5(type, &gate, true, {});
+    check(whole.members.size() == 3 && whole.find("open") && whole.find("angle") && whole.find("title") && !whole.find("slot") && !whole.find("version"),
+          "the whole record: the replicated fields");
+    const auto part = reflect::replicated_to_json5(type, &gate, false, [&](const std::size_t member) { return type.members[member].name != "open"; });
+    check(part.members.size() == 1 && part.find("angle"), "a part: the changed ones, an initial one never again");
+    check(type.find("slot")->meta.internal && !type.find("angle")->meta.internal, "a field kept to the engine");
+
+    // A wrong description is told when first asked for.
+    bool thrown = false;
+    try {
+        (void)reflect::type_of<sample::Wrong>();
+    } catch (const std::logic_error& error) {
+        thrown = contains(error.what(), "Wrong");
+    }
+    check(thrown, "a step from a version never left: std::logic_error");
+}
+
 // Every label and unit the inspector would show has its Russian.
 void labels_in_russian() {
     std::set<std::string_view> known;
@@ -541,6 +728,7 @@ int main() {
     bad_files();
     many_objects();
     car_components();
+    methods_events_versions();
     labels_in_russian();
     if (failures == 0) std::cout << "scene: all checks passed\n";
     return failures == 0 ? 0 : 1;

@@ -278,6 +278,34 @@ void test_reservations() {
     check(!a.derailed() && !b.derailed(), "nobody derails");
 }
 
+// A path begun a metre or two ahead of the train (Track control's "Place
+// start point here", testers 2026-12-18): the train is on it, short of its
+// start, and its junctions are set from the first.
+void test_start_ahead() {
+    auto net = station();
+    Stock stock;
+    simulation::Train a(stock.cars());
+    std::string error;
+    check(a.place(*net, 1, 300.0, true, &error), "train placed: " + error);
+    simulation::Dispatcher dispatcher(*net);
+    PathPlan east{.name = "A", .start = {1, 302.0, true}, .points = {point(PlanPointKind::end, 4, 500.0, {{20, 1}})}};
+    auto route = simulation::build_route(*net, east);
+    check(route.ok(), "the route builds");
+    dispatcher.assign(a.id(), east, route);
+    const std::vector<const simulation::Train*> trains{&a};
+    dispatcher.update(trains);
+    const auto* p = dispatcher.progress(a.id());
+    check(p && p->on_route && p->front_leads && near(p->head, -2.0, 0.5), "2 m short of the path's start: on it, head -2 m");
+    check(net->junction(20)->selected == 1 && net->junction(20)->reservations.size() == 1, "the first junction is set for the path");
+    // Too far short of it: not its path yet.
+    simulation::Dispatcher later_dispatcher(*net);
+    PathPlan later{.name = "B", .start = {1, 500.0, true}, .points = {point(PlanPointKind::end, 4, 500.0, {{20, 0}})}};
+    auto later_route = simulation::build_route(*net, later);
+    later_dispatcher.assign(a.id(), later, later_route);
+    later_dispatcher.update(trains);
+    check(later_dispatcher.progress(a.id()) && !later_dispatcher.progress(a.id())->on_route, "200 m short of the start: not on the path");
+}
+
 // Traffic after RTS (docs/traffic.md): one body on its path, RTS's
 // controller choosing the acceleration.
 void test_traffic() {
@@ -595,6 +623,7 @@ int main() {
     auto net = station();
     test_routes(*net);
     test_reservations();
+    test_start_ahead();
     test_traffic();
     test_speed_limits();
     test_static();

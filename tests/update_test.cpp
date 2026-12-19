@@ -1,7 +1,10 @@
 // The start menu's updates (game/src/update): versions, GitHub's release
 // JSON, the release text's summary, and laying an archive over a folder (old
 // files renamed aside and deleted later, other files kept, a path leaving
-// the folder refused, nothing changed on a failure). No network.
+// the folder refused, nothing changed on a failure), a file not written told
+// as such, the room on a disk. No network.
+#include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -237,6 +240,58 @@ void own_packs(const fs::path& work) {
     check(!fs::exists(folder / "PACKS" / "openrts-thunder.zip.old"), "the old pack deleted at the next start");
 }
 
+// A file the update cannot write is told as such, its name and why, never as
+// a cancel (a player's full C: was "cancelled", 2026-12-19); the room an
+// update needs against its disk's free space.
+void writing(const fs::path& work) {
+    const auto lower = [](std::string text) {
+        for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    };
+    // A file where its folder should be: the archive cannot be made there.
+    write_file(work / "not_a_folder", "a file");
+    {
+        FileWriter out(work / "not_a_folder" / "openRTS-windows-x64-v9.9.9.zip");
+        check(!out.failure().empty(), "a file that cannot be made fails at once");
+        check(!out.write("x", 1) && !out.finish(), "and stays failed");
+        check(out.failure().find("not_a_folder") != std::string::npos && out.failure().find("openRTS-windows-x64-v9.9.9.zip") != std::string::npos,
+              "its failure names the file: " + out.failure());
+        check(lower(out.failure()).find("cancel") == std::string::npos, "and is no cancel: " + out.failure());
+    }
+    {
+        FileWriter out(work / "written.bin");
+        check(out.write("abc", 3) && out.write("", 0) && out.finish() && out.failure().empty(), "a file written");
+    }
+    check(read_file(work / "written.bin") == "abc", "with what was given");
+
+    // A full disk names its drive and the file; another failure the system's reason.
+    const auto drive = lower(fs::absolute(work).root_name().string());
+    const auto full = cannot_write(work / "x.zip", true, "");
+    check(!drive.empty() && lower(full).find(drive) != std::string::npos && full.find("x.zip") != std::string::npos,
+          "a full disk: its drive and the file: " + full);
+    const auto other = cannot_write(work / "x.zip", false, "Access is denied");
+    check(other.find("Access is denied") != std::string::npos && other.find("x.zip") != std::string::npos, "another reason as the system said: " + other);
+    check(full.find("Access is denied") == std::string::npos && full != other, "a full disk is told apart");
+
+    // The room: a byte fits; more than any disk has does not, on the work
+    // folder's drive (one disk: the archive and its files together).
+    check(!short_of_room(work, 1, work, 1), "a byte fits");
+    check(!short_of_room(work, 0, work, 0), "nothing to write fits");
+    constexpr std::uint64_t huge = std::uint64_t{1} << 60;
+    const auto room = short_of_room(work, huge, work, huge);
+    check(room && room->needed == 2 * huge + disk_reserve && room->available < room->needed, "one disk for both: their sum and the reserve");
+    if (room) {
+        check(lower(room->drive) == drive, "the drive named: " + room->drive);
+        const auto text = room_text(*room);
+        const auto mb = std::uint64_t{1} << 20;
+        check(text.find(std::to_string((room->needed + mb - 1) / mb)) != std::string::npos &&
+                  text.find(std::to_string(room->available / mb)) != std::string::npos && lower(text).find(drive) != std::string::npos,
+              "the text: MB needed, the drive, MB free: " + text);
+    }
+    const auto unpacked_only = short_of_room({}, 0, work, huge);
+    check(unpacked_only && unpacked_only->needed == huge + disk_reserve, "the files alone on the folder's disk");
+}
+
 void folders(const fs::path& work) {
     check(folder_writable(work), "the test folder is writable");
     write_file(work / "dev" / "CMakeCache.txt", "");
@@ -257,6 +312,7 @@ int main() {
     changelog();
     installing(work);
     own_packs(work);
+    writing(work);
     folders(work);
     fs::remove_all(work, error);
     if (failures == 0) std::cout << "update: all checks passed\n";

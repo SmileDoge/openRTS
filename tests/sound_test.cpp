@@ -12,6 +12,8 @@
 #include <vector>
 
 #include <openrts/audio/audio_engine.hpp>
+#include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 #include <filesystem>
 #include <span>
 #include <openrts/core/installation.hpp>
@@ -1789,6 +1791,110 @@ void test_doppler_and_echo() {
     check(near(audio::doppler_pitch(0.0f), 1.0f), "no Doppler shift standing");
     check(audio::doppler_pitch(-30.0f) > 1.08f && audio::doppler_pitch(30.0f) < 0.93f, "coming higher, going lower");
     check(near(audio::doppler_pitch(-1000.0f), audio::doppler_pitch(-90.0f)), "the speed is held within 90 m/s");
+
+    // The dead zone: nothing below 1 m/s, as it is from 3 m/s, and smooth
+    // between (no step at its edges: the pitch would jump there).
+    check(audio::doppler_dead_zone(0.0f) == 0.0f && audio::doppler_dead_zone(0.9f) == 0.0f && audio::doppler_dead_zone(-0.9f) == 0.0f,
+          "below 1 m/s no shift");
+    check(near(audio::doppler_dead_zone(3.0f), 3.0f) && near(audio::doppler_dead_zone(-12.0f), -12.0f), "from 3 m/s the speed as it is");
+    {
+        float last = 0.0f;
+        bool smooth = true;
+        for (int k = 0; k <= 4000; ++k) {
+            const float v = static_cast<float>(k) * 0.001f;
+            const float out = audio::doppler_dead_zone(v);
+            if (out < last - 1e-6f || out - last > 0.003f || std::abs(audio::doppler_dead_zone(-v) + out) > 1e-6f) smooth = false;
+            last = out;
+        }
+        check(smooth, "the dead zone grows smoothly with the speed, both ways alike");
+    }
+
+    // The shift from the simulation's velocities (testers 2026-12-19: a
+    // camera riding with the train heard its sounds waver, and a frame's
+    // noise was heard as a Doppler shift).
+    {
+        constexpr std::uint32_t r = 22050;
+        auto hum = std::make_shared<audio::AudioClip>();
+        hum->channels = 1;
+        hum->sample_rate = r;
+        hum->frames = r;
+        hum->samples.assign(r, 0.25f);
+        audio::AudioEngine engine({.device = false, .channels = 2, .sample_rate = r});
+        engine.set_doppler(true);
+        std::vector<float> mix(2 * r);
+        // A frame: the output's clock on by `frames` samples, then the voice set.
+        const auto factor_after = [&](audio::VoiceId voice, const glm::vec3& at, const std::uint32_t frames = 22050 / 30) {
+            engine.render(mix.data(), frames);
+            engine.set(voice, 1.0f, 1.0f, at);
+            return engine.doppler_of(voice);
+        };
+        const glm::vec3 train{0.0f, 0.0f, 25.0f}; // 25 m/s along +z (90 km/h)
+        // A man standing at the track's side, a car coming at him: at once
+        // its own shift (no glide up from none), higher.
+        engine.set_listener({10, 0, 0}, {0, 0, 1});
+        const auto coming = engine.play(hum, audio::VoicePlayback::loop, audio::VoiceSpace::positional);
+        engine.set_velocity(coming, train);
+        const float before = factor_after(coming, {0, 0, -200});
+        check(near(before, audio::doppler_pitch(-25.0f * 200.0f / std::sqrt(200.0f * 200.0f + 100.0f)), 1e-3f),
+              "a train coming: its shift at once, from its velocity");
+        // Past him: lower; abreast: none (its velocity across the line).
+        float past = 1.0f;
+        for (int k = 0; k < 20; ++k) past = factor_after(coming, {0, 0, 200});
+        check(past < 0.94f && before > 1.06f, "coming higher, going lower");
+        float abreast = 0.0f;
+        for (int k = 0; k < 20; ++k) abreast = factor_after(coming, {0, 0, 0});
+        check(near(abreast, 1.0f, 1e-4f), "abreast: no shift");
+        // The camera riding with the train (the view following it, F3): the
+        // train's sounds have none, however the camera sways about it.
+        engine.set_listener({3, 2, -20}, {0, 0, 1}, train);
+        float riding_min = 2.0f, riding_max = 0.0f;
+        for (int k = 0; k < 60; ++k) {
+            const float sway = 0.4f * std::sin(static_cast<float>(k) * 1.7f);
+            engine.set_listener({3.0f + sway, 2.0f, -20.0f + 0.833f * k}, {0, 0, 1}, train);
+            const float f = factor_after(coming, {0.0f, 0.0f, 0.833f * k});
+            riding_min = (std::min)(riding_min, f);
+            riding_max = (std::max)(riding_max, f);
+        }
+        check(near(riding_min, 1.0f, 1e-5f) && near(riding_max, 1.0f, 1e-5f), "a camera riding with the train: its sounds steady");
+        // In a curve the cars' headings differ by a few degrees: the
+        // velocities' difference along the line is within the dead zone.
+        {
+            const float turn = glm::radians(4.0f);
+            const glm::vec3 next{25.0f * std::sin(turn), 0.0f, 25.0f * std::cos(turn)};
+            engine.set_velocity(coming, next);
+            float curve = 0.0f;
+            for (int k = 0; k < 20; ++k) curve = factor_after(coming, {-1.0f, 0.0f, 15.0f});
+            check(near(curve, 1.0f, 1e-4f), "a curve's angle between the cars: no shift");
+            engine.set_velocity(coming, train);
+        }
+        // An oncoming train heard from a cab at 25 m/s: both speeds count.
+        engine.set_listener({0, 0, 0}, {0, 0, 1}, train);
+        const auto oncoming = engine.play(hum, audio::VoicePlayback::loop, audio::VoiceSpace::positional);
+        engine.set_velocity(oncoming, -train);
+        const float meeting = factor_after(oncoming, {4, 0, 300});
+        check(meeting > audio::doppler_pitch(-40.0f) && meeting < audio::doppler_pitch(-50.0f) * 1.001f, "an oncoming train: both speeds");
+        // The same velocities, however often and how irregularly set: the
+        // same shift (a frame's time does not count).
+        engine.set_listener({10, 0, 0}, {0, 0, 1});
+        const auto a = engine.play(hum, audio::VoicePlayback::loop, audio::VoiceSpace::positional);
+        engine.set_velocity(a, train);
+        float steady = 0.0f;
+        for (int k = 0; k < 40; ++k) steady = factor_after(a, {0, 0, -100}, k % 3 == 0 ? r / 240 : k % 3 == 1 ? r / 15 : 0);
+        check(near(steady, audio::doppler_pitch(-25.0f * 100.0f / std::sqrt(100.0f * 100.0f + 100.0f)), 1e-5f),
+              "the frames' times change nothing");
+        // A camera switched (off the train to a man standing): the shift
+        // goes to its new value at once, without a glide.
+        engine.set_listener({10, 0, -100}, {0, 0, 1}, train);
+        factor_after(a, {0, 0, -60});
+        engine.set_listener({10, 0, -100}, {0, 0, 1});
+        const float switched = factor_after(a, {0, 0, -60});
+        check(near(switched, audio::doppler_pitch(25.0f * 40.0f / std::sqrt(40.0f * 40.0f + 100.0f)), 1e-3f),
+              "a camera switched: the shift at once");
+        // Off: none.
+        engine.set_doppler(false);
+        check(factor_after(a, {0, 0, -60}) == 1.0f, "the Doppler effect off: none");
+        engine.render(mix.data(), r / 10);
+    }
 
     constexpr std::uint32_t rate = 22050;
     auto burst = std::make_shared<audio::AudioClip>();

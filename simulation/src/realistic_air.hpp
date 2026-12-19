@@ -101,6 +101,13 @@ struct AirCar {
     // saved: a second or two's.
     float direct_held = -1.0f;
     float direct_base{};
+    // I (testers 2026-12-18): the УР as it went there, the limit of the
+    // pipe at the engine last step; after it in II the pipe at the engine
+    // as I was left, the s since (< 0: none) and the УР then.
+    float direct_ur{};
+    float direct_cap{};
+    float after_pipe{}, after_ur{};
+    float after_held = -1.0f;
     float channel{};  // its ТЦ channel (DistributorState::channel)
     // The 265А-1 auto mode (auto_mode.hpp): the control line its 483 fills
     // (atm; < 0: the car not under the auto mode now) and the load its

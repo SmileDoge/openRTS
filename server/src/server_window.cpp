@@ -40,12 +40,14 @@
 #include <openrts/core/core.hpp>
 #include <openrts/core/user_data.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/mods/panel.hpp>
 #include <openrts/net/wire.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/renderer/renderer_capabilities.hpp>
 #include <openrts/server/console.hpp>
 #include <openrts/server/packet_dump.hpp>
 #include <openrts/server/server_log.hpp>
+#include <openrts/server/signalling_route_host.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/trackmap/track_map.hpp>
@@ -313,6 +315,9 @@ struct StartForm {
     bool record_voice = false; // SessionSettings::record_voice
     bool packet_dump = false;  // SessionSettings::packet_dump
     bool protocol2 = true;     // SessionSettings::protocol 2 (off: 1, RTS's)
+    char mods[512]{};          // SessionSettings::mods: the script mods' ids, by spaces
+    bool mods_watch = true;    // SessionSettings::mods_watch
+    bool native_modules = false; // SessionSettings::native_modules
     std::string error;
     int loading = 0; // frames since "Start": the load runs after "Loading" is shown
 
@@ -361,6 +366,9 @@ struct StartForm {
                 else if (key == "record_voice") record_voice = value == "1";
                 else if (key == "packet_dump") packet_dump = value == "1";
                 else if (key == "protocol") protocol2 = value != "1";
+                else if (key == "mods") std::snprintf(mods, sizeof mods, "%s", value.c_str());
+                else if (key == "mods_watch") mods_watch = value != "0";
+                else if (key == "native_modules") native_modules = value == "1";
             } catch (const std::exception&) {
                 // a number spoilt by hand: the default kept
             }
@@ -377,7 +385,7 @@ struct StartForm {
             << "\nphysical_air=" << (physical_air ? 1 : 0)
             << "\nudp_positions=" << (udp_positions ? 1 : 0) << "\nvoice=" << (voice ? 1 : 0)
             << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << "\nprotocol=" << (protocol2 ? 2 : 1)
-            << '\n';
+            << "\nmods=" << mods << "\nmods_watch=" << (mods_watch ? 1 : 0) << "\nnative_modules=" << (native_modules ? 1 : 0) << '\n';
     }
 };
 
@@ -535,6 +543,17 @@ public:
             }
             if (s_.route().network().retarders() && ImGui::BeginTabItem(tr("Track retarders"))) {
                 retarders_tab();
+                ImGui::EndTabItem();
+            }
+            // OPENRTS_SERVER_TAB=mods (automated captures): this tab, the settings' windows open.
+            static bool mods_first = [] {
+                const char* tab = std::getenv("OPENRTS_SERVER_TAB");
+                return tab && std::string(tab) == "mods";
+            }();
+            if (ImGui::BeginTabItem(tr("Mods"), nullptr, mods_first ? ImGuiTabItemFlags_SetSelected : 0)) {
+                if (mods_first) mods_panel_.open_all_settings = true;
+                mods_first = false;
+                mods_tab();
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(tr("Log"))) {
@@ -1181,6 +1200,7 @@ private:
         std::string result;
         // The way shown is the way set, or nothing ("the way changed").
         const auto* shown = routing_.preview.ok ? &routing_.preview.leg : nullptr;
+        const GameServer::RouteOrigin origin(s_.game(), tr("the server's map"));
         const bool ok = routing_.train == 0 ? s_.game().set_free_route(routing_.request, result, shown).has_value()
                                             : s_.game().set_requested_route(routing_.train, routing_.request, result, shown);
         report(ok, result, result);
@@ -1652,6 +1672,14 @@ private:
             const auto* info = route.network().node(node);
             const auto* state = route.network().junction(node);
             ImGui::TextDisabled("%s", trf("Junction %u", node).c_str());
+            // The interlocking on the route (--signalling-route): the switch is its own, thrown by its command.
+            if (auto* host = s_.signalling_route())
+                if (const auto sw = host->map_switch(node)) {
+                    ImGui::TextUnformatted(trf("Interlocking: %s", sw->title.c_str()).c_str());
+                    if (ImGui::MenuItem(tr("Interlocking: throw to plus"), nullptr, false, sw->minus)) report(true, host->map_throw(node, false), {});
+                    if (ImGui::MenuItem(tr("Interlocking: throw to minus"), nullptr, false, !sw->minus)) report(true, host->map_throw(node, true), {});
+                    ImGui::Separator();
+                }
             for (std::uint32_t b = 0; info && b < info->branch_count(); ++b) {
                 if (ImGui::MenuItem(trf("Branch %u", b).c_str(), nullptr, state && state->selected == b)) {
                     report(game.set_junction(node, b, std::nullopt, error), trf("junction %u to branch %u", node, b), error);
@@ -1668,6 +1696,22 @@ private:
             const auto name = map_.signal_name(menu_.signal);
             const auto heading = (name.empty() ? std::string() : name + ": ") + game.signal_report(*item);
             ImGui::TextDisabled("%s", heading.c_str());
+            // The interlocking on the route (--signalling-route): its routes from this signal, the commands
+            // the dispatchers' consoles give.
+            if (auto* host = s_.signalling_route())
+                if (const auto sig = host->map_signal(*item)) {
+                    ImGui::TextUnformatted(sig->set.empty() ? trf("Interlocking: %s, no route is set", sig->title.c_str()).c_str()
+                                                            : trf("Interlocking: %s, route %s is set", sig->title.c_str(), sig->set.c_str()).c_str());
+                    for (const bool shunting : {false, true}) {
+                        const auto any = std::any_of(sig->routes.begin(), sig->routes.end(), [&](const auto& r) { return r.shunting == shunting; });
+                        if (!ImGui::BeginMenu(shunting ? tr("Interlocking: a shunting route") : tr("Interlocking: a train route"), any)) continue;
+                        for (const auto& r : sig->routes)
+                            if (r.shunting == shunting && ImGui::MenuItem(r.label.c_str())) report(true, host->map_route(r.route), {});
+                        ImGui::EndMenu();
+                    }
+                    if (ImGui::MenuItem(tr("Interlocking: cancel the route"), nullptr, false, !sig->set.empty())) report(true, host->map_cancel(*item), {});
+                    ImGui::Separator();
+                }
             if (ImGui::BeginMenu(tr("Set the aspect"))) {
                 for (int a = 0; a <= 7; ++a) {
                     const auto aspect = static_cast<formats::SignalAspect>(a);
@@ -1726,6 +1770,7 @@ private:
     void route_to(const std::uint32_t train, const simulation::TrackLocation& to) {
         auto& game = s_.game();
         std::string result;
+        const GameServer::RouteOrigin origin(game, tr("the server's map"));
         for (const bool facing : {to.forward, !to.forward}) {
             const simulation::TrackLocation target{to.node, to.offset, facing};
             for (const bool rear_first : {false, true}) {
@@ -2863,6 +2908,40 @@ private:
         ImGui::TextWrapped("%s", tr("The weather reaches openRTS players at once; RTS players keep the weather of their login."));
     }
 
+    // The script mods (docs/mods-api.md): each one's state, time, memory and
+    // errors; paused, resumed, reloaded; its settings set by the admin.
+    void mods_tab() {
+        auto* host = s_.mods();
+        if (!host) {
+            ui::wrapped_hint(tr("No script mods run on this server: their ids go in the start form's \"Script mods\" or after --mod (docs/mods-api.md)."));
+            return;
+        }
+        bool watch = s_.watching_mods();
+        if (ui::wrapped_checkbox(tr("Reload a mod when its files change (looked at once a second)"), &watch)) s_.watch_mods(watch);
+        mods::PanelActions actions;
+        actions.pause = [host](const std::string& id) { (void)host->pause(id); };
+        actions.resume = [host](const std::string& id) { (void)host->resume(id); };
+        actions.reload = [this](const std::string& id) { (void)s_.reload_mod(id); };
+        actions.set_breakpoint = [host](const std::string& id, const std::string& file, const int line) {
+            std::string error;
+            return host->set_breakpoint(id, file, line, error) ? std::string() : error;
+        };
+        actions.clear_breakpoint = [host](const std::string& id, const std::string& file, const int line) { (void)host->clear_breakpoint(id, file, line); };
+        actions.set_setting = [this](const std::string& id, const std::string& name, const core::json5::Value& value) {
+            std::string error;
+            return s_.set_mod_setting(id, name, value, error, tr("the server window"));
+        };
+        mods::draw_mods_panel(host->status(), {.frames = false, .settings_by = tr("Its settings, the admin's (kept in the server's folder; the rest are mod.json5's):")},
+                              actions, mods_panel_);
+        // Their native modules: the switch, each file with its hash, its confirmation.
+        if (const auto native = host->native_modules(); !native.empty() || s_.native_modules()) {
+            mods::NativePanelActions native_actions;
+            native_actions.enable = [this](const bool on) { s_.set_native_modules(on); };
+            native_actions.confirm = [this](const mods::ModHost::NativeModule& m) { (void)s_.confirm_native_module(m.hash); };
+            mods::draw_native_panel(native, s_.native_modules(), native_actions, mods_panel_);
+        }
+    }
+
     void log_tab() {
         ImGui::BeginChild("log", ImVec2(0.0f, -ImGui::GetFrameHeightWithSpacing() * 2.3f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
         for (const auto& line : log_) ImGui::TextUnformatted(line.c_str());
@@ -3001,6 +3080,7 @@ private:
         std::uint32_t moving = 0; // a standing train put again (replace_train), 0: a consist
     } placing_;
     char menu_filter_[64]{};
+    mods::PanelState mods_panel_; // the «Моды» tab's fields being typed
 };
 
 // The start form; true when "Start" has been pressed and the load may run.
@@ -3085,6 +3165,15 @@ bool draw_form(StartForm& form) {
     ImGui::TextDisabled("%s", tr("Not ready: its numbers are not calibrated yet; for checks, not for driving."));
     ImGui::TextDisabled("%s", form.physical_air ? tr("The trains the server runs: the pipe, the 395 and the cars' ВР 483, 292 and ЭВР 305 of parts (docs/pneumatics.md).")
                                                 : tr("The trains the server runs: the realistic air as in openRTS."));
+    ImGui::TextUnformatted(tr("Script mods (their ids, by spaces)"));
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputTextWithHint("##mods", tr("e.g. station_stats day_clock"), form.mods, sizeof form.mods);
+    ImGui::TextWrapped("%s", form.mods[0] ? tr("Each from MODS_OPENRTS/<id> (a folder or <id>.zip) or a pack with that id; their server side runs on the server (docs/mods-api.md).")
+                                          : tr("No script mods: the server runs without them."));
+    ui::wrapped_checkbox(tr("Reload a script mod when its files change"), &form.mods_watch);
+    ui::wrapped_checkbox(tr("Mods' native modules: let the mods installed here load their own programs (DLL)"), &form.native_modules);
+    if (form.native_modules)
+        ui::wrapped_hint(tr("A native module has full access to this computer. Each file is confirmed by its SHA-256 on the \"Mods\" tab before it loads."));
     ImGui::TextUnformatted(tr("The server's folder (the route database it saves)"));
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputText("##data", form.data, sizeof form.data);
@@ -3205,6 +3294,14 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
             if (given.port) form.port = settings.port;
             if (given.password) std::snprintf(form.password, sizeof form.password, "%s", settings.dispatcher_password.c_str());
         }
+        // The script mods of --mod over those remembered; --no-mod-watch too.
+        if (!settings.mods_watch) form.mods_watch = false;
+        if (settings.native_modules) form.native_modules = true;
+        if (!settings.mods.empty()) {
+            std::string ids;
+            for (const auto& id : settings.mods) ids += (ids.empty() ? "" : " ") + id;
+            std::snprintf(form.mods, sizeof form.mods, "%s", ids.c_str());
+        }
         // A check (--capture) starts the route given at once.
         if (!capture.empty() && form.route >= 0) form.loading = 1;
 
@@ -3272,6 +3369,10 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.protocol = form.protocol2 ? 2 : 1;
                 chosen.max_players = static_cast<std::uint32_t>(form.places);
                 chosen.public_address = form.address;
+                // The mods' ids typed; those of --mod when none.
+                if (const auto typed = command_words(form.mods); !typed.empty()) chosen.mods = typed;
+                chosen.mods_watch = form.mods_watch;
+                chosen.native_modules = form.native_modules;
                 std::string error;
                 std::vector<std::string> lines;
                 std::error_code made;
