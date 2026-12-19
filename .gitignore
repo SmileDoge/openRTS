@@ -12,3 +12,4 @@ build-vr/
 scratch/
 
 /*-zds/
+*.stackdump
