@@ -33,6 +33,7 @@
 #endif
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_wgpu.h>
 
@@ -491,86 +492,118 @@ public:
         ImGui::SetNextWindowSize(io.DisplaySize);
         bool running = !quit_;
         ImGui::Begin("##server", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                         ImGuiWindowFlags_NoDocking);
         top_bar(running);
-        // Its text wraps at its shown edge; what cannot (a row of buttons, a
-        // wide table) scrolls sideways (2026-12-06: text ran past the edges).
-        ImGui::BeginChild("panel", ImVec2(460.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
-        ImGui::PushTextWrapPos(ui::wrap_pos_here());
-        // Setting a route: the panel greyed under what is being asked.
+        // Setting a route: the panels greyed under what is being asked, the
+        // map free for the clicks.
         const bool routing = routing_.active;
         if (routing) {
+            ImGui::PushTextWrapPos(ui::wrap_pos_here());
             routing_banner();
-            ImGui::BeginDisabled();
+            ImGui::PopTextWrapPos();
         }
-        // Tabs at their full names, scrolled with the arrows or picked from
-        // the list, not squeezed till their names are cut (2026-12-12).
-        if (ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton)) {
-            if (ImGui::BeginTabItem(tr("Trains"))) {
-                trains_tab();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Station routes"))) {
-                routes_tab();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Signals"))) {
-                signals_tab();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Players"))) {
-                players_tab();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Industry"))) {
-                industry_tab();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Time and weather"))) {
-                clock_tab();
-                ImGui::EndTabItem();
-            }
-            // OPENRTS_SERVER_TAB=power (automated captures): this tab, the line on the map.
-            static bool power_first = [] {
-                const char* tab = std::getenv("OPENRTS_SERVER_TAB");
-                return tab && std::string(tab) == "power";
-            }();
-            if (power_first) show_power_ = true;
-            if (ImGui::BeginTabItem(tr("Power supply"), nullptr, power_first ? ImGuiTabItemFlags_SetSelected : 0)) {
-                power_first = false;
-                power_tab();
-                ImGui::EndTabItem();
-            }
-            if (s_.route().network().retarders() && ImGui::BeginTabItem(tr("Track retarders"))) {
-                retarders_tab();
-                ImGui::EndTabItem();
-            }
-            // OPENRTS_SERVER_TAB=mods (automated captures): this tab, the settings' windows open.
-            static bool mods_first = [] {
-                const char* tab = std::getenv("OPENRTS_SERVER_TAB");
-                return tab && std::string(tab) == "mods";
-            }();
-            if (ImGui::BeginTabItem(tr("Mods"), nullptr, mods_first ? ImGuiTabItemFlags_SetSelected : 0)) {
-                if (mods_first) mods_panel_.open_all_settings = true;
-                mods_first = false;
-                mods_tab();
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Log"))) {
-                log_tab();
-                ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
+        // The panels and the map dock where the operator puts them (the
+        // user 2026-12-19: the panel's scrollbar moved its tabs' row, not
+        // the page); kept in server_imgui.ini, "Default layout" puts them
+        // back: the panels as tabs on the left, the map on the right.
+        const ImGuiID dock = ImGui::GetID("##dock");
+        if (relayout_ || !ImGui::DockBuilderGetNode(dock)) {
+            relayout_ = false;
+            lay_out(dock, ImGui::GetContentRegionAvail());
         }
-        if (routing) ImGui::EndDisabled();
-        ImGui::PopTextWrapPos();
-        ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::BeginChild("map", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        draw_map();
-        ImGui::EndChild();
+        ImGui::DockSpace(dock, ImVec2(0.0f, 0.0f));
         ImGui::End();
+        // Each panel: its text wraps at its shown edge; what cannot wrap (a
+        // row of buttons, a wide table) scrolls sideways in the panel alone
+        // (2026-12-06: text ran past the edges).
+        const auto panel = [&](const char* title, const char* id, auto&& body) {
+            const std::string name = std::string(title) + "###" + id;
+            if (ImGui::Begin(name.c_str(), nullptr, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoCollapse)) {
+                if (routing) ImGui::BeginDisabled();
+                ImGui::PushTextWrapPos(ui::wrap_pos_here());
+                body();
+                ImGui::PopTextWrapPos();
+                if (routing) ImGui::EndDisabled();
+            }
+            ImGui::End();
+        };
+        panel(tr("Trains"), "trains", [&] { trains_tab(); });
+        panel(tr("Station routes"), "routes", [&] { routes_tab(); });
+        panel(tr("Signals"), "signals", [&] { signals_tab(); });
+        panel(tr("Players"), "players", [&] { players_tab(); });
+        panel(tr("Industry"), "industry", [&] { industry_tab(); });
+        panel(tr("Time and weather"), "clock", [&] { clock_tab(); });
+        // OPENRTS_SERVER_TAB=power|mods (automated captures): that panel
+        // shown first (the line on the map; the mods' settings open).
+        static const std::string first_tab = [] {
+            const char* tab = std::getenv("OPENRTS_SERVER_TAB");
+            return std::string(tab ? tab : "");
+        }();
+        if (frames_ == 0 && first_tab == "power") show_power_ = true;
+        if (frames_ == 0 && first_tab == "mods") mods_panel_.open_all_settings = true;
+        panel(tr("Power supply"), "power", [&] { power_tab(); });
+        if (s_.route().network().retarders()) panel(tr("Track retarders"), "retarders", [&] { retarders_tab(); });
+        panel(tr("Mods"), "mods", [&] { mods_tab(); });
+        panel(tr("Log"), "log", [&] { log_tab(); });
+        // The default layout's first tabs, chosen once the panels are in
+        // their nodes' tab bars (a frame after the layout).
+        if (tabs_pending_ > 0 && --tabs_pending_ == 0) {
+            show_tab("trains");
+            show_tab("log");
+        }
+        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods")) show_tab(first_tab);
+        const std::string map_name = std::string(tr("Map")) + "###map";
+        if (ImGui::Begin(map_name.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse))
+            draw_map();
+        ImGui::End();
+        ++frames_;
         return running;
+    }
+
+    // The default layout: the trains' and the signalling panels as tabs on
+    // the left (460 px, as the panel was), the rest as tabs under the map,
+    // where their names fit; the map without a tab bar.
+    void lay_out(const ImGuiID dock, const ImVec2 size) {
+        ImGui::DockBuilderRemoveNode(dock);
+        ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(dock, size);
+        ImGuiID left = 0;
+        ImGuiID right = 0;
+        ImGui::DockBuilderSplitNode(dock, ImGuiDir_Left, std::clamp(460.0f / std::max(1.0f, size.x), 0.2f, 0.8f), &left, &right);
+        ImGuiID bottom = 0;
+        ImGuiID map = 0;
+        ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.32f, &bottom, &map);
+        for (const char* id : {"trains", "routes", "signals", "players"}) ImGui::DockBuilderDockWindow(window_name(id).c_str(), left);
+        for (const char* id : {"log", "clock", "industry", "power", "retarders", "mods"}) ImGui::DockBuilderDockWindow(window_name(id).c_str(), bottom);
+        ImGui::DockBuilderDockWindow(window_name("map").c_str(), map);
+        if (auto* node = ImGui::DockBuilderGetNode(map))
+            node->LocalFlags |= ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
+        ImGui::DockBuilderFinish(dock);
+        tabs_pending_ = 2;
+    }
+
+    // A panel's window name as Begin gets it (its title is the language's).
+    [[nodiscard]] static std::string window_name(const std::string& id) {
+        const char* title = id == "trains"      ? tr("Trains")
+                            : id == "routes"    ? tr("Station routes")
+                            : id == "signals"   ? tr("Signals")
+                            : id == "players"   ? tr("Players")
+                            : id == "industry"  ? tr("Industry")
+                            : id == "clock"     ? tr("Time and weather")
+                            : id == "power"     ? tr("Power supply")
+                            : id == "retarders" ? tr("Track retarders")
+                            : id == "mods"      ? tr("Mods")
+                            : id == "log"       ? tr("Log")
+                                                : tr("Map");
+        return std::string(title) + "###" + id;
+    }
+
+    // A docked panel's tab chosen (focusing a docked window does not choose
+    // its tab in ImGui 1.91).
+    static void show_tab(const std::string& id) {
+        ImGuiWindow* window = ImGui::FindWindowByName(window_name(id).c_str());
+        if (window && window->DockNode && window->DockNode->TabBar) window->DockNode->TabBar->NextSelectedTabId = window->TabId;
     }
 
 private:
@@ -703,7 +736,21 @@ private:
         ImGui::TextUnformatted(s_.settings().dispatcher_password.empty() ? tr("dispatcher: this computer only")
                                                                          : tr("dispatcher: from anywhere, by password"));
         // At the right edge, after the line's text; on a line of its own when
-        // the window is too narrow for both (it overlapped the text).
+        // the window is too narrow for both (it overlapped the text). Before
+        // it the panels' default layout (they dock where the operator puts
+        // them).
+        {
+            const char* reset = tr("Default layout");
+            const char* stop = tr("Stop the server");
+            const float spacing = ImGui::GetStyle().ItemSpacing.x;
+            const float width = ImGui::CalcTextSize(reset).x + ImGui::CalcTextSize(stop).x + ImGui::GetStyle().FramePadding.x * 4.0f + spacing;
+            ImGui::SameLine();
+            const float after = ImGui::GetCursorPosX();
+            const float right = ImGui::GetWindowContentRegionMax().x - width;
+            if (right >= after) ImGui::SetCursorPosX(right);
+            else ImGui::NewLine();
+            if (ImGui::Button(reset)) relayout_ = true;
+        }
         {
             const char* stop = tr("Stop the server");
             const float width = ImGui::CalcTextSize(stop).x + ImGui::GetStyle().FramePadding.x * 2.0f;
@@ -2983,6 +3030,9 @@ private:
     // The Power supply tab: the line on the map, its stretches (read again
     // every second), the voltages being typed by substation.
     bool show_power_ = false;
+    bool relayout_ = false;      // "Default layout" pressed: the panels put back next frame
+    std::uint64_t frames_ = 0;  // frames drawn (the automated captures' first panel)
+    int tabs_pending_ = 0;      // frames till the default layout's first tabs are chosen
     std::vector<std::vector<simulation::Electrification::Stretch>> power_stretches_;
     double power_built_at_ = -10.0;
     std::map<std::uint32_t, float> voltage_edit_;
@@ -3090,7 +3140,7 @@ bool draw_form(StartForm& form) {
     // Wide enough for its labels, the notes wrapped (testers 2026-12-01:
     // at 560 px half the labels were cut off on the right).
     ImGui::SetNextWindowSize(ImVec2((std::min)(900.0f, (std::max)(560.0f, io.DisplaySize.x - 40.0f)), 0.0f));
-    ImGui::Begin(tr("openRTS server###start"), nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
+    ImGui::Begin(tr("openRTS server###start"), nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoDocking);
     if (form.loading > 0) {
         ImGui::TextUnformatted(tr("Loading the route..."));
         ImGui::End();
@@ -3247,6 +3297,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         ImGui::CreateContext();
         const auto layout = utf8_path(settings.data / "server_imgui.ini");
         ImGui::GetIO().IniFilename = layout.c_str();
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         ImGui::StyleColorsDark();
         ui::load_fonts();
         ImGui_ImplGlfw_InitForOther(window, true);

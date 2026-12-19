@@ -3140,6 +3140,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         // The server's window (server/src/server_window.cpp).
         {"openRTS server", "Сервер openRTS"},
         {"Station routes", "Станционные маршруты"},
+        {"Map", "Карта"},
+        {"Default layout", "Расположение по умолчанию"},
         {"Log", "Журнал"},
         {"error: ", "ошибка: "},
         {"Route %s, port %u", "Маршрут %s, порт %u"},
