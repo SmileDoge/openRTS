@@ -1,6 +1,7 @@
 #include "controls_help.hpp"
 
 #include "gamepad.hpp"
+#include "cab_keys.hpp"
 #include "key_layout.hpp"
 #include "ui_text.hpp"
 
@@ -70,15 +71,26 @@ void draw_controls_help() {
         ImGui::EndTable();
     }
 
+    const auto& profile = cab_keys::profile();
+    if (begin_section("Клавиши кабины", "##controls_custom")) {
+        for (int i = 0; i < cab_keys::count; ++i) {
+            const auto& action = profile.actions[i];
+            row(action.key.empty() ? "Штатная" : action.key.c_str(), cab_keys::names[i]);
+        }
+        ImGui::EndTable();
+    }
     if (begin_section("Locomotive without a DLL (openRTS only)", "##controls_train")) {
         row("Home / End", "throttle");
         row("Page Up / Page Down", "reverser");
         row("] / [", "driver's brake valve (395)");
         row(". / ,", "independent brake");
         row("K", "EP brake on / off");
-        row("Space (hold)", "horn");
-        row("B", "whistle on / off");
-        row("X (hold)", "sand");
+        const auto label = [&](int i, const char* fallback) {
+            return profile.actions[i].key.empty() ? fallback : profile.actions[i].key.c_str();
+        };
+        row(label(cab_keys::horn, "Space (hold)"), "horn");
+        row(label(cab_keys::whistle, "B"), "whistle on / off");
+        row(label(cab_keys::sand, "X (hold)"), "sand");
         row("P", "pantographs down / up");
         row("Y / U", "left / right doors (standing)");
         ImGui::EndTable();
@@ -130,7 +142,7 @@ void draw_controls_help() {
         row("F7", "platform and siding names");
         row("Ctrl+F7", "signal names");
         row("Ctrl+Alt+F7", "the Track control window");
-        row("F11", "the scenario's window: its messages");
+        row(cab_keys::profile().used("F11") ? "Shift+F11" : "F11", "the scenario's window: its messages");
         row("F8", "the scenario's menu: reports");
         row("Ctrl+F9", "the speed recorder tape: the tapes drawn as on a 3SL-2M's paper (openRTS)");
         row("Ctrl+F6", "save the view for a bug report");

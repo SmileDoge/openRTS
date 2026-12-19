@@ -74,6 +74,8 @@
 #include <openrts/renderer/video_memory.hpp>
 #include <openrts/renderer/weather_particles.hpp>
 #include "key_layout.hpp"
+#include "cab_keys.hpp"
+#include "legacy_cab.hpp"
 #include "mouse_look.hpp"
 #include "ui_fonts.hpp"
 #include "ui_slider.hpp"
@@ -127,6 +129,7 @@ Gamepad* gamepad = nullptr;
 bool gamepad_on = true;
 std::string gamepad_found;
 [[nodiscard]] bool key_down(GLFWwindow* window, const int key) {
+    if (!key) return false;
     return glfwGetKey(window, key) == GLFW_PRESS || (gamepad && gamepad->holds_key(key));
 }
 
@@ -3488,6 +3491,14 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
     const bool shift = down(GLFW_KEY_LEFT_SHIFT) || down(GLFW_KEY_RIGHT_SHIFT);
     const bool alt = down(GLFW_KEY_LEFT_ALT) || down(GLFW_KEY_RIGHT_ALT);
     const bool f5 = pressed(GLFW_KEY_F5, input.info_key_down);
+    const auto& bindings = cab_keys::profile();
+    const bool journal = pressed(GLFW_KEY_F11, input.journal_key_down) && (shift || !bindings.used("F11"));
+    const auto assigned = [&](cab_keys::Action action, int fallback) {
+        const auto& name = bindings.actions[action].key;
+        if (name.empty()) return fallback;
+        const auto binding = parse_cab_key(name);
+        return binding.shift == shift && binding.ctrl == ctrl && !alt ? binding.key : 0;
+    };
     const bool f4 = pressed(GLFW_KEY_F4, input.drive_key_down);
     const bool f7 = pressed(GLFW_KEY_F7, input.track_control_key_down);
     // OPENRTS_TEST_CAR_VIEW=<s>[,<s>...] (automated runs): F3 pressed at
@@ -3633,7 +3644,7 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
             .drive_card = f4 && !ctrl,
             .car_view = f3,
             .signal_names = f7 && ctrl && !alt,
-            .activity_journal = pressed(GLFW_KEY_F11, input.journal_key_down),
+            .activity_journal = journal,
             .activity_menu = pressed(GLFW_KEY_F8, input.menu_key_down),
             .tape_window = f9 && ctrl,
             .free_camera = free_camera,
@@ -3660,12 +3671,12 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
         .independent_more = pressed(GLFW_KEY_PERIOD, input.train_keys_down[7]),
         .independent_less = pressed(GLFW_KEY_COMMA, input.train_keys_down[8]),
         .toggle_ep = pressed(GLFW_KEY_K, input.train_keys_down[9]),
-        .horn = down(GLFW_KEY_SPACE),
-        .sander = down(GLFW_KEY_X),
-        .bell = pressed(GLFW_KEY_B, input.train_keys_down[10]),
+        .horn = down(assigned(cab_keys::horn, GLFW_KEY_SPACE)),
+        .sander = down(assigned(cab_keys::sand, GLFW_KEY_X)),
+        .bell = pressed(assigned(cab_keys::whistle, GLFW_KEY_B), input.train_keys_down[10]),
         .pantographs = pressed(GLFW_KEY_P, input.train_keys_down[11]),
-        .doors_left = pressed(GLFW_KEY_Y, input.train_keys_down[12]),
-        .doors_right = pressed(GLFW_KEY_U, input.train_keys_down[13]),
+        .doors_left = pressed(assigned(cab_keys::door_left, GLFW_KEY_Y), input.train_keys_down[12]),
+        .doors_right = pressed(assigned(cab_keys::door_right, GLFW_KEY_U), input.train_keys_down[13]),
         .toggle_track_control = f7 && ctrl && alt,
         .place_names = f7 && !ctrl && !alt,
         .car_info = f5 && !ctrl,
@@ -3676,7 +3687,7 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
         .drive_card = f4 && !ctrl,
         .car_view = f3,
         .signal_names = f7 && ctrl && !alt,
-        .activity_journal = pressed(GLFW_KEY_F11, input.journal_key_down),
+        .activity_journal = journal,
         .activity_menu = pressed(GLFW_KEY_F8, input.menu_key_down),
         .tape_window = f9 && ctrl,
         .free_camera = free_camera,
