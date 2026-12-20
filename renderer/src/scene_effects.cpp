@@ -2,6 +2,7 @@
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/renderer/renderer_capabilities.hpp>
 #include <openrts/renderer/ray_scene.hpp>
+#include <openrts/renderer/benchmark_overrides.hpp>
 #include <openrts/renderer/gpu_pass_timer.hpp>
 #include <openrts/renderer/moving_cars.hpp>
 
@@ -2234,9 +2235,12 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
         }
     }
     frame.flags[0] = active && s.clustered_lights ? 1u : 0u;
-    frame.flags[1] = active && s.ambient_occlusion && impl.ao_is_real ? (s.show_occlusion ? 2u : 1u) : 0u;
-    impl.camera_depth_wanted =
-        active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays) && impl.ao_is_real && impl.depth.view;
+    // The benchmark's A/B part without the depth pre-pass: no camera depth,
+    // nor the occlusion made from it (benchmark_overrides.hpp).
+    const bool no_prepass = benchmark_no_camera_depth();
+    frame.flags[1] = active && s.ambient_occlusion && impl.ao_is_real && !no_prepass ? (s.show_occlusion ? 2u : 1u) : 0u;
+    impl.camera_depth_wanted = active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays) && impl.ao_is_real
+                               && impl.depth.view && !no_prepass;
     // The trains' own depth: the temporal AA's motion, and which pixels of
     // the sky's rays kept over the frames move with the eye's car
     // (effects/ray_sky_keep).

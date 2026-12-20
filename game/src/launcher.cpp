@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -40,6 +42,8 @@
 #include <openrts/renderer/webgpu_context.hpp>
 
 #include "benchmark.hpp"
+#include "benchmark_graph.hpp"
+#include "benchmark_site.hpp"
 #include "controls_help.hpp"
 #include "debug_view.hpp"
 #include "discord_status.hpp"
@@ -197,6 +201,8 @@ constexpr int no_train = 3;
 // benchmark's scene, its results and their message for Discord
 // (docs/benchmark.md).
 enum class Tab { single, network, settings, graphics, benchmark, info };
+// The benchmark started: the ordinary one, the full one, the A/B run.
+enum class BenchKind { normal, full, ab };
 constexpr const char* tab_keys[] = {"single", "network", "settings", "graphics", "benchmark", "info"};
 constexpr const char* discord_invite = "https://discord.openrts.dev";
 constexpr const char* project_page = "https://github.openrts.dev";
@@ -283,11 +289,63 @@ struct Launcher::State {
     // (the newest first) and the one shown, the running one's file.
     int bench_scene = 0;
     std::vector<fs::path> bench_files;
+    std::vector<std::optional<viewer::BenchmarkRun>> bench_rows; // their summaries, read once
     int bench_chosen = -1;
-    std::optional<viewer::BenchmarkResult> bench_shown;
+    // The one shown: from its JSON (the frames too) when there, else its
+    // summary; its parts' graphs as drawn last.
+    std::optional<viewer::BenchmarkRun> bench_shown;
+    std::vector<viewer::BenchmarkGraph> bench_graphs;
+    int bench_part = 0; // the full one's part whose graph is shown
+    int bench_view = 0; // the result's tab: 0 the message, 1 the graph
+    bool bench_view_set = false; // bench_view chosen from outside (--benchmark-view)
     fs::path bench_file;      // the running benchmark's result
     bool bench_game = false;  // the running game is a benchmark
+    bool bench_full = false;  // ... the full one (every preset, both renderers)
+    bool bench_ab = false;    // ... the A/B run (High, one change a part)
+    // --run-benchmark ab-study: the A/B run's study of the cut-outs;
+    // --benchmark-ab-height: an A/B run's parts drawn at that height
+    // (docs/benchmark.md; research, no button).
+    bool bench_ab_study = false;
+    // --run-benchmark refused: other programs on the video card (main.cpp's
+    // exit code gpu_busy).
+    bool bench_refused_busy = false;
+    int bench_ab_height = 0;
+    int bench_seconds = 0;    // --benchmark-seconds: each measure's (checks)
+    std::optional<BenchKind> bench_start; // --run-benchmark: started at once ...
+    bool bench_close = false;        // ... and the menu closed when it ends
+    // Other programs on the video card (gpu_busy.hpp): checked for 2 s on a
+    // thread before a benchmark starts; busy, the player is asked (start
+    // anyway, or cancel); --benchmark-ignore-busy: not asked.
+    struct BusyJob {
+        std::thread thread;
+        std::atomic<bool> done{false};
+        BenchKind kind = BenchKind::normal;
+        viewer::GpuBusyCheck check;
+    };
+    std::unique_ptr<BusyJob> bench_busy_job;
+    std::optional<std::pair<BenchKind, viewer::GpuBusyCheck>> bench_busy_ask;
+    bool bench_ignore_busy = false;
     std::string bench_note;   // under the buttons: copied, or why not
+    // The benchmark's site (docs/benchmark.md, "The site"): its address
+    // (--bench-site, OPENRTS_BENCH_SITE, else bench.openrts.dev), the nick
+    // typed for it (this run only), the chosen result's upload (its text
+    // file keeps it), the upload or the delete running on its own thread.
+    std::string bench_site = viewer::benchmark_site_address();
+    std::array<char, 96> bench_nick{};
+    std::optional<viewer::BenchmarkUpload> bench_upload;
+    struct SiteJob {
+        std::thread thread;
+        std::atomic<bool> done{false};
+        bool deleting = false;
+        fs::path file; // the result's text file
+        viewer::BenchmarkSiteAnswer answer;
+    };
+    std::unique_ptr<SiteJob> bench_job;
+    std::string bench_site_note; // what the last upload or delete came to
+    bool bench_site_failed = false;
+    // --upload-benchmark, --delete-benchmark-upload: done at the start with
+    // the newest result, the menu closed after (checks).
+    bool bench_site_upload_now = false, bench_site_delete_now = false, bench_site_close = false;
     bool registry_missing = false; // "From the registry" found nothing
     // MVer = 1 in RTS's registry key (core/installation.hpp), read once.
     std::optional<std::optional<bool>> mver;
@@ -744,10 +802,27 @@ struct Launcher::State {
         return std::any_of(routes.begin(), routes.end(), [&](const std::string& r) { return core::fold_case(r) == core::fold_case(std::string(folder)); });
     }
     [[nodiscard]] bool benchmark_ready() const { return vfs != nullptr && has_route(chosen_bench_scene().route); }
+    // A measure's seconds: the full one's parts', or the scene's.
+    [[nodiscard]] int bench_measure_seconds() const {
+        return bench_seconds > 0 ? bench_seconds
+               : bench_ab        ? viewer::ab_benchmark_seconds
+               : bench_full      ? viewer::full_benchmark_seconds
+                                 : chosen_bench_scene().seconds;
+    }
+    // --run-benchmark: started on the first frame; not ready, the menu
+    // closes at once when it was to close after it.
+    void start_benchmark_now() {
+        if (!bench_start || running()) return;
+        const BenchKind kind = *bench_start;
+        bench_start.reset();
+        launch_benchmark(kind);
+    }
 
     // The results kept, the newest chosen (or the one given).
     void load_bench_results(const fs::path& choose = {}) {
         bench_files = viewer::benchmark_files();
+        bench_rows.clear();
+        for (const auto& file : bench_files) bench_rows.push_back(viewer::read_benchmark_summary(file));
         bench_chosen = bench_files.empty() ? -1 : 0;
         for (std::size_t i = 0; i < bench_files.size() && !choose.empty(); ++i)
             if (bench_files[i] == choose) bench_chosen = static_cast<int>(i);
@@ -755,10 +830,146 @@ struct Launcher::State {
     }
     void show_bench_result() {
         bench_shown.reset();
+        bench_graphs.clear();
+        bench_part = 0;
         bench_note.clear();
-        if (bench_chosen >= 0 && bench_chosen < static_cast<int>(bench_files.size()))
-            bench_shown = viewer::read_benchmark(bench_files[static_cast<std::size_t>(bench_chosen)]);
+        if (bench_chosen < 0 || bench_chosen >= static_cast<int>(bench_files.size())) return;
+        const auto& file = bench_files[static_cast<std::size_t>(bench_chosen)];
+        bench_shown = viewer::read_benchmark_json(viewer::benchmark_sibling(file, ".json"));
+        if (!bench_shown) bench_shown = bench_rows[static_cast<std::size_t>(bench_chosen)];
+        if (bench_shown) bench_graphs.resize(bench_shown->segments.size());
+        bench_upload = viewer::read_benchmark_upload(file);
+        if (!bench_job) {
+            bench_site_note.clear();
+            bench_site_failed = false;
+        }
     }
+    // The chosen result sent to the site, or deleted from it, on a thread
+    // of its own (the menu keeps drawing); poll_site() takes the answer.
+    void start_site_job(const bool deleting) {
+        if (bench_job || bench_chosen < 0 || bench_chosen >= static_cast<int>(bench_files.size())) return;
+        // One upload a result: its key would be lost by a second.
+        if (deleting != bench_upload.has_value()) return;
+        auto job = std::make_unique<SiteJob>();
+        job->deleting = deleting;
+        job->file = bench_files[static_cast<std::size_t>(bench_chosen)];
+        SiteJob* raw = job.get();
+        if (deleting) {
+            raw->thread = std::thread([raw, upload = *bench_upload] {
+                raw->answer = viewer::delete_benchmark_upload(upload);
+                raw->done = true;
+            });
+        } else {
+            raw->thread = std::thread([raw, site = bench_site, json = viewer::benchmark_sibling(raw->file, ".json"), nick = std::string(bench_nick.data())] {
+                raw->answer = viewer::upload_benchmark(site, json, nick);
+                raw->done = true;
+            });
+        }
+        bench_job = std::move(job);
+        bench_site_note.clear();
+        bench_site_failed = false;
+    }
+    void poll_site() {
+        // --upload-benchmark / --delete-benchmark-upload: the newest result.
+        if (bench_site_upload_now || bench_site_delete_now) {
+            const bool deleting = bench_site_delete_now;
+            bench_site_upload_now = bench_site_delete_now = false;
+            if (!bench_files.empty()) {
+                bench_chosen = 0;
+                show_bench_result();
+            }
+            const bool ab = !deleting && bench_shown && bench_shown->ab;
+            if (bench_files.empty() || deleting != bench_upload.has_value() || ab) {
+                std::fprintf(stderr, "benchmark site: %s\n",
+                             bench_files.empty() ? "no result to send"
+                             : ab            ? "the newest result is an A/B run: the site does not take those"
+                             : deleting      ? "the newest result is not on the site"
+                                             : "the newest result is on the site already");
+                if (bench_site_close) quit = true;
+            } else {
+                start_site_job(deleting);
+            }
+        }
+        if (!bench_job || !bench_job->done) return;
+        bench_job->thread.join();
+        const auto job = std::move(bench_job);
+        const auto& answer = job->answer;
+        bench_site_failed = !answer.ok;
+        if (!answer.ok) {
+            bench_site_note = viewer::benchmark_site_error_text(answer, job->deleting);
+        } else if (job->deleting) {
+            viewer::clear_benchmark_upload(job->file);
+            bench_site_note = tr("Deleted from the site.");
+        } else {
+            viewer::write_benchmark_upload(job->file, answer.upload);
+            bench_site_note = tr("Sent. The link is in the message for Discord too.");
+        }
+        const bool shown = bench_chosen >= 0 && bench_chosen < static_cast<int>(bench_files.size()) &&
+                           bench_files[static_cast<std::size_t>(bench_chosen)] == job->file;
+        if (shown) bench_upload = viewer::read_benchmark_upload(job->file);
+        if (bench_site_close) {
+            // What a check reads: the answer in one line.
+            if (!answer.ok)
+                std::fprintf(stderr, "benchmark site: %s failed: %s %s (HTTP %d)\n", job->deleting ? "delete" : "upload", answer.error.c_str(),
+                             answer.detail.c_str(), answer.status);
+            else if (job->deleting)
+                std::fprintf(stdout, "benchmark site: deleted %s\n", answer.upload.id.c_str());
+            else
+                std::fprintf(stdout, "benchmark site: sent %s %s\n", answer.upload.id.c_str(), answer.upload.url.c_str());
+            std::fflush(stdout);
+            quit = true;
+        }
+    }
+    // The benchmark's button, the full one's, the A/B run's: other programs
+    // on the video card checked first (poll_busy_check starts it).
+    void launch_benchmark(const BenchKind kind) {
+        if (running() || bench_checking()) return;
+        if (bench_ignore_busy) {
+            start_benchmark_game(kind);
+            return;
+        }
+        auto job = std::make_unique<BusyJob>();
+        job->kind = kind;
+        BusyJob* raw = job.get();
+        raw->thread = std::thread([raw] {
+            raw->check = viewer::check_gpu_busy();
+            raw->done = true;
+        });
+        bench_busy_job = std::move(job);
+        status = tr("Checking whether other programs are using the video card (2 s)...");
+    }
+    [[nodiscard]] bool bench_checking() const noexcept { return bench_busy_job != nullptr || bench_busy_ask.has_value(); }
+    void poll_busy_check() {
+        if (!bench_busy_job || !bench_busy_job->done) return;
+        bench_busy_job->thread.join();
+        const auto job = std::move(bench_busy_job);
+        status.clear();
+        if (!job->check.busy) {
+            start_benchmark_game(job->kind);
+            return;
+        }
+        const auto text = viewer::gpu_busy_text(job->check);
+        if (bench_close) {
+            // --run-benchmark: said and not started.
+            std::fprintf(stderr, "%s\n%s\n", viewer::trf("benchmark: not started: %s", text.c_str()).c_str(),
+                         tr("benchmark: --benchmark-ignore-busy starts it anyway."));
+            bench_refused_busy = true;
+            quit = true;
+            return;
+        }
+        bench_busy_ask.emplace(job->kind, job->check);
+        status = text;
+    }
+    void start_benchmark_game(const BenchKind kind) {
+        bench_full = kind == BenchKind::full;
+        bench_ab = kind == BenchKind::ab;
+        launch(Tab::benchmark);
+        if (!running() && bench_close) {
+            std::fprintf(stderr, "%s\n", viewer::trf("benchmark: not started: %s", status.c_str()).c_str());
+            quit = true;
+        }
+    }
+    void draw_busy_popup();
 
     void load_paths() {
         load_situations();
@@ -826,18 +1037,34 @@ struct Launcher::State {
             // The scene's view (written beside the results), its flight
             // measured; no sound, no vertical sync, no FPS limit: the
             // frames as fast as the computer draws them (docs/benchmark.md).
+            // The full one: from the flight's busiest stretch, the RTS
+            // renderer first, MSAA 4x and HDR set by the game itself.
             const auto& scene = chosen_bench_scene();
             const auto view = viewer::benchmark_folder() / "scene.view";
             std::string error;
-            if (!viewer::save_debug_view(view, viewer::benchmark_view(scene, utf8(root), graphics.experimental), error)) return {};
+            // The A/B run: the new renderer, from the full one's start.
+            const bool own_settings = !bench_full && !bench_ab;
+            if (!viewer::save_debug_view(view, viewer::benchmark_view(scene, utf8(root), bench_ab || (own_settings && graphics.experimental), !own_settings),
+                                         error))
+                return {};
             args.insert(args.end(), {"--view", utf8(view), "--root", utf8(root), "--benchmark", scene.key, utf8(bench_file), "--no-sound",
                                      "--no-vsync", "--fps-limit", "0"});
-            if (graphics.msaa != 4) args.insert(args.end(), {"--msaa", std::to_string(graphics.msaa)});
-            if (graphics.experimental) args.push_back("--experimental");
-            if (graphics.hdr) args.push_back("--hdr");
-            if (graphics.hdr && graphics.hdr_output)
-                args.insert(args.end(), {"--hdr-output", "--hdr-paper-white", std::to_string(graphics.hdr_paper_white), "--hdr-peak",
-                                         std::to_string(graphics.hdr_peak)});
+            // The video card checked here already (or the player chose to start anyway).
+            args.push_back("--benchmark-ignore-busy");
+            if (bench_ab) {
+                args.push_back(bench_ab_study ? "--benchmark-ab-study" : "--benchmark-ab");
+                if (bench_ab_height > 0) args.insert(args.end(), {"--benchmark-ab-height", std::to_string(bench_ab_height)});
+            } else if (bench_full) {
+                args.push_back("--benchmark-full");
+            } else {
+                if (graphics.msaa != 4) args.insert(args.end(), {"--msaa", std::to_string(graphics.msaa)});
+                if (graphics.experimental) args.push_back("--experimental");
+                if (graphics.hdr) args.push_back("--hdr");
+                if (graphics.hdr && graphics.hdr_output)
+                    args.insert(args.end(), {"--hdr-output", "--hdr-paper-white", std::to_string(graphics.hdr_paper_white), "--hdr-peak",
+                                             std::to_string(graphics.hdr_peak)});
+            }
+            if (bench_seconds > 0) args.insert(args.end(), {"--benchmark-seconds", std::to_string(bench_seconds)});
             std::string command;
             for (const auto& a : args) command += (command.empty() ? "" : " ") + quoted(a);
             return command;
@@ -986,7 +1213,7 @@ struct Launcher::State {
     void launch(const Tab which, const bool editor = false) {
         if (running() || (editor ? route < 0 : !ready_for(which))) return;
         bench_game = which == Tab::benchmark && !editor;
-        if (bench_game) bench_file = viewer::new_benchmark_file();
+        if (bench_game) bench_file = viewer::new_benchmark_file(bench_full, bench_ab);
         const auto command = command_line(which, editor);
         if (command.empty()) {
             status = tr("openrts_viewer.exe is not found next to the menu.");
@@ -1057,8 +1284,17 @@ struct Launcher::State {
         CloseHandle(info.hThread);
         process = info.hProcess;
         status = network_game ? net_message()
+               : bench_game && bench_ab
+                   ? viewer::trf("The A/B run is running: %d parts of %d s after the loading, the part without MSAA in a second start; "
+                                 "about %d min in all; the game closes by itself.",
+                                 static_cast<int>(viewer::ab_benchmark_plan().size()), bench_measure_seconds(),
+                                 viewer::ab_benchmark_minutes(bench_measure_seconds()))
+               : bench_game && bench_full
+                   ? viewer::trf("The full benchmark is running: %d parts of %d s after the loading, about %d min in all; the game closes by itself.",
+                                 static_cast<int>(viewer::full_benchmark_plan().size()), bench_measure_seconds(),
+                                 viewer::full_benchmark_minutes(bench_measure_seconds()))
                : bench_game   ? viewer::trf("The benchmark is running: the scene loads, then the camera flies for %d s and the game closes by itself.",
-                                            chosen_bench_scene().seconds)
+                                            bench_measure_seconds())
                               : std::string(tr("The game is running. The menu comes back when it is closed."));
 #else
         status = tr("Starting the game is only done on Windows yet.");
@@ -1184,14 +1420,21 @@ struct Launcher::State {
             std::error_code error;
             if (fs::is_regular_file(bench_file, error)) {
                 load_bench_results(bench_file);
-                status = bench_shown ? viewer::trf("The benchmark is done: %.0f FPS, 1%% low %.0f. Copy the result for Discord below.",
-                                                   bench_shown->frames.fps, bench_shown->frames.low1)
-                                     : std::string(tr("The benchmark is done, but its result could not be read."));
+                status = !bench_shown || bench_shown->segments.empty()
+                             ? std::string(tr("The benchmark is done, but its result could not be read."))
+                         : bench_shown->ab
+                             ? viewer::trf("The A/B run is done: %d parts. Its table is on the right.", static_cast<int>(bench_shown->segments.size()))
+                         : bench_shown->full
+                             ? viewer::trf("The full benchmark is done: %d parts. Copy the result for Discord below.",
+                                           static_cast<int>(bench_shown->segments.size()))
+                             : viewer::trf("The benchmark is done: %.0f FPS, 1%% low %.0f. Copy the result for Discord below.",
+                                           bench_shown->segments.front().frames.fps, bench_shown->segments.front().frames.low1);
             } else {
                 status = code == 0 ? std::string(tr("The benchmark did not finish: the game was closed before the measure's end."))
                                    : viewer::trf("The benchmark did not finish: the game ended with code %lu (see openrts.log in %s).",
                                                  static_cast<unsigned long>(code), utf8(viewer::user_data_directory()).c_str());
             }
+            if (bench_close) quit = true;
         } else if (cancelled) {
             net_step = NetStep::none;
             status = tr("The connection was cancelled.");
@@ -1215,6 +1458,8 @@ struct Launcher::State {
     void draw_settings(float height);
     void draw_graphics(float height);
     void draw_benchmark(float height);
+    void draw_ab_table(const viewer::BenchmarkRun& run);
+    template <typename Beside> void draw_bench_site(const Beside& beside);
     void draw_info(float height);
     void draw_bar(float button_width, float button_height, float status_height);
 #endif
@@ -2298,16 +2543,171 @@ namespace {
 void open_page(const std::string& url);
 }
 
+// The chosen result on the benchmark's site (docs/benchmark.md, "The
+// site"): what is sent, said beside the button; sent only when it is
+// pressed; then its link, copied or opened, and deleted with its key.
+template <typename Beside> void Launcher::State::draw_bench_site(const Beside& beside) {
+    const std::string host = viewer::benchmark_site_host(bench_upload ? bench_upload->site : bench_site);
+    ImGui::SeparatorText(viewer::trf("The site %s", host.c_str()).c_str());
+    const bool busy = bench_job != nullptr;
+    ImGui::PushTextWrapPos(0.0f);
+    if (bench_upload) {
+        ImGui::TextUnformatted(viewer::trf("On the site: %s", bench_upload->url.c_str()).c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button(tr("Copy the link"))) {
+            ImGui::SetClipboardText(bench_upload->url.c_str());
+            bench_site_note = tr("The link is copied.");
+            bench_site_failed = false;
+        }
+        beside(tr("Open the page"));
+        if (ImGui::Button(tr("Open the page"))) open_page(bench_upload->url);
+        beside(tr("Delete from the site"));
+        ImGui::BeginDisabled(busy);
+        if (ImGui::Button(tr("Delete from the site"))) start_site_job(true);
+        ImGui::EndDisabled();
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", tr("The result's file keeps the link and the key that deletes it from the site."));
+    } else {
+        ImGui::TextUnformatted(tr("Sent to the site: the numbers, the computer's parts (processor, video card, memory, Windows), the "
+                                  "settings and the frame times' graph in fractions of a second (each one's mean, fastest and slowest "
+                                  "frame; the frames themselves stay on this computer). No name unless you type a nick below; the site "
+                                  "keeps no IP address. Nothing is sent until you press the button."));
+        ImGui::PopTextWrapPos();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr("Nick (not required):"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth((std::min)(260.0f, (std::max)(120.0f, ImGui::GetContentRegionAvail().x)));
+        ImGui::BeginDisabled(busy);
+        ImGui::InputText("##bench_nick", bench_nick.data(), bench_nick.size());
+        ImGui::EndDisabled();
+        ImGui::PushTextWrapPos(0.0f);
+        const auto shown_nick = viewer::benchmark_site_nick(bench_nick.data());
+        ImGui::TextDisabled("%s", shown_nick.empty()
+                                      ? tr("Without a nick the page shows none. Letters, digits, spaces, - and _; at most 32.")
+                                      : viewer::trf("The page shows: %s (letters, digits, spaces, - and _; at most 32).", shown_nick.c_str()).c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::BeginDisabled(busy || bench_chosen < 0);
+        const auto send = viewer::trf("Send to the site %s", host.c_str());
+        if (ImGui::Button(send.c_str())) start_site_job(false);
+        ImGui::EndDisabled();
+        ImGui::PushTextWrapPos(0.0f);
+    }
+    if (busy) ImGui::TextDisabled("%s", bench_job->deleting ? tr("Deleting from the site...") : tr("Sending to the site..."));
+    if (!bench_site_note.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, bench_site_failed ? ImVec4{1.0f, 0.55f, 0.45f, 1.0f} : ImVec4{0.95f, 0.80f, 0.45f, 1.0f});
+        ImGui::TextUnformatted(bench_site_note.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopTextWrapPos();
+}
+
+// The A/B run's table (docs/benchmark.md): a row a part, its change from
+// High; the frame's and the video card's time, each one's difference from
+// the baseline; the main pass and its groups (a column each, the baseline's
+// costliest first); the draws. Wider than the column: it scrolls sideways.
+void Launcher::State::draw_ab_table(const viewer::BenchmarkRun& run) {
+    const viewer::BenchmarkResult* base = nullptr;
+    for (const auto& part : run.segments)
+        if (part.segment == "high") base = &part;
+    // The groups seen in any part, the baseline's costliest first.
+    std::vector<std::string> groups;
+    if (base)
+        for (const auto* g : viewer::benchmark_main_groups(*base)) groups.push_back(g->name);
+    for (const auto& part : run.segments)
+        for (const auto& pass : part.passes)
+            if (viewer::benchmark_pass_is_group(pass.name) && std::find(groups.begin(), groups.end(), pass.name) == groups.end())
+                groups.push_back(pass.name);
+    const auto frame_ms = [](const viewer::BenchmarkResult& r) { return r.frames.fps > 0.0 ? 1000.0 / r.frames.fps : 0.0; };
+    const auto difference = [](const double value, const double baseline) {
+        if (baseline <= 0.0 || value <= 0.0) return std::string("-");
+        return viewer::trf("%+.2f (%+.0f %%)", value - baseline, 100.0 * (value - baseline) / baseline);
+    };
+    const auto pass_ms = [](const viewer::BenchmarkResult& r, const std::string& name) {
+        for (const auto& pass : r.passes)
+            if (pass.name == name) return pass.mean_ms;
+        return 0.0;
+    };
+    ImGui::PushTextWrapPos(0.0f);
+    disabled_note(tr("Each row: one change from \"High\" (the first row). The differences are from it: less is faster. The main pass "
+                     "by its groups where the video card times inside a pass, ms a frame."));
+    ImGui::PopTextWrapPos();
+    constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit |
+                                      ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
+    const int columns = 9 + static_cast<int>(groups.size());
+    // Every row shown above the sideways scroll bar: a row is the text, its
+    // cell padding and the line between rows.
+    const auto& style = ImGui::GetStyle();
+    const float row = ImGui::GetTextLineHeight() + style.CellPadding.y * 2.0f + 1.0f;
+    const float rows = row * static_cast<float>(run.segments.size() + 1) + style.ScrollbarSize + 8.0f;
+    if (!ImGui::BeginTable("##bench_ab", columns, flags, {0.0f, rows})) return;
+    ImGui::TableSetupScrollFreeze(1, 1);
+    ImGui::TableSetupColumn(tr("What changed"));
+    ImGui::TableSetupColumn("FPS");
+    ImGui::TableSetupColumn(tr("Frame, ms"));
+    ImGui::TableSetupColumn(tr("Frame vs High, ms"));
+    ImGui::TableSetupColumn(tr("Processor, ms"));
+    ImGui::TableSetupColumn(tr("Video card, ms"));
+    ImGui::TableSetupColumn(tr("Video card vs High, ms"));
+    ImGui::TableSetupColumn(tr("Main pass, ms"));
+    for (const auto& group : groups) ImGui::TableSetupColumn(viewer::benchmark_group_shown(group).c_str());
+    ImGui::TableSetupColumn(tr("Draws"));
+    ImGui::TableHeadersRow();
+    for (std::size_t i = 0; i < run.segments.size(); ++i) {
+        const auto& part = run.segments[i];
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        const std::string label = viewer::benchmark_segment_short(part) + (part.settle_timed_out ? " *" : "") + "##ab" + std::to_string(i);
+        if (ImGui::Selectable(label.c_str(), bench_part == static_cast<int>(i), ImGuiSelectableFlags_SpanAllColumns)) bench_part = static_cast<int>(i);
+        ImGui::TableNextColumn();
+        ImGui::Text("%.0f", part.frames.fps);
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", frame_ms(part));
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(base && &part != base ? difference(frame_ms(part), frame_ms(*base)).c_str() : "-");
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f", part.cpu_ms);
+        ImGui::TableNextColumn();
+        if (part.gpu_ms > 0.0)
+            ImGui::Text("%.2f", part.gpu_ms);
+        else
+            ImGui::TextUnformatted("-");
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(base && &part != base ? difference(part.gpu_ms, base->gpu_ms).c_str() : "-");
+        ImGui::TableNextColumn();
+        if (const auto* main = viewer::benchmark_main_pass(part))
+            ImGui::Text("%.2f", main->mean_ms);
+        else
+            ImGui::TextUnformatted("-");
+        for (const auto& group : groups) {
+            ImGui::TableNextColumn();
+            if (const double ms = pass_ms(part, group); ms > 0.0)
+                ImGui::Text("%.2f", ms);
+            else
+                ImGui::TextUnformatted("-");
+        }
+        ImGui::TableNextColumn();
+        ImGui::Text("%.0f", part.draws.draws);
+    }
+    ImGui::EndTable();
+    if (std::any_of(run.segments.begin(), run.segments.end(), [](const auto& part) { return part.settle_timed_out; }))
+        disabled_note(tr("*: measured while still loading (the wait at its start ran out)."));
+}
+
 // The benchmark (docs/benchmark.md): what it does, the scene, the results
 // kept and the chosen one's message for Discord, copied with a button.
 void Launcher::State::draw_benchmark(const float height) {
     if (ImGui::BeginChild("##benchmark", {0.0f, height}, panel_flags)) {
+        // Wide: what it is, the scene and the results on the left, the
+        // chosen result on the right; narrow: one under the other.
+        const bool two_columns = ImGui::GetContentRegionAvail().x >= 1000.0f;
+        if (two_columns) ImGui::BeginChild("##bench_left", {(std::min)(ImGui::GetContentRegionAvail().x * 0.45f, 560.0f), 0.0f});
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(tr("The benchmark shows how openRTS runs on this computer: the game opens a fixed scene, the camera flies "
                                   "over the station, and the game closes by itself. It runs with the settings of the Graphics tab, "
                                   "without sound, the vertical sync and the FPS limit."));
         ImGui::TextUnformatted(tr("Then press \"Copy for Discord\" and paste the message in our Discord: the numbers, the computer and "
-                                  "the settings in one message. Nothing is sent by the game itself."));
+                                  "the settings in one message. Or send the result to the site with its button: the game sends nothing "
+                                  "without it."));
         ImGui::PopTextWrapPos();
 
         ImGui::SeparatorText(tr("Scene"));
@@ -2327,14 +2727,63 @@ void Launcher::State::draw_benchmark(const float height) {
             disabled_note(viewer::trf("Now: %s, MSAA %dx%s. The Graphics tab changes them.", renderer.c_str(), graphics.msaa, graphics.hdr ? ", HDR" : "").c_str());
         }
 
+        // The full benchmark: its button here, what it does under it.
+        ImGui::SeparatorText(tr("Full benchmark"));
+        {
+            const int parts = static_cast<int>(viewer::full_benchmark_plan().size());
+            const int seconds = bench_seconds > 0 ? bench_seconds : viewer::full_benchmark_seconds;
+            const int full_minutes = viewer::full_benchmark_minutes(seconds, static_cast<std::size_t>(parts));
+            ImGui::BeginDisabled(running() || bench_checking() || !benchmark_ready());
+            // Its words on two lines where one is wider than the column.
+            auto label = viewer::trf("Full benchmark: the old and the new renderer, every preset (about %d min)", full_minutes);
+            if (const auto colon = label.find(": ");
+                colon != std::string::npos &&
+                ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f > ImGui::GetContentRegionAvail().x)
+                label.replace(colon, 2, ":\n");
+            if (ImGui::Button(label.c_str())) launch_benchmark(BenchKind::full);
+            ImGui::EndDisabled();
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("%s", viewer::trf("One start: the RTS renderer, then the new one at each preset from Low to Watt-burning, %d s each, "
+                                                  "the same settings on every computer (MSAA 4x, HDR, no TAA or DLSS). Your own settings stay as they are.",
+                                                  seconds)
+                                          .c_str());
+            ImGui::PopTextWrapPos();
+        }
+
+        // The A/B run (for the curious): where a frame's time goes.
+        ImGui::SeparatorText(tr("A/B run: where the time goes"));
+        {
+            const int parts = static_cast<int>(viewer::ab_benchmark_plan().size());
+            const int seconds = bench_seconds > 0 ? bench_seconds : viewer::ab_benchmark_seconds;
+            const int ab_minutes = viewer::ab_benchmark_minutes(seconds, static_cast<std::size_t>(parts));
+            ImGui::BeginDisabled(running() || bench_checking() || !benchmark_ready());
+            auto label = viewer::trf("A/B run on \"High\": one change a part (about %d min)", ab_minutes);
+            if (const auto colon = label.find(": ");
+                colon != std::string::npos &&
+                ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f > ImGui::GetContentRegionAvail().x)
+                label.replace(colon, 2, ":\n");
+            if (ImGui::Button(label.c_str())) launch_benchmark(BenchKind::ab);
+            ImGui::EndDisabled();
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextDisabled("%s", viewer::trf("For finding where the time goes, not for comparing computers: the same flight %d times, %d s each, "
+                                                  "on \"High\" and with one thing changed each time (no grass, no MSAA, a simple pixel shader, "
+                                                  "no texturing, no shadows, no depth pre-pass, drawn at 720p, 1080p, 1440p). The table shows "
+                                                  "what each change saves. Not sent to the site.",
+                                                  parts, seconds)
+                                          .c_str());
+            ImGui::PopTextWrapPos();
+        }
+
         ImGui::SeparatorText(tr("Results"));
         if (bench_files.empty()) {
             disabled_note(tr("No results yet: run the benchmark with the button below."));
         } else {
-            // The kept results, the newest first: a row chosen shows its message.
+            // The kept results, the newest first: a row chosen shows its
+            // message and its graph. A full one's row: its parts' range.
             constexpr ImGuiTableFlags table_flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY |
-                                                    ImGuiTableFlags_SizingFixedFit;
-            const float rows_height = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>((std::min)(bench_files.size(), std::size_t{6}) + 1) + 6.0f;
+                                                    ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit;
+            const float rows_height = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>((std::min)(bench_files.size(), std::size_t{6}) + 1) +
+                                      ImGui::GetStyle().ScrollbarSize + 6.0f;
             if (ImGui::BeginTable("##bench_results", 7, table_flags, {0.0f, rows_height})) {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn(tr("When"));
@@ -2345,59 +2794,194 @@ void Launcher::State::draw_benchmark(const float height) {
                 ImGui::TableSetupColumn(tr("Renderer"));
                 ImGui::TableSetupColumn(tr("Graphics API"), ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableHeadersRow();
-                // Each file read for its row (a few dozen at most).
-                for (std::size_t i = 0; i < bench_files.size(); ++i) {
-                    const auto row = viewer::read_benchmark(bench_files[i]);
-                    if (!row) continue;
+                for (std::size_t i = 0; i < bench_files.size() && i < bench_rows.size(); ++i) {
+                    const auto& run = bench_rows[i];
+                    if (!run || run->segments.empty()) continue;
+                    const auto& first = run->segments.front();
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
                     const bool chosen = bench_chosen == static_cast<int>(i);
-                    const std::string label = (row->date.empty() ? utf8(bench_files[i].stem()) : row->date) + "##bench" + std::to_string(i);
+                    const std::string label = (first.date.empty() ? utf8(bench_files[i].stem()) : first.date) + "##bench" + std::to_string(i);
                     if (ImGui::Selectable(label.c_str(), chosen, ImGuiSelectableFlags_SpanAllColumns) && !chosen) {
                         bench_chosen = static_cast<int>(i);
                         show_bench_result();
                     }
+                    if (run->full) {
+                        // The parts' lowest and highest.
+                        double low = first.frames.fps, high = first.frames.fps, low1 = first.frames.low1, high1 = first.frames.low1;
+                        for (const auto& part : run->segments) {
+                            low = (std::min)(low, part.frames.fps), high = (std::max)(high, part.frames.fps);
+                            low1 = (std::min)(low1, part.frames.low1), high1 = (std::max)(high1, part.frames.low1);
+                        }
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.0f-%.0f", low, high);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.0f-%.0f", low1, high1);
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted("-");
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted("-");
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(run->ab ? viewer::trf("A/B: %d parts", static_cast<int>(run->segments.size())).c_str()
+                                                       : viewer::trf("full: %d parts", static_cast<int>(run->segments.size())).c_str());
+                    } else {
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.0f", first.frames.fps);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.0f", first.frames.low1);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.0f", first.frames.low01);
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(viewer::trf("%.1f ms", first.frames.p99).c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(first.renderer == "new" ? tr("new") : "RTS");
+                    }
                     ImGui::TableNextColumn();
-                    ImGui::Text("%.0f", row->frames.fps);
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%.0f", row->frames.low1);
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%.0f", row->frames.low01);
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(viewer::trf("%.1f ms", row->frames.p99).c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(row->renderer == "new" ? tr("new") : "RTS");
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(row->api.c_str());
+                    ImGui::TextUnformatted(first.api.c_str());
                 }
                 ImGui::EndTable();
             }
         }
-        if (bench_shown) {
-            const auto message = viewer::benchmark_discord_text(*bench_shown);
+        if (two_columns) {
+            ImGui::EndChild();
+            ImGui::SameLine();
+            ImGui::BeginChild("##bench_right", {0.0f, 0.0f});
+        }
+        if (bench_shown && !bench_shown->segments.empty()) {
+            const auto& run = *bench_shown;
+            const auto message = viewer::benchmark_discord_text(run, bench_upload ? std::string_view(bench_upload->url) : std::string_view{});
+            // The buttons in a row, on the next line where one does not fit.
+            const auto beside = [](const char* label) {
+                const auto& style = ImGui::GetStyle();
+                const float width = ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f;
+                if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x)
+                    ImGui::SameLine();
+            };
             if (ImGui::Button(tr("Copy for Discord"))) {
                 ImGui::SetClipboardText(message.c_str());
                 bench_note = tr("Copied: paste it in a Discord channel with Ctrl+V.");
             }
-            ImGui::SameLine();
+            beside(tr("Discord: join the server"));
             if (ImGui::Button(tr("Discord: join the server"))) open_page(discord_invite);
 #ifdef _WIN32
-            ImGui::SameLine();
+            beside(tr("Open the results folder"));
             if (ImGui::Button(tr("Open the results folder"))) {
                 std::error_code error;
                 fs::create_directories(viewer::benchmark_folder(), error);
                 ShellExecuteW(nullptr, L"open", viewer::benchmark_folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
+            // The graph's picture beside the result (for posting), when there.
+            const auto graph_file = viewer::benchmark_sibling(bench_files[static_cast<std::size_t>(bench_chosen)], "-graph.png");
+            std::error_code graph_error;
+            if (fs::is_regular_file(graph_file, graph_error)) {
+                beside(tr("Open the graph's picture"));
+                if (ImGui::Button(tr("Open the graph's picture")))
+                    ShellExecuteW(nullptr, L"open", graph_file.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
 #endif
             if (!bench_note.empty()) disabled_note(bench_note.c_str());
-            // The message as it goes, wrapped at the panel's edge.
-            if (ImGui::BeginChild("##bench_message", {0.0f, 0.0f}, ImGuiChildFlags_Borders)) {
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextUnformatted(message.c_str());
-                ImGui::PopTextWrapPos();
+            // Other programs on the video card through the measure (their
+            // names shown here only): the most loaded part.
+            {
+                const viewer::BenchmarkResult* loaded = nullptr;
+                for (const auto& part : run.segments)
+                    if (viewer::foreign_load_distorts(part.foreign_gpu) && (!loaded || part.foreign_gpu.mean > loaded->foreign_gpu.mean)) loaded = &part;
+                if (loaded) {
+                    std::string text = std::string(tr(viewer::foreign_load_note)) + " ";
+                    if (run.full) text += viewer::benchmark_segment_short(*loaded) + ": ";
+                    text += viewer::foreign_load_text(loaded->foreign_gpu, true);
+                    warning(text.c_str());
+                }
             }
-            ImGui::EndChild();
+            if (run.ab) {
+                // The site compares computers: an A/B run is for this one.
+                ImGui::SeparatorText(tr("The site"));
+                disabled_note(tr("An A/B run is not sent to the site: it compares computers by the ordinary and the full benchmark, "
+                                 "an A/B run shows where the time goes on this one."));
+            } else {
+                draw_bench_site(beside);
+            }
+            bench_part = std::clamp(bench_part, 0, static_cast<int>(run.segments.size()) - 1);
+            if (run.ab) {
+                draw_ab_table(run);
+            } else if (run.full) {
+                // A row a part: the numbers and its costliest pass; a row
+                // chosen shows its graph below.
+                constexpr ImGuiTableFlags part_flags =
+                    ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
+                const float rows = ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(run.segments.size() + 1) + ImGui::GetStyle().ScrollbarSize + 6.0f;
+                if (ImGui::BeginTable("##bench_parts", 7, part_flags, {0.0f, rows})) {
+                    ImGui::TableSetupColumn(tr("What was measured"));
+                    ImGui::TableSetupColumn("FPS");
+                    ImGui::TableSetupColumn("1% low");
+                    ImGui::TableSetupColumn(tr("Processor, ms"));
+                    ImGui::TableSetupColumn(tr("Video card, ms"));
+                    ImGui::TableSetupColumn(tr("Video memory"));
+                    ImGui::TableSetupColumn(tr("The costliest pass"));
+                    ImGui::TableHeadersRow();
+                    for (std::size_t i = 0; i < run.segments.size(); ++i) {
+                        const auto& part = run.segments[i];
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        const std::string label = viewer::benchmark_segment_short(part) + "##part" + std::to_string(i);
+                        if (ImGui::Selectable(label.c_str(), bench_part == static_cast<int>(i), ImGuiSelectableFlags_SpanAllColumns))
+                            bench_part = static_cast<int>(i);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.0f", part.frames.fps);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.0f", part.frames.low1);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.1f", part.cpu_ms);
+                        ImGui::TableNextColumn();
+                        if (part.gpu_ms > 0.0)
+                            ImGui::Text("%.1f", part.gpu_ms);
+                        else
+                            ImGui::TextUnformatted("-");
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(viewer::trf("%.1f GB", static_cast<double>(part.vram_peak_mb) / 1024.0).c_str());
+                        ImGui::TableNextColumn();
+                        if (const auto top = viewer::benchmark_top_passes(part, 1); part.gpu_timers && !top.empty())
+                            ImGui::TextUnformatted(viewer::trf("%s, %.1f ms", tr(top.front()->name.c_str()), top.front()->mean_ms).c_str());
+                        else
+                            ImGui::TextUnformatted(tr("not timed"));
+                    }
+                    ImGui::EndTable();
+                }
+            }
+            // The message as it goes (wrapped at its edge) and the graph,
+            // each on its tab, the whole place left for it.
+            if (ImGui::BeginTabBar("##bench_views")) {
+                // The tab chosen from outside, before the tabs say which is open.
+                const auto chosen = [&](const int which) { return bench_view_set && bench_view == which ? ImGuiTabItemFlags_SetSelected : 0; };
+                const ImGuiTabItemFlags message_flags = chosen(0), graph_flags = chosen(1);
+                if (ImGui::BeginTabItem(tr("The message for Discord"), nullptr, message_flags)) {
+                    bench_view = 0;
+                    if (ImGui::BeginChild("##bench_message", {0.0f, (std::max)(ImGui::GetContentRegionAvail().y, 140.0f)}, ImGuiChildFlags_Borders)) {
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextUnformatted(message.c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                    ImGui::EndChild();
+                    ImGui::EndTabItem();
+                }
+                if (ImGui::BeginTabItem(tr("The frame times' graph"), nullptr, graph_flags)) {
+                    bench_view = 1;
+                    const auto& part = run.segments[static_cast<std::size_t>(bench_part)];
+                    if (run.full) {
+                        ImGui::PushTextWrapPos(0.0f);
+                        ImGui::TextUnformatted(viewer::trf("The graph: %s (choose a part in the table)", viewer::benchmark_segment_label(part).c_str()).c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                    bench_graphs.resize(run.segments.size());
+                    const auto size = ImGui::GetContentRegionAvail();
+                    viewer::draw_benchmark_graph(part, size.x, (std::max)(size.y, 160.0f), bench_graphs[static_cast<std::size_t>(bench_part)]);
+                    ImGui::EndTabItem();
+                }
+                bench_view_set = false;
+                ImGui::EndTabBar();
+            }
         }
+        if (two_columns) ImGui::EndChild();
     }
     ImGui::EndChild();
 }
@@ -2477,12 +3061,17 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
         ImGui::PopStyleColor(3);
     } else {
         const bool busy = running();
-        ImGui::BeginDisabled(busy || !ready_for(tab));
+        ImGui::BeginDisabled(busy || bench_checking() || !ready_for(tab));
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.16f, 0.52f, 0.30f, 1.0f});
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.20f, 0.62f, 0.36f, 1.0f});
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.14f, 0.45f, 0.26f, 1.0f});
         const char* label = busy ? tr("The game is running") : tab == Tab::network ? tr("Connect") : tab == Tab::benchmark ? tr("Run the benchmark") : tr("Start");
-        if (ImGui::Button(label, {button_width, button_height})) launch(tab);
+        if (ImGui::Button(label, {button_width, button_height})) {
+            if (tab == Tab::benchmark)
+                launch_benchmark(BenchKind::normal);
+            else
+                launch(tab);
+        }
         ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
     }
@@ -2527,7 +3116,8 @@ namespace {
 
 void open_page(const std::string& url) {
 #ifdef _WIN32
-    if (url.rfind("https://", 0) != 0) return;
+    // https://, or a page on this computer (the benchmark's site run for tests).
+    if (url.rfind("https://", 0) != 0 && url.rfind("http://127.0.0.1", 0) != 0 && url.rfind("http://localhost", 0) != 0) return;
     const int size = MultiByteToWideChar(CP_UTF8, 0, url.data(), static_cast<int>(url.size()), nullptr, 0);
     std::wstring wide(static_cast<std::size_t>(size), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, url.data(), static_cast<int>(url.size()), wide.data(), size);
@@ -2546,6 +3136,48 @@ void open_page(const std::string& url) {
 void draw_changes(const std::vector<update::VersionChanges>& versions, float height, bool folded);
 
 } // namespace
+
+// Other programs on the video card before a benchmark (gpu_busy.hpp):
+// which, how much; started anyway, or not.
+void Launcher::State::draw_busy_popup() {
+    if (bench_busy_ask && !ImGui::IsPopupOpen("##gpu_busy")) ImGui::OpenPopup("##gpu_busy");
+    const auto& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos({io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f}, ImGuiCond_Always, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({(std::min)(640.0f, io.DisplaySize.x - 40.0f), 0.0f});
+    if (!ImGui::BeginPopupModal("##gpu_busy", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+        return;
+    if (!bench_busy_ask) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    if (auto* large = viewer::large_font()) ImGui::PushFont(large);
+    ImGui::TextWrapped("%s", tr("The video card is busy"));
+    if (viewer::large_font()) ImGui::PopFont();
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", viewer::gpu_busy_text(bench_busy_ask->second).c_str());
+    ImGui::Spacing();
+    hint(tr("The benchmark would share the video card with them: its numbers would be lower than this computer gives, and they would change "
+            "from run to run. Started anyway, the result says how much the other programs took."));
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    const float button_height = ImGui::GetFrameHeight() * 1.3f;
+    if (ImGui::Button(tr("Start anyway"), {0.0f, button_height})) {
+        const BenchKind kind = bench_busy_ask->first;
+        bench_busy_ask.reset();
+        status.clear();
+        ImGui::CloseCurrentPopup();
+        start_benchmark_game(kind);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("Do not start"), {0.0f, button_height})) {
+        bench_busy_ask.reset();
+        status = tr("The benchmark was not started: close the programs that use the video card, then press its button again.");
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
 
 // The offer: what is new, then update / the release's page / later / skip;
 // the download's progress; a failure.
@@ -2939,6 +3571,10 @@ std::string Launcher::summary() const {
 }
 
 Launcher::~Launcher() {
+    // An upload or a delete still running: its answer waited for (at most
+    // WinHTTP's timeouts).
+    if (state_->bench_job && state_->bench_job->thread.joinable()) state_->bench_job->thread.join();
+    if (state_->bench_busy_job && state_->bench_busy_job->thread.joinable()) state_->bench_busy_job->thread.join();
 #ifdef _WIN32
     if (state_->process) CloseHandle(state_->process);
 #endif
@@ -2969,6 +3605,47 @@ std::optional<viewer::ScenePresence> Launcher::presence() const {
 void Launcher::update(renderer::ModelRenderer&, viewer::ViewerCamera&, const viewer::SceneClock&, const viewer::SceneInput&) {
     state_->poll();
     state_->poll_update();
+    state_->start_benchmark_now();
+    state_->poll_busy_check();
+    state_->poll_site();
+}
+
+void Launcher::run_benchmark(const std::string_view kind, const int seconds, const bool close_after) {
+    state_->tab = Tab::benchmark;
+    state_->select_tab = true;
+    state_->bench_seconds = (std::max)(seconds, 0);
+    state_->bench_start = kind == "full" ? BenchKind::full : kind == "ab" || kind == "ab-study" ? BenchKind::ab : BenchKind::normal;
+    state_->bench_ab_study = kind == "ab-study";
+    state_->bench_close = close_after;
+}
+
+void Launcher::set_benchmark_seconds(const int seconds) { state_->bench_seconds = (std::max)(seconds, 0); }
+
+void Launcher::set_benchmark_ignore_busy(const bool on) { state_->bench_ignore_busy = on; }
+
+void Launcher::set_benchmark_ab_height(const int lines) { state_->bench_ab_height = std::clamp(lines, 0, 4320); }
+
+bool Launcher::benchmark_refused_busy() const { return state_->bench_refused_busy; }
+
+void Launcher::set_benchmark_site(const std::string_view address) { state_->bench_site = viewer::benchmark_site_address(address); }
+
+void Launcher::set_benchmark_nick(const std::string_view nick) {
+    state_->bench_nick.fill('\0');
+    const auto n = (std::min)(nick.size(), state_->bench_nick.size() - 1);
+    std::copy_n(nick.data(), n, state_->bench_nick.data());
+}
+
+void Launcher::benchmark_site_at_start(const bool upload, const bool remove) {
+    state_->tab = Tab::benchmark;
+    state_->select_tab = true;
+    state_->bench_site_upload_now = upload;
+    state_->bench_site_delete_now = remove && !upload;
+    state_->bench_site_close = upload || remove;
+}
+
+void Launcher::show_benchmark_view(const std::string_view which) {
+    state_->bench_view = which == "graph" ? 1 : 0;
+    state_->bench_view_set = true;
 }
 
 viewer::SceneEnvironment Launcher::environment() const {
@@ -3022,6 +3699,7 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
 
     s.draw_update_popup();
     s.draw_whats_new_popup();
+    s.draw_busy_popup();
 
     ImGui::Separator();
     if (game_tab) s.draw_bar(button_width, button_height, status_height);

@@ -8,6 +8,8 @@
 #include <openrts/assets/terrain_holes.hpp>
 #include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/texture.hpp>
+#include <openrts/renderer/benchmark_overrides.hpp>
+#include <openrts/renderer/gpu_pass_timer.hpp>
 #include <openrts/renderer/terrain_renderer.hpp>
 
 #include <openrts/core/profile.hpp>
@@ -511,7 +513,7 @@ struct FrameUniform {
     float fog_distance[4]; // x: start, y: end, w: physical falloff
     detail::GpuLight lights[ring_lights];
     std::int32_t ring_counts[12];
-    float shading[4]; // x: night_ambient_scale(), z: 1 the frame is linear (frame_encoding()), w: 1 PBR (frame_pbr())
+    float shading[4]; // x: night_ambient_scale(), y: the texture LOD bias (benchmark_texture_bias()), z: 1 the frame is linear (frame_encoding()), w: 1 PBR (frame_pbr())
     float fog_sun[4];            // xy: the sun's way along the ground (0: no ring), zw: the eye's x, z
     float fog_ring[FogRing::count][4]; // the horizon's colour at each fog_ring_angle (display)
     // The ground for the light (terrain_surface_material, renderer/pbr.hpp):
@@ -2329,6 +2331,7 @@ void TerrainRenderer::render(const WGPURenderPassEncoder pass,
     frame.fog_distance[1] = lighting.fog_end;
     frame.fog_distance[3] = physical_light_falloff() ? 1.0f : 0.0f;
     frame.shading[0] = night_ambient_scale();
+    frame.shading[1] = std::clamp(benchmark_texture_bias(), -16.0f, 15.0f);
     frame.shading[2] = frame_linear() ? 1.0f : 0.0f;
     frame.shading[3] = frame_pbr() ? 1.0f : 0.0f;
     frame.surface[0] = terrain_surface_material.roughness;
@@ -2441,6 +2444,7 @@ void TerrainRenderer::render(const WGPURenderPassEncoder pass,
     // The grass over the ground.
     impl.grass_drawn = 0;
     if (grass_on) {
+        gpu_group_mark(pass, GpuGroup::grass); // the main pass's split (GpuPassTimer)
         wgpuRenderPassEncoderSetPipeline(pass, impl.grass_pipeline);
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, impl.grass_buffer, 0, WGPU_WHOLE_SIZE);
         std::size_t g = first_grass_draw;
@@ -2460,6 +2464,7 @@ void TerrainRenderer::render(const WGPURenderPassEncoder pass,
     // The water layers in order over the water patches (RTS: right after the
     // terrain); the openRTS water is drawn later (render_water).
     if (native || impl.water_layers.empty() || water_tiles == 0) return;
+    gpu_group_mark(pass, GpuGroup::water);
     const int path = impl.shading == ShadingPath::experimental ? 1 : 0;
     index = first_water_draw;
     for (auto& [key, tile] : impl.tiles) {

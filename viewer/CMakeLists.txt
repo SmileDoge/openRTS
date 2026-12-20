@@ -21,6 +21,9 @@ add_library(openrts_viewer_core STATIC
     src/scene_lists.cpp
     src/hang_watch.cpp
     src/benchmark.cpp
+    src/benchmark_graph.cpp
+    src/benchmark_site.cpp
+    src/gpu_busy.cpp
     src/road_crossing.cpp
     src/particle_effects.cpp
     src/thunder_view.cpp
@@ -99,6 +102,11 @@ endif()
 # A locomotive DLL's link opened when the player allows it (shell_open.cpp).
 if(WIN32)
     target_link_libraries(openrts_viewer_core PRIVATE shell32)
+endif()
+# Other programs on the video card before and through a benchmark: Windows's
+# "GPU Engine" counters (gpu_busy.cpp).
+if(WIN32)
+    target_link_libraries(openrts_viewer_core PRIVATE pdh)
 endif()
 
 if(OPENRTS_ENABLE_GLFW)

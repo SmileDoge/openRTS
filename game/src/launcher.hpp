@@ -54,6 +54,30 @@ public:
     void set_whats_new_at_start(bool on);
     // Opens "What's new" with every version, folded (--whats-new).
     void show_whats_new();
+    // --run-benchmark normal|full|ab: the Benchmark tab's button (the full
+    // benchmark's, the A/B run's) pressed at the start; `seconds` each measure's (0: as
+    // usual); `close_after`: the menu closes when the game has ended.
+    void run_benchmark(std::string_view kind, int seconds, bool close_after);
+    // --benchmark-seconds alone: the buttons' measures that long (checks).
+    void set_benchmark_seconds(int seconds);
+    // --benchmark-ignore-busy: a benchmark started without the check of
+    // other programs on the video card (gpu_busy.hpp), or without asking.
+    void set_benchmark_ignore_busy(bool on);
+    // --benchmark-ab-height <lines>: an A/B run's parts drawn at that height
+    // (--run-benchmark ab or ab-study, the study of the cut-outs).
+    void set_benchmark_ab_height(int lines);
+    // --run-benchmark not started: other programs on the video card.
+    [[nodiscard]] bool benchmark_refused_busy() const;
+    // --benchmark-view message|graph: the chosen result's tab (captures).
+    void show_benchmark_view(std::string_view which);
+    // The benchmark's site (docs/benchmark.md, "The site"): --bench-site
+    // <address> (a local one for tests: http://127.0.0.1:8787), --bench-nick
+    // <nick>; --upload-benchmark / --delete-benchmark-upload: the newest
+    // result sent (deleted) at the start, the answer printed, the menu
+    // closed after it.
+    void set_benchmark_site(std::string_view address);
+    void set_benchmark_nick(std::string_view nick);
+    void benchmark_site_at_start(bool upload, bool remove);
     // An update is installed (the menu is started again), or the game's
     // "Quit the game": the window closes.
     [[nodiscard]] bool wants_close() const override;

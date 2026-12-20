@@ -366,6 +366,17 @@ struct ModelAnimationInfo {
     std::uint32_t frame_rate{};
 };
 
+// The benchmark's study of the cut-outs (benchmark_cutout_study): the
+// alpha-tested primitives made since the start and of them those whose
+// texture never goes below the cut-off (drawn as opaque with
+// benchmark_cutouts_as_opaque); in the last main pass, the alpha-tested
+// draws and their instances, and of them the never cut ones'.
+struct CutoutStats {
+    std::uint64_t made = 0, never_cut_made = 0;
+    std::uint64_t batches = 0, never_cut_batches = 0;
+    std::uint64_t instances = 0, never_cut_instances = 0;
+};
+
 struct ModelRendererStats {
     std::size_t cached_textures{};
     std::uint64_t texture_bytes{};       // the cached textures' levels on the GPU
@@ -531,6 +542,7 @@ public:
     void frame_submitted(WGPUQueue queue);
     std::size_t collect_retired();
     [[nodiscard]] ModelRendererStats stats() const;
+    [[nodiscard]] CutoutStats cutout_stats() const;
     // The last frame's draw calls by model, the most first (`top` lines):
     // calls, instances drawn, calls of one instance (not merged), the shape.
     [[nodiscard]] std::string draw_report(std::size_t top) const;
@@ -571,6 +583,9 @@ public:
     // A tag of the instance submitted last (0: none), the one its lamps carry
     // as ModelExtraLight::owner.
     void set_owner(std::uint32_t owner);
+    // The instance submitted last is a Forest object's trees (the main
+    // pass's split: GpuGroup::forests).
+    void set_forest(bool forest);
     // The instance submitted last with its colours changed by a script mod
     // (render.MaterialParam): its base colour times `tint`, `emission` (in
     // linear light) added, lit or not; the ray-traced passes see it as

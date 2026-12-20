@@ -95,6 +95,8 @@
 #include "update_parts.hpp"
 #include "hang_watch.hpp"
 #include "benchmark.hpp"
+#include <openrts/renderer/benchmark_overrides.hpp>
+#include "benchmark_graph.hpp"
 
 #if defined(OPENRTS_HAS_GLFW) && defined(_WIN32)
 #include <GLFW/glfw3.h>
@@ -2723,11 +2725,13 @@ private:
             // The benchmark's course, at the top in the middle.
             const char* note = panel.benchmark_note.c_str();
             auto* list = ui::game_foreground();
-            const auto size = ImGui::CalcTextSize(note);
             const auto view = ui::game_view();
+            // Wrapped to the picture (a narrow window: more lines).
+            const float wrap = (std::max)((std::min)(view.size.x - 48.0f, 900.0f), 120.0f);
+            const auto size = ImGui::CalcTextSize(note, nullptr, false, wrap);
             const ImVec2 at = view.offset((view.size.x - size.x) * 0.5f, 8.0f);
             list->AddRectFilled({at.x - 8.0f, at.y - 4.0f}, {at.x + size.x + 8.0f, at.y + size.y + 4.0f}, 0xb0000000u, 3.0f);
-            list->AddText(at, 0xff80e0ffu, note);
+            list->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, 0xff80e0ffu, note, nullptr, wrap);
         }
         if (!panel.fps_counter) return;
         char text[160];
@@ -4420,11 +4424,14 @@ void editor_orbit_pan(ViewerCamera& camera, const bool orbit, const bool pan, co
 
 namespace {
 std::optional<EditorRestart> editor_restart_wanted;
+bool benchmark_msaa_part_wanted = false; // the A/B run's first start written
 } // namespace
 
 std::optional<EditorRestart> take_editor_restart() {
     return std::exchange(editor_restart_wanted, std::nullopt);
 }
+
+bool take_benchmark_msaa_part() { return std::exchange(benchmark_msaa_part_wanted, false); }
 
 int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // The interface language chosen last time (Russian by default), before
@@ -4696,6 +4703,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::unique_ptr<DlssUpscaler> dlss;                    // made when DLSS is first chosen
     SceneTargets dlss_targets;                             // the depth and MSAA at DLSS's internal size
     SceneTargets taau_targets;                             // the frame, depth and MSAA at TAAU's internal size
+    SceneTargets fixed_targets;                            // the benchmark's A/B parts at a fixed render size
     std::unique_ptr<renderer::AutoExposure> auto_exposure; // made on first use
     bool auto_exposure_was_on = false;
     if (renderer::scene_hdr()) tone = std::make_unique<renderer::ToneMapper>(device, surface.format());
@@ -4708,6 +4716,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         return exit_code::renderer_failed;
     }
     renderer.set_shading_path(experimental_supported ? options.shading : renderer::ShadingPath::rts_compatible);
+    if (options.benchmark_full && experimental_supported) {
+        // The full benchmark: the new renderer's resources (its material
+        // maps) loaded with the scene, its RTS part drawn first all the
+        // same; the new renderer's parts then wait for no second loading
+        // (it took over 20 s on a fast computer, docs/benchmark.md).
+        renderer.set_shading_path(renderer::ShadingPath::experimental);
+        renderer.set_shading_path(renderer::ShadingPath::rts_compatible);
+    }
     renderer.set_batching(options.batching);
     startup_frame("Preparing the shaders");
     // The experimental path's shadows, lamps, occlusion and haze.
@@ -5076,8 +5092,54 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // anti-aliasing the frames were drawn with (the result says it).
     std::optional<BenchmarkRecorder> benchmark;
     std::string benchmark_aa = "msaa-" + std::to_string(renderer::render_sample_count());
-    if (const auto* bench_scene = benchmark_scene(options.benchmark_scene); bench_scene && !options.benchmark_file.empty())
-        benchmark.emplace(bench_scene->seconds);
+    // The full one (--benchmark-full): its parts, those measured, the
+    // flight's start (the camera, the clock) each part goes back to, the
+    // player's settings the parts keep the textures' of.
+    std::vector<BenchmarkSegmentPlan> benchmark_plan;
+    std::vector<BenchmarkResult> benchmark_parts;
+    std::optional<ViewerCamera> benchmark_camera;
+    double benchmark_time_of_day = clock.time_of_day;
+    GraphicsSettings benchmark_player;
+    // The passes, then the main pass's groups (renderer::GpuGroup).
+    std::array<double, renderer::gpu_pass_count + renderer::gpu_group_count> benchmark_pass_ms{};
+    // The A/B run (--benchmark-ab): its parts (the second start's: the one
+    // without MSAA); the part's render size (lines, 0: the window's).
+    std::vector<AbPartPlan> ab_plan;
+    int benchmark_render_height = 0;
+    // Other programs' load on the video card through each measure
+    // (gpu_busy.hpp): read on a thread of its own from the start on.
+    std::unique_ptr<GpuLoadWatch> benchmark_gpu_watch;
+    // The study of the cut-outs (--benchmark-ab-study): the fragments the
+    // main pass shaded through a part's measure, by group, and the frames.
+    std::array<double, renderer::gpu_group_count> benchmark_fragments{};
+    int benchmark_fragment_frames = 0;
+    if (const auto* bench_scene = benchmark_scene(options.benchmark_scene); bench_scene && !options.benchmark_file.empty()) {
+        if (options.benchmark_ab) {
+            if (options.benchmark_ab_msaa) {
+                if (const auto* part = ab_part("no-msaa")) ab_plan.push_back(*part);
+            } else {
+                ab_plan = options.benchmark_ab_study ? ab_study_plan() : ab_benchmark_plan(false);
+            }
+            // The warm-up lap first (benchmark.hpp: ab_warm_up_key), with the
+            // first part's change; its result is dropped.
+            if (!ab_plan.empty()) ab_plan.insert(ab_plan.begin(), AbPartPlan{ab_warm_up_key, ab_plan.front().change});
+            benchmark.emplace(options.benchmark_seconds > 0 ? options.benchmark_seconds : ab_benchmark_seconds, ab_plan.size(), true);
+        } else if (options.benchmark_full) {
+            benchmark_plan = full_benchmark_plan(panel.experimental_supported);
+            benchmark.emplace(options.benchmark_seconds > 0 ? options.benchmark_seconds : full_benchmark_seconds, benchmark_plan.size(), true);
+        } else {
+            benchmark.emplace(options.benchmark_seconds > 0 ? options.benchmark_seconds : bench_scene->seconds);
+        }
+        std::vector<std::string> names;
+        for (std::size_t i = 0; i < renderer::gpu_pass_count; ++i) names.emplace_back(renderer::gpu_pass_name(static_cast<renderer::GpuPass>(i)));
+        for (std::size_t i = 0; i < renderer::gpu_group_count; ++i) names.emplace_back(renderer::gpu_group_name(static_cast<renderer::GpuGroup>(i)));
+        benchmark->set_pass_names(std::move(names));
+        // The main pass timed by its groups (terrain, models, trains ...)
+        // where the video card times inside a pass (Vulkan, Direct3D 12).
+        pass_timer.set_split(true);
+        static_cast<void>(renderer::take_gpu_work()); // counted from here on
+        benchmark_gpu_watch = std::make_unique<GpuLoadWatch>();
+    }
     // The update stage's parts summed since the last perf line (update_parts.hpp):
     // the scene's parts, the window's own, the grass's ms and rebuilds, the lamps.
     std::array<double, update_part_count + 4> update_sums{};
@@ -5424,7 +5486,22 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 const double wait_seconds = stages[static_cast<std::size_t>(FrameStage::wait)];
                 const bool behind = glfwGetWindowAttrib(window.get(), GLFW_FOCUSED) == GLFW_FALSE
                                     || glfwGetWindowAttrib(window.get(), GLFW_ICONIFIED) == GLFW_TRUE;
-                const bool ended = benchmark->frame({
+                // The passes' times this frame (their mean over the frames
+                // read), what was drawn, uploaded and compiled.
+                std::span<const double> pass_ms;
+                if (gpu_times.fragment_frames > 0 && benchmark->phase() == BenchmarkRecorder::Phase::measuring) {
+                    for (std::size_t i = 0; i < renderer::gpu_group_count; ++i) benchmark_fragments[i] += gpu_times.group_fragments[i];
+                    benchmark_fragment_frames += gpu_times.fragment_frames;
+                }
+                if (gpu_times.frames > 0) {
+                    for (std::size_t i = 0; i < renderer::gpu_pass_count; ++i)
+                        benchmark_pass_ms[i] = gpu_times.seen[i] ? gpu_times.ms[i] / gpu_times.frames : 0.0;
+                    for (std::size_t i = 0; i < renderer::gpu_group_count; ++i)
+                        benchmark_pass_ms[renderer::gpu_pass_count + i] = gpu_times.group_seen[i] ? gpu_times.group_ms[i] / gpu_times.frames : 0.0;
+                    pass_ms = benchmark_pass_ms;
+                }
+                const auto budget = core::load_budget();
+                const auto event = benchmark->frame({
                     .now = now,
                     .loaded = loading.done,
                     .frame_ms = static_cast<float>((now - last_time) * 1000.0),
@@ -5434,18 +5511,30 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     .gpu_ms = gpu_times.frames > 0 ? gpu_times.frame_ms / gpu_times.frames : -1.0,
                     .background = behind,
                     .vram_mb = panel.video_memory.known ? panel.video_memory.usage / 1048576 : 0,
+                    .pass_ms = pass_ms,
+                    .work = renderer::take_gpu_work(),
+                    .loading_busy = !loading.done || budget.busy > 0 || budget.waiting > 0,
                 });
-                switch (benchmark->phase()) {
-                case BenchmarkRecorder::Phase::loading: panel.benchmark_note = tr("Benchmark: loading the scene"); break;
-                case BenchmarkRecorder::Phase::warming: panel.benchmark_note = tr("Benchmark: warming up"); break;
-                case BenchmarkRecorder::Phase::measuring:
-                    panel.benchmark_note = trf("Benchmark: measuring, %d of %d s", static_cast<int>(benchmark->progress(now) * benchmark->seconds()),
-                                               benchmark->seconds());
-                    break;
-                case BenchmarkRecorder::Phase::done: panel.benchmark_note = tr("Benchmark: done"); break;
-                }
-                if (ended) {
-                    BenchmarkResult result;
+                static constexpr const char* preset_keys[] = {"low", "medium", "high", "ultra", "watt_burning"};
+                // The full benchmark's part: its name as shown, and its result's
+                // renderer and preset.
+                const auto plan_result = [&](const std::size_t segment) {
+                    BenchmarkResult part;
+                    if (!ab_plan.empty()) {
+                        part.segment = ab_plan[(std::min)(segment, ab_plan.size() - 1)].key;
+                        part.renderer = "new";
+                        part.preset = "high";
+                    } else if (segment < benchmark_plan.size()) {
+                        const auto& plan = benchmark_plan[segment];
+                        part.segment = plan.key;
+                        part.renderer = plan.new_renderer ? "new" : "rts";
+                        part.preset = plan.preset >= 0 && plan.preset < 5 ? preset_keys[plan.preset] : "default";
+                    }
+                    return part;
+                };
+                // A part measured (the ordinary benchmark's one) as its result.
+                const auto measured = [&](const std::size_t segment) {
+                    BenchmarkResult result = benchmark->full() ? plan_result(segment) : BenchmarkResult{};
                     result.scene = options.benchmark_scene;
                     result.version = core::version_text();
                     {
@@ -5471,29 +5560,214 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     result.vram_mb = panel.video_memory.known ? panel.video_memory.total / 1048576 : 0;
                     result.vram_budget_mb = panel.video_memory.known ? panel.video_memory.budget / 1048576 : 0;
                     glfwGetFramebufferSize(window.get(), &result.width, &result.height);
+                    // An A/B part at a fixed render size: the size drawn.
+                    if (benchmark_render_height > 0 && fixed_targets.width > 0) {
+                        result.width = static_cast<int>(fixed_targets.width);
+                        result.height = static_cast<int>(fixed_targets.height);
+                    }
                     result.window = window_mode_key(window_mode.applied());
                     const bool new_renderer = renderer.shading_path() == renderer::ShadingPath::experimental;
                     result.renderer = new_renderer ? "new" : "rts";
-                    const auto settings = load_graphics_settings();
-                    static constexpr const char* preset_keys[] = {"low", "medium", "high", "ultra", "watt_burning"};
-                    const auto preset = matching_graphics_preset(settings);
-                    result.preset = preset ? preset_keys[static_cast<int>(*preset)] : "custom";
+                    // The settings drawn with: the full one's part's, else the player's.
+                    const auto settings = benchmark->full() ? panel_graphics(panel) : load_graphics_settings();
+                    if (!benchmark->full()) {
+                        const auto preset = matching_graphics_preset(settings);
+                        result.preset = preset ? preset_keys[static_cast<int>(*preset)] : "custom";
+                    }
                     result.aa = benchmark_aa;
                     result.hdr = options.hdr;
                     // Grass is the new renderer's.
                     result.grass = new_renderer && settings.grass;
                     result.draw_distance = static_cast<int>(settings.world_draw_distance);
-                    benchmark->fill(result);
+                    benchmark->fill(result, segment);
                     const auto peaks = process_peaks();
                     result.peak_commit_mb = peaks.commit_mb;
                     result.peak_working_set_mb = peaks.working_set_mb;
+                    // What the part could not use.
+                    const auto& e = settings.effects;
+                    if (new_renderer && !renderer::ray_queries() && (e.ray_shadows || e.ray_sky > 0 || e.ray_bounce || e.ray_reflections))
+                        result.notes.emplace_back("This video card has no ray tracing here: the preset's ray effects were not drawn.");
+                    if (benchmark->full() && segment == 0 && !panel.experimental_supported)
+                        result.notes.emplace_back("The new renderer does not draw with OpenGL: the RTS renderer alone was measured.");
+                    else if (benchmark->full() && !new_renderer)
+                        result.notes.emplace_back("The RTS renderer's video memory includes the new renderer's textures, loaded for the parts after it.");
+                    // The main pass's split (renderer::GpuGroup): timestamps
+                    // inside a pass, which not every graphics API has.
+                    if (result.gpu_timers && !pass_timer.can_split_passes())
+                        result.notes.emplace_back("The video card cannot time inside a pass here: the main pass is not split into its groups.");
+                    // The study of the cut-outs: the fragments shaded per pixel
+                    // drawn, in all and by group; the cut-outs drawn.
+                    if (benchmark_fragment_frames > 0 && result.width > 0 && result.height > 0) {
+                        const double pixels = static_cast<double>(result.width) * static_cast<double>(result.height);
+                        const double frames = static_cast<double>(benchmark_fragment_frames);
+                        double total = 0.0;
+                        for (const double f : benchmark_fragments) total += f;
+                        result.fragments.emplace_back(renderer::gpu_pass_name(renderer::GpuPass::main), total / frames / pixels);
+                        for (std::size_t i = 0; i < renderer::gpu_group_count; ++i)
+                            if (benchmark_fragments[i] > 0.0)
+                                result.fragments.emplace_back(renderer::gpu_group_name(static_cast<renderer::GpuGroup>(i)), benchmark_fragments[i] / frames / pixels);
+                        std::cout << "benchmark: " << result.segment << ": fragments shaded per pixel " << total / frames / pixels << std::endl;
+                    }
+                    if (renderer::benchmark_cutout_study()) {
+                        const auto cut = renderer.cutout_stats();
+                        std::cout << "benchmark: " << result.segment << ": cut-outs drawn " << cut.batches << " (" << cut.instances << " instances), never cut "
+                                  << cut.never_cut_batches << " (" << cut.never_cut_instances << " instances); made " << cut.made << ", never cut "
+                                  << cut.never_cut_made << std::endl;
+                    }
+                    // Other programs on the video card through the part's measure.
+                    if (benchmark_gpu_watch) {
+                        result.foreign_gpu = benchmark_gpu_watch->end_part();
+                        if (foreign_load_distorts(result.foreign_gpu)) {
+                            result.notes.emplace_back(foreign_load_note);
+                            std::cout << trf("benchmark: %s", foreign_load_text(result.foreign_gpu, true).c_str()) << std::endl;
+                        }
+                    }
+                    if (!ab_plan.empty()) {
+                        switch (ab_plan[(std::min)(segment, ab_plan.size() - 1)].change) {
+                        case AbChange::no_textures:
+                            result.notes.emplace_back("Every texture read at its smallest mip: the cut-outs' edges (trees, fences) change with it.");
+                            break;
+                        case AbChange::no_prepass:
+                            result.notes.emplace_back("Without the depth pre-pass there is no ambient occlusion either.");
+                            break;
+                        case AbChange::render_height:
+                            result.notes.emplace_back("Drawn at a fixed size, whatever the window's, and stretched to the window: the size here is the drawn one.");
+                            break;
+                        case AbChange::no_msaa:
+                            result.notes.emplace_back("Measured in a second start: MSAA is set when the game starts.");
+                            break;
+                        default: break;
+                        }
+                    }
+                    return result;
+                };
+                if (event == BenchmarkRecorder::Event::next) {
+                    auto part = measured(benchmark->segment() - 1);
+                    if (part.segment != ab_warm_up_key) benchmark_parts.push_back(std::move(part));
+                }
+                if (event == BenchmarkRecorder::Event::settle || event == BenchmarkRecorder::Event::next) {
+                    // A part's wait: its settings in place (never saved: the
+                    // state is frozen), the camera and the clock back at the
+                    // flight's start and held there.
+                    if (!benchmark_camera) {
+                        benchmark_camera = camera;
+                        benchmark_time_of_day = clock.time_of_day;
+                        benchmark_player = panel_graphics(panel);
+                    }
+                    if (!ab_plan.empty()) {
+                        // An A/B part: High with its one change; those the
+                        // settings do not hold set here for the part.
+                        const auto& part = ab_plan[(std::min)(benchmark->segment(), ab_plan.size() - 1)];
+                        const auto settings = ab_benchmark_settings(part, benchmark_player);
+                        set_panel_graphics(panel, settings);
+                        panel.effects.material_view = settings.effects.material_view;
+                        panel.kept_graphics = settings;
+                        panel.kept_graphics.msaa = benchmark_player.msaa;
+                        panel.dlss_mode = 0;
+                        panel.taa_scale = 0;
+                        renderer.set_shading_path(renderer::ShadingPath::experimental);
+                        renderer::benchmark_texture_bias() = part.change == AbChange::no_textures ? 15.0f : 0.0f;
+                        renderer::benchmark_no_camera_depth() = part.change == AbChange::no_prepass || part.change == AbChange::no_gtao_no_prepass;
+                        renderer::benchmark_cutouts_as_opaque() = part.change == AbChange::cutouts_opaque;
+                        renderer::benchmark_early_alpha_test() = part.change == AbChange::early_alpha;
+                        renderer::benchmark_cutout_prepass() = part.change == AbChange::cutout_prepass;
+                        benchmark_render_height = part.change == AbChange::render_height ? part.render_height : options.benchmark_ab_height;
+                    } else {
+                        const auto& plan = benchmark_plan[(std::min)(benchmark->segment(), benchmark_plan.size() - 1)];
+                        const auto settings = full_benchmark_settings(plan, benchmark_player);
+                        set_panel_graphics(panel, settings);
+                        panel.kept_graphics = settings;
+                        panel.kept_graphics.msaa = benchmark_player.msaa;
+                        panel.dlss_mode = 0;
+                        panel.taa_scale = 0;
+                        if (panel.experimental_supported)
+                            renderer.set_shading_path(plan.new_renderer ? renderer::ShadingPath::experimental : renderer::ShadingPath::rts_compatible);
+                    }
+                    camera = *benchmark_camera;
+                    clock.time_of_day = benchmark_time_of_day;
+                    std::cout << trf("benchmark: part %d of %d, %s: waiting for the loading to settle", static_cast<int>(benchmark->segment() + 1),
+                                     static_cast<int>(benchmark->segments()), benchmark_segment_label(plan_result(benchmark->segment())).c_str())
+                              << std::endl;
+                }
+                if (event == BenchmarkRecorder::Event::measure) {
+                    if (!benchmark_gpu_watch) benchmark_gpu_watch = std::make_unique<GpuLoadWatch>();
+                    benchmark_gpu_watch->begin_part();
+                    benchmark_fragments = {};
+                    benchmark_fragment_frames = 0;
+                }
+                if (event == BenchmarkRecorder::Event::measure && benchmark->full()) {
+                    // The measure flies from the start, at the start's time.
+                    camera = *benchmark_camera;
+                    clock.time_of_day = benchmark_time_of_day;
+                    std::cout << (benchmark->settle_cut()
+                                      ? trf("benchmark: part %d of %d measured after %.1f s of waiting (the loading had not settled)",
+                                            static_cast<int>(benchmark->segment() + 1), static_cast<int>(benchmark->segments()), benchmark->settled_for())
+                                      : trf("benchmark: part %d of %d measured after %.1f s of waiting", static_cast<int>(benchmark->segment() + 1),
+                                            static_cast<int>(benchmark->segments()), benchmark->settled_for()))
+                              << std::endl;
+                }
+                const std::string part_text = !ab_plan.empty() ? trf("A/B run, part %d of %d: %s.", static_cast<int>(benchmark->segment() + 1),
+                                                                    static_cast<int>(benchmark->segments()),
+                                                                    benchmark_segment_label(plan_result(benchmark->segment())).c_str())
+                                              : benchmark->full() ? trf("Full benchmark, part %d of %d: %s.", static_cast<int>(benchmark->segment() + 1),
+                                                                      static_cast<int>(benchmark->segments()),
+                                                                      benchmark_segment_label(plan_result(benchmark->segment())).c_str())
+                                                                : std::string{};
+                switch (benchmark->phase()) {
+                case BenchmarkRecorder::Phase::loading: panel.benchmark_note = tr("Benchmark: loading the scene"); break;
+                case BenchmarkRecorder::Phase::warming: panel.benchmark_note = tr("Benchmark: warming up"); break;
+                case BenchmarkRecorder::Phase::settling:
+                    panel.benchmark_note = part_text + " " + trf("Waiting at the start until the loading and the shaders' compiling settle: %.0f s (at most %.0f).",
+                                                                 benchmark->settling_for(now), benchmark_settle_max_seconds);
+                    break;
+                case BenchmarkRecorder::Phase::measuring:
+                    if (benchmark->full())
+                        panel.benchmark_note = part_text + " " + trf("Measuring, %d of %d s.", static_cast<int>(benchmark->progress(now) * benchmark->seconds()),
+                                                                     benchmark->seconds());
+                    else
+                        panel.benchmark_note = trf("Benchmark: measuring, %d of %d s", static_cast<int>(benchmark->progress(now) * benchmark->seconds()),
+                                                   benchmark->seconds());
+                    break;
+                case BenchmarkRecorder::Phase::done: panel.benchmark_note = tr("Benchmark: done"); break;
+                }
+                if (event == BenchmarkRecorder::Event::done) {
+                    BenchmarkRun run{.full = benchmark->full(), .ab = !ab_plan.empty(), .seconds = benchmark->seconds()};
+                    if (benchmark->full()) {
+                        benchmark_parts.push_back(measured(benchmark->segment()));
+                        run.segments = std::move(benchmark_parts);
+                    } else {
+                        run.segments.push_back(measured(0));
+                    }
                     const std::filesystem::path file(std::u8string(options.benchmark_file.begin(), options.benchmark_file.end()));
-                    if (write_benchmark(file, result)) {
-                        std::cout << trf("benchmark: %.0f FPS, 1%% low %.0f, 0.1%% low %.0f, P99 %.1f ms; the result in %s", result.frames.fps,
-                                         result.frames.low1, result.frames.low01, result.frames.p99, core::path_text(file).c_str())
-                                  << std::endl;
+                    // The A/B run's second start (the part without MSAA):
+                    // the first start's parts before it, the files again.
+                    if (options.benchmark_ab_msaa) {
+                        if (auto first = read_benchmark_json(benchmark_sibling(file, ".json")); first && first->ab && !first->segments.empty()) {
+                            auto parts = std::move(first->segments);
+                            for (auto& part : run.segments) parts.push_back(std::move(part));
+                            run.segments = std::move(parts);
+                        } else {
+                            std::cerr << tr("benchmark: the A/B run's first parts were not found: the part without MSAA written alone") << std::endl;
+                        }
+                    }
+                    const bool written = write_benchmark_files(file, run);
+                    const auto graph = benchmark_sibling(file, "-graph.png");
+                    if (!write_benchmark_graph(graph, run))
+                        std::cerr << trf("benchmark: the graph could not be written to %s", core::path_text(graph).c_str()) << std::endl;
+                    if (written) {
+                        for (const auto& result : run.segments)
+                            std::cout << trf("benchmark: %s%.0f FPS, 1%% low %.0f, 0.1%% low %.0f, P99 %.1f ms", run.full ? (benchmark_segment_label(result) + ": ").c_str() : "",
+                                             result.frames.fps, result.frames.low1, result.frames.low01, result.frames.p99)
+                                      << std::endl;
+                        std::cout << trf("benchmark: the result in %s", core::path_text(file).c_str()) << std::endl;
                     } else {
                         std::cerr << trf("benchmark: the result could not be written to %s", core::path_text(file).c_str()) << std::endl;
+                    }
+                    // The A/B run's part without MSAA: a second start after
+                    // this one (main.cpp), MSAA being set at the start.
+                    if (written && !ab_plan.empty() && !options.benchmark_ab_msaa && !options.benchmark_ab_study) {
+                        benchmark_msaa_part_wanted = true;
+                        std::cout << tr("benchmark: the part without MSAA in a second start") << std::endl;
                     }
                     glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
                 }
@@ -6237,7 +6511,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         }
         // --fly-test: the free camera flies on level at a speed and turns (a
         // moving view without a driver: the shadow cache's check, benchmarks).
-        if (options.fly_speed > 0.0f && scene.loading().done) {
+        // The full benchmark's wait: the camera held at the flight's start.
+        if (options.fly_speed > 0.0f && scene.loading().done && !(benchmark && benchmark->phase() == BenchmarkRecorder::Phase::settling)) {
             camera.fly = true;
             const auto ahead = camera.forward();
             const auto level = glm::length(glm::vec2{ahead.x, ahead.z}) > 1e-4f ? glm::normalize(glm::vec3{ahead.x, 0.0f, ahead.z})
@@ -6480,6 +6755,23 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 msaa_view = taau_targets.msaa_view;
             }
         }
+        // The benchmark's A/B parts at a fixed render size (720p, 1080p,
+        // 1440p: that many lines, the window's shape): the scene drawn at it
+        // whatever the window's, the tone pass stretching it to the window
+        // (each pixel the nearest one's), the same numbers on any monitor.
+        bool fixed_frame = false;
+        if (benchmark_render_height > 0 && hdr && !dlss_frame && !taa_frame && !vr_frame && height > 0) {
+            const auto h = static_cast<std::uint32_t>(benchmark_render_height);
+            const auto w = static_cast<std::uint32_t>((std::max)(1.0, std::round(static_cast<double>(width) * h / static_cast<double>(height))));
+            if (fixed_targets.ensure(device, w, h, renderer::render_sample_count(), true)) {
+                width = static_cast<int>(w);
+                height = static_cast<int>(h);
+                hdr_view = fixed_targets.colour_view;
+                depth_view = fixed_targets.depth_view;
+                msaa_view = fixed_targets.msaa_view;
+                fixed_frame = true;
+            }
+        }
         const glm::vec2 frame_jitter = motion_vectors ? motion_vectors->jitter() : glm::vec2{0.0f};
         if (taa_frame || dlss_frame) {
             if (!temporal_aa) temporal_aa = std::make_unique<renderer::TemporalAA>(device);
@@ -6505,7 +6797,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             static std::uint32_t stochastic_frame = 0;
             renderer.set_stochastic_alpha((taa_frame || dlss_frame) && renderer::render_sample_count() <= 1, ++stochastic_frame, dlss_frame);
             // Upscaling: the textures' detail as at the window's size.
-            renderer.set_texture_lod_bias(width < output_width
+            // Not at the benchmark's fixed render size: its textures as at it.
+            renderer.set_texture_lod_bias(width < output_width && !fixed_frame
                                               ? std::log2(static_cast<float>(width) / static_cast<float>(output_width))
                                               : 0.0f);
         }
@@ -6673,6 +6966,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                             environment.clear_colour.a}
                                 : environment.clear_colour,
                             renderer::render_pass_timestamps(renderer::GpuPass::main), scene.occlusion_query_set());
+        // Its groups timed (the benchmark's split of the main pass).
+        if (auto* timer = renderer::gpu_pass_timer()) timer->begin_groups(pass);
         stage_clock.mark(FrameStage::begin, stages);
         scene.draw_background(pass, frame);
         stage_clock.mark(FrameStage::background, stages);
@@ -6681,9 +6976,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         stage_clock.mark(FrameStage::models, stages);
         scene.draw_foreground(pass, frame);
 #ifdef OPENRTS_HAS_IMGUI
-        if (!hdr && !vr_frame && !overlay_own_pass && (!capture || options.capture_ui)) overlay.render(pass);
+        if (!hdr && !vr_frame && !overlay_own_pass && (!capture || options.capture_ui)) {
+            renderer::gpu_group_mark(pass, renderer::GpuGroup::rest);
+            overlay.render(pass);
+        }
 #endif
         stage_clock.mark(FrameStage::foreground, stages);
+        if (auto* timer = renderer::gpu_pass_timer()) timer->end_groups(pass);
         wgpuRenderPassEncoderEnd(pass);
         stage_clock.mark(FrameStage::end, stages);
 #ifdef OPENRTS_HAS_IMGUI
@@ -6728,6 +7027,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 .paper_white = renderer::hdr_output() ? renderer::hdr_paper_white() : 0.0f,
                 .peak = renderer::hdr_peak(),
             };
+            // The benchmark's fixed render size: the scene stretched to the window.
+            if (fixed_frame) {
+                settings.scene_scale[0] = static_cast<float>(width) / static_cast<float>((std::max)(output_width, 1));
+                settings.scene_scale[1] = static_cast<float>(height) / static_cast<float>((std::max)(output_height, 1));
+            }
             // The script mods' post effects (render.PostEffect), not over a material view.
             if (editor_view == 0 && !hits_view) {
                 const auto post = game_mods.drawn_post();
@@ -7385,6 +7689,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                           << made.textures_ms << ", draws " << made.draws_ms << " ms: material maps " << made.maps_ms << ", labels "
                           << made.labels_ms << ", bind groups " << made.bindings_ms << ", texels " << made.texels_ms << " (train cut-outs' far levels "
                           << made.mip_cut_ms << "))" << std::endl;
+            }
+            // The study of the cut-outs (OPENRTS_CUTOUT_STUDY, docs/benchmark.md):
+            // the cut-outs drawn in the last frame, those whose texture never
+            // goes below the cut-off, the made ones since the start.
+            if (renderer::benchmark_cutout_study()) {
+                const auto cut = renderer.cutout_stats();
+                std::cout << "perf cut-outs: drawn " << cut.batches << " (" << cut.instances << " instances), never cut " << cut.never_cut_batches << " ("
+                          << cut.never_cut_instances << " instances); made " << cut.made << ", never cut " << cut.never_cut_made << std::endl;
             }
             // Who holds the video memory (docs/profiling.md): what openRTS asked
             // for, what wgpu took from the API for it, the rest of the usage.

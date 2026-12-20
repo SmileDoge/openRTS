@@ -1,8 +1,16 @@
 # The benchmark
 
 The launcher's **Benchmark** tab measures how openRTS runs on the player's
-computer and gives the result as a message to paste in Discord. The game
-sends nothing anywhere by itself: the player copies the message and posts it.
+computer and gives the result as a message to paste in Discord, or sends
+it to the results' site, [bench.openrts.dev](#the-site), when the player
+presses its button. Nothing is sent without that button.
+
+There are three: the **benchmark** (the big button at the bottom: one flight
+with the player's own settings), the **full benchmark** (its button under
+the scene: the RTS renderer, then the new renderer at every preset, the same
+settings on every computer, about 6 minutes) and the **A/B run** (its button
+under that one: "High" with one thing changed each part, for finding where
+a frame's time goes, about 8 minutes; [below](#the-ab-run)).
 
 ## What it does
 
@@ -23,14 +31,301 @@ sends nothing anywhere by itself: the player copies the message and posts it.
    the game closes itself. The screen's top says where it is (loading,
    warm-up, the seconds measured).
 3. The launcher reads the result, adds it to the table of results (the
-   newest first) and shows its message. **Copy for Discord** puts the
-   message on the clipboard; **Discord: join the server** opens the invite;
-   **Open the results folder** shows the files.
+   newest first) and shows its message and its graph (each on its tab; on a
+   wide window the description and the results are on the left, the chosen
+   result on the right). **Copy for Discord**
+   puts the message on the clipboard; **Discord: join the server** opens
+   the invite; **Open the results folder** shows the files; **Open the
+   graph's picture** opens the PNG to post beside the message; **Send to
+   the site** puts the result on [bench.openrts.dev](#the-site).
 
 A game closed before the measure's end writes nothing ("the benchmark did
 not finish"). The frames are not held to 30 FPS behind another window
 during a benchmark; the seconds the window spent behind one are counted and
 said in the message, the numbers then lower than they could be.
+
+`--benchmark-seconds <s>` measures that many seconds instead of the scene's
+(each part's in the full benchmark): short runs for checks. The launcher
+passes it on when it was started with it.
+
+### Other programs on the video card
+
+A game, a video or a neural network on the same video card takes its time
+from the measure. Before any benchmark starts (the buttons, `--benchmark`,
+`--run-benchmark`) the other programs' load on the video card is read for
+2 s (`viewer/src/gpu_busy.*`): on Windows the "GPU Engine" counters
+(PDH), which every vendor's driver fills, per process and per engine; the
+3D, compute and graphics engines count (not the copy and video ones), and
+the others' load is the busiest engine's sum over the other processes.
+The game itself, its launcher and their parents (three up: the launcher,
+a terminal) and the desktop's compositor (`dwm.exe`) are not counted.
+Above **10 %** on average (`OPENRTS_GPU_BUSY_THRESHOLD=<0-100>` for
+checks) the launcher asks in plain words which programs load the video card
+and how much («Видеокарта занята»: "Other programs are using the video card now:
+game.exe 45 % (46 % of it in all over 2 s) …"), with
+**Start anyway** and **Do not start**; a command-line run prints it and
+refuses (exit code 13) unless `--benchmark-ignore-busy` is given (the
+launcher passes it after its own check or the player's "start anyway").
+
+Through the measure the load is read every second (each part on its own):
+its mean, its most and the seconds above the threshold are kept in the
+result (`foreign_gpu` in the JSON, `foreign_gpu_*` in the text file) with
+the busiest programs' names. With 2 s or more above the threshold, or a
+mean above it, the part is marked «Замер мог быть искажён посторонней
+нагрузкой на видеокарту.» (a note, and " !" in the full and the A/B
+messages' lines), the numbers said after it. **The programs' names stay on
+this computer**: the upload drops `foreign_gpu` and sends only the numbers,
+as an English note ("Other programs on the video card: 25 % on average,
+60 % at most, 12 s of 40 above 10 %.") that the site shows in Russian
+(`services/bench-site/src/i18n.js`; the site is to be deployed again for
+it, the validator takes the note as it is).
+
+## The full benchmark
+
+**Full benchmark: the old and the new renderer, every preset (about 6 min)**
+starts the game once, with `--benchmark-full`, and measures six parts over
+the same flight:
+
+| part | renderer | preset |
+|---|---|---|
+| `rts` | RTS | the game's defaults |
+| `new-low` | new | Low |
+| `new-medium` | new | Medium |
+| `new-high` | new | High |
+| `new-ultra` | new | Ultra |
+| `new-watt_burning` | new | Watt-burning |
+
+- **One start, one loading.** The flight starts 45 s further on than the
+  ordinary one's (375 m before the station, over a tile's edge after 15 s,
+  then over the station), the game starts with the RTS renderer. The new
+  renderer's resources (its models with every material map) are loaded at
+  the start too, so the first switch to it does not load the scene again
+  in the middle of the run; the RTS part's video memory then includes them
+  (its result says so).
+- **Each part** puts its settings in place, takes the camera and the clock
+  back to the flight's start and holds them there while the switch's
+  loading settles: at least 3 s, until nothing was uploaded, compiled or
+  loaded for 2 s, at most 20 s (the result says when a part was cut there,
+  "still loading after 20 s"). Then it measures **40 s** of the flight
+  from the start. With the loading (about a minute on a fast computer) the
+  whole run takes about 6 minutes: 6 × (40 s + the wait) + the loading.
+- **The same on every computer**: the game's default settings with the
+  part's preset, MSAA 4x, HDR (the new renderer's tone curve, not to an HDR
+  display), no temporal AA, no TAAU, no DLSS, the screen supersampling as
+  the defaults have it (off). The resolution is the player's window (or
+  full screen) as it is: native, nothing upscaled; it is in the result. The
+  textures load as the player's game loads them (their size limit and
+  compression apply as they load, switching them would load everything
+  again).
+- **What a part could not use** is said in its result: no ray tracing on
+  the video card (the Watt-burning preset's rays not drawn); OpenGL (the
+  new renderer does not draw there: the RTS part alone).
+- **The player's settings are not changed.** From the start
+  (`--benchmark-full`) the game writes nothing to `viewer_state.ini`: what
+  it remembers stays in memory for this run (viewer_state.hpp,
+  `freeze_remembered`). The parts' switches, the window's place, anything
+  the run touches: gone when it ends.
+- The screen's top says the part, of how many, and what it measures
+  ("Full benchmark, part 3 of 6: The new renderer, preset "Medium".
+  Measuring, 12 of 40 s.").
+
+The launcher shows a full result as a table (a row a part: FPS, 1% low, the
+processor's and the video card's ms, the video memory, the costliest pass);
+under it, on two tabs, the message and the graph of the part chosen in the
+table.
+
+## The A/B run
+
+**A/B run on "High": one change a part (about 8 min)** is for finding where
+a frame's time goes on this computer, not for comparing computers (the
+label under the button says so; it is not sent to the site). It starts the
+game with `--benchmark-ab` and measures the full benchmark's flight, the
+same way (a wait until the loading settles, then the measure from the
+flight's start; the player's settings never written), ten times:
+
+| part | what changes from "High" | how |
+|---|---|---|
+| `high` | nothing: the baseline | the full benchmark's "High" part (MSAA 4x, HDR, no TAA or DLSS) |
+| `no-grass` | no grass | the setting |
+| `flat-pixels` | a simple pixel shader | the models', the ground's and the grass's pixels are their base colour (the texture times the material's colour) after the alpha test: no light, no normal or ORM maps, no shadow maps or occlusion read (the material view "base colour"; the ground and the grass got the same early return for it). The pixels' work without the shading |
+| `no-textures` | no texturing | every texture of the models and the ground read at its smallest mip (a LOD bias of 15: 1 x 1 for most): the same shaders and draws, almost no texture memory read. The cut-outs' (trees', fences') alpha comes from that mip as well, so their edges change; the result says so |
+| `no-shadows` | no shadows | the sun's, the cab's, the lamps' and the clouds' shadows off |
+| `no-prepass` | no depth pre-pass | the camera's depth pass not drawn, and with it the ambient occlusion made from it (the bloom's lamps are not drawn into its sources either) |
+| `720p`, `1080p`, `1440p` | a fixed render size | the scene drawn at that many lines (the window's shape: 1280x720, 1920x1080, 2560x1440 for a 16:9 window) whatever the window's size, the tone pass stretching it to the window (each pixel the nearest one's); no texture LOD bias for it. The result's size is the one drawn |
+| `no-msaa` | no MSAA | MSAA is fixed when the pipelines are made: this part is measured in a second start (`--benchmark-ab-msaa`), which the game starts itself after the first nine and waits for; it adds its part to the same files |
+
+Each part's measure is **30 s** (`--benchmark-seconds` for checks); with the
+two loadings and a **warm-up lap** in each start (the flight once, its
+result not kept: through the first lap the flight's far models are still
+being made, about 100 draws fewer, and that part came out up to 20 %
+faster than the same settings later) the run takes about 9 minutes on a
+fast computer (the button says the time). `--benchmark-ab-height <lines>`
+(the launcher passes it on) draws every part at that height (the size
+parts at their own): the A/B run at 1440p is `--run-benchmark ab
+--benchmark-ab-height 1440`. Its file is `bench-YYYYMMDD-HHMMSS-ab.txt`, `kind = ab`.
+In the window the parts and the frozen state work as in the full one; the
+three changes the settings do not hold (the texture bias, the pre-pass, the
+render size) are set for their part alone
+(`include/openrts/renderer/benchmark_overrides.hpp`) and off for the next.
+
+The launcher shows an A/B result as a table: a row a part with its FPS,
+frame ms and its difference from the baseline (ms and %), the processor's
+ms, the video card's ms and its difference, the main pass, a column for
+each of the main pass's groups (the baseline's costliest first) and the
+draws; wider than the column, it scrolls sideways. Under it the message and
+the chosen part's graph as for the full one. The site's part says why the
+A/B run is not sent ("An A/B run is not sent to the site: ..."); the upload
+refuses one (`benchmark_upload_json`), and `--upload-benchmark` does not
+send the newest result when it is one.
+
+**An example** (the developer's PC: Ryzen 7 9800X3D, RTX 4070 Ti SUPER,
+Vulkan, a 1280x720 window, 10 s parts, 2026-12-20, before the warm-up lap:
+its baseline is a few per cent too fast; the main pass and its
+groups in ms a frame, "the rest" the sky, the start and end, the
+transparent ones and the lines together):
+
+| part | FPS | frame ms (vs High) | video card ms (vs High) | main pass | cut-out models | terrain | grass | opaque models | the rest |
+|---|---|---|---|---|---|---|---|---|---|
+| High, the baseline | 318 | 3.15 | 2.95 | 1.77 | 1.07 | 0.25 | 0.22 | 0.17 | 0.07 |
+| no grass | 340 | 2.94 (-7 %) | 2.72 (-8 %) | 1.54 | 1.05 | 0.27 | - | 0.17 | 0.05 |
+| simple pixel shader | 427 | 2.34 (-26 %) | 1.55 (-47 %) | 0.66 | 0.39 | 0.08 | 0.10 | 0.05 | 0.03 |
+| no texturing | 348 | 2.87 (-9 %) | 2.65 (-10 %) | 1.46 | 0.79 | 0.23 | 0.21 | 0.15 | 0.07 |
+| no shadows | 437 | 2.29 (-27 %) | 2.06 (-30 %) | 1.27 | 0.75 | 0.15 | 0.18 | 0.12 | 0.05 |
+| no depth pre-pass | 366 | 2.73 (-13 %) | 2.54 (-14 %) | 1.75 | 0.97 | 0.25 | 0.27 | 0.15 | 0.10 |
+| 720p (1280x720) | 326 | 3.07 (-2 %) | 2.85 (-3 %) | 1.72 | 1.03 | 0.24 | 0.21 | 0.16 | 0.07 |
+| 1080p (1920x1080) | 226 | 4.42 (+41 %) | 4.22 (+43 %) | 2.78 | 1.69 | 0.43 | 0.28 | 0.28 | 0.11 |
+| 1440p (2560x1440) | 163 | 6.14 (+95 %) | 5.92 (+101 %) | 4.09 | 2.49 | 0.64 | 0.38 | 0.38 | 0.19 |
+| no MSAA | 369 | 2.71 (-14 %) | 2.46 (-16 %) | 1.31 | 0.81 | 0.19 | 0.13 | 0.15 | 0.03 |
+
+The main pass at 720p is mostly the cut-out models' (the alpha-tested
+ones: on Uspensk most of the scenery) pixels: about 60 % of it, and of
+that most is the lighting, the shadows' reads and the maps (the simple
+pixel shader takes it from 1.07 to 0.39 ms). Its time grows less than its
+pixels: about 0.9 ms of it does not depend on the size (the vertices, the
+draws), about 0.85 ms more a million pixels. The same split on "Low"
+(the full benchmark, the same window): 1.29 ms, of it the cut-out models
+0.87, the terrain 0.20, the opaque models 0.13, the grass 0.04.
+
+The split itself costs nothing seen: the full benchmark with
+`OPENRTS_GPU_SPLIT=off` measured each preset's main pass within 3 % of the
+split one's, the split's a little lower (its order puts the opaque models
+before the cut-outs).
+
+## The cut-outs' study
+
+A research run, no default changed: `openrts_game --run-benchmark ab-study
+[--benchmark-ab-height 1440]` (the viewer's `--benchmark-ab-study`; no
+button, no second start, not sent to the site) measures the A/B run's
+flight as the A/B run does, with the warm-up lap, seven parts:
+
+| part | what changes from "High" |
+|---|---|
+| `high` | nothing |
+| `cutouts-opaque` | the cut-outs that never cut drawn as opaque: no alpha test, no discard, no alpha-to-coverage |
+| `early-alpha` | the alpha test right after the texture's first read, before the relief (height maps), the snow and the mask layers (the test after them then keeps all it sees) |
+| `cutout-prepass` | the scenery's cut-outs' depth drawn first in the main pass by a depth-only shader with the same alpha test (its alpha-to-coverage under MSAA, the stochastic one under TAA), then the same cut-outs shaded with the depth test EQUAL, no depth write, no alpha test |
+| `no-gtao` | the ambient occlusion off (the depth pre-pass still drawn for the bloom's sources and the light shafts) |
+| `no-gtao-no-prepass` | the ambient occlusion and the depth pre-pass off |
+| `high-again` | nothing: the baseline again at the end, the drift over the run |
+
+The study's pipelines are made only for it (`model_renderer.cpp`:
+`StudyPipeline`; `renderer/shaders/model/experimental.wgsl`:
+`early_alpha_test`, `fs_prepass`), its switches in
+`include/openrts/renderer/benchmark_overrides.hpp`. It also counts the
+fragments the main pass shades, by group (Vulkan's pipeline statistics,
+`WGPUNativeFeature_PipelineStatisticsQuery`, asked for only in this run;
+a begin and an end at each of the split's marks), divided by the pixels
+drawn: `fragments` in the JSON (local, not in the upload) and a
+`benchmark: <part>: fragments shaded per pixel` line. Under MSAA a fragment
+is a pixel's shading (not a sample's). A texture "never cuts" when every
+texel's alpha is at least 1.25 times the cut-off (the alpha-to-coverage's
+edge whole too; a mip's texels are means, no lower), the draw has no
+material of its own and its far levels are not lowered (`mip_cut`); the
+run prints how many cut-outs were drawn in a frame and how many never cut.
+`OPENRTS_CUTOUT_STUDY=opaque|early|prepass` turns one experiment on for a
+whole viewer run (for captures; `count` only counts, a `perf cut-outs`
+line every 10 s).
+
+**Measured** (the developer's PC as above, MSAA 4x, HDR, High, no TAA or
+DLSS, 20 s parts, 2026-12-20; the differences against `high-again`; "cut-
+outs" is the main pass's cut-out group, with the depth-first part its
+depth and its shading):
+
+1280x720:
+
+| part | FPS | frame ms | video card ms | main pass | cut-outs ms | cut-outs' fragments / pixel |
+|---|---|---|---|---|---|---|
+| High (end) | 325 | 3.08 | 2.87 | 1.76 | 1.03 | 3.01 |
+| never-cut as opaque | 316 | 3.16 (+3 %) | 2.95 (+3 %) | 1.83 | 1.05 | 3.02 |
+| alpha test first | 321 | 3.12 (+1 %) | 2.91 (+1 %) | 1.78 | 1.05 | 3.01 |
+| cut-outs' depth first | 405 | 2.47 (-20 %) | 2.20 (-23 %) | 1.09 | 0.10 + 0.31 | 3.05 + 0.45 |
+| no GTAO | 345 | 2.90 (-6 %) | 2.70 (-6 %) | 1.75 | 1.03 | 3.01 |
+| no GTAO, no pre-pass | 368 | 2.72 (-12 %) | 2.52 (-12 %) | 1.76 | 1.01 | 3.00 |
+
+2560x1440:
+
+| part | FPS | frame ms | video card ms | main pass | cut-outs ms | cut-outs' fragments / pixel |
+|---|---|---|---|---|---|---|
+| High (end) | 159 | 6.29 | 6.07 | 4.27 | 2.54 | 2.69 |
+| never-cut as opaque | 159 | 6.29 (0 %) | 6.08 (0 %) | 4.26 | 2.54 | 2.69 |
+| alpha test first | 160 | 6.24 (-1 %) | 5.97 (-2 %) | 4.21 | 2.55 | 2.69 |
+| cut-outs' depth first | 213 | 4.70 (-25 %) | 4.46 (-27 %) | 2.68 | 0.22 + 0.81 | 2.71 + 0.41 |
+| no GTAO | 178 | 5.62 (-11 %) | 5.33 (-12 %) | 4.22 | 2.56 | 2.69 |
+| no GTAO, no pre-pass | 186 | 5.39 (-14 %) | 5.20 (-14 %) | 4.27 | 2.61 | 2.69 |
+
+(These two runs had no warm-up lap yet; their first part, not shown, was
+up to 20 % faster with the same fragments, as above. A third run at 720p
+with it: `high` and `high-again` 3.38 and 3.51 ms of the video card, the
+depth-first part again -23 %, the others within ±3 %; a browser drew
+lightly then, all its numbers about 15 % higher.)
+
+What it shows:
+
+- **Overdraw.** The main pass shades 4.6 fragments a pixel at 720p (4.2 at
+  1440p): the cut-outs 3.0 (2.7), the terrain 0.71, the sky 0.39, the
+  opaque models 0.39, the grass 0.15. Of the cut-outs' 3.0 only 0.45 are
+  seen (what the EQUAL pass shades): about 85 % of their full shading is
+  thrown away, by their alpha test or by a cut-out drawn over them later.
+- **Early-Z with discard.** The depth test still rejects early what lies
+  behind written depth, but a cut-out's own depth is written only after its
+  shader (discard, alpha-to-coverage), and the cut-outs are drawn in the
+  pipelines' and models' order, not by distance: most of their fragments
+  pass. Drawing their depth first with a depth-only shader (3.05 fragments
+  a pixel, 0.10 ms at 720p, 0.22 at 1440p) and then shading only what is
+  seen saves 0.63 ms (720p) and 1.52 ms (1440p) of the cut-outs' 1.03 and
+  2.54: the video card's frame -23 % and -27 %, 405 instead of 325 FPS and
+  213 instead of 159. The picture is the same: a capture of the scene with
+  it differs from one without as much as two captures without it differ
+  from each other (2.6 % and 2.5 % of the pixels by more than 8 of 255,
+  the grass swaying), no holes where the two depths could round apart.
+- **Discard where it is not needed.** On Uspensk 295 of 3894 cut-out draws
+  made (8 %) never cut, 85 of the 922 drawn in a frame (157 of 1781
+  instances, 9 %); on Kuban 101 of 871 made (12 %), 24 of the 70 drawn
+  in the start's view (100 of 234 instances); on Novokuznetsk 831 of 4157
+  made (20 %), 170 of 645 drawn (248 of 1676 instances). Drawing them as
+  opaque gave nothing measurable on Uspensk (0 to +3 %, within the runs'
+  noise): too few, and still drawn in the cut-outs' order.
+- **The alpha test's place.** The fragment shader already does it before
+  the lighting (the shadows' reads, the lamps, PBR); only the first read's
+  derivatives, the relief, the snow and the mask layers come before it.
+  Moving it right after the first read gave nothing measurable (-2 to
+  +1 %).
+- **The depth pre-pass with GTAO off.** It still feeds the bloom's sources
+  and the light shafts; without it the video card's frame is 0.18 ms
+  (720p, -6.5 %) and 0.13 ms (1440p, -2.5 %) shorter. GTAO itself (its
+  pass and its blur) costs 0.16 ms at 720p and 0.63 ms at 1440p.
+
+**Recommendation.** Make the cut-outs' depth first a renderer option for
+the scenery's cut-outs (and later the trains' and the forests'), on by
+default after a check on more routes, the three graphics APIs and
+TAA/DLSS (its depth and its shading must round alike: `@invariant` on the
+clip position in both pipelines would make that certain). It is the one
+change here that saves much: a quarter of the video card's frame on this
+scene, more at higher resolutions. Leave the never-cut detection and the
+early alpha test out (nothing measurable). With GTAO off the depth
+pre-pass costs 2.5-6.5 % for the bloom's sources and the light shafts;
+whether they could do without it was not measured. Not tried either:
+drawing the cut-outs front to back (they go by pipeline and buffers now).
 
 ## The scene
 
@@ -41,8 +336,48 @@ said in the message, the numbers then lower than they could be.
 It is the optimisation bench's run (docs/profiling.md, "the bench in
 motion"), cut to 90 s. A scene is a row of the table in
 `viewer/src/benchmark.cpp`: the route, the camera's tile, eye and target,
-the time, season and weather, the speed and the seconds. A scene whose route
-is not in the RTS folder is shown "(no route ...)" and cannot be run.
+the time, season and weather, the speed, the seconds and the full
+benchmark's start (seconds of flight further on). A scene whose route is
+not in the RTS folder is shown "(no route ...)" and cannot be run.
+
+## The files
+
+In `benchmarks/` in the user data folder, beside each other:
+
+| file | what |
+|---|---|
+| `bench-YYYYMMDD-HHMMSS.txt` | the summary, `key = value` (below); the launcher's table reads these |
+| `bench-YYYYMMDD-HHMMSS.json` | everything: the computer, the settings, the summary, the passes, the draws, the loading and every frame (`openrts-bench/2`) |
+| `bench-YYYYMMDD-HHMMSS-frames.csv` | every frame: `segment,frame,t_s,frame_ms,cpu_ms,gpu_ms,draws,dispatches,loading` (`gpu_ms` blank: not read that frame; `loading` 1: an upload or a compile in it) |
+| `bench-YYYYMMDD-HHMMSS-graph.png` | the frame times as a graph, 1200 px wide, a graph a part, for posting |
+
+The full benchmark's are `bench-YYYYMMDD-HHMMSS-full.*`. Its text file has
+`kind = full`, `measure_s`, the computer's keys once, `segments = 6`, then
+each part's keys after `s1.`, `s2.` ... (`s3.fps = 143.20`). A result sent
+to the site has `site`, `site_id`, `site_url` and `site_delete_token` at
+the end of its text file ([the site](#the-site)).
+
+The JSON:
+
+```
+{"format": "openrts-bench/2", "kind": "normal" | "full", "scene", "version", "date", "measure_s",
+ "computer": {"cpu", "processors", "ram_mb", "os", "gpu", "api", "driver", "vram_mb", "vram_budget_mb"},
+ "segments": [{"segment",
+   "settings": {"width", "height", "window", "renderer", "preset", "aa", "hdr", "grass", "draw_distance"},
+   "settle": {"seconds", "timed_out"}, "notes": [...],
+   "summary": {"frames", "seconds", "fps", "low1", "low01", "p50_ms", "p95_ms", "p99_ms", "worst_ms",
+               "cpu_ms", "update_ms", "wait_ms", "gpu_ms", "load_s", "background_s",
+               "peak_commit_mb", "peak_working_set_mb", "vram_peak_mb"},
+   "gpu_timers", "passes": [{"name", "key", "mean_ms", "p95_ms"}],
+   "draws": {"draws", "draws_max", "dispatches", "dispatches_max"},
+   "loading": {"textures", "texture_bytes", "models", "model_bytes", "pipelines", "shaders",
+               "compile_ms", "compile_longest_ms", "frames"},
+   "frames": {"frame_ms": [...], "cpu_ms": [...], "gpu_ms": [... null: not read],
+              "draws": [...], "dispatches": [...], "loading_frames": [frame numbers]}}]}
+```
+
+The ordinary benchmark's has one segment (`"segment": ""`). A later format
+changes the number; a reader takes the formats it knows.
 
 ## What is measured
 
@@ -57,45 +392,300 @@ is not in the RTS folder is shown "(no route ...)" and cannot be run.
 | `gpu_ms` | the GPU's frame from its timers, 0 where they are off (OpenGL by default) |
 | `load_s` | from the game's start to the loading's end |
 | `background_s` | of the measure, the window not in front |
-| `peak_commit_mb`, `peak_working_set_mb` | the process's peak commit (its private memory) and working set |
-| `vram_peak_mb`, `vram_mb`, `vram_budget_mb` | the video memory in use at most, the card's own, Windows's budget for the game (DXGI; 0 where not known) |
+| `peak_commit_mb`, `peak_working_set_mb` | the process's peak commit (its private memory) and working set, since its start |
+| `vram_peak_mb`, `vram_mb`, `vram_budget_mb` | the video memory in use at most (during the measure), the card's own, Windows's budget for the game (DXGI; 0 where not known) |
+| `gpu_timers` | 1: the video card's timers ran (the passes below); 0: none (OpenGL, a card without timestamp queries) |
+| `passes` | each pass's video card time: `name:mean_ms:p95_ms; ...`, the costliest first (renderer::GpuPassTimer; the mean over the frames its timers were read in, 0 in a frame the pass was not drawn in; P95 by the nearest rank) |
+| `draws`, `draws_max` | draw calls a frame: the mean, the most |
+| `dispatches`, `dispatches_max` | compute dispatches a frame |
+| `loaded_textures`, `loaded_texture_mb`, `loaded_models`, `loaded_model_mb` | the textures and models uploaded to the video card during the measure |
+| `compiled_pipelines`, `compiled_shaders`, `compile_ms`, `compile_longest_ms` | the pipelines and shader modules made during the measure, their time and the longest |
+| `loading_frames` | the measured frames with an upload or a compile in them |
+| `settle_s`, `settle_timed_out` | (full) the part's wait before its measure, and whether it was cut at 20 s |
+| `notes` | (full) what the part could not use, `; ` between |
 
 And the computer and the settings: `cpu`, `processors` (the logical ones the
 game may use), `ram_mb`, `os`, `gpu`, `api`, `driver` (as the graphics API
 gives it), `width`, `height`, `window`, `renderer` (`rts`, `new`), `preset`
 (`low` ... `watt_burning`, `custom`), `aa` (`msaa-4`, `taa`, `taau-67`,
-`dlaa`, `dlss-quality` ...), `hdr`, `grass`, `draw_distance`.
+`dlaa`, `dlss-quality` ...), `hdr`, `grass`, `draw_distance`; `format` (2;
+the results of 0.74 are 1, read as before), `kind` (`normal`, `full`),
+`segment` (the full benchmark's part).
+
+**The main pass by its groups.** In a benchmark (every kind) the main pass
+is also timed by what it draws, as passes of their own named
+`main pass - <group>`:
+
+| group | what |
+|---|---|
+| `sky` | the sky (RTS's sky dome and satellites, the native sky, the lightning) |
+| `terrain` | the ground's tiles |
+| `grass` | the grass |
+| `opaque models` | the models without an alpha test (buildings, track, platforms ...) |
+| `cut-out models (trees, fences)` | the models with an alpha test (the trees, fences, wires' supports) |
+| `forests` | the forest objects' trees |
+| `trains` | the trains' cars (the player's train and the others) |
+| `water` | the water layers |
+| `signals' lamps, track lines` | the signals' lamps, the track's and the wires' lines, the occlusion probe |
+| `transparent (glass, smoke, rain)` | the blended models (glass), the smoke, snow dust, precipitation, glows |
+| `the cab and its screens` | the cab, drawn last, its screens and digits |
+| `start and end (clear, MSAA resolve)` | the pass's start to its first group and its last group to its end (the clears, the MSAA resolve, the menu's panels without HDR) |
+
+It works by timestamps written inside the pass where a group starts
+(renderer::GpuPassTimer `begin_groups`/`mark`/`end_groups`; the models'
+batches are sorted by their group first while the split is on, so each
+group's draws are together and a group starts once or a few times). A
+group's time is from its first mark to the next group's: the video card
+runs draws overlapping, so a group's time is what was finished between the
+two marks, near but not exactly its own cost; the groups sum to the main
+pass. The split needs wgpu's `TimestampQueryInsidePasses`: **Vulkan and
+Direct3D 12** have it; **OpenGL** has no timers by default and Metal on
+Apple's GPUs has no timestamps inside a pass: there the main pass is not
+split and the result says "The video card cannot time inside a pass here:
+the main pass is not split into its groups." Outside a benchmark nothing
+is written inside the pass (the panel's GPU passes as before).
+
+The groups are in the `passes` of the files with the rest (the text, the
+JSON; the site's upload keeps them as passes: at most 45 a part, its limit
+is 64). They are left out of the costliest passes (the messages, the full
+table); the ordinary message has a line with the main pass's five
+costliest groups ("Of the main pass, ms: terrain 0.62 · opaque models
+0.41 ...") and its last line `main=terrain:0.62,...`.
+
+How they are counted (renderer/gpu_work.hpp): the draws and dispatches where
+the renderer encodes them (`include/openrts/renderer/gpu_work_hooks.hpp`,
+force-included with the GPU ledger's hooks: every `wgpuRenderPassEncoderDraw*`
+and `wgpuComputePassEncoderDispatchWorkgroups*` adds one to its thread's
+counter; a multi-draw counts once; the menu's and panels' ImGui draws are
+not counted); the textures as their texture is made with its contents
+(renderer::WgpuTexture), the models as their geometry is uploaded; the
+pipelines and shader modules timed as `wgpuDeviceCreate*` makes them. The
+counters are a relaxed atomic add on the thread's own counter: no lock, no
+effect on the timings. The passes come from the same timers as the panel's
+"GPU passes" (docs/profiling.md).
 
 The message says what the frame most likely waited on: with the GPU's
 timers, the longer of `cpu_ms` and `gpu_ms`; without them, the video card
 when the wait for the window's image took more than a quarter of the frame.
 It is a hint, not a profile.
 
-## The message
+## The messages
+
+The benchmark's:
 
 ```
-**openRTS 0.74.0 · benchmark "Uspensk: a flight over the station"**
+**openRTS 0.75.0 · benchmark "Uspensk: a flight over the station"**
 FPS **62** · 1% low **41** · 0.1% low **28** (90 s, 5612 frames)
 Frame: median 15.8 ms · P95 19.6 · P99 23.0 · worst 35.4
-Frame time: processor 12.5 ms (the scene's update 3.2) · waiting for the video card 2.0 ms → most likely held back by the processor
+Frame time: processor 12.5 ms (the scene's update 3.2) · video card 10.1 ms → most likely held back by the processor
+The video card's costliest passes: main pass 4.1 ms · sun shadows 2.2 ms · TAA 0.6 ms · draw calls 3841 a frame (at most 5210)
+During the measure: 12 textures (9 MB) and 3 models (2 MB) uploaded, 0 pipelines and shaders compiled (0 ms, the longest 0 ms), in 4 frames
 Loading 41.5 s · memory at most 5.2 GB · video memory 1.8 of 2.0 GB
 Processor: AMD FX(tm)-8370 Eight-Core Processor (8 threads) · RAM 16 GB · Windows 10 22H2 (19045)
 Video card: NVIDIA GeForce GTX 750 Ti · Vulkan · driver 474.44
 Settings: 1920x1080 full screen · RTS renderer · preset "Medium" · MSAA 4x · draw distance 1800 m
-`openrts-bench 1 uspensk-flight 0.74.0 vulkan rts 1920x1080 preset=medium aa=msaa-4 fps=62.4 low1=41.0 low01=28.0 p50=15.80 p95=19.60 p99=23.00 cpu=12.50 gpu=0.00 load=41.5 ram=5300 vram=1800 threads=8`
+`openrts-bench 2 uspensk-flight 0.75.0 vulkan rts 1920x1080 preset=medium aa=msaa-4 fps=62.4 low1=41.0 low01=28.0 p50=15.80 p95=19.60 p99=23.00 cpu=12.50 gpu=10.10 load=41.5 ram=5300 vram=1800 threads=8 draws=3841 dispatches=0 top=main_pass:4.10,sun_shadows:2.20,taa:0.60 uploads=15 compiles=0 compile_ms=0 loading_frames=4`
 ```
 
-(The numbers above are an example.) It is in the menu's language, well under
-Discord's 2000 characters. Its last line, in English and the same in every
-language, is for a program that gathers the results from the channel: the
-format's number, the scene, the version, the graphics API, the renderer, the
+Without the video card's timers the passes' line says so ("The video card's
+passes not timed (no timers with this graphics API) · draw calls ...");
+the loading's line is there only when something was uploaded or compiled
+during the measure.
+
+The full benchmark's:
+
+```
+**openRTS 0.75.1 · full benchmark "Uspensk: a flight over the station"**
+6 parts of 40 s · 2560x1440 borderless window · MSAA 4x, HDR, no TAA or DLSS, the same settings on every computer
+RTS renderer: FPS **584** · 1% low **401** · processor 1.7 ms · video card 0.6 ms · video memory 1.6 GB
+new renderer, Low: FPS **328** · 1% low **208** · processor 1.9 ms · video card 2.7 ms · video memory 1.6 GB
+new renderer, Medium: FPS **280** · 1% low **154** · processor 2.2 ms · video card 3.3 ms · video memory 2.1 GB
+new renderer, High: FPS **260** · 1% low **198** · processor 2.3 ms · video card 3.5 ms · video memory 2.1 GB
+new renderer, Ultra: FPS **195** · 1% low **147** · processor 2.5 ms · video card 4.8 ms · video memory 2.7 GB
+new renderer, Watt-burning: FPS **115** · 1% low **84** · processor 3.9 ms · video card 8.0 ms · video memory 2.8 GB
+Processor: AMD Ryzen 7 9800X3D 8-Core Processor (8 threads) · RAM 31 GB · Windows 11 25H2 (26200)
+Video card: NVIDIA GeForce RTX 4070 Ti SUPER · Vulkan · driver 616.56
+The RTS renderer's video memory includes the new renderer's textures, loaded for the parts after it.
+`openrts-bench-full 2 uspensk-flight 0.75.1 vulkan 2560x1440 aa=msaa-4 s=40 rts=584.4/400.7/1.68/0.57/1597 new-low=328.4/207.7/1.93/2.71/1603 ... new-watt_burning=115.1/83.7/3.92/7.97/2859 threads=8 ram=31859`
+```
+
+A part's values in the last line: FPS / 1% low / processor ms / video card
+ms / video memory MB.
+
+The A/B run's: a line a part with its FPS, frame ms and its difference from
+the baseline, the video card's ms, the main pass; the baseline's main pass
+by its groups; the computer; its last line
+`openrts-bench-ab 2 <scene> <version> <api> <size> s=30 high=<FPS>/<frame ms>/<video card ms>/<main pass ms> no-grass=... no-msaa=... threads=<n>`. A part cut at the longest wait says "(still loading
+after 20 s)"; the parts' notes follow the computer's lines (left out, where
+very long names would take the message over 2000 characters: they are in
+the files all the same).
+
+(The numbers above are examples.) The messages are in the menu's language,
+under Discord's 2000 characters (the computer's names clipped where a
+computer gives very long ones; a test checks it with every part). The last
+line, in English and the same in every language, is for a program that
+gathers the results from the channel: the format's number, the scene, the
+version, the graphics API, the renderer (the ordinary one's), the
 resolution, then `key=value` pairs.
+
+## The graph
+
+The frame times in milliseconds over the measure's seconds, a column every
+2 pixels: the frame's time as a pale blue band from the column's shortest
+frame to its longest (so a hitch stays seen) with the column's mean as a
+blue line, the processor's mean (orange) and the video card's (green); the
+frames that uploaded or compiled something marked under the axis (grey),
+60 FPS dashed where it is in the scale. The launcher draws it on the
+result's graph tab; the PNG beside the result has the computer and each
+part's numbers over its graph (viewer/src/benchmark_graph.cpp).
+
+## The site
+
+[bench.openrts.dev](https://bench.openrts.dev) keeps the results players
+send from the launcher, each on a page of its own (Russian, `?lang=en` in
+English): the numbers, the computer, the settings, the full run's parts,
+each part's graph with its times under the pointer and as a table, the
+passes on the video card, the draws and the loading. Its first page
+lists the latest results, filtered by video card and by version. The
+site's code is `services/bench-site` (a Cloudflare Worker with a D1
+database; its README says how to run it locally and how it is deployed).
+
+**Sending.** Under the chosen result the tab says what is sent, has a
+field for a nick (not required) and the button **Send to the site
+bench.openrts.dev**. Nothing is sent before the button is pressed. Sent:
+the upload made of the result's JSON (below), gzip-packed, and the nick
+when one was typed. It holds the numbers, the computer's parts (processor,
+video card, memory, Windows and the driver's version), the settings and the
+frame times' graph in bins of a fraction of a second; every frame's time
+stays in the result's files on the player's computer. The game writes no
+name, no computer name, no paths into it. Then
+the tab shows the page's link with **Copy the link**, **Open the page** and
+**Delete from the site**, and the message for Discord gets the line
+`На сайте: <link>` before its last one. What went wrong is said in plain
+words under the buttons (no connection, too large, too many in a row ...).
+
+**The upload** (`openrts-bench-upload/1`) is the result's JSON with
+`"format": "openrts-bench-upload/1"` and each part's `frames` replaced, in
+its place, by `series`:
+
+```
+"series": {"bin_s": 0.25, "frames": [...], "min_ms": [...], "max_ms": [...], "mean_ms": [...],
+           "cpu_ms": [...], "gpu_ms": [... null: none read], "gpu_frames": [...], "loading": [...]}
+```
+
+A bin each: its frames' count, the fastest, the slowest and the mean frame,
+the processor's mean, the video card's mean over the frames it was read in
+and their count, the frames with an upload or a compile. A frame is in the
+bin of its end; a bin without frames has nulls. `bin_s` is the shortest of
+0.1, 0.25, 0.5, 1, 2, 5, 10 s that gives the part at most 300 bins (a full
+run's 40 s parts 0.25 s, the ordinary 90 s run 0.5 s); times are rounded to
+0.01 ms. Its size does not grow with the FPS: an ordinary run about 8 KB, a
+full run of 6 × 40 s about 45 KB (its result file 1-6 MB). The site's
+graph is these bins; the summary's numbers (FPS, the lows, P50-P99, the
+worst frame, the means) are the game's, counted over every frame
+(viewer/src/benchmark_site.cpp).
+
+**The nick.** Letters, digits, spaces, `-` and `_`, at most 32 characters;
+the rest is dropped (no markdown, no mentions, no links). The tab shows the
+nick as the page will.
+
+**What the site keeps.** The upload as sent (packed; `GET /r/<id>.json`
+gives it back, the page says its graph is in bins), the numbers the list
+and comparisons use, the nick, the time it came. It keeps no IP address: the limit of uploads from one place
+counts by a hash of the address with the day, which is not written in the
+database or in the logs. No cookies, no counters, nothing from other sites
+(no CDNs, no fonts). A text field that looks like a path (`C:\...`,
+`/home/...`) is cut out before the result is kept, and the answer says
+which. A result with keys the format does not have, or numbers out of their
+range, or bins that do not add up to the summary's frames, is refused;
+so is the result file itself (`openrts-bench/2`, every frame).
+
+**Deleting.** The site answers an upload with a delete key and keeps only
+its hash. The game keeps the key in the result's text file (`site`,
+`site_id`, `site_url`, `site_delete_token`); **Delete from the site** sends
+it, and the page, the JSON and the result's message in the Discord channel
+(when one was posted) are gone. Without the file the key is lost: ask in
+Discord.
+
+**Discord.** When the site has the channel's webhook (a secret of the
+site, never in the game), it posts a short message with the link for each
+result: no pings (mentions are off), at most a few a minute for the whole
+site. A post that fails does not fail the upload.
+
+**Limits.** At most 256 KB of JSON, 8 parts, 400 bins a part (the most
+the game makes is about 150 KB: 6 parts of 300 bins with 7-digit times);
+5 uploads and 20 deletes a minute from one place; 120 uploads an hour for
+the whole site. Checking the largest upload the cap lets in takes about
+1 ms (Node, the developer's PC), well inside a free Worker's 10 ms.
+
+**The address.** `https://bench.openrts.dev`; another with
+`--bench-site <address>` or the `OPENRTS_BENCH_SITE` environment variable
+(https, or http to this computer for tests: `http://127.0.0.1:8787`).
+
+**For programs.**
+
+| request | answer |
+|---|---|
+| `POST /api/results?nick=<nick>` with the upload (`Content-Type: application/json`, gzip as `Content-Encoding` or as is) | 201 `{"id", "url", "delete_token"}`; errors `{"error", "message"}`: 400 `bad_json`/`bad_gzip`, 413 `too_large`, 415, 422 `invalid` (with `field`)/`unsupported_format`, 429 `rate_limited`/`busy` |
+| `DELETE /api/results/<id>` with `Authorization: Bearer <delete_token>` | 200; 401 without a key, 403 a wrong one, 404 none such |
+| `GET /r/<id>`, `GET /r/<id>.json` | the page; the upload as sent |
+| `GET /api/results?gpu=&version=&page=` | the list (25 a page), as on the first page |
+
+An id is the day and five letters or digits: `2026-12-20-k7x2q`.
+
+## For checks
+
+- `openrts_game --run-benchmark normal|full|ab|ab-study [--benchmark-seconds <s>]
+  [--benchmark-ab-height <lines>] [--benchmark-ignore-busy]`
+  presses the button at the start (the same command line as the button's)
+  and closes the menu when the game has ended (exit code 13 when other
+  programs kept it from starting, as the viewer's);
+  `openrts_game --tab benchmark [--benchmark-view message|graph] --capture <file>`
+  then draws the tab with the newest result (its message's or its graph's
+  tab) into a file.
+- `OPENRTS_GPU_BUSY_THRESHOLD=<0-100>`: the other programs' load that
+  stops a benchmark and marks a part (10 % without it); 0 makes any load
+  "busy", for checking the question and the refusal.
+- `OPENRTS_CUTOUT_STUDY=opaque|early|prepass|count`: the cut-outs' study's
+  experiment for a whole viewer run, or only its count
+  ([the cut-outs' study](#the-cut-outs-study)).
+- `OPENRTS_GPU_SPLIT=off` keeps the main pass whole in a benchmark (no
+  timestamps inside it, the models in their usual order): a check of what
+  the split costs.
+- `openrts_game --upload-benchmark [--bench-site <address>] [--bench-nick <nick>]`
+  sends the newest result at the start (as its button), prints
+  `benchmark site: sent <id> <url>` and closes the menu;
+  `openrts_game --delete-benchmark-upload` deletes it from the site kept in
+  its file (`benchmark site: deleted <id>`). A failure is printed to stderr.
+- `services/bench-site`: `npm test` runs the site under `wrangler dev`
+  with a local database and a stand-in for Discord (uploads, pages, the
+  refusals, the size cap, the rate limit, the delete, no address kept,
+  the CPU time of the largest upload); its uploads are made of real result
+  files by `test/to-upload.mjs`, the game's binning in JavaScript (the same
+  numbers as the game's: checked end to end).
+- `tests/benchmark_test.cpp` (`openrts.benchmark`): the summaries, the
+  ordinary and the full course, the passes', draws' and loading's sums,
+  the main pass's split (its groups summing to the pass's time, kept apart
+  from the costliest passes), the A/B run's parts, settings (one change
+  each, the player's untouched), course, files and message,
+  the text file, the JSON round trip, the CSV, the graph's picture, the
+  messages' lengths with every part, the counters on many threads, the
+  player's state file left byte for byte as it was by a frozen run, the
+  other programs' load (the counters' names read, the engines counted, the
+  game and the compositor left out, the busy or not decision, its Russian
+  text, a part marked, the names kept out of the upload and the messages),
+  and for
+  the site the upload (a full run of 6 × 40 s at up to 600 FPS: its bins,
+  their sums, its size), the gzip sent, the nick cleaned, the link and key
+  kept and cleared, the link in the message.
 
 ## Not done
 
-- **Posting to Discord from the game.** A Discord webhook in the client
-  would be readable by anyone who has the game, and could be used to flood
-  the channel. Posting directly would go through a service of the project's
-  (the result sent there, checked and rate-limited, then posted by a bot);
-  until then the player pastes the message.
+- Comparing results on the site side by side (the data is kept for it:
+  each part's numbers in a table of their own).
 - More scenes (a cab with a long train, a big station at night).
+- A fixed resolution for the full benchmark (it measures the player's
+  window as it is; the A/B run's three sizes are fixed).
+- The site: the main pass's groups are shown as passes with English names
+  (its `PASSES_RU` has no Russian for them yet) and not under the main
+  pass; an A/B run is refused (`kind` is `normal` or `full` there).

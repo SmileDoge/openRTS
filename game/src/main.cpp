@@ -3,8 +3,10 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -24,6 +26,7 @@
 #include <openrts/core/core.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 
+#include "exit_codes.hpp"
 #include "launcher.hpp"
 #include "log_console.hpp"
 #include "update.hpp"
@@ -122,12 +125,34 @@ int main(int argc, char* argv[]) {
     // the menu into a file after a second and exits (a smoke test, no check
     // for a new version, no "What's new" of its own); --no-update-check;
     // --updated <version>: started again by an update from that version;
-    // --whats-new: "What's new" with every version open at the start.
+    // --whats-new: "What's new" with every version open at the start;
+    // --run-benchmark normal|full|ab|ab-study: the benchmark started at once
+    // (the button's run, the full one's, the A/B run's, the A/B run's study
+    // of the cut-outs), the menu closed after it; --benchmark-ab-height
+    // <lines>: an A/B run's parts drawn at that height;
+    // --benchmark-seconds <s>: each measure that long (short checks);
+    // --benchmark-ignore-busy: started even with other programs on the video
+    // card (else 2 s of checking first: busy, the run is refused);
+    // --benchmark-view message|graph: the chosen result's tab (captures).
+    // The benchmark's site (docs/benchmark.md, "The site"): --bench-site
+    // <address> (else OPENRTS_BENCH_SITE, else https://bench.openrts.dev),
+    // --bench-nick <nick>; --upload-benchmark: the newest result sent at
+    // the start (as its button), --delete-benchmark-upload: deleted; the
+    // answer printed and the menu closed after either.
+    std::optional<std::string> run_benchmark; // normal, full, ab
+    int benchmark_seconds = 0;
+    bool site_upload = false, site_delete = false;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "--no-update-check") {
             menu.set_update_check(false);
+        } else if (args[i] == "--upload-benchmark" || args[i] == "--delete-benchmark-upload") {
+            (args[i] == "--upload-benchmark" ? site_upload : site_delete) = true;
+            menu.set_update_check(false);
+            menu.set_whats_new_at_start(false);
         } else if (args[i] == "--whats-new") {
             menu.show_whats_new();
+        } else if (args[i] == "--benchmark-ignore-busy") {
+            menu.set_benchmark_ignore_busy(true);
         } else if (i + 1 >= args.size()) {
             break;
         } else if (args[i] == "--tab") {
@@ -138,6 +163,24 @@ int main(int argc, char* argv[]) {
             options.capture_ui = true; // the menu is all interface
             menu.set_update_check(false);
             menu.set_whats_new_at_start(false);
+        } else if (args[i] == "--run-benchmark") {
+            run_benchmark = std::string(args[++i]);
+            menu.set_update_check(false);
+            menu.set_whats_new_at_start(false);
+        } else if (args[i] == "--benchmark-seconds") {
+            benchmark_seconds = std::atoi(std::string(args[++i]).c_str());
+        } else if (args[i] == "--benchmark-view") {
+            menu.show_benchmark_view(args[++i]);
+        } else if (args[i] == "--benchmark-ab-height") {
+            menu.set_benchmark_ab_height(std::atoi(std::string(args[++i]).c_str()));
+        } else if (args[i] == "--bench-site") {
+            menu.set_benchmark_site(args[++i]);
+        } else if (args[i] == "--bench-nick") {
+            // As typed, in UTF-8 (argv is in the system's code page: a
+            // Cyrillic nick came as "????").
+            ++i;
+            const auto wide = openrts::core::utf8_arguments(argc, argv);
+            menu.set_benchmark_nick(wide.size() == args.size() + 1 ? std::string_view(wide[i + 1]) : args[i]);
         } else if (args[i] == "--updated") {
             menu.set_updated_from(std::string(args[++i]));
         } else if (args[i] == "--backend") {
@@ -147,7 +190,14 @@ int main(int argc, char* argv[]) {
             options.backend = openrts::renderer::parse_graphics_backend(args[++i]);
         }
     }
-    const int result = openrts::viewer::run_window_viewer(menu, options);
+    if (run_benchmark) {
+        menu.run_benchmark(*run_benchmark, benchmark_seconds, true);
+    } else if (benchmark_seconds > 0) {
+        menu.set_benchmark_seconds(benchmark_seconds);
+    }
+    if (site_upload || site_delete) menu.benchmark_site_at_start(site_upload, site_delete);
+    int result = openrts::viewer::run_window_viewer(menu, options);
+    if (menu.benchmark_refused_busy()) result = openrts::viewer::exit_code::gpu_busy;
     // Updated: the new menu in this one's place.
     if (menu.restarting())
         openrts::update::start_process(folder / "openrts_game.exe", "--updated " + std::string(openrts::core::version()));

@@ -45,6 +45,7 @@
 #include <openrts/renderer/weather_particles.hpp>
 #include <openrts/renderer/bc7.hpp>
 #include <openrts/renderer/depth.hpp>
+#include <openrts/renderer/gpu_pass_timer.hpp>
 #include <openrts/renderer/forest_clearance.hpp>
 #include <openrts/renderer/grass_blockers.hpp>
 #include <openrts/renderer/occlusion_probe.hpp>
@@ -1684,6 +1685,8 @@ public:
         // openRTS's own sky is drawn after the opaque objects instead
         // (draw_before_translucent), where only the sky is left; the RTS
         // moon goes first, on the far plane, the clouds then over it.
+        // (The marks: the main pass's split, GpuPassTimer's groups.)
+        renderer::gpu_group_mark(pass, renderer::GpuGroup::sky);
         if (sky_renderer_ && sky_state_) {
             if (native_sky_on()) {
                 sky_renderer_->render_satellites(pass, frame.projection, frame.view, *sky_state_, 0);
@@ -1692,6 +1695,7 @@ public:
             }
         }
         if (terrain_) {
+            renderer::gpu_group_mark(pass, renderer::GpuGroup::terrain);
             terrain_->set_sky_probe(sky_renderer_ ? sky_renderer_->reflection_probe() : nullptr);
             terrain_->render(pass, frame.projection * frame.view, environment().lighting, frame.effects);
         }
@@ -1822,6 +1826,7 @@ public:
             }
             renderer.set_world_object(instance.static_flags, instance.kind == formats::WorldObjectKind::transfer);
             renderer.set_owner(owner);
+            if (instance.kind == formats::WorldObjectKind::forest) renderer.set_forest(true);
             ++drawn_instances_;
         }
         // Trains and road traffic move (the sun's shadow cache).
@@ -1884,6 +1889,7 @@ public:
         // the object passes, the smoke after them).
         // The smoke and the snow from the wheels first, the falling snow over
         // them (else the flakes were lost in a cloud behind them).
+        renderer::gpu_group_mark(pass, renderer::GpuGroup::transparent);
         if (smoke_) smoke_->render(pass, frame.projection, frame.view, frame.viewport_height);
         if (snow_dust_) snow_dust_->render(pass, frame.projection, frame.view, frame.viewport_height);
         if (precipitation_ && !(precipitation_late_ && precipitation_->own_particles())) {
@@ -1927,6 +1933,7 @@ public:
         // (over the RTS moon, drawn there first); then the openRTS water over
         // the opaque models (what stands in it shows through), before the
         // translucent ones.
+        renderer::gpu_group_mark(pass, renderer::GpuGroup::sky);
         if (native_sky_on()) native_sky_->render(pass, frame.projection, frame.view, renderer::NativeSky::frame_slot);
         // Lightning over the sky, behind whatever stands in front of it.
         if (lightning_ && !lightning_->empty())
@@ -1936,7 +1943,11 @@ public:
             if (!arc_threads_->empty())
                 arc_threads_->render(pass, frame.projection * frame.view, {frame.viewport_height * frame.aspect, frame.viewport_height});
         }
-        if (terrain_) terrain_->render_water(pass);
+        if (terrain_) {
+            renderer::gpu_group_mark(pass, renderer::GpuGroup::water);
+            terrain_->render_water(pass);
+        }
+        renderer::gpu_group_mark(pass, renderer::GpuGroup::lines);
         if (signals_) signals_->draw(pass, frame, frame.viewport_height);
         if (track_) track_->draw(pass, frame.projection * frame.view, train_ && train_->placed() ? train_->head_position() : frame.eye);
         if (wide_lines_) {
@@ -2220,6 +2231,7 @@ public:
     // the cab is drawn last of the models (its pass 3), and its panel would
     // cover screens drawn before it.
     void draw_foreground(const WGPURenderPassEncoder pass, const FrameView& frame) override {
+        renderer::gpu_group_mark(pass, renderer::GpuGroup::cab);
         draw_post_digits(pass, frame);
         // Over DLAA's or the temporal AA's output instead (draw_screens_late).
         if (screens_late_) return;

@@ -1,6 +1,7 @@
 #include <openrts/renderer/webgpu_context.hpp>
 
 #include <webgpu/wgpu.h>
+#include <openrts/renderer/benchmark_overrides.hpp>
 #include <openrts/renderer/ray_scene.hpp>
 #include <openrts/renderer/renderer_capabilities.hpp>
 #include <openrts/ui/text.hpp>
@@ -564,6 +565,18 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
             }
             if (wgpuAdapterHasFeature(context.adapter_, feature)) features.push_back(feature);
         }
+        // Timestamps inside the passes too (the benchmark's split of the main
+        // pass, GpuPassTimer's groups) where the timers are on and the
+        // adapter writes them there (Vulkan, Direct3D 12).
+        if (const auto inside = static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsidePasses);
+            std::find(features.begin(), features.end(), WGPUFeatureName_TimestampQuery) != features.end()
+            && wgpuAdapterHasFeature(context.adapter_, inside))
+            features.push_back(inside);
+        // Pipeline statistics for the benchmark's study of the cut-outs (the
+        // fragments shaded by the main pass's groups), asked for then alone.
+        if (const auto statistics = static_cast<WGPUFeatureName>(WGPUNativeFeature_PipelineStatisticsQuery);
+            benchmark_count_fragments() && wgpuAdapterHasFeature(context.adapter_, statistics))
+            features.push_back(statistics);
 #ifdef OPENRTS_HAS_XR
         // openRTS's wgpu-native: D3D11 textures shared with Vulkan (VR, docs/vr.md).
         if (const auto shared = static_cast<WGPUFeatureName>(WGPUNativeFeature_VulkanExternalMemoryWin32);

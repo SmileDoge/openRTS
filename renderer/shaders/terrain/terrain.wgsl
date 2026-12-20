@@ -14,7 +14,7 @@ struct Frame {
     fog_distance: vec4<f32>,
     lights: array<Light, 90>, // nine a ring
     ring_counts: array<vec4<i32>, 3>,
-    shading: vec4<f32>, // x: the experimental path's night ambient factor, z: 1 the frame is linear, w: 1 PBR
+    shading: vec4<f32>, // x: the experimental path's night ambient factor, y: the ground's texture LOD bias (the benchmark's "without texturing", else 0), z: 1 the frame is linear, w: 1 PBR
     fog_sun: vec4<f32>,             // xy: the sun's way along the ground (0: no ring), zw: the eye's x, z
     fog_ring: array<vec4<f32>, 12>, // the horizon's colour at each fog_ring_angle (fog_ring.hpp)
     surface: vec4<f32>,             // the ground: roughness, metallic, a dielectric's F0, specular factor (SurfaceMaterial)
@@ -221,6 +221,11 @@ fn vs_grass(input: GrassIn) -> VertexOut {
 // The grass's colour is its vertices' (vs_grass), lit as the ground is.
 @fragment
 fn fs_grass(input: VertexOut) -> @location(0) vec4<f32> {
+    // Debug view 1 (the base colour; the benchmark's simple pixel shader).
+    if (effects.views.x > 0.5 && effects.views.x < 1.5) {
+        let shown = clamp(input.colour.xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(select(shown, pow(shown, vec3<f32>(2.2)), frame.shading.z > 0.5), 1.0);
+    }
     return shade_experimental(input, vec4<f32>(input.colour.xyz, 1.0), normalize(input.normal), vec3<f32>(1.0, 0.85, 0.0));
 }
 
@@ -458,11 +463,22 @@ fn shade_material(input: VertexOut, texel: vec4<f32>, bent: vec3<f32>, orm: vec3
 
 @fragment
 fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
-    let texel = textureSample(base_texture, terrain_sampler, input.uv)
-        * textureSample(micro_texture, terrain_sampler, input.uv * 16.0) * 2.0;
+    // The texture LOD bias: 0 but in the benchmark's "without texturing".
+    let bias = frame.shading.y;
+    let texel = textureSampleBias(base_texture, terrain_sampler, input.uv, bias)
+        * textureSampleBias(micro_texture, terrain_sampler, input.uv * 16.0, bias) * 2.0;
+    // Debug view 1 (the base colour; the benchmark's simple pixel shader):
+    // the maps not read, no light.
+    if (experimental && effects.views.x > 0.5 && effects.views.x < 1.5) {
+        if (texel.w <= 0.0) {
+            return vec4<f32>(0.0);
+        }
+        let shown = clamp(texel.xyz, vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(select(shown, pow(shown, vec3<f32>(2.2)), frame.shading.z > 0.5), texel.w);
+    }
     // The material's maps (sampled here, in uniform control flow).
-    let mapped = textureSample(normal_texture, terrain_sampler, input.uv).xyz;
-    let orm = textureSample(orm_texture, terrain_sampler, input.uv).xyz;
+    let mapped = textureSampleBias(normal_texture, terrain_sampler, input.uv, bias).xyz;
+    let orm = textureSampleBias(orm_texture, terrain_sampler, input.uv, bias).xyz;
     let bent = ground_normal(input.normal, input.world.xyz, input.uv, mapped);
     if (experimental) {
         return ground_experimental(input, texel, bent, orm, ground.factors, ground.extra);

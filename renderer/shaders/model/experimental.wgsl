@@ -158,6 +158,46 @@ fn parallax_uv(uv: vec2<f32>, view: vec3<f32>, n: vec3<f32>, depth: f32, referen
     return mix(at, previous_at, weight);
 }
 
+// The benchmark's study of the cut-outs (docs/benchmark.md; model_renderer
+// StudyPipeline): the alpha test right after the texture's read as well,
+// before the relief, the snow and the mask layers (the test below then keeps
+// every fragment it sees). Off in every pipeline but the study's.
+override early_alpha_test: bool = false;
+
+// The study's cut-outs' depth alone, with the alpha test as fs_main has it
+// (its coverage the alpha-to-coverage's), before they are shaded with the
+// depth test EQUAL (StudyPipeline::prepass; no colour written).
+@fragment
+fn fs_prepass(input: VertexOut) -> @location(0) vec4<f32> {
+    if (!portal_keeps(input.portal, input.world.xyz)) {
+        discard;
+    }
+    draw = draws[input.draw_slot];
+    draw.lod_bias = draw.lod_bias + frame.temporal.z;
+    let uv_in = keep_inside(input.uv);
+    let alpha = textureSampleBias(source_texture, source_sampler, uv_in, draw.lod_bias).w * draw.base_color.w;
+    let alpha_width = fwidth(alpha);
+    let texels = uv_in * vec2<f32>(textureDimensions(source_texture));
+    cuts_kept_open = (input.alpha_cut & 2u) != 0u;
+    let alpha_mip = cut_mip(dpdx(texels), dpdy(texels));
+    let cutoff = draw.extent.w;
+    var coverage = alpha;
+    if (alpha_to_coverage) {
+        coverage = coverage_alpha(alpha, cutoff, alpha_width, alpha_mip);
+        if (coverage <= 0.0) {
+            discard;
+        }
+    } else if (stochastic_alpha(input.alpha_cut)) {
+        if (!stochastic_keep(coverage_alpha(alpha, cutoff, alpha_width, alpha_mip), input.clip.xy)) {
+            discard;
+        }
+        coverage = 1.0;
+    } else if (!(mip_cut_alpha(alpha, cutoff, alpha_mip) > cutoff)) {
+        discard;
+    }
+    return vec4<f32>(0.0, 0.0, 0.0, coverage);
+}
+
 @fragment
 fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     if (!portal_keeps(input.portal, input.world.xyz)) {
@@ -170,6 +210,28 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
     // The texture as RTS reads it (its LOD bias); the material's maps with
     // these gradients (in any branch).
     var sampled = textureSampleBias(source_texture, source_sampler, uv_in, draw.lod_bias);
+    // The study's early alpha test (early_alpha_test): the same test as the
+    // one below on the same alpha (the relief keeps the unshifted one, the
+    // snow does not change it).
+    if (alpha_test && early_alpha_test) {
+        let early_alpha = sampled.w * draw.base_color.w;
+        let early_width = fwidth(early_alpha);
+        let early_texels = uv_in * vec2<f32>(textureDimensions(source_texture));
+        cuts_kept_open = (input.alpha_cut & 2u) != 0u;
+        let early_mip = cut_mip(dpdx(early_texels), dpdy(early_texels));
+        let early_cutoff = draw.extent.w;
+        if (alpha_to_coverage) {
+            if (coverage_alpha(early_alpha, early_cutoff, early_width, early_mip) <= 0.0) {
+                discard;
+            }
+        } else if (stochastic_alpha(input.alpha_cut)) {
+            if (!stochastic_keep(coverage_alpha(early_alpha, early_cutoff, early_width, early_mip), input.clip.xy)) {
+                discard;
+            }
+        } else if (!(mip_cut_alpha(early_alpha, early_cutoff, early_mip) > early_cutoff)) {
+            discard;
+        }
+    }
     let uv_step_x = dpdx(uv_in);
     let uv_step_y = dpdy(uv_in);
     let uv_dx = uv_step_x * exp2(draw.lod_bias);
