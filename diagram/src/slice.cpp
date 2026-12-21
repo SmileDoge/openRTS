@@ -322,8 +322,7 @@ std::array<double, 2> point_at_s(const Work& w, const Edge& e, const double s) {
     const double sa = w.nodes[e.a].s, sb = w.nodes[e.b].s;
     const double f = std::abs(sb - sa) > 1e-9 ? std::clamp((s - sa) / (sb - sa), 0.0, 1.0) : 0.5;
     // along(line, cumulative(line), f * length), its sums in the same order, so
-    // the same bits, with no list kept: a thread_local list here crashed CI's
-    // MSVC 14.52 build (2026-12-21) and nowhere else.
+    // the same bits, with no list kept.
     const auto& line = e.line;
     if (line.empty()) return {0.0, 0.0};
     if (line.size() == 1) return line.front();
@@ -349,8 +348,13 @@ std::array<double, 2> tangent_at_s(const Work& w, const Edge& e, const double s)
     const double span = std::abs(sb - sa);
     const double step = std::min(5.0, std::max(0.5, span * 0.25));
     const double dir = sb >= sa ? 1.0 : -1.0;
-    const double s0 = std::clamp(s - step, std::min(sa, sb), std::max(sa, sb));
-    const double s1 = std::clamp(s + step, std::min(sa, sb), std::max(sa, sb));
+    // By value, as std::clamp does it: CI's MSVC 14.52 built std::clamp(s - step,
+    // std::min(sa, sb), std::max(sa, sb)) here taking the chosen value for its
+    // address (a crash, 2026-12-21; its references to temporaries).
+    const double lo = std::min(sa, sb), hi = std::max(sa, sb);
+    const auto within = [lo, hi](const double v) { return v < lo ? lo : hi < v ? hi : v; };
+    const double s0 = within(s - step);
+    const double s1 = within(s + step);
     const auto p0 = point_at_s(w, e, s0);
     const auto p1 = point_at_s(w, e, s1);
     double dx = p1[0] - p0[0], dz = p1[1] - p0[1];
