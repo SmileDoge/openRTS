@@ -321,9 +321,27 @@ int odd_even(const std::string_view name) {
 std::array<double, 2> point_at_s(const Work& w, const Edge& e, const double s) {
     const double sa = w.nodes[e.a].s, sb = w.nodes[e.b].s;
     const double f = std::abs(sb - sa) > 1e-9 ? std::clamp((s - sa) / (sb - sa), 0.0, 1.0) : 0.5;
-    static thread_local std::vector<double> c;
-    c = cumulative(e.line);
-    return along(e.line, c, f * c.back());
+    // along(line, cumulative(line), f * length), its sums in the same order, so
+    // the same bits, with no list kept: a thread_local list here crashed CI's
+    // MSVC 14.52 build (2026-12-21) and nowhere else.
+    const auto& line = e.line;
+    if (line.empty()) return {0.0, 0.0};
+    if (line.size() == 1) return line.front();
+    const auto piece = [&](const std::size_t i) { return std::hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]); };
+    double total = 0.0;
+    for (std::size_t i = 1; i < line.size(); ++i) total = total + piece(i);
+    const double d = std::clamp(f * total, 0.0, total);
+    double before = 0.0;
+    for (std::size_t i = 1; i < line.size(); ++i) {
+        const double after = before + piece(i);
+        if (d <= after || i + 1 == line.size()) {
+            const double l = after - before;
+            const double g = l > 0.0 ? (d - before) / l : 0.0;
+            return {line[i - 1][0] + (line[i][0] - line[i - 1][0]) * g, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * g};
+        }
+        before = after;
+    }
+    return line.back();
 }
 
 std::array<double, 2> tangent_at_s(const Work& w, const Edge& e, const double s) {
