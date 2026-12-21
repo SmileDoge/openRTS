@@ -220,6 +220,39 @@ The RTS rules from the notes:
 - curve resistance `7/R · m`;
 - grade `-sin(pitch) · m · 10`.
 
+### Derailment
+
+As RTS starts them (`reverse/runtime-overview.md`):
+- a car whose `m · v² / R` on a curve passes its `DerailRailForce` (240 kN
+  where the file gives none) overturns outwards (`0x580B30`);
+- a hit above its `DerailBufferForce` makes it slide off (`0x589A14`);
+- the car running off the end of the track slides on, and the cars behind
+  it come off while their stopping force passes their `DerailBufferForce`
+  (`0x5059A8`).
+
+**The setting "Derailment"** (2026-12-20; `TrainSettings::derailment`, on by
+default). Off, no car comes off the rails: not on a curve too fast, not at
+a hard hit, not past the end of the track (the train stops there). It is for
+routes whose speed limits do not match their curves: on the routes converted
+from ZDSim the limits and radii disagree, and trains came off at the posted
+limit.
+
+- **Single player** (the game and the viewer): the brakes' panel, its row
+  "Derailment" shown open above "All brake settings" (the start menu's
+  Settings, the Train window, the game menu's "Brakes" page, which also has
+  it as a row). Remembered as `derailment` in `viewer_state.ini`. One
+  setting for the whole world: the driven train, its cuts, Track control's
+  trains, the scenario's traffic. Both presets keep it on (RTS derails), and
+  a preset chosen leaves it as it is. The viewer's `--no-derail` turns it off
+  for one run, nothing remembered.
+- **A network game:** the server decides for the trains it runs (server.md,
+  `--no-derail`; the start form's "Derailment"; the console's
+  `derail on|off`). The player's own setting is not used there: the panel
+  shows "Only in single player; in a network game the server decides".
+- **Known limit:** on a server with `--client-runs-trains` a player's train
+  runs on his openRTS and derails as before, whatever the server has chosen:
+  the protocol carries no such setting.
+
 ### Couplers
 
 The RTS solver:
@@ -1450,13 +1483,19 @@ built, against the proposal below:
   proportion to this main reservoir's lead over the pipe
   (`direct_rise_mpa` in `realistic_air.cpp`). The 1 s figure is reached
   in a second, from nothing (2026-12-18; before, in half a second: the
-  needle leapt). Held past 2 s, the pipe at the engine runs the 2 s
+  needle leapt). Held past 1 s, the pipe at the engine runs the 2 s
   figure's lead ahead of the УР, the lead shrinking in proportion as the
   УР nears the main reservoir, none there (testers 2026-12-18, a working
-  driver's rule), its limit rising at most 0.25 atm/s
-  (`direct_cap_rate`). Moved from I to II (the УР held, the relay
-  feeding), the pipe at the engine falls from where I left it at most 0.4
-  atm/s (`direct_fall_rate`) till the УР's: the space over the
+  driver's rule), the table's 1–2 s rise the least; its limit's pace eases
+  from the first second's to 0.25 atm/s (`direct_cap_rate`, over 0.5 s,
+  `direct_ease`). Until 2026-12-20 this began at 2 s: a train from 350 m
+  (the table's 1 s and 2 s rows alike) stood at the 1 s figure from 1 to
+  2 s, a shelf (testers: the pipe rises smoothly; 60 wagons 5.74 from 1
+  to 2 s, now 5.74, 5.98 at 1.5 s, 6.06 at 2 s, then about 0.15 atm/s
+  with the УР). Moved from I to II (the УР held, the relay
+  feeding), the pipe at the engine falls from where I left it at most 0.6
+  atm/s (`direct_fall_rate`; 0.4 until 2026-12-20, testers: half as fast
+  again) till the УР's: the space over the
   equalising piston, filled from the main reservoir in I, lets its air
   into the УР through the 1.6 mm hole and the relay holds the pipe by it.
   The tester's 2ТЭ116 and 54 loaded gondolas (781 m, condition 6), I
@@ -1603,7 +1642,17 @@ of MaDaDev's Brakes.dll:
   combined valve's, the train's DLL's, a 394's VI) takes the ЭПТ's demand
   away as before. Until then VI took it away too (Brakes.dll's EPTValue
   −1) and the ЭПТ added nothing in VI (testers). Test
-  `openrts.content.dll_ed4m_ept_cocks`.
+  `openrts.content.dll_ed4m_ept_cocks`;
+- the ЭПТ's apply and release sounds (134, 122 on Brakes.sms) go by the
+  air in the driven car's cylinder (2026-12-21, testers: the ЭР9Т from
+  cold, the pipe, the ЗР and the cylinders empty, the cocks and the 367
+  shut, sounded them at every move of the handle; RTS's does not): the
+  apply while the ЭПТ applies and the cylinder fills, the release once the
+  ЭПТ lets go of a level it had, for as long as the cylinder empties. With
+  no air in the ЗР nothing sounds, whatever the ЭПТ is commanded; with air
+  they come as before, the release lasting until the cylinder is let out
+  (the realistic air's 305 lets it out slower than the ЭПТ's level falls).
+  Test `openrts.cab_brakes` (`ept_sounds_by_air`).
 
 Brakes.dll goes on running for the КЛУБ, the ЭПК, its springs and sounds:
 its ЭПК's trip (`var + 8` `0x01000000`, protocol 16's `AuxExchange::flags`)
@@ -1671,29 +1720,64 @@ Brakes.dll's does, set against it run by run:
   testers: on a track a train occupied in front of the coding signal the
   КЛУБ took its codes; `SignalSystem::other_train`, the КЛУБ's signal
   flag 0x10). The DLLs' ALSN arrays are given as before.
-- **A red beyond the signal ahead** (2026-12-17, testers: a short block
-  past a yellow; the train came to the yellow at 60 km/h, the red after it
-  nearer than the КЖ's curve needs, and past the yellow the permitted
-  speed fell under the train's). On З or Ж in the ЭК mode the КЛУБ looks
-  past the signal ahead: the first train signal beyond it at a stop (STOP
-  or STOP AND PROCEED: КЖ's red, or no codes) in the ALSN arrays (RTS's
-  chain holds the next SignalNumClearAhead + 2 train signals, three or more
-  on the installed routes) has its own stop curve at the same 0.08 km/h a
-  metre, ending at the red as the КЖ's does (10 km/h at least), and the
-  permitted speed is the lower of the two. The red's distance is the
-  target's as the КЛУБ has it (the map's in the ЭК mode) plus the arrays'
-  metres from the target to the red; with openRTS's map the target is
-  found in the arrays by its route database unit, and a map target the
-  arrays lack (the switches set another way) gives nothing beyond. Past a
-  yellow by 750 m or more (60 km/h's metres) it never binds, so a long
-  block is as before; at a shorter one the train comes to the yellow at
-  the curve's speed (300 m: 24 km/h) and the КЖ's curve past it goes on
-  from there. A red that clears lifts the permitted speed with the rise's
-  one tone. Without the ЭК nothing changes: the КЛУБ without its map knows
-  no signal's distance (`KLUB_YLSPD` over `KLUB_BLUCH`); nor with
-  Brakes.dll's rules (the shadow, `klub_real_rules()`).
-  `KlubState::stop_beyond`, `KlubWhy::curve_stop_beyond` ("торможение к
-  красному за светофором" in the log and on the tape).
+- **The signal beyond the yellow one is taken as closed** (2026-12-21,
+  testers: the КЛУБ does not see past its target; before, since
+  2026-12-17, openRTS looked at that signal's real aspect, for a short
+  block past a yellow). On Ж in the ЭК mode the train signal beyond the
+  target (yellow) one is taken as closed whatever it shows: also two
+  yellows with the top one blinking, the next signal open, code Ж. In the
+  ALSN arrays (RTS's chain holds the next SignalNumClearAhead + 2 train
+  signals, three or more on the installed routes) it has its own stop
+  curve at the same 0.08 km/h a metre, ending at it as the КЖ's does (10
+  km/h at least), and the permitted speed is the lower of the two. Its
+  distance is the target's as the КЛУБ has it (the map's in the ЭК mode)
+  plus the arrays' metres from the target to it; with openRTS's map the
+  target is found in the arrays by its route database unit, and a map
+  target the arrays lack (the switches set another way) gives nothing
+  beyond. Past a yellow by 750 m or more (60 km/h's metres) it never
+  binds, so a long block is as before; at a shorter one the train comes
+  to the yellow at the curve's speed (300 m: 24 km/h). On З nothing
+  beyond is braked for. Without the ЭК nothing changes: the КЛУБ without
+  its map knows no signal's distance (`KLUB_YLSPD` over `KLUB_BLUCH`); nor
+  with Brakes.dll's rules (the shadow, `klub_real_rules()`).
+  `KlubState::stop_beyond`, `KlubWhy::curve_stop_beyond` ("Ж: торможение
+  к светофору за жёлтым (считается закрытым)" in the log and on the tape).
+- **К282** (2026-12-21, testers): the driver knows the signal after the
+  yellow one is open; К 282 ВВОД on Ж lifts the stop curve to it (on
+  other codes it is not taken). It holds until the yellow is passed (the
+  target's distance comes back up by more than 5 m) or the code is no
+  longer Ж; then the next signal beyond is taken as closed again. Entered
+  with that signal closed after all, the train runs past the yellow onto
+  its short block and the КЖ's curve brakes it hard: a violation, as on
+  the real КЛУБ-У. The log says "КЛУБ: К282 принята …" and "… больше не
+  действует …" (`KlubState::k282`).
+- **Б after Ж** (2026-12-21, testers): with no code after Ж (Б: a track
+  not coded, a white), the signal ahead has a stop curve, open or not. In
+  the ЭК mode it is the КЖ's curve to it (0.08 km/h a metre, 10 km/h at
+  least, `KlubWhy::curve_white_after_yellow`); without the ЭК it is led as
+  at КЖ without the ЭК: 60 km/h at most, 20 towards the end of the
+  nominal block section (`KLUB_BLUCH` run since Б came;
+  `KlubWhy::white_after_yellow`). Past that signal, still without codes,
+  the next one has its curve in turn; any other code ends it. Б after З
+  has none. Not in the shunting mode, in double traction, nor where К799
+  or К809 rule the white.
+- **К280 and the ОТПР key** (2026-12-21, testers): К 280 ВВОД on Б after Ж
+  lifts that curve (the driver sees the signal open) until the signal is
+  passed or a code comes. The ОТПР key of the КЛУБ's (or БЛОК's) own
+  keypad (`KLUB_BSOID`) does the same, with the accepting tone where it is
+  taken, and as before it is САУТ's ОТПР too (its curve to 0); the САУТ
+  block's ОТПР (`SAUT_OTPID`) is САУТ's alone and enters no К280
+  (`KlubKey::departure`, `KlubState::k280`).
+- **КЖ without the ЭК at a stand** (2026-12-21, testers): once the train
+  has stood at КЖ without the ЭК the permitted speed is 0 until the
+  signal opens (another code) or a track number is entered (one the map
+  has: the ЭК's curve to the signal; one it has not: КЖ's 60 again). It
+  holds if the train moves off without it (a violation). On the move,
+  without having stood, it is as before: 60 at most, 20 towards the end of
+  the nominal block section. The ВК standing still gives 20
+  (`KlubState::kzh_stand`, `KlubWhy::kzh_standing`).
+- Not with Brakes.dll's rules (the shadow, `klub_real_rules()`): none of
+  the 2026-12-21 rules; Brakes.dll has no К280 nor К282.
 - **For the train's DLL** it writes into Brakes.dll's variables what
   Brakes.dll's КЛУБ would leave there (protocol 15's `AuxVarWrite`: `var +
   32` bits 1 and 4, the limits, the target, the permitted speed, the

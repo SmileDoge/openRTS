@@ -48,17 +48,28 @@ inline constexpr std::size_t benchmark_nick_most = 32;
 // Its host as shown on the button: "bench.openrts.dev", "127.0.0.1:8787".
 [[nodiscard]] std::string benchmark_site_host(std::string_view address);
 
-// A result on the site: kept in the result's text file (bench-....txt) as
-// site, site_id, site_url, site_delete_token.
+// A result on the site: its link kept in the result's text file
+// (bench-....txt) as site, site_id, site_url; the key that deletes it kept
+// apart, in a folder of keys (benchmark_site_keys_folder()), one file a
+// result: people send each other result files, and whoever has the key can
+// delete the result.
 struct BenchmarkUpload {
     std::string site;         // the address it was sent to
     std::string id;           // "2026-12-20-k7x2q"
     std::string url;          // its page
-    std::string delete_token; // the key that deletes it (the site keeps only its hash)
+    std::string delete_token; // the key that deletes it (the site keeps only its hash); empty: not on this computer
 };
-[[nodiscard]] std::optional<BenchmarkUpload> read_benchmark_upload(const std::filesystem::path& text_file);
-bool write_benchmark_upload(const std::filesystem::path& text_file, const BenchmarkUpload& upload);
-bool clear_benchmark_upload(const std::filesystem::path& text_file);
+// benchmark_site_keys/ in user_data_directory().
+[[nodiscard]] std::filesystem::path benchmark_site_keys_folder();
+// The result's link, with its key when the keys folder has it. An older
+// game kept the key in the result's text file (site_delete_token): read,
+// it moves to the keys folder and leaves the text file.
+[[nodiscard]] std::optional<BenchmarkUpload> read_benchmark_upload(const std::filesystem::path& text_file,
+                                                                   const std::filesystem::path& keys_folder = benchmark_site_keys_folder());
+bool write_benchmark_upload(const std::filesystem::path& text_file, const BenchmarkUpload& upload,
+                            const std::filesystem::path& keys_folder = benchmark_site_keys_folder());
+// After the delete: the link off the text file, the key's file removed.
+bool clear_benchmark_upload(const std::filesystem::path& text_file, const std::filesystem::path& keys_folder = benchmark_site_keys_folder());
 
 // The nick as the site keeps it: letters, digits, spaces, "-" and "_" (no
 // markdown, no "@", no links), runs of spaces as one, at most 32 characters.

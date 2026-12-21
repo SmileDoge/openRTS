@@ -33,6 +33,7 @@ add_library(openrts_simulation STATIC
     src/crossings.cpp
     src/train_route.cpp
     src/dispatcher.cpp
+    src/diamonds.cpp
     src/speed_limits.cpp
     src/auto_driver.cpp
     src/traffic.cpp

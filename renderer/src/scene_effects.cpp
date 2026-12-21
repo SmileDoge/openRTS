@@ -2267,7 +2267,9 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
         frame.cloud_sun = clouds.sun;
         frame.cloud_edge = glm::vec4{clouds.edge, clouds.low_sun, 0.0f};
     }
-    if (ring.on) frame.aerial.x = 0.6f / fog_end;
+    // Its Atmosphere's haze thicker or clearer than the Earth's air: so much
+    // more (or less, a quarter left at least) extinction near the ground.
+    if (ring.on) frame.aerial.x = ring.haze == 0.0f ? 0.6f / fog_end : (std::max)(0.6f / fog_end + ring.haze, 0.15f / fog_end);
     // haze.w: RTS's fog strength, its fog colour's alpha (the fog shaders
     // scale their fog by it; the sky makes it 0 once the sun is 2 degrees
     // down, rts_sky.cpp): the land's end turns into the fog colour only so far.

@@ -24,7 +24,9 @@ function to the first version.
 The words the code, the interface and `tr()` use, one meaning each:
 
 - **Section** (секция): a detection section, bounded by joints; occupied or
-  free as a whole. Kinds: track, switch, block, diamond.
+  free as a whole. Kinds: track, switch, block. A diamond crossing is no
+  kind of its own: the spans of its two tracks exclude each other (a
+  **crossing**, «State (2026-12-20): diamond crossings»).
 - **Joint** (изостык): a section boundary: at a signal (not at logical
   heads), at a switch's fouling point (its clearance on each branch), at a
   stretch border, or placed by the author.
@@ -302,7 +304,7 @@ enum class JointKind : std::uint8_t { signal, fouling, stretch_border, authored 
 struct Joint { simulation::TrackLocation at; JointKind kind;
                 bool out_of_gauge{}; };        // негабаритный: drawn red (from the sections, or by the author)
 
-enum class SectionKind : std::uint8_t { track, switch_area, block, diamond };
+enum class SectionKind : std::uint8_t { track, switch_area, block };   // a diamond: Infrastructure::crossings
 struct Section {
     SectionId id; std::string name;            // "9-11СП", "3П", "1П" (block: "1П-2")
     SectionKind kind;
@@ -1945,7 +1947,31 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       1920×1080 without scrolling (the dispatcher, 2026-12-16: «если у
       диспетчера будет 15 станций, они должны помещаться»; sheet 50); a
       folded station takes one line with its name and who sets its routes
-      beside it.
+      beside it;
+    - the rule for many stations (testers, 2026-12-20, Uspensk's 27
+      stations: «сжат лист, справа блок-участки слились в кашу»): two
+      stations' lines are never nearer than 18 px (a line of the names'
+      font with a little room), at every height. A section that needs more
+      than the window at that gap is not squeezed: it scrolls at «по окну»
+      too (the wheel and the bar on the right), and above the names the
+      graph says how much is seen, «Видно станций: 21 из 27; прокрутка
+      колесом»;
+    - the line's mini-diagram at the graph's right stands on the graph's
+      own rows: each station's plate on its line, scrolled with it, in
+      every height mode (the wheel over it scrolls the graph). Between two
+      plates a stretch's block sections are drawn as the room allows: each
+      section with its joints and the directions' arrows; with less room
+      the two tracks with the number of sections between them; with less
+      still the tracks alone; else nothing. The header over the plates
+      names the tracks (II up, I down) and says when sections are drawn
+      simpler or hidden («Где мало места, блок-участки скрыты»; ×2 and up
+      shows them). A train on a stretch with no room for its badge has it
+      beyond the plates, with a leader to its track; badges never lie on
+      one another or on a plate. A name too long for its plate is cut with
+      «…»; a click on the plate puts the station in the «Объект» panel:
+      its name in full, its km, who sets its routes, the block sections to
+      its neighbours (`graph.select:station:<name>`). Checks:
+      `tests/dispatch_graph_layout_test.cpp`.
 
     **The graph's marks** (built 2026-12-18; `signalling::GraphMark` in
     `session.hpp`, `signalling/sim/graph_watch.cpp`, the windows in
@@ -2320,7 +2346,7 @@ and can go first of all; 4b, the same АРМ in a browser, after it if asked for
 **Builds.** `signalling/` with `infrastructure`, `state`, `commands`,
 `reasons`, `occupancy`, `interlocking`, `world` (RTS mode only: no native
 signals, no rules). The sections at signals and fouling points (with lock
-direction), diamonds as one section of both tracks, the switches with a
+direction), diamonds as both tracks' spans excluding each other, the switches with a
 throw time, the route state machine (steps 1–8), approach locking as today
 (the 2026-12-06/12-10 rules) and the new rules behind flags (preliminary and
 full locking, the interrupted cancel, the shunting signal closed by the tail,
@@ -2358,8 +2384,8 @@ writes only), `simulation/src/track_network.cpp`,
   `track_test` pass unchanged, with the same numbers (RTS mode keeps its
   behaviour; the new rules' flags off in RTS mode);
 - `interlocking_test` on synthetic graphs (the `throat_track` fixture and
-  three new ones: a through station, a junction station with a diamond, a
-  two-way stretch): a refused set changes nothing; each conflict kind;
+  three new ones: a through station, a junction station with a diamond
+  (built as `signalling_route_test`'s `test_diamond`), a two-way stretch): a refused set changes nothing; each conflict kind;
   flank protection; preliminary vs full locking; the cancel times and the
   interrupted cancel; sectional release order with a flickering section;
   the queue's order and reasons; every reason code's text exists in Russian;
@@ -2481,9 +2507,8 @@ game and the consoles behave as before.
   777 routes, with a slack of 8 and 50 ways kept 1 066 (3 099 on the whole line): the
   route signals keep the table small, the limit is there for other routes.
 - *Known gaps.*
-  - Diamonds are not one section: the route's track has no crossing items,
-    so two routes over a diamond do not conflict. The derivation has to
-    give them first.
+  - Diamonds: closed 2026-12-20, two routes over one exclude each other
+    («State (2026-12-20): diamond crossings», below).
   - Краснодар-1 — Краснодар-2: the files put the odd track up to an
     outlying switch into Краснодар-2's area, past its own entry signal. So
     that track is station sections («К750»…) and the stretch has one track;
@@ -2580,8 +2605,8 @@ option nothing of the server changes (its messages, its saves, its tick).
 - *Not yet.* The world's state is not saved with the server's placements
   (a restart starts it anew: the switches from the game, no routes). A
   switch locked in a route and trailed by a train is not seen as run
-  through (the game does not move a locked switch). Diamonds and the
-  Краснодар-1 — Краснодар-2 track are as in part 1's gaps. The consoles
+  through (the game does not move a locked switch). The Краснодар-1 —
+  Краснодар-2 track is as in part 1's gaps (diamonds: 2026-12-20, below). The consoles
   (part 3) and the server's older routes (part 4) came next, below.
 
 **State (2026-12-18), part 3 of four: the consoles on the real stations.**
@@ -2823,6 +2848,125 @@ decision).
   server's console is set at a station a ДСП holds too, and the journal
   names the server.
 
+**State (2026-12-20): diamond crossings.** Built, not yet released. A
+tester on the server saw two opposing routes over a diamond (глухое
+пересечение) at Новокузнецк-Восточный set at once, both signals open.
+The rule now, for every route and every mode: over a diamond only one
+way at a time.
+
+- *Found by the geometry* (`simulation/diamonds.hpp`, `find_diamonds`,
+  once per `TrackNetwork`: `network.diamonds()`): two TDB vector nodes
+  whose centre lines cross in plan, with no junction between them, at
+  the same height (within 1.5 m: a flyover or a bridge over a track is
+  not a diamond; the lowest flyover on the installed routes is 5.7 m
+  apart, every diamond ±0.00 m). Left out: crossings under 1°; two
+  nodes that leave one junction and meet nearer it than they foul each
+  other (a switch's legs, its own section's business: one at Lviv at
+  1.5°); the tracks of a turntable (a node joined to end nodes only: its
+  diameters cross at the centre, no route runs over them). Where a route
+  has CrossoverItems, each pair is a diamond too; a pair whose lines do
+  not cross in the geometry (double slips drawn so) is kept, the author
+  marked it.
+- *Its span* on each track: as far as the other track's axis is nearer
+  than 4.1 m (the turnouts' fouling rule, two vehicles of the 3.4 m CIS
+  gauge on axes 4.1 m apart keep 0.7 m between them). For straight
+  tracks at an angle θ that is 4.1 / sin θ either way of the crossing
+  point: 37 m for a 1/9 diamond (6.3°), 20.7 m at 11.5°, 4.1 m for a
+  square one; at most 150 m, never past the node's ends; the other
+  track's neighbouring nodes count (a span over a node's end goes on).
+- *The interlocking* (`--signalling-route`). The builder cuts the
+  track's edges at each span's ends and keeps the two spans' edges as a
+  **crossing** (`Infrastructure::crossings`, each route's passes in
+  `crossings_of`). The sections stay as they were: making both spans
+  one section was tried and dropped, on Novokuznetsk it joined chains
+  of slips into sections of 13 and 16 switches and one section across
+  two stations. A route is not set while a route holds a section of the
+  other side's span («враждебный маршрут Н → 3П») or a train stands on
+  that span («секция 3П занята (поезд 2002)»): as for a section held or
+  occupied on its own way, a console's ask is refused with the reason,
+  the server's own waits in the queue. A route set before a train came
+  onto the other side does not open its signal till the train is gone. The infrastructure's text carries `crossings`, and
+  the hash changes with them: **the consoles have to be updated with the
+  server** (one built before reads «built by another version»).
+  `RouteBuildOptions::diamonds` off builds without them (for comparing).
+- *The server's older routes* (without `--signalling-route`): a way over
+  a diamond is refused while another train's route or a route without a
+  train holds the other track's span (from its train's rear on; a route
+  given up keeps it while it is held after, 3 min with its train before
+  it), or a train stands on it: «маршрут поезда %s пересекает этот путь
+  на глухом пересечении», «маршрут %s (без поезда) пересекает…», «поезд
+  %s стоит на глухом пересечении этого пути»; the map's preview shows it
+  with the plate of a hostile route or of a train. This is in
+  `leg_blocked`, so it holds for every way held through it: the
+  console's routes, the map's, segments, routes without a train, the
+  mods'. RTS's plain hand route by length (0x4619 with no route system)
+  checks no other route at all, as before. With the interlocking the
+  check is the interlocking's.
+- *The paths' reservations* (`simulation::Dispatcher`): a path's
+  authority stops short of a diamond's span while another path's
+  reservation (from its tail to its authority) or a train covers the
+  other track's span; the junctions reserved past it are let go, and
+  `blocked_by` names the train.
+- *A trainer's line* (`--signalling-line`) is a made-up line with no
+  track geometry: it has no diamonds unless its author puts one in
+  (`RouteTrack::diamonds`).
+- *The installed routes* (`openrts-signalling --root <game> --route <r>
+  --diamonds`, read only; `--no-crossings` builds the interlocking
+  without them, `--items a,b,…` takes the TDB items of signals and
+  checks their routes in pairs). «Checked»: diamonds with a pair of
+  routes, one over each track, that share no section and want no switch
+  the other way, so only the diamond stands between them; set in a fresh
+  interlocking, the first standing, the second asked:
+
+  | Route | Diamonds | of them CrossoverItems | items only | flyovers left out | turntables left out | checked | both stood before | after |
+  |---|---|---|---|---|---|---|---|---|
+  | Chernyshevsk_RTS | 37 | 32 | 0 | 4 | 0 | 34 | 33 | 0 |
+  | DZHD | 0 | 0 | 0 | 0 | 0 | 0 | | |
+  | Kievskij_hod_RTS | 119 | 69 | 49 | 17 | 178 | 70 | 62 | 0 |
+  | Kuban_RTS | 7 | 7 | 0 | 0 | 0 | 7 | 6 | 0 |
+  | Lviv | 82 | 25 | 0 | 20 | 1 | no interlocking (no stations in its files) | | |
+  | Malohitovka | 0 | 0 | 0 | 2 | 153 | 0 | | |
+  | Novokuznetsk | 36 | 36 | 0 | 8 | 0 | 35 | 35 | 0 |
+  | Pavlovsk_RTS | 15 | 11 | 3 | 13 | 0 | 11 | 9 | 0 |
+  | Stepy_Priazovya | 14 | 9 | 0 | 0 | 0 | 14 | 14 | 0 |
+  | TestRoute_RTS | 4 | 3 | 0 | 0 | 0 | 0 (no routes over them) | | |
+  | Uspensk_RTS | 34 | 23 | 0 | 3 | 460 | 34 | 33 | 0 |
+
+  The rest of each route's diamonds have no such pair: every pair over
+  them shares a section or wants a switch the other way (a double slip
+  whose ways are all in one switch section: Kiev 44, Pavlovsk 3), or a
+  side has no route. Every diamond lies inside the interlocking's graph.
+  The geometric-only diamonds looked at are the centres of double slips
+  (21.1 m nodes at 6.3°) and scissors crossovers (75 m at 12.6°), each
+  between four junctions, and a few long tracks crossing at grade.
+- *Новокузнецк-Восточный.* The tester's place is diamonds 4 and 5 of
+  the route's list, the double slips in sections 9СП (TDB nodes 482 and
+  486) and 31СП (513 and 515), 6.3°, spans of 21.1 m (the slips'
+  whole centre pieces). Their signals' routes over the two tracks of one
+  of them, in pairs: 289; the first stood alone in 195; the second stood
+  too in 153 before (НТ → 6ГП with Н → 4БП, НТ with ЧБ4 or ЧБ5 → 14П(2),
+  ЧБ1–ЧБ3, ЧГ1, ЧГ2, ЧГ4, ЧГ5 → за М31 with Н or ЧБ4/ЧБ5, Н → 1ГП with НТ
+  → 6ГП or ЧГ4/ЧГ5 → за М31, ЧГ1 → К474 with НТ, Н, ЧГ4, ЧГ5), in none
+  now. The tester's T_Always_W and route-indicator heads are no signals
+  of the interlocking.
+- *Checks.* `openrts.path` (`test_diamonds`: two tracks crossing at
+  0.2 rad found as one diamond, spans 20.7 m either way; at +6 m a
+  flyover, no diamond; the Dispatcher: the second path held short of the
+  span while the first's reservation or a train covers the other track,
+  let on after). `openrts.signalling_route` (`test_diamond`: the
+  one-station line with its tracks 3 and II crossing; the sections as
+  without it; the crossing read back from the text with the same hash;
+  НД → IIП refused while Н → 3П stands, set once it is cancelled; a
+  train on track 3's span closes НД; the server's route waits under it
+  and is set when it is gone). `openrts.server` (`diamond_routes`: the
+  map's routes over a diamond refused while the other track's route
+  stands or is held after being given up, and while a train stands
+  there; in Russian too; set after).
+- *Not yet.* The diagram does not draw a plain diamond as such (its two
+  tracks' lines cross as they lie); a double slip it draws as one symbol
+  since 2026-12-20 (stage 1a, «double slips»). A train passing a red
+  signal onto a diamond is seen only by the occupancy.
+
 ### Stage 1a: the station diagram builder
 
 **Builds.** `diagram/` layout (`slice`, `build`, edits as constraints),
@@ -2888,8 +3032,9 @@ in `signalling/derive_stations.cpp`), `openrts-signalling --layout <station>
   it is short, so where a loop's lengths disagree (a wye, a bypass) the long
   pieces stretch and no short one turns against its way. The units a
   switch's two branches lead to lie on different rows; a slip's four
-  switches take two rows on each side, so its lines cross as an X; a
-  switch's branch that leaves it level keeps a column level.
+  switches take two rows on each side, so its lines cross as an X (a
+  double slip: one symbol since 2026-12-20, below); a switch's branch
+  that leaves it level keeps a column level.
 - *Done when, point by point:*
   - synthetic stations (through, junction, terminal, a hump's ladder, two
     parks): no extra crossing, no bad switch, no label overlap, I below II
@@ -2946,6 +3091,529 @@ in `signalling/derive_stations.cpp`), `openrts-signalling --layout <station>
   Where to build: on the server when a line starts (0.1 s for Краснодар-1)
   and sent to the consoles, or ahead as files. The author's edits file per
   route.
+
+**State (2026-12-20): double slips, lines kept whole.** From the testers'
+pictures of Uspensk: at Усть-Богородск a double slip (switch 11 at М9)
+drawn as two strokes at once, a short track at 27 hanging joined to
+nothing, tracks 13–26–34 and the line to М12/22 crossing with no switch;
+at Успенская-Новая two double slips not read, their lines crossing all
+over the throat.
+
+- *Causes.* (1) A line ended where a piece a little shorter than a body
+  (140 m) stood between a double slip and a switch whose minus it is
+  (Усть-Богородск: 139 m from the slip to switch 11, 133 m on the way to
+  М12): the walk that joins the bodies in line stops at 160 m, and the
+  slip's 21 m and the piece came to 160.4 m. With no row of its own the
+  piece took the row the geometry found nearest, over tracks 15 and 19;
+  switch 11 took the upper line's row, so both its branches went down at
+  once — the two strokes — and the piece at the slip looked unjoined; the
+  line to М12 was walked onto track 20А's row, and its long diagonal
+  crossed track 13. (2) A body that curves away further on (toward a
+  stretch) was not joined to the line it begins in line with: its offset
+  was measured at its far end only; the line of tracks 7 and 9 fell into
+  three rows and the second slip's two lines swapped their parts. (3) A
+  slip's four switches were moved by a pass whose result hung on the
+  order it met them.
+- *Fix (general, no station named).* A run of 40 m or more that stays
+  within 2.5 m of a body's line all along joins its unit, and the walks
+  go on from it; a body joins the line it begins in line with if its
+  first 60 m stay within 3 m of it. A double slip is found by the
+  geometry: four switches whose branches (pieces up to 45 m) lead to the
+  two across, two opposite pieces crossing on site, and those two going
+  straight on from the stems at all four switches (a scissors
+  crossover's crossing pieces turn off: it is no double slip). Its level
+  line is the through piece along the tracks around it, and must be one
+  unit through the slip; otherwise (and for any other slip) its switches
+  go by the geometry, the two on each side on different rows. The
+  symbol: the level line's two switches on its unit's row, the crossing
+  line's a row over it at the end it comes from above and a row under at
+  the other, each end's two switches in one column, the ends two columns
+  apart; the crossing line's X passes the level row with no order kept
+  there. A unit beside a slip keeps a free row between it and the level
+  line (the rows' order with a gap of 2), so slips in a chain (one
+  diagonal through two slips, Успенская-Новая) have their linking
+  switches on the row between.
+- *Handedness.* The builder never used a switch's handedness: rows and
+  sides come from the geometry, the way the tracks lie. No station needed
+  it.
+- *Counts* (every installed route, each station as its console gets it;
+  extra: drawn crossings that are no diamond or slip centre; overlaps:
+  pieces over one another; bad: switches whose ways do not part):
+
+  | Route | extra before | after | overlaps before | after | bad before | after |
+  |---|---|---|---|---|---|---|
+  | Chernyshevsk_RTS | 83 | 23 | 81 | 20 | 4 | 5 |
+  | DZHD | 0 | 0 | 0 | 0 | 0 | 0 |
+  | Kievskij_hod_RTS | 280 | 85 | 150 | 57 | 9 | 5 |
+  | Kuban_RTS | 24 | 5 | 1 | 1 | 0 | 0 |
+  | Lviv, Malohitovka | 0 | 0 | 0 | 0 | 0 | 0 |
+  | Novokuznetsk | 79 | 28 | 104 | 29 | 7 | 1 |
+  | Pavlovsk_RTS | 65 | 36 | 65 | 37 | 5 | 1 |
+  | Stepy_Priazovya | 30 | 4 | 16 | 12 | 1 | 0 |
+  | TestRoute_RTS | 0 | 0 | 6 | 6 | 0 | 0 |
+  | Uspensk_RTS | 108 | 5 | 57 | 11 | 8 | 1 |
+  | all | 669 | 186 | 480 | 173 | 34 | 13 |
+
+  Усть-Богородск: extra 1 → 0, overlaps 11 → 1, bad 2 → 0;
+  Успенская-Новая 8 → 0, 2 → 0; Успенская 70 → 3; Новокузнецк-Восточный
+  26 → 11; Краснодар-1 13 → 0 (for 44 rows, were 34). 68 stations
+  better, 11 worse in one count or more, most by one to three; the most:
+  Pavlovsk's ИВЦЖТ (extra 7 → 16, a yard of long connecting lines where
+  ladder leads of 40–100 m now join their tracks' lines).
+- *Not changed.* The switches' numbers (by their place along the
+  station), the sections' names and so the routes: the infrastructure's
+  hash is the same, and servers and consoles need not be updated
+  together. A console draws the layouts its server sends, so a station
+  looks new once its server is.
+- *Checks.* `openrts.diagram_builder`: a synthetic double slip laid as
+  an author builds one (four switches, four pieces of about 21 m, the
+  level line on past a piece of 129.5 m to the switch whose minus it is)
+  drawn as one symbol, in the overview and in a console's layout: the
+  level switches on one row, the crossing line's a row under and over,
+  each end's two in one column; the piece behind it level and joined at
+  both its ends; its centre the one crossing; nothing over anything
+  (without the slip pass it fails: two extra crossings, an overlap).
+  `openrts.content.diagram_builder`: Краснодар-1 within 4 extra
+  crossings (was 14), 46 rows (was 35), 150 columns (was 170).
+- *Places that are no stations* (the derivation, from a tester's
+  Chernyshevsk: «Снятая К/С Лопухи», a mark the author put on a stretch,
+  became a station with two stretches of its own). A place with tracks
+  but no switch in its area is no station: a stop or a mark on a stretch;
+  its areas are laid again without it, so its neighbours meet. Gone:
+  Chernyshevsk «Снятая К/С Лопухи» (72 → 71 places), Pavlovsk
+  «Ильичёвск-I (парк Авиагородок)» and «Ильичёвск-II (парк Взлётная)»
+  (44 → 42), Stepy_Priazovya the 21 «З.П.» stops and «Лугова[1520]»
+  (73 → 51); the other routes' lists are as they were. These three
+  routes' infrastructure changes with it (its hash too): their servers and
+  consoles are updated together. `openrts.content.diagram_builder` checks
+  Chernyshevsk: no «Снятая К/С Лопухи», every place with tracks has a
+  switch.
+- *Left.* A plain diamond is still drawn as its lines lie. On Власово a
+  crossover's short stroke between I and II lies over the shunting
+  signal М4's head (labels keep clear of labels and lamps, not of
+  pieces). Names that are one station's parks and sidings
+  («Нижневолжск (Порт)», «… ППЖТ.2», «… ЭЧ», «… ППЖТ1» beside
+  «Нижневолжск»; their areas meet with no entry signal between) are
+  still places of their own: as parks of one station their tracks'
+  numbers clash (ЭЧ's 1 and 2, the port's 40–49), which the sections'
+  names need settled first. (Block posts: see the next block.)
+
+**State (2026-12-20, later): block posts, stretches, the station window.**
+From the testers' requests 2026-12-20-4 and -5 and a newer Uspensk a
+tester sent (his track database only, checked in a scratch copy, never
+shipped).
+
+- *Block posts* (блокпосты). A place named «… пост N км» («Путевой пост
+  1009 км» on a platform or a label; «ПОСТ 1009 КМ» in the route database
+  is the same post, one place under both spellings) with no track of its
+  own is a block post. Its area begins at the switches within 250 m of
+  its mark (the mark often stands on a stub of its own, or past the
+  post's signal) and ends each way at the first train signal of any kind:
+  its own signals. It splits its stretch in two, each with its own tracks
+  and block; it is a place of the line like a station (the places list, a
+  ДСП's seat, automation). A post with no switch in its area is no place.
+  Uspensk: before, 1 («ПОСТ 912 КМ», from the route database, no
+  switch); now 6 — Путевой пост 1024, 1009, 955, 947, 912 and 890 км,
+  each with its switch and 3 signals. «Усть-Богородск — Красная Горка» is
+  now «Усть-Богородск — Путевой пост 1009 км» (I, II) and «Путевой пост
+  1009 км — Красная Горка» (I); the stretches from a station back to
+  itself (Усть-Богородск, Красная Горка, Курганниково, Разъезд Луково,
+  Лесногорск, Песчаная Балка) are gone: each of those stations gave up
+  exactly one switch, the post's junction out on the line, none of its
+  own. The other routes have no such names. The timetable model and the
+  trainer's remarks take a post as passed, not called at: no «no track
+  with a number» (it was the one serious remark on Uspensk), no «no
+  platform», no «no train calls at it».
+- *Stretch tracks' names.* A double track's I and II come from its block
+  signals' way, else from the entries at its ends; an end where every
+  track's entry faces the same way (a block post's IН and IIН) says
+  nothing while the other end tells them apart; else the track's number
+  in its signals' names («IН», «IIЧ», «8-II»: odd runs the odd way). Two
+  stretches named I and III became I and II: Uspensk «Путевой пост 955 —
+  947 км» (was «Курганниково — Разъезд Луково») and Chernyshevsk
+  «Бахметьево-2 — Совхозная».
+- *A yard of no station is no stretch* (2026-12-20-4, «Перегон
+  Успенская — Успенская»; reproduced on the tester's track: a new yard
+  6–11 km past Успенская's last track, no label and no route-database
+  track names it; its 23 switches went to the nearest station and its
+  tracks between them became a stretch of 33 «tracks» that the console
+  chose as the station's own). A run of blocks with no train signal of
+  its own from a switch outside every area back to that switch's station,
+  or to another such switch, is no stretch (a run on to another station
+  or to the line's end stays: a line with a junction out on it). And a
+  station's two stretches on its console are, each way, one to another
+  place before one to the line's end; then the most tracks. On the
+  tester's track Успенская shows «Успенская-II —
+  Успенская» and «Успенская — Путевой пост 1024 км»; ours shows
+  Успенская-II on the left too (was the line's end), Калуга-2,
+  Березовский, Козелкино, Брянск-Льговский, Синезёрки and others on
+  Kievskij their neighbours (were stretches back to themselves),
+  Междуреченск «Карай», Нижневолжск «Агрогородок» and «Лошкарёв».
+- *No stretch from a place back to itself*, by any rule (found in the block
+  posts' results: Kievskij's new «Сухиничи-Главные — Сухиничи-Главные»).
+  Kievskij had 24 such, Chernyshevsk 3, Novokuznetsk 2, Pavlovsk 1: each
+  a run of blocks from a station's track to switches outside every area (a
+  crossover out on a double track, a junction the route names no place
+  for) that were given to that same station. Three rules: such a switch
+  goes to the station whose area is nearest along the track (it went to
+  the first station with any part of a piece next to it: a 15 km piece
+  with Синезёрки's area at its far end named a switch at its near end
+  after Синезёрки); a run into such switches goes on through them the
+  straight way where it or the run past them would lead back to the
+  station they were given to, both with train signals of their own
+  («Ямполь — Ямполь», 3 blocks to a crossover 3.6 km out, and «Неплюево
+  — Ямполь», 4 more, are «Неплюево — Ямполь» of 7 a track; 34 runs
+  joined on Kievskij, 3 on Chernyshevsk); and a run still back to its
+  place by such switches at one end leads there to the line's end on the
+  consoles, one so at both ends or at neither is no stretch (2 on
+  Kievskij, 1 on Pavlovsk: ИВЦЖТ). Kievskij's double-track line is now
+  whole from station to station (Навля — Холмечи 18 blocks a track,
+  Холмечи — Суземка 13, Зернове — Хутор-Михайловский 19 and 18, Березовский
+  — Козелкино 16, Брянск-Льговский — Синезёрки 12), its right side of
+  Брянск-Орловский «Брянск-Льговский» (was «Полпинская»), of
+  Брянск-Льговский «Синезёрки» (was «Свень»); Chernyshevsk's Лесной
+  Посёлок — Агрогородок — Нижневолжск whole; Novokuznetsk's Мыски and
+  Кийзак runs lead to the line's end.
+- *An entry missing from the route's data* (the tester's Разъезд 997 км
+  picture: his track database has no «Ч», «Н2», «Н3» there; the area ran
+  on over the stretch to Преображенская's «Н», which faces away, and the
+  stretch «Разъезд 997 км — Преображенская» was gone). An area also ends
+  at a block signal facing into the station when the next entry or block
+  signal on, facing it too, is a block signal (a stretch's) with no
+  switch between; one block signal in a throat with the station's entry
+  behind it is passed as before. On the tester's track both stretches of
+  Разъезд 997 км are back (I, 5 blocks to Преображенская). The switch
+  condition came with the block posts' review: without it the rule also
+  stopped areas at signals the route's files give a block signal's
+  function inside stations and yards (Kievskij's Сухиничи-Главные: an
+  unnamed one before its depot, whose switches then went back to the
+  station and made «Сухиничи-Главные — Сухиничи-Главные»; Chernyshevsk's
+  narrow gauge: unnamed ones before the passing loop between Узкоколейная
+  and Озёрное, whose two tracks then were a yard of no station, so
+  «[УЖД] Узкоколейная — [УЖД] Озёрное» was gone; repeaters «ПН», «ПЧ» on
+  Совхозная, Озёрная, Навля). That stretch is real: the two places'
+  tracks and platforms, and between them single track of several km with
+  block signals and an unnamed 436 m passing loop (two TDB pieces between
+  the same two switches); it is back (I, III: no signal there tells their
+  way). With the condition the rule stops only where a plain line runs on;
+  Сухиничи-Главные, Узкоколейная, Озёрное and Pavlovsk's Немцово are as
+  they were before the rule, and Разъезд 997 км keeps both stretches.
+- *His track against ours* (for checking only): his trainer counts 27
+  stations, 840 switches, 967 signals; ours with his two files 32 places
+  (with the 6 posts), 840 switches, 971 signals, 52 remarks (1 serious).
+  His platforms say «Путевой пост 948 км», «911 км», «Разъезд 929 км»
+  where ours and our route database say 947, 912, «Разъезд 928 км»: our
+  route database against his track leaves «ПОСТ 912 КМ» and «РАЗЪЕЗД 928
+  КМ» as places of their own. Only his track database and its index came;
+  his world files may differ from ours.
+- *The station window* (2026-12-20-4, second half). The stretches' cells
+  under the diagram take what they need up to what leaves the diagram 55 %
+  of the room (at least 220 px where the window has it); more of them
+  scroll in their own box; the two cells stand one under the other where
+  they do not fit across (they were drawn over each other), and a cell
+  wider than the window scrolls sideways. «Перегоны: свернуть» on the
+  toolbar folds them to one line (each stretch's name, each track's
+  name, control lamp and direction, and the words while a change waits),
+  «Перегоны: развернуть» brings them back; the choice is kept in the
+  windows' layout file, and a consent asked of the station unfolds them.
+  At 1280×720 folded cells leave the diagram the panel.
+- *Infrastructure hash.* Changes on Uspensk (posts, names, sides),
+  Chernyshevsk, Kievskij_hod, Novokuznetsk and Pavlovsk (sides, yard runs,
+  areas); with the places that are no stations above, also
+  Stepy_Priazovya. Kuban, DZHD and TestRoute are as they were. Those
+  routes' servers and consoles are updated together. The fixes from the
+  block posts' review change Chernyshevsk, Kievskij_hod, Novokuznetsk and
+  Pavlovsk again; Uspensk, Stepy, Kuban, DZHD and TestRoute keep that
+  build's hash.
+- *Checks.* `openrts.content.signalling_route`: Uspensk has its six block
+  posts, each with one switch and three train signals and a stretch each
+  side; no stretch from a station back to itself; every two-track stretch
+  is I and II; «Усть-Богородск — Путевой пост 1009 км» two tracks,
+  «Путевой пост 1009 км — Красная Горка» one; and every installed route
+  builds with no stretch from a place back to itself. `openrts-signalling
+  --stretches` prints a line's places, stretches, hash and how many runs
+  were joined or left out, `--near «text»` a mark's switches and signals.
+
+**State (2026-12-20, round 3): throats, the wye, slips, labels, parks.**
+From the testers' remarks on Uspensk (Озёрное-I, Лесногорск, Усть-Богородск,
+Власово) and the developer's decision on Нижневолжск. Before and after:
+every station of every installed route laid out at the console's spacing.
+
+- *Signals by their throats* («маршрутные и выходные съезжают в сторону
+  центра»). A track's body takes its spare length in its middle piece;
+  its pieces toward its ends are drawn as short as connectors, so an exit
+  or a route signal stands next to the switch it guards (Озёрное-I: НI by
+  switch 8, Н2 by 12; Лесногорск: ЧI by 11, НМI by 38), not out toward the
+  middle of its track. A stretch's exit stays on the row its ladder leads
+  to (Озёрное-I's to Озёрное-II leaves on track I).
+- *A wye is a triangle* (Озёрное-I, tracks 27, 27А, 27Б, 27В). Where the
+  pieces round a loop cannot all agree on their way along the station,
+  the loop now breaks where it agrees least: the switches whose stem lies
+  along the station's way there are related first, those across it (the
+  wye's apex, its tail) last. The apex's two branches then part along the
+  station, one each way, and the apex stands between the wye's two
+  switches on the line, on a row of its own; its tail leaves level. The
+  switches' numbers keep the plain order's way (the pieces in their
+  order, as before): with the new order for them too, 1 station on
+  Kuban, 3 on Uspensk (Успенская-II 66 of its 71 switches) and several on
+  Kievskij_hod (Балабаново all 26) were numbered anew, and those routes'
+  hashes changed. Озёрное-I's wye: base switches 11 and 13, apex 15.
+- *Double slips drawn along their X* (Усть-Богородск 27/29/31/33,
+  17/19/21/23: short bracket-shaped pieces beside track 5). A slip's two
+  curves are drawn along its X, meeting at its centre, not as level pieces
+  off it with gaps at both ends; their meeting is no overlap.
+- *A dead end's length.* A siding that ends at a stop is drawn at least
+  its length / 90 m columns long (1 to 5): 37's 228 m siding at
+  Усть-Богородск was one column and hung off its switch.
+- *Labels clear of the tracks' lines* (Власово: a signal's head over the
+  crossover 2-4). The console's spaced layout gives every diagonal of a
+  track room in its band, half a band at a time, as it gives the labels;
+  a label stands before or after a diagonal, never on it. That room is
+  laid after the rest is solved: a cycle it makes drops one of its own,
+  never a track's or a row's constraint. Over all routes: labels over a
+  track's line 1959 → 113 (the console's whole-station count at
+  1920×1080); since this round's start overlapping labels 39 → 19,
+  overlapping pieces 173 → 126; about 8 % more columns. `count_labels` reports the labels
+  over a track's line (`on_tracks`), `openrts-signalling` prints it.
+- *Parks under a station's name* (the developer's decision, 2026-12-20).
+  A place named as another place and a suffix after a space or in
+  brackets, whose area meets that place's (or another such park's of it)
+  with no entry signal between, is a park of that station: «Нижневолжск
+  (Порт)», «Нижневолжск ЭЧ», «Нижневолжск ППЖТ.2» and «Нижневолжск ППЖТ1»
+  are Нижневолжск's parks. The park's short name is the suffix out of its
+  brackets («Порт», «ЭЧ», «ППЖТ.2»; a first small letter made capital:
+  «депо» → «Депо»). Its tracks take that name before their numbers
+  («Порт 40», section «Порт 40П»), so the station's own tracks keep their
+  plain numbers and no section name clashes. A park's former name still
+  finds its station. A hyphen joins a name, not a park: Краснодар-1 and
+  Краснодар-2, Москва-Пасс-Киевская and Москва-Сорт-Киевская, Успенская
+  and Успенская-II, Михаиловское-Депо, Сеченово-МВПС, Околицы-ПМС stay
+  stations of their own; so does a place with main tracks of its own
+  (Pavlovsk's «ИВЦЖТ МТБ» with II and III, Stepy's «Просяна Iм.Приклонського
+  В.В.» with I), and names that only differ in spelling («Каспийск -
+  Грузовой» and «Каспийск-Грузовой», «Абагуровский» and «рзд.
+  Абагуровский») are not joined by this rule. Of the 136 touching pairs
+  32 places joined:
+  - Chernyshevsk (66 → 52 places): Нижневолжск (Порт, ЭЧ, ППЖТ.2,
+    ППЖТ1), Михаиловское (ППЖТ), Порт-Михаиловское (ПОРТ), Прибрежная and
+    Береговая (Элеватор), Староволжский (Депо, Пивзавод), Покровка (ДРСУ),
+    Тимасовская (ГРЕС), Зеленогорск (ПМС), Чернышевск (Пищекомбинат).
+  - Novokuznetsk (52 → 48): Мыски (Карьер, Склад, Элеватор), Калтан (ГРЭС).
+  - Pavlovsk (42 → 33): Павловск-I (ТЧэ, ТЭЦ, ВЧДэ, ЭЧ), Ильичёвск-I
+    (ПМС-37), Коромыслово (ДМВ), Околицы (ТЧэ), Новоданилово (В/Ч 65440),
+    Немцово (В/Ч 38765).
+  - Stepy_Priazovya (46 → 41): Просяна (Багаття), Успенская
+    (Гос.Граница), Зернове (Елеватор), Вишнева (ВРЗ), Iловайськ (РПЧ-21).
+  - Kievskij_hod, Kuban, Uspensk, DZHD, TestRoute: none.
+  A joined station's diagram is bigger: Нижневолжск 227×45 → 322×61
+  grid with 40 extra crossings (15 before), Павловск-I 91×18 → 176×25;
+  their parks' own views show each park.
+- *The 11 stations an earlier round made worse.* Against the layouts
+  before the first round: ИВЦЖТ extra crossings 7 → 6 and overlaps 12 →
+  2 (16 and 15 at this round's start); Сухиничи-Главные 59 → 17 and 43 →
+  7; Тимасовская 21 → 5 and 19 → 2; Ямполь, Данилово, Промышленная no
+  overlap left. Still worse than then: БЖРК - (overlaps 6 → 9),
+  Краснодарская (extra 2 → 3), Сеченово-МВПС (extra 0 → 3), Брянск-Восточный
+  (extra 0 → 1), and a bad switch (two ways leaving it the same way) at
+  Промышленная, Тимасовская, Данилово, Сухиничи-Главные (2). A loop the
+  orientation cannot agree on now leaves a bad switch at Успенская-II,
+  Бекасово-1 (2), Брянск-Орловский, ИВЦЖТ and Ильичёвск-I, each with
+  fewer extra crossings or overlaps than the other order gave.
+- *Infrastructure hash.* Changes on Chernyshevsk, Novokuznetsk, Pavlovsk
+  and Stepy_Priazovya (the parks); their servers and consoles are updated
+  together. Kuban, Kievskij_hod, Uspensk, DZHD and TestRoute keep their
+  hashes: the drawing's changes leave names and numbers as they were.
+- *Checks.* `openrts.content.diagram_builder`: Озёрное-I's НI and Н2
+  within 4 columns of switches 8 and 12, Лесногорск's ЧI and НМI of 11
+  and 38; Озёрное-I's wye a triangle (15 between 11 and 13, off their
+  row), no extra crossing, no bad switch; Усть-Богородск no extra
+  crossing, no bad switch; Власово no label over a track's line or
+  another; on Uspensk one label in 50 at most over a track's line.
+  `openrts.content.signalling_route`: on every route each station's
+  section names and every section key once; Нижневолжск's four parks, the
+  port's tracks «Порт N», a section «Порт NП», a park's name finding its
+  station; Краснодар-1/2, Москва-Пасс/Сорт-Киевская, Успенская and
+  Успенская-II still two stations each.
+
+**State (2026-12-21): Kuban's consoles.** What the testers found on
+Kuban's consoles; the drawing only: names, numbers and the infrastructure
+hash stay as they were on every route.
+
+- *Ведмидивка: track 12 drawn across 34–28 with no switch.* Switch 28's
+  plus runs 120 m to 34's minus with the shunting signal М20 on it; its
+  minus runs through 32 to track 12. The signal on that connector stood on
+  28's row (the run's nearer end), so 28's plus was drawn level beside its
+  minus, which turned at once up to track 12's row, and the plus climbed
+  to 34 across that row. Now a signal on a connector that must leave both
+  its switches on a diagonal (at each, the other branch keeps the row or
+  leads the same way to a nearer row), two rows or more apart, stands on a
+  row between (`rows.cpp`, place_free_nodes), and the switches' branches
+  past it go by the run's far end (choose_drawing). Ведмидивка: extra
+  crossings 1 → 0; no other station on any route changed.
+- *Староминская-Тимашевская: 47СП, 49СП, 53СП huge, 11Д–13Д long.* 47, 49
+  and 53 stand within 90 m on the line from 1Д; 49's minus is 13Д, 800 m
+  to the far side of a wye (11Д, 12Д, 13Д: the triangle the testers see in
+  the game). Only 13Д's body ends at 49, so 49 went to 13Д's row twenty
+  rows down and the line 47–49–53 was a «V» of two 19-row diagonals. Now a
+  switch on its minus's track's row whose stem and plus both lead to
+  switches on one row two rows or more away stands on their line
+  (`rows.cpp`); 13Д is one long diagonal (it is the outermost track on
+  site, the wye's far side). On the other routes the same rule narrowed
+  some stations (Прокопьевск 106 → 89, Новокузнецк-Пассажирский 120 → 112
+  columns) and widened two by a column; no count worse. The testers then
+  saw 2Д crossing the branches of 49 and 53 with no diamond there: 2Д is
+  47's other branch, leaving the line the same way, and on site it parts
+  first and lies beside the line, the branches of 49 and 53 beyond it; with
+  the line on 47's row 2Д's row lay between the line and those branches.
+  Now, where the switch on the stem's side (47) leaves the line by its
+  other branch the same way to a row between, that switch goes onto its
+  track's row (2Д's, the track level from it), and the line past it: on
+  the row of the plus's side switch's nearer branch when that is within
+  two rows (53's to 59, so one of its branches leaves it level), else on
+  the next row; the plus's side switch (53) with it, when its branches
+  lead on past that row. The station: 148 → 111 columns, overlaps 4 → 0,
+  extra crossings 2 → 0. No other station on any route changed by this.
+- *Short tracks: Титаровка's 4, Староминская-Тимашевская's 9 and 10.* The
+  columns keep the order along the station only within a row; a track
+  alone on its row (Титаровка's 4 over II), or one whose first switch is
+  pushed along by the track before it on its row (9А before 9), was pulled
+  to its least length, its far switch before the other tracks' throats
+  (Титаровка's 8 in column 20, 22 in 25; on site 8 is 185 m past 22). Now
+  the final solution (with the labels' room) is followed by a pass over
+  the station's tracks for trains (numbered, between two switches, an
+  exit or route signal at each end): a switch at such a track's end that
+  lies well inside (30 m) another such track's switches, on another row,
+  is kept between them, and the columns are solved again; then a track
+  drawn between its signals at under 0.6 of the station's median columns
+  per metre is drawn at 0.6 of it, and solved again. Both are the weakest
+  constraints; the new drawing is kept unless its extra crossings, bad
+  switches and overlaps score worse than the first's, scored as
+  `build.cpp` scores its two ways of drawing (`columns.cpp`). Титаровка:
+  track 4 (11–8) 9 → 15 columns beside I's 16, switch 8 past 22;
+  Староминская-Тимашевская: 9П and 10П 3 → 5 columns beside 8П's 8.
+  On all routes the counts stay but at Хутор-Михайловский (extra crossings
+  26 → 25, overlaps 11 → 12: a better score); the stations are about 2 %
+  wider (Kuban 941 → 958 columns), most Брянск-Льговский 148 → 174 and
+  Данилово 70 → 86, whose tracks 6, 8, 10 now take their length. The two
+  more solutions and the crossings counted twice more make a station's
+  build slower, up to about twice for the biggest.
+- *Platforms.* The builder drew none: `Layout::platforms` came only from
+  an author's layout file, and no route has one, so no route's console
+  showed a platform (Uspensk and Novokuznetsk neither). Now the slice
+  carries the station's platforms (a platform mark «<станция> п.<путь>»
+  whose stretch made one of the station's tracks; «о.п.» stops are no
+  tracks), and the builder draws each along the level line of its track it
+  covers. The TDB does not say on which side of the track a platform
+  stands (PlatformTrItemData's flags mark only its two ends): two
+  platforms on next rows that overlap along the station are taken for one
+  island and drawn once in the band between the rows; any other beside its
+  line, on the side where no other line passes along its length, the
+  outer side when both or neither are free. Kuban: 14 stations with
+  platforms on their consoles; Uspensk's, Novokuznetsk's and
+  Chernyshevsk's show theirs too.
+- *Platforms as a console's bars* (testers on the first look: «платформа
+  для карликов» for Тимашевская-1's п.5, the «п.6, п.4» texts «дичь»).
+  A platform is a bar seen at once: a lighter fill than the band
+  (`platform`) and a light outline (`platform_edge`), apart from the
+  track's grey and the routes' and occupancy's colours; an island fills
+  0.2 to 0.8 of the band between its rows, a side platform 0.12 to 0.36 of
+  the band beside its line. A bar never covers a text, a signal or a
+  line (testers again: the bars covered the numbers of tracks I, 4 and 9
+  and ran into М13): the labels stay where they are, at the unit the
+  console's labels have their room at, and the bar gives way. A side bar
+  with no line along either side goes on the side where more of it
+  stays; an island may narrow to 0.3 of the band past a number by its
+  line to keep its length; what is still covered is cut out, pieces under
+  12 px dropped (`clear_platforms`, the boxes from `count_labels`).
+  No «п.N» texts: a name that only says the
+  station and the track («Тимашевская-1 п.5») gets none, the track's
+  number stands by the line; a name of its own is drawn inside the bar
+  where it fits. Its length was right: п.5 is 310 m of 5П's 1062 m, drawn
+  1.17 of 5П's 4 columns, on the track's own scale. It looks small because
+  track 5 itself is drawn short (265 m a column, IП 76 m: the fan of 3, 5,
+  7 and 9 between I's switches); that is the tracks' lengths, not the
+  platform's. One drawing for all: `diagram::draw` in the tool's pictures,
+  the АРМ and the game's console. The bars are built with the layout, so
+  the server builds them for its consoles: a new server for the new bars,
+  new clients for their colours.
+- *Краснодар-2: tracks I, 3, 5 shorter than II (a wish).* Not done: the
+  wish (ЧМIС under ЧМ2С, the throats of one park's parallel tracks in one
+  column) as a rule would move the end switches of every station's
+  parallel tracks for the look of it. An author's edit does it here:
+  `{object: "switch:48", kind: "column", amount: 2}` puts 48, НМI and
+  ЧМIС in the columns of 50, НМII and ЧМ2С (checked with
+  `openrts-signalling --edits`). But the server builds the diagrams with
+  no edits: `signalling.json5` is not read from a route's mod yet, so such
+  an edit reaches only the tool.
+- *Server.* The server builds the consoles' layouts
+  (`signalling/route/route_line.cpp`) and sends them; a console draws what
+  it gets. The new drawings and the platforms reach the consoles once the
+  server runs this build.
+- *Checks.* `openrts.content.diagram_builder` (kuban_consoles): at
+  Ведмидивка switch 28's minus leads to 32 and its plus to 34, no extra
+  crossing, no bad switch; at Староминская-Тимашевская 49 and 53 on one
+  row, 47 within 2 rows of them, all within 8 columns, no piece of 2Д
+  crossing another line, 9П and 10П at least 0.4 of 8П, no overlap, no
+  bad switch, no extra crossing, within 120 columns; at Титаровка track
+  4 (11–8) at least 0.8 of I (9–12), switch 8 past 22, a clean drawing;
+  a platform's bar beside tracks I, II, 4, 5, 7, 9 at Тимашевская-1, I,
+  II, 3 at Деревянковка, I, II, IV, 3, 5 at Староминская-Тимашевская
+  (read back from the layout's file), each at least 0.2 of a row, none
+  with a «п.N» text; Тимашевская-1's п.5 its length on 5П's scale;
+  platforms on 8 Kuban stations' consoles or more, and on each of them no
+  text, signal or line under a bar.
+
+**State (2026-12-21): a park's junction out on a stretch.** Testers: on
+Kuban's console the stretch Краснодар-1 — Краснодар-2 had track II only;
+the line has I and II. A yard of tracks 31–35, Краснодар-2's by its
+labels, joins main track I 756 m past Краснодар-1's «ЧД» and 2.2 km
+before Краснодар-2's «Н» (testers: a junction on the stretch; a
+dispatcher may refine it later). Walking out from the yard, Краснодар-2's
+area took main track I both ways from the junction, to that «ЧД» and to
+its own «Н» with block signal «1», so track I made no stretch.
+
+- *Where an area stops* (`derive_stations`). A walk that comes to a
+  switch by a branch stops there when the switch's stem and its other
+  branch both run (on through trailing switches, at most 30 km) to an
+  entry signal facing away from the switch, into a station past it. That
+  way through is the line between two stations' entries: a stretch's
+  track. The area keeps the switch and its park, and the switch goes into
+  the station's `line_junctions`. The rule does not ask whose park it is.
+  A block post's area (its switches on the line) is not cut so.
+- *The stretch* (`build_route`). A switch whose stem and one branch lie
+  outside every area, its other branch in a station's, is a junction out
+  on the line. It stays its park's station's switch, and runs of blocks
+  are joined through it the straight way, as through a switch outside
+  every area. A part shorter than the fouling length (50 m) between a
+  signal and such a switch is the switch's section: Краснодар-2's
+  shunting signal «МС», 7 m before the switch, keeps its routes into the
+  yard.
+- *The drawing* (`diagram/src/slice.cpp`). Without main track I the park
+  is a component of the station's diagram of its own. Side by side in the
+  pieces' order it stood past the far end, and every switch of
+  Краснодар-2 took another number. A component with a junction out on the
+  line is now placed where the track puts it: the metres along one TDB
+  piece between its cut and the station's (else the world's distance
+  along the station's way), at least 300 m clear of the rest. Other
+  components are placed as before, so no other station's numbers move;
+  Краснодар-2's 43 switches keep theirs.
+- *Kuban.* «Краснодар-1 — Краснодар-2: I (odd, 3 blocks) II (even, 2
+  blocks)»; track I's blocks are «ЧД» to the junction, the junction to
+  «1», «1» to «Н». Краснодар-2: 61 signals (25 train: «1» is the
+  stretch's now), 94 sections, 4 cuts (the two toward Краснодар-1 on main
+  track I are gone); Краснодар-1: 254 sections (track I's two nearest
+  blocks). The infrastructure hash changes (`4a8d4ec4…` → `60d64d57…`):
+  servers and consoles need this build. No other route changes: Chernyshevsk,
+  DZHD, Kievskij, Novokuznetsk, Pavlovsk, Stepy, TestRoute and Uspensk
+  keep their output and hashes (Lviv and Malohitovka build no line).
+- *Checks.* `openrts.signalling_route` (`test_park_on_stretch`): stations
+  А and Б on a double track, a park of Б joining track I between А's «ЧД»
+  and Б's «Н», block signal «1» on it, shunting signal «МС» 7 m before the
+  junction. Б's area has its park and no main track past its «Н»; the
+  junction is Б's one in `line_junctions`; Б keeps its 4 switches, track
+  31 and «МС» with a route into 31; one run is joined through the
+  junction; «А — Б» has I (3 blocks) and II (2 blocks). Without the rule
+  the area check and both stretch checks fail.
 
 ### Stage 2: one read interface
 
@@ -3631,6 +4299,84 @@ and the login are what remains of this stage.
   `test_queue_rules`, `test_refusals`, `test_direction`,
   `test_reception_rule` (`tests/signalling_test.cpp`); what changed in
   the tests' recordings is in signalling-recordings.md.
+- **A train by the wrong track is received early** (rules 13,
+  2026-12-20; request 2026-12-20-2; `Simulator::automation`,
+  `coming_by_wrong_track`; `test_wrong_track_reception`). The testers at
+  the network event of 2026-12-19 sent a train by the wrong track of a
+  double-track stretch (Томусинская — Тальжино, track II, on
+  Novokuznetsk) with the next station run by the server's automation:
+  at times the train had no green on its cab signal over the free
+  stretch, and the dispatcher had to draw it a route by hand up to the
+  next station's entry signal. The cause: a stretch's track has block
+  signals for its normal way only; the other way is run by the cab
+  signal (the borders the line makes where no mast stands), and in the
+  game the cab signal reads the next signal facing the train, which on
+  the wrong track is the next station's entry signal from the wrong
+  track (НД, ЧД) kilometres off. The automation set the reception there
+  only for a train in the signal's approach (its last two blocks: the
+  rule for a route that is not a through one), so up to those two
+  blocks the train saw a closed signal ahead; a way drawn by hand to
+  that signal asked the reception at once. «At times»: when someone had
+  set the reception already, or the train came to the last two blocks,
+  it had its green. Under rules 13 the automation receives at an entry
+  signal from the wrong track a train that is on any block of that
+  track running its way, and one whose departure onto the track is set
+  at the other station (the moment the train is sent); not a shunting
+  train, and not while a move is let out past the signal («Выезд за
+  входной»). Its own through departure by auto working onto that track
+  (set while the track was turned its way), with no train come to it,
+  gives way to such a train as it gives way to a change of the
+  direction, and it sets no departure onto a track a train comes in by.
+  A recording's end changes only where such a reception was set earlier
+  (signalling-recordings.md, "Rules 13"). The same testers saw the
+  receiving station's automation ask a turned track back about a second
+  after the turn, before the sending dispatcher had set his departure,
+  the request standing at his console («Дача согласия» flashing) and
+  asked again every minute if refused: the developer decided it the
+  same day, rules 14 below.
+- **A direction is asked for a train only** (rules 14, 2026-12-20; the
+  developer's decision; `Simulator::automation`: `may_ask`, `waits`,
+  `hand_holds`, `note_hand`; `test_ask_back_for_a_train`,
+  `test_single_track_turns`). Under rules 1 to 13 a station's
+  automation asked a turned track of its stretches back to its normal
+  way as soon as the track was free, whether a train needed it or not.
+  Now:
+  - it asks for a track's direction only for a train of its own that
+    waits to depart onto it: a train (not a shunting one) behind an exit
+    signal of the station, running its way, no route set from that
+    signal, the signal with a departure onto that track that the
+    automation sets itself (onto the right track; in a whole line onto
+    a single track too). A moving train counts as soon as it is behind
+    the signal. A track nobody needs keeps the direction it was given;
+  - never while a request for that track stands or the track is
+    turning, and only when no train is on it and no departure is set
+    onto it; the change itself is the ordinary `ChangeDirection`, checked
+    by the interlocking as any (the consent of the station that sends
+    now, by itself where nobody holds it);
+  - a person's word stands. After a ДСП, the ДНЦ or the server (a
+    player's way) changed a track's direction, the automation asks
+    nothing of that track for 5 minutes, or until a train has gone onto
+    the track and left it, whichever is first (`hand_hold`). After a
+    person refused the automation's request, it asks again 5 minutes
+    later at the soonest (`refusal_hold`; rules 11 to 13: a minute), and
+    only if its train still waits. A command the interlocking refuses
+    holds nothing. A person's route onto the track keeps it busy, so
+    nothing is asked while it is set; at a station a person holds the
+    automation does nothing at all;
+  - with trains waiting on both sides of a track both ways run on (a
+    whole line's single track, where both stations are run by the
+    automation), the one that has waited longer goes first once the
+    track is free: the other side sets no departure onto the track while
+    the longer-waiting train is there, and the asking side asks only
+    when its train has waited at least as long. On a tie the track's
+    normal way goes first. On a double-track stretch the other way's
+    trains go by the wrong track, which the automation never sets, so
+    there the person at the other station decides by his consent.
+  Who waits since when and the holds are the simulator's state (its
+  canonical form: `waits`, `hand_holds`), so a recording and a snapshot
+  carry them. The trainer's line has double track only; the single
+  track of the test is the passing station's layout with track II taken
+  off its stretches.
 - **A shunting route locks its last section** (rules 9 and 10, 2026-12-19;
   `Route::locks_destination`, `Route::tail` found by
   `Infrastructure::finish`; `World::Impl::lock`, `release`). A shunting
@@ -3736,8 +4482,10 @@ to be confirmed by the dispatchers among the testers:
   the stretch refuses it;
 - a station nobody holds is run by the server's automation: the through
   routes of the main tracks with auto working, any other route when a
-  train comes to its signal, and a direction asked back when the stretch
-  is free;
+  train comes to its signal (a reception by the wrong track as soon as
+  the train is on that track or sent onto it: rules 13), and a stretch's
+  direction asked for a train of its own waiting to depart onto it
+  (rules 14: not while a person's change or refusal stands);
 - with no ДНЦ on the line a ДСП's request for control is answered by the
   server with a directive at once; the station passes when he accepts it;
 - a permissive lamp burnt out: the signal does not open; the red lamp

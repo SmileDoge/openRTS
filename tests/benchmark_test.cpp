@@ -12,7 +12,11 @@
 // other programs on the video card (gpu_busy): the counters' names read, the
 // engines counted, the game's own processes and the compositor left out,
 // the check before a start judged, a part's load summed up and marked, kept
-// in the files, its names left out of the upload, the numbers in it.
+// in the files, its names left out of the upload, the numbers in it; the
+// window out of focus (2026-12-21): the measure paused up to a tenth of it,
+// past that no line for the channel; an integrated card's shared memory, a
+// laptop's power, the driver's version, the route's version, the second
+// scene (Novokuznetsk at night).
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -28,6 +32,7 @@
 #include "../viewer/src/benchmark_graph.hpp"
 #include "../viewer/src/benchmark_site.hpp"
 #include "../viewer/src/debug_view.hpp"
+#include "../viewer/src/exit_codes.hpp"
 #include "../viewer/src/graphics_settings.hpp"
 #include "../viewer/src/ui_text.hpp"
 #include "../viewer/src/viewer_state.hpp"
@@ -120,7 +125,8 @@ void course() {
         t += 0.02;
         f.now = t;
         f.vram_mb = recorder.phase() == BenchmarkRecorder::Phase::measuring && measured == 100 ? 1500 : 1000;
-        f.background = recorder.phase() == BenchmarkRecorder::Phase::measuring && measured < 50; // 1 s behind another window
+        // Half a second behind another window: the measure paused, not measured.
+        f.background = recorder.phase() == BenchmarkRecorder::Phase::measuring && measured < 25;
         if (recorder.phase() == BenchmarkRecorder::Phase::measuring) ++measured;
         const auto event = recorder.frame(f);
         started = started || event == Event::measure;
@@ -129,8 +135,8 @@ void course() {
     }
     check(started, "the measure's start said");
     check(ended && recorder.phase() == BenchmarkRecorder::Phase::done, "done after the measure's seconds");
-    check(t > 1.0 + benchmark_warm_up_seconds + 10.0 - 0.05 && t < 1.0 + benchmark_warm_up_seconds + 10.0 + 0.1,
-          "the measure 10 s after the warm-up");
+    check(t > 1.0 + benchmark_warm_up_seconds + 10.5 - 0.05 && t < 1.0 + benchmark_warm_up_seconds + 10.5 + 0.1,
+          "the measure 10 s after the warm-up, and the half second paused");
     check(recorder.frame(f) == Event::none, "nothing after the end");
     BenchmarkResult r;
     recorder.fill(r);
@@ -138,7 +144,9 @@ void course() {
     check(near(r.frames.fps, 50.0, 0.01), "50 FPS");
     check(near(r.cpu_ms, 4.0) && near(r.update_ms, 1.0) && near(r.wait_ms, 15.0), "the stages' means");
     check(r.gpu_ms == 0.0 && !r.gpu_timers && r.passes.empty(), "no GPU time: none read");
-    check(near(r.background_seconds, 1.0, 0.03), "the time behind another window");
+    check(near(r.paused_seconds, 0.5, 0.03), "the time paused behind another window");
+    check(r.background_seconds == 0.0 && r.behind_frames == 0 && r.series.behind_frames.empty(), "no frame measured out of focus");
+    check(!focus_unfit(r), "half a second of ten: fit for the channel");
     check(r.vram_peak_mb == 1500, "the video memory's peak");
     check(r.series.frame_ms.size() == r.frames.frames && r.series.cpu_ms.size() == r.frames.frames, "every frame kept");
     check(std::all_of(r.series.gpu_ms.begin(), r.series.gpu_ms.end(), [](const float ms) { return ms < 0.0f; }), "no GPU frame read in any");
@@ -374,8 +382,8 @@ void file_and_message(const fs::path& folder) {
     }
     const auto csv = file_text(benchmark_sibling(file, "-frames.csv"));
     check(std::count(csv.begin(), csv.end(), '\n') == 401, "a CSV line a frame and the header");
-    check(csv.find("normal,3,") != std::string::npos && csv.find(",,4321,12,0\n") != std::string::npos, "a frame without the GPU's time blank");
-    check(csv.find("normal,100,") != std::string::npos && csv.find(",4321,12,1\n") != std::string::npos, "the loading's frames marked");
+    check(csv.find("normal,3,") != std::string::npos && csv.find(",,4321,12,0,1\n") != std::string::npos, "a frame without the GPU's time blank");
+    check(csv.find("normal,100,") != std::string::npos && csv.find(",4321,12,1,1\n") != std::string::npos, "the loading's frames marked");
 }
 
 void json_round_trip(const fs::path& folder) {
@@ -857,30 +865,66 @@ void site(const fs::path& folder) {
     check(benchmark_site_host("https://bench.openrts.dev") == "bench.openrts.dev" && benchmark_site_host("http://127.0.0.1:8787") == "127.0.0.1:8787",
           "the host on the button");
 
-    // The link and the key kept in the result's text file, then cleared.
+    // The link kept in the result's text file, the key apart in the keys
+    // folder (result files get sent around; the key deletes the result).
     const auto file = folder / "bench-20261220-160000.txt";
+    const auto keys = folder / "site_keys";
+    const std::string plain = "format = openrts-bench/2\nfps = 250.0\n";
     {
         std::ofstream out(file, std::ios::binary);
-        out << "format = openrts-bench/2\nfps = 250.0\n";
+        out << plain;
     }
     BenchmarkUpload upload{"https://bench.openrts.dev", "2026-12-20-k7x2q", "https://bench.openrts.dev/r/2026-12-20-k7x2q",
                            "Abcdefghijklmnopqrstuvwxyz0123456789_-ABCDEFG"};
-    check(!read_benchmark_upload(file).has_value(), "nothing sent yet");
-    check(write_benchmark_upload(file, upload), "the upload written");
-    const auto back = read_benchmark_upload(file);
+    check(!read_benchmark_upload(file, keys).has_value(), "nothing sent yet");
+    check(write_benchmark_upload(file, upload, keys), "the upload written");
+    check(file_text(file).find(upload.delete_token) == std::string::npos && file_text(file).find("site_delete_token") == std::string::npos,
+          "the key not in the result's file");
+    const auto key_path = keys / "bench.openrts.dev_2026-12-20-k7x2q.key";
+    check(fs::exists(key_path) && file_text(key_path).find(upload.delete_token) != std::string::npos, "the key in its own file");
+    const auto back = read_benchmark_upload(file, keys);
     check(back && back->id == upload.id && back->url == upload.url && back->delete_token == upload.delete_token && back->site == upload.site,
-          "the upload read back");
-    check(write_benchmark_upload(file, upload), "written again");
+          "the upload read back with its key");
+    check(write_benchmark_upload(file, upload, keys), "written again");
     const auto twice = file_text(file);
-    check(std::count(twice.begin(), twice.end(), '\n') == 6, "written again: not twice");
+    check(std::count(twice.begin(), twice.end(), '\n') == 5, "written again: not twice");
     check(file_text(file).find("fps = 250.0\n") != std::string::npos, "the result's lines kept");
-    check(clear_benchmark_upload(file) && !read_benchmark_upload(file) && file_text(file) == "format = openrts-bench/2\nfps = 250.0\n",
-          "cleared after the delete: the file as it was");
+    // The result's file on another computer (no key there): the link, no key.
+    const auto elsewhere = read_benchmark_upload(file, folder / "other_keys");
+    check(elsewhere && elsewhere->url == upload.url && elsewhere->delete_token.empty(), "another computer: the link without the key");
+    // A test site's result of the same id: a key of its own.
+    auto local = upload;
+    local.site = "http://127.0.0.1:8787";
+    local.url = local.site + "/r/" + local.id;
+    local.delete_token = "Zyxwvutsrqponmlkjihgfedcba9876543210_-ZYXWV";
+    const auto local_file = folder / "bench-20261220-160500.txt";
+    {
+        std::ofstream out(local_file, std::ios::binary);
+        out << plain;
+    }
+    check(write_benchmark_upload(local_file, local, keys) && fs::exists(keys / "127.0.0.1_8787_2026-12-20-k7x2q.key"), "a test site's key apart");
+    const auto both = read_benchmark_upload(file, keys);
+    check(both && both->delete_token == upload.delete_token, "the real site's key untouched by the test site's");
+    check(clear_benchmark_upload(local_file, keys) && !fs::exists(keys / "127.0.0.1_8787_2026-12-20-k7x2q.key"), "the test site's cleared");
+    check(clear_benchmark_upload(file, keys) && !read_benchmark_upload(file, keys) && file_text(file) == plain && !fs::exists(key_path),
+          "cleared after the delete: the file as it was, the key's file gone");
+    // An older game's file with the key in it: the key moves out.
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << plain << "site = " << upload.site << "\nsite_id = " << upload.id << "\nsite_url = " << upload.url
+            << "\nsite_delete_token = " << upload.delete_token << "\n";
+    }
+    const auto moved = read_benchmark_upload(file, keys);
+    check(moved && moved->delete_token == upload.delete_token, "an older file: its key read");
+    check(file_text(file).find("site_delete_token") == std::string::npos && file_text(file).find("site_url = ") != std::string::npos &&
+              fs::exists(key_path),
+          "an older file: the key moved to the keys folder, the link stays");
+    clear_benchmark_upload(file, keys);
     // A link that is not the site's page is not kept (nor opened).
     auto wrong = upload;
     wrong.url = "https://evil.example/r/2026-12-20-k7x2q";
-    check(write_benchmark_upload(file, wrong) && !read_benchmark_upload(file), "a link elsewhere not taken");
-    clear_benchmark_upload(file);
+    check(write_benchmark_upload(file, wrong, keys) && !read_benchmark_upload(file, keys), "a link elsewhere not taken");
+    check(clear_benchmark_upload(file, keys) && !fs::exists(key_path), "cleared: its key's file gone too");
 
     // The errors in plain words.
     set_ui_language(openrts::ui::UiLanguage::russian);
@@ -1031,6 +1075,318 @@ void foreign_gpu(const fs::path& folder) {
 
 } // namespace
 
+// The window out of focus through a part (2026-12-20: about 160 FPS in front,
+// 145 behind another window): each frame's mark in the CSV and the JSON, the
+// part's note and its " !" in the message, the numbers in the upload's note.
+void focus_marks(const fs::path& folder) {
+    set_ui_language(openrts::ui::UiLanguage::english);
+    auto r = sample_result("", 120.0);
+    check(!behind_distorts(r), "in focus: no mark");
+    r.background_seconds = 0.5;
+    check(!behind_distorts(r), "half a second: no mark");
+    r.background_seconds = 2.0;
+    r.series.frame_ms.assign(400, 8.0f);
+    r.series.cpu_ms.assign(400, 3.0f);
+    r.series.gpu_ms.assign(400, 5.0f);
+    r.series.draws.assign(400, 100u);
+    r.series.dispatches.assign(400, 2u);
+    for (std::size_t i = 50; i < 300; ++i) r.series.behind_frames.push_back(i);
+    r.behind_frames = r.series.behind_frames.size();
+    r.notes.emplace_back(behind_note);
+    check(behind_distorts(r), "2 s: marked");
+    check(behind_numbers_note(r) == "The window was out of focus for 2 s of 3 (250 frames).", "the upload's note: " + behind_numbers_note(r));
+    const BenchmarkRun normal{.full = false, .ab = false, .seconds = 3, .segments = {r}};
+    const auto file = folder / "bench-20261220-230000.txt";
+    check(write_benchmark_files(file, normal), "a result out of focus written");
+    // The CSV: a column, 0 for the frames out of focus.
+    {
+        std::ifstream in(benchmark_sibling(file, "-frames.csv"));
+        std::string header, line;
+        std::getline(in, header);
+        check(header.ends_with(",loading,focused"), "the CSV's focused column: " + header);
+        std::vector<std::string> lines;
+        while (std::getline(in, line)) lines.push_back(line);
+        check(lines.size() == 400 && lines[0].ends_with(",1") && lines[50].ends_with(",0") && lines[299].ends_with(",0") && lines[300].ends_with(",1"),
+              "each frame's focus in the CSV");
+    }
+    const auto json = read_benchmark_json(benchmark_sibling(file, ".json"));
+    check(json && json->segments.front().behind_frames == 250 && json->segments.front().series.behind_frames == r.series.behind_frames,
+          "the frames out of focus in the JSON");
+    const auto summary = read_benchmark_summary(file);
+    check(summary && summary->segments.front().behind_frames == 250, "their count in the text file");
+    // The message: the note with its numbers, in either language.
+    const auto english = benchmark_discord_text(normal);
+    check(english.find("Windows may slow a window in the background. Out of focus 2 s of 3 (250 frames).") != std::string::npos, "the ordinary message's note");
+    set_ui_language(openrts::ui::UiLanguage::russian);
+    const auto russian = benchmark_discord_text(normal);
+    check(russian.find("Часть замера окно было без фокуса") != std::string::npos && russian.find("кадров: 250") != std::string::npos, "in Russian");
+    set_ui_language(openrts::ui::UiLanguage::english);
+    // The upload: the numbers as a note, no field of their own.
+    const auto upload = benchmark_upload_json(benchmark_json(normal));
+    check(upload && upload->find("The window was out of focus for 2 s of 3 (250 frames).") != std::string::npos, "the upload's numbers note");
+    check(upload && upload->find("behind_frames") == std::string::npos, "no new field in the upload");
+    // The full run: " !" on the part's line, the footnote; with other
+    // programs' load in another part, the footnote names both.
+    auto full = full_run();
+    full.segments[1].background_seconds = 5.0;
+    full.segments[1].behind_frames = 600;
+    const auto marked = benchmark_discord_text(full);
+    check(marked.find("!: the window was out of focus in this part") != std::string::npos, "the full one's footnote");
+    check(std::count(marked.begin(), marked.end(), '!') == 2, "one part marked, one footnote");
+    full.segments[2].foreign_gpu = {.measured = true, .samples = 40, .seconds = 40.0, .mean = 50.0, .most = 90.0, .seconds_over = 30.0};
+    const auto both = benchmark_discord_text(full);
+    check(both.find("other programs loaded the video card in this part, or its window was out of focus") != std::string::npos, "both reasons in one footnote");
+    auto ab = ab_run();
+    ab.segments[3].background_seconds = 4.0;
+    check(benchmark_discord_text(ab).find("!: the window was out of focus in this part") != std::string::npos, "the A/B run's footnote");
+}
+
+// The window out of focus (testers 2026-12-21: 81 s of 90 behind another
+// window still gave a line for the channel): the measure paused, the camera
+// held, up to a tenth of it; past that measured, marked, and the result not
+// for the channel nor the site.
+void focus_pause(const fs::path& folder) {
+    set_ui_language(openrts::ui::UiLanguage::english);
+    using Event = BenchmarkRecorder::Event;
+    BenchmarkRecorder recorder(10);
+    BenchmarkFrame f;
+    f.frame_ms = 20.0f;
+    f.loaded = true;
+    double t = 0.0;
+    const auto step = [&](const bool background) {
+        t += 0.02;
+        f.now = t;
+        f.background = background;
+        return recorder.frame(f);
+    };
+    while (recorder.phase() != BenchmarkRecorder::Phase::measuring) step(false);
+    // 2 s in front, then 3 s behind: 1 s of it paused (a tenth of 10 s),
+    // the rest measured out of focus.
+    for (int i = 0; i < 100; ++i) step(false);
+    check(!recorder.paused(), "in front: measured");
+    bool paused_seen = false;
+    for (int i = 0; i < 150; ++i) {
+        step(true);
+        paused_seen = paused_seen || recorder.paused();
+    }
+    check(paused_seen && !recorder.paused() && recorder.pause_spent(), "paused, then the pause used up");
+    bool done = false;
+    while (!done && t < 60.0) done = step(false) == Event::done;
+    check(done, "the measure ends");
+    BenchmarkResult r = sample_result("", 60.0);
+    recorder.fill(r);
+    check(near(r.paused_seconds, 1.0, 0.03), "a tenth of the measure paused");
+    check(near(r.background_seconds, 2.0, 0.05), "the rest measured out of focus");
+    check(focus_unfit(r), "3 s of 10 out of focus: not for the channel");
+    const BenchmarkRun run{.full = false, .ab = false, .seconds = 10, .segments = {r}};
+    check(focus_unfit(run), "the run too");
+    const auto message = benchmark_discord_text(run);
+    check(message.find("Not for the channel") != std::string::npos && message.find("do not switch to other windows") != std::string::npos,
+          "the message says why and what to do: " + message);
+    check(message.find("openrts-bench") == std::string::npos && message.find("FPS") == std::string::npos, "no numbers, no line for a program");
+    check(benchmark_discord_text(r).find("openrts-bench") == std::string::npos, "the result's own message the same");
+    std::string why;
+    check(!benchmark_upload_json(benchmark_json(run), &why) && why.find("out of focus") != std::string::npos, "not sent to the site: " + why);
+    const auto end = benchmark_end(run, true, 0, false, "");
+    check(end.status.find("out of focus") != std::string::npos, "the menu says so: " + end.status);
+    // Written and read back: the pause kept.
+    const auto file = folder / "bench-20261221-120000.txt";
+    check(write_benchmark_files(file, run), "written");
+    const auto summary = read_benchmark_summary(file);
+    check(summary && near(summary->segments.front().paused_seconds, r.paused_seconds, 0.01) && focus_unfit(*summary), "the text file keeps the pause");
+    const auto json = read_benchmark_json(benchmark_sibling(file, ".json"));
+    check(json && near(json->segments.front().paused_seconds, r.paused_seconds, 0.01) && focus_unfit(*json), "the JSON keeps the pause");
+    set_ui_language(openrts::ui::UiLanguage::russian);
+    check(benchmark_discord_text(run).find("не переключайтесь на другие окна") != std::string::npos, "in Russian");
+    set_ui_language(openrts::ui::UiLanguage::english);
+
+    // Two short spells behind, 0.4 s each: both paused, the measure fit.
+    BenchmarkRecorder brief(10);
+    f = {};
+    f.frame_ms = 20.0f;
+    f.loaded = true;
+    t = 0.0;
+    while (brief.phase() != BenchmarkRecorder::Phase::measuring) {
+        t += 0.02;
+        f.now = t;
+        brief.frame(f);
+    }
+    for (int i = 0; i < 700 && brief.phase() == BenchmarkRecorder::Phase::measuring; ++i) {
+        t += 0.02;
+        f.now = t;
+        f.background = (i >= 100 && i < 120) || (i >= 300 && i < 320);
+        brief.frame(f);
+    }
+    check(brief.phase() == BenchmarkRecorder::Phase::done, "the short spells' measure ends");
+    BenchmarkResult ok = sample_result("", 60.0);
+    brief.fill(ok);
+    check(near(ok.paused_seconds, 0.8, 0.03) && ok.background_seconds == 0.0 && !brief.pause_spent(), "both spells paused, nothing measured behind");
+    check(!focus_unfit(ok), "0.8 s of 10: fit");
+    const BenchmarkRun ok_run{.full = false, .ab = false, .seconds = 10, .segments = {ok}};
+    check(benchmark_upload_json(benchmark_json(ok_run)).has_value(), "a fit one is sent");
+    BenchmarkResult fit = sample_result("", 60.0);
+    fit.paused_seconds = 2.0;
+    fit.frames.seconds = 90.0;
+    check(!focus_unfit(fit), "2 s paused of 90: fit");
+    const BenchmarkRun fit_run{.full = false, .ab = false, .seconds = 90, .segments = {fit}};
+    check(benchmark_discord_text(fit_run).find("paused=2.0") != std::string::npos, "the pause in the line for a program");
+    // A result of before the pause (no paused seconds): marked as before.
+    BenchmarkResult old = sample_result("", 60.0);
+    old.background_seconds = 5.0;
+    check(!focus_unfit(old) && behind_distorts(old), "a result of before: marked, not refused");
+}
+
+// The computer's new facts (testers 2026-12-21): an integrated card's shared
+// memory instead of "video memory 1.0 of 0.1 GB", a laptop's power, the
+// driver's version, the route's version; kept in the files, in the line for
+// a program, out of the upload (notes there).
+void computer_facts(const fs::path& folder) {
+    set_ui_language(openrts::ui::UiLanguage::english);
+    auto r = sample_result("", 6.2);
+    r.gpu = "Intel(R) UHD Graphics";
+    r.api = "Vulkan";
+    r.driver = "31.0.101.2111";
+    r.vram_mb = 128;
+    r.vram_peak_mb = 1024;
+    r.gpu_integrated = true;
+    r.shared_mb = 3968;
+    r.power = "battery";
+    r.route_version = "0123456789ab";
+    const BenchmarkRun run{.full = false, .ab = false, .seconds = 90, .segments = {r}};
+    const auto message = benchmark_discord_text(run);
+    check(message.find("of 0.1 GB") == std::string::npos, "no \"of 0.1 GB\" for an integrated card");
+    check(message.find("integrated card: the computer's memory, up to 3.9 GB") != std::string::npos, "the shared memory said: " + message);
+    check(message.find("Intel(R) UHD Graphics (integrated card)") != std::string::npos && message.find("driver 31.0.101.2111") != std::string::npos,
+          "the card integrated, its driver's version");
+    check(message.find("· on battery") != std::string::npos, "on battery");
+    check(message.find(" igpu=1 shared=3968 power=battery route=0123456789ab") != std::string::npos, "the line for a program");
+    set_ui_language(openrts::ui::UiLanguage::russian);
+    const auto russian = benchmark_discord_text(run);
+    check(russian.find("от батареи") != std::string::npos && russian.find("встроенная") != std::string::npos, "in Russian");
+    set_ui_language(openrts::ui::UiLanguage::english);
+    auto plugged = r;
+    plugged.power = "ac";
+    plugged.shared_mb = 0;
+    const auto plugged_text = benchmark_discord_text(plugged);
+    check(plugged_text.find("· plugged in") != std::string::npos && plugged_text.find("(integrated card: the computer's memory)") != std::string::npos,
+          "plugged in; the shared memory not known");
+    // Kept in the files.
+    const auto file = folder / "bench-20261221-130000.txt";
+    check(write_benchmark_files(file, run), "written");
+    const auto summary = read_benchmark_summary(file);
+    check(summary && summary->segments.front().gpu_integrated && summary->segments.front().shared_mb == 3968 &&
+              summary->segments.front().power == "battery" && summary->segments.front().route_version == "0123456789ab",
+          "the text file keeps them");
+    const auto json = read_benchmark_json(benchmark_sibling(file, ".json"));
+    check(json && json->segments.front().gpu_integrated && json->segments.front().shared_mb == 3968 && json->segments.front().power == "battery" &&
+              json->segments.front().route_version == "0123456789ab",
+          "the JSON keeps them");
+    // The upload: no new fields (the site refuses unknown ones), notes instead.
+    const auto upload = benchmark_upload_json(benchmark_json(run));
+    check(upload.has_value(), "sent");
+    if (upload) {
+        check(upload->find("route_version") == std::string::npos && upload->find("shared_mb") == std::string::npos &&
+                  upload->find("\"integrated\"") == std::string::npos && upload->find("\"power\"") == std::string::npos,
+              "no new field in the upload");
+        check(upload->find("An integrated video card: it draws in the computer's memory, up to 3.9 GB of it.") != std::string::npos &&
+                  upload->find("Measured on battery") != std::string::npos,
+              "their notes");
+    }
+    // A desktop (no battery) and a discrete card: nothing new in the message's line.
+    const auto plain = benchmark_discord_text(sample_result("", 120.0));
+    check(plain.find("igpu=") == std::string::npos && plain.find("power=") == std::string::npos && plain.find("route=") == std::string::npos,
+          "a discrete card on a desktop: as before");
+}
+
+// The second scene and the route's version.
+void scenes_and_route() {
+    const auto* night = benchmark_scene("novokuznetsk-night");
+    check(night != nullptr, "Novokuznetsk at night is a scene");
+    if (night) {
+        check(std::string(night->route) == "Novokuznetsk" && night->time_of_day >= 20 * 3600, "its route, at night");
+        check(night->about && std::string(night->about).starts_with("%s: %d s of flight at %.0f km/h"), "its line takes the name, the seconds and the speed");
+        set_ui_language(openrts::ui::UiLanguage::russian);
+        check(std::string(tr(night->name)) == "Новокузнецк: большая станция ночью", "its name in Russian");
+        check(std::string(tr(night->about)).find("ночь") != std::string::npos, "its line in Russian");
+        set_ui_language(openrts::ui::UiLanguage::english);
+    }
+    for (const auto& scene : benchmark_scenes()) check(scene.about != nullptr, std::string("a line for ") + scene.key);
+    // The route's version: stable, in any order, changed by any file.
+    const std::vector<RouteFile> files{{.name = "novokuznetsk.trk", .content = "trk", .size = 3},
+                                       {.name = "novokuznetsk.tdb", .content = "tdb", .size = 3},
+                                       {.name = "world/w-002973+015038.w", .content = {}, .size = 1000}};
+    const auto version = route_version_of(files);
+    check(version.size() == 12 && version.find_first_not_of("0123456789abcdef") == std::string::npos, "12 hex digits: " + version);
+    auto reversed = files;
+    std::reverse(reversed.begin(), reversed.end());
+    check(route_version_of(reversed) == version, "the files' order does not matter");
+    auto changed = files;
+    changed[1].content = "tdB";
+    check(route_version_of(changed) != version, "a changed TDB: another version");
+    changed = files;
+    changed[2].size = 1001;
+    check(route_version_of(changed) != version, "a world file changed in size: another version");
+    changed = files;
+    changed.pop_back();
+    check(route_version_of(changed) != version, "a world file less: another version");
+    check(route_version_of({}).empty(), "no files: no version");
+}
+
+// A run left before its end (the developer 2026-12-20: an A/B run left in
+// its sixth part closed the start menu): the start menu stays and says
+// "the run was stopped"; a full or A/B run keeps the parts measured, marked
+// stopped and not sent to the site.
+void stopped_runs(const fs::path& folder) {
+    set_ui_language(openrts::ui::UiLanguage::english);
+    const auto quit_code = static_cast<unsigned long>(exit_code::quit_game);
+    // Nothing written: the menu's "Quit the game", the window closed, a crash.
+    for (const unsigned long code : {0ul, quit_code}) {
+        const auto end = benchmark_end(std::nullopt, false, code, false, "C:/folder");
+        check(!end.quit && end.status.find("stopped") != std::string::npos, "nothing written, code " + std::to_string(code) + ": stopped, the menu stays");
+    }
+    const auto crashed = benchmark_end(std::nullopt, false, 3, false, "C:/folder");
+    check(!crashed.quit && crashed.status.find("code 3") != std::string::npos && crashed.status.find("C:/folder") != std::string::npos,
+          "a failed game: its code and the log's folder");
+    check(benchmark_end(std::nullopt, false, quit_code, true, "").quit, "--run-benchmark closes the menu after it, as before");
+    check(!benchmark_end(std::nullopt, true, 0, false, "").quit && benchmark_end(std::nullopt, true, 0, false, "").status.find("could not be read") !=
+                                                                         std::string::npos,
+          "a file not read");
+
+    // The parts measured: six of the ten (the warm-up lap is not one).
+    const auto whole = ab_run();
+    BenchmarkRun stopped = whole;
+    stopped.segments.resize(6);
+    stopped.interrupted = true;
+    stopped.planned = static_cast<int>(whole.segments.size());
+    const auto file = folder / "bench-20261220-220700-ab.txt";
+    check(write_benchmark_files(file, stopped), "a stopped A/B run's files written");
+    const auto summary = read_benchmark_summary(file);
+    check(summary && summary->ab && summary->interrupted && summary->planned == 10 && summary->segments.size() == 6, "the text summary: stopped, 6 of 10");
+    const auto json = read_benchmark_json(benchmark_sibling(file, ".json"));
+    check(json && json->ab && json->interrupted && json->planned == 10 && json->segments.size() == 6, "the JSON: stopped, 6 of 10");
+    const auto shown = benchmark_end(json, true, quit_code, false, "");
+    check(!shown.quit && shown.status.find("6 of 10") != std::string::npos, "the menu says 6 of 10 kept: " + shown.status);
+    check(benchmark_discord_text(*json, "").find("6 of 10") != std::string::npos, "its message says so");
+    check(write_benchmark_graph(benchmark_sibling(file, "-graph.png"), *json), "its graph");
+    // No baseline (stopped in its first part's wait is not written at all,
+    // but a run of other parts must still be drawn and told).
+    auto headless = stopped;
+    headless.segments.erase(headless.segments.begin());
+    check(!benchmark_discord_text(headless, "").empty(), "a message without the baseline");
+    // A stopped full run: kept, not sent to the site.
+    auto full = full_run();
+    full.segments.resize(2);
+    full.interrupted = true;
+    full.planned = static_cast<int>(full_run().segments.size());
+    std::string why;
+    check(!benchmark_upload_json(benchmark_json(full), &why) && why.find("stopped") != std::string::npos, "a stopped full run is not sent to the site");
+    check(benchmark_upload_json(benchmark_json(full_run())).has_value(), "a whole full run still is");
+    check(benchmark_json(full_run()).find("interrupted") == std::string::npos, "a whole run's JSON as before");
+    set_ui_language(openrts::ui::UiLanguage::russian);
+    check(benchmark_end(std::nullopt, false, quit_code, false, "").status.find("Прогон прерван") != std::string::npos, "in Russian: «Прогон прерван»");
+    set_ui_language(openrts::ui::UiLanguage::english);
+}
+
 int main() {
     // Everything in a scratch folder: never the player's viewer_state.ini.
     const auto folder = fs::temp_directory_path() / "openrts_benchmark_test";
@@ -1054,6 +1410,11 @@ int main() {
     gpu_work();
     main_pass_split();
     ab_course(folder);
+    stopped_runs(folder);
+    focus_marks(folder);
+    focus_pause(folder);
+    computer_facts(folder);
+    scenes_and_route();
     foreign_gpu(folder);
     settings_kept(folder);
     fs::remove_all(folder, error);

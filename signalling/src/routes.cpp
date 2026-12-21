@@ -496,6 +496,18 @@ struct Finder {
         // The ways out past the entry signals stand after the table (infrastructure.hpp, Route::beyond_entry).
         for (auto& [ends, route] : beyond) in.routes.push_back(std::move(route));
         beyond.clear();
+        // Routes still named alike (two signals of one station with one name in the route's data):
+        // the first keeps its name, the others are numbered in the order found, the same on every start.
+        std::map<std::string, std::uint32_t> alike;
+        for (const auto& r : in.routes) ++alike[r.key];
+        std::map<std::string, std::uint32_t> numbered;
+        for (auto& r : in.routes) {
+            if (alike[r.key] < 2) continue;
+            const auto n = ++numbered[r.key];
+            if (n == 1) continue;
+            r.name += " (" + std::to_string(n) + ")";
+            r.key += " №" + std::to_string(n);
+        }
         std::set<std::string> keys;
         for (const auto& r : in.routes)
             if (!keys.insert(r.key).second) fail("two routes are named " + r.key);

@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
@@ -124,6 +125,34 @@ void build_installation(const fs::path& root) {
               openrts::core::ZipMethod::zstd);
     write_file(root / "MODS_OPENRTS" / "hd" / "ROUTES" / "Demo" / "TEXTURES" / "WALL.ACE", "wall from mod");
     write_file(root / "openrts.ini", "[Vfs]\nHotReload = 1\n[Mods]\n1 = hd\n");
+}
+
+// The route list of the server's start form and the ДСП console: the routes
+// the VFS shows, from packs and mods too (testers 2026-12-21: a route in a
+// pack was missing from the server's form).
+void test_route_list(const fs::path& root) {
+    write_file(root / "ROUTES" / "OnDisk" / "OnDisk.trk", "trk");
+    write_file(root / "ROUTES" / "NoTrack" / "readme.txt", "no route here");
+    write_zip(root / "PACKS" / "base" / "packed.zip", {{"ROUTES/Packed/Packed.TRK", "trk"}, {"ROUTES/Packed/Packed.tdb", "tdb"}});
+    write_file(root / "MODS_OPENRTS" / "m" / "ROUTES" / "FromMod" / "FromMod.trk", "trk");
+    write_file(root / "openrts.ini", "[Mods]\n1 = m\n");
+    const auto routes = openrts::core::installation_routes(root);
+    check(routes == std::vector<std::string>{"FromMod", "OnDisk", "Packed"}, "routes from the folder, a pack and a mod, sorted");
+    check(openrts::core::installation_routes(root, ".tdb") == std::vector<std::string>{"Packed"}, "routes with a track database");
+}
+
+// Mods lying in MODS_OPENRTS that [Mods] does not name (testers 2026-12-21:
+// own САВПЭ voices in a mod never read, nothing told).
+void test_unlisted_mods(const fs::path& root) {
+    write_file(root / "MODS_OPENRTS" / "On" / "SOUND" / "a.wav", "a");
+    write_file(root / "MODS_OPENRTS" / "SAVPE" / "SOUND" / "OPENRTS" / "SAVPE" / "Kuban_RTS" / "b.wav", "b");
+    write_file(root / "MODS_OPENRTS" / "Packed.zip", "zip");
+    write_file(root / "MODS_OPENRTS" / "readme.txt", "text");
+    write_file(root / "openrts.ini", "[Mods]\n1 = on\n");
+    const auto config = openrts::core::load_installation_config(root);
+    check(openrts::core::unlisted_mods(root, config) == std::vector<std::string>{"Packed.zip", "SAVPE"},
+          "the mods not in [Mods] told (a listed one in other case not; a text file not a mod)");
+    check(openrts::core::unlisted_mods(root / "nowhere", config).empty(), "no MODS_OPENRTS: none");
 }
 
 void test_layers_and_references(const fs::path& root) {
@@ -342,6 +371,8 @@ int main() {
     test_watching(work / "install");
     test_path_mounts(work / "paths");
     test_route_mods(work / "route_mods");
+    test_route_list(work / "route_list");
+    test_unlisted_mods(work / "unlisted_mods");
 
     // The installation Windows knows of (RTS's registry key): none, or a
     // folder that holds ROUTES (this machine's own, printed).

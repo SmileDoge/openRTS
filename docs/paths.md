@@ -145,6 +145,18 @@ train, else the driven one):
   station's platforms; zooming out, only the stations with more platforms
   stay named (RTS's rule: items × 300 above its zoom, none past zoom 3500);
   "Stations" turns them off;
+- the names kept apart (2026-12-21, testers: on a big route the trains'
+  and the stations' names piled up): every name (the trains', the
+  stations', the platforms' and sidings', the signals', the radio zones')
+  has its own place, as above, and a few round its thing; one whose place
+  another took goes to the next free one (beside it, then farther off with
+  a thin line back to its thing), and with no room the least important is
+  left out: the picked train's first, then the trains', the stations' (the
+  bigger first), the platforms', the sidings', the signals', the radio
+  zones'. A moved name stays where it went while that is free and goes
+  back once its own place is clearly free, so the names do not jump as the
+  map pans or zooms (`trackmap/label_layout.hpp`; the server's window the
+  same). The names are drawn over the map's lines;
 - menus:
   - **train:** jump to it (the camera follows it), drive it with the
     keyboard / run it as traffic (AI) / let it stand, create or edit its
@@ -279,6 +291,14 @@ or reservation end are not enabled), so a signal clears once the way is set
 for the train. A junction reserved for a path cannot be thrown by hand
 (`TrackNetwork::throw_junction`); trains without a path work as before (no
 reservation, junctions as they are set).
+
+A path that ends on a stub track (its last vector node runs on to a buffer
+stop, at most 1500 m beyond the end point) holds the stub to the buffer:
+nothing can come in behind the train there. MSTS paths end a few metres
+short of the stop signal at the buffer; held, that signal runs enabled
+(`T_Always_R` gives STOP_AND_PROCEED) and the signal before it lets the
+train in. Before (2026-12-21) the entry to Pavlovsk's airport track stayed
+red: the path ends 2.6 m before the buffer's signal.
 
 ## Speed limits
 

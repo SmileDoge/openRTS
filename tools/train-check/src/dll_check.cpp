@@ -607,6 +607,7 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
         world.next_limit = next ? next->limit : -1.0f;
         world.next_limit_distance = next ? static_cast<float>(next->at - front) : -1.0f;
         world.route = {limit, world.next_limit, world.next_limit_distance};
+        world.route_head_limit = limit; // the front's, as the game's (SpeedLimit::at_head)
         world.signal = {signal_limit, -1.0f, -1.0f};
     };
     // press: the keys still to go, and the one down this step.

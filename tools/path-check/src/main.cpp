@@ -468,11 +468,16 @@ int main(int argc, char** argv) {
         const auto script_path = core::VirtualPath::parse("TRAINS/TRAINSET/mdd_Libraries/Usavp/Usavp.sms");
         const auto script = script_path && vfs.exists(*script_path) ? formats::load_sound_script(vfs, *script_path) : formats::SoundScript{};
         const auto lines = simulation::savpe_voice_lines(script);
+        // Stations by the route's station base, the other platforms halts (as the game's maker).
+        std::vector<std::string> stations;
+        for (const auto& point : formats::load_route_database(vfs, route).points)
+            if (!point.station.empty()) stations.push_back(point.station);
         std::printf("САВПЭ voices: %zu lines\n", lines.size());
         for (const auto& line : lines)
-            std::printf("  line %u: %zu trains, %zu points, next '%s' doors '%s' welcome '%s' all '%s' terminus '%s'\n", line.route,
-                        line.trains.size(), line.points.size(), line.next.c_str(), line.doors.c_str(), line.welcome.c_str(),
-                        line.all_stops.c_str(), line.terminus.c_str());
+            std::printf("  line %u: %zu trains, %zu points, odd trains %s, next '%s' doors '%s' welcome '%s' all '%s' terminus '%s'\n",
+                        line.route, line.trains.size(), line.points.size(),
+                        line.odd_direction > 0 ? "km rising" : line.odd_direction < 0 ? "km falling" : "not told", line.next.c_str(),
+                        line.doors.c_str(), line.welcome.c_str(), line.all_stops.c_str(), line.terminus.c_str());
         for (const auto& path : paths) {
             auto plan = simulation::plan_from_path(*network, path, &error);
             if (!plan) continue;
@@ -483,6 +488,8 @@ int main(int argc, char** argv) {
             const auto voicing = simulation::savpe_voice_stops(stops, lines, script_path ? std::optional(script_path->parent()) : std::nullopt, vfs,
                                                                route_name);
             const int line = voicing.line;
+            // The kinds by the base after the voices are found (as the game: the maker's and the window's).
+            simulation::savpe_mark_halts(stops, stations);
             std::size_t voiced = 0;
             for (const auto& s : stops) voiced += s.voiced() ? 1 : 0;
             std::printf("%s %s: %zu stops, %zu voiced (line %d)\n", path.id.c_str(), path.file.c_str(), stops.size(), voiced,

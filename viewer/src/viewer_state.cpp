@@ -180,6 +180,7 @@ const SoundExtras& sound_extras() {
     if (!sound_extras_value) {
         SoundExtras extras;
         for (const auto& [key, member] : sound_extra_keys) extras.*member = remembered(key).value_or("1") != "0";
+        extras.savpe_speaker = std::clamp(std::atoi(remembered("sound_savpe_speaker").value_or("1").c_str()), 0, 2);
         sound_extras_value = extras;
     }
     return *sound_extras_value;
@@ -190,6 +191,7 @@ void set_sound_extras(const SoundExtras& extras) {
     sound_extras_value = extras;
     for (const auto& [key, member] : sound_extra_keys)
         if (before.*member != extras.*member) remember(key, extras.*member ? "1" : "0");
+    if (before.savpe_speaker != extras.savpe_speaker) remember("sound_savpe_speaker", std::to_string(extras.savpe_speaker));
 }
 
 void apply_settings_defaults() {

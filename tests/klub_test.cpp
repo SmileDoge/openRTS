@@ -991,8 +991,10 @@ void test_coupled_behind_a_train() {
 // nearer than the КЖ's curve needs): on Ж in the ЭК mode the stop curve to
 // it too, at the same 0.08 km/h a metre, whichever is lower. A block of
 // 750 m and more changes nothing; neither do Brakes.dll's rules nor the
-// КЛУБ without the ЭК (no signal's distance known). The red cleared: the
-// rise's one tone.
+// КЛУБ without the ЭК (no signal's distance known). Since 2026-12-21
+// (testers: the КЛУБ does not see past its target) the signal beyond is
+// taken as closed whatever it shows, so a red that clears changes nothing
+// until К282 is entered (the old test had the yellow's curve back at once).
 void test_red_beyond_short_block() {
     const KlubSignal green{.distance = 3000.0f, .aspect = {7, 0, 0, 0}, .flags = 1};
     // A yellow `yellow` m ahead, a red `block` m past it, a green further.
@@ -1071,7 +1073,8 @@ void test_red_beyond_short_block() {
         check(near(rig.state.permitted, 120.0) && why(rig) != KlubWhy::curve_stop_beyond, "without the ЭК: as before" + permitted(rig));
     }
     {
-        // The red cleared: the yellow's curve, one tone (the rise's).
+        // The red cleared: not seen, the stop curve to it stays, no tone
+        // (testers 2026-12-21; before, the yellow's 68 with the rise's tone).
         Rig rig;
         rig.track(1);
         rig.signals = line(100.0f, 300.0f);
@@ -1080,8 +1083,267 @@ void test_red_beyond_short_block() {
         rig.sounds.clear();
         rig.signals[1].aspect[0] = 3;
         rig.run(2.0f);
-        check(near(rig.state.drawn_permitted, 68.0, 0.5) && rig.times(3198) == 1,
-              "the red cleared: the yellow's 68, one tone (" + std::to_string(rig.times(3198)) + ")" + permitted(rig));
+        check(near(rig.state.drawn_permitted, 32.0, 0.5) && rig.times(3198) == 0 && why(rig) == KlubWhy::curve_stop_beyond,
+              "the red cleared: not seen, still 32, no tone (" + std::to_string(rig.times(3198)) + ")" + permitted(rig));
+    }
+}
+
+// К N ВВОД.
+void command(Rig& rig, const unsigned number) {
+    rig.press(KlubKey::command);
+    const auto digits = std::to_string(number);
+    for (const char c : digits) rig.press(KlubKey::digit, static_cast<std::uint8_t>(c - '0'));
+    rig.press(KlubKey::enter);
+}
+
+// The КЛУБ does not see past its target (testers 2026-12-21): on Ж the
+// signal beyond the yellow one is taken as closed whatever it shows (two
+// yellows with the top one blinking and the next signal open give Ж too);
+// К282 (the driver knows it is open) lifts the stop curve to it until the
+// yellow is passed or the code is not Ж. Entered with that signal closed
+// after all, the КЖ past the yellow brakes the train hard: the driver's
+// fault, as on the real КЛУБ-У. Not on З.
+void test_signal_beyond_taken_closed() {
+    const KlubSignal green{.distance = 3000.0f, .aspect = {7, 0, 0, 0}, .flags = 1};
+    // A yellow `yellow` m ahead, the next signal `block` m past it showing `beyond`.
+    const auto line = [&](const float yellow, const float block, const std::uint32_t beyond) {
+        return std::vector<KlubSignal>{KlubSignal{.distance = yellow, .aspect = {3, 0, 0, 0}, .flags = 1},
+                                       KlubSignal{.distance = yellow + block, .aspect = {beyond, 0, 0, 0}, .flags = 1}, green};
+    };
+    const auto why = [](const Rig& rig) { return static_cast<KlubWhy>(rig.state.why); };
+    const auto permitted = [](const Rig& rig) { return " (permitted " + std::to_string(rig.state.permitted) + ")"; };
+    {
+        // Open beyond (Ж on two yellows, the next signal green): the stop
+        // curve to it all the same.
+        Rig rig;
+        rig.track(1);
+        rig.signals = line(600.0f, 300.0f, 7);
+        rig.run(6.0f);
+        check(rig.state.signal.aspect[0] == 3 && near(rig.state.stop_beyond, 900.0) && near(rig.state.permitted, 72.0, 0.05) &&
+                  why(rig) == KlubWhy::curve_stop_beyond,
+              "Ж, the signal beyond open: taken as closed, 72 over 900 m" + permitted(rig));
+        // К282: the yellow's own curve.
+        command(rig, 282);
+        rig.run(0.1f);
+        check(rig.state.k282 && near(rig.state.permitted, 108.0, 0.05) && why(rig) == KlubWhy::curve_signal,
+              "К282: no stop before the signal beyond, the yellow's 108" + permitted(rig));
+        // Up to the yellow and past it: К282 over, the next one's beyond
+        // (the green) taken as closed in its turn while Ж is held.
+        rig.signals = line(1.0f, 300.0f, 7);
+        rig.step();
+        check(rig.state.k282, "К282 kept up to the yellow");
+        rig.signals = {KlubSignal{.distance = 299.0f, .aspect = {3, 0, 0, 0}, .flags = 1}, green};
+        rig.step();
+        check(!rig.state.k282, "past the yellow: К282 over");
+    }
+    {
+        // К282 with the signal beyond closed after all: past the yellow the
+        // red is the target, its curve at once (24 at 300 m), КЖ then.
+        Rig rig;
+        rig.track(1);
+        rig.signals = line(600.0f, 300.0f, 1);
+        rig.run(6.0f);
+        command(rig, 282);
+        rig.run(0.1f);
+        check(rig.state.k282 && near(rig.state.permitted, 108.0, 0.05), "К282 before a red beyond: the yellow's 108" + permitted(rig));
+        rig.signals = line(1.0f, 300.0f, 1);
+        rig.step();
+        check(near(rig.state.permitted, 60.08, 0.05), "at the yellow: 60" + permitted(rig));
+        rig.signals = {KlubSignal{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1}, green};
+        rig.step();
+        check(!rig.state.k282 && near(rig.state.permitted, 24.0, 0.05), "past it: the red's curve at once, 24" + permitted(rig));
+        rig.run(6.0f);
+        check(rig.state.signal.aspect[0] == 1 && near(rig.state.permitted, 24.0, 0.05), "КЖ: 24" + permitted(rig));
+    }
+    {
+        // Not on З; the code turning З lets К282 go.
+        Rig rig;
+        rig.track(1);
+        rig.signals = {KlubSignal{.distance = 600.0f, .aspect = {7, 0, 0, 0}, .flags = 1}, green};
+        rig.run(6.0f);
+        command(rig, 282);
+        check(!rig.state.k282, "К282 on З: not taken");
+        rig.signals = line(600.0f, 300.0f, 7);
+        rig.run(6.0f);
+        command(rig, 282);
+        check(rig.state.k282, "К282 on Ж: taken");
+        rig.signals[0].aspect[0] = 7;
+        rig.run(6.0f);
+        check(!rig.state.k282, "the code З: К282 over");
+    }
+    {
+        // Brakes.dll's rules: К282 is no command of theirs.
+        klub_real_rules() = false;
+        Rig rig;
+        rig.track(1);
+        rig.signals = line(600.0f, 300.0f, 7);
+        rig.run(6.0f);
+        command(rig, 282);
+        check(!rig.state.k282 && near(rig.state.permitted, 108.0, 0.05), "Brakes.dll's rules: the yellow's curve, no К282" + permitted(rig));
+        klub_real_rules() = true;
+    }
+}
+
+// КЖ without the ЭК (testers 2026-12-21): the train stood, permitted 0 until
+// the signal opens or a track number is entered; on the move as before (60,
+// 20 towards the end of KLUB_BLUCH). Once stood it holds, the train moving
+// or not; the ВК's 20 still lets it on.
+void test_kzh_standing_without_ek() {
+    const auto why = [](const Rig& rig) { return static_cast<KlubWhy>(rig.state.why); };
+    const auto permitted = [](const Rig& rig) { return " (permitted " + std::to_string(rig.state.permitted) + ")"; };
+    const KlubSignal kzh{.distance = 500.0f, .aspect = {1, 0, 0, 0}, .flags = 1};
+    {
+        Rig rig;
+        rig.signals = {kzh};
+        rig.run(6.0f);
+        check(rig.state.signal.aspect[0] == 1 && rig.state.permitted == 0.0f && why(rig) == KlubWhy::kzh_standing,
+              "КЖ without the ЭК, standing: 0" + permitted(rig));
+        rig.speed = 1.0f;
+        rig.run(1.0f);
+        check(rig.state.permitted == 0.0f, "moving off without leave: still 0" + permitted(rig));
+        rig.speed = 0.0f;
+        rig.signals = {KlubSignal{.distance = 495.0f, .aspect = {3, 0, 0, 0}, .flags = 1}};
+        rig.run(6.0f);
+        check(rig.state.signal.aspect[0] == 3 && rig.state.permitted > 0.0f && rig.state.kzh_stand == 0, "the signal opened (Ж): let go" + permitted(rig));
+    }
+    {
+        // On the move: 60, as before; stopping: 0.
+        Rig rig;
+        rig.speed = 10.0f;
+        rig.signals = {KlubSignal{.distance = 3000.0f, .aspect = {1, 0, 0, 0}, .flags = 1}};
+        rig.run(6.0f);
+        check(near(rig.state.permitted, 60.0) && why(rig) == KlubWhy::red_yellow, "КЖ without the ЭК on the move: 60" + permitted(rig));
+        rig.speed = 0.0f;
+        rig.step();
+        check(rig.state.permitted == 0.0f, "stopped: 0" + permitted(rig));
+    }
+    {
+        // A track entered the map has: the ЭК's curve to the signal (500 m: 40).
+        Rig rig;
+        rig.signals = {kzh};
+        rig.run(6.0f);
+        rig.track(1);
+        rig.run(0.1f);
+        check(klub_ek(rig.state) && near(rig.state.permitted, 40.0, 0.1), "a track entered: the ЭК's curve, 40" + permitted(rig));
+        // One the map has nothing for: let go all the same, КЖ's 60.
+        Rig off;
+        off.signals = {kzh};
+        off.ek = {.given = true, .matched = false};
+        off.run(6.0f);
+        check(off.state.permitted == 0.0f, "без ЭК: 0" + permitted(off));
+        off.track(7);
+        off.run(0.1f);
+        check(!klub_ek(off.state) && off.state.kzh_stand == 2 && near(off.state.permitted, 60.0), "a track the map has not: let go, 60" + permitted(off));
+    }
+    {
+        // The ВК standing: 20.
+        Rig rig;
+        rig.signals = {kzh};
+        rig.run(6.0f);
+        rig.press(KlubKey::vk);
+        rig.run(0.1f);
+        check(near(rig.state.permitted, 20.0) && why(rig) == KlubWhy::button_20, "the ВК: 20" + permitted(rig));
+    }
+    {
+        // Brakes.dll's rules: 60.
+        klub_real_rules() = false;
+        Rig rig;
+        rig.signals = {kzh};
+        rig.run(6.0f);
+        check(near(rig.state.permitted, 60.0), "Brakes.dll's rules: 60 standing" + permitted(rig));
+        klub_real_rules() = true;
+    }
+}
+
+// Б after Ж (testers 2026-12-21): no code told the КЛУБ the signal ahead is
+// open, so it has a stop curve, open or not: in the ЭК mode to the signal
+// (0.08 km/h a metre, 10 at least), without the ЭК as at КЖ (60 at most, 20
+// towards the end of KLUB_BLUCH). К280 or the keypad's ОТПР lifts it until
+// the signal is passed or a code comes. Б after З has none.
+void test_white_after_yellow() {
+    const auto why = [](const Rig& rig) { return static_cast<KlubWhy>(rig.state.why); };
+    const auto permitted = [](const Rig& rig) { return " (permitted " + std::to_string(rig.state.permitted) + ")"; };
+    // A signal `metres` ahead without codes (a track not coded), another past it.
+    const auto uncoded = [](const float metres) {
+        return std::vector<KlubSignal>{KlubSignal{.distance = metres, .aspect = {8, 0, 0, 0}, .flags = 1},
+                                       KlubSignal{.distance = metres + 1500.0f, .aspect = {8, 0, 0, 0}, .flags = 1}};
+    };
+    const auto after_yellow = [&](Rig& rig, const float metres) {
+        rig.signals = {KlubSignal{.distance = 1500.0f, .aspect = {3, 0, 0, 0}, .flags = 1}};
+        rig.run(6.0f);
+        rig.signals = uncoded(metres);
+        rig.run(6.0f);
+    };
+    {
+        Rig rig;
+        rig.track(1);
+        after_yellow(rig, 300.0f);
+        check(rig.state.signal.aspect[0] == 2 && rig.state.after_yellow && near(rig.state.permitted, 24.0, 0.05) &&
+                  why(rig) == KlubWhy::curve_white_after_yellow,
+              "Б after Ж, the ЭК: the stop curve to the signal, 24 at 300 m" + permitted(rig));
+        rig.signals = uncoded(100.0f);
+        rig.step();
+        check(near(rig.state.permitted, 10.0, 0.05), "10 at least" + permitted(rig));
+        // К280: lifted (Б's own start speed, 43 standing).
+        command(rig, 280);
+        rig.run(0.6f);
+        check(rig.state.k280 && near(rig.state.permitted, 43.0, 0.05), "К280: no stop curve, Б's 43" + permitted(rig));
+        // Past the signal, no code yet: К280 over, the next one's curve.
+        rig.signals = {KlubSignal{.distance = 1.0f, .aspect = {8, 0, 0, 0}, .flags = 1},
+                       KlubSignal{.distance = 301.0f, .aspect = {8, 0, 0, 0}, .flags = 1}};
+        rig.step();
+        rig.signals = {KlubSignal{.distance = 300.0f, .aspect = {8, 0, 0, 0}, .flags = 1}};
+        rig.step();
+        check(!rig.state.k280 && near(rig.state.permitted, 24.0, 0.05), "past it, still no code: К280 over, 24 to the next" + permitted(rig));
+        // A code: over.
+        rig.signals = {KlubSignal{.distance = 1500.0f, .aspect = {7, 0, 0, 0}, .flags = 1}};
+        rig.run(6.0f);
+        check(!rig.state.after_yellow && rig.state.signal.aspect[0] == 7, "З: Б after Ж over");
+    }
+    {
+        // The keypad's ОТПР: the same.
+        Rig rig;
+        rig.track(1);
+        after_yellow(rig, 300.0f);
+        rig.sounds.clear();
+        rig.press(KlubKey::departure);
+        rig.run(0.6f);
+        check(rig.state.k280 && near(rig.state.permitted, 43.0, 0.05) && rig.heard(3199), "ОТПР: as К280, its tone" + permitted(rig));
+        // Not on Б after З: nothing to lift, no tone.
+        Rig green;
+        green.track(1);
+        green.signals = uncoded(300.0f);
+        green.run(6.0f);
+        green.sounds.clear();
+        green.press(KlubKey::departure);
+        check(!green.state.k280 && !green.heard(3199) && near(green.state.permitted, 43.0, 0.05), "Б after З: no curve, ОТПР does nothing" + permitted(green));
+    }
+    {
+        // Without the ЭК: 60 at most, 20 towards the end of KLUB_BLUCH
+        // (1000 m) run since Б came.
+        Rig rig;
+        after_yellow(rig, 3000.0f);
+        rig.speed = 15.0f;
+        rig.run(1.0f);
+        check(rig.state.permitted <= 60.01f && rig.state.after_yellow, "without the ЭК: 60 at most" + permitted(rig));
+        rig.run(54.0f); // some 825 m since Б
+        const double left = 1000.0 - rig.state.yellow_run;
+        check(near(rig.state.permitted, 20.0 + 0.08 * left, 0.5) && why(rig) == KlubWhy::white_after_yellow,
+              "without the ЭК: 20 + 0.08 a metre to the block's end" + permitted(rig));
+        rig.run(20.0f);
+        check(near(rig.state.permitted, 20.0, 0.05), "past the block's end: 20" + permitted(rig));
+        command(rig, 280);
+        rig.run(0.6f);
+        check(rig.state.k280 && rig.state.permitted > 40.0f, "К280: lifted" + permitted(rig));
+    }
+    {
+        // Brakes.dll's rules: none.
+        klub_real_rules() = false;
+        Rig rig;
+        rig.track(1);
+        after_yellow(rig, 300.0f);
+        check(!rig.state.after_yellow && near(rig.state.permitted, 43.0, 0.05), "Brakes.dll's rules: Б's 43" + permitted(rig));
+        klub_real_rules() = true;
     }
 }
 
@@ -1130,6 +1392,9 @@ int main() {
     test_shunting_mode();
     test_coupled_behind_a_train();
     test_red_beyond_short_block();
+    test_signal_beyond_taken_closed();
+    test_kzh_standing_without_ek();
+    test_white_after_yellow();
     test_acceleration_sign();
     test_arabic_numerals();
     if (failures) {

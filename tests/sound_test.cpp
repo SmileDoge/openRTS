@@ -6,11 +6,13 @@
 #include <numbers>
 #include <optional>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <string>
 #include <vector>
 
+#include <openrts/audio/announcer.hpp>
 #include <openrts/audio/audio_engine.hpp>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
@@ -25,6 +27,8 @@
 #include <openrts/formats/cab_description.hpp>
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/sound.hpp>
+
+#include "test_temp.hpp"
 
 namespace {
 
@@ -1148,6 +1152,58 @@ Tr_SMS ( ScalabiltyGroup ( 7 Streams ( 3
     check(sink.seeks.contains(late) && sink.seeks[late] == 20, "WithJump: not before the region's start");
 }
 
+// ReleaseLoopReleaseWithJump on a region with a long part after it, as the
+// 2ЭС4К's typhon (xES4k-cab.sms; Tifon.wav's region 0.12-0.48 s of 1.94 s,
+// then 1.46 s of horn and its decay; here [5, 25) of 100 frames): let go in
+// the region, (length - played) is past the region's end, so it goes on
+// from the region's end and the part after the loop plays whole (testers
+// 2026-12-20: the horn cut off at the release). Let go in its attack: the
+// last frames, as many as were played (RTS: a tap is short). A jump with a
+// Fade plays the rest once while it fades (RTS 0x4A8C00 case 6).
+void test_jump_long_release() {
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(
+Tr_SMS ( ScalabiltyGroup ( 7 Streams ( 2
+    Stream ( Triggers ( 2
+        Discrete_Trigger ( 8 TriggerActions ( 2 HaltPlayback ( ) StartLoopRelease ( 1 StartLoopRelease ( 1 File ( "tifon.wav" -1 ) ) ) ) )
+        Discrete_Trigger ( 9 ReleaseLoopReleaseWithJump ( ) ) ) )
+    Stream ( Triggers ( 2
+        Discrete_Trigger ( 52 StartLoopRelease ( 1 File ( "finalstop.wav" -1 ) Fade ( 1.0 ) ) )
+        Discrete_Trigger ( 53 ReleaseLoopReleaseWithJump ( Fade ( 0.5 ) ) ) ) ) ) ) ) )"));
+    auto horn = std::make_shared<audio::AudioClip>(*test_clip());
+    horn->loop_start = 5;
+    horn->loop_end = 25;
+    const std::shared_ptr<const audio::AudioClip> clip = horn;
+    audio::SoundInstance sound(script, script->groups.at(0), formats::SoundOwner::player_train,
+                               [&](const std::string&) { return clip; }, 5);
+    RecordingSink sink;
+    audio::SoundInputs inputs;
+    inputs.camera = audio::SoundCamera::cab;
+    inputs.at_listener = true;
+    const auto send = [&](const std::uint32_t code) {
+        inputs.discrete = std::span(&code, 1);
+        sound.update(0.05f, inputs, sink);
+        inputs.discrete = {};
+    };
+    // The horn held and let go at `cursor`: where it goes on from (none: no seek).
+    const auto blow = [&](const std::uint32_t on, const std::uint32_t off, const std::uint64_t cursor) {
+        sink.advance();
+        send(on);
+        const auto id = sink.next - 1;
+        check(sink.voices[id].playback == audio::VoicePlayback::loop_region, "the horn loops its region while held");
+        sink.cursors[id] = cursor;
+        send(off);
+        check(sink.voices[id].released && !sink.voices[id].stopped, "let go, the horn plays out");
+        const auto it = sink.seeks.find(id);
+        return it != sink.seeks.end() ? std::optional(it->second) : std::nullopt;
+    };
+    sound.update(0.05f, inputs, sink);
+    check(blow(8, 9, 15) == 25u, "WithJump in its region, (length - played) past its end: on from the region's end");
+    check(blow(8, 9, 5) == 25u, "WithJump at the region's start: on from the region's end");
+    check(blow(8, 9, 24) == 25u, "WithJump at the region's last frame: on from the region's end");
+    check(blow(8, 9, 3) == 97u, "WithJump in its attack: as much of the end as was played (a tap)");
+    check(blow(52, 53, 15) == 25u, "WithJump with a Fade: on from the region's end, played once (released)");
+}
+
 // Rooms and sound proofing (RTS 0x51434C, 0x5143DC): a ChS4t-like cab, two
 // cabins and the machine room between them.
 void test_rooms() {
@@ -1366,6 +1422,238 @@ void test_decoding() {
     const auto cue = audio::decode_clip(wav(1000, 300, 700, true));
     check(cue && cue->loop_start == 300 && cue->loop_end == 700, "cue points, sorted");
     check(!audio::decode_clip("not a sound file", &error) && !error.empty(), "garbage is rejected");
+}
+
+// Every kind of WAV a voice pack may bring (2026-12-20, testers: the САВПЭ's
+// announcements were not heard): PCM 8/16/24/32 bits, float 32/64, A-law,
+// µ-law, IMA and MS ADPCM, an MP3 inside a WAV, the chunks in odd orders, a
+// data size never filled in; what is not read says why.
+std::string le16(const std::uint16_t v) { return std::string(reinterpret_cast<const char*>(&v), 2); }
+std::string le32(const std::uint32_t v) { return std::string(reinterpret_cast<const char*>(&v), 4); }
+
+// A RIFF WAVE of these chunks in this order (odd ones padded); `data_size`:
+// what the data chunk's size says instead of its real one.
+std::string riff_wave(const std::vector<std::pair<std::string, std::string>>& chunks, const std::optional<std::uint32_t> data_size = {}) {
+    std::string body = "WAVE";
+    for (const auto& [id, bytes] : chunks) {
+        body += id + le32(id == "data" && data_size ? *data_size : static_cast<std::uint32_t>(bytes.size())) + bytes;
+        if (bytes.size() & 1) body += '\0';
+    }
+    return "RIFF" + le32(static_cast<std::uint32_t>(body.size())) + body;
+}
+
+std::string wav_format(const std::uint16_t tag, const std::uint16_t channels, const std::uint32_t rate, const std::uint16_t bits,
+                       const std::uint16_t block_align, const std::uint32_t byte_rate, const std::string& extra = {}, const bool with_size = false) {
+    std::string out = le16(tag) + le16(channels) + le32(rate) + le32(byte_rate) + le16(block_align) + le16(bits);
+    if (with_size || !extra.empty()) out += le16(static_cast<std::uint16_t>(extra.size())) + extra;
+    return out;
+}
+
+// G.711 (as the reference coder): a 16-bit sample in A-law and µ-law.
+std::uint8_t to_alaw(int pcm) {
+    static const int ends[8] = {0x1F, 0x3F, 0x7F, 0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF};
+    pcm >>= 3;
+    int mask = 0xD5;
+    if (pcm < 0) {
+        mask = 0x55;
+        pcm = -pcm - 1;
+    }
+    int seg = 0;
+    while (seg < 8 && pcm > ends[seg]) ++seg;
+    if (seg >= 8) return static_cast<std::uint8_t>(0x7F ^ mask);
+    int value = seg << 4;
+    value |= seg < 2 ? (pcm >> 1) & 0xF : (pcm >> seg) & 0xF;
+    return static_cast<std::uint8_t>(value ^ mask);
+}
+std::uint8_t to_ulaw(int pcm) {
+    static const int ends[8] = {0x3F, 0x7F, 0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF, 0x1FFF};
+    pcm >>= 2;
+    int mask = 0xFF;
+    if (pcm < 0) {
+        pcm = -pcm;
+        mask = 0x7F;
+    }
+    pcm = (std::min)(pcm, 8159) + (0x84 >> 2);
+    int seg = 0;
+    while (seg < 8 && pcm > ends[seg]) ++seg;
+    if (seg >= 8) return static_cast<std::uint8_t>(0x7F ^ mask);
+    return static_cast<std::uint8_t>(((seg << 4) | ((pcm >> (seg + 1)) & 0xF)) ^ mask);
+}
+
+void test_wav_kinds() {
+    constexpr std::uint32_t rate = 22050, frames = 2205;
+    std::vector<double> tone(frames);
+    for (std::uint32_t i = 0; i < frames; ++i) tone[i] = 0.5 * std::sin(2.0 * std::numbers::pi * 440.0 * i / rate);
+    const auto peak_of = [](const std::shared_ptr<const audio::AudioClip>& clip) {
+        float peak = 0.0f;
+        if (clip)
+            for (const float s : clip->samples) peak = (std::max)(peak, std::abs(s));
+        return peak;
+    };
+    struct Kind {
+        const char* name;
+        std::uint16_t tag, bits, bytes;
+    };
+    for (const Kind kind : {Kind{"PCM 8 bits", 1, 8, 1}, Kind{"PCM 16 bits", 1, 16, 2}, Kind{"PCM 24 bits", 1, 24, 3}, Kind{"PCM 32 bits", 1, 32, 4},
+                            Kind{"float 32 bits", 3, 32, 4}, Kind{"float 64 bits", 3, 64, 8}, Kind{"A-law", 6, 8, 1}, Kind{"µ-law", 7, 8, 1}}) {
+        std::string data;
+        for (const double s : tone) {
+            const auto i16 = static_cast<int>(std::lround(s * 32767.0));
+            if (kind.tag == 6) data += static_cast<char>(to_alaw(i16));
+            else if (kind.tag == 7) data += static_cast<char>(to_ulaw(i16));
+            else if (kind.tag == 3 && kind.bits == 32) {
+                const auto f = static_cast<float>(s);
+                data.append(reinterpret_cast<const char*>(&f), 4);
+            } else if (kind.tag == 3) {
+                data.append(reinterpret_cast<const char*>(&s), 8);
+            } else if (kind.bits == 8) {
+                data += static_cast<char>(static_cast<std::uint8_t>(128 + std::lround(s * 127.0)));
+            } else {
+                const auto v = static_cast<std::int32_t>(std::llround(s * ((1ll << (kind.bits - 1)) - 1)));
+                data.append(reinterpret_cast<const char*>(&v), kind.bytes);
+            }
+        }
+        const auto format = wav_format(kind.tag, 1, rate, kind.bits, kind.bytes, rate * kind.bytes, {}, kind.tag != 1);
+        std::string error;
+        const auto clip = audio::decode_clip(riff_wave({{"fmt ", format}, {"data", data}}), &error);
+        const bool ok = clip && clip->frames == frames && clip->sample_rate == rate && std::abs(peak_of(clip) - 0.5f) < 0.03f;
+        if (!ok) std::cerr << "  " << kind.name << ": " << (clip ? std::to_string(clip->frames) + " frames, peak " + std::to_string(peak_of(clip)) : error) << '\n';
+        check(ok, "a WAV of every PCM, float and G.711 kind decodes, its tone as written");
+    }
+    // The PCM 16 tone as other writers lay it out.
+    std::string pcm16;
+    for (const double s : tone) {
+        const auto v = static_cast<std::int16_t>(std::lround(s * 32767.0));
+        pcm16.append(reinterpret_cast<const char*>(&v), 2);
+    }
+    const auto format16 = wav_format(1, 1, rate, 16, 2, rate * 2);
+    std::string info = "INFOISFT" + le32(5) + std::string("Audio", 5);
+    const auto list_first = audio::decode_clip(riff_wave({{"LIST", info}, {"fmt ", format16}, {"data", pcm16}}));
+    check(list_first && list_first->frames == frames, "a LIST (odd size, padded) before the format");
+    const auto data_first = audio::decode_clip(riff_wave({{"data", pcm16}, {"fmt ", format16}}));
+    check(data_first && data_first->frames == frames, "the data before the format");
+    const auto unfilled = audio::decode_clip(riff_wave({{"fmt ", format16}, {"data", pcm16}}, 0u));
+    check(unfilled && unfilled->frames == frames, "a data size left 0: the rest of the file");
+    const auto oversize = audio::decode_clip(riff_wave({{"fmt ", format16}, {"data", pcm16}}, 0xFFFFFFFFu));
+    check(oversize && oversize->frames == frames, "a data size past the end: the rest of the file");
+    // WAVE_FORMAT_EXTENSIBLE, PCM inside.
+    const std::string guid_pcm("\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xAA\x00\x38\x9B\x71", 16);
+    const auto extensible = audio::decode_clip(riff_wave({{"fmt ", wav_format(0xFFFE, 1, rate, 16, 2, rate * 2, le16(16) + le32(4) + guid_pcm)}, {"data", pcm16}}));
+    check(extensible && extensible->frames == frames && std::abs(peak_of(extensible) - 0.5f) < 0.01f, "WAVE_FORMAT_EXTENSIBLE with PCM");
+    // IMA ADPCM: blocks of 256 bytes, 505 samples, each block starting at
+    // 8000, its nibbles 0 (a level of 8000 / 32768 all along).
+    {
+        std::string blocks;
+        for (int b = 0; b < 4; ++b) blocks += le16(8000) + std::string("\0\0", 2) + std::string(252, '\0');
+        const auto clip = audio::decode_clip(riff_wave({{"fmt ", wav_format(0x11, 1, 8000, 4, 256, 4055, le16(505))}, {"fact", le32(4 * 505)}, {"data", blocks}}));
+        check(clip && clip->frames == 4 * 505 && std::abs(peak_of(clip) - 8000.0f / 32768.0f) < 0.01f, "IMA ADPCM decodes");
+    }
+    // MS ADPCM: the same level, its seven coefficients.
+    {
+        std::string extra = le16(500) + le16(7);
+        const std::pair<int, int> coefficients[] = {{256, 0}, {512, -256}, {0, 0}, {192, 64}, {240, 0}, {460, -208}, {392, -232}};
+        for (const auto& [a, b] : coefficients) extra += le16(static_cast<std::uint16_t>(a)) + le16(static_cast<std::uint16_t>(b));
+        std::string blocks;
+        for (int b = 0; b < 4; ++b) blocks += std::string("\0", 1) + le16(16) + le16(8000) + le16(8000) + std::string(249, '\0');
+        const auto clip = audio::decode_clip(riff_wave({{"fmt ", wav_format(2, 1, 8000, 4, 256, 4096, extra)}, {"fact", le32(4 * 500)}, {"data", blocks}}));
+        check(clip && clip->frames == 4 * 500 && std::abs(peak_of(clip) - 8000.0f / 32768.0f) < 0.01f, "MS ADPCM decodes");
+    }
+    // An MP3 inside a WAV (format 0x0055): MPEG-1 layer III frames, 128
+    // kbit/s, 44.1 kHz, mono, silent (417 bytes each).
+    {
+        std::string mp3;
+        for (int f = 0; f < 12; ++f) mp3 += std::string("\xFF\xFB\x90\xC4", 4) + std::string(413, '\0');
+        const std::string extra = le16(1) + le32(2) + le16(417) + le16(1) + le16(1393);
+        std::string error;
+        const auto clip = audio::decode_clip(riff_wave({{"fmt ", wav_format(0x55, 1, 44100, 0, 1, 16000, extra)}, {"fact", le32(12 * 1152)}, {"data", mp3}}), &error);
+        if (!clip) std::cerr << "  MP3 in a WAV: " << error << '\n';
+        check(clip && clip->sample_rate == 44100 && clip->channels == 1 && clip->frames >= 10 * 1152, "an MP3 inside a WAV decodes by its MP3 data");
+    }
+    // What is not read says why.
+    std::string error;
+    check(!audio::decode_clip(riff_wave({{"fmt ", wav_format(0x31, 1, 8000, 0, 65, 1625, le16(320))}, {"data", std::string(650, '\x55')}}), &error) &&
+              error.find("0x0031") != std::string::npos,
+          "a WAV of a format not read (GSM 6.10) names its format");
+    error.clear();
+    check(!audio::decode_clip(riff_wave({{"LIST", info}, {"data", pcm16}}), &error) && !error.empty(), "a WAV without its format says so");
+    error.clear();
+    check(!audio::decode_clip(riff_wave({{"fmt ", format16}}), &error) && !error.empty(), "a WAV without data says so");
+    error.clear();
+    check(!audio::decode_clip(riff_wave({{"fmt ", wav_format(1, 1, rate, 12, 2, rate * 2)}, {"data", pcm16}}), &error) && !error.empty(),
+          "a PCM WAV of 12 bits says so");
+    error.clear();
+    check(!audio::decode_clip("", &error) && !error.empty(), "an empty file says so");
+}
+
+// The announcer (the САВПЭ's voice): a voice played without its volume
+// set is silent (the cause of the testers' silence, 2026-12-20); the
+// announcer's files reach the mixer at full volume and are heard in its
+// output; what it cannot say it tells once a file.
+void test_announcer() {
+    const auto folder = openrts::tests::test_temp_folder("openrts-announcer-test");
+    std::error_code fs_error;
+    std::filesystem::remove_all(folder, fs_error);
+    std::filesystem::create_directories(folder / "SAVPE", fs_error);
+    const auto write = [&](const char* name, const std::string& bytes) {
+        std::ofstream out(folder / "SAVPE" / name, std::ios::binary);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    };
+    constexpr std::uint32_t rate = 22050;
+    std::string tone, silence;
+    for (std::uint32_t i = 0; i < rate / 2; ++i) {
+        const auto v = static_cast<std::int16_t>(std::lround(16383.0 * std::sin(2.0 * std::numbers::pi * 440.0 * i / rate)));
+        tone.append(reinterpret_cast<const char*>(&v), 2);
+        silence.append(2, '\0');
+    }
+    const auto format16 = wav_format(1, 1, rate, 16, 2, rate * 2);
+    write("tone.wav", riff_wave({{"fmt ", format16}, {"data", tone}}));
+    write("silent.wav", riff_wave({{"fmt ", format16}, {"data", silence}}));
+    write("broken.wav", riff_wave({{"data", tone}}));
+    auto vfs = std::make_shared<core::Vfs>();
+    vfs->mount_directory(folder);
+    vfs->build_index();
+    audio::SoundBank bank(vfs);
+    const auto path = [](const char* name) { return *core::VirtualPath::parse(std::string("SAVPE/") + name); };
+
+    audio::AudioEngine engine({.device = false, .channels = 2, .sample_rate = 22050});
+    check(engine.ok(), "announcer: an offline engine");
+    // The silence's cause: a voice not given its volume plays at 0.
+    const auto clip = bank.get(path("tone.wav"));
+    const auto bare = engine.play(clip, audio::VoicePlayback::once, audio::VoiceSpace::flat);
+    engine.advance(0.1);
+    check(bare && engine.voice_volume(bare) == 0.0f && engine.output_level().peak < 1e-6f, "a voice not given its volume is silent");
+    engine.stop(bare);
+    engine.release(bare);
+
+    audio::Announcer announcer;
+    announcer.say({path("tone.wav"), path("broken.wav"), path("silent.wav"), path("missing.wav")});
+    announcer.update(engine, bank);
+    check(announcer.started() == 1 && announcer.busy() && std::abs(announcer.last_started().mixed - 1.0f) < 1e-4f && announcer.last_started().peak > 0.45f,
+          "the first file started at full volume in the mixer");
+    engine.advance(0.1);
+    check(engine.output_level().rms > 0.1f && engine.output_level().peak > 0.3f, "it is heard in the mixer's output");
+    // Its end: the next ones, the broken told, the silent played and told.
+    for (int i = 0; i < 6; ++i) {
+        engine.advance(0.1);
+        announcer.update(engine, bank);
+    }
+    auto problems = announcer.take_problems();
+    check(announcer.started() == 2 && announcer.last_started().file.str().find("silent") != std::string::npos, "on to the silent file");
+    for (int i = 0; i < 8; ++i) {
+        engine.advance(0.1);
+        announcer.update(engine, bank);
+    }
+    for (auto& p : announcer.take_problems()) problems.push_back(std::move(p));
+    const auto told = [&](const char* name) {
+        return std::count_if(problems.begin(), problems.end(), [&](const std::string& p) { return p.find(name) != std::string::npos; });
+    };
+    check(problems.size() == 3 && told("broken.wav") == 1 && told("silent.wav") == 1 && told("missing.wav") == 1 && announcer.failed() == 2 &&
+              !announcer.busy(),
+          "the broken, the silent and the missing file told, one line each");
+    announcer.say({path("broken.wav")});
+    announcer.update(engine, bank);
+    check(announcer.take_problems().empty() && announcer.failed() == 3, "a file told once");
+    std::filesystem::remove_all(folder, fs_error);
 }
 
 // The real mixer, offline: a looping clip is audible, and a source to the
@@ -1726,6 +2014,61 @@ void test_content_chs4t_compressor(const std::filesystem::path& root) {
     }
 }
 
+// The 2ЭС4К's typhon in the cab (mdd_2ES4k-Alias xES4k-cab.sms: 8 HaltPlayback
+// and StartLoopRelease of Tifon.wav, 9 ReleaseLoopReleaseWithJump; 8 and 9
+// come as the horn, on Space, goes on and off). Tifon.wav's
+// smpl loop is frames 5904-23183 of 93292, then 1.46 s of horn and its
+// decay. Held past its attack and let go, it goes on from the loop's end
+// (testers 2026-12-20: it cut off, the jump landing in the file's last half
+// second, 13-20 dB under the horn).
+void test_content_2es4k_horn(const std::filesystem::path& root) {
+    core::Vfs vfs;
+    core::mount_installation(vfs, root, core::load_installation_config(root));
+    const auto path = core::VirtualPath::parse("TRAINS/TRAINSET/mdd_2ES4k-Alias/Sound/xES4k-cab.sms");
+    if (!path || !vfs.exists(*path)) {
+        std::cout << "2es4k cab: not installed, skipped\n";
+        return;
+    }
+    auto script = std::make_shared<formats::SoundScript>(formats::load_sound_script(vfs, *path));
+    const auto* group = script->select_group(formats::SoundOwner::player_train);
+    check(script->ok() && group != nullptr, "2es4k cab: the script parses");
+    if (!group) return;
+    std::shared_ptr<const audio::AudioClip> horn;
+    audio::SoundInstance sound(script, *group, formats::SoundOwner::player_train,
+                               [&](const std::string& name) -> std::shared_ptr<const audio::AudioClip> {
+                                   if (core::fold_case(name) != "tifon.wav") return test_clip(1000);
+                                   if (!horn) {
+                                       const auto file = audio::find_sound_file(vfs, *path, name);
+                                       horn = file ? audio::load_clip(vfs, *file) : nullptr;
+                                   }
+                                   return horn;
+                               }, 7);
+    RecordingSink sink;
+    audio::SoundInputs inputs;
+    inputs.camera = audio::SoundCamera::cab;
+    inputs.at_listener = true;
+    inputs[SoundVariable::distance] = 0;
+    const auto send = [&](const std::uint32_t code) {
+        inputs.discrete = std::span(&code, 1);
+        sound.update(0.05f, inputs, sink);
+        inputs.discrete = {};
+    };
+    sound.update(0.05f, inputs, sink);
+    send(8);
+    check(horn && horn->frames == 93292 && horn->loop_start == 5904 && horn->loop_end == 23184,
+          "2es4k: Tifon.wav, its smpl loop 5904-23183 of 93292 frames");
+    if (!horn) return;
+    std::optional<audio::VoiceId> id;
+    for (const auto& [v, voice] : sink.voices)
+        if (voice.clip == horn && sink.playing(v)) id = v;
+    check(id && sink.voices[*id].playback == audio::VoicePlayback::loop_region, "2es4k: the horn loops its region while held");
+    if (!id) return;
+    sink.cursors[*id] = 15000; // in the loop
+    send(9);
+    check(sink.seeks.contains(*id) && sink.seeks[*id] == horn->loop_end && sink.voices[*id].released,
+          "2es4k: let go, the horn goes on from its loop's end to the end of the file");
+}
+
 // The VL80s cab's 3СЛ2М (mdd_VL80-Alias vl80s-cabr.sms, "Р А Б О Т А
 // 3 С Л 2 М"): sl2m.wav loops from Speed_Inc_Past 1.38, its stream at
 // Sources ( 2 10 11 ) the group lacks (it plays at its own volume). RTS
@@ -2049,6 +2392,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         test_content_ed9m_cab(argv[1]);
         test_content_chs4t_compressor(argv[1]);
+        test_content_2es4k_horn(argv[1]);
         test_content_3sl2m(argv[1]);
         if (failures == 0) std::cout << "sound content: all checks passed\n";
         return failures == 0 ? 0 : 1;
@@ -2075,9 +2419,12 @@ int main(int argc, char** argv) {
     test_world_fade();
     test_trigger_pairs();
     test_stream_rules();
+    test_jump_long_release();
     test_rooms();
     test_sources_and_window();
     test_decoding();
+    test_wav_kinds();
+    test_announcer();
     test_engine();
     test_mixer();
     test_doppler_and_echo();

@@ -55,8 +55,9 @@ constexpr const char* usage =
     "                      [--season spring|summer|autumn|winter] [--weather clear|snow|rain|storm] [--time HH:MM]\n"
     "                      [--no-admit] [--data <folder>] [--dispatcher-password <text>]\n"
     "                      [--discord-join] [--public-address <host:port>] [--max-players <n>] [--autosave <minutes>]\n"
-    "                      [--no-fast-positions] [--udp-positions] [--client-runs-trains] [--physical-air] [--no-voice] [--record-voice] [--run <seconds>] [--command \"<line>\"]... [--no-window]\n"
+    "                      [--no-fast-positions] [--udp-positions] [--client-runs-trains] [--physical-air] [--no-derail] [--no-voice] [--record-voice] [--run <seconds>] [--command \"<line>\"]... [--no-window]\n"
     "                      [--protocol 1|2] [--mod <id>]... [--no-mod-watch] [--mods-folder <folder>]\n"
+    "                      [--silence-limit <seconds>] [--packet-dump-keep <n>] [--proxy-protocol <address>[,<address>...]]\n"
     "                      [--native-modules] [--native-module <sha256>]...\n"
     "                      [--signalling-line <file>] [--signalling-no-trainer] [--signalling-route]\n"
     "  without --no-window (or --run) the server's window opens: its start form, then its map console;\n"
@@ -72,6 +73,9 @@ constexpr const char* usage =
     "                      v0.74.0; by default the server runs them, the players at the controls as its helpers\n"
     "  --physical-air       (experimental) the trains the server runs take the physical air: the pipe, the 395 and\n"
     "                      the cars' ВР 483, 292 and ЭВР 305 of parts (docs/pneumatics.md)\n"
+    "  --no-derail          no train the server runs comes off the rails (its own, TRAFFIC, nobody's cars), not on a\n"
+    "                      curve too fast nor at a hard hit: for routes whose limits do not match their curves; a train\n"
+    "                      a player's openRTS runs (--client-runs-trains) derails as before\n"
     "  --udp-positions      experimental: those positions by UDP (the same port number) where it gets through\n"
     "  --no-voice           no voice between openRTS players and dispatchers (the text chat stays)\n"
     "  --protocol 1|2       the network protocol: 2, openRTS's protocol v2 (openRTS v0.72.0 and newer; the default);\n"
@@ -79,7 +83,14 @@ constexpr const char* usage =
     "  --record-voice       each talk kept as an .opus file in <data>/voice_records/<the start>, with talks.csv\n"
     "  --packet-dump [file] every package in and out written from the start, into <data>/packet_dumps/<the start>.mpdump\n"
     "                      or that file (tools/mp-capture/mp_dump.py reads it; also the console's packets on|off)\n"
+    "  --packet-dump-keep <n>  past 4 GiB the dump goes on in a new file (<first>_2.mpdump, ...) and keeps the newest n\n"
+    "                      of its own, the oldest deleted (4 by default; 0: it stops at 4 GiB)\n"
+    "  --silence-limit <s> a player from whom nothing came so long is let go (45 s by default, 10 to 600); his TCP\n"
+    "                      silent 15 s while his UDP still comes: let go at once, his openRTS logs in again by itself\n"
     "                      (the talks' times); the players are told\n"
+    "  --proxy-protocol <addresses>  the server stands behind a TCP proxy that sends the PROXY header (version 1 or 2):\n"
+    "                      the players' own addresses are read from it, only on connections from these addresses\n"
+    "                      (the proxy's, by commas), and required from them; off by default (docs/server.md)\n"
     "  --mod <id>  a script mod the server runs (docs/mods-api.md): MODS_OPENRTS/<id> (a folder or <id>.zip)\n"
     "              or a pack with that id; each --mod one, loaded after those it depends on (console: mods)\n"
     "  --no-mod-watch  a script mod whose files change is not reloaded by itself (by default it is; console: mod watch)\n"
@@ -210,10 +221,14 @@ int main(int argc, char** argv) {
     bool udp_positions = false;
     bool server_runs_trains = true;
     bool physical_air = false;
+    bool derailment = true; // --no-derail: off
     bool voice = true;
     bool record_voice = false;
     bool packet_dump = false;
     fs::path packet_dump_file;
+    unsigned packet_dump_keep = 4; // --packet-dump-keep
+    double silence_limit = 45.0;   // --silence-limit
+    std::string proxy_protocol;    // --proxy-protocol
     std::string public_address;
     std::uint32_t max_players = 0;
     double autosave_minutes = 2.0;
@@ -260,6 +275,8 @@ int main(int argc, char** argv) {
             server_runs_trains = false;
         } else if (a == "--physical-air") {
             physical_air = true;
+        } else if (a == "--no-derail") {
+            derailment = false;
         } else if (a == "--no-voice") {
             voice = false;
         } else if (a == "--record-voice") {
@@ -270,6 +287,12 @@ int main(int argc, char** argv) {
                 const auto& text = args[++i];
                 packet_dump_file = fs::path(std::u8string(text.begin(), text.end()));
             }
+        } else if (a == "--packet-dump-keep" && has_value) {
+            packet_dump_keep = static_cast<unsigned>(std::clamp(std::stoi(args[++i]), 0, 1000));
+        } else if (a == "--proxy-protocol" && has_value) {
+            proxy_protocol = args[++i];
+        } else if (a == "--silence-limit" && has_value) {
+            silence_limit = std::clamp(std::stod(args[++i]), 10.0, 600.0);
         } else if (a == "--public-address" && has_value) {
             public_address = args[++i];
         } else if (a == "--autosave" && has_value) {
@@ -348,13 +371,15 @@ int main(int argc, char** argv) {
                                      .weather = weather, .time_of_day = time_of_day, .admit = admit,
                                      .dispatcher_password = dispatcher_password, .discord_join = discord_join,
                                      .public_address = public_address, .max_players = max_players,
-                                     .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains, .physical_air = physical_air,
+                                     .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains, .physical_air = physical_air, .derailment = derailment,
                                      .voice = voice, .record_voice = voice && record_voice, .autosave_minutes = autosave_minutes,
-                                     .packet_dump = packet_dump, .packet_dump_file = packet_dump_file, .protocol = protocol,
+                                     .packet_dump = packet_dump, .packet_dump_file = packet_dump_file,
+                                     .packet_dump_keep = packet_dump_keep, .silence_limit = silence_limit, .protocol = protocol,
                                      .mods = mods, .mods_watch = mods_watch, .mods_folder = mods_folder,
                                      .native_modules = native_modules, .native_files = native_files,
                                      .signalling_line = signalling_line, .signalling_trainer = signalling_trainer,
                                      .signalling_route = signalling_route};
+    settings.proxy_protocol = proxy_protocol;
     // The journal from the first line on, and the crash report into it
     // (server_log.hpp): testers 2026-12-12, the server fell with many players
     // and left no trace.
@@ -363,6 +388,7 @@ int main(int argc, char** argv) {
     }
     server::server_log(trf("openRTS server %s started: %s", core::version_text().c_str(), server::shown_command_line(args).c_str()));
     server::server_log(trf("this computer: %u processors; memory %s", std::thread::hardware_concurrency(), server::process_status().c_str()));
+    server::log_power_throttling();
     if (!crash_kind.empty()) crash_test(crash_kind);
 #ifdef OPENRTS_SERVER_WINDOW
     // The window (as rts_server.exe: its start form, then its map console),

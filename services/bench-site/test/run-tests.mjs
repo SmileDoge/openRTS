@@ -22,7 +22,7 @@ import { checkFormat, checkResult, cleanNick, Invalid, LIMITS } from '../src/val
 import { toUpload } from './to-upload.mjs';
 import { buildPage, graphScale } from '../src/pagedata.js';
 import { discordMessage, postToDiscord, webhookUrl } from '../src/discord.js';
-import { translator } from '../src/i18n.js';
+import { outOfFocusNoted, translator } from '../src/i18n.js';
 import { esc } from '../src/html.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -191,6 +191,19 @@ check(webhookUrl({ DISCORD_WEBHOOK: 'https://discord.com/api/webhooks/1/x' }) !=
 }
 check(esc('<script>"&\'') === '&lt;script&gt;&quot;&amp;&#39;', 'HTML escaping');
 check(translator('ru').num(12345.6, 1) === '12\u202f345,6' && translator('en').num(12345.6, 1) === '12,345.6', 'numbers in both languages');
+// The game's notes of a part (viewer/src/benchmark.cpp, gpu_busy.cpp): the
+// fixed ones and the numbers' ones in Russian, as they are in English.
+{
+    const ru = translator('ru');
+    const en = translator('en');
+    const focus = 'The window was out of focus for 12 s of 30 (1500 frames).';
+    check(ru.note(focus) === 'Окно было без фокуса 12 с из 30 (кадров: 1500).' && en.note(focus) === focus, 'the out-of-focus numbers in both languages');
+    check(ru.note('The window was out of focus in part of the measure: Windows may slow a window in the background.').startsWith('Часть замера окно было без фокуса'),
+        'the out-of-focus note in Russian');
+    check(ru.note('Other programs on the video card: 40 % on average, 90 % at most, 12 s of 30 above 15 %.').startsWith('Посторонняя нагрузка'),
+        'the other programs\' numbers in Russian');
+    check(outOfFocusNoted([focus]) && !outOfFocusNoted(['something else']), 'a part noted out of focus');
+}
 {
     let thrown = null;
     try {

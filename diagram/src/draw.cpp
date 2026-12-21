@@ -35,7 +35,7 @@ constexpr Named palette[] = {
     {"blocked", rgb(255, 150, 40)},       {"sw_lock", rgb(235, 50, 50)},         {"local", rgb(64, 214, 200)},
     {"preview", rgb(120, 226, 255)},      {"queued", rgb(40, 186, 255)},         {"candidate", rgb(130, 205, 255)},
     {"selected", rgb(90, 200, 255)},      {"nodata", rgb(232, 72, 220)},         {"joint", rgb(214, 218, 226)},
-    {"joint_foul", rgb(235, 60, 60)},     {"platform", rgb(34, 38, 46)},         {"lamp_red", rgb(255, 46, 46)},
+    {"joint_foul", rgb(235, 60, 60)},     {"platform", rgb(62, 70, 86)},         {"lamp_red", rgb(255, 46, 46)},
     {"lamp_yellow", rgb(255, 206, 40)},   {"lamp_green", rgb(40, 222, 100)},     {"lamp_white", rgb(228, 234, 255)},
     {"lamp_blue", rgb(64, 122, 255)},     {"lamp_off", rgb(54, 58, 64)},         {"pass", rgb(255, 140, 110)},
     {"freight", rgb(122, 176, 255)},      {"suburb", rgb(112, 226, 140)},        {"shunt", rgb(226, 226, 234)},
@@ -43,6 +43,7 @@ constexpr Named palette[] = {
     {"error", rgb(242, 84, 72)},          {"info", rgb(88, 164, 250)},           {"neutral", rgb(150, 154, 162)},
     {"callout", rgb(180, 132, 255)},      {"mast", rgb(150, 156, 166)},          {"label", rgb(214, 220, 230)},
     {"section_label", rgb(126, 134, 146)}, {"switch_number", rgb(190, 196, 206)}, {"stroke", rgb(226, 230, 236)},
+    {"platform_edge", rgb(176, 186, 204)},
 };
 
 ImU32 named(const std::string_view name) noexcept {
@@ -514,9 +515,16 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             const ImVec2 a = G(p.a);
             const ImVec2 b = G(p.b);
             const ImRect box{{std::min(a.x, b.x), std::min(a.y, b.y)}, {std::max(a.x, b.x), std::max(a.y, b.y)}};
+            // A bar seen at once, as a console's: a lighter fill than the
+            // band and a light outline, apart from the track's grey and the
+            // routes' and occupancy's colours (testers 2026-12-21: the dim
+            // box was «платформа для карликов»). Its text, a name of its
+            // own, only where it fits inside.
             list->AddRectFilled(box.Min, box.Max, named("platform"));
-            list->AddRect(box.Min, box.Max, mix(named("platform"), rgb(120, 130, 150), 0.25f));
-            if (box.GetHeight() >= 15.0f) text(list, f_small, box.GetCenter(), "mm", mix(named("track"), bg, 0.25f), p.text);
+            list->AddRect(box.Min, box.Max, named("platform_edge"), 0.0f, 0, std::max(1.0f, LW * 0.5f));
+            const ImVec2 size = f_small.font->CalcTextSizeA(f_small.size, FLT_MAX, 0.0f, p.text.data(), p.text.data() + p.text.size());
+            if (!p.text.empty() && box.GetHeight() >= size.y + 2.0f && box.GetWidth() >= size.x + 6.0f)
+                text(list, f_small, box.GetCenter(), "mm", named("label"), p.text);
         }
     }
     // Candidate tracks glow under the lines.

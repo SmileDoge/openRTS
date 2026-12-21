@@ -27,6 +27,7 @@
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/platform/power_throttling.hpp>
 #include <openrts/formats/activity.hpp>
 #include <openrts/formats/ace_file.hpp>
 #include <openrts/formats/environment.hpp>
@@ -179,7 +180,7 @@ struct ContentTarget {
 // extra mod-layer source), `--no-hot-reload`, `--consist <name>` and `--path <name>` (a train to drive, on a
 // route path start, or by Track control), `--track-control` (open the
 // Track control window at start), (
-// the route start), `--experimental`, `--backend auto|vulkan|dx12|opengl`, `--reshade-depth on|off`, `--situation <name|file>`, `--spawn cab|car|above`, `--realistic-air` (every train on the openRTS realistic air), `--physical-air` (the same with the pneumatics of parts, docs/pneumatics.md), `--no-vsync`, `--no-batching`, `--msaa 1|2|4|8` (default 4; 2 and 8 where the video card takes them, else 4), `--no-sound`, `--no-discord` (nothing in the Discord profile), `--sound-offline`, `--volume <0..1>` (default 0.5),
+// the route start), `--experimental`, `--experimental-auto` (the same, but on graphics built into the processor as RTS draws: the start menu's default the player never changed), `--backend auto|vulkan|dx12|opengl`, `--reshade-depth on|off`, `--situation <name|file>`, `--spawn cab|car|above`, `--realistic-air` (every train on the openRTS realistic air), `--physical-air` (the same with the pneumatics of parts, docs/pneumatics.md), `--no-derail` (no train of this single player run comes off the rails, over the remembered setting; a network game's server decides), `--no-vsync`, `--no-batching`, `--msaa 1|2|4|8` (default 4; 2 and 8 where the video card takes them, else 4), `--no-sound`, `--no-discord` (nothing in the Discord profile), `--sound-offline`, `--volume <0..1>` (default 0.5),
 // `--benchmark <scene> <file>` (with `--view`: the frames measured after the loading, the result written, the game closed; docs/benchmark.md),
 // `--benchmark-full` (with --benchmark: the RTS renderer, then the new one at each preset, one part each; the player's settings untouched),
 // `--benchmark-ab` (with --benchmark: the A/B run on High, a change a part; its part without MSAA in a second start, `--benchmark-ab-msaa`),
@@ -210,6 +211,10 @@ std::optional<openrts::net::LoginReply> login_server(openrts::net::RtsConnection
         std::cerr << trf("Server %s: %s", address.c_str(), login.error.c_str());
 
         std::string why = "unreachable";
+        // The server took the connection and said nothing, twice: not "not
+        // there", not "another version" (2026-12-20: taken for an RTS
+        // server before, its login then refused as another version).
+        if (login.no_answer) why = "no-answer";
         switch (login.refused) {
         case 0: break;
         case 0x4701: std::cerr << tr(" (the nickname is in use)"); why = "refused nick"; break;
@@ -220,13 +225,18 @@ std::optional<openrts::net::LoginReply> login_server(openrts::net::RtsConnection
             break;
         case 0x4707: std::cerr << tr(" (a wrong dispatcher password)"); why = "refused password"; break;
         case 0x4705:
-            // A v2 server names the revisions it speaks; RTS's, its protocol 101.
+            // A v2 server names the revisions it speaks; RTS's, its protocol
+            // 101; a v2 server refuses RTS's login as such.
             if (login.refusal) {
                 std::cerr << trf(" (the server speaks protocol 2 revisions %u to %u)", login.refusal->oldest, login.refusal->newest);
+                why = "refused revision";
+            } else if (login.rts_on_v2) {
+                std::cerr << tr(" (the server speaks openRTS's protocol 2 alone)");
+                why = "refused rts-on-v2";
             } else {
                 std::cerr << tr(" (not protocol 101)");
+                why = "refused version";
             }
-            why = "refused version";
             break;
         default: {
             std::cerr << trf(" (code 0x%x)", static_cast<unsigned>(login.refused));
@@ -287,7 +297,22 @@ std::optional<openrts::net::Bytes> wait_for_world(openrts::net::RtsConnection& c
             }
             if (package.id == net::id(net::Package::server_down)) {
                 std::cerr << trf("Server %s closed the connection", address.c_str()) << std::endl;
-                report_status("closed");
+                // Why, when it said (2026-12-19: a player waiting for a train
+                // saw only "closed" when his nick logged in again elsewhere).
+                const auto bye = connection.bye();
+                const char* why = "";
+                if (bye) {
+                    switch (bye->reason) {
+                    case net::v2::ByeReason::taken_over: why = " taken-over"; break;
+                    case net::v2::ByeReason::kicked: why = " kicked"; break;
+                    case net::v2::ByeReason::server_stops: why = " stops"; break;
+                    case net::v2::ByeReason::timed_out: why = " timed-out"; break;
+                    case net::v2::ByeReason::flooding: why = " flooding"; break;
+                    default: break;
+                    }
+                    if (!bye->text.empty()) std::cerr << trf("the server's reason: %s", bye->text.c_str()) << std::endl;
+                }
+                report_status(std::string("closed") + why);
                 return std::nullopt;
             }
             // The chat's lines while waiting (its history, the dispatcher's
@@ -374,6 +399,8 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     // log's lines from here on are in it.
     openrts::viewer::set_ui_language(openrts::viewer::remembered("language").value_or("ru") == "en" ? openrts::viewer::UiLanguage::english
                                                                                                      : openrts::viewer::UiLanguage::russian);
+    // Never slowed by Windows with the window behind another (power_throttling.hpp).
+    if (const auto line = openrts::platform::never_throttle_line(); !line.empty()) std::cout << line << std::endl;
     openrts::viewer::WindowOptions options;
     // The volume last set (viewer panel or the start menu); --volume overrides it.
     if (const auto volume = openrts::viewer::remembered("volume")) {
@@ -428,6 +455,7 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     int start_view = 0;              // --spawn
     bool realistic_air = false;      // --realistic-air
     bool physical_air = false;       // --physical-air
+    bool no_derail = false;          // --no-derail
     std::string save_situation;      // --save-situation
     std::filesystem::path mp_snapshot; // --mp-snapshot
     std::string mp_connect;          // --mp-connect host:port
@@ -581,10 +609,14 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             mp_snapshot = std::filesystem::path(std::u8string(value.begin(), value.end()));
         } else if (flags[i] == "--save-situation" && has_value) {
             save_situation = std::string(flags[++i]);
-        } else if (flags[i] == "--realistic-air" || flags[i] == "--physical-air") {
+        } else if (flags[i] == "--realistic-air" || flags[i] == "--physical-air" || flags[i] == "--no-derail") {
             // One branch: the chain is at the compiler's nesting limit.
-            realistic_air = true;
-            if (flags[i] == "--physical-air") physical_air = true;
+            if (flags[i] == "--no-derail") {
+                no_derail = true;
+            } else {
+                realistic_air = true;
+                if (flags[i] == "--physical-air") physical_air = true;
+            }
         } else if (flags[i] == "--spawn" && has_value) {
             const auto value = std::string(flags[++i]);
             start_view = value == "cab" ? 1 : value == "car" ? 2 : value == "above" ? 3 : 0;
@@ -850,8 +882,10 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         } else if (flags[i] == "--effects-later" && i + 2 < flags.size()) {
             const double seconds = std::atof(std::string(flags[++i]).c_str());
             options.effects_later = std::pair{seconds, std::string(flags[++i])};
-        } else if (flags[i] == "--experimental") {
+        } else if (flags[i] == "--experimental" || flags[i] == "--experimental-auto") {
+            // One branch for both: the chain is at MSVC's nesting limit.
             options.shading = openrts::renderer::ShadingPath::experimental;
+            options.shading_auto = flags[i] == "--experimental-auto";
         } else if (flags[i] == "--time" && has_value) {
             options.time_of_day = openrts::formats::parse_time_of_day(std::string(flags[++i]));
             time_given = true;
@@ -1034,6 +1068,13 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
                                              : openrts::core::InstallationConfig{};
     if (target->installation) {
         openrts::core::mount_installation(*vfs, target->root, config);
+        // Mods lying in MODS_OPENRTS but not on (testers 2026-12-21: own
+        // САВПЭ voices in a mod never read, nothing told).
+        if (const auto unused = openrts::core::unlisted_mods(target->root, config); !unused.empty()) {
+            std::string names;
+            for (const auto& name : unused) names += (names.empty() ? "" : ", ") + name;
+            std::cout << trf("MODS_OPENRTS: not in openrts.ini's [Mods], so not used: %s", names.c_str()) << '\n';
+        }
     } else {
         vfs->mount_directory(target->root, {.layer = openrts::core::VfsLayer::folder});
     }
@@ -1112,8 +1153,12 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
                      stats.files)
               << '\n';
     // MVer = 1 in RTS's registry key (core/installation.hpp): only told, not
-    // set; the check is the content's own.
-    if (openrts::core::registry_mver() == false) std::cout << tr("RTS's registry key has no MVer = 1: some trains' DLLs then cut traction, keep the main breaker off or stop the diesel. That is their content's own check, and openRTS does not change it: start the game once from the launcher of the build those trains came with.") << '\n';
+    // set; the check is the content's own. No key at all (an install from
+    // packs, RTS never installed: testers 2026-12-21, an ЭД9М without
+    // traction) is told too.
+#ifdef _WIN32
+    if (openrts::core::registry_mver() != true) std::cout << tr("Windows's registry has no MVer = 1 in RTS's key (or no such key at all, where RTS was never installed): some trains' DLLs then cut traction, keep the main breaker off or stop the diesel. That is their content's own check, and openRTS does not change it: start the game once from the launcher of the build those trains came with.") << '\n';
+#endif
     for (const auto& source : vfs->sources()) {
         // The layer's name as the log's language has it.
         const char* layer = openrts::core::to_string(source.layer);
@@ -1216,9 +1261,9 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
     const openrts::viewer::SceneContent content{
         .vfs = vfs, .watching = watching, .consist = consist, .path = train_path, .track_control = track_control,
         .start_state = start_state, .start_chocks = start_chocks, .situation = situation, .start_view = start_view, .realistic_air = realistic_air,
-        .physical_air = physical_air,
+        .physical_air = physical_air, .no_derail = no_derail,
         .save_situation = save_situation, .root = target->root, .snapshot = snapshot, .connection = connection,
-        .server_address = mp_connect,
+        .server_address = mp_connect, .server_nick = mp_nick, .server_password = mp_password,
         .early = std::move(early), .console = mp_console, .activity = activity, .activity_folder = activity_folder,
         .load_game = load_game, .activity_name = activity_name};
     auto loaded = mode == "--shape" ? openrts::viewer::load_shape_scene(content, target->path)

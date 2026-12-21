@@ -238,6 +238,21 @@ flashing when the next signal is open; invitation; shunting white and
 blue; two greens on an exit onto a branch; white alone onto a branch
 without block (the 2026-11-19 notes, checked against ИСИ).
 
+Route-dividing signals (testers, 2026-12-21, Krasnodar-1, where tracks 1,
+2, 3 and 4 are split into parts А and Б):
+- a train route through the dividing signal onto the far part (ЧМ2 past
+  НМ4АП onto 4А): the dividing signal ЧМ4БП shows **blue** (it is not
+  opened as a train signal), the route signal before it (ЧМ2) **two
+  yellows**;
+- a reception up to the dividing signal (ЧМ2 onto 4Б): the route signal
+  before it shows three yellows (the route database names these routes
+  «… [три желтых]»);
+- a route from the dividing signal itself, set later to carry the train
+  on (ЧМ4БП past НМ4АП onto 4А, after a reception onto 4Б): it shows
+  **one yellow**.
+Kuban's RTS scripts give flashing yellow or blue in the first case,
+depending on the switch beyond the next signal; the RTS tier keeps them.
+
 **Luau:** a rules module may be Luau (a pure function, no writes to the
 world, a time budget), for other countries. The CIS module is C++ with
 tables. The automation (a dispatcher algorithm, an LLM on top) is a

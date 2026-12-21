@@ -494,6 +494,9 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     }
     if (dt > 0.0f && s.last_pipe >= 0.0f) s.pipe_rise += ((air.pipe - s.last_pipe) / dt - s.pipe_rise) * std::min(1.0f, dt);
     s.last_pipe = air.pipe;
+    if (dt > 0.0f && s.last_cylinder >= 0.0f)
+        s.cylinder_rate += ((air.cylinder - s.last_cylinder) / dt - s.cylinder_rate) * (std::min)(1.0f, dt / 0.1f);
+    s.last_cylinder = air.cylinder;
     out.lamp_pipe = s.sensor418 || (c.sensor418 && air.distributor_known && air.other_sections_418 && !ep_on);
 
     // The air sounds (docs/reverse/brakes-dll.md §7): a
@@ -573,12 +576,26 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     // applies in VI once the pipe is under 0.1: its 134 then); the handle's
     // VI applies it, its 134 too. This car's own (BR_MODE 1: its train DLL's
     // requests too; each car's Brakes.dll sounds its own).
+    // Both go by the air in this car's cylinder, not by the command alone
+    // (testers 2026-12-21: with no air in the train, the cocks and the 367
+    // shut, the ЭР9Т's ЭПТ sounded its apply and release at every move of
+    // the handle; RTS's does not): the apply while the cylinder fills, the
+    // release, once the ЭПТ lets go of a level it had, while it empties. A
+    // train with its ЗР empty, or nothing coming through to the cylinder,
+    // is silent; with air the sounds come as before, the release lasting
+    // until the cylinder is let out (the realistic air's 305 lets it out
+    // slower than the level falls). Its power off stops the apply too.
     {
         const float level = c.multiple_unit ? s.ep_own : s.valve.ep_target;
         const bool applying = c.ep_on && out.ep_own_command == EpCommand::apply;
         const bool holding = c.ep_on && (applying || out.ep_own_command == EpCommand::hold);
-        sound(0x400, ep_demand && !holding && level > 0.05f, 122, c.sounds_130);
-        if (c.ep_on) sound(0x100, ep_demand && applying && level < 4.3f, 134, c.sounds_130);
+        // On over 0.05 atm/s, off under 0.02 (the realistic air's 305: some
+        // 1 atm/s filling, its release slowing towards the end).
+        const bool filling = s.cylinder_rate > ((s.sounds & 0x100u) ? 0.02f : 0.05f);
+        const bool emptying = air.cylinder > 0.05f && s.cylinder_rate < ((s.sounds & 0x400u) ? -0.02f : -0.05f);
+        const bool releasing = ep_demand && !holding && emptying;
+        sound(0x400, releasing && ((s.sounds & 0x400u) != 0 || level > 0.05f), 122, c.sounds_130);
+        sound(0x100, ep_demand && applying && level < 4.3f && filling, 134, c.sounds_130);
     }
     return out;
 }

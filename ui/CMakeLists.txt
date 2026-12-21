@@ -3,7 +3,8 @@
 add_library(openrts_ui STATIC
     src/fonts.cpp
     src/game_view.cpp
-    src/layout.cpp)
+    src/layout.cpp
+    src/weather_controls.cpp)
 openrts_configure_target(openrts_ui)
 target_link_libraries(openrts_ui PUBLIC openrts_text openrts_core openrts_imgui)
 target_compile_definitions(openrts_ui PUBLIC OPENRTS_HAS_IMGUI=1)

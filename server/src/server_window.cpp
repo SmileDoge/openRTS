@@ -39,6 +39,7 @@
 
 #include <openrts/net/placement.hpp>
 #include <openrts/core/core.hpp>
+#include <openrts/core/installation.hpp>
 #include <openrts/core/user_data.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/mods/panel.hpp>
@@ -54,6 +55,7 @@
 #include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/fonts.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/weather_controls.hpp>
 #include <openrts/ui/text.hpp>
 
 namespace openrts::server {
@@ -306,11 +308,16 @@ struct StartForm {
     char password[64]{}; // the dispatcher's, for a console from another computer
     int places = 16;      // ServerOptions::max_players, 0 no limit
     bool weather_dynamic = false; // openRTS's dynamic weather from the start
+    // How hard the rain and snow fall and the wind (openrts_weather_effects):
+    // the Time and weather tab's, kept here as it changes.
+    net::OpenrtsWeatherEffects weather_effects;
     bool discord = false; // the players' Discord "Join"
     char address[128]{};  // the address it hands over (empty: the one each connected to)
     bool fast_positions = true; // ServerOptions::fast_positions
     bool server_runs_trains = true;  // ServerOptions::server_runs_trains (on by default since 2026-12-14)
     bool physical_air = false;       // ServerOptions::physical_air (experimental)
+    bool derailment = true;          // ServerOptions::derailment (--no-derail: off)
+    bool signalling_route = false;   // SessionSettings::signalling_route (experimental)
     bool udp_positions = false; // ServerOptions::udp_positions (experimental)
     bool voice = true; // ServerOptions::voice
     bool record_voice = false; // SessionSettings::record_voice
@@ -322,13 +329,14 @@ struct StartForm {
     std::string error;
     int loading = 0; // frames since "Start": the load runs after "Loading" is shown
 
+    // The routes as the game's start menu lists them: from ROUTES on disk,
+    // and from packs and mods too (testers 2026-12-21: a route in a pack
+    // was missing here, though the server loads it).
     void list_routes() {
         routes.clear();
         std::error_code failed;
-        for (const auto& entry : fs::directory_iterator(path_of(root) / "ROUTES", failed)) {
-            if (entry.is_directory(failed)) routes.push_back(utf8_path(entry.path().filename()));
-        }
-        std::sort(routes.begin(), routes.end());
+        if (!fs::is_directory(path_of(root) / "ROUTES", failed)) return;
+        routes = core::installation_routes(path_of(root));
     }
     void pick_route(const std::string& name) {
         for (std::size_t i = 0; i < routes.size(); ++i) {
@@ -358,10 +366,17 @@ struct StartForm {
                 else if (key == "discord_join") discord = value == "1";
                 else if (key == "places") places = std::clamp(std::stoi(value), 0, 999);
                 else if (key == "weather_dynamic") weather_dynamic = value == "1";
+                else if (key == "precipitation") weather_effects.strength = static_cast<std::uint8_t>(std::clamp(std::stoi(value), 0, 5));
+                else if (key == "precipitation_amount") weather_effects.amount = std::clamp(std::stof(value), 0.1f, 3.0f);
+                else if (key == "wind") weather_effects.wind = value == "1" ? 1 : 0;
+                else if (key == "wind_speed") weather_effects.wind_speed = std::clamp(std::stof(value), 0.0f, 40.0f);
+                else if (key == "wind_from") weather_effects.wind_from = std::clamp(std::stof(value), 0.0f, 360.0f);
                 else if (key == "public_address") std::snprintf(address, sizeof address, "%s", value.c_str());
                 else if (key == "fast_positions") fast_positions = value == "1";
                 else if (key == "server_runs_trains") server_runs_trains = value == "1";
                 else if (key == "physical_air") physical_air = value == "1";
+                else if (key == "derailment") derailment = value != "0";
+                else if (key == "signalling_route") signalling_route = value == "1";
                 else if (key == "udp_positions") udp_positions = value == "1";
                 else if (key == "voice") voice = value == "1";
                 else if (key == "record_voice") record_voice = value == "1";
@@ -383,10 +398,12 @@ struct StartForm {
             << "\nweather=" << weather << "\ntime=" << time << "\nport=" << port << "\nadmit=" << (admit ? 1 : 0)
             << "\ndispatcher_password=" << password << "\nplaces=" << places << "\ndiscord_join=" << (discord ? 1 : 0) << "\npublic_address=" << address
             << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) << "\nserver_runs_trains=" << (server_runs_trains ? 1 : 0)
-            << "\nphysical_air=" << (physical_air ? 1 : 0)
+            << "\nphysical_air=" << (physical_air ? 1 : 0) << "\nderailment=" << (derailment ? 1 : 0) << "\nsignalling_route=" << (signalling_route ? 1 : 0)
             << "\nudp_positions=" << (udp_positions ? 1 : 0) << "\nvoice=" << (voice ? 1 : 0)
             << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << "\nprotocol=" << (protocol2 ? 2 : 1)
-            << "\nmods=" << mods << "\nmods_watch=" << (mods_watch ? 1 : 0) << "\nnative_modules=" << (native_modules ? 1 : 0) << '\n';
+            << "\nmods=" << mods << "\nmods_watch=" << (mods_watch ? 1 : 0) << "\nnative_modules=" << (native_modules ? 1 : 0)
+            << "\nprecipitation=" << static_cast<int>(weather_effects.strength) << "\nprecipitation_amount=" << weather_effects.amount
+            << "\nwind=" << static_cast<int>(weather_effects.wind) << "\nwind_speed=" << weather_effects.wind_speed << "\nwind_from=" << weather_effects.wind_from << '\n';
     }
 };
 
@@ -534,7 +551,7 @@ public:
         panel(tr("Players"), "players", [&] { players_tab(); });
         panel(tr("Industry"), "industry", [&] { industry_tab(); });
         panel(tr("Time and weather"), "clock", [&] { clock_tab(); });
-        // OPENRTS_SERVER_TAB=power|mods (automated captures): that panel
+        // OPENRTS_SERVER_TAB=power|mods|clock (automated captures): that panel
         // shown first (the line on the map; the mods' settings open).
         static const std::string first_tab = [] {
             const char* tab = std::getenv("OPENRTS_SERVER_TAB");
@@ -552,10 +569,12 @@ public:
             show_tab("trains");
             show_tab("log");
         }
-        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods")) show_tab(first_tab);
+        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods" || first_tab == "clock")) show_tab(first_tab);
         const std::string map_name = std::string(tr("Map")) + "###map";
-        if (ImGui::Begin(map_name.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse))
+        if (ImGui::Begin(map_name.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse)) {
+            map_layers_bar();
             draw_map();
+        }
         ImGui::End();
         ++frames_;
         return running;
@@ -771,6 +790,29 @@ private:
     }
 
     // ---- the map ----
+    // What the map shows (the user 2026-12-19: the sidings' and the
+    // platforms' bands hid the wire's colours): a button over it, the
+    // layers' list under it; its label counts the hidden ones.
+    void map_layers_bar() {
+        const bool retarders = s_.route().network().retarders() != nullptr;
+        bool* layers[] = {&map_.layers.signals,       &map_.layers.signal_names, &map_.layers.platforms, &map_.layers.sidings,
+                          &map_.layers.station_names, &show_routes_,             &show_power_,           &map_.layers.retarders};
+        const char* names[] = {tr("Signals"), tr("Signal names"), tr("Platforms"),     tr("Sidings"),
+                               tr("Stations"), tr("Station routes"), tr("Electrification"), tr("Track retarders")};
+        const std::size_t count = retarders ? std::size(layers) : std::size(layers) - 1;
+        int hidden = 0;
+        for (std::size_t i = 0; i < count; ++i) hidden += *layers[i] ? 0 : 1;
+        const std::string label = (hidden > 0 ? trf("Map layers (hidden: %d)", hidden) : std::string(tr("Map layers"))) + "###map_layers";
+        if (ImGui::SmallButton(label.c_str())) ImGui::OpenPopup("##map_layers_list");
+        if (ImGui::BeginPopup("##map_layers_list")) {
+            for (std::size_t i = 0; i < count; ++i) ImGui::Checkbox(names[i], layers[i]);
+            ImGui::Separator();
+            ImGui::Checkbox(tr("Junction numbers"), &map_.layers.junction_ids);
+            ImGui::Checkbox(tr("Signal names on white plates"), &map_.layers.signal_name_plates);
+            ImGui::EndPopup();
+        }
+    }
+
     void draw_map() {
         auto& game = s_.game();
         auto& route = s_.route();
@@ -795,20 +837,20 @@ private:
             for (std::uint32_t n = 1; n < power_stretches_.size(); ++n) {
                 for (const auto& piece : power_stretches_[n]) {
                     if (piece.state == simulation::LineState::no_wire) continue;
+                    // The current it carries: a piece a route switched its
+                    // own (2026-12-21), a little wider; the section's else.
                     ImU32 colour = IM_COL32(150, 150, 150, 255);
-                    if (piece.state == simulation::LineState::live) {
-                        if (const auto* type = electro->supply_type(static_cast<std::size_t>(piece.section))) {
-                            const auto c = type->colour;
-                            colour = IM_COL32((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 255);
-                        }
+                    if (piece.state == simulation::LineState::live && piece.type) {
+                        const auto c = piece.type->colour;
+                        colour = IM_COL32((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 255);
                     }
-                    map_.lines.push_back({.points = map_.along(n, piece.from, piece.to), .colour = colour, .width = 3.0f});
+                    map_.lines.push_back({.points = map_.along(n, piece.from, piece.to), .colour = colour, .width = piece.own ? 4.5f : 3.0f});
                 }
             }
         }
         // The segments' ways: waiting grey, set green, the train on it dark green.
         const auto& station_routes = route.station_routes();
-        for (const auto& segment : game.segments()) {
+        for (const auto& segment : show_routes_ ? game.segments() : decltype(game.segments()){}) {
             const auto index = station_routes.route_index(segment.route);
             if (!index) continue;
             const auto* path = station_routes.path_of(station_routes.routes()[*index], segment.reverse);
@@ -821,17 +863,17 @@ private:
         }
         // The routes by signals waiting for their junctions (orange).
         for (const auto& w : game.waiting_routes())
-            map_.lines.push_back({.points = map_.along(w.leg, 0.0, w.leg.length()), .colour = IM_COL32(255, 140, 0, 210), .width = 5.0f, .over = true});
+            if (show_routes_) map_.lines.push_back({.points = map_.along(w.leg, 0.0, w.leg.length()), .colour = IM_COL32(255, 140, 0, 210), .width = 5.0f, .over = true});
         // The routes given up as their train approached, their junctions
         // still held (red).
         for (const auto& r : game.releasing_routes())
-            map_.lines.push_back({.points = map_.along(r.leg, r.from, r.to), .colour = IM_COL32(230, 60, 50, 220), .width = 5.0f, .over = true});
+            if (show_routes_) map_.lines.push_back({.points = map_.along(r.leg, r.from, r.to), .colour = IM_COL32(230, 60, 50, 220), .width = 5.0f, .over = true});
         // The routes without a train (2026-12-03): green as a train's, white
         // a shunting one, pale blue by the invitation signal.
         for (const auto& f : game.free_routes())
-            map_.lines.push_back({.points = map_.along(f.leg, f.from, f.leg.length()), .colour = free_route_colour(f.kind), .width = 5.0f, .over = true});
+            if (show_routes_) map_.lines.push_back({.points = map_.along(f.leg, f.from, f.leg.length()), .colour = free_route_colour(f.kind), .width = 5.0f, .over = true});
         for (const auto& t : game.trains()) {
-            if (const auto leg = game.route_leg(t.id)) {
+            if (const auto leg = show_routes_ ? game.route_leg(t.id) : std::nullopt) {
                 map_.lines.push_back({.points = map_.along(*leg, 0.0, leg->length()), .colour = IM_COL32(0, 190, 0, 160), .width = 4.0f, .over = true});
             }
             const auto cars = game.train_cars(t.id);
@@ -848,6 +890,9 @@ private:
                                                     : IM_COL32(120, 120, 120, 255);
             for (const auto& car : cars) train.cars.emplace_back(car.front, car.rear);
             if (t.engines.size() == cars.size()) train.engines = t.engines;
+            // Its label by the car its driver sits in (2026-12-20: at its
+            // first car's end whatever its head).
+            if (const auto head = game.head_of(t.id); head && head->cab_car < cars.size()) train.label_car = head->cab_car;
             // Its number and name, as the players' and dispatchers' maps
             // show them (testers 2026-12-13: the server's map had the
             // number alone), then its owners.
@@ -1222,7 +1267,11 @@ private:
     }
     // A route without a train from a signal (2026-12-03): its first
     // placed head, facing the way it protects.
-    void start_free_routing(const std::uint32_t object, const std::string& name) {
+    // Its kind from the start (the signal's menu's "Open for a train
+    // route...", "...shunting route...", "...by the invitation signal..."):
+    // `shunting`, `invitation`, else a train route; the banner's radio
+    // buttons change it.
+    void start_free_routing(const std::uint32_t object, const std::string& name, const bool shunting = false, const bool invitation = false) {
         const auto* signals = s_.route().signals();
         if (!signals || object >= signals->objects().size()) return;
         for (const auto h : signals->objects()[object].heads) {
@@ -1233,6 +1282,8 @@ private:
             routing_.train = 0;
             routing_.from_name = name.empty() ? trf("signal %u", head.track_item) : name;
             routing_.request.from = simulation::TrackLocation{head.node, head.offset, head.forward};
+            routing_.request.shunting = shunting;
+            routing_.request.invitation = invitation && !shunting;
             return;
         }
     }
@@ -1422,6 +1473,83 @@ private:
             }
             if (picked) report(game.set_kind(id, kinds[k], error), trf("train %u is %s now", id, names[k]), error);
         }
+    }
+
+    // Its category, the speed limits it obeys (testers 2026-12-21: a
+    // locomotive coupled to passenger cars kept freight limits): by hand, or
+    // by its number and cars. Menu items in the map's menu, radio buttons in
+    // the panel.
+    void category_controls(GameServer& game, const TrainSummary& t, const bool menu) {
+        std::string error;
+        const char* names[] = {tr("Other"), tr("Passenger"), tr("Freight")};
+        static constexpr const char* words[] = {"other", "passenger", "freight"};
+        const auto set = [&](const std::optional<std::uint16_t> subtype) {
+            const bool ok = game.set_category(t.id, subtype, error);
+            report(ok, subtype ? trf("train %u: category %s (set by hand)", t.id, tr(words[*subtype])) : trf("train %u: category by its number and cars", t.id),
+                   error);
+        };
+        if (!menu) ImGui::TextUnformatted(tr("Category (speed limits):"));
+        for (const std::uint16_t k : {std::uint16_t{1}, std::uint16_t{2}, std::uint16_t{0}}) {
+            const bool is = t.category_by_hand && t.subtype == k;
+            bool picked = false;
+            if (menu) {
+                picked = ImGui::MenuItem(names[k], nullptr, is);
+            } else {
+                same_line_radio(names[k]);
+                picked = ImGui::RadioButton(names[k], is);
+            }
+            if (picked) set(k);
+        }
+        const std::string automatic = trf("By its number and cars (now %s)", tr(words[t.subtype < 3 ? t.subtype : 0]));
+        bool picked = false;
+        if (menu) {
+            picked = ImGui::MenuItem(automatic.c_str(), nullptr, !t.category_by_hand);
+        } else {
+            same_line_radio(automatic.c_str());
+            picked = ImGui::RadioButton(automatic.c_str(), !t.category_by_hand);
+        }
+        if (picked) set(std::nullopt);
+    }
+
+    // A radio button beside the last item when it fits in the row, else a
+    // row lower: no row past the panel's edge.
+    static void same_line_radio(const char* label) {
+        ui::same_line_if_fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x);
+    }
+
+    // Its kept state dropped (testers 2026-12-21: a VL10's battery ran flat,
+    // only putting it again helped): its next driver gets it as chosen, as
+    // a train just put down; a player's taken back first.
+    void reset_controls(GameServer& game, const TrainSummary& t, const bool menu) {
+        auto& route = s_.route();
+        const char* states[] = {tr("Cold, everything off"), tr("Switched on, standing"), tr("Running")};
+        const bool free = t.owner.empty();
+        const auto reset = [&](const std::uint8_t state) {
+            std::uint32_t placed = 0;
+            const auto answer = reset_train_state(game, route, t.id, state, &placed);
+            report(!is_error_answer(answer), answer, answer);
+            if (placed) selected_train_ = placed;
+        };
+        if (menu) {
+            const std::string label = (free ? std::string(tr("Reset its state")) : trf("Reset its state (take it back from %s first)", t.owner.c_str())) +
+                                      "###reset_state_menu";
+            if (!ImGui::BeginMenu(label.c_str(), free)) return;
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22.0f);
+            ImGui::TextDisabled("%s", tr("What was kept of it (air, devices, the DLLs' memory) is dropped; its number and place stay. It starts anew:"));
+            ImGui::PopTextWrapPos();
+            for (std::uint8_t s = 0; s < 3; ++s)
+                if (ImGui::MenuItem(states[s])) reset(s);
+            ImGui::EndMenu();
+            return;
+        }
+        ImGui::TextUnformatted(tr("Reset its state:"));
+        ImGui::BeginDisabled(!free);
+        for (std::uint8_t s = 0; s < 3; ++s) {
+            ui::same_line_for(states[s]);
+            if (ImGui::SmallButton((std::string(states[s]) + "##reset_state").c_str())) reset(s);
+        }
+        ImGui::EndDisabled();
+        if (!free) ImGui::TextDisabled("%s", trf("Take it back from %s first.", t.owner.c_str()).c_str());
     }
 
     // A TRAFFIC train the server drives (RTS's ДСП menu for it: "Начать
@@ -1628,6 +1756,13 @@ private:
                 kind_controls(game, id, it->kind, true);
                 ImGui::EndMenu();
             }
+            const auto category_label = trf("Category: %s%s", it->subtype == 1 ? tr("Passenger") : it->subtype == 2 ? tr("Freight") : tr("Other"),
+                                            it->category_by_hand ? tr(" (set by hand)") : tr(" (by its number and cars)")) +
+                                        "###category_menu";
+            if (ImGui::BeginMenu(category_label.c_str())) {
+                category_controls(game, *it, true);
+                ImGui::EndMenu();
+            }
             if (it->kind == kind_traffic) {
                 ImGui::Separator();
                 traffic_controls(game, id, true);
@@ -1704,6 +1839,7 @@ private:
                 }
                 ImGui::EndMenu();
             }
+            reset_controls(game, *it, true);
             // Off the track, its state kept, put again later (2026-12-12;
             // the list under Placements).
             if (ImGui::MenuItem(tr("Lift it off the track (its state kept, to put it again)"))) {
@@ -1774,12 +1910,21 @@ private:
                 const bool ok = game.control_signal(*item, action, error);
                 report(ok, game.signal_report(*item), error);
             };
-            act(tr("Open"), GameServer::SignalAction::open);
+            // A route from it without a train, of its kind at once (testers
+            // 2026-12-21: the kind was only in the route's banner, not
+            // found): its end then picked on the map; the first train onto
+            // it takes it.
+            if (ImGui::MenuItem(tr("Open for a train route..."))) start_free_routing(menu_.signal, name, false);
+            if (ImGui::MenuItem(tr("Open for a shunting route..."))) start_free_routing(menu_.signal, name, true);
+            if (ImGui::MenuItem(tr("Open by the invitation signal..."))) start_free_routing(menu_.signal, name, false, true);
+            ImGui::Separator();
+            // Its mode as RTS's console sets it: open for one train along the
+            // junctions as they stand (till a train passes it), automatic
+            // block, closed, its default.
+            act(tr("Open for one train, along the junctions as they stand"), GameServer::SignalAction::open);
             act(tr("Automatic block"), GameServer::SignalAction::automatic);
             act(tr("Close"), GameServer::SignalAction::close);
             act(tr("Back to its default"), GameServer::SignalAction::defaults);
-            ImGui::Separator();
-            if (ImGui::MenuItem(tr("Route from this signal (no train)"))) start_free_routing(menu_.signal, name);
             break;
         }
         case trackmap::PickKind::track: {
@@ -1836,15 +1981,55 @@ private:
         auto& route = s_.route();
         std::string error;
         static constexpr const char* kinds[] = {"STATIC", "PLAYER", "TRAFFIC", "LOOSE"};
-        if (ImGui::BeginTable("trains", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0.0f, 220.0f))) {
-            ImGui::TableSetupColumn(tr("No."));
+        // Its name as the map writes it, the columns sorted by a click on
+        // their heads (the user 2026-12-19: the map had the name, the table
+        // not; the heads did not sort).
+        if (ImGui::BeginTable("trains", 7,
+                              ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit |
+                                  ImGuiTableFlags_Sortable | ImGuiTableFlags_Resizable,
+                              ImVec2(0.0f, 220.0f))) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn(tr("No."), ImGuiTableColumnFlags_DefaultSort);
             ImGui::TableSetupColumn(tr("id"));
+            ImGui::TableSetupColumn(tr("train's name"));
             ImGui::TableSetupColumn(tr("kind"));
             ImGui::TableSetupColumn(tr("driver"));
             ImGui::TableSetupColumn(tr("cars"));
             ImGui::TableSetupColumn(tr("km/h"));
             ImGui::TableHeadersRow();
-            for (const auto& t : game.trains()) {
+            struct Row {
+                TrainSummary t;
+                std::string name;
+                std::string who;
+            };
+            std::vector<Row> rows;
+            for (auto& t : game.trains()) {
+                // Its player (the server when it runs it), then its other owners.
+                std::string who = t.owner.empty() ? (t.by_server ? std::string(tr("the server")) : std::string("-")) : t.owner;
+                for (const auto& o : t.owners) who += " + " + o;
+                std::string name = net::to_utf8(game.names(t.id).first);
+                rows.push_back({.t = std::move(t), .name = std::move(name), .who = std::move(who)});
+            }
+            if (const ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs(); sort && sort->SpecsCount > 0) {
+                const ImGuiTableColumnSortSpecs spec = sort->Specs[0];
+                const auto order = [](const auto& a, const auto& b) { return a < b ? -1 : b < a ? 1 : 0; };
+                std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
+                    int c = 0;
+                    switch (spec.ColumnIndex) {
+                    case 0: c = order(a.t.number, b.t.number); break;
+                    case 1: c = order(a.t.id, b.t.id); break;
+                    case 2: c = order(ui::search_form(a.name.c_str()), ui::search_form(b.name.c_str())); break;
+                    case 3: c = order(a.t.kind, b.t.kind); break;
+                    case 4: c = order(ui::search_form(a.who.c_str()), ui::search_form(b.who.c_str())); break;
+                    case 5: c = order(a.t.cars, b.t.cars); break;
+                    default: c = order(std::abs(a.t.speed), std::abs(b.t.speed)); break;
+                    }
+                    if (c == 0) c = order(a.t.id, b.t.id);
+                    return spec.SortDirection == ImGuiSortDirection_Descending ? c > 0 : c < 0;
+                });
+            }
+            for (const auto& row : rows) {
+                const auto& t = row.t;
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 char label[32];
@@ -1856,14 +2041,11 @@ private:
                 ImGui::TableNextColumn();
                 ImGui::Text("%u", t.id);
                 ImGui::TableNextColumn();
+                ImGui::TextUnformatted(row.name.empty() ? "-" : row.name.c_str());
+                ImGui::TableNextColumn();
                 ImGui::TextUnformatted(t.kind < 4 ? kinds[t.kind] : "?");
                 ImGui::TableNextColumn();
-                {
-                    // Its player (the server when it runs it), then its other owners.
-                    std::string who = t.owner.empty() ? (t.by_server ? std::string(tr("the server")) : std::string("-")) : t.owner;
-                    for (const auto& o : t.owners) who += " + " + o;
-                    ImGui::TextUnformatted(who.c_str());
-                }
+                ImGui::TextUnformatted(row.who.c_str());
                 ImGui::TableNextColumn();
                 ImGui::Text("%zu", t.cars);
                 ImGui::TableNextColumn();
@@ -1898,6 +2080,8 @@ private:
             if (selected_train_ && picked != listed.end()) {
                 cut_controls(game, selected_train_, false);
                 kind_controls(game, selected_train_, picked->kind, false);
+                category_controls(game, *picked, false);
+                reset_controls(game, *picked, false);
                 if (picked->kind == kind_traffic) traffic_controls(game, selected_train_, false);
             }
         }
@@ -2686,14 +2870,37 @@ private:
         }
     }
 
+    // Each connection's traffic sampled once a second (the user,
+    // 2026-12-21: the server did not show traffic per player): the counts
+    // then and a second before, for the rates.
+    void sample_traffic() {
+        const double now = ImGui::GetTime();
+        if (now - traffic_at_ < 1.0) return;
+        traffic_span_ = traffic_at_ > 0.0 ? now - traffic_at_ : 0.0;
+        traffic_at_ = now;
+        traffic_before_ = std::move(traffic_now_);
+        traffic_now_.clear();
+        for (const auto& t : s_.traffic()) traffic_now_[t.connection] = t;
+    }
+
     void players_tab() {
         auto& game = s_.game();
         std::string error;
-        if (ImGui::BeginTable("users", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0.0f, 240.0f))) {
+        sample_traffic();
+        // The traffic's columns make the table wider than the window: it
+        // scrolls sideways (no text past the window's edge).
+        if (ImGui::BeginTable("users", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit,
+                              ImVec2(0.0f, 240.0f))) {
+            ImGui::TableSetupScrollFreeze(1, 1);
             ImGui::TableSetupColumn(tr("nick"));
             ImGui::TableSetupColumn(tr("state"));
             ImGui::TableSetupColumn(tr("trains"));
-            ImGui::TableSetupColumn(tr("address"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(tr("in, KB/s"));
+            ImGui::TableSetupColumn(tr("out, KB/s"));
+            ImGui::TableSetupColumn(tr("packets/s in / out"));
+            ImGui::TableSetupColumn(tr("in, MB in all"));
+            ImGui::TableSetupColumn(tr("out, MB in all"));
+            ImGui::TableSetupColumn(tr("address"));
             ImGui::TableHeadersRow();
             for (const auto& user : game.users()) {
                 ImGui::TableNextRow();
@@ -2705,6 +2912,22 @@ private:
                 std::string trains;
                 for (const auto t : user.trains) trains += (trains.empty() ? "" : ", ") + std::to_string(t);
                 ImGui::TextUnformatted(trains.c_str());
+                // His connection's traffic: the rates over the last second, the totals since it opened.
+                const auto now = user.connection != 0 ? traffic_now_.find(user.connection) : traffic_now_.end();
+                const auto before = user.connection != 0 ? traffic_before_.find(user.connection) : traffic_before_.end();
+                const bool rates = now != traffic_now_.end() && before != traffic_before_.end() && traffic_span_ > 0.0;
+                const auto rate = [&](const std::uint64_t a, const std::uint64_t b) { return b >= a ? static_cast<double>(b - a) / traffic_span_ : 0.0; };
+                ImGui::TableNextColumn();
+                if (rates) ImGui::Text("%.1f", rate(before->second.bytes_in, now->second.bytes_in) / 1024.0);
+                ImGui::TableNextColumn();
+                if (rates) ImGui::Text("%.1f", rate(before->second.bytes_out, now->second.bytes_out) / 1024.0);
+                ImGui::TableNextColumn();
+                if (rates)
+                    ImGui::Text("%.0f / %.0f", rate(before->second.packets_in, now->second.packets_in), rate(before->second.packets_out, now->second.packets_out));
+                ImGui::TableNextColumn();
+                if (now != traffic_now_.end()) ImGui::Text("%.2f", now->second.bytes_in / (1024.0 * 1024.0));
+                ImGui::TableNextColumn();
+                if (now != traffic_now_.end()) ImGui::Text("%.2f", now->second.bytes_out / (1024.0 * 1024.0));
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(user.address.c_str());
             }
@@ -2952,6 +3175,23 @@ private:
             slider(tr("Turns into the next over, game minutes"), weather.change_minutes, 1.0f, 1.0f, 60.0f, "%.0f");
         }
         if (changed) game.set_weather(weather);
+        // How hard the rain and snow fall and the wind, as the players' World
+        // tab has them (2026-12-20, the user): over theirs while they play
+        // here. Set when a pick is made or a slider let go.
+        {
+            const auto& e = game.weather_effects();
+            if (!effects_held_)
+                effects_edit_ = {.strength = e.strength, .amount = e.amount, .wind_by_hand = e.wind != 0, .wind_speed = e.wind_speed, .wind_from = e.wind_from};
+            const auto edit = ui::weather_effects_controls(effects_edit_);
+            effects_held_ = edit.active;
+            if (edit.done) {
+                game.set_weather_effects({.strength = static_cast<std::uint8_t>(effects_edit_.strength),
+                                          .amount = effects_edit_.amount,
+                                          .wind = static_cast<std::uint8_t>(effects_edit_.wind_by_hand ? 1 : 0),
+                                          .wind_speed = effects_edit_.wind_speed,
+                                          .wind_from = effects_edit_.wind_from});
+            }
+        }
         ImGui::TextWrapped("%s", tr("The weather reaches openRTS players at once; RTS players keep the weather of their login."));
     }
 
@@ -3026,10 +3266,14 @@ private:
     char command_[512]{};
     char time_[16] = "12:00";
     float time_hours_ = 12.0f; // the Time and weather tab's slider
+    // Its rain's and snow's strength and wind as being set (a slider held).
+    ui::WeatherEffectsChoice effects_edit_;
+    bool effects_held_ = false;
     bool time_dragged_ = false;
     // The Power supply tab: the line on the map, its stretches (read again
     // every second), the voltages being typed by substation.
     bool show_power_ = false;
+    bool show_routes_ = true; // the map's routes (laid, waiting, being given up, the trains')
     bool relayout_ = false;      // "Default layout" pressed: the panels put back next frame
     std::uint64_t frames_ = 0;  // frames drawn (the automated captures' first panel)
     int tabs_pending_ = 0;      // frames till the default layout's first tabs are chosen
@@ -3087,6 +3331,9 @@ private:
     char form_name_[128]{};
     // A TRAFFIC train's speed form (km/h, m/s2), for that train.
     std::uint32_t traffic_form_ = 0;
+    // The players' traffic (sample_traffic): by connection, now and a second before.
+    std::map<ConnectionId, ConnectionTraffic> traffic_now_, traffic_before_;
+    double traffic_at_ = 0.0, traffic_span_ = 0.0;
     float traffic_kmh_ = 0.0f, traffic_up_ = 0.0f, traffic_down_ = 0.0f;
     // The panel's uncoupling: the train and the coupling picked (after car cut_at_, from 1).
     std::uint32_t cut_train_ = 0;
@@ -3215,6 +3462,21 @@ bool draw_form(StartForm& form) {
     ImGui::TextDisabled("%s", tr("Not ready: its numbers are not calibrated yet; for checks, not for driving."));
     ImGui::TextDisabled("%s", form.physical_air ? tr("The trains the server runs: the pipe, the 395 and the cars' ВР 483, 292 and ЭВР 305 of parts (docs/pneumatics.md).")
                                                 : tr("The trains the server runs: the realistic air as in openRTS."));
+    // Derailment in the trains the server steps (ServerOptions::derailment,
+    // as --no-derail; 2026-12-20): the players' own setting is single
+    // player's only.
+    ui::wrapped_checkbox(tr("Derailment"), &form.derailment);
+    ImGui::TextWrapped("%s", form.derailment ? tr("A car of the trains the server runs comes off the rails on a curve taken too fast and at a hard hit.")
+                             : form.server_runs_trains
+                                 ? tr("No train the server runs ever comes off the rails; handy on routes whose speed limits do not match their curves.")
+                                 : tr("No train the server runs ever comes off the rails (its TRAFFIC, nobody's cars); a train a player's openRTS runs derails as before."));
+    // The interlocking on the route for the dispatchers' АРМ, as
+    // --signalling-route (the user 2026-12-19: the server started from its
+    // window had no way to it).
+    ui::wrapped_checkbox(tr("The interlocking on the route, for the dispatchers' АРМ (experimental)"), &form.signalling_route);
+    ImGui::TextWrapped("%s", form.signalling_route
+                                 ? tr("The server itself keeps the stations' routes, switches and signals under the players' trains. Needed for the dispatchers' console (АРМ) to show the stations.")
+                                 : tr("Off: signals and routes work as in RTS; the dispatchers' console (АРМ) shows no stations."));
     ImGui::TextUnformatted(tr("Script mods (their ids, by spaces)"));
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputTextWithHint("##mods", tr("e.g. station_stats day_clock"), form.mods, sizeof form.mods);
@@ -3321,6 +3583,8 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         form.fast_positions = settings.fast_positions;
         form.server_runs_trains = settings.server_runs_trains;
         form.physical_air = settings.physical_air;
+        form.derailment = settings.derailment;
+        form.signalling_route = form.signalling_route || settings.signalling_route;
         form.udp_positions = settings.udp_positions;
         form.voice = settings.voice;
         form.record_voice = settings.record_voice;
@@ -3347,6 +3611,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         }
         // The script mods of --mod over those remembered; --no-mod-watch too.
         if (!settings.mods_watch) form.mods_watch = false;
+        if (!settings.derailment) form.derailment = false; // --no-derail
         if (settings.native_modules) form.native_modules = true;
         if (!settings.mods.empty()) {
             std::string ids;
@@ -3397,6 +3662,12 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 while (step_waiting.load()) std::this_thread::yield();
                 const std::lock_guard lock(game_lock);
                 running = console->draw();
+                // The rain's and snow's strength and the wind as last set (here,
+                // by a dispatcher or a command): kept for the next start.
+                if (const auto& effects = session->game().weather_effects(); !(effects == form.weather_effects)) {
+                    form.weather_effects = effects;
+                    form.save(remembered);
+                }
             } else if (draw_form(form)) {
                 SessionSettings chosen = settings;
                 chosen.root = path_of(form.root);
@@ -3405,6 +3676,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.season = static_cast<std::uint8_t>(form.season);
                 chosen.weather = static_cast<std::uint8_t>(form.weather);
                 chosen.weather_dynamic = form.weather_dynamic;
+                chosen.weather_effects = form.weather_effects;
                 chosen.time_of_day = parse_time_of_day(form.time).value_or(12.0 * 3600.0);
                 chosen.port = static_cast<std::uint16_t>(form.port);
                 chosen.admit = form.admit;
@@ -3413,6 +3685,8 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.fast_positions = form.fast_positions;
                 chosen.server_runs_trains = form.server_runs_trains;
                 chosen.physical_air = form.physical_air;
+                chosen.derailment = form.derailment;
+                chosen.signalling_route = form.signalling_route;
                 chosen.udp_positions = form.udp_positions;
                 chosen.voice = form.voice;
                 chosen.record_voice = form.voice && form.record_voice;

@@ -23,6 +23,15 @@ std::span<const TextPair> dispatch_graph_texts() {
         {"To «now»", "К «сейчас»"},
         // On the graph.
         {"now %s", "сейчас %s"},
+        {"Stations seen: %d of %d; the wheel scrolls", "Видно станций: %d из %d; прокрутка колесом"},
+        {"Stations seen: %d of %d", "Видно станций: %d из %d"},
+        // The line's mini-diagram beside it.
+        {"Where there is little room, block sections are hidden", "Где мало места, блок-участки скрыты"},
+        {"The number between the tracks: block sections", "Число между путями — блок-участки"},
+        {"A station on the graph", "Станция на графике"},
+        {"km %s along the line", "км %s по линии"},
+        {"Who sets its routes: %s", "Кто задаёт маршруты: %s"},
+        {"Block sections to «%s»: %d", "Блок-участков до «%s»: %d"},
         // A train's kind by its number ("passenger" and "other" are the common table's).
         {"specialised freight", "специализированный грузовой"},
         {"through freight", "сквозной грузовой"},

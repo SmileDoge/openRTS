@@ -52,6 +52,12 @@ openrts_copy_wgpu_runtime(openrts_terrain_cdlod_test)
 target_link_libraries(openrts_terrain_cdlod_test PRIVATE openrts_renderer)
 add_test(NAME openrts.terrain_cdlod COMMAND openrts_terrain_cdlod_test)
 
+add_executable(openrts_grass_blockers_test grass_blockers_test.cpp)
+openrts_configure_target(openrts_grass_blockers_test)
+openrts_copy_wgpu_runtime(openrts_grass_blockers_test)
+target_link_libraries(openrts_grass_blockers_test PRIVATE openrts_renderer)
+add_test(NAME openrts.grass_blockers COMMAND openrts_grass_blockers_test)
+
 add_executable(openrts_lightning_test lightning_test.cpp)
 openrts_configure_target(openrts_lightning_test)
 openrts_copy_wgpu_runtime(openrts_lightning_test)
@@ -75,6 +81,12 @@ openrts_configure_target(openrts_frustum_test)
 openrts_copy_wgpu_runtime(openrts_frustum_test)
 target_link_libraries(openrts_frustum_test PRIVATE openrts_renderer)
 add_test(NAME openrts.frustum COMMAND openrts_frustum_test)
+
+add_executable(openrts_thin_wires_test thin_wires_test.cpp)
+openrts_configure_target(openrts_thin_wires_test)
+openrts_copy_wgpu_runtime(openrts_thin_wires_test)
+target_link_libraries(openrts_thin_wires_test PRIVATE openrts_renderer)
+add_test(NAME openrts.renderer_thin_wires COMMAND openrts_thin_wires_test)
 
 add_executable(openrts_bc7_test bc7_test.cpp)
 openrts_configure_target(openrts_bc7_test)
@@ -336,6 +348,11 @@ if(TARGET openrts_trackmap)
     openrts_configure_target(openrts_retarder_map_test)
     target_link_libraries(openrts_retarder_map_test PRIVATE openrts_trackmap)
     add_test(NAME openrts.retarder_map COMMAND openrts_retarder_map_test)
+    # The map's names kept apart (label_layout.hpp, 2026-12-21).
+    add_executable(openrts_trackmap_labels_test trackmap_labels_test.cpp)
+    openrts_configure_target(openrts_trackmap_labels_test)
+    target_link_libraries(openrts_trackmap_labels_test PRIVATE openrts_trackmap)
+    add_test(NAME openrts.trackmap_labels COMMAND openrts_trackmap_labels_test)
 endif()
 
 add_executable(openrts_train_lights_test train_lights_test.cpp)
@@ -502,11 +519,26 @@ openrts_copy_wgpu_runtime(openrts_graphics_settings_test)
 target_link_libraries(openrts_graphics_settings_test PRIVATE openrts_renderer ZLIB::ZLIB)
 add_test(NAME openrts.graphics_settings COMMAND openrts_graphics_settings_test)
 
+# The train physics settings the start menu and the game share: derailment's default, presets, what is remembered.
+add_executable(openrts_brake_settings_test brake_settings_test.cpp ../viewer/src/brake_settings_ui.cpp ../viewer/src/viewer_state.cpp)
+openrts_configure_target(openrts_brake_settings_test)
+target_link_libraries(openrts_brake_settings_test PRIVATE openrts_text openrts_core)
+add_test(NAME openrts.brake_settings COMMAND openrts_brake_settings_test)
+
 add_executable(openrts_graphics_quality_test graphics_quality_test.cpp ../viewer/src/graphics_quality.cpp ../viewer/src/graphics_settings.cpp ../viewer/src/viewer_state.cpp)
 openrts_configure_target(openrts_graphics_quality_test)
 openrts_copy_wgpu_runtime(openrts_graphics_quality_test)
 target_link_libraries(openrts_graphics_quality_test PRIVATE openrts_renderer openrts_text ZLIB::ZLIB)
 add_test(NAME openrts.graphics_quality COMMAND openrts_graphics_quality_test)
+
+# The video memory and the graphics API (renderer/video_memory.hpp): the automatic
+# API on Intel's integrated graphics, the driver shown, the textures' step down,
+# the floods of lines counted (testers 2026-12-21).
+add_executable(openrts_graphics_memory_test graphics_memory_test.cpp)
+openrts_configure_target(openrts_graphics_memory_test)
+openrts_copy_wgpu_runtime(openrts_graphics_memory_test)
+target_link_libraries(openrts_graphics_memory_test PRIVATE openrts_renderer openrts_text)
+add_test(NAME openrts.graphics_memory COMMAND openrts_graphics_memory_test)
 
 # openRTS's dynamic weather: deterministic, without jumps, by the season, a change by hand.
 add_executable(openrts_weather_cycle_test weather_cycle_test.cpp ../viewer/src/weather_cycle.cpp)
@@ -601,6 +633,12 @@ if(TARGET openrts_dispatch)
     target_link_libraries(openrts_signalling_sound_test PRIVATE openrts_dispatch openrts_signalling_sim openrts_audio openrts_text)
     target_compile_definitions(openrts_signalling_sound_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.signalling_sound COMMAND openrts_signalling_sound_test)
+    # The ГИД's rows and the mini-diagram beside it on them (dispatch/graph.hpp): rows apart,
+    # «по окну» scrolling, plates on the rows at every height, block sections and badges clear.
+    add_executable(openrts_dispatch_graph_layout_test dispatch_graph_layout_test.cpp)
+    openrts_configure_target(openrts_dispatch_graph_layout_test)
+    target_link_libraries(openrts_dispatch_graph_layout_test PRIVATE openrts_dispatch openrts_text)
+    add_test(NAME openrts.dispatch_graph_layout COMMAND openrts_dispatch_graph_layout_test)
 endif()
 
 # The interlocking's infrastructure of a real route (stage 1): a station and a
@@ -765,9 +803,28 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
         PASS_REGULAR_EXPRESSION "Нара +station +at +[0-9]+ m, platform +[0-9]+ m, km +[0-9.]+  name \\[[a-z0-9_.]*\\] approach \\[[a-z0-9][a-z0-9_./+ ]*\\] arrival \\[[a-z0-9]")
     add_test(NAME openrts.content.savpe_no_chance_line COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Kievskij_hod_RTS x "#7" --savpe)
     set_tests_properties(openrts.content.savpe_no_chance_line PROPERTIES PASS_REGULAR_EXPRESSION "12 stops, 0 voiced \\(line -1\\)")
+    # Pavlovsk's airport path stops twice at Ильичёвск-II, at its parks
+    # Взлётная and Аэропорт: told by the platforms' names (testers 2026-12-21).
+    add_test(NAME openrts.content.savpe_station_twice COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Pavlovsk_RTS x "#14" --savpe)
+    set_tests_properties(openrts.content.savpe_station_twice PROPERTIES
+        PASS_REGULAR_EXPRESSION "Ильичёвск-II \\(парк Взлётная\\)[^\n]*\n[^\n]*Ильичёвск-II \\(парк Аэропорт\\)")
+    # Its line's odd trains run with the kilometres falling, by the line's
+    # own timetables (MDD's наряд: 6001 Павловск-1 - Ильичёвск-2; testers
+    # 2026-12-21).
+    add_test(NAME openrts.content.savpe_odd_way COMMAND openrts_path_check "${OPENRTS_TEST_ROOT}" Pavlovsk_RTS x "#14" --savpe)
+    set_tests_properties(openrts.content.savpe_odd_way PROPERTIES PASS_REGULAR_EXPRESSION "line 2: [0-9]+ trains, [0-9]+ points, odd trains km falling")
     add_test(NAME openrts.content.ep2d_saut_permitted COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_EP2D-0002 mdd_EP2D_LP_01 --start on --seconds 14
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_saut_permitted.script" --klub openrts)
+    # openRTS's КЛУБ on the ЭП2Д, the testers' rules of 2026-12-21: Б after Ж
+    # (without the ЭК) and the keypad's ОТПР as К280; КЖ without the ЭК at a
+    # stand, 0 until a track number is entered.
+    add_test(NAME openrts.content.klub_ep2d_white_after_yellow COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_EP2D-0002 mdd_EP2D_LP_01 --start on --seconds 110
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_klub_white_after_yellow.script" --klub openrts)
+    add_test(NAME openrts.content.klub_ep2d_kzh_standing COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_EP2D-0002 mdd_EP2D_LP_01 --start on --seconds 17
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_klub_kzh_standing.script" --klub openrts)
     # The ЭП2Д braking by its trailer cars on openRTS's cab brakes: its motor
     # cars keep the electric brake, as under RTS (testers 2026-12-12).
     add_test(NAME openrts.content.ep2d_edt_trailers COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
@@ -928,6 +985,13 @@ openrts_configure_target(openrts_pantograph_arcs_test)
 target_link_libraries(openrts_pantograph_arcs_test PRIVATE openrts_audio openrts_core)
 add_test(NAME openrts.pantograph_arcs COMMAND openrts_pantograph_arcs_test)
 
+# The САВПЭ's loudspeaker: clean leaves the file, a car's and a worn-out one
+# keep the voice's band, its level and length, hold the peaks.
+add_executable(openrts_speaker_filter_test speaker_filter_test.cpp)
+openrts_configure_target(openrts_speaker_filter_test)
+target_link_libraries(openrts_speaker_filter_test PRIVATE openrts_audio)
+add_test(NAME openrts.speaker_filter COMMAND openrts_speaker_filter_test)
+
 add_executable(openrts_discord_presence_test discord_presence_test.cpp)
 openrts_configure_target(openrts_discord_presence_test)
 target_link_libraries(openrts_discord_presence_test PRIVATE openrts_platform)
@@ -988,6 +1052,22 @@ openrts_copy_wgpu_runtime(openrts_handover_merge_test)
 target_link_libraries(openrts_handover_merge_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.handover_merge COMMAND openrts_handover_merge_test)
 
+# The way back after a broken connection (2026-12-20): the viewer's
+# NetRejoin against the server over a stalled link, the train his again.
+add_executable(openrts_net_rejoin_test net_rejoin_test.cpp)
+openrts_configure_target(openrts_net_rejoin_test)
+openrts_copy_wgpu_runtime(openrts_net_rejoin_test)
+target_link_libraries(openrts_net_rejoin_test PRIVATE openrts_viewer_core openrts_server)
+add_test(NAME openrts.net_rejoin COMMAND openrts_net_rejoin_test)
+
+# The trains' heads on the consoles' maps: the arrow by the way a train
+# goes, at a stand by its driver's car (viewer/src/track_control.cpp).
+add_executable(openrts_train_heads_test train_heads_test.cpp)
+openrts_configure_target(openrts_train_heads_test)
+openrts_copy_wgpu_runtime(openrts_train_heads_test)
+target_link_libraries(openrts_train_heads_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.train_heads COMMAND openrts_train_heads_test)
+
 # The benchmark: frames summarised, a run's course, the result's file and
 # its message for Discord (viewer/src/benchmark.cpp).
 add_executable(openrts_benchmark_test benchmark_test.cpp)
@@ -995,6 +1075,13 @@ openrts_configure_target(openrts_benchmark_test)
 openrts_copy_wgpu_runtime(openrts_benchmark_test)
 target_link_libraries(openrts_benchmark_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.benchmark COMMAND openrts_benchmark_test)
+
+# Windows' power throttling off for a program, read back from Windows
+# (platform/src/power_throttling.cpp).
+add_executable(openrts_power_throttling_test power_throttling_test.cpp)
+openrts_configure_target(openrts_power_throttling_test)
+target_link_libraries(openrts_power_throttling_test PRIVATE openrts_platform)
+add_test(NAME openrts.power_throttling COMMAND openrts_power_throttling_test)
 
 # The gamepad as the keyboard and the mouse (viewer/src/gamepad.cpp).
 add_executable(openrts_gamepad_test gamepad_test.cpp)
@@ -1085,6 +1172,12 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_overlay_test PRIVATE openrts_editor openrts_project openrts_formats openrts_platform openrts_core)
     target_include_directories(openrts_editor_overlay_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_overlay COMMAND openrts_editor_overlay_test)
+    # Relief from geodata (docs/editor.md stage 7): HGT, GeoTIFF, UTM, the cache, the tiles.
+    add_executable(openrts_editor_dem_test editor_dem_test.cpp)
+    openrts_configure_target(openrts_editor_dem_test)
+    target_link_libraries(openrts_editor_dem_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_scene openrts_platform openrts_core ZLIB::ZLIB)
+    target_include_directories(openrts_editor_dem_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_dem COMMAND openrts_editor_dem_test)
 endif()
 
 add_executable(openrts_moving_cars_test moving_cars_test.cpp)

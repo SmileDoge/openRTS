@@ -21,6 +21,11 @@ void same_line_if_fits(float width);
 // width in a window that scrolls sideways).
 [[nodiscard]] float visible_width();
 
+// A button whose label wraps at the window's (or the column's) edge
+// ("label##id" as ImGui's: the id kept whatever the lines). True when
+// pressed.
+bool wrapped_button(const char* label);
+
 // A checkbox whose label wraps at the window's (or the column's) edge,
 // the text clickable as ImGui's own label. True when it changed.
 bool wrapped_checkbox(const char* label, bool* value);

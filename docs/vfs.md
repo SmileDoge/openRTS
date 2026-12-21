@@ -40,7 +40,10 @@ From lowest to highest priority:
 - Inside one layer, packs are ordered by `Priority` from their manifest, then
   by file name.
 - The mod load order is a plain list in `openrts.ini` (`[Mods]` section). A
-  mod not in the list is not mounted. Later entries win.
+  mod not in the list is not mounted. Later entries win. The game's log
+  names the folders and ZIPs of `MODS_OPENRTS` left out at the start
+  (`core::unlisted_mods`, 2026-12-21, testers: a mod's САВПЭ voices never
+  read and nothing told).
 - `RTS/MODS` is RTS's own plugin folder (DLLs) and is unrelated; openRTS mods
   live in `MODS_OPENRTS` to avoid confusion.
 

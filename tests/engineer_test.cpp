@@ -367,6 +367,7 @@ int main(int argc, char** argv) {
     run({.forward = true}, 2.0f);
     where("at the side door");
     check(engineer.mode() == Engineer::Mode::standing && camera.position.x > -1.5f, "the closed side door stops him");
+    const float floor_y = engineer.feet().y; // the floor inside the side door
 
     run({.action = true}, 1.3f);
     // Walking out at an angle: sliding along the wall used to keep him in
@@ -388,9 +389,33 @@ int main(int argc, char** argv) {
     run({.back = true}, 1.4f);
     run({.forward = true}, 0.3f);
     where("next to the door");
+    check(engineer.mode() == Engineer::Mode::outside, "from the ground walking up to the door does not take him in");
     run({.action = true, .action_ctrl = true}, 0.2f); // Enter would only open or close the door
     where("climbed in");
     check(engineer.mode() == Engineer::Mode::standing, "Enter at the door climbs back in");
+
+    // From a platform a step under the doors' floor he walks in through the
+    // open side door, no Ctrl+Enter (2026-12-21). From the ground (above)
+    // walking into it did not: the floor is far up there.
+    {
+        std::optional<glm::vec3> spot;
+        for (const auto& [door, at] : Engineer::get_on_points(*cab))
+            if (at.x < 0.0f && cab->door_open(door)) spot = at;
+        check(spot.has_value(), "the open left side door has a spot outside");
+        const float platform = floor_y - 0.25f;
+        const viewer::Outdoors high{.floor = [platform](const glm::vec3&) -> std::optional<float> { return platform; }};
+        Engineer walker;
+        walker.configure("engineer.Height = 1.81\r\nengineer.Height1 = 0.81\r\n");
+        viewer::ViewerCamera view;
+        view.fly = true;
+        view.yaw = -3.14159265f * 0.5f; // +X: toward the car
+        if (spot) walker.stand_outside({spot->x, platform, spot->z});
+        for (int i = 0; i < 180 && walker.mode() == Engineer::Mode::outside; ++i) walker.update(*cab, {.forward = true}, car, high, dt, view);
+        std::printf("  %-28s %-8s feet (%.2f %.2f %.2f), floor %.2f\n", "walked in off a platform", mode_name(walker.mode()), walker.feet().x,
+                    walker.feet().y, walker.feet().z, floor_y);
+        check(walker.mode() == Engineer::Mode::standing && std::abs(walker.feet().y - floor_y) < 0.3f,
+              "from a platform at the doors' height he walks in without Ctrl+Enter");
+    }
 
     // Through the machine room to the back door, into the next section.
     // He stands in the corridor along the left side (the side door behind him is open).

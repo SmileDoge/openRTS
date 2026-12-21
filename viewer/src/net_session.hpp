@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include <glm/vec3.hpp>
+
 #include <openrts/formats/route_world.hpp>
 #include <openrts/net/connection.hpp>
 #include <openrts/net/placement.hpp>
@@ -72,6 +74,17 @@ public:
     // The server's time of day, once after it came.
     [[nodiscard]] std::optional<double> take_time_of_day() { return std::exchange(time_of_day_, std::nullopt); }
     [[nodiscard]] bool down() const noexcept { return down_; }
+    // Why the connection ended: the server's goodbye (protocol v2; none:
+    // the link broke, or an older server), and our side's word on it (the
+    // server silent too long, TCP stuck while UDP came).
+    [[nodiscard]] std::optional<net::v2::Bye> bye() const { return connection_ ? connection_->bye() : std::nullopt; }
+    [[nodiscard]] net::RtsConnection::Drop drop() const noexcept { return connection_ ? connection_->drop() : net::RtsConnection::Drop::none; }
+    // Logged in again after the connection broke (NetRejoin): the trains
+    // this session put on the track go, a session on `connection` takes
+    // this one's place with the server's world as on a join (this object
+    // stays: what holds it holds the new one).
+    void restart(std::shared_ptr<net::RtsConnection> connection, net::Snapshot snapshot, std::vector<net::ReceivedPackage> early,
+                 TrainView& trains);
     // The link (docs/net.md, "Protocol v2"): 2 logged in by openRTS's
     // protocol v2, 1 by RTS's; the last ping's round trip (ms, -1 none yet,
     // and always in RTS's protocol); every train's cars as the server last
@@ -113,6 +126,10 @@ public:
     // The server's clock pace and season (openrts_clock); none from a server
     // without it (its clock runs as real time).
     [[nodiscard]] const std::optional<net::OpenrtsClock>& server_clock() const noexcept { return server_clock_; }
+    // How hard the rain and snow fall and the wind, as the server last told
+    // them (openrts_weather_effects): over the player's own while there;
+    // none from an older server.
+    [[nodiscard]] const std::optional<net::OpenrtsWeatherEffects>& server_weather_effects() const noexcept { return server_weather_effects_; }
     [[nodiscard]] std::uint32_t weather_serial() const noexcept { return weather_serial_; }
     // Placements (docs/server.md, "Placements"): the server's list
     // ("placement list") and a placement's file ("placement get [name]"),
@@ -227,6 +244,11 @@ public:
     // came since the last take, ours back too (`echo`), those older than
     // 10 s left out (they came while no game window took them).
     [[nodiscard]] bool radio_calls() const noexcept { return connection_ && connection_->protocol() == 2; }
+    // The server is known to answer radio calls: of protocol 2 and of a
+    // version that has them (the welcome's program; one that names none is
+    // taken to). After the event of 2026-12-19 a late answer was said as
+    // "the server takes no calls".
+    [[nodiscard]] bool server_takes_calls() const;
     void send_radio_call();
     [[nodiscard]] std::vector<net::v2::RadioCall> take_radio_calls();
     // The script mods' messages and the forms (protocol v2 revision 3,
@@ -248,6 +270,10 @@ public:
     void send_radio_zone(const net::RadioZone& zone);
     [[nodiscard]] const net::RadioZone& radio_zone() const noexcept { return radio_zone_; }
     [[nodiscard]] const std::vector<net::DispatcherZone>& radio_zones() const noexcept { return radio_zones_; }
+    // Whether the server takes rectangles (its list came with them,
+    // 2026-12-21); none: no list yet. An older one takes the circles that
+    // stand for them (net/voice.hpp).
+    [[nodiscard]] std::optional<bool> radio_rectangles() const noexcept { return radio_rectangles_; }
 
     // --- Players and helpers (docs/net.md, "Players and helpers").
     // The server is openRTS's: it answered openrts_hello (helpers need it).
@@ -291,7 +317,10 @@ public:
         formats::RoutePosition at;      // his camera's place
         double heard{};                 // when, s of this session
     };
-    [[nodiscard]] std::vector<Player> players() const;
+    // `trains`: those riding in a train drawn here placed on its car as it
+    // is drawn now (their PlayerPlace, revision 4), else by their camera's
+    // place as heard.
+    [[nodiscard]] std::vector<Player> players(const TrainView* trains = nullptr) const;
     // Our help: asked for, given, refused, ended (the server's last word).
     struct Help {
         std::uint32_t train{};          // the server train
@@ -405,6 +434,8 @@ private:
         std::size_t derailed_sent = 0; // derailed cars the last 0x4636 named
         double next_state = 0.0;       // 0x45FB, its own state for the server, every 30 s
         std::uint8_t rear_cab_sent = 0xFF; // its driver's cab end last told (0x45EE)
+        std::uint16_t cab_car_sent = 0xFFFF; // the car he drives from, last told
+        std::size_t cars_sent = 0;           // its cars then (a coupling or a cut: told again)
         // Its state kept on this computer too (train_states): written once
         // it has been ours a while (a state put back is in by then), the
         // last one put back when the server has none.
@@ -571,6 +602,9 @@ private:
     std::string server_key_;
     bool states_offer_ = false;
     std::size_t triggers_sent_ = 0, values_sent_ = 0; // for the log
+    std::size_t sound_messages_sent_ = 0;              // revision 4's TrainSound, for the log
+    std::uint64_t report_written_ = 0;                 // the connection's packages written at the last report
+    double report_written_at_ = 0.0;
     double position_at_ = 0.0;                           // the next player_pos due
     double range_at_ = 0.0;                              // the next check of the remote trains' distance
     std::optional<formats::RoutePosition> sent_camera_; // the last one sent
@@ -587,6 +621,7 @@ private:
     std::vector<net::ConsoleApproach> approaches_;
     net::RadioZone radio_zone_;
     std::vector<net::DispatcherZone> radio_zones_;
+    std::optional<bool> radio_rectangles_;
     std::vector<net::VoiceFrame> voice_in_;
     std::vector<std::pair<double, net::v2::RadioCall>> radio_calls_; // as they came (now()), with the call
     std::vector<std::pair<std::uint32_t, net::Bytes>> mods_in_; // take_mods_messages
@@ -611,6 +646,21 @@ private:
     // Each player's places of the last seconds (heard time, place): one in
     // a train drawn behind by its delay is shown as far behind (players()).
     std::map<std::uint32_t, std::deque<std::pair<double, formats::RoutePosition>>> player_trails_;
+    // Each player's place in the car he rides in (PlayerPlace, revision 4)
+    // and when it came; none: on foot or an older openRTS. Ours as last
+    // sent (riding_sent_: a place in a train went out, its end is told).
+    struct Ride {
+        std::uint32_t train{}, car{};
+        glm::vec3 at{0.0f};
+        float heading{};
+        double heard{};
+    };
+    std::map<std::uint32_t, Ride> rides_;
+    bool riding_sent_ = false;
+    // The car of TrainView key `key` in a train of the game: (the server's
+    // train, its index there).
+    [[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> server_car_of(std::uint32_t key) const;
+    [[nodiscard]] std::uint32_t car_key_of(std::uint32_t train, std::uint32_t car) const;
     std::optional<Help> help_;
     std::vector<Helper> asking_, helpers_;
     void helper_note(const net::HelperNote& note, TrainView& trains);
@@ -636,6 +686,7 @@ private:
     std::vector<std::string> placement_names_;
     std::optional<net::OpenrtsWeather> server_weather_;
     std::optional<net::OpenrtsClock> server_clock_;
+    std::optional<net::OpenrtsWeatherEffects> server_weather_effects_;
     net::v2::ClockReading shared_clock_;
     bool world_told_ = false, clock_told_ = false; // logged once
     std::uint32_t weather_serial_ = 0;
@@ -660,6 +711,42 @@ private:
     std::optional<net::RouteHash> server_route_hash_;
     bool hello_answered_ = false;
     std::vector<std::string> console_log_;
+};
+
+// The way back after the connection to the server broke (2026-12-20; the
+// event of 2026-12-19 lost players to a few seconds of a bad link): the
+// same login again on a thread of its own, every couple of seconds for a
+// minute, then the world as on a join (the server gives the same nick its
+// trains and its place back). The scene keeps its world meanwhile and puts
+// the new connection in with NetSession::restart.
+class NetRejoin {
+public:
+    struct Ask {
+        std::string address, nick, password, program;
+        bool console = false;
+        double seconds = 60.0; // tried so long
+    };
+    struct Joined {
+        std::shared_ptr<net::RtsConnection> connection;
+        net::Snapshot snapshot;
+        std::vector<net::ReceivedPackage> early;
+    };
+    explicit NetRejoin(Ask ask);
+    // Stops trying (a try under way ends on its own: the thread is let go).
+    ~NetRejoin();
+    NetRejoin(const NetRejoin&) = delete;
+    NetRejoin& operator=(const NetRejoin&) = delete;
+    // The try under way, from 1.
+    [[nodiscard]] int attempt() const noexcept;
+    // Given up (the minute is over, or a refusal no new try changes), and why.
+    [[nodiscard]] bool failed() const noexcept;
+    [[nodiscard]] std::string failure() const;
+    // Once: the new connection and its world.
+    [[nodiscard]] std::optional<Joined> take();
+
+private:
+    struct State;
+    std::shared_ptr<State> state_;
 };
 
 } // namespace openrts::viewer

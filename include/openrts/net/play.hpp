@@ -599,6 +599,32 @@ struct OpenrtsClock {
 };
 [[nodiscard]] Bytes encode_openrts_clock(const OpenrtsClock& clock);
 [[nodiscard]] std::optional<OpenrtsClock> decode_openrts_clock(ByteView body);
+// openrts_weather_effects (0x45D8, 2026-12-20): how hard the rain and snow
+// fall and the wind near the ground, as the server sets them; an openRTS
+// player or console takes them over its own settings while connected (a
+// server that sends none, an older one, leaves them its own). A package of
+// its own, as openrts_clock: openrts_weather's length is fixed, and an
+// older openRTS drops one it does not know. 14 bytes:
+//   u8  strength: 0 the weather's, 1 a drizzle, 2 rain, 3 a downpour,
+//       4 `amount`, 5 a blizzard (the players' "Rain and snow strength")
+//   f32 amount: RTS's density times this, 0.1 .. 3 (strength 4)
+//   u8  wind: 0 the route's environment's, 1 set as below
+//   f32 wind_speed: m/s, 0 .. 40
+//   f32 wind_from: the compass bearing it blows from, degrees clockwise
+//       from north (0 north, 90 east), 0 .. 360
+// A later build may add fields after these: they are left unread.
+struct OpenrtsWeatherEffects {
+    std::uint8_t strength{};
+    float amount = 1.0f;
+    std::uint8_t wind{};
+    float wind_speed = 5.0f;
+    float wind_from = 270.0f;
+    bool operator==(const OpenrtsWeatherEffects&) const = default;
+};
+[[nodiscard]] Bytes encode_openrts_weather_effects(const OpenrtsWeatherEffects& effects);
+// Nothing when short, a number not finite, or a strength or wind kind not
+// known; the numbers kept to their ranges.
+[[nodiscard]] std::optional<OpenrtsWeatherEffects> decode_openrts_weather_effects(ByteView body);
 [[nodiscard]] std::optional<OpenrtsWeather> decode_openrts_weather(ByteView body);
 [[nodiscard]] std::optional<ConsolePlace> decode_console_place(ByteView body);
 

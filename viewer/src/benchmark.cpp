@@ -1,11 +1,13 @@
 #include "benchmark.hpp"
 
 #include "debug_view.hpp"
+#include "exit_codes.hpp"
 #include "graphics_settings.hpp"
 #include "ui_text.hpp"
 #include "viewer_state.hpp"
 
 #include <openrts/core/core.hpp>
+#include <openrts/core/hash.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/load_budget.hpp>
 
@@ -59,6 +61,36 @@ constexpr std::array scenes{
         .speed = 25.0f,
         .seconds = 90,
         .full_start_seconds = 45,
+        .about = "%s: %d s of flight at %.0f km/h, 7 m over the line, over a tile's edge; noon, summer, clear.",
+    },
+    // Novokuznetsk at night (testers 2026-12-21: a big station's lamps,
+    // many tracks and buildings, where the players' frames drop): the free
+    // camera 15 m over the platforms of Novokuznetsk-Passazhirsky at 10 m/s
+    // (36 km/h) along the station, from 100 m before its platforms over
+    // nearly all of their 950 m and a tile's corner; 22:00, winter, clear.
+    // The full benchmark's 40 s parts start 30 s further on: 400 m over the
+    // station's busiest, best lit stretch.
+    BenchmarkScene{
+        .key = "novokuznetsk-night",
+        .name = "Novokuznetsk: a big station at night",
+        .route = "Novokuznetsk",
+        .tile_x = -2973,
+        .tile_z = 15038,
+        .x = 402.0,
+        .y = 225.0,
+        .z = -666.7,
+        .target_x = 494.2,
+        .target_y = 217.0,
+        .target_z = -705.4,
+        .yaw = -1.173f,
+        .pitch = 0.08f,
+        .time_of_day = 22 * 3600,
+        .season = 3,
+        .weather = 0,
+        .speed = 10.0f,
+        .seconds = 90,
+        .full_start_seconds = 30,
+        .about = "%s: %d s of flight at %.0f km/h, 15 m over the platforms along the station, its lamps lit; night, winter, clear.",
     },
 };
 
@@ -236,6 +268,11 @@ void write_computer(std::ostringstream& out, const BenchmarkResult& r) {
     line("driver", r.driver);
     line("vram_mb", std::to_string(r.vram_mb));
     line("vram_budget_mb", std::to_string(r.vram_budget_mb));
+    if (r.gpu_integrated) {
+        line("gpu_integrated", "1");
+        line("shared_mb", std::to_string(r.shared_mb));
+    }
+    if (!r.power.empty()) line("power", r.power);
 }
 
 // A part's keys, each with `prefix` ("" for the ordinary benchmark, "s2." for
@@ -267,6 +304,8 @@ void write_part(std::ostringstream& out, const BenchmarkResult& r, const std::st
     line("gpu_ms", number(r.gpu_ms, 3));
     line("load_s", number(r.load_seconds, 1));
     line("background_s", number(r.background_seconds, 1));
+    line("behind_frames", std::to_string(r.behind_frames));
+    if (r.paused_seconds > 0.0) line("paused_s", number(r.paused_seconds, 2));
     line("peak_commit_mb", std::to_string(r.peak_commit_mb));
     line("peak_working_set_mb", std::to_string(r.peak_working_set_mb));
     line("vram_peak_mb", std::to_string(r.vram_peak_mb));
@@ -320,6 +359,9 @@ void read_computer(const Values& v, BenchmarkResult& r) {
     r.driver = text_of(v, "driver");
     r.vram_mb = whole_of(v, "vram_mb");
     r.vram_budget_mb = whole_of(v, "vram_budget_mb");
+    r.gpu_integrated = real_of(v, "gpu_integrated") != 0.0;
+    r.shared_mb = whole_of(v, "shared_mb");
+    r.power = text_of(v, "power");
 }
 
 void read_part(const Values& v, const std::string& p, BenchmarkResult& r) {
@@ -348,6 +390,8 @@ void read_part(const Values& v, const std::string& p, BenchmarkResult& r) {
     r.gpu_ms = real_of(v, p + "gpu_ms");
     r.load_seconds = real_of(v, p + "load_s");
     r.background_seconds = real_of(v, p + "background_s");
+    r.behind_frames = whole_of(v, p + "behind_frames");
+    r.paused_seconds = real_of(v, p + "paused_s");
     r.peak_commit_mb = whole_of(v, p + "peak_commit_mb");
     r.peak_working_set_mb = whole_of(v, p + "peak_working_set_mb");
     r.vram_peak_mb = whole_of(v, p + "vram_peak_mb");
@@ -515,11 +559,46 @@ template <typename Whole> [[nodiscard]] std::vector<Whole> json_wholes_of(const 
 
 // The computer's lines (both messages): the names clipped.
 [[nodiscard]] std::string processor_line(const BenchmarkResult& r) {
-    return trf("Processor: %s (%d threads) · RAM %.0f GB · %s", clipped(r.cpu, 64).c_str(), r.processors, gigabytes(r.ram_mb), clipped(r.os, 48).c_str());
+    auto line = trf("Processor: %s (%d threads) · RAM %.0f GB · %s", clipped(r.cpu, 64).c_str(), r.processors, gigabytes(r.ram_mb), clipped(r.os, 48).c_str());
+    // A laptop's power: on battery Windows slows it (testers 2026-12-21).
+    if (r.power == "battery") line += std::string(" · ") + tr("on battery");
+    else if (r.power == "ac") line += std::string(" · ") + tr("plugged in");
+    return line;
 }
 [[nodiscard]] std::string card_line(const BenchmarkResult& r) {
-    return r.driver.empty() ? trf("Video card: %s · %s", clipped(r.gpu, 64).c_str(), clipped(r.api, 24).c_str())
-                            : trf("Video card: %s · %s · driver %s", clipped(r.gpu, 64).c_str(), clipped(r.api, 24).c_str(), clipped(r.driver, 32).c_str());
+    auto name = clipped(r.gpu, 64);
+    if (r.gpu_integrated) name += std::string(" (") + tr("integrated card") + ")";
+    return r.driver.empty() ? trf("Video card: %s · %s", name.c_str(), clipped(r.api, 24).c_str())
+                            : trf("Video card: %s · %s · driver %s", name.c_str(), clipped(r.api, 24).c_str(), clipped(r.driver, 32).c_str());
+}
+// The memory's line: an integrated card's own memory is no measure of its
+// room (testers 2026-12-21: "video memory 1.0 of 0.1 GB"), the shared one is.
+[[nodiscard]] std::string memory_line(const BenchmarkResult& r) {
+    if (r.gpu_integrated)
+        return r.shared_mb > 0 ? trf("Loading %.1f s · memory at most %.1f GB · video memory %.1f GB in use (integrated card: the computer's memory, up to %.1f GB of it)",
+                                     r.load_seconds, gigabytes(r.peak_commit_mb), gigabytes(r.vram_peak_mb), gigabytes(r.shared_mb))
+                               : trf("Loading %.1f s · memory at most %.1f GB · video memory %.1f GB in use (integrated card: the computer's memory)",
+                                     r.load_seconds, gigabytes(r.peak_commit_mb), gigabytes(r.vram_peak_mb));
+    return r.vram_mb > 0 ? trf("Loading %.1f s · memory at most %.1f GB · video memory %.1f of %.1f GB", r.load_seconds, gigabytes(r.peak_commit_mb),
+                               gigabytes(r.vram_peak_mb), gigabytes(r.vram_mb))
+                         : trf("Loading %.1f s · memory at most %.1f GB", r.load_seconds, gigabytes(r.peak_commit_mb));
+}
+// The machine line's computer and route keys after threads= (no spaces in
+// the values).
+[[nodiscard]] std::string machine_extras(const BenchmarkResult& r) {
+    std::string text;
+    if (r.gpu_integrated) text += " igpu=1 shared=" + std::to_string(r.shared_mb);
+    if (!r.power.empty()) text += " power=" + r.power;
+    if (!r.route_version.empty()) text += " route=" + r.route_version;
+    return text;
+}
+// The message of a run measured out of focus too long (focus_unfit): what
+// happened and what to do, no numbers and no line for a program.
+[[nodiscard]] std::string focus_unfit_message(const BenchmarkRun& run, const std::string& heading) {
+    std::string text = heading + '\n';
+    text += focus_unfit_text(run) + '\n';
+    text += tr("Restart the measure and do not switch to other windows until it ends.");
+    return text;
 }
 
 // Characters as Discord counts them (UTF-8's lead bytes).
@@ -707,6 +786,7 @@ bool write_benchmark(const std::filesystem::path& file, const BenchmarkResult& r
     out << "scene = " << one_line(r.scene) << '\n';
     out << "version = " << one_line(r.version) << '\n';
     out << "date = " << one_line(r.date) << '\n';
+    if (!r.route_version.empty()) out << "route_version = " << one_line(r.route_version) << '\n';
     write_computer(out, r);
     write_part(out, r, "");
     return write_text_file(file, out.str());
@@ -724,7 +804,9 @@ bool write_benchmark(const std::filesystem::path& file, const BenchmarkRun& run)
     out << "scene = " << one_line(first.scene) << '\n';
     out << "version = " << one_line(first.version) << '\n';
     out << "date = " << one_line(first.date) << '\n';
+    if (!first.route_version.empty()) out << "route_version = " << one_line(first.route_version) << '\n';
     out << "measure_s = " << run.seconds << '\n';
+    if (run.interrupted) out << "interrupted = 1\nplanned = " << run.planned << '\n';
     write_computer(out, first);
     out << "segments = " << run.segments.size() << '\n';
     for (std::size_t i = 0; i < run.segments.size(); ++i) write_part(out, run.segments[i], "s" + std::to_string(i + 1) + ".");
@@ -740,12 +822,15 @@ std::optional<BenchmarkRun> read_benchmark_summary(const std::filesystem::path& 
     base.scene = text_of(v, "scene");
     base.version = text_of(v, "version");
     base.date = text_of(v, "date");
+    base.route_version = text_of(v, "route_version");
     read_computer(v, base);
     BenchmarkRun run;
     if (text_of(v, "kind") == "full" || text_of(v, "kind") == "ab") {
         run.full = true;
         run.ab = text_of(v, "kind") == "ab";
         run.seconds = static_cast<int>(real_of(v, "measure_s"));
+        run.interrupted = whole_of(v, "interrupted") != 0;
+        run.planned = static_cast<int>((std::min)(whole_of(v, "planned"), std::uint64_t{64}));
         const auto count = (std::min)(whole_of(v, "segments"), std::uint64_t{64});
         for (std::uint64_t i = 1; i <= count; ++i) {
             auto part = base;
@@ -785,13 +870,26 @@ std::string benchmark_json(const BenchmarkRun& run) {
     out += ",\n";
     field("date", str(first.date));
     out += ",\n";
+    if (!first.route_version.empty()) {
+        field("route_version", str(first.route_version));
+        out += ",\n";
+    }
     field("measure_s", std::to_string(run.seconds));
     out += ",\n";
+    if (run.interrupted) {
+        field("interrupted", "true");
+        out += ",\n";
+        field("planned", std::to_string(run.planned));
+        out += ",\n";
+    }
     field("computer", "{" + str("cpu") + ":" + str(first.cpu) + "," + str("processors") + ":" + std::to_string(first.processors) + "," +
                           str("ram_mb") + ":" + std::to_string(first.ram_mb) + "," + str("os") + ":" + str(first.os) + "," + str("gpu") + ":" +
                           str(first.gpu) + "," + str("api") + ":" + str(first.api) + "," + str("driver") + ":" + str(first.driver) + "," +
                           str("vram_mb") + ":" + std::to_string(first.vram_mb) + "," + str("vram_budget_mb") + ":" +
-                          std::to_string(first.vram_budget_mb) + "}");
+                          std::to_string(first.vram_budget_mb) +
+                          (first.gpu_integrated ? "," + str("integrated") + ":true," + str("shared_mb") + ":" + std::to_string(first.shared_mb)
+                                                : std::string()) +
+                          (first.power.empty() ? std::string() : "," + str("power") + ":" + str(first.power)) + "}");
     out += ",\n";
     out += str("segments") + ":[";
     for (std::size_t s = 0; s < run.segments.size(); ++s) {
@@ -832,7 +930,8 @@ std::string benchmark_json(const BenchmarkRun& run) {
                ":" + number(r.frames.p95, 3) + "," + str("p99_ms") + ":" + number(r.frames.p99, 3) + "," + str("worst_ms") + ":" +
                number(r.frames.worst, 3) + "," + str("cpu_ms") + ":" + number(r.cpu_ms, 3) + "," + str("update_ms") + ":" + number(r.update_ms, 3) +
                "," + str("wait_ms") + ":" + number(r.wait_ms, 3) + "," + str("gpu_ms") + ":" + number(r.gpu_ms, 3) + "," + str("load_s") + ":" +
-               number(r.load_seconds, 2) + "," + str("background_s") + ":" + number(r.background_seconds, 2) + "," + str("peak_commit_mb") + ":" +
+               number(r.load_seconds, 2) + "," + str("background_s") + ":" + number(r.background_seconds, 2) + "," +
+               (r.paused_seconds > 0.0 ? str("paused_s") + ":" + number(r.paused_seconds, 2) + "," : std::string()) + str("peak_commit_mb") + ":" +
                std::to_string(r.peak_commit_mb) + "," + str("peak_working_set_mb") + ":" + std::to_string(r.peak_working_set_mb) + "," +
                str("vram_peak_mb") + ":" + std::to_string(r.vram_peak_mb) + "},\n";
         out += str("gpu_timers") + ":" + (r.gpu_timers ? "true" : "false") + ",\n";
@@ -865,6 +964,8 @@ std::string benchmark_json(const BenchmarkRun& run) {
         json_wholes(out, r.series.dispatches);
         out += ",\n" + str("loading_frames") + ":";
         json_wholes(out, r.series.loading_frames);
+        out += ",\n" + str("behind_frames") + ":";
+        json_wholes(out, r.series.behind_frames);
         out += "\n}}";
     }
     out += "\n]\n}\n";
@@ -880,11 +981,14 @@ std::optional<BenchmarkRun> parse_benchmark_json(const std::string_view text) {
     run.ab = json_string(&root, "kind") == "ab";
     run.full = run.ab || json_string(&root, "kind") == "full";
     run.seconds = static_cast<int>(json_number(&root, "measure_s"));
+    run.interrupted = json_bool(&root, "interrupted");
+    run.planned = static_cast<int>(std::clamp(json_number(&root, "planned"), 0.0, 64.0));
     BenchmarkResult base;
     base.format = 2;
     base.scene = json_string(&root, "scene");
     base.version = json_string(&root, "version");
     base.date = json_string(&root, "date");
+    base.route_version = json_string(&root, "route_version");
     if (const Value* c = root.find("computer")) {
         base.cpu = json_string(c, "cpu");
         base.processors = static_cast<int>(json_number(c, "processors"));
@@ -895,6 +999,9 @@ std::optional<BenchmarkRun> parse_benchmark_json(const std::string_view text) {
         base.driver = json_string(c, "driver");
         base.vram_mb = json_whole(c, "vram_mb");
         base.vram_budget_mb = json_whole(c, "vram_budget_mb");
+        base.gpu_integrated = json_bool(c, "integrated");
+        base.shared_mb = json_whole(c, "shared_mb");
+        base.power = json_string(c, "power");
     }
     const Value* segments = root.find("segments");
     if (!segments || !segments->is_array()) return std::nullopt;
@@ -951,6 +1058,7 @@ std::optional<BenchmarkRun> parse_benchmark_json(const std::string_view text) {
         r.gpu_ms = json_number(summary, "gpu_ms");
         r.load_seconds = json_number(summary, "load_s");
         r.background_seconds = json_number(summary, "background_s");
+        r.paused_seconds = json_number(summary, "paused_s");
         r.peak_commit_mb = json_whole(summary, "peak_commit_mb");
         r.peak_working_set_mb = json_whole(summary, "peak_working_set_mb");
         r.vram_peak_mb = json_whole(summary, "vram_peak_mb");
@@ -983,6 +1091,8 @@ std::optional<BenchmarkRun> parse_benchmark_json(const std::string_view text) {
         r.series.draws = json_wholes_of<std::uint32_t>(frames, "draws");
         r.series.dispatches = json_wholes_of<std::uint32_t>(frames, "dispatches");
         r.series.loading_frames = json_wholes_of<std::size_t>(frames, "loading_frames");
+        r.series.behind_frames = json_wholes_of<std::size_t>(frames, "behind_frames");
+        r.behind_frames = r.series.behind_frames.size();
         run.segments.push_back(std::move(r));
     }
     if (run.segments.empty()) return std::nullopt;
@@ -999,12 +1109,13 @@ std::optional<BenchmarkRun> read_benchmark_json(const std::filesystem::path& fil
 }
 
 bool write_benchmark_csv(const std::filesystem::path& file, const BenchmarkRun& run) {
-    std::string out = "segment,frame,t_s,frame_ms,cpu_ms,gpu_ms,draws,dispatches,loading\n";
+    std::string out = "segment,frame,t_s,frame_ms,cpu_ms,gpu_ms,draws,dispatches,loading,focused\n";
     char line[256];
     for (const auto& r : run.segments) {
         const auto& s = r.series;
         const std::string segment = r.segment.empty() ? std::string("normal") : r.segment;
         std::set<std::size_t> loading(s.loading_frames.begin(), s.loading_frames.end());
+        std::set<std::size_t> behind(s.behind_frames.begin(), s.behind_frames.end());
         double t = 0.0;
         for (std::size_t i = 0; i < s.frame_ms.size(); ++i) {
             t += s.frame_ms[i] / 1000.0;
@@ -1012,9 +1123,9 @@ bool write_benchmark_csv(const std::filesystem::path& file, const BenchmarkRun& 
             const double gpu = i < s.gpu_ms.size() ? s.gpu_ms[i] : -1.0;
             char gpu_text[32] = "";
             if (gpu >= 0.0) std::snprintf(gpu_text, sizeof gpu_text, "%.3f", gpu);
-            std::snprintf(line, sizeof line, "%s,%zu,%.4f,%.3f,%.3f,%s,%u,%u,%d\n", segment.c_str(), i, t, static_cast<double>(s.frame_ms[i]), cpu,
+            std::snprintf(line, sizeof line, "%s,%zu,%.4f,%.3f,%.3f,%s,%u,%u,%d,%d\n", segment.c_str(), i, t, static_cast<double>(s.frame_ms[i]), cpu,
                           gpu_text, i < s.draws.size() ? s.draws[i] : 0u, i < s.dispatches.size() ? s.dispatches[i] : 0u,
-                          loading.contains(i) ? 1 : 0);
+                          loading.contains(i) ? 1 : 0, behind.contains(i) ? 0 : 1);
             out += line;
         }
     }
@@ -1127,6 +1238,11 @@ std::string benchmark_segment_short(const BenchmarkResult& r) {
 std::string benchmark_discord_text(const BenchmarkResult& r, const std::string_view site_url) {
     const auto* scene = benchmark_scene(r.scene);
     const std::string scene_name = scene ? tr(scene->name) : r.scene;
+    if (focus_unfit(r)) {
+        BenchmarkRun run;
+        run.segments.push_back(r);
+        return focus_unfit_message(run, trf("**openRTS %s · benchmark \"%s\"**", r.version.c_str(), scene_name.c_str()));
+    }
     std::string text;
     const auto add = [&](const std::string& line) { text += line + '\n'; };
     add(trf("**openRTS %s · benchmark \"%s\"**", r.version.c_str(), scene_name.c_str()));
@@ -1169,9 +1285,7 @@ std::string benchmark_discord_text(const BenchmarkResult& r, const std::string_v
                     static_cast<unsigned long long>(r.loading.pipelines + r.loading.shaders), r.loading.compile_ms, r.loading.compile_longest_ms,
                     static_cast<unsigned long long>(r.loading.frames)));
     }
-    add(r.vram_mb > 0 ? trf("Loading %.1f s · memory at most %.1f GB · video memory %.1f of %.1f GB", r.load_seconds, gigabytes(r.peak_commit_mb),
-                            gigabytes(r.vram_peak_mb), gigabytes(r.vram_mb))
-                      : trf("Loading %.1f s · memory at most %.1f GB", r.load_seconds, gigabytes(r.peak_commit_mb)));
+    add(memory_line(r));
     add(processor_line(r));
     add(card_line(r));
     std::string settings = std::to_string(r.width) + "x" + std::to_string(r.height) + " " + window_shown(r.window);
@@ -1182,8 +1296,8 @@ std::string benchmark_discord_text(const BenchmarkResult& r, const std::string_v
     if (r.grass) settings += std::string(" · ") + tr("grass");
     settings += " · " + trf("draw distance %d m", r.draw_distance);
     add(trf("Settings: %s", settings.c_str()));
-    if (r.background_seconds >= 1.0)
-        add(trf("The window was behind another for %.0f s of the measure: the numbers may be lower.", r.background_seconds));
+    // The window out of focus: Windows may have slowed it.
+    if (behind_distorts(r)) add(std::string(tr(behind_note)) + " " + behind_text(r));
     // Other programs on the video card (gpu_busy.hpp): the numbers, not the names.
     if (foreign_load_distorts(r.foreign_gpu)) add(std::string(tr(foreign_load_note)) + " " + foreign_load_text(r.foreign_gpu, false));
     if (!site_url.empty()) add(trf("On the site: %s", std::string(site_url).c_str()));
@@ -1194,7 +1308,8 @@ std::string benchmark_discord_text(const BenchmarkResult& r, const std::string_v
             " low1=" + number(r.frames.low1, 1) + " low01=" + number(r.frames.low01, 1) + " p50=" + number(r.frames.p50, 2) +
             " p95=" + number(r.frames.p95, 2) + " p99=" + number(r.frames.p99, 2) + " cpu=" + number(r.cpu_ms, 2) + " gpu=" +
             number(r.gpu_ms, 2) + " load=" + number(r.load_seconds, 1) + " ram=" + std::to_string(r.peak_commit_mb) +
-            " vram=" + std::to_string(r.vram_peak_mb) + " threads=" + std::to_string(r.processors);
+            " vram=" + std::to_string(r.vram_peak_mb) + " threads=" + std::to_string(r.processors) + machine_extras(r);
+    if (r.paused_seconds > 0.0) text += " paused=" + number(r.paused_seconds, 1);
     if (r.format >= 2) {
         text += " draws=" + number(r.draws.draws, 0) + " dispatches=" + number(r.draws.dispatches, 0);
         if (r.gpu_timers && !r.passes.empty()) {
@@ -1220,6 +1335,16 @@ namespace {
 // The A/B run's message: a line a part with its difference from the
 // baseline (the frame's time, ms and %), the video card's and the main
 // pass's times; the baseline's main pass by its groups; the computer.
+// The " !" mark's footnote: other programs on the video card, the window
+// out of focus, or both in the run; null: neither.
+const char* distorted_footnote(const bool loaded, const bool behind) {
+    if (loaded && behind)
+        return tr("!: other programs loaded the video card in this part, or its window was out of focus: the measure may have been distorted.");
+    if (loaded) return tr("!: other programs loaded the video card in this part: the measure may have been distorted.");
+    if (behind) return tr("!: the window was out of focus in this part: Windows may slow a window in the background.");
+    return nullptr;
+}
+
 std::string ab_discord_text(const BenchmarkRun& run) {
     const auto& first = run.segments.front();
     const auto* scene = benchmark_scene(first.scene);
@@ -1234,12 +1359,15 @@ std::string ab_discord_text(const BenchmarkRun& run) {
     };
     const bool cut = std::any_of(run.segments.begin(), run.segments.end(), [](const BenchmarkResult& r) { return r.settle_timed_out; });
     const bool loaded = std::any_of(run.segments.begin(), run.segments.end(), [](const BenchmarkResult& r) { return foreign_load_distorts(r.foreign_gpu); });
+    const bool behind = std::any_of(run.segments.begin(), run.segments.end(), [](const BenchmarkResult& r) { return behind_distorts(r); });
     // `compact`: without the main pass in the parts' lines (it is in the
     // last line), where very long names would take it over 2000 characters.
     const auto message = [&](const bool compact) {
         std::string text;
         const auto add = [&](const std::string& line) { text += line + '\n'; };
         add(trf("**openRTS %s · A/B run on \"High\" \"%s\"**", first.version.c_str(), scene_name.c_str()));
+        if (run.interrupted)
+            add(trf("Stopped before its end: %d of %d parts measured.", static_cast<int>(run.segments.size()), run.planned));
         add(trf("%d parts of %d s · %dx%d %s · each one change from High (MSAA 4x, HDR, no TAA or DLSS) · for finding where the time goes",
                 static_cast<int>(run.segments.size()), run.seconds, first.width, first.height, window_shown(first.window)));
         for (const auto& r : run.segments) {
@@ -1251,11 +1379,11 @@ std::string ab_discord_text(const BenchmarkRun& run) {
             line += " · " + (r.gpu_ms > 0.0 ? trf("video card %.2f ms", r.gpu_ms) : trf("waiting for the video card %.1f ms", r.wait_ms));
             if (const double main = main_ms(r); main > 0.0 && !compact) line += " · " + trf("main pass %.2f ms", main);
             if (r.settle_timed_out) line += " *";
-            if (foreign_load_distorts(r.foreign_gpu)) line += " !";
+            if (foreign_load_distorts(r.foreign_gpu) || behind_distorts(r)) line += " !";
             add(line);
         }
         if (cut) add(tr("*: measured while still loading (the wait at its start ran out)."));
-        if (loaded) add(tr("!: other programs loaded the video card in this part: the measure may have been distorted."));
+        if (const char* footnote = distorted_footnote(loaded, behind)) add(tr(footnote));
         if (base) {
             if (const auto groups = benchmark_main_groups(*base); !groups.empty()) {
                 std::string parts;
@@ -1272,7 +1400,7 @@ std::string ab_discord_text(const BenchmarkRun& run) {
         for (const auto& r : run.segments)
             text += " " + (r.segment.empty() ? std::string("part") : r.segment) + "=" + number(r.frames.fps, 1) + "/" + number(frame_ms(r), 2) + "/" +
                     number(r.gpu_ms, 2) + "/" + number(main_ms(r), 2);
-        text += " threads=" + std::to_string(first.processors) + "`";
+        text += " threads=" + std::to_string(first.processors) + machine_extras(first) + "`";
         return text;
     };
     auto text = message(false);
@@ -1282,21 +1410,106 @@ std::string ab_discord_text(const BenchmarkRun& run) {
 
 } // namespace
 
+bool behind_distorts(const BenchmarkResult& r) { return r.background_seconds >= benchmark_behind_marked_seconds; }
+
+bool focus_unfit(const BenchmarkResult& r) {
+    return r.paused_seconds > 0.0 && r.paused_seconds + r.background_seconds > benchmark_pause_share * r.frames.seconds + 1e-6;
+}
+
+bool focus_unfit(const BenchmarkRun& run) {
+    return std::any_of(run.segments.begin(), run.segments.end(), [](const BenchmarkResult& r) { return focus_unfit(r); });
+}
+
+std::string focus_unfit_text(const BenchmarkRun& run) {
+    const BenchmarkResult* worst = nullptr;
+    for (const auto& r : run.segments)
+        if (focus_unfit(r) && (!worst || r.paused_seconds + r.background_seconds > worst->paused_seconds + worst->background_seconds)) worst = &r;
+    if (!worst) return {};
+    return trf("Not for the channel: the window was out of focus for %.0f s of the %.0f s measure, more than a tenth of it; such numbers are not fair.",
+               worst->paused_seconds + worst->background_seconds, worst->frames.seconds);
+}
+
+std::string route_version_of(std::vector<RouteFile> files) {
+    if (files.empty()) return {};
+    std::sort(files.begin(), files.end(), [](const RouteFile& a, const RouteFile& b) { return a.name < b.name; });
+    core::HashBuilder hash;
+    hash.add(std::uint64_t{files.size()});
+    for (const auto& file : files) {
+        hash.add(file.name);
+        hash.add(file.size);
+        hash.add(core::hash64(file.content));
+    }
+    const auto digest = hash.digest();
+    char text[24];
+    std::snprintf(text, sizeof text, "%012llx", static_cast<unsigned long long>(digest[0] & 0xffffffffffffull));
+    return text;
+}
+
+std::string behind_numbers_note(const BenchmarkResult& r) {
+    char text[160];
+    std::snprintf(text, sizeof text, "The window was out of focus for %.0f s of %.0f (%llu frames).", r.background_seconds, r.frames.seconds,
+                  static_cast<unsigned long long>(r.behind_frames));
+    return text;
+}
+
+std::string behind_text(const BenchmarkResult& r) {
+    return trf("Out of focus %.0f s of %.0f (%llu frames).", r.background_seconds, r.frames.seconds, static_cast<unsigned long long>(r.behind_frames));
+}
+
+BenchmarkEnd benchmark_end(const std::optional<BenchmarkRun>& run, const bool written, const unsigned long code, const bool close_after,
+                           const std::string& log_folder) {
+    BenchmarkEnd end;
+    end.quit = close_after;
+    if (written) {
+        if (!run || run->segments.empty()) {
+            end.status = tr("The benchmark is done, but its result could not be read.");
+        } else if (run->interrupted) {
+            end.status = trf("The run was stopped: %d of %d parts measured, kept here (not sent to the site).", static_cast<int>(run->segments.size()),
+                             run->planned);
+        } else if (focus_unfit(*run)) {
+            end.status = tr("The benchmark is done, but its window was out of focus for more than a tenth of the measure: the result is not for the "
+                            "channel. Restart it and do not switch to other windows.");
+        } else if (run->ab) {
+            end.status = trf("The A/B run is done: %d parts. Its table is on the right.", static_cast<int>(run->segments.size()));
+        } else if (run->full) {
+            end.status = trf("The full benchmark is done: %d parts. Copy the result for Discord below.", static_cast<int>(run->segments.size()));
+        } else {
+            end.status = trf("The benchmark is done: %.0f FPS, 1%% low %.0f. Copy the result for Discord below.", run->segments.front().frames.fps,
+                             run->segments.front().frames.low1);
+        }
+    } else if (code == 0 || code == static_cast<unsigned long>(exit_code::quit_game)) {
+        end.status = tr("The run was stopped: the game was closed before the measure's end, nothing is kept.");
+    } else {
+        end.status = trf("The benchmark did not finish: the game ended with code %lu (see openrts.log in %s).", code, log_folder.c_str());
+    }
+    return end;
+}
+
 std::string benchmark_discord_text(const BenchmarkRun& run, const std::string_view site_url) {
     if (run.segments.empty()) return {};
+    if (focus_unfit(run)) {
+        const auto& first = run.segments.front();
+        const auto* scene = benchmark_scene(first.scene);
+        const std::string scene_name = scene ? tr(scene->name) : first.scene;
+        const auto heading = run.ab     ? trf("**openRTS %s · A/B run on \"High\" \"%s\"**", first.version.c_str(), scene_name.c_str())
+                             : run.full ? trf("**openRTS %s · full benchmark \"%s\"**", first.version.c_str(), scene_name.c_str())
+                                        : trf("**openRTS %s · benchmark \"%s\"**", first.version.c_str(), scene_name.c_str());
+        return focus_unfit_message(run, heading);
+    }
     if (!run.full) return benchmark_discord_text(run.segments.front(), site_url);
     if (run.ab) return ab_discord_text(run);
     const auto& first = run.segments.front();
     const auto* scene = benchmark_scene(first.scene);
     const std::string scene_name = scene ? tr(scene->name) : first.scene;
-    double background = 0.0;
     std::vector<std::string> notes;
-    bool loaded = false; // other programs on the video card: a mark on the part's line instead of the note
+    // Other programs on the video card, the window out of focus: a mark on
+    // the part's line instead of the note.
+    bool loaded = false, behind = false;
     for (const auto& r : run.segments) {
-        background += r.background_seconds;
         loaded = loaded || foreign_load_distorts(r.foreign_gpu);
+        behind = behind || behind_distorts(r);
         for (const auto& note : r.notes)
-            if (note != foreign_load_note && std::find(notes.begin(), notes.end(), note) == notes.end()) notes.push_back(note);
+            if (note != foreign_load_note && note != behind_note && std::find(notes.begin(), notes.end(), note) == notes.end()) notes.push_back(note);
     }
     // The message; `with_notes` false where the computer's names and the
     // notes would take it over Discord's 2000 characters (the notes are in
@@ -1305,6 +1518,8 @@ std::string benchmark_discord_text(const BenchmarkRun& run, const std::string_vi
         std::string text;
         const auto add = [&](const std::string& line) { text += line + '\n'; };
         add(trf("**openRTS %s · full benchmark \"%s\"**", first.version.c_str(), scene_name.c_str()));
+        if (run.interrupted)
+            add(trf("Stopped before its end: %d of %d parts measured.", static_cast<int>(run.segments.size()), run.planned));
         add(trf("%d parts of %d s · %dx%d %s · %s, HDR, no TAA or DLSS, the same settings on every computer", static_cast<int>(run.segments.size()),
                 run.seconds, first.width, first.height, window_shown(first.window), aa_shown(first.aa).c_str()));
         for (const auto& r : run.segments) {
@@ -1313,15 +1528,14 @@ std::string benchmark_discord_text(const BenchmarkRun& run, const std::string_vi
             line += " · " + (r.gpu_ms > 0.0 ? trf("video card %.1f ms", r.gpu_ms) : trf("waiting for the video card %.1f ms", r.wait_ms));
             if (r.vram_peak_mb > 0) line += " · " + trf("video memory %.1f GB", gigabytes(r.vram_peak_mb));
             if (r.settle_timed_out) line += " " + trf("(still loading after %.0f s)", r.settle_seconds);
-            if (foreign_load_distorts(r.foreign_gpu)) line += " !";
+            if (foreign_load_distorts(r.foreign_gpu) || behind_distorts(r)) line += " !";
             add(line);
         }
-        if (loaded) add(tr("!: other programs loaded the video card in this part: the measure may have been distorted."));
+        if (const char* footnote = distorted_footnote(loaded, behind)) add(tr(footnote));
         add(processor_line(first));
         add(card_line(first));
         if (with_notes)
             for (const auto& note : notes) add(tr(note.c_str()));
-        if (background >= 1.0) add(trf("The window was behind another for %.0f s of the measure: the numbers may be lower.", background));
         if (!site_url.empty()) add(trf("On the site: %s", std::string(site_url).c_str()));
         // One line for a program: a part's key=fps/1% low/CPU ms/GPU ms/video memory MB.
         text += "`openrts-bench-full 2 " + first.scene + " " + first.version + " " + lower_api(first.api) + " " + std::to_string(first.width) + "x" +
@@ -1329,7 +1543,7 @@ std::string benchmark_discord_text(const BenchmarkRun& run, const std::string_vi
         for (const auto& r : run.segments)
             text += " " + (r.segment.empty() ? std::string("part") : r.segment) + "=" + number(r.frames.fps, 1) + "/" + number(r.frames.low1, 1) + "/" +
                     number(r.cpu_ms, 2) + "/" + number(r.gpu_ms, 2) + "/" + std::to_string(r.vram_peak_mb);
-        text += " threads=" + std::to_string(first.processors) + " ram=" + std::to_string(first.ram_mb) + "`";
+        text += " threads=" + std::to_string(first.processors) + " ram=" + std::to_string(first.ram_mb) + machine_extras(first) + "`";
         return text;
     };
     auto text = message(true);
@@ -1365,6 +1579,11 @@ ComputerInfo computer_info() {
     if (const auto shown = registry_text(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"DisplayVersion"); !shown.empty())
         info.os += " " + shown;
     if (version.dwBuildNumber > 0) info.os += " (" + std::to_string(version.dwBuildNumber) + ")";
+    // A laptop's power (a desktop: no battery, nothing said).
+    if (SYSTEM_POWER_STATUS power{}; GetSystemPowerStatus(&power) && power.BatteryFlag != 128 && power.BatteryFlag != 255) {
+        if (power.ACLineStatus == 0) info.power = "battery";
+        else if (power.ACLineStatus == 1) info.power = "ac";
+    }
 #else
     info.os = "not Windows";
 #endif
@@ -1439,6 +1658,23 @@ BenchmarkRecorder::Event BenchmarkRecorder::frame(const BenchmarkFrame& f) {
     }
     case Phase::measuring: break;
     }
+    // The window out of focus (behind another window, minimised): the
+    // measure paused, its end moved on by the frame, the camera held (the
+    // caller: paused()), up to benchmark_pause_share of it; past that the
+    // frames measured and marked as before, and the result not for the
+    // channel (focus_unfit; testers 2026-12-21).
+    paused_ = false;
+    if (f.background) {
+        auto& part = parts_[segment_];
+        const double frame_seconds = (std::max)(static_cast<double>(f.frame_ms), 0.0) / 1000.0;
+        if (!part.pause_spent && part.paused + frame_seconds <= benchmark_pause_share * seconds_) {
+            part.paused += frame_seconds;
+            start_ += frame_seconds;
+            paused_ = true;
+            return Event::none;
+        }
+        part.pause_spent = true;
+    }
     record(parts_[segment_], f);
     if (f.now - start_ < seconds_) return Event::none;
     if (segment_ + 1 < parts_.size()) {
@@ -1460,7 +1696,10 @@ void BenchmarkRecorder::record(Part& part, const BenchmarkFrame& f) {
         part.gpu += f.gpu_ms;
         ++part.gpu_frames;
     }
-    if (f.background) part.background += f.frame_ms / 1000.0;
+    if (f.background) {
+        part.background += f.frame_ms / 1000.0;
+        part.series.behind_frames.push_back(index);
+    }
     part.vram_peak = (std::max)(part.vram_peak, f.vram_mb);
     // Every frame for the graph, the JSON and the CSV.
     auto& s = part.series;
@@ -1524,6 +1763,8 @@ void BenchmarkRecorder::fill(BenchmarkResult& r, const std::size_t segment) cons
     r.wait_ms = p.wait / n;
     r.gpu_ms = p.gpu_frames > 0 ? p.gpu / static_cast<double>(p.gpu_frames) : 0.0;
     r.background_seconds = p.background;
+    r.paused_seconds = p.paused;
+    r.behind_frames = p.series.behind_frames.size();
     r.load_seconds = load_seconds_;
     r.vram_peak_mb = p.vram_peak;
     r.gpu_timers = p.gpu_frames > 0 || p.pass_frames > 0;

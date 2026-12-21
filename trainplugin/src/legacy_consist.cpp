@@ -135,6 +135,8 @@ struct LegacyConsist::KlubCar {
     // The log: the ALSN frequency and whether its codes are lost, last said.
     std::uint32_t logged_frequency = 0;
     bool logged_codes_lost = false;
+    // The log: К282 and К280 in force, last said (testers 2026-12-21).
+    bool logged_k282 = false, logged_k280 = false;
 };
 
 namespace {
@@ -2519,6 +2521,10 @@ void LegacyConsist::klub_key(const std::size_t at, const std::uint32_t id) {
         for (std::size_t k = 0; k < saut->size(); ++k)
             if ((*saut)[k] >= 0 && static_cast<std::uint32_t>((*saut)[k]) == id)
                 found->second->saut_keys.push_back(static_cast<simulation::SautKey>(k));
+    // The КЛУБ's own ОТПР (KLUB_BSOID) is К280 for the КЛУБ too (testers
+    // 2026-12-21); the САУТ block's (SAUT_OTPID) is САУТ's alone.
+    if (const auto otp = c.klub_saut_keys[static_cast<std::size_t>(simulation::SautKey::otp)]; otp >= 0 && static_cast<std::uint32_t>(otp) == id)
+        found->second->keys.push_back({simulation::KlubKey::departure});
 }
 
 LegacyConsist::KlubCar* LegacyConsist::klub_car(const std::size_t i) {
@@ -2722,8 +2728,11 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         k.unit = g.unit; // the ЭК's target found by it (KlubState::stop_beyond)
         signals.push_back(k);
     }
+    // The route's limit at the front: the КЛУБ holds a rise for the entered
+    // length itself (testers 2026-12-20: given the one that waits for the
+    // rear, a 2ЭС6 of 1000 m held it a train length too long).
     float limit = -1.0f;
-    for (const float v : {request.route.limit, request.signal.limit, request.event.limit})
+    for (const float v : {world.route_head_limit, request.signal.limit, request.event.limit})
         if (v >= 0.0f && (limit < 0.0f || v < limit)) limit = v;
     // The screen's track items (RTSGetTrackItems: under the train, then ahead
     // and behind outward) and the target signal's name.
@@ -3016,6 +3025,19 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
                 car.logged_codes_lost = lost;
                 std::cout << (lost ? ui::trf("КЛУБ: no codes: the ALSN frequency %u Hz is not the track's %.0f Hz", hz, static_cast<double>(in.alsn_frequency))
                                    : ui::trf("КЛУБ: the codes are back (%u Hz)", hz))
+                          << std::endl;
+            }
+            // The commands of the testers' 2026-12-21 rules, taken and over.
+            if (car.state.k282 != car.logged_k282) {
+                car.logged_k282 = car.state.k282;
+                std::cout << (car.state.k282 ? ui::tr("КЛУБ: К282 taken: the signal beyond the yellow one is open, no stop before it")
+                                             : ui::tr("КЛУБ: К282 over: the signal passed or the code changed"))
+                          << std::endl;
+            }
+            if (car.state.k280 != car.logged_k280) {
+                car.logged_k280 = car.state.k280;
+                std::cout << (car.state.k280 ? ui::tr("КЛУБ: К280 taken: on Б after Ж the signal ahead is open, no stop before it")
+                                             : ui::tr("КЛУБ: К280 over: the signal passed or a code came"))
                           << std::endl;
             }
             const int why_speed = static_cast<int>(std::lround(car.state.why_speed));

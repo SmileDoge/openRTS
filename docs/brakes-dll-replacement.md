@@ -293,7 +293,11 @@ scenarios run with Brakes.dll and with openRTS side by side
    phase by phase; the times differ by the air (in VI the realistic pipe is
    empty in under a second). In VI openRTS's ЭПТ did nothing until
    2026-12-17; since then it applies, its 134 with it (docs/train.md,
-   "openRTS's cab brakes over Brakes.dll").
+   "openRTS's cab brakes over Brakes.dll"). Since 2026-12-21 the ЭПТ's
+   apply and release sounds go by the air in the driven car's cylinder,
+   not by its command alone: a train with no air is silent (testers: the
+   ЭР9Т from cold, the cocks and the 367 shut, sounded them; RTS's does
+   not).
 2. **ТСКБМ** (done 2026-11-20): with "КЛУБ: openRTS" ТСКБМ is openRTS's
    too, part of the КЛУБ's step: its timer for the screens and the train's
    DLLs, its display and lamps (`TSKBM_DISP`, `PIT`, `L1` .. `L3`, L2's
@@ -677,7 +681,10 @@ Their recordings (the approach to a signal, К282) are not posted yet.
 | The КЛУБ block's подтяг, отпр, ОС and К20 keys work as the САУТ block's | `KLUB_BSPID`, `KLUB_BSOID`, `KLUB_BSKID` as САУТ's подтяг, отпр, К20; its ОС did nothing. openRTS's since 2026-12-05: all four (`KLUB_BSCID` the ОС) |
 | The acceleration with its sign, + speeding up the way the cab faces | openRTS's showed it towards the train's front: after a cab change speeding up read "-" (fixed 2026-12-05) |
 | К on the cab signal only once the train passes the signal (even on a white shunting aspect), or on the КЛУБ at a change of the codes' frequency | К as soon as the signal that gave КЖ opens without codes (a shunting aspect), before the train passes it. openRTS's since 2026-12-02 (`KlubState::kzh_distance`): that signal keeps giving КЖ until the train is past it (`klub_kzh_until_passed()`, off in the shadow against Brakes.dll), since 2026-12-13 also opened white on its train head (code Б: the dispatcher's shunting order sets RESTRICTING there), standing or running; no frequency logic |
-| К282 | not in Brakes.dll |
+| К282: on Ж the driver tells the КЛУБ the signal after the yellow one is open, no stop curve to it | not in Brakes.dll. openRTS's since 2026-12-21 (`KlubState::k282`, docs/train.md) |
+| The КЛУБ does not see past its target: on Ж the signal beyond the yellow one is closed for it, whatever it shows | Brakes.dll brakes to the yellow alone. openRTS's since 2026-12-21 in the ЭК mode (`KlubState::stop_beyond`; 2026-12-17 to 2026-12-21 it looked at that signal's real aspect) |
+| Б after Ж: a stop curve to the signal ahead, open or not; without the ЭК 60, 20 towards the block's end, as at КЖ. К280 or the КЛУБ keypad's ОТПР lifts it; the САУТ block's ОТПР is САУТ's alone | Б's 40 (its start speed). openRTS's since 2026-12-21 (`KlubState::after_yellow`, `KlubState::k280`, `KlubKey::departure`) |
+| КЖ without the ЭК, the train stood: 0 until the signal opens or a track number is entered | 60, 20 towards the block's end. openRTS's since 2026-12-21 (`KlubState::kzh_stand`) |
 | К799: on white only once the speed on white is entered and confirmed | on white at once, at the speed before, while the speed is entered |
 
 openRTS's КЛУБ does К799 the real КЛУБ-У's way (2026-11-19, the
@@ -688,14 +695,16 @@ until its screen redraws after the speed is entered.
 The testers' rules of 2026-12-05 (no КЖ before a shunting signal, the МП on З and
 Ж, the shunting mode's 60 for САУТ) and of 2026-12-17 (a tone when the
 permitted speed shown rises, the КЛУБ-У's and the БЛОК's; Brakes.dll's
-beeps only at a rising limit taken; docs/train.md) are openRTS's under one
+beeps only at a rising limit taken; docs/train.md) and of 2026-12-21 (the
+signal beyond the yellow one closed, К282, Б after Ж, К280 and ОТПР, КЖ
+without the ЭК at a stand) are openRTS's under one
 switch, `klub_real_rules()`; the shadow against Brakes.dll's golden runs
 turns it off.
 
 So the real КЛУБ-У's map (a target by the track number) and the ALSN's
 frequency are openRTS's to add later as settings (the developer's choice,
 2026-11-19). Open with the testers: the frequency of a section; the
-shunting mode (how it comes on, its speed, vigilance, the way out); К282.
+shunting mode (how it comes on, its speed, vigilance, the way out).
 
 ### openRTS's electronic map (ЭК), first version
 
@@ -839,6 +848,14 @@ Brakes.dll's way above.
   That length is the entered car count in conventional 14 m cars
   (условные полувагоны) for every train, with ЭПТ or without; until
   2026-12-13 25 m a car with ЭПТ (24 on the screen's ДИСТ.).
+  The route's limits the КЛУБ gets are those at the head
+  (`SpeedLimit::at_head`), the switches' and the speed posts' alike: it
+  holds a rise for the entered length itself. Until 2026-12-20 it got the
+  train's limit, which already waits for the rear to pass the post, and
+  then held it the entered length again (testers: a 2ЭС6 of 40 cars,
+  about 1000 m, 72 entered, held its limits far past the posts). The
+  game's own limit (the screen, the auto driver) and the DLLs' (`Route`)
+  still wait for the rear.
   The route's data give a switch no speed of its own; it is taken from
   its shape's side branch (tsection.dat, `switch_speed`): radius under
   600 m 43, from 600 m 83 (1/18), from 1100 m 123 (1/22): each + 3 km/h,

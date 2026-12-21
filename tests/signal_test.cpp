@@ -233,6 +233,7 @@ void test_system() {
     const auto ahead = system.ahead(train);
     check(ahead.valid && ahead.object == 0 && std::abs(ahead.distance - 500.0) < 1.0 && ahead.aspect == SignalAspect::clear_2,
           "the train sees the first signal 500 m ahead at CLEAR_2");
+    check(ahead.head == 0, "the head that gives it: the first signal's");
 
     // Drive past the first signal: it goes to STOP behind the train (its
     // block is occupied) and the pass is reported.
@@ -704,6 +705,116 @@ void test_signal_names() {
 // showed at М28's mast and М28 at М30's, and Озёрное-II's М3, a mast with
 // the other way's white marker on it (testers 2026-12-13). Each name on the
 // shunting signal of its own mast, as rts_server.exe's console shows them.
+// The lights a head shows (simulation::head_lights): its draw state's lights
+// by their LightsTab colours, top first, flashing kept; "No Light" left out.
+// What the driver's hints name a signal by (testers 2026-12-19: an entry
+// signal's CLEAR_2 drawn as a flashing yellow was named green).
+const std::string lights_config = R"(SIMISA@@@@@@@@@@JINX0G0t______
+LightsTab ( 5
+	LightsTabEntry ( "Red Light" colour ( 255 255 20 28 ) )
+	LightsTabEntry ( "Yellow Light" colour ( 255 255 142 13 ) )
+	LightsTabEntry ( "Green Light" colour ( 255 0 255 130 ) )
+	LightsTabEntry ( "Route Light" colour ( 255 255 215 183 ) )
+	LightsTabEntry ( "No Light" colour ( 0 0 0 0 ) )
+)
+SignalTypes ( 2
+	SignalType ( "Entry"
+		SignalFnType ( NORMAL )
+		SignalLights ( 4
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.1 ) )
+			SignalLight ( 1 "Green Light" Position ( 0 2.7 0 ) Radius ( 0.1 ) )
+			SignalLight ( 2 "Red Light" Position ( 0 2.4 0 ) Radius ( 0.1 ) )
+			SignalLight ( 3 "Yellow Light" Position ( 0 2.1 0 ) Radius ( 0.1 ) )
+		)
+		SignalDrawStates ( 4
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 2 ) ) )
+			SignalDrawState ( 1 "TwoYellow" DrawLights ( 2 DrawLight ( 3 ) DrawLight ( 0 ) ) )
+			SignalDrawState ( 2 "Green" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 3 "Yellow F" DrawLights ( 1 DrawLight ( 0 SignalFlags ( FLASHING ) ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP "Red" )
+			SignalAspect ( APPROACH_1 "TwoYellow" )
+			SignalAspect ( CLEAR_2 "Yellow F" )
+		)
+		SignalNumClearAhead ( 2 )
+	)
+	SignalType ( "Marker"
+		SignalFnType ( NORMAL )
+		SignalLights ( 1 SignalLight ( 0 "No Light" Position ( 0 -1 0 ) Radius ( 0.01 ) ) )
+		SignalDrawStates ( 1 SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 0 ) ) ) )
+		SignalAspects ( 1 SignalAspect ( STOP_AND_PROCEED "Red" ) )
+	)
+)
+)";
+
+void test_head_lights() {
+    using simulation::LightColour;
+    check(simulation::light_colour({255, 255, 20, 28}) == LightColour::red, "light colour: red");
+    check(simulation::light_colour({255, 255, 142, 13}) == LightColour::yellow && simulation::light_colour({255, 255, 220, 0}) == LightColour::yellow,
+          "light colour: the yellows");
+    check(simulation::light_colour({255, 0, 255, 130}) == LightColour::green && simulation::light_colour({255, 60, 255, 60}) == LightColour::green,
+          "light colour: the greens");
+    check(simulation::light_colour({255, 255, 215, 183}) == LightColour::white && simulation::light_colour({255, 215, 243, 255}) == LightColour::white,
+          "light colour: a route light and a white are white");
+    check(simulation::light_colour({255, 31, 117, 254}) == LightColour::blue, "light colour: blue");
+    check(!simulation::light_colour({0, 0, 0, 0}) && !simulation::light_colour({255, 0, 0, 0}), "light colour: No Light and Black Light light nothing");
+
+    const auto config = formats::parse_signal_config(lights_config);
+    check(config.ok(), "lights sigcfg: " + config.error);
+    const auto* entry = config.find_type("Entry");
+    const auto* marker = config.find_type("Marker");
+    check(entry && marker, "lights sigcfg: its types");
+    if (!entry || !marker) return;
+    simulation::SignalHead head;
+    head.type = entry;
+    head.draw_state = 3.0f; // CLEAR_2 drawn as a flashing yellow
+    auto lights = simulation::head_lights(head, config);
+    check(lights.size() == 1 && lights[0].colour == LightColour::yellow && lights[0].flashing, "CLEAR_2: one yellow, flashing");
+    head.draw_state = 1.0f; // two yellows, listed bottom first
+    lights = simulation::head_lights(head, config);
+    check(lights.size() == 2 && lights[0].colour == LightColour::yellow && lights[1].colour == LightColour::yellow && !lights[0].flashing
+              && lights[0].height > lights[1].height,
+          "two yellows, top first");
+    head.draw_state = 2.0f;
+    lights = simulation::head_lights(head, config);
+    check(lights.size() == 1 && lights[0].colour == LightColour::green && !lights[0].flashing, "green");
+    head.draw_state = -1.0f;
+    check(simulation::head_lights(head, config).empty(), "no draw state: no lights");
+    head.type = marker;
+    head.draw_state = 0.0f;
+    check(simulation::head_lights(head, config).empty(), "an invisible marker's No Light: no lights");
+}
+
+// The test install's entry signals (Novokuznetsk's T_Head_YB_RW): CLEAR_2
+// is a flashing yellow.
+void test_route_lights(const std::filesystem::path& root) {
+    if (!std::filesystem::is_directory(root / "ROUTES" / "Novokuznetsk")) {
+        std::cout << "Novokuznetsk not installed: its signal lights not checked\n";
+        return;
+    }
+    core::Vfs vfs;
+    core::mount_installation(vfs, root, core::load_installation_config(root));
+    vfs.build_index();
+    const auto path = core::VirtualPath::parse("ROUTES/Novokuznetsk/sigcfg.dat");
+    const auto bytes = path ? vfs.read(*path) : std::nullopt;
+    check(bytes.has_value(), "Novokuznetsk's sigcfg reads");
+    if (!bytes) return;
+    const auto config = formats::parse_signal_config(*bytes);
+    const auto* type = config.find_type("T_Head_YB_RW");
+    check(type != nullptr, "Novokuznetsk: T_Head_YB_RW");
+    if (!type) return;
+    int clear = -1;
+    for (const auto& aspect : type->aspects)
+        if (aspect.aspect == SignalAspect::clear_2) clear = aspect.draw_state_index;
+    simulation::SignalHead head;
+    head.type = type;
+    head.draw_state = static_cast<float>(clear);
+    const auto lights = simulation::head_lights(head, config);
+    check(clear >= 0 && lights.size() == 1 && lights[0].colour == simulation::LightColour::yellow && lights[0].flashing,
+          "Novokuznetsk: T_Head_YB_RW's CLEAR_2 is a flashing yellow");
+}
+
 void test_uspensk_names(const std::filesystem::path& root) {
     if (!std::filesystem::is_directory(root / "ROUTES" / "Uspensk_RTS")) {
         std::cout << "Uspensk_RTS not installed: its signal names not checked\n";
@@ -771,8 +882,11 @@ int main(int argc, char* argv[]) {
     test_dispatched();
     test_hold_on_the_set_way();
     test_signal_names();
-    // With an installation (openrts.content.signal_names): Uspensk's names.
+    test_head_lights();
+    // With an installation (openrts.content.signal_names): Uspensk's names,
+    // Novokuznetsk's entry signal lights.
     if (argc > 1) test_uspensk_names(argv[1]);
+    if (argc > 1) test_route_lights(argv[1]);
     if (failures == 0) std::cout << "signal tests passed\n";
     return failures == 0 ? 0 : 1;
 }

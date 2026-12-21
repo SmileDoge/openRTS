@@ -47,6 +47,7 @@ add_library(openrts_renderer STATIC
     src/terrain_cdlod.cpp
     src/terrain_renderer.cpp
     src/terrain_grass.cpp
+    src/thin_wires.cpp
     src/shader_code.cpp)
 openrts_configure_target(openrts_renderer)
 

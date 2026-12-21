@@ -1,6 +1,6 @@
 // Every scene shader of the renderer builds into its pipelines on a headless
 // device: the model renderer (both shading paths, every pipeline variant), the
-// terrain and the tone mapping pass, with and without MSAA and with the HDR
+// terrain, the rain and snow and the tone mapping pass, with and without MSAA and with the HDR
 // frame. A WGSL error or a binding mismatch shows as a validation error here
 // instead of a crash when the viewer starts.
 #include <iostream>
@@ -17,6 +17,7 @@
 #include <openrts/renderer/screen_quads.hpp>
 #include <openrts/renderer/terrain_renderer.hpp>
 #include <openrts/renderer/tone_map.hpp>
+#include <openrts/renderer/weather_particles.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/renderer/webgpu_texture.hpp>
 #include <webgpu/wgpu.h>
@@ -89,6 +90,13 @@ int main() {
             const auto what = std::to_string(samples) + " samples" + (hdr ? ", HDR" : "");
             const renderer::ModelRenderer models(device, format);
             check(models.ready(), "model renderer (" + what + ")");
+            // The rain and snow: RTS's look and the lit look (SceneEffects'
+            // group, weather_particles_lit.wgsl).
+            {
+                const renderer::WeatherParticleRenderer particles(device, format);
+                check(particles.ready(), "rain and snow (" + what + ")");
+                check(particles.lit_ready(), "rain and snow, the lit look (" + what + ")");
+            }
             // The cab screens, both paths: a screen with one blended
             // object drawn into its image (mipmaps too), then on the panel.
             {

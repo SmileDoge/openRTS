@@ -323,6 +323,7 @@ const EN = {
 
 const SCENES = {
     'uspensk-flight': { ru: 'Успенск: пролёт над станцией', en: 'Uspensk: a flight over the station' },
+    'novokuznetsk-night': { ru: 'Новокузнецк: большая станция ночью', en: 'Novokuznetsk: a big station at night' },
 };
 
 const PRESETS = {
@@ -378,6 +379,25 @@ const NOTES_RU = {
         'Видеопамять рендера RTS включает текстуры нового рендера, загруженные для следующих частей.',
     'The measure may have been distorted by other programs\' load on the video card.':
         'Замер мог быть искажён посторонней нагрузкой на видеокарту.',
+    'The window was out of focus in part of the measure: Windows may slow a window in the background.':
+        'Часть замера окно было без фокуса: Windows может замедлять фоновые окна.',
+    // viewer/src/benchmark_site.cpp: the computer's facts the site has no field for (2026-12-21).
+    'An integrated video card: it draws in the computer\'s memory.':
+        'Встроенная видеокарта: рисует в общей памяти компьютера.',
+    'Measured on battery: Windows may slow a laptop then.':
+        'Замер от батареи: Windows может замедлять ноутбук.',
+};
+// An integrated card's shared memory, and a pause with the window out of
+// focus (viewer/src/benchmark_site.cpp, 2026-12-21).
+const INTEGRATED = /^An integrated video card: it draws in the computer's memory, up to ([\d.]+) GB of it\.$/;
+const integratedRu = (text) => {
+    const m = INTEGRATED.exec(text);
+    return m ? `Встроенная видеокарта: рисует в общей памяти компьютера, до ${m[1].replace('.', ',')} ГБ.` : null;
+};
+const PAUSED = /^The measure paused for (\d+) s while the window was out of focus\.$/;
+const pausedRu = (text) => {
+    const m = PAUSED.exec(text);
+    return m ? `Замер стоял на паузе ${m[1]} с, пока окно было без фокуса.` : null;
 };
 // Other programs' load on the video card in numbers (viewer/src/gpu_busy.cpp,
 // foreign_load_numbers_note): the game's note with its numbers.
@@ -386,6 +406,16 @@ const foreignLoadRu = (text) => {
     const m = FOREIGN_LOAD.exec(text);
     return m ? `Посторонняя нагрузка на видеокарту: в среднем ${m[1]} %, до ${m[2]} %, ${m[3]} с из ${m[4]} выше ${m[5]} %.` : null;
 };
+// The window out of focus in numbers (viewer/src/benchmark.cpp,
+// behind_numbers_note): the upload's note for a part marked so.
+const OUT_OF_FOCUS = /^The window was out of focus for (\d+) s of (\d+) \((\d+) frames\)\.$/;
+const outOfFocusRu = (text) => {
+    const m = OUT_OF_FOCUS.exec(text);
+    return m ? `Окно было без фокуса ${m[1]} с из ${m[2]} (кадров: ${m[3]}).` : null;
+};
+// A part's notes say it was out of focus: its seconds' line (background_s)
+// is said by them.
+export const outOfFocusNoted = (notes) => notes.some((note) => OUT_OF_FOCUS.test(note));
 
 export const LANGS = ['ru', 'en'];
 
@@ -412,7 +442,8 @@ export function translator(lang) {
     const scene = (key) => SCENES[key]?.[lang] ?? key;
     const preset = (key) => PRESETS[key]?.[lang] ?? (key === 'custom' ? t('ownSettings') : key === 'default' ? t('defaults') : key);
     const pass = (name) => (lang === 'en' ? name : PASSES_RU[name] ?? name);
-    const note = (text) => (lang === 'en' ? text : NOTES_RU[text] ?? foreignLoadRu(text) ?? text);
+    const note = (text) =>
+        lang === 'en' ? text : NOTES_RU[text] ?? foreignLoadRu(text) ?? outOfFocusRu(text) ?? integratedRu(text) ?? pausedRu(text) ?? text;
     const windowName = (key) => t(key === 'fullscreen' ? 'fullscreen' : key === 'borderless' ? 'borderless' : 'windowed');
     const aa = (key) => {
         if (key.startsWith('msaa-')) return key === 'msaa-1' ? t('noAa') : `MSAA ${key.slice(5)}x`;

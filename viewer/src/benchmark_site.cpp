@@ -1,7 +1,9 @@
 #include "benchmark_site.hpp"
 
+#include "benchmark.hpp"
 #include "gpu_busy.hpp"
 #include "ui_text.hpp"
+#include "viewer_state.hpp"
 
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
@@ -13,6 +15,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <initializer_list>
 #include <limits>
 #include <fstream>
 #include <iterator>
@@ -23,7 +26,7 @@
 namespace openrts::viewer {
 namespace {
 
-constexpr const char* upload_keys[] = {"site", "site_id", "site_url", "site_delete_token"};
+constexpr std::initializer_list<const char*> upload_keys = {"site", "site_id", "site_url", "site_delete_token"};
 
 [[nodiscard]] std::string trimmed(std::string_view text) {
     while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
@@ -53,8 +56,8 @@ bool write_file(const std::filesystem::path& file, const std::string& text) {
     return !error;
 }
 
-// The text file's lines but the site's keys.
-[[nodiscard]] std::optional<std::string> without_upload(const std::filesystem::path& text_file) {
+// The text file's lines but those of `keys`.
+[[nodiscard]] std::optional<std::string> without_keys(const std::filesystem::path& text_file, const std::initializer_list<const char*> keys) {
     const auto text = read_file(text_file);
     if (!text) return std::nullopt;
     std::string out;
@@ -62,7 +65,7 @@ bool write_file(const std::filesystem::path& file, const std::string& text) {
     for (std::string line; std::getline(lines, line);) {
         const auto eq = line.find('=');
         const auto key = eq == std::string::npos ? std::string{} : trimmed(std::string_view(line).substr(0, eq));
-        if (std::find(std::begin(upload_keys), std::end(upload_keys), key) != std::end(upload_keys)) continue;
+        if (std::any_of(keys.begin(), keys.end(), [&](const char* k) { return key == k; })) continue;
         out += line;
         out += '\n';
     }
@@ -84,6 +87,58 @@ bool write_file(const std::filesystem::path& file, const std::string& text) {
     return std::all_of(token.begin(), token.end(), [](const char c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_';
     });
+}
+
+// The site's lines of a result's text file as they are (delete_token: an
+// older game's site_delete_token).
+[[nodiscard]] BenchmarkUpload upload_lines(const std::string& text) {
+    BenchmarkUpload upload;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const auto key = trimmed(std::string_view(line).substr(0, eq));
+        const auto value = trimmed(std::string_view(line).substr(eq + 1));
+        if (key == "site") upload.site = value;
+        else if (key == "site_id") upload.id = value;
+        else if (key == "site_url") upload.url = value;
+        else if (key == "site_delete_token") upload.delete_token = value;
+    }
+    return upload;
+}
+
+// A result's key file: the site's host and the result's id in its name
+// (a test site's ids may be the real one's).
+[[nodiscard]] std::filesystem::path key_file(const std::filesystem::path& keys_folder, const std::string& site, const std::string& id) {
+    auto host = site.substr(site.find("://") == std::string::npos ? 0 : site.find("://") + 3);
+    for (char& c : host)
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-')) c = '_';
+    return keys_folder / (host + "_" + id + ".key");
+}
+
+// The key kept for the result `id` on `site`, when it is there.
+[[nodiscard]] std::optional<std::string> read_key(const std::filesystem::path& keys_folder, const std::string& site, const std::string& id) {
+    const auto text = read_file(key_file(keys_folder, site, id));
+    if (!text) return std::nullopt;
+    std::string kept_site, kept_id, token;
+    std::istringstream lines(*text);
+    for (std::string line; std::getline(lines, line);) {
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const auto key = trimmed(std::string_view(line).substr(0, eq));
+        const auto value = trimmed(std::string_view(line).substr(eq + 1));
+        if (key == "site") kept_site = value;
+        else if (key == "site_id") kept_id = value;
+        else if (key == "site_delete_token") token = value;
+    }
+    if (kept_site != site || kept_id != id || !token_like(token)) return std::nullopt;
+    return token;
+}
+
+bool write_key(const std::filesystem::path& keys_folder, const std::string& site, const std::string& id, const std::string& token) {
+    std::error_code error;
+    std::filesystem::create_directories(keys_folder, error);
+    return write_file(key_file(keys_folder, site, id), "site = " + site + "\nsite_id = " + id + "\nsite_delete_token = " + token + "\n");
 }
 
 // An address the game may send to: https://, or http:// to this computer.
@@ -276,38 +331,48 @@ std::string benchmark_site_host(const std::string_view address) {
     return std::string(host);
 }
 
-std::optional<BenchmarkUpload> read_benchmark_upload(const std::filesystem::path& text_file) {
+std::filesystem::path benchmark_site_keys_folder() { return user_data_directory() / "benchmark_site_keys"; }
+
+std::optional<BenchmarkUpload> read_benchmark_upload(const std::filesystem::path& text_file, const std::filesystem::path& keys_folder) {
     const auto text = read_file(text_file);
     if (!text) return std::nullopt;
-    BenchmarkUpload upload;
-    std::istringstream lines(*text);
-    for (std::string line; std::getline(lines, line);) {
-        const auto eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        const auto key = trimmed(std::string_view(line).substr(0, eq));
-        const auto value = trimmed(std::string_view(line).substr(eq + 1));
-        if (key == "site") upload.site = value;
-        else if (key == "site_id") upload.id = value;
-        else if (key == "site_url") upload.url = value;
-        else if (key == "site_delete_token") upload.delete_token = value;
+    auto upload = upload_lines(*text);
+    const std::string old_token = std::move(upload.delete_token);
+    upload.delete_token.clear();
+    if (!site_like(upload.site) || !id_like(upload.id) || upload.url != upload.site + "/r/" + upload.id) return std::nullopt;
+    if (auto kept = read_key(keys_folder, upload.site, upload.id)) upload.delete_token = std::move(*kept);
+    if (token_like(old_token)) {
+        // An older game's file: the key moves out of it, the file loses it
+        // once the keys folder has it (else it stays there, still usable).
+        if (upload.delete_token.empty() && write_key(keys_folder, upload.site, upload.id, old_token)) upload.delete_token = old_token;
+        if (upload.delete_token == old_token) {
+            if (const auto rest = without_keys(text_file, {"site_delete_token"})) write_file(text_file, *rest);
+        } else if (upload.delete_token.empty()) {
+            upload.delete_token = old_token;
+        }
     }
-    if (!site_like(upload.site) || !id_like(upload.id) || upload.url != upload.site + "/r/" + upload.id || !token_like(upload.delete_token))
-        return std::nullopt;
     return upload;
 }
 
-bool write_benchmark_upload(const std::filesystem::path& text_file, const BenchmarkUpload& upload) {
-    auto text = without_upload(text_file);
+bool write_benchmark_upload(const std::filesystem::path& text_file, const BenchmarkUpload& upload, const std::filesystem::path& keys_folder) {
+    if (!upload.delete_token.empty() && !write_key(keys_folder, upload.site, upload.id, upload.delete_token)) return false;
+    auto text = without_keys(text_file, upload_keys);
     if (!text) return false;
     *text += "site = " + upload.site + "\n";
     *text += "site_id = " + upload.id + "\n";
     *text += "site_url = " + upload.url + "\n";
-    *text += "site_delete_token = " + upload.delete_token + "\n";
     return write_file(text_file, *text);
 }
 
-bool clear_benchmark_upload(const std::filesystem::path& text_file) {
-    const auto text = without_upload(text_file);
+bool clear_benchmark_upload(const std::filesystem::path& text_file, const std::filesystem::path& keys_folder) {
+    if (const auto text = read_file(text_file)) {
+        const auto upload = upload_lines(*text);
+        if (site_like(upload.site) && id_like(upload.id)) {
+            std::error_code error;
+            std::filesystem::remove(key_file(keys_folder, upload.site, upload.id), error);
+        }
+    }
+    const auto text = without_keys(text_file, upload_keys);
     return text && write_file(text_file, *text);
 }
 
@@ -380,9 +445,39 @@ std::optional<std::string> benchmark_upload_json(const std::string_view result_j
     // site compares computers by the ordinary and the full benchmark.
     if (const auto* kind = root.find("kind"); kind && kind->is_string() && kind->string == "ab")
         return say("an A/B run is not sent to the site");
+    // A run stopped before its end: its parts are not the whole run's.
+    if (const auto* stopped = root.find("interrupted"); stopped && stopped->is_boolean() && stopped->boolean)
+        return say("a run stopped before its end is not sent to the site");
+    // The computer's facts the site has no field for (an integrated card's
+    // shared memory, a laptop on battery; testers 2026-12-21): notes on the
+    // first part. The route's version stays here (the site compares by the
+    // scene).
+    std::vector<std::string> computer_notes;
+    if (const auto* computer = root.find("computer"); computer && computer->is_object()) {
+        if (const auto* integrated = computer->find("integrated"); integrated && integrated->is_boolean() && integrated->boolean) {
+            const auto* shared = computer->find("shared_mb");
+            char text[160];
+            if (shared && shared->is_number() && shared->number > 0.0)
+                std::snprintf(text, sizeof text, "An integrated video card: it draws in the computer's memory, up to %.1f GB of it.", shared->number / 1024.0);
+            else
+                std::snprintf(text, sizeof text, "An integrated video card: it draws in the computer's memory.");
+            computer_notes.emplace_back(text);
+        }
+        if (const auto* power = computer->find("power"); power && power->is_string() && power->string == "battery")
+            computer_notes.emplace_back("Measured on battery: Windows may slow a laptop then.");
+    }
     Value upload;
     upload.kind = Kind::object;
     for (const auto& [key, value] : root.members) {
+        if (key == "route_version") continue;
+        if (key == "computer" && value.is_object()) {
+            Value computer;
+            computer.kind = Kind::object;
+            for (const auto& [name, member] : value.members)
+                if (name != "integrated" && name != "shared_mb" && name != "power") computer.members.emplace_back(name, member);
+            upload.members.emplace_back(key, std::move(computer));
+            continue;
+        }
         if (key == "format") {
             Value text;
             text.kind = Kind::string;
@@ -398,6 +493,7 @@ std::optional<std::string> benchmark_upload_json(const std::string_view result_j
                 Value out;
                 out.kind = Kind::object;
                 bool binned = false;
+                std::uint64_t behind_frames = 0; // the window out of focus (benchmark.hpp: behind_distorts)
                 for (const auto& [name, member] : part.members) {
                     // Other programs on the video card (gpu_busy.hpp): their
                     // names stay here; the numbers go as a note when the part
@@ -428,16 +524,80 @@ std::optional<std::string> benchmark_upload_json(const std::string_view result_j
                         }
                         continue;
                     }
+                    // The pause with the window out of focus (BenchmarkRecorder):
+                    // no field on the site; a note when a second or more.
+                    if (name == "summary" && member.is_object() && member.find("paused_s")) {
+                        Value summary;
+                        summary.kind = Kind::object;
+                        for (const auto& [field, number] : member.members)
+                            if (field != "paused_s") summary.members.emplace_back(field, number);
+                        out.members.emplace_back(name, std::move(summary));
+                        continue;
+                    }
                     if (name != "frames") {
                         out.members.emplace_back(name, member);
                         continue;
                     }
+                    if (const auto* behind = member.find("behind_frames"); behind && behind->is_array()) behind_frames = behind->items.size();
                     auto series = series_of(member);
                     if (!series) return say("part " + std::to_string(i) + ": its frames could not be read");
                     out.members.emplace_back("series", std::move(*series));
                     binned = true;
                 }
                 if (!binned) return say("part " + std::to_string(i) + " has no frames");
+                // Measured out of focus too long (benchmark.hpp: focus_unfit): not
+                // sent. The notes the site has no field for: the computer's on
+                // the first part, a pause's on its part; at most 8 a part.
+                std::vector<std::string> extra = parts.items.empty() ? computer_notes : std::vector<std::string>{};
+                if (const auto* summary = part.find("summary"); summary && summary->is_object()) {
+                    const auto real = [&](const char* key) {
+                        const auto* v = summary->find(key);
+                        return v && v->is_number() ? v->number : 0.0;
+                    };
+                    BenchmarkResult focus;
+                    focus.paused_seconds = real("paused_s");
+                    focus.background_seconds = real("background_s");
+                    focus.frames.seconds = real("seconds");
+                    if (focus_unfit(focus))
+                        return say("the window was out of focus for more than a tenth of the measure: measure again without switching windows");
+                    if (focus.paused_seconds >= 1.0) {
+                        char text[160];
+                        std::snprintf(text, sizeof text, "The measure paused for %.0f s while the window was out of focus.", focus.paused_seconds);
+                        extra.emplace_back(text);
+                    }
+                }
+                for (auto& [field, notes] : out.members) {
+                    if (field != "notes" || !notes.is_array()) continue;
+                    for (const auto& text : extra) {
+                        if (notes.items.size() >= 8) break;
+                        Value note;
+                        note.kind = Kind::string;
+                        note.string = text;
+                        notes.items.push_back(std::move(note));
+                    }
+                }
+                // The window out of focus: its numbers as a note (the site's
+                // summary has its seconds as background_s; no field of its own
+                // for the frames).
+                if (const auto* summary = out.find("summary"); summary && summary->is_object()) {
+                    const auto real = [&](const char* key) {
+                        const auto* v = summary->find(key);
+                        return v && v->is_number() ? v->number : 0.0;
+                    };
+                    BenchmarkResult focus;
+                    focus.background_seconds = real("background_s");
+                    focus.frames.seconds = real("seconds");
+                    focus.behind_frames = behind_frames;
+                    if (behind_distorts(focus)) {
+                        for (auto& [field, notes] : out.members) {
+                            if (field != "notes" || !notes.is_array() || notes.items.size() >= 8) continue;
+                            Value note;
+                            note.kind = Kind::string;
+                            note.string = behind_numbers_note(focus);
+                            notes.items.push_back(std::move(note));
+                        }
+                    }
+                }
                 parts.items.push_back(std::move(out));
             }
             upload.members.emplace_back(key, std::move(parts));

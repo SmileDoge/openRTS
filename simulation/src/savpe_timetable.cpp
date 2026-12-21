@@ -140,11 +140,19 @@ void savpe_make_times(SavpeTimetable& timetable, const std::vector<double>& alon
     double t = timetable.start;
     for (std::size_t i = 0; i < timetable.stops.size(); ++i) {
         auto& stop = timetable.stops[i];
-        stop.arrival = stop.departure = -1.0;
+        stop.arrival = stop.departure = stop.earliest = -1.0;
         if (!stop.stops || i >= along.size()) continue;
         if (last) {
             t += savpe_running_time(limits, along[*last], along[i], train_length, max_speed, driving);
-            t = std::round(t);
+            t = savpe_round_arrival(t);
+            stop.earliest = t;
+            if (stop.set_arrival >= 0.0) {
+                // Its day: within half a day of the earliest.
+                double hand = stop.set_arrival + std::floor(t / 86400.0) * 86400.0;
+                if (hand < t - 43200.0) hand += 86400.0;
+                else if (hand > t + 43200.0) hand -= 86400.0;
+                t = hand;
+            }
             stop.arrival = t;
             t += stop.standing;
         }
@@ -153,6 +161,12 @@ void savpe_make_times(SavpeTimetable& timetable, const std::vector<double>& alon
     }
     // The last stop: no departure.
     if (last && timetable.stops[*last].arrival >= 0.0) timetable.stops[*last].departure = -1.0;
+}
+
+double savpe_round_arrival(const double seconds) noexcept {
+    const double below = std::floor(seconds / 30.0) * 30.0;
+    if (seconds - below < 5.0) return below;
+    return below + 30.0;
 }
 
 SavpeNumberCheck savpe_check_number(const std::uint32_t number, const int direction) noexcept {
@@ -210,6 +224,7 @@ double savpe_parse_clock(const std::string_view text) {
 //   driving strict | easy
 //   start hh:mm:ss
 //   stop <1 ticked | 0> <standing s> <km> <s station | h halt> <arrival> <departure> <name>   (tabs between)
+//   arrive hh:mm:ss   (after a stop: its arrival set by hand)
 //   end
 std::string savpe_write_timetables(const std::vector<SavpeTimetable>& timetables) {
     std::string out = "# openRTS: САВПЭ timetables of this route (docs/savpe.md)\n";
@@ -223,6 +238,7 @@ std::string savpe_write_timetables(const std::vector<SavpeTimetable>& timetables
             std::snprintf(km, sizeof km, "%.3f", s.km);
             out += "stop\t" + std::string(s.stops ? "1" : "0") + "\t" + std::to_string(s.standing) + "\t" + km + "\t" + (s.station ? "s" : "h") +
                    "\t" + savpe_clock_text(s.arrival) + "\t" + savpe_clock_text(s.departure) + "\t" + s.name + "\n";
+            if (s.set_arrival >= 0.0) out += "arrive\t" + savpe_clock_text(s.set_arrival) + "\n";
         }
         out += "end\n";
     }
@@ -266,6 +282,8 @@ std::vector<SavpeTimetable> savpe_read_timetables(const std::string_view text) {
             for (std::size_t k = 8; k < f.size(); ++k) name += "\t" + std::string(f[k]);
             s.name = std::move(name);
             open->stops.push_back(std::move(s));
+        } else if (key == "arrive" && !open->stops.empty()) {
+            open->stops.back().set_arrival = savpe_parse_clock(value);
         } else if (key == "end") {
             out.push_back(std::move(*open));
             open.reset();
@@ -275,6 +293,20 @@ std::vector<SavpeTimetable> savpe_read_timetables(const std::string_view text) {
     return out;
 }
 
+bool savpe_take_names(SavpeTimetable& timetable, const std::vector<SavpeStop>& stops) {
+    const auto matched = savpe_match_stops(timetable, stops);
+    bool changed = false;
+    for (std::size_t i = 0; i < stops.size() && i < matched.size(); ++i) {
+        if (matched[i] < 0) continue;
+        auto& name = timetable.stops[static_cast<std::size_t>(matched[i])].name;
+        if (name != stops[i].name) {
+            name = stops[i].name;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 std::vector<int> savpe_match_stops(const SavpeTimetable& timetable, const std::vector<SavpeStop>& stops, std::vector<std::string>* missing) {
     std::vector<int> out(stops.size(), -1);
     std::vector<std::uint8_t> used(timetable.stops.size(), 0);
@@ -282,7 +314,9 @@ std::vector<int> savpe_match_stops(const SavpeTimetable& timetable, const std::v
     for (std::size_t i = 0; i < stops.size(); ++i) {
         for (std::size_t k = cursor; k < timetable.stops.size(); ++k) {
             const auto& t = timetable.stops[k];
-            if (t.name != stops[i].name) continue;
+            // Its name, or its station's (a timetable made before the path's
+            // two stops of one station were told by their platforms).
+            if (t.name != stops[i].name && (stops[i].station_name.empty() || t.name != stops[i].station_name)) continue;
             if (t.km >= 0.0f && stops[i].km >= 0.0f && std::abs(t.km - stops[i].km) > 1.0f) continue;
             out[i] = static_cast<int>(k);
             used[k] = 1;
@@ -293,6 +327,24 @@ std::vector<int> savpe_match_stops(const SavpeTimetable& timetable, const std::v
     if (missing)
         for (std::size_t k = 0; k < timetable.stops.size(); ++k)
             if (!used[k]) missing->push_back(timetable.stops[k].name);
+    return out;
+}
+
+std::vector<SavpeStop> savpe_left_out(const SavpeTimetable& timetable, const std::vector<SavpeStop>& stops, const std::vector<int>& matched) {
+    const auto ticked = [&](const std::size_t i) {
+        return i < matched.size() && matched[i] >= 0 && static_cast<std::size_t>(matched[i]) < timetable.stops.size() &&
+               timetable.stops[static_cast<std::size_t>(matched[i])].stops;
+    };
+    std::optional<std::size_t> first, last;
+    for (std::size_t i = 0; i < stops.size(); ++i)
+        if (ticked(i)) {
+            if (!first) first = i;
+            last = i;
+        }
+    std::vector<SavpeStop> out;
+    if (!first) return out;
+    for (std::size_t i = *first + 1; i < *last; ++i)
+        if (i < matched.size() && matched[i] >= 0 && !ticked(i)) out.push_back(stops[i]);
     return out;
 }
 

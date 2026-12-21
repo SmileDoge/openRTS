@@ -246,6 +246,24 @@ void motion() {
     }
     const auto shuffled_at = shuffled.at(*net, 3.5 + 0.1);
     check(shuffled_on && shuffled_at && near(shuffled_at->offset, 35.0), "late positions in their place: every frame further on, where it was");
+    // An hour by UDP, 20 a second, every tenth one after the next: each late
+    // one stayed on top of the 64 (the next on time let only one go), the
+    // samples grew all game and every frame scanned them (owner's report of
+    // 2026-12-19: the trains' time grew over hours).
+    net::RemoteMotion hour;
+    std::size_t most = 0;
+    for (int k = 0; k < 72000; ++k) {
+        const int i = k % 10 == 1 ? k + 1 : k % 10 == 2 ? k - 1 : k;
+        hour.add_timed(*net, 1.0 + 0.05 * i, {1, 10.0 + i * 0.001, true}, 0.02f, 0.0f);
+        most = (std::max)(most, hour.samples());
+    }
+    check(most <= net::RemoteMotion::timed_samples,
+          "late positions all game long: at most " + std::to_string(net::RemoteMotion::timed_samples) + " kept (" + std::to_string(most) + ")");
+    hour.set_timed_delay(0.1);
+    const double hour_end = 1.0 + 0.05 * 71999;
+    hour.tick(hour_end);
+    const auto hour_at = hour.at(*net, hour_end);
+    check(hour_at && near(hour_at->offset, 10.0 + 71997 * 0.001), "and the train drawn where it was 0.1 s ago");
     // Past the last one: on for half a second at most, slowing as it did,
     // never turned back.
     net::RemoteMotion braking;

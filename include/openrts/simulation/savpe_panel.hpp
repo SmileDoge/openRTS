@@ -71,13 +71,25 @@ public:
     static constexpr float blink_seconds = 0.5f; // the block's blink: shown, then not, each so long
     static constexpr std::size_t lines = 16;      // the screen's objects (the ЭД2Т's 15)
     static constexpr double passed_beyond = 50.0; // m past a stop's far end: gone from it
+    static constexpr double start_reach = 1000.0; // m before the first stop still at it (SavpeDevice::start_reach)
     enum class Page : std::uint8_t { off, boot, run, staff, date, time, route, train, stretch, menu };
 
     explicit SavpePanel(std::string_view train_series = {});
 
     // The «Сеть» switch, each frame.
     void set_power(bool on);
-    void press(SavpeKey key, int digit = 0);
+    // Whether the cab has its ПУСК (USAVP_STB or USAVP_START): with it the
+    // screen counts nothing before the first ПУСК since the power came (the
+    // way 0, no times: "*", "00:00*"), the first ПУСК is the welcome's
+    // (SavpeDevice::go) and counts nothing, each one after counts the way
+    // from there (2026-12-20, testers: "it worked before ПУСК, the distance
+    // shown at once, the time counted"). Without it: as before.
+    void set_keyed(bool keyed) noexcept { keyed_ = keyed; }
+    // A key pressed. True: the device takes it as ПУСК (on the run screen,
+    // with power): SavpeDevice::go.
+    bool press(SavpeKey key, int digit = 0);
+    // The first ПУСК since the power came (or no ПУСК key).
+    [[nodiscard]] bool started() const noexcept { return !keyed_ || started_; }
     void update(float dt, const SavpePanelInputs& in);
 
     // The stops it counts the way to (the device's: metres along the
@@ -93,6 +105,9 @@ public:
     void set_dates(std::string_view today, std::string_view base);
 
     [[nodiscard]] bool powered() const noexcept { return page_ != Page::off; }
+    // ТЕСТ's pause, its star on the run screen: "следующая" waits while it
+    // is on (SavpeDevice::set_paused, testers 2026-12-21).
+    [[nodiscard]] bool paused() const noexcept { return star_; }
     [[nodiscard]] Page page() const noexcept { return page_; }
     [[nodiscard]] const std::array<std::u16string, lines>& texts() const noexcept { return texts_; }
     [[nodiscard]] std::uint32_t train() const noexcept { return train_; }
@@ -127,6 +142,8 @@ private:
     std::vector<double> along_, lengths_, arrival_, departure_;
     bool counting_ = false;
     std::size_t target_ = 0;
+    bool keyed_ = false;
+    bool started_ = false;
 };
 
 // The series as the screen writes it: lower case (the font's capitals),

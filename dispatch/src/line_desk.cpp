@@ -908,8 +908,9 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
     const float h = std::max(160.0f, avail.y - legend - ImGui::GetStyle().ItemSpacing.y);
     draw_graph(view_, context, {avail.x - mini_w - (mini_w > 0.0f ? ImGui::GetStyle().ItemSpacing.x : 0.0f), h});
     if (mini_w > 0.0f) {
+        // On the graph's own rows: each station's plate on its line, scrolled with it, at every height.
         ImGui::SameLine();
-        draw_graph_mini(mini_, context, {mini_w, h});
+        draw_graph_mini(mini_, context, {mini_w, h}, &view_);
     }
     draw_graph_legend(view_, context);
     for (const auto& action : context.actions) {
@@ -921,9 +922,12 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
             // A forecast alarm clicked: its words in full.
             const auto n = std::strtoull(action.c_str() + 19, nullptr, 10);
             if (n < alarm_words_.size()) {
+                note_title = tr("A mark on the graph");
                 note = alarm_words_[n];
                 ++note_serial;
             }
+        } else if (action.starts_with("graph.select:station:")) {
+            show_station(action.substr(21));
         } else if (action == "graph.mark.at" && view_.pick) {
             asking_ = std::move(view_.pick);
             view_.pick.reset();
@@ -933,6 +937,7 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
             card_open_ = false;
             for (const auto& mark : client_.marks)
                 if (mark.id == card_) {
+                    note_title = tr("A mark on the graph");
                     note = mark_card(mark);
                     ++note_serial;
                 }
@@ -944,6 +949,29 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
     if (view_.begin != begin || view_.end != end) {
         span_ = std::clamp(view_.end - view_.begin, 10.0, 24.0 * 60.0);
         follow_ = false;
+    }
+}
+
+// A station's plate clicked beside the graph: its name in full (a plate cuts a long one), where it
+// is along the line, who sets its routes, the block sections to its neighbours.
+void GraphDesk::show_station(const std::string& name) {
+    const auto& in = client_.infra();
+    for (std::size_t i = 0; i < in.stations.size(); ++i) {
+        if (in.stations[i].name != name) continue;
+        char km[32];
+        std::snprintf(km, sizeof km, "%.1f", static_cast<double>(in.stations[i].at_mm) / 1e6);
+        if (ui::ui_language() == ui::UiLanguage::russian)
+            for (char& c : km)
+                if (c == '.') c = ',';
+        std::string text = name + "\n" + trf("km %s along the line", km);
+        for (const auto& s : view_.stations)
+            if (s.name == name && !s.control.empty()) text += "\n" + trf("Who sets its routes: %s", s.control.c_str());
+        if (i > 0 && i - 1 < mini_.blocks.size()) text += "\n" + trf("Block sections to «%s»: %d", in.stations[i - 1].name.c_str(), mini_.blocks[i - 1]);
+        if (i < mini_.blocks.size() && i + 1 < in.stations.size()) text += "\n" + trf("Block sections to «%s»: %d", in.stations[i + 1].name.c_str(), mini_.blocks[i]);
+        note_title = tr("A station on the graph");
+        note = std::move(text);
+        ++note_serial;
+        return;
     }
 }
 
@@ -1138,9 +1166,14 @@ void GraphDesk::perform(const std::string& action) {
             card_ = mark->id;
             card_open_ = false;
             view_.selected = "mark:" + std::to_string(mark->id);
+            note_title = tr("A mark on the graph");
             note = mark_card(*mark);
             ++note_serial;
         }
+    } else if (action.starts_with("graph.select:station:")) {
+        // As a click on its plate beside the graph.
+        mini_.selected_station = action.substr(21);
+        show_station(mini_.selected_station);
     } else if (action.starts_with("graph.mark.take:")) {
         if (const auto* mark = nth(action.substr(16))) take_mark(mark->id);
     } else if (action.starts_with("graph.hover:")) {
@@ -1150,6 +1183,10 @@ void GraphDesk::perform(const std::string& action) {
         card_ = 0;
     } else if (action.starts_with("graph.span:")) {
         span_ = std::clamp(std::atof(action.c_str() + 11), 10.0, 24.0 * 60.0);
+    } else if (action.starts_with("graph.height:")) {
+        view_.height_scale = std::max(1.0, std::atof(action.c_str() + 13)); // draw_graph keeps it to its levels
+    } else if (action.starts_with("graph.scroll:")) {
+        view_.scroll = std::clamp(std::atof(action.c_str() + 13), 0.0, 1.0);
     }
 }
 

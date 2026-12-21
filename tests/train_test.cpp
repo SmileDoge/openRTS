@@ -320,6 +320,56 @@ void test_hit(const Stock& stock) {
     check(r.train.cars()[2].derail == simulation::DerailKind::sliding, "a hard hit derails the car");
 }
 
+// Derailment off (TrainSettings::derailment, 2026-12-20: the players'
+// setting for routes whose limits do not match their curves): the overspeed
+// into the tight curve of test_overturn, far above the cars' derail speed
+// (m v² / R over DerailRailForce), then on to the track's end, and a hard
+// hit: every car stays on the rails, upright; the train stops at the end.
+// Turned on again (Train::set_derailment), a hard hit derails as before.
+void test_no_derailment(const Stock& stock) {
+    auto network = curved_test_track();
+    check(network != nullptr, "no derailment: the curved test track builds");
+    if (!network) return;
+    simulation::TrainSettings settings;
+    settings.derailment = false;
+    simulation::Train train(stock.cars(3), settings);
+    std::string error;
+    check(train.place(*network, 1, 960.0, true, &error), "no derailment: placed before the curve: " + error);
+    train.add_velocity(25.0f);
+    // The lowest speed at which a car of the train comes off on R 60 m.
+    double derail_speed = 1.0e9;
+    for (const auto& car : train.cars())
+        derail_speed = (std::min)(derail_speed, std::sqrt(static_cast<double>(car.definition->derail_rail_force) * 60.0 / car.definition->mass));
+    bool derailed = false;
+    double fastest_in_curve = 0.0;
+    float most = 0.0f;
+    bool end = false;
+    for (int i = 0; i < static_cast<int>(10.0 / simulation::train_step); ++i) {
+        train.step();
+        for (const auto& event : train.take_events()) {
+            derailed = derailed || event.kind == simulation::TrainEventKind::derailment;
+            end = end || event.kind == simulation::TrainEventKind::end_of_track;
+        }
+        for (const auto& car : train.cars()) {
+            most = (std::max)(most, std::abs(car.tilt));
+            if (car.radius != 0.0f) fastest_in_curve = (std::max)(fastest_in_curve, static_cast<double>(std::abs(car.velocity)));
+        }
+    }
+    std::cerr << "  no derailment: derail speed " << derail_speed << " m/s, " << fastest_in_curve << " m/s in the curve, most roll " << most
+              << " rad\n";
+    check(fastest_in_curve > 1.5 * derail_speed, "no derailment: the curve taken far above the derail speed");
+    check(!derailed && !train.derailed(), "no derailment: no car comes off in the curve nor at the track's end");
+    check(most < 0.05f, "no derailment: no car rolls over");
+    check(end && std::abs(train.speed()) < 0.01, "no derailment: the train stops at the track's end");
+    const float along[3] = {0.0f, 0.0f, 1.0f};
+    train.hit(1, 2.0e7f, along, 0.1f);
+    check(!train.cars()[1].derailed, "no derailment: a hard hit leaves the car on the rails");
+    check(!train.settings().derailment, "no derailment: the setting kept");
+    train.set_derailment(true);
+    train.hit(1, 2.0e7f, along, 0.1f);
+    check(train.cars()[1].derail == simulation::DerailKind::sliding, "derailment turned on again: a hard hit derails");
+}
+
 void test_sway(const Stock& stock) {
     Run r(stock, {}, 1500.0);
     r.driver->reverser = 1;
@@ -3672,8 +3722,10 @@ void test_charge_by_length(const Stock& stock) {
                 r.train.step();
                 most = (std::max)(most, r.train.cars().front().pipe);
             }
-            // From 350 m the table's 0.083 MPa for 1 and 2 s.
-            const float table = length >= 350.0f ? 0.083f / 0.0980665f * lead : -1.0f;
+            // From 350 m the table's 0.083 MPa in 1 s. Held 2 s no shelf
+            // (testers 2026-12-20; the table's 2 s row was 0.083 too): more
+            // than in 1 s, the pipe running the push ahead of the УР.
+            const float table = length >= 350.0f && held < 1.5 ? 0.083f / 0.0980665f * lead : -1.0f;
             pushed[which / 2][which % 2] = most - before;
             ++which;
             std::cerr << "  I for " << held << " s, " << wagons << " wagons (" << length << " m): the pipe at the engine " << before << " -> "
@@ -3685,8 +3737,8 @@ void test_charge_by_length(const Stock& stock) {
         }
     }
     check(pushed[0][1] > pushed[1][1] && pushed[1][1] > pushed[2][1] && pushed[1][1] > pushed[1][0] + 0.2f &&
-              (std::abs)(pushed[2][1] - pushed[2][0]) < 0.05f,
-          "a push in I: the shorter the train and the longer held, the higher (a long train's alike at 1 and 2 s)");
+              pushed[2][1] > pushed[2][0] + 0.15f && pushed[2][1] < pushed[2][0] + 0.6f,
+          "a push in I: the shorter the train and the longer held, the higher (a long train's no shelf from 1 to 2 s)");
 }
 
 // The distributors go with their cars (RealisticAir::cut, join): a coupling
@@ -3932,6 +3984,7 @@ int main() {
     test_slide_off(stock);
     test_overturn(stock);
     test_hit(stock);
+    test_no_derailment(stock);
     test_joint_forces(stock);
     test_brake_shoes(stock);
     test_adhesion(stock);

@@ -98,6 +98,51 @@ void material_checks() {
         check(Material{}.height_scale == 0.01f && Material{}.height_reference == 1.0f, "a height map's defaults: 1 cm, white the surface");
         check(!parse_material("{ format: 'openrts-material/1', height_scale: 0.5 }", "x").patch.height_scale, "a depth over 0.1 m left out");
     }
+    {
+        // The mask and its layers (pbr-materials.md "Mask layers"), a map on
+        // the second UV set.
+        const auto masked = parse_material(R"({
+            format: "openrts-material/1",
+            mask: { texture: "wear.png", uv: 1 },
+            normal: { texture: "n.png", uv: 1 },
+            base_color: { texture: "b.png", uv: 1 },
+            layers: [
+                { name: "rust", channel: "r", colour: [0.36, 0.24, 0.14], roughness: 0.8, strength: 1.0 },
+                { channel: "g", colour: [0.42, 0.40, 0.38], blend: "multiply", strength: 0.7 },
+                { colour: [1, 0, 0] },
+                { channel: "q" },
+            ],
+        })", "M/x.material.json5");
+        const auto& p = masked.patch;
+        check(p.mask && p.mask->path == "wear.png" && p.mask->uv == 1, "a mask on the second UV set");
+        check(p.normal && p.normal->uv == 1, "a normal map on the second UV set");
+        check(p.base_color && p.base_color->uv == 0, "the base colour stays on the first set");
+        check(p.layers && p.layers->size() == 2, "two layers read, the ones without a good channel left out");
+        if (p.layers && p.layers->size() == 2) {
+            const auto& rust = (*p.layers)[0];
+            check(rust.name == "rust" && rust.channel == MaskChannel::r && rust.colour && (*rust.colour)[0] == 0.36f && rust.roughness == 0.8f
+                      && !rust.metallic && rust.blend == LayerBlend::mix,
+                  "the first layer");
+            const auto& dust = (*p.layers)[1];
+            check(dust.channel == MaskChannel::g && dust.blend == LayerBlend::multiply && dust.strength == 0.7f, "the second layer, multiplied");
+        }
+        check(masked.warnings.size() == 3, "warnings: the base colour's set, a layer without its channel, a bad channel ("
+                                               + std::to_string(masked.warnings.size()) + ")");
+        // Written back and read again: the same.
+        ShapeMaterialFile shape_file;
+        shape_file.primitives.push_back({.match = {.all = true}, .patch = p});
+        const auto written = write_shape_material(shape_file);
+        const auto again = parse_shape_material(written, "M/x.s.material.json5");
+        check(!again.primitives.empty() && again.primitives[0].patch.layers == p.layers && again.primitives[0].patch.mask
+                  && again.primitives[0].patch.mask->uv == 1,
+              "the mask and layers written and read back");
+        const auto resolved = resolve_material(Material{}, std::vector<MaterialPatch>{p});
+        check(resolved.mask && resolved.layers.size() == 2, "the mask and layers resolved");
+        MaterialPatch over;
+        over.layers = std::vector<MaskLayer>{};
+        const auto cleared = resolve_material(Material{}, std::vector<MaterialPatch>{p, over});
+        check(cleared.layers.empty(), "a later `layers` replaces the ones below as a whole");
+    }
     check(file.warnings.size() == 2, "two warnings (" + std::to_string(file.warnings.size()) + ")");
     {
         // The cut-off as GL_GREATER: a texel passes over it.
@@ -474,6 +519,37 @@ void loading_checks() {
     renderer::load_model_materials(vfs, again);
     check(again.materials.size() == 1 && again.materials[0].material.roughness == 0.5f, "a file with an error keeps its last good reading");
     fs::remove_all(work);
+
+    // A route's own switch texture with a material, and its winter image
+    // in SNOW\ (testers 2026-12-19, request 2026-12-19-1: in the winter the
+    // switches stayed summer). Drawn in the winter, the material beside the
+    // summer texture gives its numbers but never the summer's picture.
+    const auto seasons = fs::temp_directory_path() / "openrts-material-season-test";
+    fs::remove_all(seasons);
+    fs::create_directories(seasons / "TEXTURES" / "SNOW");
+    std::ofstream(seasons / "TEXTURES" / "rels_1.png", std::ios::binary) << formats::encode_png(1, 1, {200, 0, 200, 255});
+    std::ofstream(seasons / "TEXTURES" / "SNOW" / "rels_1.png", std::ios::binary) << formats::encode_png(1, 1, {240, 240, 250, 255});
+    std::ofstream(seasons / "TEXTURES" / "rels_1.material.json5", std::ios::binary)
+        << "{ format: \"openrts-material/1\", base_color: \"rels_1.png\", roughness: 0.9, metallic: 0 }";
+    core::Vfs season_vfs;
+    season_vfs.mount_directory(seasons, {});
+    season_vfs.build_index();
+    const auto load_rails = [&](const std::string& path, std::vector<std::string> folders) {
+        renderer::StreamedModelAsset rails;
+        rails.source_path = *core::VirtualPath::parse("SHAPES/switch.s");
+        rails.model = quad_model(false);
+        rails.textures.push_back({.image_name = "rels_1.ace", .source_path = core::VirtualPath::parse(path)});
+        rails.texture_folders = std::move(folders);
+        renderer::load_model_materials(season_vfs, rails);
+        return rails;
+    };
+    const auto summer = load_rails("TEXTURES/rels_1.png", {});
+    check(summer.materials.size() == 1 && summer.materials[0].base_color >= 0 && summer.materials[0].material.roughness == 0.9f,
+          "summer: the material's picture and numbers");
+    const auto winter = load_rails("TEXTURES/SNOW/rels_1.png", {"SNOW"});
+    check(winter.materials.size() == 1 && winter.materials[0].base_color < 0 && winter.materials[0].material.roughness == 0.9f,
+          "winter: the summer material's numbers, its picture not over the season's own image");
+    fs::remove_all(seasons);
 }
 
 // The SDK's templates and the demo mod read without errors or warnings.

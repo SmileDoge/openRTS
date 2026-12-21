@@ -93,8 +93,10 @@ by 2 cm plus 1 mm a metre from the eye. It writes the mask (R32F, the
 frame's size); the lit shaders read it (`common/ray_shadow`, binding 14 of
 the effects' group; `common/ray_shadow_off`'s 1 without ray queries). A
 point before the pre-pass's surface (glass, a blended body) takes what is
-behind it. The sun's shadow is the least of the cascades' and the mask's,
-times the clouds'.
+behind it. The sun's shadow, times the clouds': on a surface the rays saw
+facing the sun, the mask's with the untraced cascades' only (below); facing
+away from the sun, or before the pre-pass's surface, the least of the
+cascades' and the mask's.
 
 **Reading the mask (2026-11-30, testers).** The mask is a value a pixel of
 the pre-pass; a fragment of another surface there (a polygon's edge drawn
@@ -165,9 +167,10 @@ itself: every overdrawn fragment paid, and the heavier shader ran slower;
 on Kuban's yard with 600 cars (the testers' 80 fps against 165 with the
 maps) the main pass grew by 4.9 ms at 1280 x 720. The mask: 0.58 ms.
 
-With shadows by rays the sun's cascades (`DepthPassKind::sun_shadow`) leave
-out the primitives in the ray scene: the maps hold the cut-outs and the
-ground. The lamps' maps and the cab's are as they were.
+With shadows by rays the sun's cascades (`DepthPassKind::sun_shadow`) hold
+everything again (the volumetric rays and glass read them); the untraced
+cascades leave out the primitives in the ray scene (above). The lamps' maps
+and the cab's are as they were.
 
 ## The lamps' shadows by rays (2026-11-27)
 

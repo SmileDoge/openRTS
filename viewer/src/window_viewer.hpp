@@ -19,6 +19,10 @@ namespace openrts::viewer {
 // closed. Returns the process exit code.
 struct WindowOptions {
     renderer::ShadingPath shading = renderer::ShadingPath::rts_compatible;
+    // --experimental-auto: the new renderer as the default the player never
+    // changed (graphics_settings.hpp, renderer_chosen()): on graphics built
+    // into the processor the game draws as RTS instead, and says so.
+    bool shading_auto = false;
     // --effects shadows,clusters,ao,aerial | none: the experimental path's
     // effects for this run, instead of the panel's remembered ones.
     std::optional<std::string> effects;

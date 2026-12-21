@@ -56,12 +56,26 @@ struct BenchmarkScene {
     // The full benchmark's flight starts this many seconds of flight further
     // on (its shorter parts over the scene's busiest stretch).
     int full_start_seconds;
+    // The launcher's line on it, an English key for trf() with the name
+    // (%s), the seconds (%d) and the speed in km/h (%.0f), in this order.
+    const char* about;
 };
 [[nodiscard]] std::span<const BenchmarkScene> benchmark_scenes();
 [[nodiscard]] const BenchmarkScene* benchmark_scene(std::string_view key);
 // The scene's view (debug_view.hpp) for --view: the route, the camera, the
 // time, the season and the weather; `full`: the full benchmark's start.
 [[nodiscard]] DebugView benchmark_view(const BenchmarkScene& scene, const std::string& root, bool experimental, bool full = false);
+// The route's version as measured, the result's `route_version`: 12 hex
+// digits of a hash of its .trk and .tdb files (as the game reads them, a
+// mod's over the folder's) and its world files' count and sizes. Two results
+// of one scene compare only with the same one (testers 2026-12-21: routes
+// are updated, a station rebuilt changes the numbers). Empty: no such route.
+struct RouteFile {
+    std::string name;    // the file's name, lower case
+    std::string content; // .trk and .tdb: the bytes; a world file: empty
+    std::uint64_t size = 0;
+};
+[[nodiscard]] std::string route_version_of(std::vector<RouteFile> files);
 
 // Warm-up after the loading: the first frames' streaming and the GPU's
 // clocks settle before the measure starts.
@@ -180,6 +194,7 @@ struct BenchmarkSeries {
     std::vector<float> gpu_ms;  // below 0: not read in that frame
     std::vector<std::uint32_t> draws, dispatches;
     std::vector<std::size_t> loading_frames; // the frames' numbers with an upload or a compile
+    std::vector<std::size_t> behind_frames;  // the frames' numbers with the window out of focus (behind another, minimised)
 };
 
 struct BenchmarkResult {
@@ -197,6 +212,17 @@ struct BenchmarkResult {
     std::string os;
     std::string gpu, api, driver;
     std::uint64_t vram_mb = 0; // the card's own (0: not known)
+    // An integrated card (Intel UHD, Iris, AMD's APUs): its own memory a
+    // mere 128 MB or so, the computer's shared with it (`shared_mb`, DXGI's
+    // SharedSystemMemory) its real room (testers 2026-12-21: "video memory
+    // 1.0 of 0.1 GB").
+    bool gpu_integrated = false;
+    std::uint64_t shared_mb = 0;
+    // A laptop's power: "ac" plugged in, "battery"; empty: no battery (a
+    // desktop) or not known. A laptop on battery is slowed by Windows.
+    std::string power;
+    // The route as measured (route_version_of); empty: not known.
+    std::string route_version;
     // The settings.
     int width = 0, height = 0;
     std::string window;   // windowed, borderless, fullscreen (window_mode_key)
@@ -214,6 +240,10 @@ struct BenchmarkResult {
     double gpu_ms = 0.0;     // the GPU's frame, mean (0: not measured)
     double load_seconds = 0.0;       // from the game's start to the loading's end
     double background_seconds = 0.0; // of the measure, the window not in front
+    // The measure paused with the window out of focus (BenchmarkRecorder):
+    // not measured, the measure longer by it; 0 in results of before.
+    double paused_seconds = 0.0;
+    std::uint64_t behind_frames = 0;  // its frames with the window out of focus (behind_distorts)
     std::uint64_t peak_commit_mb = 0, peak_working_set_mb = 0;
     std::uint64_t vram_peak_mb = 0, vram_budget_mb = 0;
     // The GPU's passes (format 2): its timers ran (false: OpenGL, or a card
@@ -241,6 +271,34 @@ struct BenchmarkResult {
     BenchmarkSeries series;
 };
 
+// The window out of focus through a part's measure (behind another window,
+// or minimised): Windows may slow a program whose window is in the
+// background (2026-12-20: about 160 FPS in front, 145 behind, the game
+// changing nothing). A part is marked with this many seconds of it: its
+// note, " !" on its line in the message, the numbers in the upload's note.
+inline constexpr double benchmark_behind_marked_seconds = 1.0;
+[[nodiscard]] bool behind_distorts(const BenchmarkResult& r);
+// The mark: a part's note (an English key for tr(), as the others).
+inline constexpr const char* behind_note = "The window was out of focus in part of the measure: Windows may slow a window in the background.";
+// The numbers: the upload's note (English, the site translates it) and the
+// launcher's and Discord's line (tr()).
+[[nodiscard]] std::string behind_numbers_note(const BenchmarkResult& r);
+[[nodiscard]] std::string behind_text(const BenchmarkResult& r);
+
+// The window out of focus through the measure (testers 2026-12-21: 81 s of
+// 90 behind another window still gave a line for the channel): the measure
+// pauses then, the camera held, for at most this share of the measure (9 s
+// of 90) in all; past it the frames are measured as before, and the result
+// is not for the channel or the site: its message says to measure again
+// without switching to other windows. A result of before the pause (no
+// paused seconds) keeps its mark (behind_distorts).
+inline constexpr double benchmark_pause_share = 0.10;
+[[nodiscard]] bool focus_unfit(const BenchmarkResult& r);
+struct BenchmarkRun;
+[[nodiscard]] bool focus_unfit(const BenchmarkRun& run);
+// The out-of-focus seconds of the run's worst part and its measure.
+[[nodiscard]] std::string focus_unfit_text(const BenchmarkRun& run);
+
 // A run: the ordinary benchmark's one result, or the full one's parts (the
 // A/B run's too: `full` and `ab`).
 struct BenchmarkRun {
@@ -248,7 +306,24 @@ struct BenchmarkRun {
     bool ab = false;
     int seconds = 0; // each part's measure
     std::vector<BenchmarkResult> segments;
+    // A full or A/B run left before its end (the game's menu "Stop the
+    // benchmark", the window closed): the parts measured so far of
+    // `planned`; never sent to the site.
+    bool interrupted = false;
+    int planned = 0;
 };
+
+// What the start menu says when a benchmark's game has ended (launcher.cpp):
+// the run read from its file (`written`: the file is there), the game's exit
+// code, `close_after` for --run-benchmark. A benchmark's game never closes
+// the menu by itself, its menu's "Quit the game" included (an early exit
+// is a plain "the run was stopped").
+struct BenchmarkEnd {
+    std::string status;
+    bool quit = false; // the start menu closes after it
+};
+[[nodiscard]] BenchmarkEnd benchmark_end(const std::optional<BenchmarkRun>& run, bool written, unsigned long code, bool close_after,
+                                         const std::string& log_folder);
 
 // The files of a result, beside its text file (bench-....txt): the JSON
 // (".json"), the frames ("-frames.csv"), the graph ("-graph.png").
@@ -320,6 +395,7 @@ struct ComputerInfo {
     int processors = 0;
     std::uint64_t ram_mb = 0;
     std::string os;
+    std::string power; // BenchmarkResult::power
 };
 [[nodiscard]] ComputerInfo computer_info();
 // The process's peak commit (its private memory) and working set, MB.
@@ -373,6 +449,11 @@ public:
     [[nodiscard]] std::size_t segments() const noexcept { return parts_.size(); }
     // 0..1 of the measure.
     [[nodiscard]] double progress(double now) const noexcept;
+    // The last frame paused the measure (the window out of focus): the
+    // camera held; and the part's pause used up (measured out of focus
+    // from then on: focus_unfit).
+    [[nodiscard]] bool paused() const noexcept { return paused_; }
+    [[nodiscard]] bool pause_spent() const noexcept { return parts_[segment_].pause_spent; }
     // Seconds of the wait so far.
     [[nodiscard]] double settling_for(double now) const noexcept;
     // The part's wait as it ended (from `measure` on), and whether it was cut
@@ -400,6 +481,8 @@ private:
         BenchmarkSeries series;
         double settle_seconds = 0.0;
         bool settle_timed_out = false;
+        double paused = 0.0;      // s, the window out of focus, not measured
+        bool pause_spent = false; // its share used up
     };
     void record(Part& part, const BenchmarkFrame& frame);
 
@@ -411,6 +494,7 @@ private:
     std::size_t segment_ = 0;
     double load_seconds_ = 0.0, warm_until_ = 0.0, start_ = 0.0;
     double settle_start_ = 0.0, last_busy_ = 0.0;
+    bool paused_ = false;
 };
 
 } // namespace openrts::viewer

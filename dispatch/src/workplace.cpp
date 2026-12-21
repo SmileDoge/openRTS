@@ -1273,6 +1273,7 @@ struct Workplace::Impl {
             sort_tabs();
         }
         if (options.layouts.empty()) return;
+        register_console_settings(); // before the file is read: the console's own lines in it
         const std::string key = role_key();
         if (key != layout_role) {
             write_layout(); // the seat left: its layout as it stood
@@ -2637,10 +2638,10 @@ struct Workplace::Impl {
             graph_train = graph->selected_train;
             if (desk && !graph_train.empty()) desk->select({diagram::PickKind::train, graph_train});
         }
-        // ... and a mark clicked there: its words in full, who wrote them and when.
+        // ... and a mark clicked there: its words in full, who wrote them and when (a station's plate: its name in full).
         if (graph->note_serial != graph_note) {
             graph_note = graph->note_serial;
-            if (desk) desk->show_note(tr("A mark on the graph"), graph->note);
+            if (desk) desk->show_note(graph->note_title.empty() ? tr("A mark on the graph") : graph->note_title, graph->note);
         }
         sim_window(time);
         if (!embedded) timetable.draw(&timetable_open, &route_data_open);

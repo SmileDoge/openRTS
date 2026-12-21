@@ -237,6 +237,54 @@ int main() {
         check(towards.x + towards.y + towards.z > behind.x + behind.y + behind.z, "fog ring: the horizon towards a low sun brighter");
     }
 
+    // The sky's air (atmosphere.hpp): the Earth's by default, exactly the
+    // coefficients the sky always had; the presets colour it as their
+    // causes do.
+    {
+        using openrts::renderer::Atmosphere;
+        using openrts::renderer::atmosphere_preset;
+        using openrts::renderer::atmosphere_radiance;
+        using openrts::renderer::atmosphere_transmittance;
+        const auto earth = openrts::renderer::atmosphere_medium(Atmosphere{});
+        check(earth.earth && earth.rayleigh[0] == 5.802e-6 && earth.rayleigh[2] == 33.1e-6 && earth.mie_scattering[1] == 3.996e-6
+                  && earth.mie_extinction[2] == 4.40e-6 && earth.ozone[1] == 1.881e-6 && earth.layer[1] == 0.0 && earth.haze_height == 1200.0,
+              "atmosphere: the Earth's coefficients exactly");
+        check(openrts::renderer::matching_atmosphere_preset(Atmosphere{}) == 0
+                  && openrts::renderer::matching_atmosphere_preset(atmosphere_preset(3).air) == 3
+                  && openrts::renderer::matching_atmosphere_preset(Atmosphere{.air = 1.01f}) == openrts::renderer::atmosphere_preset_count,
+              "atmosphere: presets found again, a moved slider custom");
+        check(openrts::renderer::clamped(Atmosphere{.haze = 1000.0f, .ozone = -1.0f}).haze == 300.0f
+                  && openrts::renderer::clamped(Atmosphere{.haze = 1000.0f, .ozone = -1.0f}).ozone == 0.0f,
+              "atmosphere: held within its ranges");
+        const glm::vec3 sun6 = glm::normalize(glm::vec3{0.0f, 0.1045f, 0.9945f});
+        const auto clear = atmosphere_transmittance(300.0f, sun6);
+        const auto smoke = atmosphere_transmittance(300.0f, sun6, atmosphere_preset(2).air);
+        check(smoke.x < clear.x && smoke.x / (smoke.z + 1e-6f) > clear.x / clear.z, "atmosphere: smoke dims and reddens the sun");
+        const glm::vec3 high = glm::normalize(glm::vec3{0.0f, 0.64f, 0.77f});
+        const auto smoke_high = atmosphere_transmittance(300.0f, high, atmosphere_preset(2).air);
+        check(smoke_high.x > 1.5f * smoke_high.z, "atmosphere: smoke's sun reddened even high up");
+        const auto haze = atmosphere_transmittance(300.0f, sun6, atmosphere_preset(1).air);
+        check(haze.y < 0.6f * clear.y, "atmosphere: haze dims a low sun (its low layer not missed by the steps)");
+        // After sunset (4 degrees down), 20 degrees up towards it: the
+        // volcanic layer still lit, pink (red and blue over green).
+        const glm::vec3 set = glm::normalize(glm::vec3{0.0f, -0.07f, 1.0f});
+        const glm::vec3 up20 = glm::normalize(glm::vec3{0.0f, 0.342f, 0.94f});
+        const auto twilight = atmosphere_radiance(300.0f, up20, set);
+        const auto volcanic = atmosphere_radiance(300.0f, up20, set, atmosphere_preset(3).air);
+        check(volcanic.x > 2.0f * twilight.x && volcanic.x > volcanic.y, "atmosphere: the volcanic layer glows red after sunset");
+        const auto mountain = atmosphere_radiance(300.0f, {0.0f, 1.0f, 0.0f}, high, atmosphere_preset(4).air);
+        const auto zenith = atmosphere_radiance(300.0f, {0.0f, 1.0f, 0.0f}, high);
+        check(mountain.z < zenith.z && mountain.z > 2.0f * mountain.x, "atmosphere: mountain air a deeper blue");
+        // The raspberry sunset: the sun 2 degrees up, the sky 10 degrees up
+        // towards it red and blue over green; by day the zenith still blue.
+        const glm::vec3 sun2 = glm::normalize(glm::vec3{0.0f, 0.035f, 1.0f});
+        const glm::vec3 up10 = glm::normalize(glm::vec3{0.0f, 0.176f, 0.985f});
+        const auto raspberry = atmosphere_radiance(300.0f, up10, sun2, atmosphere_preset(5).air);
+        check(raspberry.x > 1.5f * raspberry.y && raspberry.z > raspberry.y, "atmosphere: the raspberry sunset raspberry");
+        const auto raspberry_day = atmosphere_radiance(300.0f, {0.0f, 1.0f, 0.0f}, high, atmosphere_preset(5).air);
+        check(raspberry_day.z > raspberry_day.y && raspberry_day.y > raspberry_day.x, "atmosphere: the raspberry preset's day sky blue");
+    }
+
     if (failures == 0) std::printf("rts sky: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }

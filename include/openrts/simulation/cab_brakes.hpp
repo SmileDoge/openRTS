@@ -237,6 +237,11 @@ struct CabBrakeState {
     bool started = false;
     std::uint32_t sounds{}; // the air sounds playing, a bit each (docs/reverse/brakes-dll.md §7)
     float pipe_rise{};      // the pipe's rise at the engine, atm/s, smoothed over about a second
+    // The engine's train brake cylinder: as last seen (< 0: not yet) and how
+    // fast it fills (> 0) or empties, atm/s, smoothed over some 0.1 s. The
+    // ЭПТ's sounds go by it: by the air, not by its command alone.
+    float last_cylinder = -1.0f;
+    float cylinder_rate{};
 };
 
 struct CabBrakeOutput {

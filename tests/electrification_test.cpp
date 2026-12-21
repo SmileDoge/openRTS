@@ -279,6 +279,28 @@ void test_route_supply() {
     changed = line.supply_route(back, 0.0, 600.0, *dc_train);
     check(changed.size() == 1 && changed[0].piece == 2 && changed[0].source == 1, "a route the other way sets it as well");
 
+    // The map shows the current a piece carries, a route's too (2026-12-21:
+    // the maps kept the section's colour over it).
+    auto map = line.stretches(1);
+    check(map.size() == 3 && map[2].own && map[2].type && map[2].type->frequency == 0.0f && !map[0].own,
+          "the map: the docking piece on the route's DC, the line's own section as it is");
+    // A section switched by hand wins over the routes' (testers 2026-12-21:
+    // a junction station switched by the dispatcher stayed on the current a
+    // station route had given its track).
+    const auto docking = static_cast<std::size_t>(map[2].section);
+    line.set_piece_supply(1, 0, 0); // another section's piece, its own source
+    line.set_current_source(docking, 0);
+    changed = line.pieces_to_section(docking);
+    check(changed.size() == 1 && changed[0].node == 1 && changed[0].piece == 2 && changed[0].source == -1,
+          "the section switched: its piece back to the section's choice (told as -1)");
+    check(line.piece_supply(1, 2) == -1 && at(dc).supply.frequency == 50.0f, "the dispatcher's AC reaches the train on it");
+    check(line.piece_supply(1, 0) == 0 && line.pieces_to_section(docking).empty(), "other sections' pieces left alone; nothing more to give back");
+    map = line.stretches(1);
+    check(map.size() == 3 && !map[2].own && map[2].type && map[2].type->frequency == 50.0f, "the map: the section's AC again");
+    line.set_piece_supply(1, 0, -1);
+    changed = line.supply_route(leg, 0.0, 1300.0, *dc_train);
+    check(changed.size() == 1 && changed[0].source == 1, "the next DC route switches it again");
+
     // The server's 0x4645 and the route agree: -1 hands the piece back to its section.
     line.set_piece_supply(1, 2, -1);
     check(line.piece_supply(1, 2) == -1 && at(dc).supply.frequency == 50.0f, "-1: the section's own choice again");

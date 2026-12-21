@@ -29,6 +29,7 @@
 #include <openrts/renderer/motion_vectors.hpp>
 #include "dlss_upscaler.hpp"
 #include <openrts/renderer/temporal_aa.hpp>
+#include <openrts/renderer/thin_wires.hpp>
 #include <openrts/renderer/tone_map.hpp>
 #include <openrts/renderer/bloom.hpp>
 #include <openrts/renderer/light_shafts.hpp>
@@ -66,6 +67,7 @@
 #include "frame_limiter.hpp"
 #include "game_menu.hpp"
 #include "graphics_presets_ui.hpp"
+#include "atmosphere_ui.hpp"
 #include "sound_extras_ui.hpp"
 #include "sound_mixer.hpp"
 #include "graphics_settings.hpp"
@@ -987,6 +989,7 @@ struct PanelState {
     bool fps_counter = false;
     // The benchmark's course at the screen's top (--benchmark), empty: none.
     std::string benchmark_note;
+    bool benchmark_running = false; // a benchmark not done yet: the menu's exit stops it
     // RTS's clock (Num4 / Shift+-, 0x402C88 byte_61D55C): the world's time
     // in the top right corner; shown too while time runs faster (0x408574).
     bool show_clock = false;
@@ -1004,6 +1007,10 @@ struct PanelState {
     // panels without the mouse; its switch's note until then (ImGui time).
     bool mouse_locked = false;
     double lock_note_until = -1.0;
+    // The textures made smaller for want of video memory: the player told
+    // on the screen until then (ImGui time; testers 2026-12-21).
+    std::string memory_note;
+    double memory_note_until = -1.0;
     bool hdr = false;  // the frame is HDR: the tone curve and exposure apply
     std::string_view backend_now = "-"; // the graphics API this run draws through
     bool reshade_depth = false;         // keep the depth and copy it single-sample (INSTALL.md, ReShade)
@@ -1032,8 +1039,8 @@ struct PanelState {
     bool forest_clearance = true;
     float forest_clearance_distance = 3.0f;
     bool grass = true;
-    float grass_density = 1.0f;
-    float grass_reach = 45.0f;
+    float grass_density = 0.25f;
+    float grass_reach = 120.0f;
     float world_draw_distance = 1800.0f;
     int hdr_calibration = 0; // the HDR calibration's step shown (0: closed)
     bool native_water = true; // the openRTS water instead of the environment's layers
@@ -1058,6 +1065,7 @@ struct PanelState {
     bool cloud_shadows = true;       // its clouds' shadows on the ground (the experimental path)
     float cloud_shadow_darkness = 85.0f; // % of the sun a thick cloud's shadow takes
     float cloud_shadow_sharpness = 3.0f; // their edges: the clouds' density in them times this
+    renderer::Atmosphere atmosphere;     // its air (atmosphere_ui.hpp): the colours of the sky and sunsets
     float fov = default_fov_degrees; // vertical field of view, degrees
     // The experimental path's effects (renderer::SceneEffects).
     renderer::SceneEffectSettings effects;
@@ -1118,6 +1126,7 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
     panel.cloud_shadows = g.cloud_shadows;
     panel.cloud_shadow_darkness = g.cloud_shadow_darkness;
     panel.cloud_shadow_sharpness = g.cloud_shadow_sharpness;
+    panel.atmosphere = g.atmosphere;
     panel.native_water = g.native_water;
     panel.forest_clearance = g.forest_clearance;
     panel.forest_clearance_distance = g.forest_clearance_distance;
@@ -1156,6 +1165,7 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
     g.cloud_shadows = panel.cloud_shadows;
     g.cloud_shadow_darkness = panel.cloud_shadow_darkness;
     g.cloud_shadow_sharpness = panel.cloud_shadow_sharpness;
+    g.atmosphere = panel.atmosphere;
     g.native_water = panel.native_water;
     g.forest_clearance = panel.forest_clearance;
     g.forest_clearance_distance = panel.forest_clearance_distance;
@@ -1425,6 +1435,7 @@ private:
         const bool experimental_now = renderer.shading_path() == renderer::ShadingPath::experimental;
         GameMenuFrame frame;
         frame.pauses = menu_pauses() && !scene.networked();
+        frame.benchmark = panel.benchmark_running;
         if (ImGui::GetTime() < panel.game_status_until) frame.status = panel.game_status;
         auto graphics = panel_graphics(panel);
         graphics.experimental = experimental_now;
@@ -1579,6 +1590,7 @@ private:
         }
         draw_lock_dot(panel);
         draw_lock_note(panel);
+        draw_memory_note(panel);
         // Esc: the menu (game_menu.hpp; a page of it back to its tiles, the
         // tiles closed). Shift+Esc shows and hides this panel and the DLL cab
         // window, hidden at the start (testers: they cluttered the picture);
@@ -2025,10 +2037,10 @@ private:
                 remember("grass", panel.grass ? "1" : "0");
             ImGui::BeginDisabled(!panel.grass);
             ImGui::SetNextItemWidth(220.0f);
-            if (slider_with_input(tr("Grass density"), &panel.grass_density, 0.25f, 2.0f, "%.2f", "%.2f"))
+            if (slider_with_input(tr("Grass density"), &panel.grass_density, 0.1f, 2.0f, "%.2f", "%.2f"))
                 remember("grass_density", std::to_string(panel.grass_density));
             ImGui::SetNextItemWidth(220.0f);
-            if (slider_with_input(tr("Grass reach"), &panel.grass_reach, 20.0f, 120.0f, tr("%.0f m"), "%.0f"))
+            if (slider_with_input(tr("Grass reach"), &panel.grass_reach, 20.0f, 200.0f, tr("%.0f m"), "%.0f"))
                 remember("grass_reach", std::to_string(panel.grass_reach));
             ImGui::EndDisabled();
             ImGui::EndDisabled();
@@ -2113,6 +2125,14 @@ private:
                 if (slider_with_input(tr("Cloud shadow sharpness (1: soft, as the clouds)"), &panel.cloud_shadow_sharpness, 1.0f, 10.0f, "%.1f", "%.1f"))
                     remember("cloud_shadow_sharpness", std::to_string(panel.cloud_shadow_sharpness));
                 ImGui::EndDisabled();
+                // The sky's air (atmosphere_ui.hpp): its keys as the
+                // graphics settings write them (each value exact).
+                if (const auto before = panel.atmosphere; draw_atmosphere_settings(panel.atmosphere)) {
+                    GraphicsSettings now, was;
+                    now.atmosphere = panel.atmosphere;
+                    was.atmosphere = before;
+                    save_graphics_settings(now, was);
+                }
                 ImGui::Unindent();
             }
             bool batching = renderer.batching();
@@ -2339,10 +2359,12 @@ private:
                     ImGui::SetTooltip("%s", tr("Lamps that throw shadows: those lighting the cab (or the view) most, by power, direction and reach, so a floodlight does not shine through the roof. Each is one more pass."));
             }
             ImGui::SetNextItemWidth(200.0f);
-            if (slider_with_input(tr("Light range"), &panel.light_range, 0.0f, 3000.0f, panel.light_range < 1.0f ? tr("as RTS") : tr("%.0f m"), "%.0f"))
+            // It picks which lamps light the scene (2026-12-21; it stretched
+            // every lamp's Distance before): the label says so.
+            if (slider_with_input(tr("Lamps lit within"), &panel.light_range, 0.0f, 3000.0f, panel.light_range < 1.0f ? tr("as RTS") : tr("%.0f m"), "%.0f"))
                 remember("light_range", std::to_string(panel.light_range));
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", tr("How far the scenery's lamps and floodlights still light the scene; at 0 as RTS's MaxLightDistance."));
+                ImGui::SetTooltip("%s", tr("Only the lamps of objects this near the camera light the scene; each lamp keeps its own reach and its own Distance. 0: as RTS's MaxLightDistance."));
             ImGui::SetNextItemWidth(200.0f);
             if (slider_with_input(tr("Headlight reach"), &panel.headlight_reach, 1.0f, 5.0f, "x%.1f", "%.1f"))
                 remember("headlight_reach", std::to_string(panel.headlight_reach));
@@ -2430,6 +2452,9 @@ private:
                 if (ImGui::Combo("##taa_scale", &panel.taa_scale, scales, 5)) remember("effect_taa_scale", std::to_string(panel.taa_scale));
                 ImGui::Unindent();
             }
+            if (ui::wrapped_checkbox(tr("Thin wires without ripple: no thinner than a pixel, as faint as they are thin (not as in RTS)"),
+                                     &panel.effects.thin_wires))
+                remember("thin_wires", panel.effects.thin_wires ? "1" : "0");
             {
                 const char* modes[] = {tr("NVIDIA DLSS: off"), tr("NVIDIA DLSS: DLAA (full resolution)"),
                                        tr("NVIDIA DLSS: Quality (67 %)"), tr("NVIDIA DLSS: Balanced (58 %)"),
@@ -2775,6 +2800,20 @@ private:
         const ImVec2 at = view.offset((view.size.x - size.x) * 0.5f, view.size.y * 0.18f);
         list->AddRectFilled({at.x - 10.0f, at.y - 6.0f}, {at.x + size.x + 10.0f, at.y + size.y + 6.0f}, 0xb0000000u, 4.0f);
         list->AddText(at, 0xffe0e0e0u, text);
+    }
+
+    // The textures made smaller for want of video memory: a few seconds'
+    // note under the screen's top, wrapped to the picture.
+    static void draw_memory_note(const PanelState& panel) {
+        if (panel.memory_note.empty() || ImGui::GetTime() >= panel.memory_note_until) return;
+        const char* text = panel.memory_note.c_str();
+        const auto view = ui::game_view();
+        const float wrap = (std::max)((std::min)(view.size.x - 48.0f, 760.0f), 120.0f);
+        const auto size = ImGui::CalcTextSize(text, nullptr, false, wrap);
+        auto* list = ui::game_foreground();
+        const ImVec2 at = view.offset((view.size.x - size.x) * 0.5f, view.size.y * 0.24f);
+        list->AddRectFilled({at.x - 10.0f, at.y - 6.0f}, {at.x + size.x + 10.0f, at.y + size.y + 6.0f}, 0xc0000000u, 4.0f);
+        list->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, 0xff60c0ffu, text, nullptr, wrap);
     }
 
     // RTS's clock (0x408574): the world's time as H:MM:SS (0x45CA30) in the
@@ -3519,6 +3558,8 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
         return true;
     }();
     const bool f12 = pressed(GLFW_KEY_F12, input.inspector_key_down);
+    // F11 the scenario's window (RTS); Ctrl+F11 the САВПЭ's timetable (openRTS).
+    const bool f11 = pressed(GLFW_KEY_F11, input.journal_key_down);
     // Ctrl+F9 the tape window (F9 alone is RTS's objectives, 0x402C88).
     const bool f9 = pressed(GLFW_KEY_F9, input.tape_window_key_down);
     // Ctrl+F: no cab of the installed content assigns it (their letters,
@@ -3637,7 +3678,8 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
             .drive_card = f4 && !ctrl,
             .car_view = f3,
             .signal_names = f7 && ctrl && !alt,
-            .activity_journal = pressed(GLFW_KEY_F11, input.journal_key_down),
+            .activity_journal = f11 && !ctrl,
+            .savpe_timetable = f11 && ctrl,
             .activity_menu = pressed(GLFW_KEY_F8, input.menu_key_down),
             .tape_window = f9 && ctrl,
             .free_camera = free_camera,
@@ -3680,7 +3722,8 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
         .drive_card = f4 && !ctrl,
         .car_view = f3,
         .signal_names = f7 && ctrl && !alt,
-        .activity_journal = pressed(GLFW_KEY_F11, input.journal_key_down),
+        .activity_journal = f11 && !ctrl,
+        .savpe_timetable = f11 && ctrl,
         .activity_menu = pressed(GLFW_KEY_F8, input.menu_key_down),
         .tape_window = f9 && ctrl,
         .free_camera = free_camera,
@@ -3789,6 +3832,7 @@ void apply_view(const DebugView& view, const std::optional<formats::RoutePositio
 // tells it (Vulkan's driver version; empty where none is given).
 struct AdapterNames {
     std::string api, device, driver;
+    bool integrated = false; // an integrated card (the benchmark's memory line)
     [[nodiscard]] std::string graphics() const { return api + ", " + device; }
 };
 
@@ -3802,7 +3846,10 @@ AdapterNames report_adapter(const WGPUAdapter adapter) {
         : info.backendType == WGPUBackendType_OpenGL                  ? "OpenGL"
                                                                       : "other";
     std::cout << trf("GPU: %s (%s, %s)", text(info.device).c_str(), backend, text(info.description).c_str()) << '\n';
-    AdapterNames names{.api = backend, .device = text(info.device), .driver = text(info.description)};
+    AdapterNames names{.api = backend,
+                       .device = text(info.device),
+                       .driver = text(info.description),
+                       .integrated = info.adapterType == WGPUAdapterType_IntegratedGPU};
     wgpuAdapterInfoFreeMembers(info);
     const auto has = [&](const WGPUFeatureName feature) { return wgpuAdapterHasFeature(adapter, feature) ? "yes" : "no"; };
     std::cout << "  compute shaders: " << (backend[0] == 'O' ? "GLES 3.1+ only" : "yes")
@@ -4474,7 +4521,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         video_memory_probe = std::make_unique<renderer::VideoMemoryProbe>(info.vendorID, info.deviceID);
         wgpuAdapterInfoFreeMembers(info);
     }
+    // The driver's version for the benchmark: the API's own text where it
+    // has a number, else Windows's (Intel's Vulkan says "Intel driver",
+    // Direct3D 12 nothing; testers 2026-12-21).
+    const std::string driver_shown = renderer::shown_driver_version(adapter_names.driver, video_memory_probe->driver_version());
     double video_memory_at = 0.0;
+    // The use a second or so before (texture_step: how fast it fills).
+    std::uint64_t video_memory_sample = 0, video_memory_second_ago = 0;
+    double video_memory_sample_at = -1.0e9;
     // OpenGL: the experimental path's compute shaders read depth textures
     // with textureLoad, which wgpu's GLSL output cannot do.
     const bool experimental_supported = renderer::adapter_backend_name(context.context.adapter()).substr(0, 6) != "OpenGL";
@@ -4715,7 +4769,21 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         std::cerr << tr("Model renderer initialization failed.") << '\n';
         return exit_code::renderer_failed;
     }
-    renderer.set_shading_path(experimental_supported ? options.shading : renderer::ShadingPath::rts_compatible);
+    // The new renderer as a default the player never changed: not on
+    // graphics built into the processor (it draws about twice as slowly as
+    // RTS's way there); switched on by hand it is used all the same.
+    bool shading_integrated = false;
+    if (options.shading_auto && options.shading == renderer::ShadingPath::experimental) {
+        WGPUAdapterInfo info{};
+        wgpuAdapterGetInfo(context.context.adapter(), &info);
+        shading_integrated = info.adapterType == WGPUAdapterType_IntegratedGPU;
+        wgpuAdapterInfoFreeMembers(info);
+        if (shading_integrated)
+            std::cout << tr("graphics: the video card is built into the processor: drawn as RTS draws (the experimental renderer is "
+                            "on there only when switched on in the start menu's graphics)")
+                      << std::endl;
+    }
+    renderer.set_shading_path(experimental_supported && !shading_integrated ? options.shading : renderer::ShadingPath::rts_compatible);
     if (options.benchmark_full && experimental_supported) {
         // The full benchmark: the new renderer's resources (its material
         // maps) loaded with the scene, its RTS part drawn first all the
@@ -5034,6 +5102,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         panel.effects.show_occlusion = has("show-ao");
         panel.effects.light_shafts = has("shafts");
         panel.effects.temporal_aa = has("taa");
+        // nowires: thin wires as they are (not widened to a pixel).
+        panel.effects.thin_wires = !has("nowires");
         panel.effects.ray_shadows = has("rays");
         // gi: the light thrown back by the sky's rays.
         panel.effects.ray_bounce = has("gi");
@@ -5304,6 +5374,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 },
             .model_box = [&](const editor::PickedObject& object) { return scene.editor_model_box({object.tile_x, object.tile_z, object.uid}); },
             .thumbnail = [&](const std::string& path) { return editor_thumbnails->get(path); },
+            .picture = [&](const std::string& key, const std::uint32_t width, const std::uint32_t height, const std::vector<std::uint8_t>& rgba) {
+                return editor_thumbnails->picture(key, width, height, rgba);
+            },
             .vfs = [&] { return scene.shared_vfs(); },
             .model_lamps = [&](const std::string& model) -> std::optional<editor::LampSource> {
                 auto found = scene.editor_model_lamps(model);
@@ -5556,7 +5629,40 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     result.os = computer.os;
                     result.gpu = adapter_names.device;
                     result.api = adapter_names.api;
-                    result.driver = adapter_names.driver;
+                    result.driver = driver_shown;
+                    result.power = computer.power;
+                    result.gpu_integrated = adapter_names.integrated;
+                    result.shared_mb = panel.video_memory.known ? panel.video_memory.shared_total / 1048576 : 0;
+                    // The route as measured (benchmark.hpp: route_version_of),
+                    // read once: its .trk and .tdb through the game's files.
+                    static std::string route_version;
+                    static bool route_read = false;
+                    if (!route_read) {
+                        route_read = true;
+                        const auto* bench = benchmark_scene(options.benchmark_scene);
+                        const auto folder = bench ? core::VirtualPath::parse(std::string("ROUTES/") + bench->route) : std::nullopt;
+                        const auto world = folder ? folder->resolve("WORLD") : std::nullopt;
+                        if (folder && world && scene.vfs()) {
+                            const auto& vfs = *scene.vfs();
+                            std::vector<RouteFile> files;
+                            for (const auto& entry : vfs.list(*folder)) {
+                                if (entry.directory) continue;
+                                std::string name(entry.path.filename());
+                                std::transform(name.begin(), name.end(), name.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                                if (!name.ends_with(".trk") && !name.ends_with(".tdb")) continue;
+                                files.push_back({.name = name, .content = vfs.read(entry.path).value_or(std::string{}), .size = entry.size});
+                            }
+                            for (const auto& entry : vfs.list(*world))
+                                if (!entry.directory) {
+                                    std::string name(entry.path.filename());
+                                    std::transform(name.begin(), name.end(), name.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                                    files.push_back({.name = "world/" + name, .content = {}, .size = entry.size});
+                                }
+                            route_version = route_version_of(std::move(files));
+                            if (!route_version.empty()) std::cout << trf("benchmark: the route %s, version %s", bench->route, route_version.c_str()) << std::endl;
+                        }
+                    }
+                    result.route_version = route_version;
                     result.vram_mb = panel.video_memory.known ? panel.video_memory.total / 1048576 : 0;
                     result.vram_budget_mb = panel.video_memory.known ? panel.video_memory.budget / 1048576 : 0;
                     glfwGetFramebufferSize(window.get(), &result.width, &result.height);
@@ -5613,6 +5719,19 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                         std::cout << "benchmark: " << result.segment << ": cut-outs drawn " << cut.batches << " (" << cut.instances << " instances), never cut "
                                   << cut.never_cut_batches << " (" << cut.never_cut_instances << " instances); made " << cut.made << ", never cut "
                                   << cut.never_cut_made << std::endl;
+                    }
+                    // The window out of focus through the part's measure: the
+                    // pause (benchmark.hpp: focus_unfit), or Windows may have
+                    // slowed it (behind_distorts).
+                    if (result.paused_seconds > 0.0)
+                        std::cout << trf("benchmark: the measure paused for %.1f s with the window out of focus", result.paused_seconds) << std::endl;
+                    if (focus_unfit(result)) {
+                        std::cout << tr("benchmark: the window was out of focus for more than a tenth of the measure: the result is not for the channel; "
+                                        "restart the measure and do not switch to other windows")
+                                  << std::endl;
+                    } else if (behind_distorts(result)) {
+                        result.notes.emplace_back(behind_note);
+                        std::cout << trf("benchmark: %s", behind_text(result).c_str()) << std::endl;
                     }
                     // Other programs on the video card through the part's measure.
                     if (benchmark_gpu_watch) {
@@ -5721,7 +5840,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                                  benchmark->settling_for(now), benchmark_settle_max_seconds);
                     break;
                 case BenchmarkRecorder::Phase::measuring:
-                    if (benchmark->full())
+                    // Out of focus: paused, then measured past the pause's share.
+                    if (benchmark->paused())
+                        panel.benchmark_note = part_text + (part_text.empty() ? "" : " ") +
+                                               tr("Benchmark: paused while the window is out of focus. Come back to the game's window: the measure goes on.");
+                    else if (benchmark->pause_spent() && behind)
+                        panel.benchmark_note = part_text + (part_text.empty() ? "" : " ") +
+                                               tr("Benchmark: the window has been out of focus too long, this measure is not for the channel. Restart it and do not "
+                                                  "switch to other windows.");
+                    else if (benchmark->full())
                         panel.benchmark_note = part_text + " " + trf("Measuring, %d of %d s.", static_cast<int>(benchmark->progress(now) * benchmark->seconds()),
                                                                      benchmark->seconds());
                     else
@@ -5730,6 +5857,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     break;
                 case BenchmarkRecorder::Phase::done: panel.benchmark_note = tr("Benchmark: done"); break;
                 }
+                panel.benchmark_running = benchmark->phase() != BenchmarkRecorder::Phase::done;
                 if (event == BenchmarkRecorder::Event::done) {
                     BenchmarkRun run{.full = benchmark->full(), .ab = !ab_plan.empty(), .seconds = benchmark->seconds()};
                     if (benchmark->full()) {
@@ -5886,6 +6014,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         renderer::cloud_shadows() = panel.cloud_shadows && renderer.shading_path() == renderer::ShadingPath::experimental;
         renderer::cloud_shadow_darkness() = panel.cloud_shadow_darkness / 100.0f;
         renderer::cloud_shadow_sharpness() = panel.cloud_shadow_sharpness;
+        renderer::atmosphere() = panel.atmosphere;
         renderer::night_ambient_scale() = panel.night_ambient;
         renderer::light_range() = panel.light_range;
         renderer::headlight_reach() = panel.headlight_reach;
@@ -6282,8 +6411,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // given again after the route's files were read again (a build).
             for (const auto& update : editor->take_terrain_updates()) scene.apply_editor_terrain(update);
             if (scene.take_terrain_files_changed())
-                for (const auto& tile : editor->edited_terrain_tiles())
-                    scene.apply_editor_terrain({.tile_x = tile->tile_x, .tile_z = tile->tile_z, .tile = tile, .whole = true});
+                for (const auto& update : editor->edited_terrain_updates()) scene.apply_editor_terrain(update);
             brush_shape.reset();
             // The map overlays' pictures (those new sent to the card), drawn
             // over the Edit camera's picture.
@@ -6512,7 +6640,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // --fly-test: the free camera flies on level at a speed and turns (a
         // moving view without a driver: the shadow cache's check, benchmarks).
         // The full benchmark's wait: the camera held at the flight's start.
-        if (options.fly_speed > 0.0f && scene.loading().done && !(benchmark && benchmark->phase() == BenchmarkRecorder::Phase::settling)) {
+        // Held while a part settles and while the measure is paused (the
+        // window out of focus: the flight goes on from there).
+        if (options.fly_speed > 0.0f && scene.loading().done
+            && !(benchmark && (benchmark->phase() == BenchmarkRecorder::Phase::settling || benchmark->paused()))) {
             camera.fly = true;
             const auto ahead = camera.forward();
             const auto level = glm::length(glm::vec2{ahead.x, ahead.z}) > 1e-4f ? glm::normalize(glm::vec3{ahead.x, 0.0f, ahead.z})
@@ -6525,6 +6656,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             sound->set_doppler(sound_extras().doppler);
             sound->set_echo(sound_extras().echo ? scene.echo_amount() : 0.0f);
             sound->update();
+            // Without a device (--sound-offline) the mix is made all the
+            // same, the frame's time of it: voices play on and end as heard,
+            // its level measured (the САВПЭ's trace, docs/savpe.md).
+            if (options.sound_offline) sound->advance(elapsed);
         }
         const auto environment = scene.environment();
         stage_clock.mark(FrameStage::update, stages);
@@ -6801,6 +6936,18 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             renderer.set_texture_lod_bias(width < output_width && !fixed_frame
                                               ? std::log2(static_cast<float>(width) / static_cast<float>(output_width))
                                               : 0.0f);
+            // Thin wires no thinner than a pixel of the frame drawn
+            // (renderer/thin_wires.hpp; testers 2026-12-20: wires rippled
+            // under the TAA and DLAA), blended by their share of it; the
+            // experimental path's, not in VR (an eye's own projection).
+            // OPENRTS_THIN_WIRE_PIXELS: another least width (checks).
+            static const float wire_pixels = [] {
+                const char* value = std::getenv("OPENRTS_THIN_WIRE_PIXELS");
+                const float pixels = value ? std::strtof(value, nullptr) : 1.0f;
+                return pixels > 0.0f ? (std::min)(pixels, 4.0f) : 1.0f;
+            }();
+            const bool wires = panel.effects.thin_wires && !vr_frame && renderer.shading_path() == renderer::ShadingPath::experimental;
+            renderer.set_thin_wires(wires ? renderer::thin_wire_half_width(projection_matrix[1][1], static_cast<float>(height), wire_pixels) : 0.0f);
         }
         FrameView frame{
             .eye = view_eye,
@@ -7114,6 +7261,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             };
             // The temporal AA over the resolved frame, before the tone curve.
             WGPUTextureView toned = hdr_view;
+            // The frame's motion when an AA drew it (the light shafts' history).
+            WGPUTextureView frame_motion = nullptr;
             if (taa_resolves) {
                 // The screen's motion since the last frame, then the blend.
                 const auto motion = motion_vectors->compute(encoder, effects.camera_depth(), effects.moving_depth(),
@@ -7125,6 +7274,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                              .cars = moving_cars.boxes(),
                                                              .width = static_cast<std::uint32_t>(width),
                                                              .height = static_cast<std::uint32_t>(height)});
+                frame_motion = motion;
                 toned = temporal_aa->resolve(encoder, hdr_view, effects.camera_depth(), motion,
                                              {.width = static_cast<std::uint32_t>(output_width),
                                               .height = static_cast<std::uint32_t>(output_height),
@@ -7132,7 +7282,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                               .input_height = static_cast<std::uint32_t>(height),
                                               .jitter = frame_jitter,
                                               .view = panel.taa_view,
-                                              .reactive = reactive});
+                                              .reactive = reactive,
+                                              // The tone curve's exposure (last frame's auto
+                                              // exposure: measured after this): blended as shown.
+                                              .exposure = settings.curve != renderer::ToneCurve::none && settings.linear_scene ? panel.exposure : 1.0f,
+                                              .exposure_state = settings.curve != renderer::ToneCurve::none && settings.linear_scene &&
+                                                                        panel.auto_exposure.on && auto_exposure_was_on && auto_exposure &&
+                                                                        auto_exposure->ready()
+                                                                    ? auto_exposure->state()
+                                                                    : nullptr});
                 if (screens_late && toned != hdr_view) draw_late(toned, [&](const WGPURenderPassEncoder late, const FrameView& steady) {
                     (void)scene.draw_screens_late(late, steady, false);
                 });
@@ -7154,6 +7312,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                              .width = static_cast<std::uint32_t>(width),
                                                              .height = static_cast<std::uint32_t>(height)},
                                                             dlss->motion_view());
+                frame_motion = motion;
                 if (motion && dlss->record_inputs(encoder, effects.camera_depth())) {
                     const auto inputs = renderer::finish_commands(encoder);
                     auto early = parallel ? effects.finish_parallel(recording_pool) : std::vector<WGPUCommandBuffer>{};
@@ -7174,7 +7333,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                             .far_plane = camera.far_plane(),
                                                             .vertical_fov = frame.vertical_fov,
                                                             .aspect = frame.aspect,
-                                                            .reset = reset},
+                                                            .reset = reset,
+                                                            // The tone curve's exposure (0: DLSS's own guess).
+                                                            .exposure = settings.curve != renderer::ToneCurve::none && settings.linear_scene
+                                                                            ? panel.exposure * (panel.auto_exposure.on && auto_exposure_was_on && auto_exposure &&
+                                                                                                        auto_exposure->latest().valid
+                                                                                                    ? auto_exposure->latest().factor
+                                                                                                    : 1.0f)
+                                                                            : 0.0f},
                                                        queue, index);
                     wgpuQueueRelease(queue);
                     if (output) {
@@ -7214,7 +7380,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             });
             // The bloom (the experimental path): the scene's lights drawn once
             // more into its source against the camera's depth pre-pass, then
-            // taken down and up; the tone curve adds it.
+            // taken down and up; the tone curve adds it. From the AA's output
+            // (`toned`, any size: the bloom samples it by uv), not the frame
+            // before it: that one is drawn a sub-pixel apart each time, and a
+            // wire or a railing against the sun made the bloom ripple with
+            // the TAA and DLAA (the developer, 2026-12-20). The late cab
+            // screens are in it too.
             WGPUTextureView bloom_view = nullptr;
             if (experimental && settings.curve != renderer::ToneCurve::none && panel.effects.bloom && panel.effects.bloom_strength > 0.0f) {
                 if (!bloom) bloom = std::make_unique<renderer::BloomRenderer>(device);
@@ -7227,7 +7398,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                             wgpuRenderPassEncoderRelease(source);
                         }
                     }
-                    bloom_view = bloom->build(encoder, hdr_view, w, h,
+                    bloom_view = bloom->build(encoder, toned, w, h,
                                               {.textures = panel.effects.bloom_textures, .night = panel.night, .linear = renderer::frame_linear()});
                     settings.bloom = 0.15f * panel.effects.bloom_strength;
                 }
@@ -7249,7 +7420,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                   .shadow_distance = panel.effects.shadow_distance,
                                                   .fog_end = environment.lighting.fog_end,
                                                   .room = scene.light_shaft_room(),
-                                                  .beams = beams});
+                                                  .beams = beams,
+                                                  .motion = frame_motion});
                     settings.shafts = shafts_view != nullptr;
                 }
             }
@@ -7611,6 +7783,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (video_memory_probe && now >= video_memory_at) {
             video_memory_at = now + 0.5;
             panel.video_memory = video_memory_probe->query();
+            if (now - video_memory_sample_at >= 1.0) {
+                video_memory_second_ago = video_memory_sample;
+                video_memory_sample = panel.video_memory.known ? panel.video_memory.usage : 0;
+                video_memory_sample_at = now;
+            }
         }
         // The video memory short (a texture or buffer not made, or the
         // system's budget all but used: an integrated card's share of the
@@ -7626,30 +7803,52 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // looked at 10 s after they are in: while they reload, the old ones
         // and the new are both on the card, so the memory looks shorter than
         // it is, and a 4 GB card went down to 256 in half a minute, then
-        // crashed (testers 2026-12-15).
+        // crashed (testers 2026-12-15). A small card (a budget of 4.5 GB or
+        // less) steps earlier: at 88 % of its budget, or when this second's
+        // rise would take it there within 3 s (renderer::texture_step; testers
+        // 2026-12-21: a 4 GB laptop card filled in ten seconds of loading,
+        // then 900 out-of-memory errors). The player is told on the screen.
         {
             static double stepped_at = -1.0e9;
             static bool told_not_textures = false;
-            if (renderer::texture_size_reloads_left() > 0) stepped_at = now;
+            const bool reloading = renderer::texture_size_reloads_left() > 0;
+            if (reloading) stepped_at = now;
             const auto& memory = panel.video_memory;
             const bool ran_out = renderer::video_memory_ran_out();
-            const bool nearly = memory.known && memory.budget > 0 && memory.usage > memory.budget / 100 * 95;
-            if ((ran_out || nearly) && panel.texture_size < 3 && now - stepped_at >= 10.0) {
-                const auto textures = renderer.stats().texture_bytes; // walks the cache under its lock
+            renderer::TextureStepInput step_input{.memory = memory,
+                                                  .usage_second_ago = video_memory_second_ago,
+                                                  .ran_out = ran_out,
+                                                  .model_textures = 0,
+                                                  .level = panel.texture_size,
+                                                  .reloading = reloading,
+                                                  .since_step = now - stepped_at};
+            // The models' textures counted only when it is short: it walks
+            // the cache under its lock.
+            auto step = renderer::texture_step(step_input);
+            if (step.reason != renderer::TextureStepReason::none) {
+                step_input.model_textures = renderer.stats().texture_bytes;
+                step = renderer::texture_step(step_input);
                 stepped_at = now; // looked at again in 10 s, stepped or not
-                if (ran_out || textures >= memory.usage / 4) {
+                if (step.step) {
                     ++panel.texture_size;
                     panel.texture_size_lowered = true;
                     constexpr unsigned sides[] = {0, 1024, 512, 256};
-                    std::cout << trf("video memory short (%s): the textures at most %u texels a side in this run",
-                                     ran_out ? tr("a texture or buffer not made") : tr("its budget nearly used"), sides[panel.texture_size])
+                    const char* why = step.reason == renderer::TextureStepReason::ran_out       ? tr("a texture or buffer not made")
+                                      : step.reason == renderer::TextureStepReason::over_budget ? tr("more in use than its budget")
+                                      : step.reason == renderer::TextureStepReason::filling_fast ? tr("it fills fast while loading")
+                                                                                                 : tr("its budget nearly used");
+                    std::cout << trf("video memory short (%s): the textures at most %u texels a side in this run", why, sides[panel.texture_size])
                               << std::endl;
-                } else if (!told_not_textures) {
+                    panel.memory_note = trf("Not enough video memory: the textures are made smaller (at most %u points a side) so the game goes on "
+                                            "without errors. Lower graphics settings or compressed textures keep them sharp.",
+                                            sides[panel.texture_size]);
+                    panel.memory_note_until = ImGui::GetTime() + 12.0;
+                } else if (step.reason == renderer::TextureStepReason::textures_small && !told_not_textures) {
                     told_not_textures = true;
                     std::cout << trf("video memory short: %u of %u MB used, the models' textures only %u MB of it: their size left as it is "
                                      "(less anti-aliasing, a lower shadows' quality or no ray shadows free more)",
                                      static_cast<unsigned>(memory.usage / 1048576), static_cast<unsigned>(memory.budget / 1048576),
-                                     static_cast<unsigned>(textures / 1048576))
+                                     static_cast<unsigned>(step_input.model_textures / 1048576))
                               << std::endl;
                 }
             }
@@ -7777,6 +7976,39 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         }
     }
     hang_watch.beat("closing the game", 120);
+    // A full or A/B run left before its end (the menu's "Stop the benchmark",
+    // the window closed): the parts measured so far written, marked stopped
+    // (docs/benchmark.md); nothing measured, nothing written: the start menu
+    // says so. A killed game writes nothing.
+    if (benchmark && benchmark->full() && benchmark->phase() != BenchmarkRecorder::Phase::done && !benchmark_parts.empty() &&
+        !options.benchmark_ab_msaa) {
+        BenchmarkRun run{.full = true, .ab = !ab_plan.empty(), .seconds = benchmark->seconds()};
+        run.interrupted = true;
+        run.planned = ab_plan.empty()                  ? static_cast<int>(benchmark_plan.size())
+                      : options.benchmark_ab_study ? static_cast<int>(ab_study_plan().size())
+                                                   : static_cast<int>(ab_benchmark_plan().size());
+        run.segments = std::move(benchmark_parts);
+        const std::filesystem::path file(std::u8string(options.benchmark_file.begin(), options.benchmark_file.end()));
+        if (write_benchmark_files(file, run)) {
+            static_cast<void>(write_benchmark_graph(benchmark_sibling(file, "-graph.png"), run));
+            std::cout << trf("benchmark: stopped after %d of %d parts: the parts measured are in %s", static_cast<int>(run.segments.size()),
+                             run.planned, core::path_text(file).c_str())
+                      << std::endl;
+        }
+    }
+    // The A/B run's second start (without MSAA) left: the first start's
+    // parts stay, marked stopped (its last part missing).
+    if (benchmark && options.benchmark_ab_msaa && benchmark->phase() != BenchmarkRecorder::Phase::done) {
+        const std::filesystem::path file(std::u8string(options.benchmark_file.begin(), options.benchmark_file.end()));
+        if (auto first = read_benchmark_json(benchmark_sibling(file, ".json")); first && first->ab && !first->interrupted) {
+            first->interrupted = true;
+            first->planned = static_cast<int>(ab_benchmark_plan().size());
+            if (write_benchmark_files(file, *first))
+                std::cout << trf("benchmark: stopped after %d of %d parts: the parts measured are in %s", static_cast<int>(first->segments.size()),
+                                 first->planned, core::path_text(file).c_str())
+                          << std::endl;
+        }
+    }
     if (lost) return exit_code::device_lost;
 #ifdef OPENRTS_HAS_IMGUI
     if (panel.exit_code) return *panel.exit_code;

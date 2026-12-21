@@ -262,6 +262,46 @@ void label_items(Work& w) {
         it.text = tl.text;
         w.band_items.push_back(it);
     }
+    // A console's own layout: the tracks' diagonals take their room in the
+    // bands they cross, half a band at a time, so that no signal's head or
+    // name, no switch's or track's number lies over one (Власово: М4's head
+    // over the crossover into switch 4). Owner -2: a track, kept from the
+    // labels only (columns.cpp), never from another track.
+    if (spaced) {
+        const auto put = [&](const std::uint32_t var, const double x0, const int r0, const int r1, const double s) {
+            const int d = r1 > r0 ? 1 : -1;
+            for (int k = 0; k < std::abs(r1 - r0); ++k) {
+                const int band = std::min(r0 + k * d, r0 + (k + 1) * d);
+                // Where it meets the band's lower row and its upper row.
+                const double at_lower = d > 0 ? x0 + k : x0 + k + 1;
+                const double at_upper = d > 0 ? x0 + k + 1 : x0 + k;
+                const double mid = (at_lower + at_upper) / 2;
+                for (const int part : {-1, +1}) {
+                    BandItem it;
+                    it.var = var;
+                    it.band = band;
+                    it.half = part;
+                    const double a = part < 0 ? at_lower : mid, b = part < 0 ? mid : at_upper;
+                    it.lo = std::min(a, b) - pad;
+                    it.hi = std::max(a, b) + pad;
+                    it.s = s + 0.001 * k;
+                    it.owner = -2;
+                    w.band_items.push_back(it);
+                }
+            }
+        };
+        for (const auto& E : w.edges) {
+            if (E.a == E.b) continue;
+            const auto L = w.low(E), H = w.high(E);
+            const int rl = w.nodes[L].row, rh = w.nodes[H].row;
+            if (E.bend != none) {
+                put(E.bend, 0.0, rl, rh, E.bend_s);
+                continue;
+            }
+            if (rl != E.home) put(L, 0.0, rl, E.home, w.nodes[L].s);
+            if (rh != E.home) put(H, -std::abs(rh - E.home), E.home, rh, w.nodes[H].s);
+        }
+    }
     // The neighbours' names past the stubs' outer ends, one per neighbour
     // and side by its topmost stub (build.cpp draws them so).
     std::map<std::pair<std::string, int>, std::uint32_t> top;
@@ -340,8 +380,37 @@ LabelCount count_labels(const Layout& layout, const LabelView& view) {
         std::string text;
     };
     std::vector<Text> texts;
-    std::vector<Box> lamps;
+    std::vector<Box> lamps, masts;
     const auto inside = [&](const Box& b) { return b.x1 >= 0 && b.x0 <= view.width && b.y1 >= 0 && b.y0 <= view.height; };
+    // A segment through a box (Liang-Barsky).
+    const auto crosses = [](const Box& b, std::array<double, 2> p, std::array<double, 2> q) {
+        double t0 = 0.0, t1 = 1.0;
+        const double dx = q[0] - p[0], dy = q[1] - p[1];
+        const double pk[4] = {-dx, dx, -dy, dy};
+        const double qk[4] = {p[0] - b.x0, b.x1 - p[0], p[1] - b.y0, b.y1 - p[1]};
+        for (int k = 0; k < 4; ++k) {
+            if (std::abs(pk[k]) < 1e-12) {
+                if (qk[k] < 0) return false;
+                continue;
+            }
+            const double t = qk[k] / pk[k];
+            if (pk[k] < 0) t0 = std::max(t0, t);
+            else t1 = std::min(t1, t);
+            if (t0 > t1) return false;
+        }
+        return true;
+    };
+    // A label over a track's line (its core: a line along its edge is not over it).
+    std::size_t on_tracks = 0;
+    const auto on_track = [&](const Box& b) {
+        const Box core{b.x0 + 1.5, b.y0 + 1.5, b.x1 - 1.5, b.y1 - 1.5};
+        if (core.x0 >= core.x1 || core.y0 >= core.y1) return;
+        for (const auto& t : layout.tracks)
+            if (crosses(core, G(t.a), G(t.b))) {
+                ++on_tracks;
+                return;
+            }
+    };
     // Switch numbers, as draw.cpp slides them along their plus way while they clash.
     std::vector<Box> placed;
     for (const auto& s : layout.switches) {
@@ -375,7 +444,10 @@ LabelCount count_labels(const Layout& layout, const LabelView& view) {
         const Box tb = ink(s.number, f_sw, true, mx, my, "mm");
         const double size_y = f_sw;
         placed.push_back({mx - wpx / 2, my - size_y / 2, mx + wpx / 2, my + size_y / 2});
-        if (view.switch_numbers && inside(tb)) texts.push_back({tb, s.number});
+        if (view.switch_numbers && inside(tb)) {
+            texts.push_back({tb, s.number});
+            on_track(tb);
+        }
     }
     // Signals (the ДСП's console: no block signals).
     const double r_l = std::clamp(U * 0.22, 4.0, 7.0);
@@ -394,40 +466,30 @@ LabelCount count_labels(const Layout& layout, const LabelView& view) {
         const double c1 = base[0] + d * (arm + r + static_cast<double>(n - 1) * step);
         const Box head{std::min(c0, c1) - r, sy - r, std::max(c0, c1) + r, sy + r};
         lamps.push_back(head);
+        masts.push_back({base[0] - 1.0, std::min(base[1], sy), base[0] + 1.0, std::max(base[1], sy)});
+        if (inside(head)) on_track(head);
         Box nb;
         if (s.name_ahead) nb = ink(s.name, f_sig, false, (d > 0 ? head.x1 : head.x0) + d * 4, sy, d > 0 ? "lm" : "rm");
         else nb = ink(s.name, f_sig, false, base[0] - d * 4, sy, d > 0 ? "rm" : "lm");
-        if (inside(nb)) texts.push_back({nb, s.name});
+        if (inside(nb)) {
+            texts.push_back({nb, s.name});
+            on_track(nb);
+        }
     }
     for (const auto& l : layout.track_labels) {
         const double f = l.small ? picked(std::clamp(U * 0.58, 13.0, 17.0) * arial, true) : f_track;
         const auto p = G(l.at);
         const Box b = ink(l.text, f, true, p[0], p[1] - LW / 2 - 3, "mb");
-        if (inside(b)) texts.push_back({b, l.text});
+        if (inside(b)) {
+            texts.push_back({b, l.text});
+            on_track(b);
+        }
     }
     for (const auto& l : layout.section_labels) {
         const auto p = G(l.at);
         const Box b = ink(l.text.empty() ? l.section : l.text, f_sec, false, p[0], p[1], "mm");
         if (inside(b)) texts.push_back({b, l.text.empty() ? l.section : l.text});
     }
-    // A segment through a box (Liang-Barsky).
-    const auto crosses = [](const Box& b, std::array<double, 2> p, std::array<double, 2> q) {
-        double t0 = 0.0, t1 = 1.0;
-        const double dx = q[0] - p[0], dy = q[1] - p[1];
-        const double pk[4] = {-dx, dx, -dy, dy};
-        const double qk[4] = {p[0] - b.x0, b.x1 - p[0], p[1] - b.y0, b.y1 - p[1]};
-        for (int k = 0; k < 4; ++k) {
-            if (std::abs(pk[k]) < 1e-12) {
-                if (qk[k] < 0) return false;
-                continue;
-            }
-            const double t = qk[k] / pk[k];
-            if (pk[k] < 0) t0 = std::max(t0, t);
-            else t1 = std::min(t1, t);
-            if (t0 > t1) return false;
-        }
-        return true;
-    };
     for (const auto& e : layout.stretch_ends) {
         if (e.name.empty()) continue;
         const auto a = G(e.at);
@@ -442,6 +504,11 @@ LabelCount count_labels(const Layout& layout, const LabelView& view) {
             }
     }
     out.labels = texts.size();
+    out.on_tracks = on_tracks;
+    const auto grid = [&](const Box& b) { return std::array<double, 4>{(b.x0 - ox) / UX, (oy - b.y1) / UY, (b.x1 - ox) / UX, (oy - b.y0) / UY}; };
+    for (const auto& t : texts) out.boxes.push_back(grid(t.box));
+    for (const auto& b : lamps) out.boxes.push_back(grid(b));
+    for (const auto& b : masts) out.boxes.push_back(grid(b));
     for (std::size_t i = 0; i < texts.size(); ++i) {
         for (std::size_t j = i + 1; j < texts.size(); ++j)
             if (texts[i].box.overlaps(texts[j].box)) {

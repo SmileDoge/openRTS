@@ -76,7 +76,7 @@ int main() {
     strong.effects.light_shafts = true;
     apply_graphics_preset(strong, GraphicsPreset::low);
     check(!strong.effects.ray_shadows && !strong.effects.light_shafts && !strong.effects.parallax && strong.world_draw_distance == 1200.0f &&
-              strong.grass_density == 0.5f && strong.grass_reach == 30.0f && strong.effects.ray_sky == 0 && !strong.effects.ray_bounce,
+              strong.grass_density == 0.15f && strong.grass_reach == 60.0f && strong.effects.ray_sky == 0 && !strong.effects.ray_bounce,
           "Low over Watt-burning: nothing costly left");
     check(matching_graphics_preset(strong) == GraphicsPreset::low, "and it is Low");
 
@@ -91,6 +91,17 @@ int main() {
           "the untouched defaults are not written");
     const auto read = load_graphics_settings();
     check(read == changed, "read back as written");
+
+    // The sky's air: written and read back exactly (the Earth's again is
+    // the Earth's: its soot's share has no short decimal).
+    {
+        auto hazy = read;
+        hazy.atmosphere = openrts::renderer::Atmosphere{.haze = 25.0f, .haze_height = 1500.0f, .particles = 1.0f, .soot = 0.12f};
+        save_graphics_settings(hazy, read);
+        check(load_graphics_settings().atmosphere == hazy.atmosphere, "the sky's air read back as written");
+        save_graphics_settings(read, hazy);
+        check(load_graphics_settings().atmosphere == openrts::renderer::Atmosphere{}, "the Earth's air again, exactly");
+    }
 
     // Out of range or broken values: kept in range, or the default.
     remember("shadow_cascades", "9");
@@ -107,6 +118,15 @@ int main() {
     check(clamped.cloud_shadow_sharpness == GraphicsSettings{}.cloud_shadow_sharpness, "a broken number: the default");
     check(clamped.effects.occlusion_low && clamped.physical_light, "words read");
     check(defaults.pbr && !clamped.pbr, "PBR on by default, off as kept");
+
+    // The new renderer and HDR on by default (2026-12-21), so PBR works for
+    // a new player; the renderer counts as chosen only once remembered.
+    check(defaults.experimental && defaults.hdr, "the new renderer and HDR on by default");
+    check(!renderer_chosen(), "the renderer not chosen while nothing is kept");
+    remember("launcher_experimental", "0");
+    remember("launcher_hdr", "0");
+    const auto rts_look = load_graphics_settings();
+    check(!rts_look.experimental && !rts_look.hdr && renderer_chosen(), "switched off by hand: kept off, and chosen");
 
     // A preset of one's own: its code and back, in a message, a file.
     OwnGraphicsPreset mine;

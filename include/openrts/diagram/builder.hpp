@@ -58,6 +58,8 @@ struct Slice {
         // A cut: the entry signal standing there (signals, -1 none), the station past it.
         int signal = -1;
         std::string beyond;
+        // A switch: its park's junction out on the line (DerivedStation::line_junctions).
+        bool line_junction = false;
     };
     struct Edge {
         std::uint32_t a = 0, b = 0;
@@ -89,12 +91,25 @@ struct Slice {
         bool main = false;
         bool platform = false;
     };
+    // A platform of the station's (its two TDB items «<станция> п.<путь>»)
+    // along its track: drawn beside the track's line (testers 2026-12-21:
+    // no platforms on the consoles).
+    struct Platform {
+        std::string text; // as written
+        int track = -1;   // the station's track it names
+        struct Span {
+            std::uint32_t tdb = 0;       // a TDB vector node
+            double from = 0.0, to = 0.0; // along it, from <= to
+        };
+        std::vector<Span> spans;
+    };
     std::string station;
     std::vector<Node> nodes;
     std::vector<Edge> edges;
     std::vector<Signal> signals;
     std::vector<Track> tracks;
     std::vector<std::string> parks;
+    std::vector<Platform> platforms;
 };
 
 // A station of the route's derivation cut out at its entry signals.
@@ -126,12 +141,16 @@ struct LabelCount {
     std::size_t overlaps = 0;    // pairs of texts that overlap
     std::size_t over_lamps = 0;  // texts over a signal's lamps
     std::size_t over_tracks = 0; // neighbours' names across a track's line
+    std::size_t on_tracks = 0;   // signals' heads and names, switches' and tracks' numbers over a track's line
     double unit = 0.0;           // px per column
     double glyph = 0.0;          // px of the drawing's unit (the column's over the view's xscale)
     double track_px = 0.0;       // the track numbers' font (ImGui px, ascent to descent)
     double signal_px = 0.0;      // the signals' names'
     double switch_px = 0.0;      // the switches' numbers'
     std::vector<std::string> pairs; // the overlapping texts, "a / b" (the first few)
+    // Every counted text's box and every signal's (its mast, head and name),
+    // grid units: x0, y0, x1, y1, y up. Platforms keep clear of them.
+    std::vector<std::array<double, 4>> boxes;
 };
 
 struct Report {

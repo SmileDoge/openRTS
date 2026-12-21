@@ -31,6 +31,15 @@ struct SavpeTimetableStop {
     bool stops = true; // ticked: the train stops there; else it passes at speed
     int standing = 30; // s
     double arrival = -1.0, departure = -1.0; // s of the day, -1: none (passed, the first's arrival, the last's departure)
+    // The arrival set by hand (s of the day, 0..86399; -1: worked out from
+    // the limits): the departure is it and the standing (2026-12-20,
+    // testers: the arrival could not be changed). Saved as an `arrive` line
+    // after the stop's (older openRTS skips it).
+    double set_arrival = -1.0;
+    // Worked out with the times (savpe_make_times, not saved): the earliest
+    // arrival the limits allow; a hand-set one before it cannot be kept to.
+    double earliest = -1.0;
+    [[nodiscard]] bool too_early() const noexcept { return set_arrival >= 0.0 && arrival >= 0.0 && earliest >= 0.0 && arrival + 0.5 < earliest; }
 };
 
 struct SavpeTimetable {
@@ -80,13 +89,19 @@ struct SavpeLimits {
 // halt, 60 s at a station.
 [[nodiscard]] SavpeTimetable savpe_new_timetable(const std::vector<SavpeStop>& stops);
 // Its times from its start: each ticked stop its arrival and departure
-// (`along`: each stop's far end, metres along the route).
+// (`along`: each stop's far end, metres along the route). A stop's arrival
+// set by hand is kept (the day it falls in: the one nearest the earliest
+// arrival), the times after it go on from there.
 void savpe_make_times(SavpeTimetable& timetable, const std::vector<double>& along, const SavpeLimits& limits, double train_length,
                       float max_speed);
+// A worked-out arrival on the timetable's 30 s (testers 2026-12-21): down
+// when less than 5 s past one, else up (14:05:03 to 14:05:00, 14:05:12 to
+// 14:05:30).
+[[nodiscard]] double savpe_round_arrival(double seconds) noexcept;
 
-// A suburban train's number: four digits from 6 or 7, odd with the
-// kilometres rising along its way, even with them falling (`direction`:
-// savpe_direction).
+// A suburban train's number: four digits from 6 or 7; odd when
+// `direction` > 0, even when < 0, either when 0 (the line's odd way times
+// savpe_direction: the kilometres alone say nothing of it).
 enum class SavpeNumberCheck : std::uint8_t { fits, not_four_digits, not_suburban, odd_wanted, even_wanted };
 [[nodiscard]] SavpeNumberCheck savpe_check_number(std::uint32_t number, int direction) noexcept;
 // +1 the kilometres rise from the first stop to the last, -1 they fall, 0 not known.
@@ -101,6 +116,17 @@ enum class SavpeNumberCheck : std::uint8_t { fits, not_four_digits, not_suburban
 // the timetable's stops the path no longer has.
 [[nodiscard]] std::vector<int> savpe_match_stops(const SavpeTimetable& timetable, const std::vector<SavpeStop>& stops,
                                                  std::vector<std::string>* missing = nullptr);
+// The path's stops the timetable leaves out (unticked in the maker),
+// between its first and its last ticked stop (before the start and after
+// the end are not left out), in order; `matched` as savpe_match_stops gives
+// it for `stops`.
+// A timetable's stops matched to the path's take the path's names (one made
+// before a station stopped at twice was told by its platforms' names,
+// 2026-12-21). True if a name changed.
+bool savpe_take_names(SavpeTimetable& timetable, const std::vector<SavpeStop>& stops);
+
+[[nodiscard]] std::vector<SavpeStop> savpe_left_out(const SavpeTimetable& timetable, const std::vector<SavpeStop>& stops,
+                                                    const std::vector<int>& matched);
 
 // "hh:mm:ss" of a time of day; "-" for none (< 0).
 [[nodiscard]] std::string savpe_clock_text(double seconds);

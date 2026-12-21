@@ -29,14 +29,14 @@ void number_switches(Work& w) {
     if (sw.empty()) return;
     double lo = 1e300, hi = -1e300;
     for (const auto v : sw) {
-        lo = std::min(lo, w.nodes[v].s);
-        hi = std::max(hi, w.nodes[v].s);
+        lo = std::min(lo, w.nodes[v].number_s);
+        hi = std::max(hi, w.nodes[v].number_s);
     }
     const double axis = (lo + hi) / 2;
     std::vector<std::uint32_t> left, right;
-    for (const auto v : sw) (w.nodes[v].s < axis ? left : right).push_back(v);
-    std::sort(left.begin(), left.end(), [&](const auto a, const auto b) { return std::tie(w.nodes[a].s, a) < std::tie(w.nodes[b].s, b); });
-    std::sort(right.begin(), right.end(), [&](const auto a, const auto b) { return std::tie(w.nodes[b].s, a) < std::tie(w.nodes[a].s, b); });
+    for (const auto v : sw) (w.nodes[v].number_s < axis ? left : right).push_back(v);
+    std::sort(left.begin(), left.end(), [&](const auto a, const auto b) { return std::tie(w.nodes[a].number_s, a) < std::tie(w.nodes[b].number_s, b); });
+    std::sort(right.begin(), right.end(), [&](const auto a, const auto b) { return std::tie(w.nodes[b].number_s, a) < std::tie(w.nodes[a].number_s, b); });
     int odd = 1, even = 2;
     for (const auto v : left) {
         w.nodes[v].number = std::to_string(odd);
@@ -107,6 +107,268 @@ std::string stub_base(const Work& w, const std::uint32_t v) {
     }
     const auto& e = w.edges[w.adjacent[v].front()];
     return "К" + std::to_string(w.slice->edges[e.slice_edge].tdb);
+}
+
+// The platforms (testers 2026-12-21: none on the consoles; the builder
+// drew none, only an author's layout file had them). Each along the level
+// lines of its track it covers (the stretch of the TDB items mapped on the
+// drawn line as the sections are), on the row it covers most. The TDB does
+// not say on which side of the track a platform stands: two platforms on
+// next rows that overlap along the station are taken for one island
+// between their tracks (each paired once, the longest overlaps first) and
+// drawn in the band between them; any other beside its line on the side
+// where no other line passes along its length, the outer side when both or
+// neither are free. Its length is the platform's along its track on the
+// track's own columns per metre. A bar as a console draws one (testers
+// 2026-12-21: «платформа для карликов», the «п.6, п.4» texts «дичь»): an
+// island over most of the band between its rows (0.2 to 0.8 of it), a
+// side platform 0.12 to 0.36 of the band beside its line, under the
+// track's number. No text when its
+// name only says the station and the track («Тимашевская-1 п.II»: the
+// track's number stands by the line); a name of its own is its text.
+void emit_platforms(const Work& w, const std::vector<detail::Polyline>& lines, Layout& layout) {
+    const Slice& sl = *w.slice;
+    struct Placed {
+        double row = 0.0, x0 = 0.0, x1 = 0.0;
+        std::size_t platform = 0;
+    };
+    std::vector<Placed> placed;
+    for (std::size_t pi = 0; pi < sl.platforms.size(); ++pi) {
+        const auto& P = sl.platforms[pi];
+        std::map<double, std::pair<double, double>> extent; // by row
+        std::map<double, double> covered;                   // by row: the line's length
+        for (std::uint32_t e = 0; e < w.edges.size() && e < lines.size(); ++e) {
+            const auto& E = w.edges[e];
+            if (E.a == E.b || E.slice_edge == none) continue;
+            const auto& se = sl.edges[E.slice_edge];
+            const bool forward = w.low(E) == E.a;
+            const double a0 = se.from + (forward ? E.from : E.to);
+            const double a1 = se.from + (forward ? E.to : E.from);
+            if (std::abs(a1 - a0) < 1e-9) continue;
+            const auto& pts = lines[e].points;
+            const double total = length_of(pts);
+            for (const auto& span : P.spans) {
+                if (span.tdb != se.tdb) continue;
+                const double lo = std::max(span.from, std::min(a0, a1)), hi = std::min(span.to, std::max(a0, a1));
+                if (hi <= lo) continue;
+                const double f0 = (lo - a0) / (a1 - a0), f1 = (hi - a0) / (a1 - a0);
+                const double arc0 = std::min(f0, f1) * total, arc1 = std::max(f0, f1) * total;
+                double at = 0.0;
+                for (std::size_t i = 1; i < pts.size(); ++i) {
+                    const Point a = pts[i - 1], b = pts[i];
+                    const double l = std::hypot(b.x - a.x, b.y - a.y);
+                    const double s0 = std::max(arc0, at), s1 = std::min(arc1, at + l);
+                    if (l > 1e-9 && s1 > s0 && std::abs(b.y - a.y) < 1e-9) {
+                        const double xa = a.x + (b.x - a.x) * (s0 - at) / l, xb = a.x + (b.x - a.x) * (s1 - at) / l;
+                        const auto [it, fresh] = extent.try_emplace(a.y, std::min(xa, xb), std::max(xa, xb));
+                        if (!fresh) {
+                            it->second.first = std::min({it->second.first, xa, xb});
+                            it->second.second = std::max({it->second.second, xa, xb});
+                        }
+                        covered[a.y] += s1 - s0;
+                    }
+                    at += l;
+                }
+            }
+        }
+        if (covered.empty()) continue;
+        const auto most = std::max_element(covered.begin(), covered.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+        auto [x0, x1] = extent[most->first];
+        if (x1 - x0 < 0.5) { // a short one still seen
+            const double c = (x0 + x1) / 2;
+            x0 = c - 0.25;
+            x1 = c + 0.25;
+        }
+        placed.push_back({most->first, x0, x1, pi});
+    }
+    if (placed.empty()) return;
+    double low = 1e300, high = -1e300;
+    for (const auto& t : layout.tracks) {
+        low = std::min({low, t.a.y, t.b.y});
+        high = std::max({high, t.a.y, t.b.y});
+    }
+    const auto free_side = [&](const Placed& p, const int side) {
+        const double y0 = p.row + side * 0.05, y1 = p.row + side * 0.95;
+        for (const auto& t : layout.tracks) {
+            if (std::max(t.a.x, t.b.x) <= p.x0 + 0.01 || std::min(t.a.x, t.b.x) >= p.x1 - 0.01) continue;
+            if (std::max(t.a.y, t.b.y) <= std::min(y0, y1) || std::min(t.a.y, t.b.y) >= std::max(y0, y1)) continue;
+            return false;
+        }
+        return true;
+    };
+    std::vector<int> pair(placed.size(), -1);
+    std::vector<std::tuple<double, std::size_t, std::size_t>> overlaps;
+    for (std::size_t i = 0; i < placed.size(); ++i)
+        for (std::size_t j = i + 1; j < placed.size(); ++j) {
+            const auto& p = placed[i];
+            const auto& q = placed[j];
+            const double common = std::min(p.x1, q.x1) - std::max(p.x0, q.x0);
+            if (std::abs(std::abs(q.row - p.row) - 1.0) < 1e-9 && common > 0.0) overlaps.emplace_back(-common, i, j);
+        }
+    std::sort(overlaps.begin(), overlaps.end());
+    for (const auto& [common, i, j] : overlaps)
+        if (pair[i] < 0 && pair[j] < 0) {
+            pair[i] = static_cast<int>(j);
+            pair[j] = static_cast<int>(i);
+        }
+    // The track's name, as the stations read it («<станция> п.<путь>
+    // (<назначение>)»: «п.II», «п. 3», «п.3П (Пассажирский парк)»), is no
+    // name of its own.
+    const auto own_name = [&](const Placed& p) -> std::string {
+        const auto& P = sl.platforms[p.platform];
+        if (P.track >= 0 && static_cast<std::size_t>(P.track) < sl.tracks.size()) {
+            const std::string& number = sl.tracks[static_cast<std::size_t>(P.track)].number;
+            const std::string_view marker = " п.";
+            if (const auto at = P.text.find(marker); !number.empty() && at != std::string::npos) {
+                std::size_t b = at + marker.size();
+                while (b < P.text.size() && P.text[b] == ' ') ++b;
+                std::size_t e = b;
+                while (e < P.text.size() && P.text[e] != ' ' && P.text[e] != '(' && P.text[e] != '[' && P.text[e] != ',') ++e;
+                const std::string token = P.text.substr(b, e - b);
+                if (token == number || token == number + "П" || token == number + "п") return {};
+            }
+        }
+        return P.text;
+    };
+    for (std::size_t i = 0; i < placed.size(); ++i) {
+        const auto& p = placed[i];
+        if (pair[i] >= 0) { // the island once
+            const auto& q = placed[static_cast<std::size_t>(pair[i])];
+            if (static_cast<std::size_t>(pair[i]) < i) continue;
+            const auto& up = q.row > p.row ? q : p;
+            const auto& down = q.row > p.row ? p : q;
+            std::string text = own_name(up);
+            if (const auto other = own_name(down); !other.empty() && other != text) text += (text.empty() ? "" : ", ") + other;
+            layout.platforms.push_back({{std::min(p.x0, q.x0), down.row + 0.2}, {std::max(p.x1, q.x1), up.row - 0.2}, text});
+            continue;
+        }
+        const bool up = free_side(p, +1), down = free_side(p, -1);
+        const int side = up != down ? (up ? +1 : -1) : p.row >= (low + high) / 2 ? +1 : -1;
+        layout.platforms.push_back({{p.x0, p.row + side * 0.12}, {p.x1, p.row + side * 0.36}, own_name(p)});
+    }
+}
+
+// The view a layout's labels are counted on: a console's own layout as its
+// console draws it at the unit its labels have their room at (a station too
+// large for the window scrolls at that unit; a smaller one is drawn larger),
+// the switches' numbers with the rest.
+LabelView whole_view(const Layout& layout, const BuildOptions& options) {
+    LabelView view;
+    if (!options.spaced()) return view;
+    view.xscale = options.xscale;
+    view.yscale = options.yscale;
+    view.width = (layout.view[2] - layout.view[0]) * options.xscale * options.unit;
+    view.height = (layout.view[3] - layout.view[1]) * options.yscale * options.unit;
+    view.switch_numbers = true;
+    return view;
+}
+
+// The platforms' bars clear of every text, signal and line (testers
+// 2026-12-21: the bars covered the numbers of tracks I, 4 and 9 and ran into
+// М13): the texts and signals stay where they are, a bar is cut around them,
+// pieces shorter than 12 px dropped. A side bar with no line along either
+// side of its track goes on the side where more of it stays; an island may
+// narrow (to 0.3 of the band) past a number by its line to keep its length.
+void clear_platforms(Layout& layout, const LabelView& view) {
+    if (layout.platforms.empty()) return;
+    const auto count = count_labels(layout, view);
+    const double unit = count.unit > 0.0 ? count.unit : 30.0; // px per column
+    const double unit_y = count.glyph > 0.0 ? count.glyph * view.yscale : 44.0; // px per row
+    const double gap = 3.0 / unit, gap_y = 3.0 / unit_y, shortest = 12.0 / unit;
+    struct Piece {
+        double x0, x1;
+    };
+    // The bar's free pieces between y0 and y1 over x0..x1.
+    const auto pieces = [&](const double x0, const double x1, const double y0, const double y1) {
+        std::vector<Piece> taken;
+        for (const auto& b : count.boxes)
+            if (b[2] > x0 && b[0] < x1 && b[3] > y0 && b[1] < y1) taken.push_back({b[0] - gap, b[2] + gap});
+        for (const auto& t : layout.tracks) {
+            double lo = 0.0, hi = 0.0;
+            if (std::abs(t.b.y - t.a.y) < 1e-9) {
+                if (t.a.y <= y0 || t.a.y >= y1) continue;
+                lo = std::min(t.a.x, t.b.x);
+                hi = std::max(t.a.x, t.b.x);
+            } else {
+                const double ta = std::clamp((y0 - t.a.y) / (t.b.y - t.a.y), 0.0, 1.0);
+                const double tb = std::clamp((y1 - t.a.y) / (t.b.y - t.a.y), 0.0, 1.0);
+                if (std::abs(ta - tb) < 1e-12) continue;
+                const double xa = t.a.x + (t.b.x - t.a.x) * ta, xb = t.a.x + (t.b.x - t.a.x) * tb;
+                lo = std::min(xa, xb);
+                hi = std::max(xa, xb);
+            }
+            if (hi > x0 && lo < x1) taken.push_back({lo - gap, hi + gap});
+        }
+        std::sort(taken.begin(), taken.end(), [](const Piece& a, const Piece& b) { return a.x0 < b.x0; });
+        std::vector<Piece> out;
+        double at = x0;
+        for (const auto& t : taken) {
+            if (t.x0 - at >= shortest) out.push_back({at, std::min(t.x0, x1)});
+            at = std::max(at, t.x1);
+        }
+        if (x1 - at >= shortest) out.push_back({at, x1});
+        return out;
+    };
+    const auto kept = [](const std::vector<Piece>& ps) {
+        double sum = 0.0;
+        for (const auto& p : ps) sum += p.x1 - p.x0;
+        return sum;
+    };
+    // No line along the band between `row` and the next row the `side` way over x0..x1.
+    const auto free_band = [&](const double x0, const double x1, const double row, const int side) {
+        const double lo = side > 0 ? row + 0.05 : row - 0.95, hi = side > 0 ? row + 0.95 : row - 0.05;
+        for (const auto& t : layout.tracks) {
+            if (std::max(t.a.y, t.b.y) < lo || std::min(t.a.y, t.b.y) > hi) continue;
+            if (std::max(t.a.x, t.b.x) > x0 && std::min(t.a.x, t.b.x) < x1) return false;
+        }
+        return true;
+    };
+    std::vector<Platform> out;
+    for (const auto& p : layout.platforms) {
+        const double x0 = std::min(p.a.x, p.b.x), x1 = std::max(p.a.x, p.b.x);
+        double y0 = std::min(p.a.y, p.b.y), y1 = std::max(p.a.y, p.b.y);
+        auto best = pieces(x0, x1, y0, y1);
+        if (y1 - y0 >= 0.4) { // an island: between the texts and signals over it and under it
+            std::vector<double> lows{y0}, highs{y1};
+            for (const auto& b : count.boxes)
+                if (b[2] > x0 && b[0] < x1 && b[3] > y0 && b[1] < y1) {
+                    lows.push_back(b[3] + gap_y);
+                    highs.push_back(b[1] - gap_y);
+                }
+            double best_y0 = y0, best_y1 = y1;
+            for (const double lo : lows)
+                for (const double hi : highs) {
+                    if (hi - lo < 0.3 - 1e-9 || (lo == y0 && hi == y1)) continue;
+                    auto trial = pieces(x0, x1, lo, hi);
+                    const double k = kept(trial), b = kept(best);
+                    if (k > b + 1e-6 || (k > b - 1e-6 && hi - lo > best_y1 - best_y0 + 1e-9)) {
+                        best = std::move(trial);
+                        best_y0 = lo;
+                        best_y1 = hi;
+                    }
+                }
+            y0 = best_y0;
+            y1 = best_y1;
+        } else { // a side bar: its track's row by its nearer edge
+            const double row = std::abs(y0 - std::round(y0)) < std::abs(y1 - std::round(y1)) ? std::round(y0) : std::round(y1);
+            const int side = (y0 + y1) / 2 > row ? +1 : -1;
+            const double m0 = 2 * row - y1, m1 = 2 * row - y0;
+            if (free_band(x0, x1, row, -side)) {
+                auto other = pieces(x0, x1, m0, m1);
+                if (kept(other) > kept(best) + 1e-6) {
+                    best = std::move(other);
+                    y0 = m0;
+                    y1 = m1;
+                }
+            }
+        }
+        std::size_t longest = 0;
+        for (std::size_t i = 1; i < best.size(); ++i)
+            if (best[i].x1 - best[i].x0 > best[longest].x1 - best[longest].x0) longest = i;
+        for (std::size_t i = 0; i < best.size(); ++i)
+            out.push_back({{best[i].x0, y0}, {best[i].x1, y1}, i == longest ? p.text : std::string{}});
+    }
+    layout.platforms = std::move(out);
 }
 
 void emit(Work& w, Layout& layout, LayoutSource& source) {
@@ -203,6 +465,7 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
             add_part(e, rest, middle, total > 0 ? done / total : 0.0, 1.0);
         }
     }
+    emit_platforms(w, lines, layout);
     // The stretches past the cuts: two arrows the way their trains run.
     for (std::uint32_t v = 0; v < w.nodes.size(); ++v) {
         const auto& n = w.nodes[v];
@@ -367,6 +630,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     w.report = &rep;
     detail::prepare(w);
     detail::find_runs(w);
+    detail::find_slips(w);
     detail::assign_rows(w);
     number_switches(w);
     detail::read_edits(w, edits, rep);
@@ -391,6 +655,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     detail::assign_columns(w, &order);
     detail::count_crossings(w, rep);
     emit(w, out.layout, out.source);
+    clear_platforms(out.layout, whole_view(out.layout, options));
     rep.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 
     for (const auto& n : slice.nodes)
@@ -418,19 +683,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     }
     rep.columns = c0 <= c1 ? static_cast<int>(std::lround(c1 - c0)) : 0;
     rep.rows = w.max_row - w.min_row + 1;
-    rep.whole = count_labels(out.layout, LabelView{});
-    if (options.spaced()) {
-        // A console's own layout: as its console draws it at the unit its labels have
-        // their room at (a station too large for the window scrolls at that unit; a
-        // smaller one is drawn larger), the switches' numbers with the rest.
-        LabelView view;
-        view.xscale = options.xscale;
-        view.yscale = options.yscale;
-        view.width = (out.layout.view[2] - out.layout.view[0]) * options.xscale * options.unit;
-        view.height = (out.layout.view[3] - out.layout.view[1]) * options.yscale * options.unit;
-        view.switch_numbers = true;
-        rep.whole = count_labels(out.layout, view);
-    }
+    rep.whole = count_labels(out.layout, whole_view(out.layout, options));
     for (const auto& t : slice.tracks)
         if (!placed.contains(t.number) && !by_parts(t.number))
             rep.lines.push_back(ui::trf("track %s has no piece of its own on the diagram", t.number.c_str()));

@@ -144,6 +144,7 @@ constexpr Named names[] = {
     {0x45DB, "openrts_radio_zone"},
     {0x45DA, "openrts_radio_zones"},
     {0x45D9, "openrts_state_ask"},
+    {0x45D8, "openrts_weather_effects"},
     {0x45E5, "openrts_helper_cars"},
     {0x45EB, "openrts_udp_offer"},
     {0x45FB, "openrts_train_state"},

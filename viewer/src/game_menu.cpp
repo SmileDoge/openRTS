@@ -667,7 +667,9 @@ void draw_main(GameMenuState& state, const ViewerScene& scene, const GameMenuFra
     constexpr float gap = 14.0f;
     const float w = std::floor((ImGui::GetContentRegionAvail().x - 3.0f * gap) / 4.0f);
     const ImVec2 size{w, 188.0f};
-    const bool can_save = !scene.saves_folder().empty() || scene.networked();
+    // A network game saves the player's own train only: none, nothing to save
+    // (the user 2026-12-19: «Сохранить и выйти» was offered without a train).
+    const bool can_save = !scene.saves_folder().empty() || (scene.networked() && !scene.networked_without_train());
     if (tile(tr("Continue"), tr("back to the game"), "Esc", size, true, Icon::play)) state.open = false;
     ImGui::SameLine(0.0f, gap);
     if (tile(tr("Saves"), scene.networked() ? tr("save your train") : tr("save the game or load another"), tr("F2: quick"), size, false, Icon::save,
@@ -968,7 +970,7 @@ std::vector<Row> screen_rows(GameMenuFrame& frame, GameMenuResult& result) {
         row.label = tr("Graphics API");
         row.levels = {tr("Automatic"), "Vulkan", "DirectX 12", "OpenGL"};
         row.level = std::clamp(s.backend, 0, 3);
-        row.about = {tr("Vulkan, else DirectX 12, else OpenGL."), tr("Vulkan."), tr("If the game does not start or the screen stays black."),
+        row.about = {tr("Vulkan, else DirectX 12, else OpenGL; on Intel's integrated graphics DirectX 12 first."), tr("Vulkan."), tr("If the game does not start or the screen stays black."),
                      tr("For old video cards; openRTS's renderer may not work there.")};
         row.note = trf("From the next start; now %s.", s.backend_now.c_str());
         row.apply = [&s, changed](const Row& r) {
@@ -1054,6 +1056,22 @@ std::vector<Row> sound_rows(GameMenuFrame& frame) {
     extra(tr("Track retarders"), &SoundExtras::track_retarders, tr("Track retarders squealing on the wheels and letting go (a mod's sounds)"));
     extra(tr("Couplers' jerks"), &SoundExtras::coupler_jerks,
           tr("Couplers jerking as the train is pulled out (openRTS's couplers, a mod's sounds)"));
+    {
+        Row row;
+        row.label = tr("САВПЭ speaker");
+        row.levels = {tr("clean##savpe_speaker_level"), tr("car speaker##savpe_speaker_level"), tr("worn out##savpe_speaker_level")};
+        row.level = std::clamp(extras.savpe_speaker, 0, 2);
+        row.about = {tr("The САВПЭ's announcements as the files are."),
+                     tr("The САВПЭ's announcements as through a car's loudspeaker: narrow, a little hoarse, the mains humming."),
+                     tr("The САВПЭ's announcements as through a worn-out loudspeaker on a cheap weak amplifier with no ground: hoarse, "
+                        "buzzing, punching through on the loud words, the cone rattling, a loose contact crackling and dropping out.")};
+        row.apply = [](const Row& r) {
+            SoundExtras now = sound_extras();
+            now.savpe_speaker = r.level;
+            set_sound_extras(now);
+        };
+        rows.push_back(std::move(row));
+    }
     rows[first].group = tr("openRTS's own sounds");
     return rows;
 }
@@ -1147,7 +1165,8 @@ std::vector<Row> game_rows() {
     return rows;
 }
 
-std::vector<Row> brake_rows(GameMenuState& state, GameMenuResult& result) {
+// `networked`: a network game, whose server decides derailment.
+std::vector<Row> brake_rows(GameMenuState& state, GameMenuResult& result, const bool networked) {
     std::vector<Row> rows;
     auto& b = state.brakes;
     const auto changed = [&state, &result] {
@@ -1220,6 +1239,23 @@ std::vector<Row> brake_rows(GameMenuState& state, GameMenuResult& result) {
         };
         rows.push_back(std::move(row));
     }
+    {
+        // Derailment (simulation::TrainSettings::derailment, 2026-12-20): the
+        // single player's world; a network game's server decides it.
+        Row row = on_off(tr("Derailment"), b.derailment,
+                         {tr("No train ever comes off the rails; handy on routes whose speed limits do not match their curves."),
+                          tr("A car comes off the rails on a curve taken too fast and at a hard hit.")},
+                         [&b, changed](const Row& r) {
+                             b.derailment = r.level == 1;
+                             changed();
+                         });
+        if (networked) {
+            row.locked = true;
+            row.text = [](const Row&) { return std::string(tr("the server decides")); };
+            row.note = tr("Only in single player; in a network game the server decides.");
+        }
+        rows.push_back(std::move(row));
+    }
     return rows;
 }
 
@@ -1260,8 +1296,8 @@ void draw_settings(GameMenuState& state, GameMenuFrame& frame, GameMenuResult& r
             state.brakes = load_brake_settings();
             state.brakes_read = true;
         }
-        rows = brake_rows(state, result);
-        after = [&state, &result] {
+        rows = brake_rows(state, result, frame.environment.networked);
+        after = [&state, &result, networked = frame.environment.networked] {
             ImGui::Spacing();
             push_buttons(plain, plain_hovered, plain_active);
             if (ImGui::Button(state.brakes_all ? tr("Hide all the brake settings") : tr("All the brake settings, in detail"), {-FLT_MIN, 0.0f}))
@@ -1269,7 +1305,9 @@ void draw_settings(GameMenuState& state, GameMenuFrame& frame, GameMenuResult& r
             ImGui::PopStyleColor(3);
             if (state.brakes_all) {
                 ImGui::Spacing();
-                if (draw_brake_settings(state.brakes, nullptr, 240.0f)) result.brakes = state.brakes;
+                BrakeSettingsStatus status;
+                status.network = networked;
+                if (draw_brake_settings(state.brakes, &status, 240.0f)) result.brakes = state.brakes;
             }
         };
         break;
@@ -1514,6 +1552,7 @@ void draw_controls(GameMenuState& state) {
             {tr("Stations ahead, the timetable"), "F6"},
             {tr("Names of platforms and tracks / of signals"), "F7 / Ctrl+F7"},
             {tr("The scenario's window"), "F11"},
+            {tr("The САВПЭ's timetable"), "Ctrl+F11"},
             {tr("The scenario's menu"), "F8"},
             {tr("The speed recorder's tape"), "Ctrl+F9"},
             {tr("Chat (a network game)"), "Tab"},
@@ -1570,7 +1609,23 @@ void draw_controls(GameMenuState& state) {
 
 void draw_exit(GameMenuState& state, const ViewerScene& scene, const GameMenuFrame& frame, GameMenuResult& result) {
     large_text(tr("Exit"));
-    const bool can_save = !scene.saves_folder().empty() || scene.networked();
+    // A benchmark: back to the start menu, which says what was kept (no
+    // save, no "to the desktop": the start menu stays).
+    if (frame.benchmark) {
+        dim_text(tr("The benchmark is running: leaving stops it. The full and the A/B run keep the parts measured so far; the ordinary one keeps "
+                    "nothing."));
+        ImGui::Spacing();
+        ImGui::Spacing();
+        const float w = ImGui::GetContentRegionAvail().x;
+        if (menu_item(tr("Stop the benchmark"), tr("back to the start menu"), w, Item::primary)) result.exit = GameMenuResult::Exit::to_menu;
+        ImGui::Spacing();
+        if (menu_item(tr("Cancel"), "Esc", w, Item::quiet, 38.0f)) state.page = GameMenuPage::main;
+        return;
+    }
+    // A network game saves the player's own train only: none, nothing to save
+    // (the user 2026-12-19: «Сохранить и выйти» was offered without a train).
+    const bool can_save = !scene.saves_folder().empty() || (scene.networked() && !scene.networked_without_train());
+    if (scene.networked() && !can_save) dim_text(tr("A network game: the server keeps the world; you have no train of your own, so there is nothing to save."));
     if (can_save) {
         dim_text(state.last_saved.empty() ? std::string(tr("Not saved in this game yet: without a save all of it is lost."))
                                           : trf("Last saved at %s: what came after it is lost without a save.", state.last_saved.c_str()));

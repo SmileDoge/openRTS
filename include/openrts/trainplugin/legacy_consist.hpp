@@ -305,6 +305,10 @@ struct LegacyWorld {
     // takes no codes on another (simulation::KlubInputs::alsn_frequency).
     float alsn_frequency = 0.0f;
     dllhost::SpeedLimitInput route, signal, event; // m/s, m
+    // The route's limit at the leading end, m/s (-1 none; SpeedLimit::at_head):
+    // openRTS's КЛУБ's, which holds a rise for the entered length itself
+    // (`route.limit` waits for the rear, as the DLLs are given it).
+    float route_head_limit = -1.0f;
     std::vector<dllhost::SignalInput> signals_ahead; // the next obeyed signal (Cabin::Signal)
     // ALSN's arrays (dllhost::StepRequest) and the next speed post.
     std::vector<dllhost::SignalInput> alsn_ahead, alsn_behind, alsn_passing;

@@ -34,6 +34,7 @@ struct Node {
     std::uint8_t degree = 0;
     std::vector<std::uint32_t> signals; // the slice's signals standing here
     double s = 0.0;                     // metres along the station (topological)
+    double number_s = 0.0;              // s by the pieces' plain order: the switches' numbers (slice.cpp)
     int component = 0;
     // The layout.
     int row = 0;
@@ -41,6 +42,9 @@ struct Node {
     int unit = -1;          // a unit's own node (on its row)
     std::string number;     // a switch's
     int stub = 0;           // a cut's stretch drawn to the left (-1) or right (+1)
+    // A signal on a connector put on a row between its run's ends, which
+    // leaves both its switches on a diagonal (place_free_nodes).
+    bool between = false;
     std::uint32_t var = none; // its column's variable
 };
 
@@ -67,6 +71,29 @@ struct Edge {
     // The rows the geometry gives along it, from its low end: (s, row).
     std::vector<std::array<double, 2>> profile;
     std::string section;
+    // A double slip's through piece that crosses the slip's level line on
+    // its way between the rows (its X): no order kept on the row it crosses.
+    bool slip_cross = false;
+    // A double slip's curve (one switch's line to the other line's switch at
+    // the far end): drawn along the slip's X, half on each line through its
+    // centre, so that the slip reads as one X with its four switches.
+    bool slip_curve = false;
+};
+
+// A double slip (английская стрелка): four switches, two through lines
+// crossing at its centre (a diamond), each switch's other branch the slip
+// curve to the line across. Laid out as one symbol: the level line's two
+// switches on its row, the other line's a row over it at one end and a row
+// under it at the other, its two pieces crossing as an X, the two ends
+// each in one column.
+struct Slip {
+    std::uint32_t lw = 0xFFFFFFFFu, le = 0xFFFFFFFFu; // the level line's switches, low s and high s
+    std::uint32_t dw = 0xFFFFFFFFu, de = 0xFFFFFFFFu; // the crossing line's
+    std::uint32_t level = 0xFFFFFFFFu, cross = 0xFFFFFFFFu; // the two through pieces
+    std::uint32_t curves[2] = {0xFFFFFFFFu, 0xFFFFFFFFu};   // the two slip curves
+    int side = 0;  // +1: the crossing line comes from above the level line (dw a row up)
+    int unit = -1; // the level line's unit
+    double s_lo = 0.0, s_hi = 0.0;
 };
 
 // A path between switches, ends and cuts through joints (signals).
@@ -144,7 +171,13 @@ struct Work {
     std::vector<std::string> label_edits_track;   // by slice track: its text, empty none
     std::vector<std::pair<std::string, std::string>> label_edits_exit; // beyond, text
     std::vector<std::pair<std::string, std::string>> section_names;   // the builder's name, the author's
-    std::vector<std::pair<int, int>> dag;          // units: below, above
+    // Units: below, above, the rows at least between them (2 where a
+    // double slip's crossing line needs a row between them).
+    struct Above {
+        int below = 0, above = 0, gap = 1;
+    };
+    std::vector<Above> dag;
+    std::vector<Slip> slips;
     struct Relation {
         int below = 0, above = 0;
         double distance = 0.0; // metres across
@@ -176,6 +209,9 @@ void prepare(Work& w);
 // low end or its high end; nullopt if it never does.
 [[nodiscard]] std::optional<double> profile_s(const Edge& e, double row, bool from_low);
 void find_runs(Work& w);
+// The double slips: four switches whose through pieces cross (found by the
+// geometry, told from a scissors crossover by which pieces go straight on).
+void find_slips(Work& w);
 void assign_rows(Work& w);
 void apply_row_edits(Work& w);
 void place_free_nodes(Work& w);

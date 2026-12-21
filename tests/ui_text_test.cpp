@@ -136,7 +136,7 @@ int main() {
     for (const auto& [english, russian] : openrts::ui::russian_texts()) known.insert(english);
     const std::filesystem::path root = OPENRTS_SOURCE_DIR;
     std::size_t missing = 0;
-    for (const char* folder : {"server/src", "viewer/src", "renderer/src", "audio/src", "trainplugin/src", "editor/src", "mcp/src", "diagram/src", "mods/src",
+    for (const char* folder : {"server/src", "viewer/src", "ui/src", "platform/src", "renderer/src", "audio/src", "trainplugin/src", "editor/src", "mcp/src", "diagram/src", "mods/src",
                                "dispatch/src", "arm/src", "signalling/src", "signalling/sim", "signalling/route", "timetables/src", "tape/src", "tools/tape-view/src"}) {
         for (const auto& entry : std::filesystem::directory_iterator(root / folder)) {
             if (entry.path().extension() != ".cpp") continue;

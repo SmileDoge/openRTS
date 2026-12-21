@@ -38,6 +38,7 @@
 #include <openrts/core/installation.hpp>
 #include <openrts/core/user_data.hpp>
 #include <openrts/formats/png_file.hpp>
+#include <openrts/platform/power_throttling.hpp>
 #include <openrts/ui/text.hpp>
 
 #ifdef _WIN32
@@ -231,6 +232,8 @@ int run(const Options& o) {
         return 0;
     }
     ui::set_ui_language(ui::UiLanguage::russian);
+    // Never slowed by Windows behind another window (power_throttling.hpp).
+    if (const auto line = platform::never_throttle_line(); !line.empty()) std::printf("%s\n", line.c_str());
     arm::SceneResult loaded;
     if (o.demo) {
         loaded = arm::load_scene(folder, o.sheet);

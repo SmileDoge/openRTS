@@ -37,9 +37,9 @@ std::string distance_text(const float metres) {
 
 } // namespace
 
-void collect_player_labels(const NetSession& net, std::vector<WorldLabel>& labels, const glm::vec3& eye,
+void collect_player_labels(const NetSession& net, const TrainView* trains, std::vector<WorldLabel>& labels, const glm::vec3& eye,
                            const formats::RoutePosition& origin, const float range) {
-    for (const auto& p : net.players()) {
+    for (const auto& p : net.players(trains)) {
         const auto at = scene_of(p.at, origin);
         const float d = glm::length(at - eye);
         if (d > range || d < 1.5f) continue;
@@ -196,20 +196,25 @@ void draw_state_offer(NetSession& net, const TrainView& trains) {
     ImGui::SetNextWindowPos(ui::game_view().at(0.5f, 0.25f), ImGuiCond_Appearing, {0.5f, 0.0f});
     ImGui::SetNextWindowBgAlpha(0.9f);
     ui::keep_in_game_view("###state_offer"); // in the map editor: inside the game's picture
-    if (ImGui::Begin(tr("Saved train state###state_offer"), nullptr,
+    // What the choice does, said plainly (testers 2026-12-21: "put one
+    // back?" read as a question about the server's state).
+    if (ImGui::Begin(tr("Saved states of this train###state_offer"), nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
-        ImGui::TextUnformatted(tr("This train's state was saved on this computer on this server. Put one back?"));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 560.0f);
+        ImGui::TextUnformatted(tr("You drove this train on this server before: its states were saved on this computer. Now it is as the "
+                                  "server gave it. Put a saved state back over it?"));
         static int chosen = 0;
         if (chosen >= static_cast<int>(kept.size())) chosen = 0;
         ImGui::TextDisabled("%s", tr("Look at the pressures: a train kept braked comes back braked."));
+        ImGui::PopTextWrapPos();
         if (ImGui::BeginListBox("##offered_states", ImVec2(560.0f, 0.0f))) {
             for (int i = 0; i < static_cast<int>(kept.size()); ++i)
                 if (ImGui::Selectable(kept[static_cast<std::size_t>(i)].label.c_str(), i == chosen)) chosen = i;
             ImGui::EndListBox();
         }
-        if (ImGui::Button(tr("Put it back"))) net.answer_states_offer(kept[static_cast<std::size_t>(chosen)].file);
+        if (ImGui::Button(tr("Put the chosen state back"))) net.answer_states_offer(kept[static_cast<std::size_t>(chosen)].file);
         ImGui::SameLine();
-        if (ImGui::Button(tr("No, as it is"))) net.answer_states_offer(std::nullopt);
+        if (ImGui::Button(tr("No, keep it as the server gave it"))) net.answer_states_offer(std::nullopt);
     }
     ImGui::End();
 #else

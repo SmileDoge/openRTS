@@ -152,6 +152,10 @@ struct SceneEffectSettings {
     // pre-pass, and the moving models' depth (moving_depth()) for their
     // motion. Over the MSAA, not instead of it.
     bool temporal_aa = false;
+    // Thin wires without ripple (renderer/thin_wires.hpp, the experimental
+    // path, not in VR): drawn no thinner than a pixel, as faint as they are
+    // thin (ModelRenderer::set_thin_wires). openRTS's own; on by default.
+    bool thin_wires = true;
     // Relief by the materials' height maps (parallax occlusion mapping,
     // docs/pbr-materials.md): the image shifted where the eye's ray meets
     // the relief, up to `parallax_distance` m from the eye (faded out over

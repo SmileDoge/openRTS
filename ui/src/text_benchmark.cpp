@@ -14,6 +14,39 @@ namespace {
 constexpr TextPair texts[] = {
     // The scenes (benchmark.cpp's table).
     {"Uspensk: a flight over the station", "Успенск: пролёт над станцией"},
+    {"Novokuznetsk: a big station at night", "Новокузнецк: большая станция ночью"},
+    {"%s: %d s of flight at %.0f km/h, 15 m over the platforms along the station, its lamps lit; night, winter, clear.",
+     "%s: %d с полёта на %.0f км/ч в 15 м над платформами вдоль станции, фонари горят; ночь, зима, ясно."},
+    // 2026-12-21: an integrated card's memory, a laptop's power, the route's
+    // version, the window out of focus too long (benchmark.cpp, window_viewer.cpp).
+    {"on battery", "от батареи"},
+    {"plugged in", "от сети"},
+    {"Loading %.1f s · memory at most %.1f GB · video memory %.1f GB in use (integrated card: the computer's memory, up to %.1f GB of it)",
+     "Загрузка %.1f с · память до %.1f ГБ · видеопамять занята %.1f ГБ (встроенная видеокарта: общая память компьютера, из неё до %.1f ГБ)"},
+    {"Loading %.1f s · memory at most %.1f GB · video memory %.1f GB in use (integrated card: the computer's memory)",
+     "Загрузка %.1f с · память до %.1f ГБ · видеопамять занята %.1f ГБ (встроенная видеокарта: общая память компьютера)"},
+    {"Restart the measure and do not switch to other windows until it ends.",
+     "Перезапустите замер и не переключайтесь на другие окна, пока он не закончится."},
+    {"Not for the channel: the window was out of focus for %.0f s of the %.0f s measure, more than a tenth of it; such numbers are not fair.",
+     "Не для канала: окно было без фокуса %.0f с из %.0f с замера, больше десятой части; такие числа не годятся для сравнения."},
+    {"The benchmark is done, but its window was out of focus for more than a tenth of the measure: the result is not for the "
+     "channel. Restart it and do not switch to other windows.",
+     "Бенчмарк закончен, но его окно было без фокуса больше десятой части замера: результат не для канала. "
+     "Перезапустите его и не переключайтесь на другие окна."},
+    {"A run measured with its window out of focus for more than a tenth of the measure is not sent to the site.",
+     "Прогон, у которого окно было без фокуса больше десятой части замера, на сайт не отправляется."},
+    {"benchmark: the route %s, version %s", "бенчмарк: маршрут %s, версия %s"},
+    {"benchmark: the measure paused for %.1f s with the window out of focus", "бенчмарк: замер стоял на паузе %.1f с, пока окно было без фокуса"},
+    {"benchmark: the window was out of focus for more than a tenth of the measure: the result is not for the channel; "
+     "restart the measure and do not switch to other windows",
+     "бенчмарк: окно было без фокуса больше десятой части замера: результат не для канала; "
+     "перезапустите замер и не переключайтесь на другие окна"},
+    {"Benchmark: paused while the window is out of focus. Come back to the game's window: the measure goes on.",
+     "Бенчмарк: пауза, пока окно без фокуса. Вернитесь в окно игры — замер продолжится."},
+    {"Benchmark: the window has been out of focus too long, this measure is not for the channel. Restart it and do not "
+     "switch to other windows.",
+     "Бенчмарк: окно слишком долго было без фокуса, этот замер не для канала. Перезапустите его и не "
+     "переключайтесь на другие окна."},
     // The message for Discord (benchmark.cpp).
     {"preset \"%s\"", "пресет «%s»"},
     {"own settings", "свои настройки"},
@@ -41,8 +74,16 @@ constexpr TextPair texts[] = {
     {"grass", "трава"},
     {"draw distance %d m", "дальность %d м"},
     {"Settings: %s", "Настройки: %s"},
-    {"The window was behind another for %.0f s of the measure: the numbers may be lower.",
-     "Окно было за другим окном %.0f с из замера: числа могут быть ниже."},
+    // The window out of focus through a part (benchmark.cpp: behind_note, behind_text).
+    {"The window was out of focus in part of the measure: Windows may slow a window in the background.",
+     "Часть замера окно было без фокуса: Windows может замедлять фоновые окна."},
+    {"Out of focus %.0f s of %.0f (%llu frames).", "Без фокуса %.0f с из %.0f (кадров: %llu)."},
+    {"!: the window was out of focus in this part: Windows may slow a window in the background.",
+     "!: в этой части окно было без фокуса: Windows может замедлять фоновые окна."},
+    {"!: other programs loaded the video card in this part, or its window was out of focus: the measure may have been distorted.",
+     "!: в этой части видеокарту нагружали другие программы или окно было без фокуса: замер мог быть искажён."},
+    {"The parts out of focus: %s", "Части без фокуса: %s"},
+    {" %.0f s", " %.0f с"},
     // The game: its options, the measure on the screen, the log (main.cpp, window_viewer.cpp).
     {"unknown benchmark scene: %s", "неизвестная сцена бенчмарка: %s"},
     {"Benchmark: loading the scene", "Бенчмарк: загрузка сцены"},
@@ -60,7 +101,21 @@ constexpr TextPair texts[] = {
     {"The benchmark is done: %.0f FPS, 1%% low %.0f. Copy the result for Discord below.",
      "Бенчмарк готов: %.0f FPS, 1%% low %.0f. Скопируйте результат для Discord ниже."},
     {"The benchmark is done, but its result could not be read.", "Бенчмарк закончен, но его результат не прочитался."},
-    {"The benchmark did not finish: the game was closed before the measure's end.", "Бенчмарк не закончен: игру закрыли до конца замера."},
+    {"The run was stopped: the game was closed before the measure's end, nothing is kept.", "Прогон прерван: игру закрыли до конца замера, ничего не сохранено."},
+    {"The run was stopped: %d of %d parts measured, kept here (not sent to the site).", "Прогон прерван: измерено частей — %d из %d, они сохранены здесь (на сайт не отправляются)."},
+    {"Stopped before its end: %d of %d parts measured.", "Прерван до конца: измерено частей — %d из %d."},
+    {"A run stopped before its end is not sent to the site: its parts are not the whole run.", "Прерванный прогон на сайт не отправляется: его части — не весь прогон."},
+    {"benchmark: stopped after %d of %d parts: the parts measured are in %s", "бенчмарк: прерван после %d из %d частей: измеренные части в %s"},
+    {"The benchmark is running: leaving stops it. The full and the A/B run keep the parts measured so far; the ordinary one keeps nothing.", "Идёт бенчмарк: выход прерывает его. Полный и A/B-прогон сохраняют уже измеренные части, обычный — ничего."},
+    {"Stop the benchmark", "Прервать бенчмарк"},
+    // Windows' power throttling (platform/src/platform.cpp): each program's
+    // line at its start.
+    {"Windows power saving is off for this program: it runs at full speed with its window in the background too.", "Энергосбережение Windows для этой программы отключено: и с окном в фоне она работает на полной скорости."},
+    {"Windows power saving is off for this program's speed; this Windows has no rule for its timers.", "Энергосбережение Windows для скорости этой программы отключено; правила для таймеров в этой версии Windows нет."},
+    {"Windows power saving: this Windows has none for programs, nothing to turn off.", "Энергосбережение Windows: в этой версии Windows его для программ нет, отключать нечего."},
+    {"Windows power saving could not be turned off for this program (error %lu).", "Энергосбережение Windows для этой программы отключить не удалось (ошибка %lu)."},
+    {"(stopped, of %d)", "(прерван, из %d)"},
+    {"back to the start menu", "назад в меню запуска"},
     {"The benchmark did not finish: the game ended with code %lu (see openrts.log in %s).",
      "Бенчмарк не закончен: игра завершилась с кодом %lu (см. openrts.log в %s)."},
     {"Give the RTS folder in Settings.", "Укажите папку RTS в настройках."},
@@ -190,8 +245,7 @@ constexpr TextPair texts[] = {
     {"Open the page", "Открыть страницу"},
     {"Delete from the site", "Удалить с сайта"},
     {"Deleted from the site.", "Удалено с сайта."},
-    {"The result's file keeps the link and the key that deletes it from the site.",
-     "Файл результата хранит ссылку и ключ, которым результат удаляется с сайта."},
+    {"Sent from another computer: deleting only there.", "Отправлен с другого компьютера: удалить можно только там."},
     {"No connection with the site: %s", "Нет связи с сайтом: %s"},
     {"The result's JSON file is not there: there is nothing to send.", "JSON-файла результата нет: отправлять нечего."},
     {"The result is larger than the site takes (more than 256 KB).", "Результат больше, чем принимает сайт (больше 256 КБ)."},

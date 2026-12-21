@@ -204,12 +204,16 @@ constexpr float direct_table_ratio = (0.80f + 0.101325f) / (0.53f + 0.101325f);
 // The limit's rise past the push, atm/s (testers 2026-12-18: the pipe rose
 // too fast in I, by half; 2 until 2026-12-13, then 0.5 after the wave).
 constexpr float direct_cap_rate = 0.25f;
+// How fast the limit's pace after the first second eases from the push's to
+// direct_cap_rate, s (2026-12-20).
+constexpr float direct_ease = 0.5f;
 // I left for II: the pipe at the engine falls from where I left it at most
 // this, atm/s, till the УР's (testers 2026-12-18: it fell about 0.85 atm/s,
 // by half; the space over the equalising piston, filled from the main
 // reservoir in I, lets its air into the УР through the 1.6 mm hole, the
-// relay holding the pipe by it).
-constexpr float direct_fall_rate = 0.4f;
+// relay holding the pipe by it; testers 2026-12-20: half as fast again, 0.4
+// before).
+constexpr float direct_fall_rate = 0.6f;
 
 float car_length(const CarState& car) {
     return car.definition && car.definition->length > 1.0f ? car.definition->length : 14.0f;
@@ -531,13 +535,22 @@ void RealisticAir::step(std::vector<CarState>& cars, const AirInputs& inputs, co
                         // to none as the УР reaches the main reservoir. The
                         // rest of the pipe never outruns it: the engine's is
                         // what feeds it.
+                        // Past the first second no hold (testers 2026-12-20:
+                        // the pipe rises smoothly, no shelf; till then it
+                        // stood at the 1 s figure till 2 s in a long
+                        // train, whose table rows are alike): the УР and
+                        // the push's lead from then on, the limit's pace
+                        // easing from the first second's to
+                        // direct_cap_rate; the table's 1-2 s rise the least.
                         const float t = held.direct_held;
                         float cap = held.direct_base + direct_rise_mpa(length, t) * mpa_to_atm * lead * (std::min)(t, 1.0f);
-                        if (t > 2.0f) {
+                        if (t > 1.0f) {
+                            const float first = direct_rise_mpa(length, 1.0f) * mpa_to_atm * lead;
                             const float push = direct_rise_mpa(length, 2.0f) * mpa_to_atm * lead;
                             const float room = car.main_reservoir - held.direct_ur;
                             const float share = room > 0.01f ? std::clamp((car.main_reservoir - d.equalising) / room, 0.0f, 1.0f) : 0.0f;
-                            cap = (std::max)(held.direct_base + push, (std::min)(d.equalising + push * share, held.direct_cap + direct_cap_rate * h));
+                            const float pace = direct_cap_rate + (std::max)(first - direct_cap_rate, 0.0f) * std::exp(-(t - 1.0f) / direct_ease);
+                            cap = (std::max)(cap, (std::min)(d.equalising + push * share, held.direct_cap + pace * h));
                         }
                         held.direct_cap = cap = (std::max)(cap, held.direct_cap);
                         // No lower than II's relay would feed it now (its

@@ -47,6 +47,11 @@ struct TrainSettings {
     CouplerModel coupler_model = CouplerModel::rts;
     // Report coupler breaks and derailments (as RTS with its default config).
     bool coupler_break = true;
+    // Off (openRTS's setting "Derailment", 2026-12-20; the single player's
+    // panel, the server's --no-derail): no car comes off the rails, not on a
+    // curve too fast, not at a hard hit, not past the track's end (the train
+    // stops there). For routes whose limits do not match their curves (the
+    // converted ZDSim routes). docs/train.md, "Derailment".
     bool derailment = true;
     BrakeModel brake_model = BrakeModel::rts;
     // The bodies on their springs (body_motion.hpp): RTS's model (the
@@ -383,12 +388,29 @@ inline constexpr std::uint8_t cable_sme_rear = 0x02;
 inline constexpr std::uint8_t cable_hv_front = 0x04;
 inline constexpr std::uint8_t cable_hv_rear = 0x08;
 
+// Why a car came off the rails (a derailment event's; the server's journal
+// says it: testers 2026-12-21, a parked part of a train derailed with no
+// cause in sight).
+enum class DerailCause : std::uint8_t {
+    unknown,
+    hit,        // a blow at its end over its DerailBufferForce (another train, a wall): amount N
+    curve,      // too fast for the curve: its side force over DerailRailForce; amount N
+    neighbour,  // pulled over by a car next to it that overturns: amount N
+    track_end,  // its end ran off the track (an end node, a missing link): amount m/s
+    pushed,     // run into by the cars behind one that ran off the track: amount N
+};
+
 struct TrainEvent {
     TrainEventKind kind{};
     std::uint32_t car{};
     std::uint8_t bogie{}; // 0 front, 1 rear (wheel_flat: the car's own ends)
     std::uint8_t axle{};  // wheel_flat: the bogie's axle, 0 or 1
-    float amount{};       // wheel_flat: mm
+    float amount{};       // wheel_flat: mm; derailment: as its cause says
+    DerailCause cause{};  // derailment: why
+    // derailment: the car's speed then (m/s, signed as the train's), and the
+    // curve's radius under it (m, 0 straight).
+    float speed{};
+    float radius{};
 };
 
 // Wheel flats (ползуны): a wheel set sliding locked (юз) wears a flat on
@@ -892,6 +914,9 @@ public:
     void set_rails(RailCondition rails) noexcept { settings_.rails = rails; }
     // TrainSettings::limit_brake_force.
     void set_limit_brake_force(bool on) noexcept { settings_.limit_brake_force = on; }
+    // TrainSettings::derailment from the next step on (a car off the rails
+    // already stays off).
+    void set_derailment(bool on) noexcept { settings_.derailment = on; }
     // The body motion model from the next step on (the bodies start at rest).
     void set_body_motion(BodyMotionModel model) noexcept;
     // TrainSettings::switch_throws.
@@ -916,7 +941,8 @@ private:
     // forces and static friction.
     void draft_gears(std::vector<double>& velocity, std::vector<double>& moved, const std::vector<double>& active,
                      const std::vector<double>& dissipative);
-    void start_tipping(std::size_t index, const CarState* neighbour);
+    // `force`: what tipped it (the side force in a curve, the neighbour's pull), N, for the event.
+    void start_tipping(std::size_t index, const CarState* neighbour, float force = 0.0f);
     void derailment();
     void occupy_under();
     void advance_clearance(const MoveResult& leading, const MoveResult& trailing);

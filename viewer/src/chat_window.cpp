@@ -121,11 +121,12 @@ void ChatWindow::frame(NetSession& net, audio::AudioEngine* sound, const std::op
     calls_seen_.clear();
     const double now = ImGui::GetTime();
     for (auto& message : net.take_chat()) {
-        // A console with circles: a player's line from inside them marked
+        // A console with a zone (circles, rectangles since 2026-12-21): a
+        // player's line from inside it marked
         // (his place as his player_pos last had it, as the server's zone
         // has it for the voice).
         bool in_zone = false;
-        if (console_ && !message.dispatcher && message.kind != net::ChatKind::server && !net.radio_zone().circles.empty()) {
+        if (console_ && !message.dispatcher && message.kind != net::ChatKind::server && !net.radio_zone().empty()) {
             const auto from = net::to_utf8(message.from);
             for (const auto& p : net.players()) {
                 if (p.nick != from) continue;
@@ -533,6 +534,7 @@ void ChatWindow::place_call(NetSession& net, audio::AudioEngine* sound, const do
     // The server takes one in radio_call_interval s; a second more here.
     call_ready_at_ = now + net::v2::radio_call_interval + 1.0;
     call_answer_due_ = now + 3.0;
+    call_late_ = false;
     net.send_radio_call();
     // Ours at once, as the radio's own sound.
     if (voice_on_) ring(sound, call_volume, net.console());
@@ -555,11 +557,14 @@ void ChatWindow::heard_calls(NetSession& net, audio::AudioEngine* sound, const d
     bool rang = false;
     for (auto& c : net.take_radio_calls()) {
         if (c.echo) {
-            // Ours back: how many it reached.
+            // Ours back: how many it reached (after the "no answer yet" line:
+            // said to have come late).
             call_answer_due_ = -1.0;
-            add_call_line(c.heard == 0 ? std::string(tr("Your radio call: nobody heard it (nobody within reach).")) :
-                                         trf("Your radio call was heard by %u.", static_cast<unsigned>(c.heard)),
-                          now);
+            calls_answered_ = true;
+            auto line = c.heard == 0 ? std::string(tr("Your radio call: nobody heard it (nobody within reach).")) :
+                                       trf("Your radio call was heard by %u.", static_cast<unsigned>(c.heard));
+            if (std::exchange(call_late_, false)) line += std::string(" ") + tr("(the answer came late)");
+            add_call_line(std::move(line), now);
             continue;
         }
         // A console: the other dispatchers' calls as their talks ("Hear the
@@ -578,8 +583,15 @@ void ChatWindow::heard_calls(NetSession& net, audio::AudioEngine* sound, const d
     }
     std::erase_if(callers_, [&](const Caller& c) { return now >= c.until; });
     if (call_answer_due_ >= 0.0 && now > call_answer_due_) {
+        // Only what is known: no answer yet. A slow link answers later (the
+        // event of 2026-12-19: "takes none" said of a server that does): an
+        // older server only when its version says so and none of ours was
+        // answered (testers 2026-12-21).
         call_answer_due_ = -1.0;
-        add_call_line(tr("The server did not answer the radio call (an older openRTS server takes none)."), now);
+        call_late_ = true;
+        add_call_line(calls_answered_ || net.server_takes_calls() ? tr("No answer to the radio call. Try again.")
+                                                                  : tr("This server takes no radio calls (an older openRTS)."),
+                      now);
     }
 }
 
@@ -701,7 +713,7 @@ void ChatWindow::draw(NetSession& net, audio::AudioEngine* sound, const double n
         // A console with circles: the players in the game now inside them
         // (connected, not a console, their last place in a circle;
         // 2026-12-12, the organiser).
-        if (net.console() && !net.radio_zone().circles.empty()) {
+        if (net.console() && !net.radio_zone().empty()) {
             std::vector<std::string> inside;
             if (const auto& state = net.console_state()) {
                 const auto places = net.players();
@@ -719,8 +731,8 @@ void ChatWindow::draw(NetSession& net, audio::AudioEngine* sound, const double n
             std::string names;
             for (const auto& n : inside) names += (names.empty() ? "" : ", ") + n;
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.6f, 0.95f, 0.65f, 1.0f));
-            ui::wrapped_text(inside.empty() ? tr("Nobody in your circle now.")
-                                            : trf("In your circle (%zu): %s", inside.size(), names.c_str()).c_str());
+            ui::wrapped_text(inside.empty() ? tr("Nobody in your radio zone now.")
+                                            : trf("In your radio zone (%zu): %s", inside.size(), names.c_str()).c_str());
             ImGui::PopStyleColor();
         }
 
@@ -776,7 +788,7 @@ void ChatWindow::draw(NetSession& net, audio::AudioEngine* sound, const double n
             // green ground behind the text (its own draw channel).
             auto* draw = ImGui::GetWindowDrawList();
             if (line.in_zone) {
-                text = std::string(tr("[in your circle] ")) + text;
+                text = std::string(tr("[in your radio zone] ")) + text;
                 colour = ImVec4(0.7f, 1.0f, 0.7f, 1.0f);
                 draw->ChannelsSplit(2);
                 draw->ChannelsSetCurrent(1);

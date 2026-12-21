@@ -1143,7 +1143,8 @@ void Train::hit(const std::size_t index, const float force, const float (&direct
             car.slide_speed = car.velocity;
             car.slide = 0.0f;
             car.slide_origin_set = false;
-            impl_->events.push_back({.kind = TrainEventKind::derailment, .car = static_cast<std::uint32_t>(index)});
+            impl_->events.push_back({.kind = TrainEventKind::derailment, .car = static_cast<std::uint32_t>(index), .amount = force,
+                                     .cause = DerailCause::hit, .speed = car.velocity, .radius = car.radius});
             return;
         }
         for (int axis = 0; axis < 3; ++axis) {
@@ -2226,7 +2227,7 @@ void Train::step() {
             car.resistance += 7.0f / car.radius * mass_of(car);
             if (settings_.derailment && !car.derailed
                 && mass_of(car) * car.velocity * car.velocity / car.radius > wagon.derail_rail_force) {
-                start_tipping(static_cast<std::size_t>(&car - cars_.data()), nullptr);
+                start_tipping(static_cast<std::size_t>(&car - cars_.data()), nullptr, mass_of(car) * car.velocity * car.velocity / car.radius);
             }
         }
     }
@@ -2423,7 +2424,7 @@ void Train::step() {
 // at 0.8 of its rate), at most 1.8, and grows at |v| / 33 rad/s; the drag
 // at the full roll is m * 10, times 0.637 * target below 1.57 rad. It rolls
 // outwards of the curve, or the way the neighbour rolls.
-void Train::start_tipping(const std::size_t index, const CarState* neighbour) {
+void Train::start_tipping(const std::size_t index, const CarState* neighbour, const float force) {
     auto& car = cars_[index];
     if (car.derailed) return;
     car.derailed = true;
@@ -2438,7 +2439,8 @@ void Train::start_tipping(const std::size_t index, const CarState* neighbour) {
     const float side = neighbour ? (neighbour->tilt_target < 0.0f ? -1.0f : 1.0f) : (car.curvature > 0.0f ? -1.0f : 1.0f);
     car.tilt_target = target * side;
     car.tilt_rate = rate * side;
-    impl_->events.push_back({.kind = TrainEventKind::derailment, .car = static_cast<std::uint32_t>(index)});
+    impl_->events.push_back({.kind = TrainEventKind::derailment, .car = static_cast<std::uint32_t>(index), .amount = std::abs(force),
+                             .cause = neighbour ? DerailCause::neighbour : DerailCause::curve, .speed = car.velocity, .radius = car.radius});
 }
 
 // Per step after the move (RTS 0x581BC4 and 0x581694):
@@ -2489,7 +2491,7 @@ void Train::derailment() {
         for (const std::size_t k : {i - 1, i + 1}) {
             if (k >= n || cars_[k].derailed) continue;
             if (pull > cars_[k].definition->derail_buffer_force) {
-                start_tipping(k, &cars_[i]);
+                start_tipping(k, &cars_[i], pull);
             } else if (std::abs(car.tilt) > 0.9f) {
                 // RTS 0x581694: the coupler is damaged, not uncoupled.
                 cars_[(std::min)(i, k)].coupler_open |= coupler_broken_rear;
@@ -2827,7 +2829,11 @@ void Train::move_and_update(const double front_moved, const double rear_moved) {
                     lead.slide = 0.0f;
                     lead.slide_origin_set = false;
                     impl.events.push_back({.kind = TrainEventKind::derailment,
-                                           .car = static_cast<std::uint32_t>(forward ? 0 : cars_.size() - 1)});
+                                           .car = static_cast<std::uint32_t>(forward ? 0 : cars_.size() - 1),
+                                           .amount = std::abs(lead.velocity),
+                                           .cause = DerailCause::track_end,
+                                           .speed = lead.velocity,
+                                           .radius = lead.radius});
                     // The rest runs into it (the role of RTS's solver for
                     // derailed trains, 0x586E6C): the stopping force of the
                     // cars behind, m * v over 0.5 s, derails each next car
@@ -2849,7 +2855,11 @@ void Train::move_and_update(const double front_moved, const double rear_moved) {
                         side = -side;
                         rest -= mass_of(next);
                         impl.events.push_back({.kind = TrainEventKind::derailment,
-                                               .car = static_cast<std::uint32_t>(forward ? k : n - 1 - k)});
+                                               .car = static_cast<std::uint32_t>(forward ? k : n - 1 - k),
+                                               .amount = static_cast<float>((rest + mass_of(next)) * v / 0.5),
+                                               .cause = DerailCause::pushed,
+                                               .speed = lead.velocity,
+                                               .radius = next.radius});
                     }
                 }
             }

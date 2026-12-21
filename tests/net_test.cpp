@@ -9,7 +9,10 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
+#include <sstream>
 #include <string>
+#include <atomic>
 #include <thread>
 
 #include <openrts/net/connection.hpp>
@@ -121,6 +124,38 @@ void names() {
           "the car list inside a train");
     check(package_name(0x4645) == "piece_supply", "piece supply");
     check(package_name(0x1234).empty(), "an unknown id has no name");
+    check(package_name(0x45D8) == "openrts_weather_effects" && id(Package::openrts_weather_effects) == 0x45D8, "the weather's effects");
+}
+
+// openrts_weather_effects (0x45D8): the rain's and snow's strength and the
+// wind, 14 bytes; the numbers kept to their ranges, a later build's fields
+// after them left, a broken one none.
+void weather_effects() {
+    const OpenrtsWeatherEffects sent{.strength = 4, .amount = 2.25f, .wind = 1, .wind_speed = 7.5f, .wind_from = 315.0f};
+    const auto bytes = encode_openrts_weather_effects(sent);
+    check(bytes.size() == 14 && bytes[0] == 4 && bytes[5] == 1, "weather effects: 14 bytes, the strength first, the wind's kind at 5");
+    const auto back = decode_openrts_weather_effects(bytes);
+    check(back && *back == sent, "weather effects: read back as sent");
+    check(decode_openrts_weather_effects(encode_openrts_weather_effects({})) == OpenrtsWeatherEffects{},
+          "weather effects: the defaults (the weather's strength, the environment's wind)");
+    auto longer = bytes;
+    longer.insert(longer.end(), {9, 9, 9, 9});
+    const auto later = decode_openrts_weather_effects(longer);
+    check(later && *later == sent, "weather effects: a later build's fields after them left unread");
+    check(!decode_openrts_weather_effects(Bytes(bytes.begin(), bytes.end() - 1)), "weather effects: short: none");
+    auto unknown = bytes;
+    unknown[0] = 6;
+    check(!decode_openrts_weather_effects(unknown), "weather effects: a strength not known: none");
+    unknown = bytes;
+    unknown[5] = 2;
+    check(!decode_openrts_weather_effects(unknown), "weather effects: a wind kind not known: none");
+    const auto wide = decode_openrts_weather_effects(
+        encode_openrts_weather_effects({.strength = 4, .amount = 9.0f, .wind = 1, .wind_speed = 99.0f, .wind_from = -90.0f}));
+    check(wide && wide->amount == 3.0f && wide->wind_speed == 40.0f && wide->wind_from == 270.0f,
+          "weather effects: the amount at most 3, the wind at most 40 m/s, the bearing within 0..360");
+    const auto nan = decode_openrts_weather_effects(
+        encode_openrts_weather_effects({.wind = 1, .wind_speed = std::numeric_limits<float>::quiet_NaN()}));
+    check(!nan, "weather effects: a number not finite: none");
 }
 
 Snapshot sample() {
@@ -548,6 +583,101 @@ void connection_loopback() {
           "addresses");
 }
 
+// The login's fallback (2026-12-20): RTS's login only on a server's own
+// "RTS's protocol alone" (0x4704); a server that says nothing to the
+// opening is tried once more and said as such, never taken for RTS's
+// (the event: a v2 server then refused that login as "another version");
+// RTS's login on a v2 server said as that.
+void protocol_fallback() {
+#ifdef _WIN32
+    WSADATA wsa{};
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    struct Cleanup {
+        ~Cleanup() { WSACleanup(); }
+    } cleanup;
+#endif
+    // `mode`: 0 silent to everything; 1 an RTS-only server (0x4704 to the
+    // opening, 0x4705 to the login); 2 a v2 server (its opening back, 0x4705
+    // to RTS's login).
+    const auto run = [&](const int mode, const Protocol protocol, int& accepted, bool& rts_login) {
+        TestSocket listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in where{};
+        where.sin_family = AF_INET;
+        where.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::bind(listener, reinterpret_cast<sockaddr*>(&where), sizeof where) != 0 || ::listen(listener, 4) != 0) {
+            close_test_socket(listener);
+            return LoginResult{};
+        }
+        socklen_t size = sizeof where;
+        ::getsockname(listener, reinterpret_cast<sockaddr*>(&where), &size);
+        const auto port = ntohs(where.sin_port);
+        std::atomic<bool> stop = false;
+        std::thread server([&] {
+            std::vector<TestSocket> open;
+            while (!stop) {
+                fd_set set;
+                FD_ZERO(&set);
+                FD_SET(listener, &set);
+                timeval wait{0, 50000};
+                if (::select(static_cast<int>(listener + 1), &set, nullptr, nullptr, &wait) <= 0) continue;
+                const auto peer = ::accept(listener, nullptr, nullptr);
+                ++accepted;
+                std::uint8_t head[6]{};
+                int got = 0;
+                while (got < 6) {
+                    const auto n = ::recv(peer, reinterpret_cast<char*>(head) + got, 6 - got, 0);
+                    if (n <= 0) break;
+                    got += n;
+                }
+                const bool opening = got == 6 && head[0] == 0x6F && head[1] == 0x52;
+                const bool login = got == 6 && head[0] == 0x00 && head[1] == 0x46;
+                rts_login = rts_login || login;
+                if (mode == 0) {
+                    open.push_back(peer); // says nothing, keeps it open
+                    continue;
+                }
+                if (opening) {
+                    std::uint8_t rest[8];
+                    ::recv(peer, reinterpret_cast<char*>(rest), 8, 0);
+                    if (mode == 1) {
+                        const std::uint8_t refusal[2] = {0x04, 0x47};
+                        ::send(peer, reinterpret_cast<const char*>(refusal), 2, 0);
+                    } else {
+                        const std::uint8_t back[14] = {0x6F, 0x52, 0x0E, 0x00, 0x00, 0x00, 'o', 'p', 'e', 'n', 'R', 'T', 'S', 0x02};
+                        ::send(peer, reinterpret_cast<const char*>(back), 14, 0);
+                    }
+                } else if (login) {
+                    const std::uint8_t version[2] = {0x05, 0x47};
+                    ::send(peer, reinterpret_cast<const char*>(version), 2, 0);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                close_test_socket(peer);
+            }
+            for (const auto s : open) close_test_socket(s);
+        });
+        const auto result = RtsConnection().connect("127.0.0.1:" + std::to_string(port), u"Test", 400, false, {}, protocol);
+        stop = true;
+        server.join();
+        close_test_socket(listener);
+        return result;
+    };
+    int accepted = 0;
+    bool rts_login = false;
+    const auto silent = run(0, Protocol::automatic, accepted, rts_login);
+    check(!silent.ok() && silent.no_answer && silent.refused == 0 && !rts_login && accepted == 2,
+          "fallback: no answer to the opening: tried twice, said as no answer, no RTS login (" + std::to_string(accepted) + ")");
+    accepted = 0;
+    rts_login = false;
+    const auto old = run(1, Protocol::automatic, accepted, rts_login);
+    check(!old.ok() && !old.no_answer && rts_login && old.refused == 0x4705 && !old.rts_on_v2,
+          "fallback: an RTS-only server's 0x4704: RTS's login (refused here as another version)");
+    accepted = 0;
+    rts_login = false;
+    const auto v2_server = run(2, Protocol::rts, accepted, rts_login);
+    check(!v2_server.ok() && rts_login && v2_server.refused == 0x4705 && v2_server.rts_on_v2,
+          "fallback: RTS's login refused by a v2 server: said as that");
+}
+
 // openRTS's own packages: players and helpers (docs/net.md).
 void helper_packages() {
     check(decode_openrts_hello(encode_openrts_hello()) == openrts_features, "openrts_hello round trip");
@@ -724,6 +854,111 @@ void chat_and_voice() {
     check(in_radio_zone(zone, -2, 7, 500.0, 100.0) && !in_radio_zone(zone, 0, 7, 100.0, 100.0) && in_radio_zone({}, 99, 99, 0.0, 0.0),
           "radio zone: a place 548 m off within 3 km, 4244 m off not, no circles everywhere");
     check(!decode_radio_zone(Bytes{17}) && !decode_radio_zone(Bytes{1, 0}), "a broken radio zone: none");
+    // Rectangles (2026-12-21): turned, beside the circles; a place in one by
+    // its length and width along its angle, across a tile's edge too.
+    const RadioRectangle along_x{.tile_x = 0, .tile_z = 0, .x = 1000.0f, .z = 0.0f, .length = 4000.0f, .width = 400.0f, .angle = 0.0f};
+    check(in_radio_rectangle(along_x, 1, 0, 900.0, 150.0) && !in_radio_rectangle(along_x, 1, 0, 900.0, 250.0) &&
+              !in_radio_rectangle(along_x, 1, 0, 1100.0, 0.0) && in_radio_rectangle(along_x, -1, 0, 1100.0, -199.0),
+          "a level rectangle: 1900 m along and 150 m across in, 250 m across or 2100 m along out");
+    // Turned 30 degrees: a point 1500 m along its length and 100 m to its left.
+    const RadioRectangle turned{.tile_x = 2, .tile_z = -1, .x = 0.0f, .z = 0.0f, .length = 3200.0f, .width = 300.0f, .angle = 30.0f};
+    const double c30 = std::cos(30.0 * 3.14159265358979323846 / 180.0), s30 = std::sin(30.0 * 3.14159265358979323846 / 180.0);
+    const auto place_in = [&](const double along, const double across) {
+        const double x = along * c30 - across * s30, z = along * s30 + across * c30;
+        return in_radio_rectangle(turned, 2, -1, x, z);
+    };
+    check(place_in(1500.0, 100.0) && place_in(-1590.0, -140.0) && !place_in(1610.0, 0.0) && !place_in(0.0, 160.0) && !place_in(-1500.0, -200.0),
+          "a turned rectangle: by its own length and width");
+    check(in_radio_zone({.rectangles = {turned}}, 2, -1, 0.0, 0.0) && !in_radio_zone({.rectangles = {turned}}, 0, 0, 0.0, 0.0),
+          "a zone of a rectangle alone filters (no circles is not the whole route then)");
+    check(radio_angle(-30.0f) == 330.0f && radio_angle(720.0f) == 0.0f && radio_angle(45.0f) == 45.0f, "angles within 0..360");
+    {
+        const RadioZone both{.circles = {{.tile_x = 1, .tile_z = 2, .x = 10.0f, .z = 20.0f, .radius = 2500.0f}},
+                             .rectangles = {turned, {.tile_x = 0, .tile_z = 0, .x = 5.0f, .z = 5.0f, .length = 20000.0f, .width = 50.0f, .angle = -90.0f}}};
+        const auto bytes = encode_radio_zone(both);
+        const auto back = decode_radio_zone(bytes);
+        auto expected = both;
+        expected.rectangles[1].width = radio_zone_smallest;
+        expected.rectangles[1].angle = 270.0f;
+        check(back && *back == expected, "a zone of circles and rectangles round trip, sizes and angle kept in bounds");
+        // An older server reads the circles alone (16 bytes each; it leaves
+        // the trailing bytes): its own circle and the ones that stand for the
+        // rectangles, at most 16, covering every corner and inside point.
+        const std::size_t old_count = bytes[0];
+        const auto older = decode_radio_zone(ByteView(bytes.data(), 1 + old_count * 16));
+        check(older && older->rectangles.empty() && older->circles.size() == old_count && old_count <= radio_zone_circles && old_count > 3 &&
+                  older->circles[0] == both.circles[0],
+              "an older server's view: the own circle, then circles for the rectangles, 16 at most");
+        bool covered = true;
+        for (const auto& b : expected.rectangles) {
+            const double c = std::cos(b.angle * 3.14159265358979323846 / 180.0), s = std::sin(b.angle * 3.14159265358979323846 / 180.0);
+            for (int i = 0; i <= 20; ++i) {
+                for (int k = 0; k <= 4; ++k) {
+                    const double along = (i / 20.0 - 0.5) * b.length, across = (k / 4.0 - 0.5) * b.width;
+                    const double x = b.x + along * c - across * s, z = b.z + along * s + across * c;
+                    covered = covered && in_radio_zone(RadioZone{.circles = older->circles}, b.tile_x, b.tile_z, x, z);
+                }
+            }
+        }
+        check(covered, "an older server's circles cover the rectangles (corners too)");
+        // A zone of 16 circles has no room left: no rectangle goes.
+        RadioZone full;
+        for (int i = 0; i < 20; ++i) full.circles.push_back({.tile_x = 0, .tile_z = 0, .x = i * 10.0f, .z = 0.0f, .radius = 500.0f});
+        full.rectangles.push_back(turned);
+        trim_radio_zone(full);
+        check(full.circles.size() == 16 && full.rectangles.empty(), "at most 16 shapes, the circles first");
+        // A long thin rectangle alone takes all 16 circles, each a piece's.
+        const RadioZone strip{.rectangles = {{.length = 32000.0f, .width = 1000.0f}}};
+        const auto pieces = radio_rectangle_circles(strip);
+        check(pieces.size() == 16 && std::abs(pieces[0].radius - static_cast<float>(std::hypot(1000.0, 500.0) + 1.0)) < 0.5f,
+              "a 32 x 1 km strip: 16 circles of 1.12 km");
+        // A later version of the extension: its circles taken as they are.
+        auto later = bytes;
+        later[1 + old_count * 16] = 2;
+        const auto as_later = decode_radio_zone(later);
+        check(as_later && as_later->circles.size() == old_count && as_later->rectangles.empty(), "an unknown extension: its circles alone");
+        auto bad_extension = bytes;
+        bad_extension[1 + old_count * 16 + 1] = static_cast<std::uint8_t>(old_count + 1); // more own circles than there are
+        check(!decode_radio_zone(bad_extension), "a broken extension: none");
+        // The dispatchers' list: the rectangles after it; an older console
+        // reads the circles that stand for them; told whether they came.
+        bool rectangles = false;
+        const std::vector<DispatcherZone> list{{.nick = u"ДСП", .zone = both}, {.nick = u"ДНЦ", .zone = zone}, {.nick = u"Пусто"}};
+        const auto list_bytes = encode_radio_zones(list);
+        const auto list_back = decode_radio_zones(list_bytes, &rectangles);
+        check(list_back && rectangles && list_back->size() == 3 && (*list_back)[0].zone == expected && (*list_back)[1].zone == *zone_back &&
+                  (*list_back)[2].zone.empty(),
+              "the dispatchers' zones with rectangles round trip, the server told to take them");
+        std::size_t old_end = 2;
+        for (const auto& d : list) old_end += 2 + d.nick.size() * 2 + 2 * (d.nick.empty() ? 0 : 1) + 1 + radio_rectangle_circles(d.zone).size() * 16;
+        const auto list_older = decode_radio_zones(ByteView(list_bytes.data(), old_end), &rectangles);
+        check(list_older && !rectangles && (*list_older)[0].zone.circles.size() == old_count && (*list_older)[0].zone.rectangles.empty(),
+              "an older console reads the circles that stand for the rectangles; an older server's list: no rectangles");
+    }
+    // Kept by the console for a route: circles and rectangles as text; an
+    // older game's text loads as before; an older game skips the
+    // rectangles of a new one ("R" is not a number) and keeps its circles.
+    {
+        const RadioZone kept{.circles = {{.tile_x = -3, .tile_z = 7, .x = 2000.5f, .z = 100.25f, .radius = 3000.0f}},
+                             .rectangles = {{.tile_x = 4, .tile_z = -2, .x = -512.5f, .z = 64.0f, .length = 12000.0f, .width = 1500.0f, .angle = 33.0f}}};
+        const auto text = radio_zone_text(kept);
+        check(radio_zone_from_text(text) == kept, "a zone kept as text and read back: " + text);
+        const auto old_text = radio_zone_from_text("0 0 10 50 5000;1 2 3 4 60");
+        check(old_text.circles.size() == 2 && old_text.rectangles.empty() && old_text.circles[1].radius == radio_zone_smallest,
+              "an older game's kept zone loads as before");
+        // An older game's reader (viewer_scene.cpp before 2026-12-21).
+        std::vector<int> old_circles;
+        std::istringstream shapes(text);
+        std::string one;
+        while (std::getline(shapes, one, ';')) {
+            std::istringstream in(one);
+            int tile_x = 0, tile_z = 0;
+            float x = 0.0f, z = 0.0f, radius = 0.0f;
+            if (!(in >> tile_x >> tile_z >> x >> z >> radius)) continue;
+            old_circles.push_back(tile_x);
+        }
+        check(old_circles == std::vector<int>{-3}, "an older game reads the new text's circle and skips its rectangle");
+    }
     // The reach: full at the place, a fifth at 10 km, nothing beyond or unknown.
     const auto at = [](const double d) { return voice_level(d); };
     check(at(0.0) && std::abs(at(0.0)->gain - 1.0f) < 1e-6f && std::abs(at(0.0)->signal - 1.0f) < 1e-6f, "voice: full near");
@@ -751,12 +986,14 @@ int main(const int argc, char** argv) {
         wire_fields();
         frames();
         names();
+        weather_effects();
         snapshot_round_trip();
         broken_snapshot();
         play_packages();
         helper_packages();
         chat_and_voice();
         connection_loopback();
+        protocol_fallback();
     }
     if (failures == 0) std::cout << "net tests passed\n";
     return failures == 0 ? 0 : 1;

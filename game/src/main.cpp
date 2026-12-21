@@ -24,6 +24,7 @@
 #endif
 
 #include <openrts/core/core.hpp>
+#include <openrts/platform/power_throttling.hpp>
 #include <openrts/renderer/webgpu_context.hpp>
 
 #include "exit_codes.hpp"
@@ -58,6 +59,9 @@ int main(int argc, char* argv[]) {
     openrts::viewer::start_log_capture();
     const auto folder = executable_folder(argv[0]);
     openrts::game::Launcher menu(folder);
+    // Never slowed by Windows behind another window (power_throttling.hpp);
+    // after the menu's settings: the line in their language.
+    if (const auto line = openrts::platform::never_throttle_line(); !line.empty()) std::cout << line << std::endl;
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     // --check-update [version]: the latest release against this build (or
     // against `version`, as if this were it), printed with what changed
@@ -169,6 +173,8 @@ int main(int argc, char* argv[]) {
             menu.set_whats_new_at_start(false);
         } else if (args[i] == "--benchmark-seconds") {
             benchmark_seconds = std::atoi(std::string(args[++i]).c_str());
+        } else if (args[i] == "--benchmark-scene") {
+            menu.set_benchmark_scene(args[++i]);
         } else if (args[i] == "--benchmark-view") {
             menu.show_benchmark_view(args[++i]);
         } else if (args[i] == "--benchmark-ab-height") {

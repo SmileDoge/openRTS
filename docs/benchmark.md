@@ -39,10 +39,21 @@ a frame's time goes, about 8 minutes; [below](#the-ab-run)).
    graph's picture** opens the PNG to post beside the message; **Send to
    the site** puts the result on [bench.openrts.dev](#the-site).
 
-A game closed before the measure's end writes nothing ("the benchmark did
-not finish"). The frames are not held to 30 FPS behind another window
-during a benchmark; the seconds the window spent behind one are counted and
-said in the message, the numbers then lower than they could be.
+A run can be left before its end: the game menu's Exit page (Esc) offers
+only **Stop the benchmark** (back to the start menu) during a benchmark,
+and closing the window does the same. The start menu stays open and says
+"the run was stopped". A full or A/B run keeps the parts measured so far
+(the part being measured is dropped): its files are written, marked
+stopped (`interrupted = 1`, `planned = <parts>` in the text file,
+`"interrupted": true, "planned": <parts>` in the JSON), the list shows
+"(stopped, of 10)", the message says how many parts of how many; it is not
+sent to the site. A run stopped in the A/B run's second start (the part
+without MSAA) keeps the first start's parts, marked the same. An ordinary
+benchmark, or a run stopped before its first part's end, writes nothing.
+A game ended by force (its process killed) writes nothing either. The
+frames are not held to 30 FPS behind another window
+during a benchmark; the measure pauses while the window is out of focus
+(below).
 
 `--benchmark-seconds <s>` measures that many seconds instead of the scene's
 (each part's in the full benchmark): short runs for checks. The launcher
@@ -79,6 +90,88 @@ as an English note ("Other programs on the video card: 25 % on average,
 60 % at most, 12 s of 40 above 10 %.") that the site shows in Russian
 (`services/bench-site/src/i18n.js`; the site is to be deployed again for
 it, the validator takes the note as it is).
+
+### The window out of focus
+
+Windows may slow a program whose window is in the background (behind
+another window, or minimised): 2026-12-20, about 160 FPS with the game's
+window in front and 145 behind another, the game itself changing nothing
+but reading the keys (with `--fps-background`). Every frame of the measure
+keeps whether the window had the focus: `focused` (1 or 0) in the frames'
+CSV, `behind_frames` (the frames' numbers) in the JSON's frames,
+`behind_frames` (their count) beside `background_s` (their seconds) in the
+text file. With 1 s or more out of focus the part is marked as with other
+programs' load: the note «Часть замера окно было без фокуса: Windows может
+замедлять фоновые окна.» with its numbers («Без фокуса 12 с из 40
+(кадров: 1500).»), " !" on its line in the full and the A/B messages with
+the footnote (one footnote naming both reasons when both are in the run),
+and a warning under the result in the launcher. The upload has no field
+of its own for it: its numbers go as an English note ("The window was out
+of focus for 12 s of 40 (1500 frames).") that the site shows in Russian;
+the part's seconds line on the site («Окно было за другим окном ...»,
+from `background_s`) is left out when the note is there.
+
+**The pause (2026-12-21).** A tester's result came with 81 s of the 90
+behind another window and still gave its line for the channel. Now the
+measure pauses while the window is out of focus (behind another window,
+minimised): those frames are not measured, the camera holds where it is
+and flies on when the window is back in front, the measure ends later by
+as much. The screen's top says «Бенчмарк: пауза, пока окно без фокуса.
+Вернитесь в окно игры — замер продолжится.» A pause takes at most a tenth
+of the measure (9 s of 90, 4 s of a full run's 40 s part); its seconds are
+kept as `paused_s` (the text file, the JSON's summary) and ` paused=<s>`
+in the line for a program. Past that tenth the frames are measured out of
+focus as before, and the result is **not for the channel**: its message is
+only its heading, «Не для канала: окно было без фокуса 12 с из 90 с
+замера, больше десятой части; такие числа не годятся для сравнения.» and
+«Перезапустите замер и не переключайтесь на другие окна, пока он не
+закончится.», with no numbers and no line for a program; the launcher
+shows it as a warning, its **Copy for Discord** is off, it is not sent to
+the site (the upload refuses it), the game's log and the screen's top say
+so. In a full or A/B run one such part makes the whole run so. A result of
+before the pause (no `paused_s`) keeps its mark as above.
+(`BenchmarkRecorder::frame`, `focus_unfit`, `benchmark_pause_share`.)
+
+openRTS's programs also ask Windows at their start never to throttle them
+(below, "Windows' power throttling").
+
+### Windows' power throttling
+
+Every openRTS program (the start menu, the game, `openrts-server`,
+`openrts-arm`, the DLL hosts) asks Windows at its start never to throttle
+it (`platform/src/power_throttling.cpp`: `SetProcessInformation`,
+`ProcessPowerThrottling`, the speed and the timers' resolution under the
+program's control, neither throttled), and the log says so in one line:
+«Энергосбережение Windows для этой программы отключено: и с окном в фоне
+она работает на полной скорости.» Windows 10 takes the speed only (a line
+says so), before Windows 10 1709 there is nothing to turn off (a line says
+so too); the DLL hosts write no line (a host a train). Whether this closes
+the gap above is for a run on the player's computer to show: the window's
+focus marks say how long a part was out of focus.
+
+### The graphics API on Intel's integrated graphics
+
+A tester's laptop (Intel Core i5-10210U, Intel UHD Graphics, 8 GB of
+memory) measured the same scene with the same settings on both APIs
+(2026-12-21):
+
+| API | FPS | video card a frame | processor a frame |
+|---|---|---|---|
+| Vulkan | 6.2 | 159 ms | 14.8 ms |
+| DirectX 12 | 46.2 | 20.3 ms | 6.0 ms |
+
+So the automatic graphics API (the settings' «Графический API» →
+«Автоматически», the start menu's own) takes DirectX 12 before Vulkan on
+Intel's integrated graphics: an adapter of vendor 0x8086 that the API
+calls integrated (UHD, Iris Xe, the Arc graphics inside Core Ultra
+processors). The game asks Vulkan for its adapter, and when it is such
+one, makes no Vulkan device and tries DirectX 12 first; should that fail
+(or give only Windows's software adapter), Vulkan after it, then OpenGL.
+The log says «графика: встроенная графика Intel: DirectX 12 пробуется
+раньше Vulkan (на ней он в разы быстрее)». Intel's discrete Arc cards keep
+Vulkan first: nothing measured says otherwise. A graphics API chosen by
+hand in the settings is left as it is
+(`renderer::automatic_prefers_d3d12`, `create_wgpu_device`).
 
 ## The full benchmark
 
@@ -176,7 +269,8 @@ draws; wider than the column, it scrolls sideways. Under it the message and
 the chosen part's graph as for the full one. The site's part says why the
 A/B run is not sent ("An A/B run is not sent to the site: ..."); the upload
 refuses one (`benchmark_upload_json`), and `--upload-benchmark` does not
-send the newest result when it is one.
+send the newest result when it is one. The same for a run stopped before
+its end.
 
 **An example** (the developer's PC: Ryzen 7 9800X3D, RTX 4070 Ti SUPER,
 Vulkan, a 1280x720 window, 10 s parts, 2026-12-20, before the warm-up lap:
@@ -332,13 +426,27 @@ drawing the cut-outs front to back (they go by pipeline and buffers now).
 | key | route | what |
 |---|---|---|
 | `uspensk-flight` | `Uspensk_RTS` | the free camera 7 m over the line at 25 m/s (90 km/h) along the station's straight from 1.5 km before it, 90 s: over a tile's edge after about a minute; noon, summer, clear |
+| `novokuznetsk-night` | `Novokuznetsk` | a big station at night (2026-12-21): the free camera 15 m over the platforms of Novokuznetsk-Passazhirsky at 10 m/s (36 km/h) along the station, from 100 m before its platforms over nearly all of their 950 m and a tile's corner, 90 s; 22:00, winter, clear: its lamps lit, many tracks and buildings. The full benchmark's parts start 30 s further on, over its busiest, best lit 400 m |
 
-It is the optimisation bench's run (docs/profiling.md, "the bench in
+Uspensk is the optimisation bench's run (docs/profiling.md, "the bench in
 motion"), cut to 90 s. A scene is a row of the table in
 `viewer/src/benchmark.cpp`: the route, the camera's tile, eye and target,
-the time, season and weather, the speed, the seconds and the full
-benchmark's start (seconds of flight further on). A scene whose route is
+the time, season and weather, the speed, the seconds, the full
+benchmark's start (seconds of flight further on) and the launcher's line
+on it. The launcher's Benchmark tab chooses the scene (for every kind of
+run); `openrts_game --run-benchmark normal --benchmark-scene
+novokuznetsk-night` runs it from the command line. A scene whose route is
 not in the RTS folder is shown "(no route ...)" and cannot be run.
+
+**The route's version.** Routes are updated (a station rebuilt changes the
+numbers), so a result says which version of the route it measured:
+`route_version`, 12 hex digits of a hash of the route's `.trk` and `.tdb`
+files as the game reads them (a mod's over the folder's) and its `WORLD`
+files' names and sizes (`route_version_of`; reading them takes a moment at
+the measure's end, not in it). It is in the text file, the JSON's root, the
+game's log («бенчмарк: маршрут Novokuznetsk, версия a96655dfb4fe») and the
+line for a program (` route=<version>`); not on the site (it compares by
+the scene). Two results of one scene compare only with the same version.
 
 ## The files
 
@@ -348,36 +456,41 @@ In `benchmarks/` in the user data folder, beside each other:
 |---|---|
 | `bench-YYYYMMDD-HHMMSS.txt` | the summary, `key = value` (below); the launcher's table reads these |
 | `bench-YYYYMMDD-HHMMSS.json` | everything: the computer, the settings, the summary, the passes, the draws, the loading and every frame (`openrts-bench/2`) |
-| `bench-YYYYMMDD-HHMMSS-frames.csv` | every frame: `segment,frame,t_s,frame_ms,cpu_ms,gpu_ms,draws,dispatches,loading` (`gpu_ms` blank: not read that frame; `loading` 1: an upload or a compile in it) |
+| `bench-YYYYMMDD-HHMMSS-frames.csv` | every frame: `segment,frame,t_s,frame_ms,cpu_ms,gpu_ms,draws,dispatches,loading,focused` (`gpu_ms` blank: not read that frame; `loading` 1: an upload or a compile in it; `focused` 0: the window out of focus) |
 | `bench-YYYYMMDD-HHMMSS-graph.png` | the frame times as a graph, 1200 px wide, a graph a part, for posting |
 
 The full benchmark's are `bench-YYYYMMDD-HHMMSS-full.*`. Its text file has
 `kind = full`, `measure_s`, the computer's keys once, `segments = 6`, then
 each part's keys after `s1.`, `s2.` ... (`s3.fps = 143.20`). A result sent
-to the site has `site`, `site_id`, `site_url` and `site_delete_token` at
-the end of its text file ([the site](#the-site)).
+to the site has `site`, `site_id` and `site_url` at the end of its text
+file; the key that deletes it is kept apart ([the site](#the-site)).
 
 The JSON:
 
 ```
-{"format": "openrts-bench/2", "kind": "normal" | "full", "scene", "version", "date", "measure_s",
- "computer": {"cpu", "processors", "ram_mb", "os", "gpu", "api", "driver", "vram_mb", "vram_budget_mb"},
+{"format": "openrts-bench/2", "kind": "normal" | "full", "scene", "version", "date", "route_version", "measure_s",
+ "computer": {"cpu", "processors", "ram_mb", "os", "gpu", "api", "driver", "vram_mb", "vram_budget_mb",
+              "integrated", "shared_mb", "power"},
  "segments": [{"segment",
    "settings": {"width", "height", "window", "renderer", "preset", "aa", "hdr", "grass", "draw_distance"},
    "settle": {"seconds", "timed_out"}, "notes": [...],
    "summary": {"frames", "seconds", "fps", "low1", "low01", "p50_ms", "p95_ms", "p99_ms", "worst_ms",
-               "cpu_ms", "update_ms", "wait_ms", "gpu_ms", "load_s", "background_s",
+               "cpu_ms", "update_ms", "wait_ms", "gpu_ms", "load_s", "background_s", "paused_s",
                "peak_commit_mb", "peak_working_set_mb", "vram_peak_mb"},
    "gpu_timers", "passes": [{"name", "key", "mean_ms", "p95_ms"}],
    "draws": {"draws", "draws_max", "dispatches", "dispatches_max"},
    "loading": {"textures", "texture_bytes", "models", "model_bytes", "pipelines", "shaders",
                "compile_ms", "compile_longest_ms", "frames"},
    "frames": {"frame_ms": [...], "cpu_ms": [...], "gpu_ms": [... null: not read],
-              "draws": [...], "dispatches": [...], "loading_frames": [frame numbers]}}]}
+              "draws": [...], "dispatches": [...], "loading_frames": [frame numbers],
+              "behind_frames": [frame numbers: the window out of focus]}}]}
 ```
 
 The ordinary benchmark's has one segment (`"segment": ""`). A later format
-changes the number; a reader takes the formats it knows.
+changes the number; a reader takes the formats it knows. `route_version`,
+`integrated` with `shared_mb`, `power` and `paused_s` (2026-12-21) are
+there only when known (`integrated` on an integrated card, `power` on a
+laptop, `paused_s` after a pause); a reader takes them as absent before.
 
 ## What is measured
 
@@ -391,7 +504,9 @@ changes the number; a reader takes the formats it knows.
 | `wait_ms` | the wait for the window's image (the video card behind) |
 | `gpu_ms` | the GPU's frame from its timers, 0 where they are off (OpenGL by default) |
 | `load_s` | from the game's start to the loading's end |
-| `background_s` | of the measure, the window not in front |
+| `background_s` | of the measure, the window not in front (measured: past the pause's tenth) |
+| `paused_s` | the measure paused with the window out of focus, not measured (2026-12-21) |
+| `behind_frames` | the measured frames with the window out of focus (behind another, minimised) |
 | `peak_commit_mb`, `peak_working_set_mb` | the process's peak commit (its private memory) and working set, since its start |
 | `vram_peak_mb`, `vram_mb`, `vram_budget_mb` | the video memory in use at most (during the measure), the card's own, Windows's budget for the game (DXGI; 0 where not known) |
 | `gpu_timers` | 1: the video card's timers ran (the passes below); 0: none (OpenGL, a card without timestamp queries) |
@@ -406,7 +521,13 @@ changes the number; a reader takes the formats it knows.
 
 And the computer and the settings: `cpu`, `processors` (the logical ones the
 game may use), `ram_mb`, `os`, `gpu`, `api`, `driver` (as the graphics API
-gives it), `width`, `height`, `window`, `renderer` (`rts`, `new`), `preset`
+gives it where that holds a number, as NVIDIA's Vulkan "616.56"; else
+Windows's version of the driver, DXGI's user-mode driver version as
+"31.0.101.5186": Intel's Vulkan says only "Intel driver", Direct3D 12
+nothing), `gpu_integrated` and `shared_mb` (an integrated card, and the
+computer's memory it may use: DXGI's `SharedSystemMemory`; its own memory,
+`vram_mb`, is a mere 128 MB or so), `power` (a laptop's: `ac` plugged in,
+`battery`; none on a desktop: Windows's `GetSystemPowerStatus`), `width`, `height`, `window`, `renderer` (`rts`, `new`), `preset`
 (`low` ... `watt_burning`, `custom`), `aa` (`msaa-4`, `taa`, `taau-67`,
 `dlaa`, `dlss-quality` ...), `hdr`, `grass`, `draw_distance`; `format` (2;
 the results of 0.74 are 1, read as before), `kind` (`normal`, `full`),
@@ -486,6 +607,21 @@ Video card: NVIDIA GeForce GTX 750 Ti · Vulkan · driver 474.44
 Settings: 1920x1080 full screen · RTS renderer · preset "Medium" · MSAA 4x · draw distance 1800 m
 `openrts-bench 2 uspensk-flight 0.75.0 vulkan rts 1920x1080 preset=medium aa=msaa-4 fps=62.4 low1=41.0 low01=28.0 p50=15.80 p95=19.60 p99=23.00 cpu=12.50 gpu=10.10 load=41.5 ram=5300 vram=1800 threads=8 draws=3841 dispatches=0 top=main_pass:4.10,sun_shadows:2.20,taa:0.60 uploads=15 compiles=0 compile_ms=0 loading_frames=4`
 ```
+
+An integrated card's lines (2026-12-21; a tester's said "video memory 1.0
+of 0.1 GB" and "driver Intel driver"): the memory in use and the
+computer's memory it may use, the card marked integrated, the driver's
+version from Windows, a laptop's power:
+
+```
+Loading 52.0 s · memory at most 3.1 GB · video memory 1.0 GB in use (integrated card: the computer's memory, up to 3.9 GB of it)
+Processor: Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz (8 threads) · RAM 8 GB · Windows 10 22H2 (19045) · on battery
+Video card: Intel(R) UHD Graphics (integrated card) · D3D12 · driver 31.0.101.2111
+```
+
+and their line for a program ends ` threads=8 igpu=1 shared=3968
+power=battery route=<version>` (`igpu`, `shared` on an integrated card,
+`power` on a laptop, `route` where known, ` paused=<s>` after a pause).
 
 Without the video card's timers the passes' line says so ("The video card's
 passes not timed (no timers with this graphics API) · draw calls ...");
@@ -601,11 +737,17 @@ range, or bins that do not add up to the summary's frames, is refused;
 so is the result file itself (`openrts-bench/2`, every frame).
 
 **Deleting.** The site answers an upload with a delete key and keeps only
-its hash. The game keeps the key in the result's text file (`site`,
-`site_id`, `site_url`, `site_delete_token`); **Delete from the site** sends
-it, and the page, the JSON and the result's message in the Discord channel
-(when one was posted) are gone. Without the file the key is lost: ask in
-Discord.
+its hash. The game keeps the link in the result's text file (`site`,
+`site_id`, `site_url`) and the key apart, in `benchmark_site_keys` beside
+`benchmarks` in the game's data folder (`%LOCALAPPDATA%\openRTS`), one
+`<host>_<id>.key` file a result: result files get sent to others, and
+whoever has the key can delete the result. Never send that folder to
+anyone. **Delete from the site** sends the key, and the page, the JSON and
+the result's message in the Discord channel (when one was posted) are
+gone. A result file from another computer shows its link but no delete
+button: its key is not here. Results sent by an older game had the key in
+the text file (`site_delete_token`); opened in the launcher, it moves to
+the keys folder. Without the key's file the key is lost: ask in Discord.
 
 **Discord.** When the site has the channel's webhook (a secret of the
 site, never in the game), it posts a short message with the link for each
@@ -683,7 +825,14 @@ An id is the day and five letters or digits: `2026-12-20-k7x2q`.
 
 - Comparing results on the site side by side (the data is kept for it:
   each part's numbers in a table of their own).
-- More scenes (a cab with a long train, a big station at night).
+- More scenes (a cab with a long train). The big station at night is
+  `novokuznetsk-night` (2026-12-21).
+- The site knows no field for the route's version, an integrated card's
+  shared memory or a laptop's power: the upload leaves them out (the
+  shared memory and the battery go as notes, «Встроенная видеокарта:
+  рисует в общей памяти компьютера, до 3,9 ГБ.», «Замер от батареи:
+  Windows может замедлять ноутбук.»; the site translates them once it is
+  deployed again with `services/bench-site/src/i18n.js`).
 - A fixed resolution for the full benchmark (it measures the player's
   window as it is; the A/B run's three sizes are fixed).
 - The site: the main pass's groups are shown as passes with English names

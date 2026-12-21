@@ -60,6 +60,9 @@ public:
     void run_benchmark(std::string_view kind, int seconds, bool close_after);
     // --benchmark-seconds alone: the buttons' measures that long (checks).
     void set_benchmark_seconds(int seconds);
+    // --benchmark-scene <key>: the scene chosen ("novokuznetsk-night"; with
+    // --run-benchmark the one it runs).
+    void set_benchmark_scene(std::string_view key);
     // --benchmark-ignore-busy: a benchmark started without the check of
     // other programs on the video card (gpu_busy.hpp), or without asking.
     void set_benchmark_ignore_busy(bool on);

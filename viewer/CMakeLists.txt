@@ -38,6 +38,7 @@ add_library(openrts_viewer_core STATIC
     src/radio_call.cpp
     src/speed_post_view.cpp
     src/signal_view.cpp
+    src/missing_models.cpp
     src/track_control.cpp
     src/inspector.cpp
     src/editor_pick.cpp
@@ -71,6 +72,7 @@ add_library(openrts_viewer_core STATIC
     src/graphics_quality.cpp
     src/game_menu.cpp
     src/graphics_presets_ui.cpp
+    src/atmosphere_ui.cpp
     src/brake_settings_ui.cpp
     src/controls_help.cpp
     src/window_mode.cpp

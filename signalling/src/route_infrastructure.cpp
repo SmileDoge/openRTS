@@ -9,6 +9,7 @@
 #include <deque>
 #include <numeric>
 #include <optional>
+#include <queue>
 #include <set>
 #include <tuple>
 
@@ -146,6 +147,7 @@ struct Builder {
     std::vector<std::uint32_t> proto_of_switch; // by track node: its switch's section
     std::vector<std::uint32_t> edge_proto;      // by edge
     std::vector<std::uint32_t> node_of;         // by track node: its node, none32 not made
+    std::set<std::uint32_t> stray_switches;     // nodes of the switches outside every area (named by the nearest station)
     std::vector<std::uint32_t> edge_piece;      // by edge: the track's piece
     std::vector<std::uint32_t> node_track;      // by node: its track node, none32 a joint
 
@@ -397,6 +399,21 @@ struct Builder {
         return found;
     }
 
+    // The station whose area a switch's leg begins in.
+    [[nodiscard]] StationId leg_station(const Leg& leg) const {
+        const auto& piece = t.pieces[leg.piece];
+        return station_at(leg.piece, leg.end == 0 ? std::min(0.25, piece.length) : std::max(piece.length - 0.25, 0.0));
+    }
+
+    // A switch whose stem and one branch lie outside every area, its other branch in a station's: a
+    // park's or a siding's junction out on the line (testers 2026-12-21; derive_stations ends the
+    // park's area there). The line runs through it the straight way: a stretch's track.
+    [[nodiscard]] bool line_junction(const std::uint32_t v) const {
+        if (!is_switch[v] || !legs[v][0].ok() || !legs[v][1].ok() || !legs[v][2].ok()) return false;
+        return leg_station(legs[v][0]) == StationId::none &&
+               (leg_station(legs[v][1]) == StationId::none) != (leg_station(legs[v][2]) == StationId::none);
+    }
+
     // ---------------------------------------------------------------- the joints
 
     // The track's signals the interlocking takes, by piece.
@@ -547,7 +564,22 @@ struct Builder {
         return best ? best->name + "П" : "К" + std::to_string(tdb);
     }
 
+    // By piece: the diamonds' spans on it (the diamond, from, to); by diamond: its edges on each track.
+    std::vector<std::vector<std::tuple<std::uint32_t, double, double>>> diamond_spans;
+    std::vector<std::array<std::vector<std::uint32_t>, 2>> diamond_edges;
+
     void build_pieces() {
+        diamond_spans.assign(t.pieces.size(), {});
+        diamond_edges.assign(t.diamonds.size(), {});
+        if (opt.diamonds)
+            for (std::uint32_t di = 0; di < t.diamonds.size(); ++di) {
+                const auto& d = t.diamonds[di];
+                if (d.piece[0] >= t.pieces.size() || d.piece[1] >= t.pieces.size() || d.piece[0] == d.piece[1]) continue;
+                for (int k = 0; k < 2; ++k) {
+                    const double len = t.pieces[d.piece[k]].length;
+                    diamond_spans[d.piece[k]].emplace_back(di, std::clamp(d.from[k], 0.0, len), std::clamp(d.to[k], 0.0, len));
+                }
+            }
         node_of.assign(t.nodes.size(), none32);
         proto_of_switch.assign(t.nodes.size(), none32);
         first_last.assign(t.pieces.size(), {no_edge, no_edge});
@@ -574,6 +606,7 @@ struct Builder {
             struct Part {
                 double from, to;
                 std::uint32_t proto;
+                bool turned = false; // against the piece's way (a twist)
             };
             std::vector<Part> parts;
             for (std::size_t h = 0; h + 1 < hard.size(); ++h) {
@@ -595,9 +628,18 @@ struct Builder {
                 };
                 const bool lo_border = inside && is_border(h, true);
                 const bool hi_border = inside && is_border(h + 1, false);
+                // Between a signal and a junction out on the line, a part shorter than a switch's
+                // fouling length is the switch's, as it was inside the park's area (testers
+                // 2026-12-21: Краснодар-2's shunting signal МС 7 m before its yard's switch 9 would
+                // stand between a block of 3.7 m and the stretch, on no station, no route from it
+                // into the yard).
+                const bool junction_side = !inside && lo_sw != hi_sw && l < opt.fouling_m && (lo_sw ? hi : lo).kind == 2 &&
+                                           line_junction(lo_sw ? piece.a : piece.b);
                 // What its middle is.
                 std::optional<Proto> middle;
-                if (!inside) {
+                if (junction_side) {
+                    // none: the whole part the switch's
+                } else if (!inside) {
                     Proto m;
                     m.kind = SectionKind::block;
                     m.name = "К" + std::to_string(piece.tdb);
@@ -664,6 +706,22 @@ struct Builder {
                 const double mid = (whole.from + whole.to) / 2;
                 parts = {{whole.from, mid, whole.proto}, {mid, whole.to, whole.proto}};
             }
+            if (parts.size() > 1) {
+                parts.front().turned = twist[p][0];
+                parts.back().turned = parts.back().turned || twist[p][1];
+            }
+            // A diamond's span (RouteTrack::diamonds): the part it ends in is cut there, its section
+            // the same (diamonds() gives the span's edges to the interlocking's crossing).
+            for (const auto& [di, from, to] : diamond_spans[p])
+                for (const double cut : {from, to})
+                    for (std::size_t i = 0; i < parts.size(); ++i) {
+                        if (cut <= parts[i].from + 1.0 || cut >= parts[i].to - 1.0) continue;
+                        auto rest = parts[i];
+                        rest.from = cut;
+                        parts[i].to = cut;
+                        parts.insert(parts.begin() + static_cast<std::ptrdiff_t>(i) + 1, rest);
+                        break;
+                    }
             // The nodes along the piece and the edges between them.
             std::vector<std::uint32_t> along{hard.front().node};
             for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
@@ -677,7 +735,7 @@ struct Builder {
             auto& spans = binding.pieces[piece.tdb];
             for (std::size_t i = 0; i < parts.size(); ++i) {
                 bool forward = way[p] > 0;
-                if (parts.size() > 1 && ((i == 0 && twist[p][0]) || (i + 1 == parts.size() && twist[p][1]))) forward = !forward;
+                if (parts[i].turned) forward = !forward;
                 Edge e;
                 e.a = forward ? along[i] : along[i + 1];
                 e.b = forward ? along[i + 1] : along[i];
@@ -697,35 +755,53 @@ struct Builder {
                 spans.push_back({id, parts[i].from, parts[i].to, forward});
                 if (i == 0) first_last[p][0] = id;
                 first_last[p][1] = id;
+                const double mid = (parts[i].from + parts[i].to) / 2;
+                for (const auto& [di, from, to] : diamond_spans[p])
+                    if (mid >= from && mid <= to) diamond_edges[di][t.diamonds[di].piece[0] == p ? 0 : 1].push_back(id);
             }
         }
     }
 
     // ---------------------------------------------------------------- switches
 
-    // The station whose track is nearest to a track node, over the pieces.
+    // The station whose track is nearest to a track node, along the pieces: to the nearest point
+    // of its area, not to the first piece it has a part of (a stretch of one 15 km piece, the
+    // station's area at its far end, is no reason to name a switch at its near end after it).
     StationId nearest_station(const std::uint32_t from) const {
-        struct At {
-            double dist;
-            std::uint32_t node;
-        };
-        std::deque<At> queue{{0.0, from}};
-        std::set<std::uint32_t> seen{from};
+        using At = std::pair<double, std::uint32_t>;
+        std::priority_queue<At, std::vector<At>, std::greater<>> queue;
+        std::map<std::uint32_t, double> best{{from, 0.0}};
+        queue.push({0.0, from});
+        StationId found = StationId::none;
+        double found_at = 30000.0;
         while (!queue.empty()) {
-            const At a = queue.front();
-            queue.pop_front();
-            if (a.dist > 10000.0) continue;
-            const auto& n = t.nodes[a.node];
+            const auto [dist, node] = queue.top();
+            queue.pop();
+            if (dist >= found_at) break;
+            if (dist > best[node]) continue;
+            const auto& n = t.nodes[node];
             for (std::uint8_t k = 0; k < n.count && k < 3; ++k) {
                 const auto p = n.pieces[k];
                 if (p == no_piece || p >= t.pieces.size()) continue;
-                if (!claims[p].empty()) return claims[p].front().station;
                 const auto& piece = t.pieces[p];
-                const auto other = piece.a == a.node ? piece.b : piece.a;
-                if (seen.insert(other).second) queue.push_back({a.dist + piece.length, other});
+                const bool from_a = piece.a == node;
+                for (const auto& c : claims[p]) {
+                    const double d = dist + std::max(0.0, from_a ? c.lo : piece.length - c.hi);
+                    if (d < found_at || (d == found_at && c.station < found)) {
+                        found = c.station;
+                        found_at = d;
+                    }
+                }
+                const auto other = from_a ? piece.b : piece.a;
+                const double next = dist + piece.length;
+                if (next >= found_at) continue;
+                if (const auto it = best.find(other); it == best.end() || next < it->second) {
+                    best[other] = next;
+                    queue.push({next, other});
+                }
             }
         }
-        return StationId::none;
+        return found;
     }
 
     [[nodiscard]] std::uint32_t leg_edge(const Leg& leg) const { return leg.ok() ? first_last[leg.piece][leg.end] : no_edge; }
@@ -749,12 +825,20 @@ struct Builder {
             StationId station = StationId::none;
             for (const auto& leg : legs[v]) {
                 if (station != StationId::none) break;
-                const auto& piece = t.pieces[leg.piece];
-                station = station_at(leg.piece, leg.end == 0 ? std::min(0.25, piece.length) : std::max(piece.length - 0.25, 0.0));
+                station = leg_station(leg);
+            }
+            // A junction out on the line (line_junction): the runs of blocks are joined through it
+            // like through a switch outside every area (stretches()); it stays its park's station's.
+            if (station != StationId::none && line_junction(v)) {
+                ++report.switches_off_station;
+                stray_switches.insert(node_of[v]);
             }
             if (station == StationId::none) {
                 station = nearest_station(v);
-                if (station != StationId::none) ++report.switches_off_station;
+                if (station != StationId::none) {
+                    ++report.switches_off_station;
+                    stray_switches.insert(node_of[v]);
+                }
             }
             if (station == StationId::none) {
                 // No station within reach: a point of the track with no switch to throw.
@@ -852,6 +936,27 @@ struct Builder {
         }
     }
 
+    // ---------------------------------------------------------------- diamonds
+
+    // Each diamond crossing: its spans' edges on both tracks (build_pieces cut the tracks at their
+    // ends), for the interlocking to let one route at a time over it (Infrastructure::crossings). The
+    // sections stay as they are: joining a diamond's switches' sections would join a scissors
+    // crossover's four and a throat of slips into one, and take the parallel ways away.
+    void diamonds() {
+        if (!opt.diamonds) return;
+        for (std::uint32_t di = 0; di < t.diamonds.size(); ++di) {
+            const auto& sides = diamond_edges[di];
+            if (sides[0].empty() || sides[1].empty()) {
+                ++report.diamonds_left_out;
+                continue;
+            }
+            Crossing c;
+            c.sides = sides;
+            in.crossings.push_back(std::move(c));
+            ++report.diamonds;
+        }
+    }
+
     // ---------------------------------------------------------------- sections
 
     std::vector<SectionId> section_of_proto;
@@ -935,7 +1040,7 @@ struct Builder {
             if (s.kind == SectionKind::block || s.station == StationId::none) continue;
             in.stations[ix(s.station)].sections.push_back(id);
             if (s.kind == SectionKind::track) ++report.track_sections;
-            else ++report.switch_sections;
+            else if (s.kind == SectionKind::switch_area) ++report.switch_sections;
         }
         // A station's tracks, in the derivation's order: each its own section.
         for (std::size_t si = 0; si < in.stations.size(); ++si)
@@ -1062,7 +1167,14 @@ struct Builder {
             StationId a = StationId::none, b = StationId::none;
             std::uint32_t node_a = 0, node_b = 0;
             bool open_a = false, open_b = false; // it ends at a station's track there (not at a switch or an end)
+            bool stray_a = false, stray_b = false; // at a switch outside every area, or its section
         };
+        // The sections round the switches outside every area.
+        std::set<SectionId> stray_sections;
+        for (const auto v : stray_switches)
+            for (const auto* ways : {in.nodes[v].odd, in.nodes[v].even})
+                for (int k = 0; k < 2; ++k)
+                    if (ways[k] != no_edge) stray_sections.insert(in.edges[ways[k]].section);
         std::vector<Chain> chains;
         for (std::uint32_t e0 = 0; e0 < in.edges.size(); ++e0) {
             if (done[e0] || !is_block(e0)) continue;
@@ -1078,6 +1190,7 @@ struct Builder {
                         const auto station = in.sections[ix(in.edges[next].section)].station;
                         (dir > 0 ? c.b : c.a) = station;
                         (dir > 0 ? c.open_b : c.open_a) = true;
+                        (dir > 0 ? c.stray_b : c.stray_a) = stray_sections.contains(in.edges[next].section);
                         break;
                     }
                     if (done[next]) break;
@@ -1087,18 +1200,105 @@ struct Builder {
                     at = in.far_node(next, dir);
                 }
                 (dir > 0 ? c.node_b : c.node_a) = at;
+                if (stray_switches.contains(at)) (dir > 0 ? c.stray_b : c.stray_a) = true;
                 // A switch of a station where it ends: that station's side.
                 auto& side = dir > 0 ? c.b : c.a;
                 if (side == StationId::none && in.nodes[at].sw != SwitchId::none) side = in.switches[ix(in.nodes[at].sw)].station;
             }
             chains.push_back(std::move(c));
         }
-        // The chains between the same two stations are one stretch's tracks.
+        // The chains between the same two stations are one stretch's tracks. A chain with no train
+        // signal of its own from a switch outside every area back to that switch's station, or to
+        // another such switch, is a yard's track the route's data names no station for (testers
+        // 2026-12-20 on a newer Uspensk: «Перегон Успенская — Успенская» of 33 tracks, a new yard
+        // 6 km past the station's last track), no stretch. One on to another station or to the
+        // line's end stays: a line with a junction out on it, a siding off it.
+        const auto signalled = [&](const Chain& c) {
+            const auto at = [&](const std::uint32_t node) {
+                for (const int dir : {+1, -1})
+                    if (const auto it = signal_by_place.find(static_cast<std::uint64_t>(node) * 2 + (dir > 0 ? 1 : 0)); it != signal_by_place.end())
+                        if (in.signals[ix(it->second)].kind != SignalKind::shunt) return true;
+                return false;
+            };
+            if (at(c.node_a) || at(c.node_b)) return true;
+            for (const auto e : c.edges)
+                if (at(in.edges[e].a) || at(in.edges[e].b)) return true;
+            return false;
+        };
+        // A run of blocks into switches outside every area (a crossover out on the line, a junction
+        // the route's data names no place for) goes on through them the straight way where the run
+        // past them, or the one before, would lead back to the station they were given to: the line
+        // past them is the same stretch («Ямполь — Ямполь» 3 blocks to a crossover 3.6 km out, then
+        // «Неплюево — Ямполь» 4 more, is «Неплюево — Ямполь» of 7).
+        {
+            std::vector<std::uint32_t> chain_of(in.edges.size(), none32);
+            for (std::size_t i = 0; i < chains.size(); ++i)
+                for (const auto e : chains[i].edges) chain_of[e] = static_cast<std::uint32_t>(i);
+            // The first block edge past such switches the straight way, odd-wise from a chain's end.
+            const auto past = [&](std::uint32_t at, std::uint32_t came) -> std::uint32_t {
+                for (int guard = 0; guard < 64; ++guard) {
+                    std::uint32_t next = no_edge;
+                    if (const auto sw = in.nodes[at].sw; sw != SwitchId::none) {
+                        if (!stray_switches.contains(at)) return no_edge;
+                        const auto& s = in.switches[ix(sw)];
+                        next = came == s.stem ? s.plus : came == s.plus ? s.stem : no_edge;
+                        const auto* out = in.out(at, +1);
+                        if (next == no_edge || (out[0] != next && out[1] != next)) return no_edge;
+                    } else {
+                        next = onward(at, +1);
+                    }
+                    if (next == no_edge) return no_edge;
+                    if (is_block(next)) return next;
+                    if (!stray_sections.contains(in.edges[next].section)) return no_edge;
+                    came = next;
+                    at = in.far_node(next, +1);
+                }
+                return no_edge;
+            };
+            std::vector<bool> joined(chains.size(), false);
+            for (std::size_t i = 0; i < chains.size(); ++i) {
+                if (joined[i]) continue;
+                for (int guard = 0; guard < 16; ++guard) {
+                    auto& c = chains[i];
+                    if (!c.stray_b) break;
+                    const auto next = past(c.node_b, c.edges.back());
+                    if (next == no_edge) break;
+                    const auto j = chain_of[next];
+                    if (j == none32 || j == i || joined[j] || chains[j].edges.front() != next) break;
+                    auto& d = chains[j];
+                    if ((c.a != c.b && d.a != d.b) || !signalled(c) || !signalled(d)) break;
+                    c.edges.insert(c.edges.end(), d.edges.begin(), d.edges.end());
+                    c.b = d.b;
+                    c.node_b = d.node_b;
+                    c.open_b = d.open_b;
+                    c.stray_b = d.stray_b;
+                    joined[j] = true;
+                    ++report.chains_joined;
+                }
+            }
+            for (std::size_t i = chains.size(); i-- > 0;)
+                if (joined[i]) chains.erase(chains.begin() + static_cast<std::ptrdiff_t>(i));
+        }
         std::map<std::pair<StationId, StationId>, std::vector<std::size_t>> groups;
         for (std::size_t i = 0; i < chains.size(); ++i) {
             const auto& c = chains[i];
             if (c.a == StationId::none && c.b == StationId::none) continue;
-            groups[{c.a, c.b}].push_back(i);
+            if ((c.stray_a || c.stray_b) && (c.a == c.b || (c.stray_a && c.stray_b)) && !signalled(c)) {
+                ++report.chains_stray;
+                continue;
+            }
+            // No stretch runs from a place back to itself. A run that still does by switches outside
+            // every area at one end leads off there to a point the route names no place for: the
+            // line's end to the consoles. One so at both ends, or at neither, is a loop: no stretch.
+            auto ends = std::pair{c.a, c.b};
+            if (ends.first == ends.second) {
+                if (c.stray_a == c.stray_b) {
+                    ++report.chains_looped;
+                    continue;
+                }
+                (c.stray_a ? ends.first : ends.second) = StationId::none;
+            }
+            groups[ends].push_back(i);
         }
         const auto station_name = [&](const StationId id) { return id == StationId::none ? std::string("конец линии") : in.stations[ix(id)].name; };
         std::set<std::string> block_keys;
@@ -1108,10 +1308,41 @@ struct Builder {
             st.a = ends.first;
             st.b = ends.second;
             st.name = station_name(st.a) + " — " + station_name(st.b);
-            // Each chain's way by default: its block signals' with a name, else the entry it leads to.
+            // Each chain's way by default: its block signals' with a name, else the entries it leads
+            // to (an end where every track's entry faces the same way, a block post's, says nothing
+            // while the other end tells them apart), else the track's number in its signals' names
+            // («IН», «IIЧ», «8-II»: an odd number runs the odd way).
             struct Way {
                 std::size_t chain;
                 int dir;
+            };
+            const auto entry = [&](const std::uint32_t node, const int dir) {
+                const auto it = signal_by_place.find(static_cast<std::uint64_t>(node) * 2 + (dir > 0 ? 1 : 0));
+                if (it == signal_by_place.end()) return 0;
+                const auto& s = in.signals[ix(it->second)];
+                return s.kind == SignalKind::entry ? (s.wrong_track ? -dir : dir) : 0;
+            };
+            bool same_a = members.size() > 1, same_b = members.size() > 1;
+            for (const auto ci : members) {
+                same_a = same_a && entry(chains[ci].node_a, -1) == entry(chains[members[0]].node_a, -1);
+                same_b = same_b && entry(chains[ci].node_b, +1) == entry(chains[members[0]].node_b, +1);
+            }
+            if (same_a && same_b) same_a = same_b = false;
+            // A track's number in a signal's name: +1 odd, -1 even, 0 none.
+            const auto numeral = [](const std::string& name) {
+                const auto roman = [](const std::string_view r) {
+                    static const char* const numbers[] = {"I", "II", "III", "IV", "V", "VI"};
+                    for (int i = 0; i < 6; ++i)
+                        if (r == numbers[i]) return i + 1;
+                    return 0;
+                };
+                std::size_t n = 0;
+                while (n < name.size() && (name[n] == 'I' || name[n] == 'V')) ++n;
+                if (n > 0 && (name.compare(n, std::string::npos, "Н") == 0 || name.compare(n, std::string::npos, "Ч") == 0))
+                    if (const int v = roman(std::string_view(name).substr(0, n))) return v % 2 ? +1 : -1;
+                if (const auto dash = name.rfind('-'); dash != std::string::npos)
+                    if (const int v = roman(std::string_view(name).substr(dash + 1))) return v % 2 ? +1 : -1;
+                return 0;
             };
             std::vector<Way> ways;
             for (const auto ci : members) {
@@ -1123,14 +1354,17 @@ struct Builder {
                         if (const auto it = signal_by_place.find(static_cast<std::uint64_t>(joint) * 2 + (dir > 0 ? 1 : 0)); it != signal_by_place.end())
                             if (in.signals[ix(it->second)].kind == SignalKind::block) votes += dir;
                 }
+                if (votes == 0) votes = (same_b ? 0 : entry(c.node_b, +1)) + (same_a ? 0 : entry(c.node_a, -1));
                 if (votes == 0) {
-                    const auto entry = [&](const std::uint32_t node, const int dir) {
-                        const auto it = signal_by_place.find(static_cast<std::uint64_t>(node) * 2 + (dir > 0 ? 1 : 0));
-                        if (it == signal_by_place.end()) return 0;
-                        const auto& s = in.signals[ix(it->second)];
-                        return s.kind == SignalKind::entry ? (s.wrong_track ? -dir : dir) : 0;
+                    const auto named = [&](const std::uint32_t node) {
+                        int v = 0;
+                        for (const int dir : {+1, -1})
+                            if (const auto it = signal_by_place.find(static_cast<std::uint64_t>(node) * 2 + (dir > 0 ? 1 : 0)); it != signal_by_place.end())
+                                v += numeral(in.signals[ix(it->second)].name);
+                        return v;
                     };
-                    votes = entry(c.node_b, +1) + entry(c.node_a, -1);
+                    votes = named(c.node_a) + named(c.node_b);
+                    for (std::size_t i = 0; i + 1 < c.edges.size(); ++i) votes += named(in.edges[c.edges[i]].b);
                 }
                 ways.push_back({ci, votes < 0 ? -1 : +1});
             }
@@ -1259,11 +1493,18 @@ struct Builder {
                 st.tracks.push_back(std::move(tr));
                 ++report.stretch_tracks;
             }
-            // The station's two stretches the consoles show: the one with the most tracks each way.
+            // The station's two stretches the consoles show, each way: one to another place before one
+            // to the line's end; then the one with the most tracks.
             const auto side = [&](const StationId station, StretchId Station::* slot) {
                 if (station == StationId::none) return;
+                const auto rank = [&](const Stretch& x) { return x.a == StationId::none || x.b == StationId::none ? 0 : 1; };
                 auto& current = in.stations[ix(station)].*slot;
-                if (current == StretchId::none || in.stretches[ix(current)].tracks.size() < st.tracks.size()) current = stretch_id;
+                if (current == StretchId::none) {
+                    current = stretch_id;
+                    return;
+                }
+                const auto& now = in.stretches[ix(current)];
+                if (std::pair{rank(now), now.tracks.size()} < std::pair{rank(st), st.tracks.size()}) current = stretch_id;
             };
             in.stretches.push_back(st);
             side(st.a, &Station::right);
@@ -1334,6 +1575,7 @@ RouteBuildResult build_route(const RouteTrack& track, const RouteStations& stati
     b.find_joints();
     b.build_pieces();
     b.switches();
+    b.diamonds();
     b.sections();
     b.signals();
     b.stretches();

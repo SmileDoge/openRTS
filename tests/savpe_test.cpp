@@ -291,15 +291,25 @@ void timetable_checks() {
     const std::vector<double> along = {0.0, 2000.0, 5000.0};
     savpe_make_times(timetable, along, flat, 0.0, 0.0f);
     const auto& s = timetable.stops;
-    const double first = std::round(savpe_running_time(flat, 0.0, 2000.0, 0.0, 0.0f, savpe_strict));
-    check(s[0].arrival < 0.0 && s[0].departure == 43200.0 && s[1].arrival == 43200.0 + first && s[1].departure == s[1].arrival + 30.0 &&
+    const double first = savpe_running_time(flat, 0.0, 2000.0, 0.0, 0.0f, savpe_strict);
+    check(s[0].arrival < 0.0 && s[0].departure == 43200.0 && s[1].arrival == savpe_round_arrival(43200.0 + first) &&
+              s[1].departure == s[1].arrival + 30.0 &&
               s[2].arrival > s[1].departure && s[2].departure < 0.0,
           "the times: the start, each run and standing, no departure from the last");
     timetable.stops[1].stops = false;
     savpe_make_times(timetable, along, flat, 0.0, 0.0f);
     check(s[1].arrival < 0.0 && s[1].departure < 0.0 &&
-              s[2].arrival == 43200.0 + std::round(savpe_running_time(flat, 0.0, 5000.0, 0.0, 0.0f, savpe_strict)),
+              s[2].arrival == savpe_round_arrival(43200.0 + savpe_running_time(flat, 0.0, 5000.0, 0.0, 0.0f, savpe_strict)),
           "an unticked stop passed at speed");
+    {
+        // On 30 s: down when less than 5 s past, else up (testers 2026-12-21).
+        const double at = 14.0 * 3600.0 + 5.0 * 60.0;
+        check(savpe_round_arrival(at) == at && savpe_round_arrival(at + 3.0) == at && savpe_round_arrival(at + 4.9) == at &&
+                  savpe_round_arrival(at + 5.0) == at + 30.0 && savpe_round_arrival(at + 12.0) == at + 30.0 &&
+                  savpe_round_arrival(at + 29.6) == at + 30.0 && savpe_clock_text(savpe_round_arrival(at + 12.0)) == "14:05:30",
+              "a worked-out arrival on 30 s");
+        check(std::fmod(s[2].arrival, 30.0) == 0.0 && std::fmod(s[2].earliest, 30.0) == 0.0, "the times on 30 s");
+    }
 
     check(savpe_direction(stops) == 1, "the kilometres rise");
     check(savpe_check_number(7161, 1) == SavpeNumberCheck::fits && savpe_check_number(7162, 1) == SavpeNumberCheck::odd_wanted &&
@@ -321,9 +331,428 @@ void timetable_checks() {
     const auto matched = savpe_match_stops(back[0], changed, &missing);
     check(matched == std::vector<int>{0, -1, 2} && missing == std::vector<std::string>{"Б\tэто"},
           "a saved timetable on a changed path: the stops matched by name, the missing told");
+
+    // One station stopped at twice, told by its platforms' names since
+    // 2026-12-21: a timetable made before (both by the station's name)
+    // still matches, in order, and takes the new names.
+    {
+        SavpeTimetable before;
+        before.stops = {{.name = "Ильичёвск-I", .km = 3.12f}, {.name = "Ильичёвск-II", .km = 6.59f}, {.name = "Ильичёвск-II", .km = -1.0f}};
+        std::vector<SavpeStop> path(3);
+        path[0].name = path[0].station_name = "Ильичёвск-I";
+        path[0].km = 3.12f;
+        path[1].name = "Ильичёвск-II (парк Взлётная)";
+        path[1].station_name = "Ильичёвск-II";
+        path[1].km = 6.59f;
+        path[2].name = "Ильичёвск-II (парк Аэропорт)";
+        path[2].station_name = "Ильичёвск-II";
+        check(savpe_match_stops(before, path) == std::vector<int>{0, 1, 2}, "an old timetable: a station's two stops matched by its name, in order");
+        check(savpe_take_names(before, path) && before.stops[1].name == "Ильичёвск-II (парк Взлётная)" &&
+                  before.stops[2].name == "Ильичёвск-II (парк Аэропорт)" && !savpe_take_names(before, path),
+              "and it takes the platforms' names (once)");
+    }
     check(savpe_clock_text(12 * 3600.0 + 5 * 60.0 + 7) == "12:05:07" && savpe_parse_clock("12:05") == 43500.0 && savpe_parse_clock("25:00") < 0.0 &&
               savpe_parse_clock("12") < 0.0,
           "the clock written and read");
+}
+
+// 2026-12-20 (testers): driven by its ПУСК as the real one; its power;
+// stations by the route's base; an arrival set by hand; the key beep's codes.
+void pusk_checks() {
+    using namespace openrts::simulation;
+    using Kind = SavpeAnnouncement::Kind;
+    SavpeVoiceLine line;
+    line.next = "sled.wav";
+    line.doors = "dver.wav";
+    line.welcome = "welk.wav";
+    line.all_stops = "vsemi.wav";
+    line.terminus = "konech.wav";
+    std::vector<SavpeStop> stops(3);
+    const char* names[] = {"a.wav", "b.wav", "c.wav"};
+    for (std::size_t i = 0; i < 3; ++i) {
+        stops[i].voice = names[i];
+        stops[i].length = 200.0;
+        stops[i].km = 10.0f + static_cast<float>(i);
+    }
+    std::vector<SavpeAnnouncement> heard;
+    double place = 990.0;
+    const auto run = [&](SavpeDevice& device, const double to, const float speed, const float seconds) {
+        const float dt = 0.1f;
+        for (float t = 0.0f; t < seconds; t += dt) {
+            for (auto& a : device.update(place, speed, dt)) heard.push_back(std::move(a));
+            if (speed > 0.0f) place = (std::min)(to, place + speed * dt);
+        }
+    };
+    const auto take = [&](std::vector<SavpeAnnouncement> said) {
+        for (auto& a : said) heard.push_back(std::move(a));
+    };
+    // With its ПУСК key: nothing before the first ПУСК.
+    SavpeDevice keyed(stops, {1000.0, 3000.0, 6000.0}, &line);
+    keyed.set_keyed(true);
+    run(keyed, 990.0, 0.0f, 30.0f);
+    check(heard.empty() && !keyed.started(), "ПУСК: nothing said before the first ПУСК, standing 30 s");
+    take(keyed.go());
+    check(heard.size() == 1 && heard[0].kind == Kind::welcome && heard[0].files == std::vector<std::string>{"welk.wav", "c.wav", "vsemi.wav"} &&
+              keyed.started(),
+          "ПУСК: the first one the welcome");
+    // "Следующая" by its timer (testers 2026-12-21, the old one's logic):
+    // 15 s standing, under 15 s to the departure, no pause (ТЕСТ); any other
+    // ПУСК only starts the screen's count.
+    heard.clear();
+    const double t0 = 12.0 * 3600.0;
+    keyed.set_departures({t0 + 60.0, t0 + 240.0, -1.0});
+    keyed.set_clock(t0);
+    run(keyed, 990.0, 0.0f, 30.0f);
+    check(heard.empty(), "timer: 30 s standing, a minute to the departure: nothing yet");
+    take(keyed.go());
+    check(heard.empty(), "ПУСК at a stop: nothing said (the screen counts)");
+    keyed.set_clock(t0 + 44.0);
+    run(keyed, 990.0, 0.0f, 0.5f);
+    check(heard.empty(), "timer: 16 s to the departure, nothing yet");
+    keyed.set_clock(t0 + 46.0);
+    run(keyed, 990.0, 0.0f, 0.5f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].stop == 1 &&
+              heard[0].files == std::vector<std::string>{"sled.wav", "b.wav", "dver.wav"},
+          "timer: under 15 s to the departure: next B, doors closing");
+    heard.clear();
+    run(keyed, 990.0, 0.0f, 30.0f);
+    take(keyed.go());
+    check(heard.empty(), "timer: said once");
+    run(keyed, 2990.0, 20.0f, 120.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::arrival && heard[0].stop == 1, "arriving by the distance, as before");
+    heard.clear();
+    // Late: its departure gone by on arriving: 15 s after it stopped.
+    keyed.set_clock(t0 + 600.0);
+    run(keyed, 2990.0, 0.0f, 14.0f);
+    check(heard.empty(), "late: 14 s standing, nothing yet");
+    run(keyed, 2990.0, 0.0f, 2.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].stop == 2, "late: 15 s after it stopped: next C");
+    heard.clear();
+    run(keyed, 5990.0, 20.0f, 200.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::arrival && heard[0].stop == 2, "then C's arrival");
+
+    // ТЕСТ's pause: nothing while it is on, said once it is off; left
+    // before the time: nothing for the next on leaving, its arrival by the distance.
+    heard.clear();
+    place = 990.0;
+    SavpeDevice held(stops, {1000.0, 3000.0, 6000.0}, &line);
+    held.set_keyed(true);
+    held.set_departures({t0 + 60.0, t0 + 240.0, -1.0});
+    held.set_clock(t0 + 60.0);
+    run(held, 990.0, 0.0f, 1.0f);
+    take(held.go());
+    heard.clear();
+    held.set_paused(true);
+    run(held, 990.0, 0.0f, 30.0f);
+    check(heard.empty(), "paused (ТЕСТ): nothing past the departure time");
+    held.set_paused(false);
+    run(held, 990.0, 0.0f, 0.5f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].stop == 1, "the pause off: next B then");
+    heard.clear();
+    held.set_clock(t0 + 100.0);
+    run(held, 2990.0, 20.0f, 120.0f);
+    heard.clear();
+    run(held, 2990.0, 0.0f, 20.0f);
+    check(heard.empty(), "at B 20 s, 2 min to its departure: nothing");
+    run(held, 5990.0, 20.0f, 200.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::arrival && heard[0].stop == 2, "left B before its time: only C's arrival");
+
+    // Without a timetable (no departure): 15 s after it stopped.
+    heard.clear();
+    place = 990.0;
+    SavpeDevice untimed(stops, {1000.0, 3000.0, 6000.0}, &line);
+    untimed.set_keyed(true);
+    run(untimed, 990.0, 0.0f, 1.0f);
+    take(untimed.go());
+    heard.clear();
+    run(untimed, 990.0, 0.0f, 14.0f);
+    check(heard.empty(), "no timetable: 14 s after the first ПУСК, nothing");
+    run(untimed, 990.0, 0.0f, 2.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].stop == 1, "no timetable: 15 s on, next B");
+
+    // Without the ПУСК key: the welcome after 3 s, the next stop by the same timer.
+    heard.clear();
+    place = 990.0;
+    SavpeDevice unkeyed(stops, {1000.0, 3000.0, 6000.0}, &line);
+    unkeyed.set_departures({t0 + 60.0, t0 + 240.0, -1.0});
+    unkeyed.set_clock(t0);
+    run(unkeyed, 990.0, 0.0f, 30.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::welcome, "no ПУСК key: the welcome, the next stop waits for its time");
+    unkeyed.set_clock(t0 + 50.0);
+    run(unkeyed, 990.0, 0.0f, 0.5f);
+    check(heard.size() == 2 && heard[1].kind == Kind::departure && heard[1].stop == 1, "no ПУСК key: next B 15 s before the departure");
+
+    // The train chosen on its keys at the first stop (testers 2026-12-21:
+    // the old one welcomes then): the welcome without ПУСК; the first ПУСК
+    // then is as any; chosen while moving, none, the first ПУСК gives it.
+    heard.clear();
+    place = 990.0;
+    SavpeDevice picked(stops, {1000.0, 3000.0, 6000.0}, &line);
+    picked.set_keyed(true);
+    run(picked, 990.0, 0.0f, 5.0f);
+    check(heard.empty(), "chosen: nothing before the choice");
+    picked.chosen();
+    run(picked, 990.0, 0.0f, 1.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::welcome && picked.started() && picked.welcomed(),
+          "chosen at the first stop: the welcome, ПУСК not pressed, its timer on");
+    heard.clear();
+    picked.set_paused(true);
+    run(picked, 990.0, 0.0f, 30.0f);
+    take(picked.go());
+    check(heard.empty(), "chosen, the star lit (power on): nothing; ПУСК then: no second welcome");
+    picked.set_paused(false);
+    run(picked, 990.0, 0.0f, 0.5f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].stop == 1, "ТЕСТ takes the pause off: next B");
+    heard.clear();
+    place = 1500.0;
+    SavpeDevice rolling(stops, {1000.0, 3000.0, 6000.0}, &line);
+    rolling.set_keyed(true);
+    rolling.chosen();
+    run(rolling, 2000.0, 10.0f, 2.0f);
+    check(heard.empty() && !rolling.welcomed(), "chosen while moving between stops: no welcome");
+    take(rolling.go());
+    check(heard.size() == 1 && heard[0].kind == Kind::welcome, "then the first ПУСК: the welcome");
+
+    // ПУСК between two stops: the first one the welcome, the next nothing.
+    heard.clear();
+    place = 1500.0;
+    SavpeDevice midway(stops, {1000.0, 3000.0, 6000.0}, &line);
+    midway.set_keyed(true);
+    run(midway, 2000.0, 10.0f, 10.0f);
+    check(heard.empty(), "ПУСК: moving before the first ПУСК, nothing");
+    take(midway.go());
+    take(midway.go());
+    check(heard.size() == 1 && heard[0].kind == Kind::welcome, "ПУСК between A and B: the welcome, then nothing");
+
+    // Its power: without it nothing said, nothing thrown away (the
+    // testers' "it does not see when it is switched on").
+    heard.clear();
+    place = 990.0;
+    SavpeDevice timed(stops, {1000.0, 3000.0, 6000.0}, &line);
+    timed.set_power(false);
+    run(timed, 990.0, 0.0f, 30.0f);
+    check(heard.empty(), "power off: nothing said standing at the start");
+    timed.set_power(true);
+    run(timed, 990.0, 0.0f, 20.0f);
+    check(heard.size() == 2 && heard[0].kind == Kind::welcome && heard[1].kind == Kind::departure,
+          "power on: the welcome and the next stop then, not lost while it was off");
+    heard.clear();
+    keyed.set_power(false);
+    check(!keyed.started() && keyed.go().empty(), "power off: ПУСК does nothing, back to before the first ПУСК");
+    keyed.set_power(true);
+    take(keyed.go());
+    check(heard.empty(), "power on again at the last stop: no welcome there");
+
+    // The starting station (testers 2026-12-21: a train at Краснодар-1's
+    // platform, its head short of the stop's mark, was taken as not there):
+    // up to 1 km before the first stop's platform it is at it; from a depot
+    // further off, not.
+    heard.clear();
+    place = -6.0;
+    SavpeDevice starting(stops, {1000.0, 3000.0, 6000.0}, &line);
+    starting.set_keyed(true);
+    run(starting, -6.0, 0.0f, 5.0f);
+    take(starting.go());
+    heard.clear();
+    run(starting, -6.0, 0.0f, 16.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].stop == 1,
+          "short of the first stop's platform at the start: next B by the timer");
+    heard.clear();
+    run(starting, 2990.0, 20.0f, 200.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::arrival && heard[0].stop == 1, "then off: no arrival at A on the way out, B's");
+    heard.clear();
+    place = -500.0;
+    SavpeDevice depot(stops, {1000.0, 3000.0, 6000.0}, &line);
+    depot.set_keyed(true);
+    run(depot, -500.0, 0.0f, 5.0f);
+    take(depot.go());
+    heard.clear();
+    run(depot, -500.0, 0.0f, 30.0f);
+    check(heard.empty(), "over 1 km short of it (a depot): not at a stop, nothing");
+
+    // The screen with a ПУСК key: no way nor times before the first ПУСК.
+    openrts::simulation::SavpePanel panel("ЭД4М");
+    panel.set_keyed(true);
+    panel.set_power(true);
+    SavpePanelInputs in;
+    const double noon = 12.0 * 3600.0;
+    in.clock = noon;
+    for (int i = 0; i < 20; ++i) panel.update(0.5f, in);
+    panel.set_train(7161);
+    panel.set_stops({0.0, 1500.0, 4000.0}, {200.0, 200.0, 200.0}, {-1.0, noon + 180.0, noon + 420.0}, {noon + 60.0, noon + 210.0, -1.0});
+    in.place = 0.0;
+    panel.update(0.1f, in);
+    const auto t = [&](const std::size_t k) { return panel.texts()[k]; };
+    check(!panel.started() && t(4) == u"0" && t(8) == u"*" && t(9) == u"00:00*", "the screen before ПУСК: way 0, no times");
+    check(panel.press(SavpeKey::go) && !panel.counting(), "the first ПУСК: taken (the welcome), nothing counted");
+    panel.update(0.1f, in);
+    check(panel.started() && t(4) == u"0" && t(9) == u"01:00*", "after it: the times (standing: to the departure), no way yet");
+    check(panel.press(SavpeKey::go) && panel.counting(), "the next ПУСК at the stop: the way counted");
+    panel.update(0.1f, in);
+    check(t(4) == u"15", "the way to B, in hundreds of metres");
+    check(!panel.press(SavpeKey::f2) && !panel.press(SavpeKey::limit), "other keys are not ПУСК");
+    panel.set_power(false);
+    panel.set_power(true);
+    check(!panel.started(), "power off and on: before the first ПУСК again");
+    check(panel.paused(), "power on: ТЕСТ's star lit (the pause)");
+    // At the start short of the first stop's platform: counted to B, not to A.
+    panel.set_stops({400.0, 1500.0, 4000.0}, {100.0, 200.0, 200.0}, {-1.0, noon + 180.0, noon + 420.0}, {noon + 60.0, noon + 210.0, -1.0});
+    in.place = -6.0;
+    for (int i = 0; i < 20; ++i) panel.update(0.5f, in); // its boot after the power came again
+    check(panel.press(SavpeKey::go) && panel.press(SavpeKey::go) && panel.counting(), "short of the first stop: the way counted");
+    panel.update(0.1f, in);
+    check(t(4) == u"15", "short of the first stop at the start: the way to B");
+}
+
+void station_base_checks() {
+    using namespace openrts::simulation;
+    std::vector<SavpeStop> stops(7);
+    const char* names[] = {"Солнечная", "Матвеевская", "Очаково", "о.п. Новая", "Пл.140км.", "Суходрев", "Крёкшино"};
+    for (std::size_t i = 0; i < stops.size(); ++i) stops[i].name = names[i];
+    auto by_names = stops;
+    savpe_mark_halts(by_names, {});
+    check(by_names[0].station && by_names[1].station && !by_names[3].station && !by_names[4].station,
+          "no station base: the names' marks alone (as before)");
+    savpe_mark_halts(stops, {"Солнечная", "Очаково", "Новая", "Сухордрев", "Крекшино", "Киевская"});
+    check(stops[0].station && !stops[1].station && stops[2].station, "a platform whose station is not in the base is a halt (о.п.)");
+    check(!stops[3].station && !stops[4].station, "a name marked о.п. or пл. is a halt, in the base or not");
+    check(stops[5].station && stops[6].station, "a name one letter off the base's, or ё for е, is the same station");
+    auto timetable = savpe_new_timetable(stops);
+    check(timetable.stops[0].standing == savpe_station_standing && timetable.stops[1].standing == savpe_halt_standing,
+          "the standing follows: 60 s at a station, 30 at a halt");
+    check(savpe_halt_name("о.п. 47 км") && savpe_halt_name("пл. Победа") && !savpe_halt_name("Апрелевка"), "the halts' marks");
+}
+
+void hand_arrival_checks() {
+    using namespace openrts::simulation;
+    SavpeLimits flat;
+    flat.posts = {{0.0, 20.0f}};
+    std::vector<SavpeStop> stops(3);
+    stops[0].name = "A";
+    stops[1].name = "B";
+    stops[2].name = "C";
+    auto timetable = savpe_new_timetable(stops);
+    timetable.number = 7161;
+    timetable.start = 12.0 * 3600.0;
+    const std::vector<double> along = {0.0, 2000.0, 5000.0};
+    savpe_make_times(timetable, along, flat, 0.0, 0.0f);
+    auto& s = timetable.stops;
+    const double earliest = s[1].arrival;
+    const double run_bc = s[2].arrival - s[1].departure;
+    s[1].set_arrival = earliest + 120.0;
+    savpe_make_times(timetable, along, flat, 0.0, 0.0f);
+    check(s[1].arrival == earliest + 120.0 && s[1].departure == s[1].arrival + s[1].standing && s[2].arrival == s[1].departure + run_bc &&
+              !s[1].too_early() && s[1].earliest == earliest,
+          "an arrival set by hand: kept, the departure by the standing, the times on from there");
+    s[1].set_arrival = earliest - 60.0;
+    savpe_make_times(timetable, along, flat, 0.0, 0.0f);
+    check(s[1].arrival == earliest - 60.0 && s[1].too_early(), "one before the limits allow: kept, marked too early");
+    // Past midnight: the arrival's day the one nearest its earliest.
+    timetable.start = 23.0 * 3600.0 + 59.0 * 60.0;
+    s[1].set_arrival = 5.0 * 60.0;
+    savpe_make_times(timetable, along, flat, 0.0, 0.0f);
+    check(s[1].arrival == 86400.0 + 300.0 && s[1].arrival > s[0].departure && savpe_clock_text(s[1].arrival) == "00:05:00",
+          "an arrival after midnight: the next day");
+    const auto text = savpe_write_timetables({timetable});
+    const auto back = savpe_read_timetables(text);
+    check(text.find("arrive\t00:05:00") != std::string::npos && back.size() == 1 && back[0].stops[1].set_arrival == 300.0 &&
+              back[0].stops[0].set_arrival < 0.0 && back[0].stops[2].set_arrival < 0.0,
+          "the hand-set arrival written as an `arrive` line and read back");
+}
+
+// "Со всеми остановками, кроме" the stops a timetable leaves out (testers 2026-12-20).
+void except_checks() {
+    using namespace openrts::simulation;
+    const std::string d = "SOUND/OPENRTS/SAVPE/route/";
+    for (const char* name : {"кроме.wav", "Except.ogg", "крім.wav"}) {
+        SavpeOwnVoices own;
+        savpe_add_own_voices(own, {d + name});
+        check(own.phrases.except == d + name && own.files.empty() && !own.empty(), "«кроме» by its name");
+    }
+    SavpePhrases phrases;
+    phrases.all_stops = "vsemi.wav";
+    phrases.except = "krome.wav";
+    std::vector<SavpeStop> path(7);
+    const char* names[] = {"A", "B", "C", "D", "E", "F", "G"};
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        path[i].name = names[i];
+        path[i].voice = std::string(names[i]) + ".wav";
+        path[i].km = static_cast<float>(i);
+    }
+    auto all = savpe_all_stops_files(phrases, {});
+    check(all.files == std::vector<std::string>{"vsemi.wav"} && !all.said_alone(), "no stop left out: «со всеми остановками» alone");
+    all = savpe_all_stops_files(phrases, {path[2]});
+    check(all.files == std::vector<std::string>{"vsemi.wav", "krome.wav", "C.wav"} && !all.said_alone(), "one left out: «кроме C»");
+    all = savpe_all_stops_files(phrases, {path[1], path[3], path[4]});
+    check(all.files == std::vector<std::string>{"vsemi.wav", "krome.wav", "B.wav", "D.wav", "E.wav"}, "several left out: each named in order");
+    auto no_except = phrases;
+    no_except.except.clear();
+    all = savpe_all_stops_files(no_except, {path[2]});
+    check(all.files == std::vector<std::string>{"vsemi.wav"} && all.except_missing && all.silent.empty(),
+          "no «кроме» file: «со всеми остановками» alone, the file told missing");
+    auto silent = path[3];
+    silent.voice.clear();
+    all = savpe_all_stops_files(phrases, {path[2], silent});
+    check(all.files == std::vector<std::string>{"vsemi.wav"} && !all.except_missing && all.silent == std::vector<std::string>{"D"},
+          "a stop left out without a voice: alone, its name told");
+    auto no_all = phrases;
+    no_all.all_stops.clear();
+    all = savpe_all_stops_files(no_all, {path[2]});
+    check(all.files.empty() && !all.said_alone(), "no «со всеми остановками» file: nothing");
+
+    // Left out: unticked between the first and the last ticked stop.
+    SavpeTimetable timetable;
+    timetable.number = 7161;
+    for (const auto& s : path) timetable.stops.push_back({.name = s.name, .km = s.km});
+    for (const std::size_t i : {0u, 2u, 3u, 6u}) timetable.stops[i].stops = false; // starts at B, ends at F
+    const auto matched = savpe_match_stops(timetable, path);
+    auto out = savpe_left_out(timetable, path, matched);
+    check(out.size() == 2 && out[0].name == "C" && out[1].name == "D", "left out: C and D, not A before the start nor G after the end");
+    timetable.stops[2].stops = timetable.stops[3].stops = true;
+    check(savpe_left_out(timetable, path, savpe_match_stops(timetable, path)).empty(), "every stop between ticked: none left out");
+
+    // The welcome at the first ПУСК says them.
+    SavpeVoiceLine line;
+    line.next = "sled.wav";
+    line.doors = "dver.wav";
+    line.welcome = "welk.wav";
+    line.all_stops = "vsemi.wav";
+    auto device_phrases = savpe_line_phrases(line);
+    device_phrases.except = "krome.wav";
+    SavpeDevice device({path[1], path[4], path[5]}, {1000.0, 3000.0, 6000.0}, device_phrases);
+    device.set_left_out({path[2], path[3]});
+    device.set_keyed(true);
+    device.update(990.0, 0.0f, 0.1f);
+    const auto said = device.go();
+    check(said.size() == 1 && said[0].kind == SavpeAnnouncement::Kind::welcome &&
+              said[0].files == std::vector<std::string>{"welk.wav", "F.wav", "vsemi.wav", "krome.wav", "C.wav", "D.wav"},
+          "the welcome: «со всеми остановками, кроме C, D»");
+    SavpeDevice plain({path[1], path[4], path[5]}, {1000.0, 3000.0, 6000.0}, device_phrases);
+    plain.set_keyed(true);
+    plain.update(990.0, 0.0f, 0.1f);
+    const auto plain_said = plain.go();
+    check(plain_said.size() == 1 && plain_said[0].files == std::vector<std::string>{"welk.wav", "F.wav", "vsemi.wav"},
+          "without stops left out: as before");
+}
+
+void key_beep_checks() {
+    using namespace openrts;
+    const auto parsed = formats::parse_sound_script(R"(SIMISA@@@@@@@@@@JINX0x1t______
+Tr_SMS (
+    ScalabiltyGroup( 5
+        Streams ( 2
+            Stream ( Volume ( 2.0 ) Triggers ( 2
+                Discrete_Trigger ( 3499 PlayOneShot ( 1 File ( "SAVPE_PICK.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 3498 PlayOneShot ( 1 File ( "ITP_PICK.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+            ) )
+            Stream ( Triggers ( 1
+                Discrete_Trigger ( 2001 PlayOneShot ( 1 File ( "m/1.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+            ) )
+        )
+    )
+)
+)");
+    check(simulation::savpe_key_beep_codes(parsed) == std::vector<std::uint32_t>{3499}, "the САВПЭ's key beep code (SAVPE_PICK), not the ИТП's");
 }
 
 } // namespace
@@ -452,6 +881,9 @@ void voice_checks() {
     const auto lines = simulation::savpe_voice_lines(parsed);
     check(lines.size() == 2, "two lines");
     if (lines.size() != 2) return;
+    // 2026-12-21: the odd trains' way by the line's own trains (6001, 6003,
+    // 6007 with the km rising; 6703 rising and 6704 falling agree).
+    check(lines[0].odd_direction == 1 && lines[1].odd_direction == 1, "the odd trains' way from the line's own timetables");
     // Нара at 10.0 km: 6001 and 6003 say "nara" there, 6005 (a stop out) "latysh".
     const auto& moscow = lines[0];
     const auto nara = std::find_if(moscow.points.begin(), moscow.points.end(),
@@ -570,6 +1002,36 @@ void own_voice_checks() {
     check(device.arrival_files(0) == std::vector<std::string>{d + "Нара.wav", d + "Следующая.wav", d + "Слюдянка.wav"},
           "arriving at Нара: its name, следующая, the next");
     check(device.arrival_files(2) == std::vector<std::string>{d + "Москва-Сорт.mp3", d + "конечная.wav"}, "the last: its name, конечная");
+    {
+        // Before the last one's name and after it all (testers 2026-12-21), "конечная" left out.
+        SavpeOwnVoices ends;
+        savpe_add_own_voices(ends, {d + "Перед конечной.wav", d + "вещи.ogg"});
+        check(ends.phrases.before_terminus == d + "Перед конечной.wav" && ends.phrases.belongings == d + "вещи.ogg" && ends.files.empty() &&
+                  !ends.empty(),
+              "«перед конечной» and «вещи» by their names");
+        for (const char* name : {"before_terminus.wav", "перед кінцевою.wav"}) {
+            SavpeOwnVoices other;
+            savpe_add_own_voices(other, {d + name});
+            check(other.phrases.before_terminus == d + name, std::string("«перед конечной» as ") + name);
+        }
+        for (const char* name : {"Belongings.mp3", "речі.wav"}) {
+            SavpeOwnVoices other;
+            savpe_add_own_voices(other, {d + name});
+            check(other.phrases.belongings == d + name, std::string("«вещи» as ") + name);
+        }
+        auto ending = phrases;
+        ending.terminus.clear();
+        ending.before_terminus = ends.phrases.before_terminus;
+        ending.belongings = ends.phrases.belongings;
+        const SavpeDevice last(stops, {1000.0, 3000.0, 6000.0}, ending);
+        check(last.arrival_files(2) == std::vector<std::string>{d + "Перед конечной.wav", d + "Москва-Сорт.mp3", d + "вещи.ogg"},
+              "the last: перед конечной, its name, вещи");
+        check(last.arrival_files(0) == device.arrival_files(0), "the others as they were");
+        ending.terminus = phrases.terminus;
+        const SavpeDevice all(stops, {1000.0, 3000.0, 6000.0}, ending);
+        check(all.arrival_files(2) == std::vector<std::string>{d + "Перед конечной.wav", d + "Москва-Сорт.mp3", d + "конечная.wav", d + "вещи.ogg"},
+              "all four in order");
+    }
     check(device.welcome_files() == std::vector<std::string>{d + "Добро пожаловать.wav", d + "Москва-Сорт.mp3"}, "the welcome");
     check(savpe_voice_file_name("о.п. Новая") == "Новая.wav" && savpe_voice_file_name("Пл.140км.") == "140км.wav" &&
               savpe_voice_file_name("Москва-Сорт.") == "Москва-Сорт.wav",
@@ -577,6 +1039,182 @@ void own_voice_checks() {
     check(savpe_own_voice_folders("Kievskij_hod_RTS") ==
               std::vector<std::string>{"SOUND/OPENRTS/SAVPE", "ROUTES/Kievskij_hod_RTS/SOUND/SAVPE", "SOUND/OPENRTS/SAVPE/Kievskij_hod_RTS"},
           "the own voices' folders");
+}
+
+// A train's own recordings (testers 2026-12-21: most lines have whole
+// recordings by train number alone, "6452_Nara_Aprelevka\1.wav … 17.wav"):
+// read by its timetable in the script, fitted to a timetable's stops,
+// said by the device as they are.
+const char* const recorded_script = R"(SIMISA@@@@@@@@@@JINX0x1t______
+Tr_SMS (
+    NamedTriggersTable (
+        "MDD_INFO_R20_6452_NUMBER" 6452
+        "MDD_INFO_R20_6452_COUNT" 7
+        "MDD_INFO_R20_6452_S1_SOUND" 301
+        "MDD_INFO_R20_6452_S1_POS" 0
+        "MDD_INFO_R20_6452_S2_SOUND" 302
+        "MDD_INFO_R20_6452_S2_POS" 0
+        "MDD_INFO_R20_6452_S3_SOUND" 303
+        "MDD_INFO_R20_6452_S3_POS" 557
+        "MDD_INFO_R20_6452_S4_SOUND" 304
+        "MDD_INFO_R20_6452_S4_POS" 0
+        "MDD_INFO_R20_6452_S5_SOUND" 305
+        "MDD_INFO_R20_6452_S5_POS" 520
+        "MDD_INFO_R20_6452_S6_SOUND" 306
+        "MDD_INFO_R20_6452_S6_POS" 500
+        "MDD_INFO_R20_6452_S7_SOUND" 307
+        "MDD_INFO_R20_6452_S7_POS" 0
+        "MDD_INFO_R37_6753_NUMBER" 6753
+        "MDD_INFO_R37_6753_COUNT" 2
+        "MDD_INFO_R37_6753_WEL_SOUND" 400
+        "MDD_INFO_R37_6753_S1_SOUND" 401
+        "MDD_INFO_R37_6753_S1_POS" 0
+        "MDD_INFO_R37_6753_S2_SOUND" 402
+        "MDD_INFO_R37_6753_S2_POS" 14301
+        "MDD_INFO_R20_6001_NUMBER" 6001
+        "MDD_INFO_R20_6001_COUNT" 2
+        "MDD_INFO_R20_6001_S1_SOUND" 501
+        "MDD_INFO_R20_6001_S1_POS" 0
+        "MDD_INFO_R20_6001_S2_SOUND" 502
+        "MDD_INFO_R20_6001_S2_POS" 557
+    )
+    ScalabiltyGroup( 5
+        Streams ( 1
+            Stream ( Triggers ( 12
+                Discrete_Trigger ( 301 PlayOneShot ( 1 File ( "t/6452_n_a/1.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 302 PlayOneShot ( 1 File ( "t/6452_n_a/2.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 303 PlayOneShot ( 1 File ( "t/6452_n_a/3.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 304 PlayOneShot ( 1 File ( "t/6452_n_a/4.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 305 PlayOneShot ( 1 File ( "t/6452_n_a/5.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 306 PlayOneShot ( 1 File ( "t/6452_n_a/6.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 307 PlayOneShot ( 1 File ( "t/6452_n_a/7.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 400 PlayOneShot ( 1 File ( "u\b_n\1.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 401 PlayOneShot ( 1 File ( "u\b_n\2.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 402 PlayOneShot ( 1 File ( "u\b_n\3.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 501 PlayOneShot ( 3 File ( "m/sled.wav" -1 ) File ( "m/zosim.wav" -1 ) File ( "m/dver.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                Discrete_Trigger ( 502 PlayOneShot ( 1 File ( "m/zosim.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+            ) )
+        )
+    )
+)
+)";
+
+void recording_checks() {
+    using namespace openrts;
+    using namespace openrts::simulation;
+    using Kind = SavpeAnnouncement::Kind;
+    using Files = std::vector<std::string>;
+    const auto parsed = formats::parse_sound_script(recorded_script);
+    check(parsed.ok(), "the recordings' script parses");
+    const auto recordings = savpe_train_recordings(parsed);
+    check(recordings.size() == 3, "three trains with a stop each at least");
+    if (recordings.size() != 3) return;
+    const auto& parts = recordings[0];
+    const auto& own = recordings[1];
+    const auto& express = recordings[2];
+    check(parts.number == 6001 && !parts.whole, "a train made of parts is not one of recordings");
+    check(own.number == 6452 && own.route == 20 && own.whole, "6452: whole recordings");
+    check(own.welcome == Files{"t/6452_n_a/1.wav"}, "no _WEL_SOUND: the first of the leaving entries before its first stop is the welcome");
+    check(own.stops.size() == 2 && std::abs(own.stops[0].km - 55.7f) < 0.01f && own.stops[0].approach == Files{"t/6452_n_a/2.wav"} &&
+              own.stops[0].arrival == Files{"t/6452_n_a/3.wav"},
+          "its first stop: leaving the start, arriving at 55.7 km");
+    check(own.stops.size() == 2 && std::abs(own.stops[1].km - 50.0f) < 0.01f && own.stops[1].approach == Files{"t/6452_n_a/4.wav"} &&
+              own.stops[1].arrival == Files{"t/6452_n_a/5.wav", "t/6452_n_a/6.wav"},
+          "two arrivals in a row: the one on the way said with the stop's, first; the stop at the last one's km; a leaving after the last stop dropped");
+    check(own.folder() == "t/6452_n_a", "its folder");
+    check(express.number == 6753 && express.route == 37 && express.whole && express.welcome == Files{"u\\b_n\\1.wav"} &&
+              express.stops.size() == 1 && std::abs(express.stops[0].km - 1430.1f) < 0.01f && express.folder() == "u\\b_n",
+          "_WEL_SOUND the welcome; backslashes kept");
+
+    // The path: A (the start, 58.2 km), B, D (a halt 6452 passes), C, E (after its end); km falling.
+    std::vector<SavpeStop> path(5);
+    const char* names[] = {"A", "B", "D", "C", "E"};
+    const float kms[] = {58.2f, 55.43f, 53.0f, 49.76f, 47.6f};
+    const std::vector<double> along = {1000.0, 3800.0, 6200.0, 9500.0, 11600.0};
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        path[i].name = names[i];
+        path[i].km = kms[i];
+        path[i].length = 200.0;
+        path[i].voice = std::string(names[i]) + ".wav";
+    }
+    const std::vector<std::uint8_t> timetable = {1, 1, 0, 1, 0};
+    auto fit = savpe_fit_recording(own, path, along, timetable);
+    check(fit.fits() && fit.at == std::vector<int>{-1, 0, -1, 1, -1} && fit.no_platform == 0,
+          "6452's timetable A, B, C (D passed, E after its end): its recordings fit");
+    fit = savpe_fit_recording(own, path, along, {1, 1, 1, 1, 0});
+    check(!fit.fits() && fit.way && fit.unrecorded == Files{"D"}, "the timetable stops at D, the recordings do not: no fit, told");
+    fit = savpe_fit_recording(own, path, along, {1, 1, 1, 1, 1});
+    check(!fit.fits() && !fit.way, "the path's stops without a timetable, on to E: they end before it, another way");
+    fit = savpe_fit_recording(own, path, along, {0, 1, 0, 1, 0});
+    check(!fit.fits() && !fit.way, "a timetable from B: the recordings start before it");
+    auto unknown = path;
+    unknown[3].km = -1.0f;
+    fit = savpe_fit_recording(own, unknown, along, timetable);
+    check(fit.fits() && fit.at[3] == 1, "a stop without a km: from its neighbours' by the metres along");
+    auto backwards = path;
+    std::reverse(backwards.begin(), backwards.end());
+    std::vector<double> back_along;
+    for (const auto a : along) back_along.insert(back_along.begin(), 12600.0 - a);
+    fit = savpe_fit_recording(own, backwards, back_along, {0, 1, 0, 1, 1});
+    check(!fit.fits() && !fit.way, "the other way: no fit");
+    auto halfway = own;
+    halfway.stops.insert(halfway.stops.begin() + 1, SavpeRecordedStop{.km = 51.5f, .approach = {"x.wav"}, .arrival = {"y.wav"}});
+    fit = savpe_fit_recording(halfway, path, along, timetable);
+    check(fit.fits() && fit.no_platform == 1, "a recorded stop with no platform on the path: let be, counted");
+    {
+        // A line's km count changing on the way (Новокузнецк's: 386.5 km of
+        // one line, then 11.4 km of the next): their way by most of their steps.
+        std::vector<SavpeStop> two_lines(5);
+        const char* line_names[] = {"N", "V", "L", "K", "M"};
+        const float line_kms[] = {0.5f, 386.5f, 11.4f, 13.3f, 16.0f};
+        for (std::size_t i = 0; i < two_lines.size(); ++i) {
+            two_lines[i].name = line_names[i];
+            two_lines[i].km = line_kms[i];
+        }
+        SavpeTrainRecording across;
+        across.whole = true;
+        for (const float k : {386.5f, 11.4f, 13.3f, 16.0f}) across.stops.push_back(SavpeRecordedStop{.km = k, .approach = {"a.wav"}, .arrival = {"b.wav"}});
+        const auto line_fit = savpe_fit_recording(across, two_lines, {0.0, 2000.0, 4000.0, 6000.0, 9000.0}, {1, 1, 1, 1, 1});
+        check(line_fit.fits() && line_fit.at == std::vector<int>{-1, 0, 1, 2, 3}, "the km count changing on the way: placed all the same");
+    }
+
+    // Said as recorded: the welcome alone, leaving and arriving whole.
+    fit = savpe_fit_recording(own, path, along, timetable);
+    savpe_apply_recording(path, own, fit);
+    check(path[1].voice.empty() && path[1].approach == Files{"t/6452_n_a/2.wav"} && path[3].arrival == Files{"t/6452_n_a/5.wav", "t/6452_n_a/6.wav"} &&
+              path[2].voice == "D.wav",
+          "the stops placed take the recordings, the others keep theirs");
+    std::vector<SavpeStop> kept = {path[0], path[1], path[3]};
+    SavpePhrases phrases;
+    phrases.welcome = "welk.wav";
+    phrases.all_stops = "vsemi.wav";
+    phrases.welcome_whole = own.welcome;
+    SavpeDevice device(kept, {1000.0, 3800.0, 9500.0}, phrases);
+    device.set_keyed(true);
+    std::vector<SavpeAnnouncement> heard;
+    double place = 990.0;
+    const auto run = [&](const double to, const float speed, const float seconds) {
+        for (float t = 0.0f; t < seconds; t += 0.1f) {
+            for (auto& a : device.update(place, speed, 0.1f)) heard.push_back(std::move(a));
+            if (speed > 0.0f) place = (std::min)(to, place + speed * 0.1);
+        }
+    };
+    run(990.0, 0.0f, 5.0f);
+    for (auto& a : device.go()) heard.push_back(std::move(a));
+    check(heard.size() == 1 && heard[0].kind == Kind::welcome && heard[0].files == Files{"t/6452_n_a/1.wav"},
+          "the first ПУСК: the train's own welcome alone");
+    heard.clear();
+    run(990.0, 0.0f, 16.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].files == Files{"t/6452_n_a/2.wav"}, "at A by the timer: its recording leaving A");
+    heard.clear();
+    run(3790.0, 20.0f, 200.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::arrival && heard[0].files == Files{"t/6452_n_a/3.wav"}, "arriving at B: its recording");
+    heard.clear();
+    run(3790.0, 0.0f, 16.0f);
+    run(9490.0, 20.0f, 400.0f);
+    check(heard.size() == 2 && heard[0].files == Files{"t/6452_n_a/4.wav"} && heard[1].kind == Kind::arrival &&
+              heard[1].files == Files{"t/6452_n_a/5.wav", "t/6452_n_a/6.wav"},
+          "leaving B for C, D passed: B's leaving recording; at C the one on the way, then C's");
 }
 
 int main() {
@@ -623,8 +1261,14 @@ int main() {
     panel_checks();
     itp_checks();
     timetable_checks();
+    pusk_checks();
+    station_base_checks();
+    hand_arrival_checks();
+    key_beep_checks();
+    except_checks();
     voice_checks();
     own_voice_checks();
+    recording_checks();
     if (failures == 0) std::cout << "savpe: ok" << std::endl;
     return failures == 0 ? 0 : 1;
 }

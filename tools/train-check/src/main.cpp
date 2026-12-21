@@ -30,6 +30,7 @@
 #include <openrts/simulation/stock_rules.hpp>
 #include <openrts/simulation/adhesion.hpp>
 #include <openrts/simulation/brake_shoes.hpp>
+#include <openrts/simulation/pneumatic_devices.hpp>
 #include <openrts/simulation/train.hpp>
 
 namespace openrts {
@@ -157,6 +158,16 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
     const auto i_ii_flag = std::find(args.begin(), args.end(), "--i-ii");
     const bool i_ii = i_ii_flag != args.end();
     if (i_ii) args.erase(i_ii_flag);
+    // --relay-watch <s> (with --physical): charged in II 15 min, then II held
+    // so long, then a step of 0.5 by the УР and IV held so long: the 395's
+    // equalising piston step by step, the УР, the pipe at the engine, the
+    // supply and exhaust valves (a tester 2026-12-20: the piston waits for
+    // the pipe to fall 0.1-0.2, then evens it with a jump).
+    float relay_watch = 0.0f;
+    if (const auto flag = std::find(args.begin(), args.end(), "--relay-watch"); flag != args.end() && flag + 1 != args.end()) {
+        relay_watch = static_cast<float>(std::atof((flag + 1)->c_str()));
+        args.erase(flag, flag + 2);
+    }
     // --step-profile: the service step's wagons' cylinders along the train
     // (seven of them, head to tail) at 5, 10, 20 and 60 s; --step-iv: the
     // handle in IV after V instead of III (testers 2026-12-18: the head
@@ -220,6 +231,15 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         length += car.definition->length;
         mass += car.definition->mass;
     }
+    // The physical air's device data as the game reads it
+    // (TRAINS/OPENRTS/PNEUMATICS, a --mount folder's too).
+    if (physical) {
+        auto devices = simulation::load_device_data(vfs);
+        for (const auto& issue : devices.issues)
+            std::fprintf(stderr, "%s:%d:%d: %s\n", issue.file.c_str(), issue.line, issue.column, issue.detail.c_str());
+        if (!devices.changed.empty()) std::printf("device data: %zu values changed\n", devices.changed.size());
+        simulation::set_device_data(devices.set);
+    }
     auto network = simulation::straight_test_track(length + 2000.0);
     simulation::Train train(cars);
     if (realistic) train.set_brake_model(simulation::BrakeModel::realistic);
@@ -272,6 +292,58 @@ int charge_test(const core::Vfs& vfs, std::vector<std::string> args) {
         const auto& c = train.cars()[k];
         train.set_air(k, {.pipe = 0.0f, .charging_pipe = 0.0f, .cylinder = 0.0f, .auxiliary = 0.0f, .control = 0.0f,
                           .main_reservoir = c.main_reservoir});
+    }
+    if (relay_watch > 0.0f) {
+        driver->brake = simulation::DriverHandles::BrakeHandle::running;
+        for (int k = 0; k < static_cast<int>(900.0 / simulation::train_step); ++k) train.step();
+        const auto watch = [&](const char* what) {
+            std::printf("%s\n      s     УР   pipe0  pipe1  piston mm  speed mm/s  supply %%  l/min  exhaust %%  l/min\n", what);
+            int openings = 0, steps = 0, moving_steps = 0;
+            bool was_open = false;
+            float least = 99.0f, most = 0.0f, gap = 0.0f;
+            for (double t = 0.0; t < relay_watch; t += simulation::train_step) {
+                train.step();
+                const auto air = train.inspect_air(0);
+                if (!air) {
+                    std::printf("  no air of parts at the engine\n");
+                    return;
+                }
+                const simulation::AirPiston* piston = nullptr;
+                const simulation::AirLink *supply = nullptr, *exhaust = nullptr;
+                for (const auto& p : air->pistons)
+                    if (std::string(p.name).rfind("relay's equalising", 0) == 0) piston = &p;
+                for (const auto& l : air->links) {
+                    if (std::string(l.name) == "relay's supply valve") supply = &l;
+                    if (std::string(l.name) == "relay's exhaust valve") exhaust = &l;
+                }
+                const auto& c = train.cars();
+                const float p0 = c[0].pipe, p1 = c.size() > 1 ? c[1].pipe : p0;
+                least = (std::min)(least, p0);
+                most = (std::max)(most, p0);
+                gap = (std::max)(gap, driver->equalising - p0);
+                const bool open = supply && supply->opening > 0.0f;
+                if (open && !was_open) ++openings;
+                was_open = open;
+                ++steps;
+                if (piston && piston->moving) ++moving_steps;
+                // Every second, and every step the piston moves.
+                if ((piston && piston->moving) || std::fmod(t + 1e-6, 1.0) < simulation::train_step) {
+                    std::printf("  %5.2f  %.3f  %.3f  %.3f  %8.3f  %10.2f  %8.1f  %5.0f  %9.1f  %5.0f\n", t, driver->equalising, p0, p1,
+                                piston ? piston->position : 0.0f, piston ? piston->speed : 0.0f, supply ? supply->opening * 100.0f : 0.0f,
+                                supply ? supply->flow : 0.0f, exhaust ? exhaust->opening * 100.0f : 0.0f, exhaust ? exhaust->flow : 0.0f);
+                }
+            }
+            std::printf("  the supply valve opened %d times in %.0f s; the piston moving %d of %d steps; the pipe at the engine "
+                        "%.3f..%.3f, at most %.3f under the УР\n",
+                        openings, relay_watch, moving_steps, steps, least, most, gap);
+        };
+        watch("II held:");
+        const float charged = driver->equalising;
+        driver->brake = simulation::DriverHandles::BrakeHandle::service;
+        while (driver->equalising > charged - 0.5f) train.step();
+        driver->brake = simulation::DriverHandles::BrakeHandle::lap_feed;
+        watch("a step of 0.5, IV held:");
+        return 0;
     }
     if (release_i > 0.0f) {
         driver->brake = simulation::DriverHandles::BrakeHandle::running;

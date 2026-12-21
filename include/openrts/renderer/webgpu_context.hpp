@@ -15,8 +15,9 @@ namespace openrts::renderer {
 
 struct WgpuDeviceContextResult;
 
-// The graphics API wgpu draws through. automatic: wgpu's own choice (on
-// Windows Vulkan, else DirectX 12).
+// The graphics API wgpu draws through. automatic: Vulkan, else DirectX 12,
+// else OpenGL; on Intel's integrated graphics DirectX 12 first
+// (video_memory.hpp's automatic_prefers_d3d12).
 enum class GraphicsBackend { automatic, vulkan, d3d12, opengl };
 
 // The WebGPU errors of the calls made on this thread since it was made

@@ -870,9 +870,11 @@ struct TerrainRenderer::Impl {
     std::map<TileKey, GpuTile> tiles;
     std::map<TileKey, std::future<TileJob>> tile_jobs;
     // openRTS's own tiles (made at the first one), the tiles the editor
-    // gave (kept till reload_tile), the eye in the render space.
+    // gave (kept till reload_tile, also while the eye is away: drawn again
+    // from here when it comes back; none for a tile given as none), the eye
+    // in the render space.
     std::unique_ptr<detail::CdlodTerrain> cdlod;
-    std::set<TileKey> given_tiles;
+    std::map<TileKey, std::shared_ptr<const assets::TerrainTile>> given_tiles;
     // Own tiles shown on this route: its MSTS tiles drawn as own too (read_tile).
     bool msts_as_own = false;
     std::set<TileKey> reload_tiles;
@@ -2012,8 +2014,18 @@ void TerrainRenderer::update(const formats::RoutePosition& camera) {
         it = impl.reload_tiles.erase(it);
     }
     for (const auto& key : wanted) {
-        if (impl.tile_jobs.size() >= max_concurrent_tile_jobs) break;
         if (impl.tiles.contains(key) || impl.tile_jobs.contains(key) || impl.failed_tiles.contains(key)) continue;
+        // The editor's tile (the eye away meanwhile): its own again, not the route's.
+        if (const auto given = impl.given_tiles.find(key); given != impl.given_tiles.end()) {
+            if (given->second) {
+                auto mesh = build_own_tile_mesh(*given->second);
+                impl.upload(TileJob{.mesh = std::move(mesh), .own = given->second});
+            } else {
+                impl.failed_tiles[key] = true;
+            }
+            continue;
+        }
+        if (impl.tile_jobs.size() >= max_concurrent_tile_jobs) break;
         start(key);
     }
 
@@ -2024,7 +2036,6 @@ void TerrainRenderer::update(const formats::RoutePosition& camera) {
             Impl::release_tile(it->second);
             impl.grass.remove_tile(it->first.first, it->first.second);
             if (impl.cdlod) impl.cdlod->remove_tile(it->first);
-            impl.given_tiles.erase(it->first);
             it = impl.tiles.erase(it);
         } else {
             ++it;
@@ -2614,8 +2625,9 @@ void TerrainRenderer::set_own_tile(std::shared_ptr<const assets::TerrainTile> ti
     if (!impl_ || !tile) return;
     auto& impl = *impl_;
     const TileKey key{tile->tile_x, tile->tile_z};
-    impl.given_tiles.insert(key);
+    impl.given_tiles[key] = tile;
     impl.reload_tiles.erase(key);
+    impl.failed_tiles.erase(key);
     auto mesh = build_own_tile_mesh(*tile);
     impl.upload(TileJob{.mesh = std::move(mesh), .own = std::move(tile)});
 }
@@ -2629,7 +2641,7 @@ void TerrainRenderer::update_own_heights(std::shared_ptr<const assets::TerrainTi
         set_own_tile(std::move(tile));
         return;
     }
-    impl.given_tiles.insert(key);
+    impl.given_tiles[key] = tile;
     impl.cdlod->update_heights(std::move(tile), row0, column0, rows, columns);
     // The rays' mesh, the grass and the water follow when the edit ends
     // (set_own_tile): a stroke sends only its heights.
@@ -2644,8 +2656,24 @@ void TerrainRenderer::update_own_cells(std::shared_ptr<const assets::TerrainTile
         set_own_tile(std::move(tile));
         return;
     }
-    impl.given_tiles.insert(key);
+    impl.given_tiles[key] = tile;
     impl.cdlod->update_cells(std::move(tile), row0, column0, rows, columns);
+}
+
+void TerrainRenderer::set_no_tile(const std::int32_t tile_x, const std::int32_t tile_z) {
+    if (!impl_) return;
+    auto& impl = *impl_;
+    const TileKey key{tile_x, tile_z};
+    // Given (as none): not read from the route till reload_tile.
+    impl.given_tiles[key] = nullptr;
+    impl.reload_tiles.erase(key);
+    impl.failed_tiles[key] = true;
+    if (const auto old = impl.tiles.find(key); old != impl.tiles.end()) {
+        Impl::release_tile(old->second);
+        impl.tiles.erase(old);
+        impl.grass.remove_tile(tile_x, tile_z);
+    }
+    if (impl.cdlod) impl.cdlod->remove_tile(key);
 }
 
 void TerrainRenderer::reload_tile(const std::int32_t tile_x, const std::int32_t tile_z) {
@@ -2670,8 +2698,12 @@ void TerrainRenderer::notify_changes(const std::span<const core::VirtualPath> ch
             continue;
         }
         // An MSTS tile's files: the tile under an own one comes back when
-        // that is deleted (TILES's names are not by tile number: all read again).
-        for (const auto& [key, _] : impl_->tiles) reload_tile(key.first, key.second);
+        // that is deleted (TILES's names are not by tile number: all read
+        // again, the editor's given ones too: it gives its unsaved again).
+        std::vector<TileKey> keys;
+        for (const auto& [key, _] : impl_->tiles) keys.push_back(key);
+        for (const auto& [key, _] : impl_->given_tiles) keys.push_back(key);
+        for (const auto& key : keys) reload_tile(key.first, key.second);
         break;
     }
 }

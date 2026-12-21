@@ -2,7 +2,9 @@
 // laid along a node (the same every time, nothing at the ends, millimetres),
 // cars of one kind not swaying in step, a curve leaning the body outwards,
 // a joint's knock dying away, a turned car's motion.
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -51,6 +53,52 @@ int main() {
         const auto bogie = bogie_irregularity(7, 3000.0, 1234.5, 2.4);
         check(std::abs(bogie.vertical) <= std::abs(a.vertical) + 0.003f, "a bogie rides over the short waves");
         check(joint_depth(3, 5.0) == joint_depth(3, 5.0) && joint_depth(3, 5.0) > 0.001f && joint_depth(3, 5.0) < 0.004f, "a joint's dip");
+        // The waves kept per node (2026-12-21) give what working them out at
+        // each call gave, to the last bit, also after another node took
+        // their place in the table (7, 71 and 135 share one).
+        const auto reference = [](const std::uint32_t node, const double length, const double offset, const double wheelbase) {
+            constexpr double pi = 3.14159265358979323846;
+            std::uint64_t state = (static_cast<std::uint64_t>(node) << 20) ^ 0x7A11E5ull;
+            const auto unit = [&] {
+                std::uint64_t z = (state += 0x9E3779B97F4A7C15ull);
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+                return static_cast<double>((z ^ (z >> 31)) >> 11) * (1.0 / 9007199254740992.0);
+            };
+            const auto channel = [&](const double rms, const double shortest, const double longest) {
+                double sum = 0.0, power = 0.0;
+                for (int k = 0; k < 5; ++k) {
+                    const double wavelength = shortest * std::pow(longest / shortest, (k + unit()) / 5);
+                    const double phase = 2.0 * pi * unit();
+                    const double weight = std::pow(wavelength / longest, 0.6);
+                    const double x = pi * wheelbase / wavelength;
+                    const double average = x > 1e-6 ? std::sin(x) / x : 1.0;
+                    sum += weight * average * std::sin(2.0 * pi * offset / wavelength + phase);
+                    power += weight * weight * 0.5;
+                }
+                return power > 0.0 ? rms * sum / std::sqrt(power) : 0.0;
+            };
+            TrackIrregularity out;
+            const double edge = (std::min)(offset, length - offset);
+            if (!(edge > 0.0)) return out;
+            double fade = (std::min)(edge / 12.0, 1.0);
+            fade = fade * fade * (3.0 - 2.0 * fade);
+            static_cast<void>(unit());
+            out.vertical = static_cast<float>(channel(0.0025, 6.0, 40.0) * fade);
+            out.lateral = static_cast<float>(channel(0.0025, 8.0, 50.0) * fade);
+            out.cross_level = static_cast<float>(channel(0.0015, 6.0, 35.0) * fade / 1.5);
+            return out;
+        };
+        bool same = true;
+        for (int round = 0; round < 2; ++round)
+            for (const std::uint32_t node : {7u, 71u, 135u, 8u})
+                for (const double wheelbase : {0.0, 2.4})
+                    for (const double offset : {5.0, 333.3, 1234.5}) {
+                        const auto kept = bogie_irregularity(node, 3000.0, offset, wheelbase);
+                        const auto worked = reference(node, 3000.0, offset, wheelbase);
+                        same = same && kept.vertical == worked.vertical && kept.lateral == worked.lateral && kept.cross_level == worked.cross_level;
+                    }
+        check(same, "the waves kept per node: the same to the last bit, also after another node took their place");
     }
 
     formats::WagonDefinition wagon;

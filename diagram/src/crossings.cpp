@@ -158,14 +158,18 @@ void count_crossings(const Work& w, Report& report) {
         if (real.contains(p)) ++report.kept_crossings;
         else ++report.extra_crossings;
     }
+    // A double slip's two curves meet at its centre, drawn so.
+    std::erase_if(touching, [&](const auto& p) { return w.edges[p.first].slip_curve && w.edges[p.second].slip_curve; });
     report.overlaps = by_run(touching).size();
+    std::set<std::uint32_t> slip_switches; // their ways leave them along the slip's X
+    for (const auto& sp : w.slips) slip_switches.insert({sp.lw, sp.le, sp.dw, sp.de});
     // A switch whose ways leave it the same way.
     const auto lines = drawn_edges(w);
     std::size_t bad = 0;
     report.bad_switch_numbers.clear();
     for (std::uint32_t v = 0; v < w.nodes.size(); ++v) {
         const auto& n = w.nodes[v];
-        if (n.kind != Node::Kind::switch_) continue;
+        if (n.kind != Node::Kind::switch_ || slip_switches.contains(v)) continue;
         const auto first = [&](const std::uint32_t e) -> std::array<double, 2> {
             if (e == none) return {0.0, 0.0};
             const auto& pts = lines[e].points;

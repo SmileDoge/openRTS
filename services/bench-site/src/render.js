@@ -3,6 +3,7 @@
 
 import { esc, scriptJson } from './html.js';
 import { chartSvg, chartLegend, chartTable, chartData, CHART_SCRIPT } from './chart.js';
+import { outOfFocusNoted } from './i18n.js';
 
 const STYLE = `
 :root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--text:#191919;--text2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.10);--link:#303f9f;--accent:#3f51b5;--s1:#257de0;--s2:#f47230;--s3:#00b894}
@@ -156,7 +157,7 @@ function partBlock(tr, page, s, index, full) {
     else html += '<section class="card">';
     html += tiles(tr, sm);
     if (b) html += `<p class="bound"><strong>${esc(t(b === 'gpu' ? 'boundGpu' : 'boundCpu'))}</strong> <span class="note">(${esc(t('boundNote'))})</span></p>`;
-    if (sm.background_s >= 1) html += `<p class="bound">${esc(t('background', num(sm.background_s)))}</p>`;
+    if (sm.background_s >= 1 && !outOfFocusNoted(s.notes)) html += `<p class="bound">${esc(t('background', num(sm.background_s)))}</p>`;
     for (const note of s.notes) html += `<p class="bound">${esc(tr.note(note))}</p>`;
     // The full benchmark's part: its graph in the same card (the parts one
     // under the other, each its own scale), the details folded.

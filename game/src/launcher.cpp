@@ -51,6 +51,8 @@
 #include "frame_limiter.hpp"
 #include "brake_settings_ui.hpp"
 #include "graphics_presets_ui.hpp"
+#include "atmosphere_ui.hpp"
+#include "graphics_quality.hpp"
 #include "sound_extras_ui.hpp"
 #include "sound_mixer.hpp"
 #include "graphics_settings.hpp"
@@ -848,8 +850,9 @@ struct Launcher::State {
     // of its own (the menu keeps drawing); poll_site() takes the answer.
     void start_site_job(const bool deleting) {
         if (bench_job || bench_chosen < 0 || bench_chosen >= static_cast<int>(bench_files.size())) return;
-        // One upload a result: its key would be lost by a second.
-        if (deleting != bench_upload.has_value()) return;
+        // One upload a result: its key would be lost by a second. A delete
+        // needs the key on this computer.
+        if (deleting != bench_upload.has_value() || (deleting && bench_upload->delete_token.empty())) return;
         auto job = std::make_unique<SiteJob>();
         job->deleting = deleting;
         job->file = bench_files[static_cast<std::size_t>(bench_chosen)];
@@ -879,10 +882,14 @@ struct Launcher::State {
                 show_bench_result();
             }
             const bool ab = !deleting && bench_shown && bench_shown->ab;
-            if (bench_files.empty() || deleting != bench_upload.has_value() || ab) {
+            const bool stopped = !deleting && bench_shown && bench_shown->interrupted;
+            const bool keyless = deleting && bench_upload && bench_upload->delete_token.empty();
+            if (bench_files.empty() || deleting != bench_upload.has_value() || ab || stopped || keyless) {
                 std::fprintf(stderr, "benchmark site: %s\n",
                              bench_files.empty() ? "no result to send"
                              : ab            ? "the newest result is an A/B run: the site does not take those"
+                             : stopped       ? "the newest result is a run stopped before its end: the site does not take those"
+                             : keyless       ? "the newest result's delete key is not on this computer"
                              : deleting      ? "the newest result is not on the site"
                                              : "the newest result is on the site already");
                 if (bench_site_close) quit = true;
@@ -1116,7 +1123,9 @@ struct Launcher::State {
         }
         if (graphics.msaa != 4) args.insert(args.end(), {"--msaa", std::to_string(graphics.msaa)});
         if (!vsync) args.push_back("--no-vsync");
-        if (graphics.experimental) args.push_back("--experimental");
+        // The new renderer as the default the player never changed: the game
+        // leaves it off on graphics built into the processor.
+        if (graphics.experimental) args.push_back(viewer::renderer_chosen() ? "--experimental" : "--experimental-auto");
         if (graphics.hdr) args.push_back("--hdr");
         // HDR output and VR: not in the editor (its panels are drawn in SDR).
         if (graphics.hdr && graphics.hdr_output && !editor)
@@ -1143,15 +1152,35 @@ struct Launcher::State {
         case NetStep::failed: break;
         }
         if (net_reason == "unreachable") return trf("The server %s does not answer: check the address and the port.", net_address.c_str());
+        if (net_reason == "no-answer") return tr("The server does not answer, try again.");
         if (net_reason == "refused") {
             if (net_detail == "nick") return trf("The nick %s is in use on the server: choose another.", net_nick.c_str());
             if (net_detail == "full") return tr("The server takes no new players: all its places are taken, or it lets nobody new in.");
             if (net_detail == "version") return tr("The server speaks another protocol version (RTS's is 101).");
+            if (net_detail == "revision") return tr("The server speaks another revision of openRTS's protocol: the game or the server needs an update.");
+            if (net_detail == "rts-on-v2") return tr("The server takes openRTS's protocol 2 alone, not RTS's login.");
             if (net_detail == "console") return tr("The server lets in the dispatcher from another computer only with its dispatcher password, and it has none set.");
             if (net_detail == "password") return tr("The dispatcher password is wrong.");
             return trf("The server refused the login (code %s).", net_detail.c_str());
         }
-        if (net_reason == "closed") return tr("The server closed the connection.");
+        if (net_reason == "closed") {
+            if (net_detail == "taken-over")
+                return tr("Someone logged in under your nick again (another game window or another computer): the server keeps the latest login.");
+            if (net_detail == "kicked") return tr("The dispatcher disconnected you from the server.");
+            if (net_detail == "stops") return tr("The server was stopped.");
+            if (net_detail == "timed-out") return tr("The server heard nothing from the game for too long and closed the connection.");
+            if (net_detail == "flooding") return tr("The server disconnected the game: it sent too much at once.");
+            return tr("The server closed the connection.");
+        }
+        // In the game (the scene's "server_gone"): why it ended.
+        if (net_reason == "server_gone") {
+            if (net_detail == "kicked") return tr("The dispatcher disconnected you from the server.");
+            if (net_detail == "flooding") return tr("The server disconnected the game: it sent too much at once.");
+            if (net_detail == "stops") return tr("The server was stopped.");
+            if (net_detail == "taken-over")
+                return tr("Someone logged in under your nick again (another game window or another computer): the server keeps the latest login.");
+            return tr("The connection to the server is lost and did not come back in a minute.");
+        }
         if (net_reason == "no-world") return tr("The server did not send the world.");
         if (net_reason == "timeout") return tr("No train was assigned in 30 minutes.");
         if (net_reason == "no-route") return trf("The server plays route %s, and it is not in the RTS folder.", net_detail.c_str());
@@ -1412,29 +1441,20 @@ struct Launcher::State {
         fps_limit = viewer::clamp_fps_limit(remembered_int("fps_limit", 0));
         volume = std::clamp(remembered_float("volume", 0.5f), 0.0f, 1.0f);
         vsync = remembered_int("launcher_vsync", 1) != 0;
-        if (code == static_cast<DWORD>(viewer::exit_code::quit_game)) quit = true;
+        // The game's menu "Quit the game" closes this menu too; a benchmark's
+        // game never does (its end below: a plain "the run was stopped").
+        if (code == static_cast<DWORD>(viewer::exit_code::quit_game) && !bench_game) quit = true;
         window_mode = viewer::parse_window_mode(remembered("window_mode").value_or("")).value_or(viewer::WindowMode::windowed);
         load_graphics();
         if (bench_game) {
             bench_game = false;
             std::error_code error;
-            if (fs::is_regular_file(bench_file, error)) {
-                load_bench_results(bench_file);
-                status = !bench_shown || bench_shown->segments.empty()
-                             ? std::string(tr("The benchmark is done, but its result could not be read."))
-                         : bench_shown->ab
-                             ? viewer::trf("The A/B run is done: %d parts. Its table is on the right.", static_cast<int>(bench_shown->segments.size()))
-                         : bench_shown->full
-                             ? viewer::trf("The full benchmark is done: %d parts. Copy the result for Discord below.",
-                                           static_cast<int>(bench_shown->segments.size()))
-                             : viewer::trf("The benchmark is done: %.0f FPS, 1%% low %.0f. Copy the result for Discord below.",
-                                           bench_shown->segments.front().frames.fps, bench_shown->segments.front().frames.low1);
-            } else {
-                status = code == 0 ? std::string(tr("The benchmark did not finish: the game was closed before the measure's end."))
-                                   : viewer::trf("The benchmark did not finish: the game ended with code %lu (see openrts.log in %s).",
-                                                 static_cast<unsigned long>(code), utf8(viewer::user_data_directory()).c_str());
-            }
-            if (bench_close) quit = true;
+            const bool written = fs::is_regular_file(bench_file, error);
+            if (written) load_bench_results(bench_file);
+            const auto end = viewer::benchmark_end(written ? bench_shown : std::nullopt, written, static_cast<unsigned long>(code), bench_close,
+                                                   utf8(viewer::user_data_directory()));
+            status = end.status;
+            if (end.quit) quit = true;
         } else if (cancelled) {
             net_step = NetStep::none;
             status = tr("The connection was cancelled.");
@@ -1929,7 +1949,7 @@ void Launcher::State::draw_settings(const float height) {
 #ifdef _WIN32
         // MVer: only told; the check is the content's own, openRTS leaves it.
         if (!mver) mver = core::registry_mver();
-        if (*mver == false) warning(tr("RTS's registry key has no MVer = 1: some trains' DLLs then cut traction, keep the main breaker off or stop the diesel. That is their content's own check, and openRTS does not change it: start the game once from the launcher of the build those trains came with."));
+        if (*mver != true) warning(tr("Windows's registry has no MVer = 1 in RTS's key (or no such key at all, where RTS was never installed): some trains' DLLs then cut traction, keep the main breaker off or stop the diesel. That is their content's own check, and openRTS does not change it: start the game once from the launcher of the build those trains came with."));
 #endif
         ImGui::Spacing();
         ImGui::SeparatorText(tr("Sound"));
@@ -2125,6 +2145,14 @@ void Launcher::State::draw_graphics(const float height) {
     auto& g = graphics;
     auto& e = g.effects;
     if (ImGui::BeginChild("##graphics", {0.0f, height}, panel_flags)) {
+        // At most about 92 letters wide, in the middle: on a wide screen the
+        // sliders ran over the whole window and the loads stood far from
+        // their settings (2560 px, 2026-12-19). The panel still scrolls as a
+        // whole.
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float body_width = (std::min)(available, ImGui::GetFontSize() * 92.0f);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available - body_width) * 0.5f);
+        ImGui::BeginChild("##graphics_body", {body_width, 0.0f}, ImGuiChildFlags_AutoResizeY);
         const float label_width = std::clamp(ImGui::GetContentRegionAvail().x * 0.30f, 220.0f, 360.0f);
 
         ImGui::SeparatorText(tr("Preset"));
@@ -2180,7 +2208,7 @@ void Launcher::State::draw_graphics(const float height) {
             group_row(tr("Graphics API"), Load::unknown, Load::unknown);
             if (ImGui::Combo("##backend", &backend, backends, 4))
                 remember("backend", renderer::graphics_backend_key(static_cast<renderer::GraphicsBackend>(backend)));
-            row_note(tr("The game's API; this menu always takes the automatic one. Automatic: Vulkan, else DirectX 12, else OpenGL; drawing by the CPU (about a frame a second) only when none has the video card. Try DirectX 12 if the game does not start or the screen stays black; OpenGL is for old cards, the experimental renderer may not work there."));
+            row_note(tr("The game's API; this menu always takes the automatic one. Automatic: Vulkan, else DirectX 12, else OpenGL (on Intel's integrated graphics DirectX 12 first: several times faster there); drawing by the CPU (about a frame a second) only when none has the video card. Try DirectX 12 if the game does not start or the screen stays black; OpenGL is for old cards, the experimental renderer may not work there."));
             {
                 int mode = static_cast<int>(window_mode);
                 const char* modes[] = {viewer::window_mode_name(viewer::WindowMode::windowed),
@@ -2252,7 +2280,7 @@ void Launcher::State::draw_graphics(const float height) {
         if (begin_group("##renderer", label_width)) {
             group_row(tr("Experimental renderer"), Load::negligible, Load::medium);
             ImGui::Checkbox("##experimental", &g.experimental);
-            row_note(tr("openRTS's own lighting, with the shadows, the ambient occlusion and the lamps below. Off: as RTS draws. On graphics built into the processor (Intel HD/UHD, AMD Radeon Graphics) it draws about twice as slowly as RTS's way even with the shadows off: at a low frame rate switch it off first."));
+            row_note(tr("openRTS's own lighting, with the shadows, the ambient occlusion and the lamps below. Off: as RTS draws. On by default; on graphics built into the processor (Intel HD/UHD, AMD Radeon Graphics) only when switched on here, since there it draws about twice as slowly as RTS's way even with the shadows off: at a low frame rate switch it off first."));
             group_row("HDR", Load::none, Load::negligible);
             ImGui::Checkbox("##hdr", &g.hdr);
             ImGui::SameLine();
@@ -2417,9 +2445,9 @@ void Launcher::State::draw_graphics(const float height) {
             }
             {
                 const Load load = g.light_range < 1.0f ? Load::negligible : g.light_range <= 1000.0f ? Load::medium : Load::above_medium;
-                group_row(tr("Light range"), load, load);
+                group_row(tr("Lamps lit within"), load, load);
                 viewer::slider_with_input("##light_range", &g.light_range, 0.0f, 3000.0f, g.light_range < 1.0f ? tr("as RTS") : tr("%.0f m"), "%.0f");
-                row_note(tr("How far the scenery's lamps and floodlights still light the scene; at 0 as RTS's MaxLightDistance."));
+                row_note(tr("Only the lamps of objects this near the camera light the scene; each lamp keeps its own reach and its own Distance. 0: as RTS's MaxLightDistance."));
             }
             group_row(tr("Headlight reach"), Load::none, Load::negligible);
             viewer::slider_with_input("##headlight_reach", &g.headlight_reach, 1.0f, 5.0f, "x%.1f", "%.1f");
@@ -2476,9 +2504,35 @@ void Launcher::State::draw_graphics(const float height) {
             ImGui::Checkbox("##native_water", &g.native_water);
             ImGui::EndTable();
         }
+        // openRTS's sky's air (atmosphere_ui.hpp): the colours of the sky and sunsets.
+        ImGui::BeginDisabled(!g.native_sky);
+        viewer::draw_atmosphere_settings(g.atmosphere);
+        ImGui::EndDisabled();
 
         ImGui::SeparatorText(tr("World"));
         if (begin_group("##world", label_width)) {
+            // The game's Esc menu rows (graphics_quality.hpp), till now only
+            // there and in the presets: a list of its levels, what the
+            // chosen one does under it.
+            const auto quality_list = [&g](const char* id, const viewer::QualityRow row) {
+                int level = viewer::quality_level(g, row);
+                std::vector<const char*> names;
+                for (int i = 0; i < viewer::quality_level_count(row); ++i) names.push_back(tr(viewer::quality_level_name(row, i)));
+                if (ImGui::Combo(id, &level, names.data(), static_cast<int>(names.size()))) viewer::set_quality_level(g, row, level);
+                row_note(tr(viewer::quality_level_about(row, viewer::quality_level(g, row))));
+            };
+            {
+                const int level = viewer::quality_level(g, viewer::QualityRow::draw_distance);
+                const Load load = level <= 2 ? Load::medium : level == 3 ? Load::above_medium : Load::high;
+                group_row(tr("Draw distance"), load, load);
+                quality_list("##draw_distance", viewer::QualityRow::draw_distance);
+            }
+            {
+                const int level = viewer::quality_level(g, viewer::QualityRow::grass);
+                group_row(tr("Grass"), level == 0 ? Load::none : level <= 3 ? Load::negligible : Load::medium,
+                          level == 0 ? Load::none : level <= 2 ? Load::medium : level <= 4 ? Load::above_medium : Load::high);
+                quality_list("##grass", viewer::QualityRow::grass);
+            }
             group_row(tr("Keep trees off tracks and roads (not as in RTS)"), Load::negligible, Load::none);
             ImGui::Checkbox("##forest_clearance", &g.forest_clearance);
             ImGui::BeginDisabled(!g.forest_clearance);
@@ -2534,6 +2588,7 @@ void Launcher::State::draw_graphics(const float height) {
             ImGui::EndTable();
         }
         hint(tr("The game reads these at its start; they are in the game's panel as well, and what is changed there shows here."));
+        ImGui::EndChild();
     }
     ImGui::EndChild();
     if (g != before) viewer::save_graphics_settings(g, before);
@@ -2561,12 +2616,15 @@ template <typename Beside> void Launcher::State::draw_bench_site(const Beside& b
         }
         beside(tr("Open the page"));
         if (ImGui::Button(tr("Open the page"))) open_page(bench_upload->url);
-        beside(tr("Delete from the site"));
-        ImGui::BeginDisabled(busy);
-        if (ImGui::Button(tr("Delete from the site"))) start_site_job(true);
-        ImGui::EndDisabled();
+        if (!bench_upload->delete_token.empty()) {
+            beside(tr("Delete from the site"));
+            ImGui::BeginDisabled(busy);
+            if (ImGui::Button(tr("Delete from the site"))) start_site_job(true);
+            ImGui::EndDisabled();
+        }
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("%s", tr("The result's file keeps the link and the key that deletes it from the site."));
+        if (bench_upload->delete_token.empty())
+            ImGui::TextDisabled("%s", tr("Sent from another computer: deleting only there."));
     } else {
         ImGui::TextUnformatted(tr("Sent to the site: the numbers, the computer's parts (processor, video card, memory, Windows), the "
                                   "settings and the frame times' graph in fractions of a second (each one's mean, fastest and slowest "
@@ -2720,9 +2778,8 @@ void Launcher::State::draw_benchmark(const float height) {
         }
         {
             const auto& scene = chosen_bench_scene();
-            disabled_note(viewer::trf("%s: %d s of flight at %.0f km/h, 7 m over the line, over a tile's edge; noon, summer, clear.", scene.route,
-                                      scene.seconds, scene.speed * 3.6f)
-                              .c_str());
+            // The scene's own line (benchmark.cpp's table: the flight, the time, the season).
+            disabled_note(viewer::trf(scene.about, scene.route, scene.seconds, scene.speed * 3.6f).c_str());
             const std::string renderer = graphics.experimental ? tr("the new renderer") : tr("the RTS renderer");
             disabled_note(viewer::trf("Now: %s, MSAA %dx%s. The Graphics tab changes them.", renderer.c_str(), graphics.msaa, graphics.hdr ? ", HDR" : "").c_str());
         }
@@ -2822,8 +2879,10 @@ void Launcher::State::draw_benchmark(const float height) {
                         ImGui::TableNextColumn();
                         ImGui::TextUnformatted("-");
                         ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(run->ab ? viewer::trf("A/B: %d parts", static_cast<int>(run->segments.size())).c_str()
-                                                       : viewer::trf("full: %d parts", static_cast<int>(run->segments.size())).c_str());
+                        std::string parts = run->ab ? viewer::trf("A/B: %d parts", static_cast<int>(run->segments.size()))
+                                                    : viewer::trf("full: %d parts", static_cast<int>(run->segments.size()));
+                        if (run->interrupted) parts += " " + viewer::trf("(stopped, of %d)", run->planned);
+                        ImGui::TextUnformatted(parts.c_str());
                     } else {
                         ImGui::TableNextColumn();
                         ImGui::Text("%.0f", first.frames.fps);
@@ -2857,10 +2916,18 @@ void Launcher::State::draw_benchmark(const float height) {
                 if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x)
                     ImGui::SameLine();
             };
+            // Measured out of focus too long (benchmark.hpp: focus_unfit):
+            // nothing for the channel, the advice instead (testers 2026-12-21).
+            const bool unfit = viewer::focus_unfit(run);
+            if (unfit) {
+                warning((viewer::focus_unfit_text(run) + " " + tr("Restart the measure and do not switch to other windows until it ends.")).c_str());
+            }
+            ImGui::BeginDisabled(unfit);
             if (ImGui::Button(tr("Copy for Discord"))) {
                 ImGui::SetClipboardText(message.c_str());
                 bench_note = tr("Copied: paste it in a Discord channel with Ctrl+V.");
             }
+            ImGui::EndDisabled();
             beside(tr("Discord: join the server"));
             if (ImGui::Button(tr("Discord: join the server"))) open_page(discord_invite);
 #ifdef _WIN32
@@ -2893,11 +2960,33 @@ void Launcher::State::draw_benchmark(const float height) {
                     warning(text.c_str());
                 }
             }
+            // The window out of focus (Windows may have slowed it): the
+            // ordinary one's numbers, the full one's parts.
+            {
+                std::string parts;
+                const viewer::BenchmarkResult* behind = nullptr;
+                for (const auto& part : run.segments) {
+                    if (unfit || !viewer::behind_distorts(part)) continue; // unfit: said above
+                    if (!behind) behind = &part;
+                    if (run.full) parts += (parts.empty() ? "" : ", ") + viewer::benchmark_segment_short(part) + viewer::trf(" %.0f s", part.background_seconds);
+                }
+                if (behind) {
+                    std::string text = std::string(tr(viewer::behind_note)) + " ";
+                    text += run.full ? viewer::trf("The parts out of focus: %s", parts.c_str()) : viewer::behind_text(*behind);
+                    warning(text.c_str());
+                }
+            }
             if (run.ab) {
                 // The site compares computers: an A/B run is for this one.
                 ImGui::SeparatorText(tr("The site"));
                 disabled_note(tr("An A/B run is not sent to the site: it compares computers by the ordinary and the full benchmark, "
                                  "an A/B run shows where the time goes on this one."));
+            } else if (run.interrupted) {
+                ImGui::SeparatorText(tr("The site"));
+                disabled_note(tr("A run stopped before its end is not sent to the site: its parts are not the whole run."));
+            } else if (unfit) {
+                ImGui::SeparatorText(tr("The site"));
+                disabled_note(tr("A run measured with its window out of focus for more than a tenth of the measure is not sent to the site."));
             } else {
                 draw_bench_site(beside);
             }
@@ -3620,6 +3709,16 @@ void Launcher::run_benchmark(const std::string_view kind, const int seconds, con
 }
 
 void Launcher::set_benchmark_seconds(const int seconds) { state_->bench_seconds = (std::max)(seconds, 0); }
+
+void Launcher::set_benchmark_scene(const std::string_view key) {
+    const auto scenes = viewer::benchmark_scenes();
+    for (std::size_t i = 0; i < scenes.size(); ++i)
+        if (key == scenes[i].key) {
+            state_->bench_scene = static_cast<int>(i);
+            return;
+        }
+    std::fprintf(stderr, "%s%c", viewer::trf("unknown benchmark scene: %s", std::string(key).c_str()).c_str(), 10);
+}
 
 void Launcher::set_benchmark_ignore_busy(const bool on) { state_->bench_ignore_busy = on; }
 

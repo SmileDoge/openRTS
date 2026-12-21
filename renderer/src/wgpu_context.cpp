@@ -4,6 +4,7 @@
 #include <openrts/renderer/benchmark_overrides.hpp>
 #include <openrts/renderer/ray_scene.hpp>
 #include <openrts/renderer/renderer_capabilities.hpp>
+#include <openrts/renderer/video_memory.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -68,13 +69,11 @@ void on_uncaptured_error(WGPUDevice const*, const WGPUErrorType type, const WGPU
         ++thread_memory_errors;
         memory_ran_out = true;
         // Out of memory comes in hundreds while a place loads: the first few
-        // as they are, then their count.
-        static std::atomic<std::uint64_t> memory_errors{0};
-        if (const auto n = ++memory_errors; n > 8) {
-            if (n % 100 == 0) {
-                std::fprintf(stderr, "WebGPU: %llu out-of-memory errors so far\n", static_cast<unsigned long long>(n));
-                std::fflush(stderr);
-            }
+        // as they are, then their count (video_memory.hpp's
+        // memory_line_wanted; testers 2026-12-21: 900 of them on a 4 GB card).
+        mark_video_memory_short();
+        if (!memory_line_wanted(MemoryLine::gpu_error)) {
+            thread_last_error.assign(text.data(), (std::min)(text.size(), std::size_t{4096}));
             return;
         }
     }
@@ -181,6 +180,7 @@ bool video_memory_ran_out() noexcept {
 void note_video_memory_short() noexcept {
     ++thread_memory_errors;
     memory_ran_out = true;
+    mark_video_memory_short();
 }
 
 WGPUCommandBuffer finish_commands(const WGPUCommandEncoder encoder) {
@@ -482,7 +482,10 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
     // on Vulkan, and a hook on all of them (ReShade installed for the game)
     // crashed in dxgi.dll there.
     start_wgpu_log();
-    const auto try_backend = [](const GraphicsBackend single) -> WgpuDeviceContextResult {
+    // `intel_integrated` (the automatic choice's Vulkan): set, and no device
+    // made, when the adapter is Intel's integrated graphics
+    // (automatic_prefers_d3d12): Direct3D 12 is tried first then.
+    const auto try_backend = [](const GraphicsBackend single, bool* intel_integrated = nullptr) -> WgpuDeviceContextResult {
         WgpuDeviceContext context;
         WGPUInstanceExtras extras{};
         extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
@@ -538,6 +541,14 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
                 || adapter_request.status != WGPURequestAdapterStatus_Success || !adapter_request.adapter)
                 return {.error = "WebGPU adapter request failed or timed out."};
             context.adapter_ = adapter_request.adapter;
+        }
+        if (intel_integrated) {
+            WGPUAdapterInfo info{};
+            if (wgpuAdapterGetInfo(context.adapter_, &info) == WGPUStatus_Success) {
+                *intel_integrated = automatic_prefers_d3d12(info.vendorID, info.adapterType == WGPUAdapterType_IntegratedGPU);
+                wgpuAdapterInfoFreeMembers(info);
+            }
+            if (*intel_integrated) return {.error = "Intel's integrated graphics: Direct3D 12 first."};
         }
 
         DeviceRequest device_request;
@@ -646,9 +657,24 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
         wgpuAdapterInfoFreeMembers(info);
         return cpu;
     };
-    for (const auto single : {GraphicsBackend::vulkan, GraphicsBackend::d3d12, GraphicsBackend::opengl}) {
+    // Intel's integrated graphics (UHD, Iris Xe): Direct3D 12 before Vulkan,
+    // Vulkan after it should it fail (automatic_prefers_d3d12; testers
+    // 2026-12-21: an Intel UHD laptop drew 6.2 FPS on Vulkan, 46.2 on
+    // Direct3D 12). A choice of the API in the settings is left as it is.
+    std::vector<GraphicsBackend> order{GraphicsBackend::vulkan, GraphicsBackend::d3d12, GraphicsBackend::opengl};
+    bool vulkan_put_off = false;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const auto single = order[i];
         if (single == backend) continue;
-        auto result = try_backend(single);
+        bool intel_integrated = false;
+        auto result = try_backend(single, single == GraphicsBackend::vulkan && !vulkan_put_off ? &intel_integrated : nullptr);
+        if (intel_integrated) {
+            vulkan_put_off = true;
+            order.insert(order.begin() + static_cast<std::ptrdiff_t>(i) + 2, GraphicsBackend::vulkan);
+            std::fprintf(stdout, "%s%c", ui::tr("graphics: Intel's integrated graphics: DirectX 12 tried before Vulkan (several times faster on them)"), 10);
+            std::fflush(stdout);
+            continue;
+        }
         if (result.ok() && !adapter_is_software(result.context)) return result;
         if (result.ok()) {
             const std::string key(graphics_backend_key(single));
