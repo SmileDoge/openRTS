@@ -578,6 +578,15 @@ if(TARGET openrts_diagram AND TARGET openrts_signalling_derive)
     target_link_libraries(openrts_diagram_builder_test PRIVATE openrts_diagram openrts_signalling_derive openrts_simulation openrts_formats
                                                                openrts_core openrts_text)
     add_test(NAME openrts.diagram_builder COMMAND openrts_diagram_builder_test)
+    if(MSVC)
+        # CI's runner crashed in this test and nowhere else (2026-12-21): debug
+        # information in its program and the diagram's library, a PDB beside it,
+        # for the stack its crash report prints. /Z7: in the objects, as sccache
+        # wants; the code stays the same.
+        target_compile_options(openrts_diagram_builder_test PRIVATE /Z7)
+        target_compile_options(openrts_diagram PRIVATE /Z7)
+        target_link_options(openrts_diagram_builder_test PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    endif()
     if(OPENRTS_TEST_ROOT)
         add_test(NAME openrts.content.diagram_builder COMMAND openrts_diagram_builder_test "${OPENRTS_TEST_ROOT}")
     endif()

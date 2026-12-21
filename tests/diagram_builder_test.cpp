@@ -34,6 +34,8 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
 #undef far
 #undef near
 #endif
@@ -999,6 +1001,32 @@ LONG WINAPI report_crash(EXCEPTION_POINTERS* e) {
     const auto at = reinterpret_cast<std::uintptr_t>(e->ExceptionRecord->ExceptionAddress);
     std::fprintf(stderr, "CRASH 0x%08lX at +0x%llX after check %d: %s\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
                  static_cast<unsigned long long>(at - base), checks_done, last_check.c_str());
+    // Its stack, by the PDB beside the program (tests/CMakeLists.txt gives this test one).
+    const HANDLE process = GetCurrentProcess();
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+    if (SymInitialize(process, nullptr, TRUE)) {
+        CONTEXT context = *e->ContextRecord;
+        STACKFRAME64 frame{};
+        frame.AddrPC.Offset = context.Rip;
+        frame.AddrFrame.Offset = context.Rbp;
+        frame.AddrStack.Offset = context.Rsp;
+        frame.AddrPC.Mode = frame.AddrFrame.Mode = frame.AddrStack.Mode = AddrModeFlat;
+        for (int i = 0; i < 32 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context, nullptr,
+                                              SymFunctionTableAccess64, SymGetModuleBase64, nullptr); ++i) {
+            alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 512] = {};
+            auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
+            symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+            symbol->MaxNameLen = 511;
+            DWORD64 into = 0;
+            DWORD column = 0;
+            IMAGEHLP_LINE64 line{};
+            line.SizeOfStruct = sizeof(line);
+            const bool named = SymFromAddr(process, frame.AddrPC.Offset, &into, symbol);
+            const bool lined = SymGetLineFromAddr64(process, frame.AddrPC.Offset, &column, &line);
+            std::fprintf(stderr, "  #%d %s+0x%llX %s:%lu\n", i, named ? symbol->Name : "?", static_cast<unsigned long long>(into),
+                         lined ? line.FileName : "?", lined ? static_cast<unsigned long>(line.LineNumber) : 0ul);
+        }
+    }
     std::fflush(stderr);
     return EXCEPTION_CONTINUE_SEARCH;
 }
