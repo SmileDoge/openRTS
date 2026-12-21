@@ -1001,6 +1001,19 @@ LONG WINAPI report_crash(EXCEPTION_POINTERS* e) {
     const auto at = reinterpret_cast<std::uintptr_t>(e->ExceptionRecord->ExceptionAddress);
     std::fprintf(stderr, "CRASH 0x%08lX at +0x%llX after check %d: %s\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
                  static_cast<unsigned long long>(at - base), checks_done, last_check.c_str());
+    // What it touched, the registers and the code there, for a disassembler.
+    const auto* record = e->ExceptionRecord;
+    if (record->NumberParameters >= 2)
+        std::fprintf(stderr, "  access %llu at 0x%llX\n", static_cast<unsigned long long>(record->ExceptionInformation[0]),
+                     static_cast<unsigned long long>(record->ExceptionInformation[1]));
+    const CONTEXT& r = *e->ContextRecord;
+    std::fprintf(stderr, "  rax %llX rbx %llX rcx %llX rdx %llX rsi %llX rdi %llX rbp %llX rsp %llX\n", r.Rax, r.Rbx, r.Rcx, r.Rdx, r.Rsi,
+                 r.Rdi, r.Rbp, r.Rsp);
+    std::fprintf(stderr, "  r8 %llX r9 %llX r10 %llX r11 %llX r12 %llX r13 %llX r14 %llX r15 %llX\n", r.R8, r.R9, r.R10, r.R11, r.R12,
+                 r.R13, r.R14, r.R15);
+    std::fprintf(stderr, "  code at rip-64:");
+    for (int i = -64; i < 32; ++i) std::fprintf(stderr, "%s%02X", i == 0 ? " | " : " ", static_cast<const unsigned char*>(record->ExceptionAddress)[i]);
+    std::fprintf(stderr, "\n");
     // Its stack, by the PDB beside the program (tests/CMakeLists.txt gives this test one).
     const HANDLE process = GetCurrentProcess();
     SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
