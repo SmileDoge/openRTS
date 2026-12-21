@@ -29,6 +29,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+
+#if defined(_WIN32)
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef far
+#undef near
+#endif
 #include <optional>
 #include <string>
 #include <vector>
@@ -40,8 +48,14 @@ using diagram::SignalKind;
 using diagram::Slice;
 
 int failures = 0;
+// The last check passed, for a crash's report (CI's Windows runner crashed in this test with
+// nothing printed, 2026-12-21; it did not crash here).
+int checks_done = 0;
+std::string last_check;
 
 void check(const bool ok, const std::string& what) {
+    ++checks_done;
+    last_check = what;
     if (!ok) {
         std::fprintf(stderr, "FAIL: %s\n", what.c_str());
         ++failures;
@@ -979,7 +993,24 @@ void content(const std::string& root) {
 
 } // namespace
 
+#if defined(_WIN32)
+LONG WINAPI report_crash(EXCEPTION_POINTERS* e) {
+    const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const auto at = reinterpret_cast<std::uintptr_t>(e->ExceptionRecord->ExceptionAddress);
+    std::fprintf(stderr, "CRASH 0x%08lX at +0x%llX after check %d: %s\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
+                 static_cast<unsigned long long>(at - base), checks_done, last_check.c_str());
+    std::fflush(stderr);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 int main(const int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#if defined(_WIN32)
+    ULONG guarantee = 64 * 1024; // room for the report after a stack overflow
+    SetThreadStackGuarantee(&guarantee);
+    SetUnhandledExceptionFilter(report_crash);
+#endif
     ui::set_ui_language(ui::UiLanguage::russian);
     synthetic();
     if (argc > 1) content(argv[1]);

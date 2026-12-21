@@ -1057,6 +1057,8 @@ void test_ask_back_for_a_train(const std::shared_ptr<const sim::Line>& line) {
 std::shared_ptr<const sim::Line> single_track_line() {
     std::ifstream file(OPENRTS_SOURCE_DIR "/arm/demo/sim-passing.layout.json5", std::ios::binary);
     std::string layout((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    // A checkout with CRLF line ends (CI's Windows runner, 2026-12-21): the lines below are matched with LF.
+    std::erase(layout, '\r');
     bool ok = !layout.empty();
     const auto cut = [&](const std::string& line_text) {
         const auto at = layout.find(line_text);
