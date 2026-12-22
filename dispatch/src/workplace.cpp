@@ -1913,7 +1913,7 @@ struct Workplace::Impl {
                 if (ImGui::Selectable(((!t.loco ? "  " : t.dir > 0 ? "→ " : "← ") + t.number).c_str(), is_chosen, ImGuiSelectableFlags_SpanAllColumns)) chosen_train = t.number;
                 if (chosen_train == t.number) chosen = &t;
                 ImGui::TableNextColumn();
-                if (t.section != sg::SectionId::none) {
+                if (t.section != sg::SectionId::none && ix(t.section) < in.sections.size()) {
                     const auto& section = in.at(t.section);
                     const std::string where_text = section.station != sg::StationId::none ? in.at(section.station).name + ", " + section.name
                                         : section.stretch != sg::StretchId::none ? in.at(section.stretch).name + ", " + in.at(section.stretch).tracks[section.stretch_track].name
@@ -2106,7 +2106,7 @@ struct Workplace::Impl {
                 ImGui::TableNextColumn();
                 ui::wrapped_text(t.who == sim::LineTrain::Who::server ? tr("the server") : t.who == sim::LineTrain::Who::player ? t.driver.c_str() : tr("nobody (a train)"));
                 ImGui::TableNextColumn();
-                if (t.section != sg::SectionId::none) {
+                if (t.section != sg::SectionId::none && ix(t.section) < in.sections.size()) {
                     const auto& section = in.at(t.section);
                     const std::string where_text = section.station != sg::StationId::none ? in.at(section.station).name + ", " + section.name
                                         : section.stretch != sg::StretchId::none ? in.at(section.stretch).name + ", " + in.at(section.stretch).tracks[section.stretch_track].name
@@ -2156,6 +2156,13 @@ struct Workplace::Impl {
     void real_faults_part() {
         const auto& in = infra();
         const auto& st = state();
+        // The server's state comes after the line's description: until it has come (or when it is
+        // of another line) there is nothing to read (testers 2026-12-22: a crash on choosing a
+        // station at the ДСП's console).
+        if (st.switches.size() != in.switches.size()) {
+            ImGui::TextDisabled("%s", tr("waiting for the server's state..."));
+            return;
+        }
         const sg::StationId mine = role == sg::Role::dsp ? station : sg::StationId::none;
         int shown = 0;
         const auto row = [&](const sg::StationId where, const std::string& text) {
@@ -2174,7 +2181,7 @@ struct Workplace::Impl {
         }
         for (const auto& t : remote->trains())
             if (t.state == sim::LineTrain::State::unknown)
-                row(t.section != sg::SectionId::none ? in.at(t.section).station : sg::StationId::none,
+                row(t.section != sg::SectionId::none && ix(t.section) < in.sections.size() ? in.at(t.section).station : sg::StationId::none,
                     trf("train %s: its place is not known (no word from its player): the sections ahead of it are taken as occupied",
                         t.number.empty() ? tr("no number") : t.number.c_str()));
         if (shown == 0) ImGui::TextDisabled("%s", mine != sg::StationId::none ? tr("none at your station") : tr("none on the line"));
