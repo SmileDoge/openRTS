@@ -763,6 +763,32 @@ void kuban_consoles(const signalling::RouteTrack& track, const signalling::Route
         }
         check(o->report.extra_crossings == 0 && o->report.bad_switches == 0 && o->report.overlaps == 0, "Титаровка: a clean drawing");
     }
+    // A stretch goes on past its cut on the cut's row (testers 2026-12-22: Краснодар-2's dead end
+    // 19-27, 50 m off main track I past its «ЧД», drawn on I's row right after the stretch's
+    // arrows): no level piece of 19, 21 or 27 on a stretch's row within 6 columns of its arrows, and 19
+    // and 27 past «ЧД».
+    if (const auto o = console("Краснодар-2")) {
+        const auto& l = o->layout;
+        double chd = 1e300;
+        for (const auto& t : l.tracks)
+            if (t.section == "ЧД-1") chd = std::min({chd, t.a.x, t.b.x});
+        std::size_t pieces = 0, on_row = 0, before = 0;
+        for (const auto& u : l.tracks) {
+            if (u.section != "19П" && u.section != "21П" && u.section != "27П") continue;
+            ++pieces;
+            if (u.section != "21П" && std::min(u.a.x, u.b.x) < chd - 1e-6) ++before;
+            if (std::abs(u.a.y - u.b.y) > 1e-9) continue;
+            for (const auto& t : l.tracks)
+                if (t.stretch_dir != 0 && std::abs(t.a.y - u.a.y) < 1e-9 &&
+                    std::max(std::min(t.a.x, t.b.x) - std::max(u.a.x, u.b.x), std::min(u.a.x, u.b.x) - std::max(t.a.x, t.b.x)) < 6.0)
+                    ++on_row; // right after a stretch's arrows, as if the line went on
+        }
+        std::printf("Краснодар-2: 19, 21, 27: %zu pieces, %zu on a stretch's row, %zu before «ЧД»\n", pieces, on_row, before);
+        check(pieces >= 3 && chd < 1e300, "Краснодар-2: tracks 19, 21, 27 and «ЧД»'s stretch drawn");
+        check(on_row == 0, "Краснодар-2: 19, 21, 27 off the stretches' rows (" + std::to_string(on_row) + ")");
+        check(before == 0, "Краснодар-2: 19 and 27 past «ЧД», as on site (" + std::to_string(before) + ")");
+        check(o->report.extra_crossings == 0 && o->report.bad_switches == 0 && o->report.overlaps == 0, "Краснодар-2: a clean drawing");
+    }
     // The platforms (testers 2026-12-21: «платформа для карликов», «п.6, п.4» «дичь»): by each
     // named track a bar beside its line, along it, in the band next to its row, no text when the
     // name only says the station and the track; an island over most of the band; read back from

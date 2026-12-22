@@ -378,6 +378,24 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             add(a.var_hi, b.var_lo, a.c_hi - b.c_lo + gap, 1);
         }
     }
+    // A unit moved off a cut's row past the cut (rows.cpp) is still past it:
+    // its nodes further along the station than the cut are drawn no nearer
+    // the middle than the cut (testers 2026-12-22: Краснодар-2's dead end
+    // 19-27, 50 m off main track I past its cut, then drawn under the middle
+    // of the station; Зикеево's two parks, one past the other's cut, drawn
+    // one over the other). Of the weakest kind: a contradiction drops it first.
+    for (const auto& [c, u] : w.past_cut) {
+        const auto& cut = w.nodes[c];
+        if (cut.stub == 0 || u < 0) continue;
+        for (const auto ri : w.units[static_cast<std::size_t>(u)].runs)
+            for (const auto e : w.runs[ri].edges)
+                for (const auto v : {w.edges[e].a, w.edges[e].b}) {
+                    const auto& n = w.nodes[v];
+                    if (v == c || n.row == cut.row || (n.s - cut.s) * cut.stub <= 1.0) continue;
+                    if (cut.stub > 0) add(c, v, 0.0, 5, 0.25);
+                    else add(v, c, 0.0, 5, 0.25);
+                }
+    }
     // The labels' room in each band. The whole station is an overview whose
     // labels hide by the zoom; a park's own view shows them all, so they get
     // room at its scale where a park's view takes them: its tracks and the

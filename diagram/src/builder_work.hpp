@@ -185,6 +185,8 @@ struct Work {
         double strength = 0.0;
     };
     std::vector<Relation> relations;
+    // A unit that came out on a cut's row past the cut and was moved off it (rows.cpp): the cut, the unit.
+    std::vector<std::pair<std::uint32_t, int>> past_cut;
     std::vector<std::vector<std::uint32_t>> adjacent; // node -> edges
     std::vector<bool> placed;                       // a node's row is known
     Report* report = nullptr;

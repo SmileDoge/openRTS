@@ -573,8 +573,11 @@ void assign_rows(Work& w) {
         double distance, strength;
         bool weak;
         int gap = 1;
+        std::uint32_t cut = none; // a unit past a cut (below): the cut, the unit
+        int past = -1;
     };
     std::vector<Candidate> candidates;
+    w.past_cut.clear();
     for (std::size_t i = 0; i < U; ++i)
         for (std::size_t j = i + 1; j < U; ++j) {
             const auto& A = w.units[i];
@@ -666,6 +669,68 @@ void assign_rows(Work& w) {
                 }
         }
     }
+    // A stretch goes on past its cut on the cut's row (its arrows, then the
+    // next station): a unit past the cut, drawn on that row, would read as
+    // the line going on (testers 2026-12-22: at Краснодар-2 a dead end 50 m
+    // off the line past its entry signal, drawn in the line's row right
+    // after the stretch's arrows). Where it lies beside the line's way on
+    // (taken on from the cut's run, its curve kept, over the unit's first
+    // 150 m past the cut) and near it (from within 500 m past the cut, up to
+    // 150 m to its side: farther, the line's way on is a guess), the side it
+    // lies on: kept for the rows below, and used only where the unit has
+    // come out on the cut's row.
+    std::vector<Candidate> past_cut;
+    {
+        std::set<std::pair<int, int>> known;
+        for (const auto& c : candidates) known.insert({std::min(c.below, c.above), std::max(c.below, c.above)});
+        for (std::uint32_t v = 0; v < w.nodes.size(); ++v) {
+            const auto& n = w.nodes[v];
+            if (n.kind != Node::Kind::cut || w.adjacent[v].empty()) continue;
+            const auto& E = w.edges[w.adjacent[v].front()];
+            if (E.run == none) continue;
+            const auto& R = w.runs[E.run];
+            if (R.unit < 0 || (R.first != v && R.last != v)) continue;
+            const int out = w.nodes[w.other(E, v)].s < n.s ? +1 : -1; // the way the stretch leaves
+            for (std::size_t o = 0; o < U; ++o) {
+                if (static_cast<int>(o) == R.unit) continue;
+                const auto& O = w.units[o];
+                // Wholly past the cut (where it is beside the line's own unit, that unit's geometry tells).
+                if (out > 0 ? O.s_lo < n.s - 15.0 : O.s_hi > n.s + 15.0) continue;
+                if (out > 0 ? O.s_lo > n.s + 500.0 : O.s_hi < n.s - 500.0) continue;
+                const double lo = out > 0 ? std::max(O.s_lo, n.s) : std::max(O.s_lo, std::min(O.s_hi, n.s) - 150.0);
+                const double hi = out > 0 ? std::min(O.s_hi, std::max(O.s_lo, n.s) + 150.0) : std::min(O.s_hi, n.s);
+                if (hi - lo < 5.0) continue;
+                const auto pair = std::pair{std::min(R.unit, static_cast<int>(o)), std::max(R.unit, static_cast<int>(o))};
+                if (known.contains(pair)) continue;
+                double vote = 0.0, weights = 0.0, dist = 0.0;
+                int samples = 0;
+                for (int k = 0; k < 5; ++k) {
+                    const auto up = unit_point(w, O, lo + (hi - lo) * (k + 0.5) / 5.0);
+                    if (!up.ok) continue;
+                    // Left of the way out: above where it leaves to the right, below to the left.
+                    const double lat = lateral_past_end(w, R, v, up.p) * out;
+                    const double d = std::abs(lat);
+                    if (d < 3.0 || d > 150.0) continue; // on the line's own way on, or far off it: no side
+                    const double wt = 1.0 / (1.0 + d / 50.0);
+                    vote += (lat > 0 ? 1.0 : -1.0) * wt;
+                    weights += wt;
+                    dist += d;
+                    ++samples;
+                }
+                if (samples == 0 || std::abs(vote) < 0.5 * weights) continue;
+                known.insert(pair);
+                Candidate cand;
+                cand.below = vote > 0 ? R.unit : static_cast<int>(o);
+                cand.above = vote > 0 ? static_cast<int>(o) : R.unit;
+                cand.distance = dist / samples;
+                cand.strength = std::abs(vote) / weights;
+                cand.weak = false;
+                cand.cut = v;
+                cand.past = static_cast<int>(o);
+                past_cut.push_back(cand);
+            }
+        }
+    }
     // A double slip's crossing line takes the row over its level line at one
     // end and the row under it at the other: a unit beside the slip (running
     // past it on either side) keeps a row free between it and the level line.
@@ -700,100 +765,122 @@ void assign_rows(Work& w) {
             candidates.push_back(cand);
         }
     }
-    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
-        return std::tie(a.weak, a.distance, a.below, a.above) < std::tie(b.weak, b.distance, b.below, b.above);
-    });
-    // The DAG, the nearest first; one closing a cycle is left out.
-    std::vector<Bits> reach(U, Bits(U)); // reach[u]: the units above u
-    w.dag.clear();
-    std::size_t dropped = 0;
-    for (const auto& c : candidates) {
-        w.relations.push_back({c.below, c.above, c.distance, c.strength});
-        if (reach[static_cast<std::size_t>(c.above)].test(static_cast<std::size_t>(c.below)) || c.above == c.below) {
-            ++dropped;
-            continue;
+    // The rows from the relations: the DAG, the longest path, the descent.
+    const auto solve = [&](std::vector<Candidate> cands) {
+        w.relations.clear();
+        std::sort(cands.begin(), cands.end(), [](const Candidate& a, const Candidate& b) {
+            return std::tie(a.weak, a.distance, a.below, a.above) < std::tie(b.weak, b.distance, b.below, b.above);
+        });
+        // The DAG, the nearest first; one closing a cycle is left out.
+        std::vector<Bits> reach(U, Bits(U)); // reach[u]: the units above u
+        w.dag.clear();
+        std::size_t dropped = 0;
+        for (const auto& c : cands) {
+            w.relations.push_back({c.below, c.above, c.distance, c.strength});
+            if (reach[static_cast<std::size_t>(c.above)].test(static_cast<std::size_t>(c.below)) || c.above == c.below) {
+                ++dropped;
+                continue;
+            }
+            if (reach[static_cast<std::size_t>(c.below)].test(static_cast<std::size_t>(c.above))) continue; // known already
+            w.dag.push_back({c.below, c.above, c.gap});
+            // Everything that reaches `below` (and it) now reaches `above` and all above it.
+            Bits add = reach[static_cast<std::size_t>(c.above)];
+            add.set(static_cast<std::size_t>(c.above));
+            for (std::size_t x = 0; x < U; ++x)
+                if (x == static_cast<std::size_t>(c.below) || reach[x].test(static_cast<std::size_t>(c.below))) reach[x].merge(add);
         }
-        if (reach[static_cast<std::size_t>(c.below)].test(static_cast<std::size_t>(c.above))) continue; // known already
-        w.dag.push_back({c.below, c.above, c.gap});
-        // Everything that reaches `below` (and it) now reaches `above` and all above it.
-        Bits add = reach[static_cast<std::size_t>(c.above)];
-        add.set(static_cast<std::size_t>(c.above));
-        for (std::size_t x = 0; x < U; ++x)
-            if (x == static_cast<std::size_t>(c.below) || reach[x].test(static_cast<std::size_t>(c.below))) reach[x].merge(add);
-    }
-    if (w.report) w.report->dropped_relations = dropped;
+        if (w.report) w.report->dropped_relations = dropped;
 
-    // The longest path from the bottom.
-    std::vector<std::vector<std::pair<int, int>>> ups(U), downs(U); // (unit, gap)
-    for (const auto& d : w.dag) {
-        ups[static_cast<std::size_t>(d.below)].emplace_back(d.above, d.gap);
-        downs[static_cast<std::size_t>(d.above)].emplace_back(d.below, d.gap);
-    }
-    std::vector<int> indeg(U, 0);
-    for (const auto& d : w.dag) ++indeg[static_cast<std::size_t>(d.above)];
-    std::vector<int> order;
-    {
-        std::priority_queue<int, std::vector<int>, std::greater<>> q;
-        for (std::size_t u = 0; u < U; ++u)
-            if (indeg[u] == 0) q.push(static_cast<int>(u));
-        while (!q.empty()) {
-            const int u = q.top();
-            q.pop();
-            order.push_back(u);
+        // The longest path from the bottom.
+        std::vector<std::vector<std::pair<int, int>>> ups(U), downs(U); // (unit, gap)
+        for (const auto& d : w.dag) {
+            ups[static_cast<std::size_t>(d.below)].emplace_back(d.above, d.gap);
+            downs[static_cast<std::size_t>(d.above)].emplace_back(d.below, d.gap);
+        }
+        std::vector<int> indeg(U, 0);
+        for (const auto& d : w.dag) ++indeg[static_cast<std::size_t>(d.above)];
+        std::vector<int> order;
+        {
+            std::priority_queue<int, std::vector<int>, std::greater<>> q;
+            for (std::size_t u = 0; u < U; ++u)
+                if (indeg[u] == 0) q.push(static_cast<int>(u));
+            while (!q.empty()) {
+                const int u = q.top();
+                q.pop();
+                order.push_back(u);
+                for (const auto& [a, gap] : ups[static_cast<std::size_t>(u)])
+                    if (--indeg[static_cast<std::size_t>(a)] == 0) q.push(a);
+            }
+        }
+        for (auto& u : w.units) u.row = 0;
+        for (const int u : order)
             for (const auto& [a, gap] : ups[static_cast<std::size_t>(u)])
-                if (--indeg[static_cast<std::size_t>(a)] == 0) q.push(a);
+                w.units[static_cast<std::size_t>(a)].row = std::max(w.units[static_cast<std::size_t>(a)].row, w.units[static_cast<std::size_t>(u)].row + gap);
+        // Then a descent: each unit as close as its order allows to its
+        // neighbours (the near ones weigh most), the main tracks toward the middle.
+        std::vector<std::vector<std::pair<int, double>>> near_below(U), near_above(U);
+        for (const auto& r : w.relations) {
+            const double wt = 1.0 / std::pow(1.0 + r.distance / 6.0, 2.0);
+            near_above[static_cast<std::size_t>(r.below)].emplace_back(r.above, wt);
+            near_below[static_cast<std::size_t>(r.above)].emplace_back(r.below, wt);
         }
-    }
-    for (auto& u : w.units) u.row = 0;
-    for (const int u : order)
-        for (const auto& [a, gap] : ups[static_cast<std::size_t>(u)])
-            w.units[static_cast<std::size_t>(a)].row = std::max(w.units[static_cast<std::size_t>(a)].row, w.units[static_cast<std::size_t>(u)].row + gap);
-    // Then a descent: each unit as close as its order allows to its
-    // neighbours (the near ones weigh most), the main tracks toward the middle.
-    std::vector<std::vector<std::pair<int, double>>> near_below(U), near_above(U);
-    for (const auto& r : w.relations) {
-        const double wt = 1.0 / std::pow(1.0 + r.distance / 6.0, 2.0);
-        near_above[static_cast<std::size_t>(r.below)].emplace_back(r.above, wt);
-        near_below[static_cast<std::size_t>(r.above)].emplace_back(r.below, wt);
-    }
-    for (int sweep = 0; sweep < 40; ++sweep) {
-        bool changed = false;
-        int lo_all = 1 << 30, hi_all = -(1 << 30);
-        for (const auto& u : w.units) {
-            lo_all = std::min(lo_all, u.row);
-            hi_all = std::max(hi_all, u.row);
+        for (int sweep = 0; sweep < 40; ++sweep) {
+            bool changed = false;
+            int lo_all = 1 << 30, hi_all = -(1 << 30);
+            for (const auto& u : w.units) {
+                lo_all = std::min(lo_all, u.row);
+                hi_all = std::max(hi_all, u.row);
+            }
+            const double middle = (lo_all + hi_all) / 2.0;
+            for (const int ui : order) {
+                auto& u = w.units[static_cast<std::size_t>(ui)];
+                int lo = -(1 << 30), hi = 1 << 30;
+                for (const auto& [b, gap] : downs[static_cast<std::size_t>(ui)]) lo = std::max(lo, w.units[static_cast<std::size_t>(b)].row + gap);
+                for (const auto& [a, gap] : ups[static_cast<std::size_t>(ui)]) hi = std::min(hi, w.units[static_cast<std::size_t>(a)].row - gap);
+                if (lo > hi) continue;
+                double num = 0.0, den = 0.0;
+                for (const auto& [a, wt] : near_above[static_cast<std::size_t>(ui)]) {
+                    num += wt * (w.units[static_cast<std::size_t>(a)].row - 1);
+                    den += wt;
+                }
+                for (const auto& [b, wt] : near_below[static_cast<std::size_t>(ui)]) {
+                    num += wt * (w.units[static_cast<std::size_t>(b)].row + 1);
+                    den += wt;
+                }
+                if (u.main) {
+                    num += 0.5 * middle;
+                    den += 0.5;
+                }
+                if (den <= 0.0) continue;
+                const double target = num / den;
+                int best = std::clamp(static_cast<int>(std::lround(target)), lo == -(1 << 30) ? -(1 << 29) : lo, hi == (1 << 30) ? (1 << 29) : hi);
+                if (lo != -(1 << 30)) best = std::max(best, lo);
+                if (hi != (1 << 30)) best = std::min(best, hi);
+                if (best != u.row) {
+                    u.row = best;
+                    changed = true;
+                }
+            }
+            if (!changed) break;
         }
-        const double middle = (lo_all + hi_all) / 2.0;
-        for (const int ui : order) {
-            auto& u = w.units[static_cast<std::size_t>(ui)];
-            int lo = -(1 << 30), hi = 1 << 30;
-            for (const auto& [b, gap] : downs[static_cast<std::size_t>(ui)]) lo = std::max(lo, w.units[static_cast<std::size_t>(b)].row + gap);
-            for (const auto& [a, gap] : ups[static_cast<std::size_t>(ui)]) hi = std::min(hi, w.units[static_cast<std::size_t>(a)].row - gap);
-            if (lo > hi) continue;
-            double num = 0.0, den = 0.0;
-            for (const auto& [a, wt] : near_above[static_cast<std::size_t>(ui)]) {
-                num += wt * (w.units[static_cast<std::size_t>(a)].row - 1);
-                den += wt;
-            }
-            for (const auto& [b, wt] : near_below[static_cast<std::size_t>(ui)]) {
-                num += wt * (w.units[static_cast<std::size_t>(b)].row + 1);
-                den += wt;
-            }
-            if (u.main) {
-                num += 0.5 * middle;
-                den += 0.5;
-            }
-            if (den <= 0.0) continue;
-            const double target = num / den;
-            int best = std::clamp(static_cast<int>(std::lround(target)), lo == -(1 << 30) ? -(1 << 29) : lo, hi == (1 << 30) ? (1 << 29) : hi);
-            if (lo != -(1 << 30)) best = std::max(best, lo);
-            if (hi != (1 << 30)) best = std::min(best, hi);
-            if (best != u.row) {
-                u.row = best;
-                changed = true;
+    };
+    solve(candidates);
+    // A unit past a cut on the cut's row: its side of the line, and the rows again (a few rounds:
+    // the new rows may bring another one there).
+    for (int round = 0; round < 3; ++round) {
+        bool added = false;
+        for (auto it = past_cut.begin(); it != past_cut.end();) {
+            if (w.units[static_cast<std::size_t>(it->below)].row == w.units[static_cast<std::size_t>(it->above)].row) {
+                candidates.push_back(*it);
+                w.past_cut.emplace_back(it->cut, it->past);
+                it = past_cut.erase(it);
+                added = true;
+            } else {
+                ++it;
             }
         }
-        if (!changed) break;
+        if (!added) break;
+        solve(candidates);
     }
 }
 
