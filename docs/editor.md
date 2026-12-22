@@ -3518,6 +3518,10 @@ splines.
   - Luau tools;
   - the ZDS converter writing openRTS projects.
 - **Network games and saves** on openRTS routes, beyond the hash check.
+- **Editing together** (players' suggestion, 2026-12-11): several
+  people on one map over a local network or the internet. The hard part
+  is keeping copies in sync and settling conflicting edits (who holds a
+  tile or an object, what is merged, what is undone).
 
 ## Main files
 
