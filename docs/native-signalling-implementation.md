@@ -2050,6 +2050,26 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     `graph.hover:<number>` (the card as if the pointer were on the
     thread, for a capture).
 
+    **The card's window** (testers 2026-12-22, after a photo of a real
+    ГИД's card: «по ЛКМ открывается карточка», none under the pointer).
+    A click on a thread or its number opens the train's card in a window
+    of its own (`dispatch::train_sheet`, `GraphDesk::draw_sheet`); the
+    pointer over a thread only shows the hand, a script's pointer
+    (`graph.hover`) still shows the small card. Its head, as the real
+    one's: the number, signs, index; the latest operation (arrival,
+    departure, passing) with its station, time and track, in red; the
+    normative graph's time of it and the deviation, the source (the
+    plan's first station → where the train is → the plan's last), in
+    green; the mass, the length in conventional cars and metres, the cars
+    without locomotives, the passenger cars, the axles, tonnes per axle;
+    the locomotive, the vehicles with traction, the driver, the speed,
+    the stretch's track. Its tabs: «Расписание» (the block above, scrolled
+    sideways), «Локомотив», «Назначение вагонов», «Натурный лист», «Груз».
+    What the server does not tell is «—»: the signs, the index, the park,
+    the head and tail cars, the cars' destinations, the cargo and the
+    list car by car (the rows of message 74 carry the train's totals
+    only). A script: `graph.card:<number>`.
+
     **The card's «Расписание» block** (2026-12-19; the columns are the
     dispatchers' among the testers, in their order and under their
     titles; `signalling/schedule.hpp`, `schedule_rows`;
@@ -3091,6 +3111,11 @@ in `signalling/derive_stations.cpp`), `openrts-signalling --layout <station>
   Where to build: on the server when a line starts (0.1 s for Краснодар-1)
   and sent to the consoles, or ahead as files. The author's edits file per
   route.
+- *Planned (the user, 2026-12-22; no date):* the console writes the
+  diagram it built for each station into a file of its own, to look over
+  one station apart and correct it by hand (through the edits file above,
+  so the builder's later fixes still reach it). The general algorithm
+  comes first: a station's layout is fixed there, not by hand.
 
 **State (2026-12-20): double slips, lines kept whole.** From the testers'
 pictures of Uspensk: at Усть-Богородск a double slip (switch 11 at М9)
