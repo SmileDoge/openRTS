@@ -24,6 +24,7 @@ struct Atom {
     std::uint32_t var_hi = 0;
     double c_hi = 0.0;
     double s_lo = 0.0, s_hi = 0.0;
+    double mid = 0.0; // its piece's middle along the station (a node: its own s)
     std::uint32_t touch[2] = {none, none};
 };
 
@@ -246,7 +247,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         a.var_lo = a.var_hi = v;
         a.c_lo = n.stub < 0 ? -stub_columns : 0.0;
         a.c_hi = n.stub > 0 ? stub_columns : 0.0;
-        a.s_lo = a.s_hi = n.s;
+        a.s_lo = a.s_hi = a.mid = n.s;
         a.touch[0] = v;
         rows[n.row].push_back(a);
     }
@@ -255,6 +256,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         if (E.a == E.b) continue;
         const auto L = w.low(E), H = w.high(E);
         const int rl = w.nodes[L].row, rh = w.nodes[H].row;
+        const double mid = (w.nodes[L].s + w.nodes[H].s) / 2;
         if (E.bend != none) {
             const int d = std::abs(rh - rl);
             Atom first;
@@ -262,6 +264,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             first.var_hi = E.bend;
             first.s_lo = w.nodes[L].s;
             first.s_hi = E.bend_s;
+            first.mid = mid;
             first.touch[0] = L;
             first.touch[1] = E.bend;
             rows[rl].push_back(first);
@@ -270,6 +273,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
                 a.var_lo = a.var_hi = E.bend;
                 a.c_lo = a.c_hi = j;
                 a.s_lo = a.s_hi = E.bend_s;
+                a.mid = mid;
                 rows[rl + (rh > rl ? j : -j)].push_back(a);
             }
             Atom last;
@@ -278,6 +282,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             last.var_hi = H;
             last.s_lo = E.bend_s;
             last.s_hi = w.nodes[H].s;
+            last.mid = mid;
             last.touch[0] = H;
             rows[rh].push_back(last);
             continue;
@@ -293,6 +298,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         level.c_hi = -c2;
         level.s_lo = w.nodes[L].s;
         level.s_hi = w.nodes[H].s;
+        level.mid = mid;
         if (c1 == 0) level.touch[0] = L;
         if (c2 == 0) level.touch[1] = H;
         rows[E.home].push_back(level);
@@ -302,6 +308,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             a.var_lo = a.var_hi = L;
             a.c_lo = a.c_hi = j;
             a.s_lo = a.s_hi = w.nodes[L].s + 0.001 * j;
+            a.mid = mid;
             rows[rl + d1 * j].push_back(a);
         }
         const int d2 = rh > E.home ? 1 : -1;
@@ -310,6 +317,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             a.var_lo = a.var_hi = H;
             a.c_lo = a.c_hi = -c2 + j;
             a.s_lo = a.s_hi = w.nodes[H].s - 0.001 * (c2 - j);
+            a.mid = mid;
             rows[E.home + d2 * j].push_back(a);
         }
     }
@@ -318,6 +326,45 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         std::stable_sort(atoms.begin(), atoms.end(), [](const Atom& a, const Atom& b) {
             return std::make_tuple(a.s_lo + a.s_hi, a.s_lo) < std::make_tuple(b.s_lo + b.s_hi, b.s_lo);
         });
+        // A node's block on its row: the level pieces into it and out of it
+        // and the node, one line; nothing else lies inside it. An atom the
+        // middles put there (a diagonal down to a node a few metres past
+        // this one, not touching it) was ordered against neither side:
+        // after the node and before the piece out of it, a contradiction,
+        // one of them dropped (testers 2026-12-22: Краснодар-2's track 18,
+        // its diagonal down to switch 26 drawn over track 24's level piece
+        // into switch 28). It goes out of the block: before it when its own
+        // piece lies mostly before the node along the station, else after.
+        // A try of its own (build.cpp): kept where it draws better.
+        for (std::size_t pass = 0; w.keep_blocks && pass < atoms.size(); ++pass) {
+            bool moved = false;
+            for (std::size_t i = 0; i < atoms.size() && !moved; ++i) {
+                const Atom node = atoms[i];
+                const auto v = node.var_lo;
+                if (v >= N || node.var_hi != v || node.c_lo != 0.0 || node.c_hi != 0.0 || node.touch[0] != v) continue;
+                std::size_t lo = i, hi = i;
+                for (std::size_t j = 0; j < atoms.size(); ++j) {
+                    const auto& a = atoms[j];
+                    if (j < i && a.var_hi == v && a.c_hi == 0.0 && a.var_lo != v && shares(a, node)) lo = std::min(lo, j);
+                    if (j > i && a.var_lo == v && a.c_lo == 0.0 && a.var_hi != v && shares(a, node)) hi = std::max(hi, j);
+                }
+                std::vector<Atom> before, block, after;
+                for (std::size_t j = lo; j <= hi; ++j) {
+                    const auto& a = atoms[j];
+                    if (j == i || shares(a, node)) block.push_back(a);
+                    else (a.mid < w.nodes[v].s ? before : after).push_back(a);
+                }
+                if (before.empty() && after.empty()) continue;
+                std::vector<Atom> order_now(atoms.begin(), atoms.begin() + static_cast<std::ptrdiff_t>(lo));
+                order_now.insert(order_now.end(), before.begin(), before.end());
+                order_now.insert(order_now.end(), block.begin(), block.end());
+                order_now.insert(order_now.end(), after.begin(), after.end());
+                order_now.insert(order_now.end(), atoms.begin() + static_cast<std::ptrdiff_t>(hi) + 1, atoms.end());
+                atoms = std::move(order_now);
+                moved = true;
+            }
+            if (!moved) break;
+        }
         for (std::size_t i = 0; i + 1 < atoms.size(); ++i) {
             const auto& a = atoms[i];
             const auto& b = atoms[i + 1];
@@ -551,12 +598,13 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     };
     compact();
     // The station's tracks as long as the tracks beside them (the final
-    // solution only, with the labels' room). First, where the drawing so
-    // found puts a switch at another such track's end (on another row, well
+    // solution only, with the labels' room). First, two such tracks' ends
+    // at one throat are kept near each other; where the drawing so found
+    // puts a switch at another such track's end (on another row, well
     // inside a track's switches along the station) outside the track's
-    // switches, that switch is kept between them, and the columns solved
-    // again. Then a track drawn between its signals at under 0.6 of the
-    // station's tracks' median columns per metre is drawn at 0.6 of it, and
+    // switches, that switch is kept between them; and the columns solved
+    // again. Then a track drawn between its signals at under 0.75 of the
+    // station's tracks' median columns per metre is drawn at 0.75 of it, and
     // the columns solved again. Both of the weakest kind (a contradiction
     // drops them first); the new drawing kept unless it has more extra
     // crossings, bad switches or overlaps than the first (scored as in
@@ -570,6 +618,24 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         };
         const auto first = w.x;
         const std::size_t before = cs.size();
+        // Two tracks' ends on one side at one throat on the ground (within
+        // 60 m): within a ladder's columns of each other (one a row between
+        // them, and one) on the drawing (testers 2026-12-22: Каневская's
+        // tracks I and 3 ended at switch 20, 50 m from track 4's switch 18
+        // and a dozen columns west of it; track 3 drawn short). One track's
+        // west end by another's east end is a line of tracks, not a throat.
+        constexpr double throat = 60.0;
+        for (std::size_t i = 0; i < spans.size(); ++i)
+            for (std::size_t j = i + 1; j < spans.size(); ++j) {
+                if (spans[i].row == spans[j].row) continue;
+                for (const auto& [u, v] : {std::pair{spans[i].lo, spans[j].lo}, std::pair{spans[i].hi, spans[j].hi}}) {
+                    if (u == v || std::abs(w.nodes[u].s - w.nodes[v].s) > throat) continue;
+                    const double k = std::abs(w.nodes[u].row - w.nodes[v].row) + 1.0;
+                    if (std::abs(w.x[u] - w.x[v]) <= k + 1e-6) continue;
+                    add(u, v, -k, 5, 0.25);
+                    add(v, u, -k, 5, 0.25);
+                }
+            }
         for (const auto& sp : spans) {
             if (w.x[sp.hi] < w.x[sp.lo]) continue; // drawn against s: left as it is
             for (const auto v : track_ends) {
@@ -584,7 +650,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             compact();
         }
         const std::size_t ordered = cs.size();
-        constexpr double share = 0.6;
+        constexpr double share = 0.75;
         const auto metres = [&](const Span& sp) { return w.nodes[sp.sig_hi].s - w.nodes[sp.sig_lo].s; };
         std::vector<double> per_metre;
         for (const auto& sp : spans)

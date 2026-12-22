@@ -638,7 +638,8 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     detail::place_free_nodes(w);
     // Two ways to draw the branches; a quick try of each without the labels'
     // room, the one with fewer extra crossings and bad switches kept.
-    const auto score = [&](const bool level_branches) {
+    const auto score = [&](const bool level_branches, const bool keep_blocks) {
+        w.keep_blocks = keep_blocks;
         detail::choose_drawing(w, level_branches);
         set_stubs(w);
         w.band_items.clear();
@@ -648,11 +649,31 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
         detail::count_crossings(w, trial);
         return trial.extra_crossings * 4 + trial.bad_switches * 3 + trial.overlaps;
     };
-    const std::size_t plain = score(false);
-    if (score(true) > plain) score(false);
-    const std::vector<double> order(w.x.begin(), w.x.begin() + static_cast<std::ptrdiff_t>(w.nodes.size() + w.bend_count));
-    detail::label_items(w);
-    detail::assign_columns(w, &order);
+    const std::size_t plain = score(false, false);
+    const std::size_t levelled = score(true, false);
+    const bool level_branches = levelled <= plain;
+    // The drawing with the labels' room, the order the quick try found kept.
+    const auto finish = [&](const bool keep_blocks) {
+        score(level_branches, keep_blocks);
+        const std::vector<double> order(w.x.begin(), w.x.begin() + static_cast<std::ptrdiff_t>(w.nodes.size() + w.bend_count));
+        detail::label_items(w);
+        detail::assign_columns(w, &order);
+        Report r;
+        detail::count_crossings(w, r);
+        return r.extra_crossings * 4 + r.bad_switches * 3 + r.overlaps;
+    };
+    // Then the rows' order with each node's block kept whole: kept where the
+    // finished drawing is better so (the quick try alone missed it: testers
+    // 2026-12-22, Краснодар-2's tracks 18 and 24 crossing with the labels'
+    // room only).
+    if (const std::size_t as_is = finish(false); as_is > 0) {
+        Work kept = w;
+        const std::size_t dropped = rep.dropped_constraints;
+        if (finish(true) >= as_is) {
+            w = std::move(kept);
+            rep.dropped_constraints = dropped;
+        }
+    }
     detail::count_crossings(w, rep);
     emit(w, out.layout, out.source);
     clear_platforms(out.layout, whole_view(out.layout, options));

@@ -168,6 +168,7 @@ struct Work {
     std::vector<TrackLabel> track_labels;
     std::vector<std::pair<int, int>> row_edits;    // unit, amount
     std::vector<std::pair<std::uint32_t, int>> column_edits; // node, amount
+    bool keep_blocks = false; // a node's block on its row kept whole (columns.cpp)
     std::vector<std::string> label_edits_track;   // by slice track: its text, empty none
     std::vector<std::pair<std::string, std::string>> label_edits_exit; // beyond, text
     std::vector<std::pair<std::string, std::string>> section_names;   // the builder's name, the author's
