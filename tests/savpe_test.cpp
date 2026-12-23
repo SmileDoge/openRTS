@@ -113,10 +113,26 @@ void device_checks() {
     // A stop gone by without standing: the next one announced past it.
     SavpeDevice passing(stops, {1000.0, 3000.0, 6000.0}, &line);
     heard.clear();
-    for (double at = 500.0; at < 1200.0; at += 2.0)
+    for (double at = 500.0; at < 1190.0; at += 2.0)
+        for (auto& a : passing.update(at, 20.0f, 0.1f)) heard.push_back(std::move(a));
+    // Up to 200 m past its far end it is still at A (another track's platform
+    // ends elsewhere; testers 2026-12-22).
+    check(heard.size() == 1 && heard[0].kind == Kind::arrival, "190 m past A: still at A, only its arrival");
+    for (double at = 1190.0; at < 1300.0; at += 2.0)
         for (auto& a : passing.update(at, 20.0f, 0.1f)) heard.push_back(std::move(a));
     check(heard.size() == 2 && heard[0].kind == Kind::arrival && heard[1].kind == Kind::departure && heard[1].stop == 1,
           "gone by A: A's arrival, then next B past it");
+    // Stops close together: A's reach ends where B's begins (B's platform
+    // 150 m, 20 m more): 1300 - 170 = 1130, 130 m past A.
+    {
+        auto close = stops;
+        close[1].length = 150.0;
+        SavpeDevice near_stops(close, {1000.0, 1300.0, 6000.0}, &line);
+        check(std::abs(near_stops.beyond(0) - 130.0) < 1e-6 && near_stops.beyond(1) == SavpeDevice::passed_beyond,
+              "close stops: A's reach to B's own, B's the whole 200 m");
+        SavpeDevice nearest(close, {1000.0, 1100.0, 6000.0}, &line);
+        check(nearest.beyond(0) == SavpeDevice::passed_least, "B's reach begins before A's end: A's the least, 50 m");
+    }
     // A name without a voice: nothing said for it.
     stops[1].voice.clear();
     SavpeDevice mute(stops, {1000.0, 3000.0, 6000.0}, &line);
@@ -131,6 +147,44 @@ void device_checks() {
 
 // Stage 3: the screen and keys (simulation/savpe_panel.hpp), as the
 // installed САВПЭ shows them: its pages, the entries, the run screen.
+// Off its path's own track: counted on, a place beside taken when it agrees
+// (2026-12-22, testers: a track 100–150 m from the timetable's).
+void reckoning_checks() {
+    using openrts::simulation::SavpeBeside;
+    using openrts::simulation::SavpeReckoning;
+    SavpeReckoning r;
+    // Never on its path: only a place right beside it.
+    check(!r.off_path(10.0, {{.along = 500.0, .off = 60.0}}), "no count: a place 60 m away not taken");
+    check(r.off_path(10.0, {{.along = 500.0, .off = 15.0}, {.along = 480.0, .off = 5.0, .front = false}}) == 500.0,
+          "no count: the farthest place right beside an end");
+    r.reset();
+    // On its path, going forward up the metres; then off it, counted on.
+    r.on_path(1000.0, 0.0);
+    r.on_path(1010.0, 10.0);
+    check(r.front_leads(), "forward, the metres grow: its front leads");
+    check(r.off_path(20.0, {}) == 1030.0, "off its path: counted on by the way gone");
+    // A track 150 m aside: the place beside agrees with the count, taken.
+    check(r.off_path(10.0, {{.along = 1045.0, .off = 150.0}}) == 1045.0, "beside it 150 m, agreeing: taken");
+    // Another line near, other metres: left; its rear's place too.
+    check(r.off_path(10.0, {{.along = 3000.0, .off = 40.0}, {.along = 1055.0, .off = 30.0, .front = false}}) == 1055.0,
+          "another line's metres, the rear's place: the count kept");
+    // Of two agreeing, the nearer to the count.
+    check(r.off_path(0.0, {{.along = 1200.0, .off = 10.0}, {.along = 1060.0, .off = 120.0}}) == 1060.0, "of two places, the one by the count");
+    // Backwards on its path: the metres fall, its rear leads.
+    r.reset();
+    r.on_path(2000.0, 0.0);
+    r.on_path(1990.0, 10.0);
+    check(!r.front_leads(), "forward, the metres fall: its rear leads");
+    check(r.off_path(10.0, {}) == 1980.0, "counted down");
+    // Far off its path with nothing agreeing: lost.
+    r.reset();
+    r.on_path(0.0, 0.0);
+    r.on_path(1.0, 1.0);
+    std::optional<double> at;
+    for (int i = 0; i < 60; ++i) at = r.off_path(100.0, {});
+    check(!at, "over 5 km off its path: not counted on");
+}
+
 void panel_checks() {
     using namespace openrts;
     using simulation::SavpeKey;
@@ -221,6 +275,9 @@ void panel_checks() {
     panel.update(0.1f, in);
     check(t(4) == u"5", "it counts down");
     in.place = 1560.0;
+    panel.update(0.1f, in);
+    check(panel.counting() && t(4) == u"0", "60 m past the stop: still its (200 m), 0");
+    in.place = 1710.0;
     panel.update(0.1f, in);
     check(!panel.counting() && t(4) == u"0", "past the stop: 0 till the next ПУСК");
     in.place = 1490.0;
@@ -699,6 +756,59 @@ void except_checks() {
     no_all.all_stops.clear();
     all = savpe_all_stops_files(no_all, {path[2]});
     check(all.files.empty() && !all.said_alone(), "no «со всеми остановками» file: nothing");
+    // "Со всеми остановками, кроме" in one recording (Pavlovsk's welcomeExcept.wav).
+    auto joined = no_except;
+    joined.all_stops_except = "welcomeExcept.wav";
+    all = savpe_all_stops_files(joined, {path[2], path[4]});
+    check(all.files == std::vector<std::string>{"welcomeExcept.wav", "C.wav", "E.wav"} && !all.said_alone(),
+          "«со всеми остановками, кроме» in one recording, then the stops");
+    all = savpe_all_stops_files(joined, {});
+    check(all.files == std::vector<std::string>{"vsemi.wav"}, "none left out: «со всеми остановками», not the joined one");
+    auto own_except = joined;
+    own_except.except = "krome.wav";
+    all = savpe_all_stops_files(own_except, {path[2]});
+    check(all.files == std::vector<std::string>{"vsemi.wav", "krome.wav", "C.wav"}, "an own «кроме» over the joined recording");
+
+    // More passed than made (testers 2026-12-22): "без остановок, кроме"
+    // the stops made; an express "с остановками" and them.
+    for (const char* name : {"без остановок.wav", "No_Stops.ogg", "без зупинок.wav"}) {
+        SavpeOwnVoices own;
+        savpe_add_own_voices(own, {d + name});
+        check(own.phrases.no_stops == d + name && own.files.empty() && !own.empty(), std::string("«без остановок» by its name: ") + name);
+    }
+    for (const char* name : {"с остановками.wav", "with_stops.mp3", "із зупинками.wav", "з зупинками.wav"}) {
+        SavpeOwnVoices own;
+        savpe_add_own_voices(own, {d + name});
+        check(own.phrases.with_stops == d + name && own.files.empty() && !own.empty(), std::string("«с остановками» by its name: ") + name);
+    }
+    auto fast = phrases;
+    fast.no_stops = "bez.wav";
+    fast.with_stops = "s.wav";
+    // From B to G: C, D, E passed, F made.
+    auto form = savpe_stops_files(fast, {path[2], path[3], path[4]}, {path[5]}, false);
+    check(form.form == SavpeStopsForm::no_stops && form.files == std::vector<std::string>{"bez.wav", "krome.wav", "F.wav"},
+          "more passed than made: «без остановок, кроме F»");
+    form = savpe_stops_files(fast, {path[2], path[3], path[4]}, {path[5]}, true);
+    check(form.form == SavpeStopsForm::with_stops && form.files == std::vector<std::string>{"s.wav", "F.wav"}, "an express: «с остановками F»");
+    form = savpe_stops_files(fast, {path[2], path[3]}, {}, true);
+    check(form.form == SavpeStopsForm::no_stops && form.files == std::vector<std::string>{"bez.wav"}, "none made: «без остановок» alone");
+    form = savpe_stops_files(fast, {path[2]}, {path[3]}, true);
+    check(form.form == SavpeStopsForm::all_stops && form.files == std::vector<std::string>{"vsemi.wav", "krome.wav", "C.wav"},
+          "as many made as passed: «со всеми остановками, кроме C», an express or not");
+    auto no_with = fast;
+    no_with.with_stops.clear();
+    form = savpe_stops_files(no_with, {path[2], path[3], path[4]}, {path[5]}, true);
+    check(form.form == SavpeStopsForm::no_stops && form.with_stops_missing && form.files.front() == "bez.wav",
+          "an express without «с остановками»: «без остановок, кроме», the file told missing");
+    form = savpe_stops_files(phrases, {path[2], path[3], path[4]}, {path[5]}, false);
+    check(form.form == SavpeStopsForm::all_stops && form.no_stops_missing &&
+              form.files == std::vector<std::string>{"vsemi.wav", "krome.wav", "C.wav", "D.wav", "E.wav"},
+          "no «без остановок» file: «со всеми остановками, кроме» them, the file told missing");
+    auto quiet = path[5];
+    quiet.voice.clear();
+    form = savpe_stops_files(fast, {path[2], path[3], path[4]}, {quiet}, true);
+    check(form.form == SavpeStopsForm::all_stops && form.silent_made == std::vector<std::string>{"F"} && form.files.front() == "vsemi.wav",
+          "a stop made without a voice: «со всеми остановками, кроме», its name told");
 
     // Left out: unticked between the first and the last ticked stop.
     SavpeTimetable timetable;
@@ -710,6 +820,21 @@ void except_checks() {
     check(out.size() == 2 && out[0].name == "C" && out[1].name == "D", "left out: C and D, not A before the start nor G after the end");
     timetable.stops[2].stops = timetable.stops[3].stops = true;
     check(savpe_left_out(timetable, path, savpe_match_stops(timetable, path)).empty(), "every stop between ticked: none left out");
+    // An express only with more passed than made between the first and the last.
+    {
+        auto t = timetable;
+        for (auto& s : t.stops) s.stops = true;
+        t.stops[2].stops = t.stops[3].stops = t.stops[4].stops = false; // A to G: B and F made, C, D, E passed
+        const auto counts = savpe_stop_counts(t);
+        check(counts.made == 2 && counts.passed == 3 && savpe_express_allowed(t), "an express allowed: 3 passed, 2 made");
+        t.stops[4].stops = true;
+        check(!savpe_express_allowed(t), "an express not allowed: 2 passed, 3 made");
+        t.express = true;
+        const auto back = savpe_read_timetables(savpe_write_timetables({t}));
+        check(back.size() == 1 && back[0].express, "the express written and read back");
+        t.express = false;
+        check(!savpe_read_timetables(savpe_write_timetables({t}))[0].express, "not an express read back");
+    }
 
     // The welcome at the first ПУСК says them.
     SavpeVoiceLine line;
@@ -727,6 +852,18 @@ void except_checks() {
     check(said.size() == 1 && said[0].kind == SavpeAnnouncement::Kind::welcome &&
               said[0].files == std::vector<std::string>{"welk.wav", "F.wav", "vsemi.wav", "krome.wav", "C.wav", "D.wav"},
           "the welcome: «со всеми остановками, кроме C, D»");
+    {
+        auto p = device_phrases;
+        p.no_stops = "bez.wav";
+        p.with_stops = "s.wav";
+        SavpeDevice express({path[1], path[5], path[6]}, {1000.0, 6000.0, 7000.0}, p);
+        express.set_left_out({path[2], path[3], path[4]});
+        express.set_express(true);
+        check(express.welcome_files() == std::vector<std::string>{"welk.wav", "G.wav", "s.wav", "F.wav"}, "an express's welcome: «с остановками F»");
+        express.set_express(false);
+        check(express.welcome_files() == std::vector<std::string>{"welk.wav", "G.wav", "bez.wav", "krome.wav", "F.wav"},
+              "not an express: «без остановок, кроме F»");
+    }
     SavpeDevice plain({path[1], path[4], path[5]}, {1000.0, 3000.0, 6000.0}, device_phrases);
     plain.set_keyed(true);
     plain.update(990.0, 0.0f, 0.1f);
@@ -1258,6 +1395,7 @@ int main() {
     check(simulation::savpe_announcement_codes(parsed) == std::vector<std::uint32_t>{100, 101, 102, 103, 104, 201, 202},
           "the codes of the stops' announcements");
     device_checks();
+    reckoning_checks();
     panel_checks();
     itp_checks();
     timetable_checks();

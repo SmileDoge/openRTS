@@ -782,6 +782,29 @@ Brakes.dll's way above.
   2's ALSO block signals one after another over 4 km, a back-facing head
   (`T_Head_YGR_Back`) among them left out. With no such track abreast (a
   side track's number on the line) as before: on along MainRoute.
+  A single line (along most of its node no other line track within
+  25 m, whatever its number) is run both ways: there the target is the
+  next signal facing the train, whatever way most of its signals face
+  (2026-12-23, testers: Chernyshevsk's Сырниково — Озёрная, one track
+  numbered 2, four even block signals to three odd ones; an odd train
+  with 2 entered was shown the even ones with their backs to it).
+  **The numbers by the line** (2026-12-23, testers' requests on
+  Chernyshevsk): a single line is 1, whatever its stations' main tracks
+  are named (the КЛУБ-У's line track on a single line; a station's
+  approach beside it with no block signal too); a double line's track
+  whose block signals, named by digits alone ("9", "12"; not "5-1" or
+  "7I"), are four fifths or more of one parity is that parity's, odd 1
+  and even 2 (Базарово — Промышленная: its odd track, block signals 9 ..
+  1, led out of Базарово's 2, had been 2, and 1 entered took the even
+  track's signals); else its main track's as above. These go before a
+  main track's number where two ways reach a node. A track no station's
+  way reaches along MainRoute (Б/п 1453 км — Агрогородок: the odd track
+  is joined at both ends by a switch's other branch) takes its number
+  from such block signals, two or more, all one way and of one parity;
+  without it the even track beside had been taken as a single line, and
+  1 or 2 entered both gave the odd one's signals. The line numbers
+  conflicting between two stations on a single line are gone with it
+  (Chernyshevsk 7 nodes, Novokuznetsk 2, Pavlovsk 1, Stepy 3).
 - **The track entered** (2026-11-21, the testers' request): П, the number,
   ВВОД, then the screen's "ПРИЗН. ПРАВ." (1 the right track, "ПР"; 0 the
   wrong one, "НП"), ВВОД. The number, and the ЭК's target and distance
@@ -811,6 +834,44 @@ Brakes.dll's way above.
   platform, a crossing or a limit within 500 m in its place
   (`KlubScreenInputs::objects_line`). Later, perhaps, the entered track's
   objects.
+- **A route's ЭК corrections** (2026-12-23, the testers' request: where a
+  route's station tracks are named otherwise than the real КЛУБ's map
+  numbers them, a file of corrections, not a rule for one route in the
+  code): `GLOBAL/OPENRTS/EK/<route folder>.json5`, from any layer (a
+  route's pack, a mod; openRTS's own `openrts-ek.zip`, from
+  `packs/ek`, the first being Chernyshevsk_RTS's, from the testers'
+  notes). A station listed leads a number entered along the tracks
+  given, by their names in the route database, instead of its tracks of
+  that number: those tracks are the entered one's for the routes, the
+  parks and the signals abreast; a number it does not list, the other
+  stations and the lines as without the file. `codes`: a number entered
+  standing for another on the line and at the stations not listing it
+  (101 for 1: a station's own track 1 where 1 leads along another).
+
+  ```json5
+  {
+    codes: { "101": 1, "102": 2 },
+    stations: {
+      "Базарово": { "1": "2", "2": "1" },
+      "Нижневолжск": { "1": ["2С", "2АВ", "4АВ", "4Б", "4", "4А"] },
+    },
+  }
+  ```
+
+  Chernyshevsk_RTS: Бахметьево-1 1 along 3, 2 along 4; Базарово 1 along
+  2, 2 along 1; Промышленная 1 along 2 and 2А, 2 along 1 and 1А;
+  Боголюбово 1 along 2, 2А, 2Б; Сырниково 1 along 5; Озёрная 1 along 2;
+  Лесной Посёлок 1 along 2ч, 2н; Чернышевск past НМ1–4 1 along 4, 2
+  along 3; Нижневолжск 1 by Н, НМ2С, НМ2В, НМIVВ, НМ4В, НМ4Б, НМ4, Н4А, 2
+  by Н, НМ1С, НМ1В, НМIIIВ, НМ3В, НМ3Б, НМ3, Н3А; 101 and 102 the
+  station's own 1 and 2. The tracks the file names that are not on the
+  map, and a malformed file, are noted in the log; the КЛУБ takes 101 to
+  127 as other numbers. The corrections mostly follow the stations'
+  «Главный путь» routes (the route database's flag 1). The test
+  (`electronic_map_test`) stands a train on Базарово's 2, Нижневолжск's
+  2С and Промышленная's 2А with 1, 2 and 101 entered;
+  `openrts-path-check … --ek-drive <track> --ek-file <file>` drives a
+  route's paths with a file not yet installed.
 - **"Без ЭК":** no number, 99 (the instructions' way into it), a number no
   station of the route has; the entry signal of a station without the
   entered track passed; or, a track other than the main ones (1, 2)
@@ -983,6 +1044,13 @@ Brakes.dll's way above.
     afresh keeping the route the train is on and its direction, so a
     number entered on the way (rule 14) is planned in the game as in
     the tests.
+  - **The track's own exit** (testers 2026-12-23): the first signal of
+    the route out at the track's end or past it. A route out laid from
+    the track's other end runs along all of it and has the track's
+    route signal first: Chernyshevsk's Рзд. Карабулак, «Н3 => Н
+    Анисовая» from the start of 3 with НМ3 in its middle, an odd train
+    out of 3 with 3 entered was "без ЭК" right past Н3; now the block
+    signal 5, "без ЭК" past it.
   - **A signal's name** in the КЛУБ line as the route names it ("8",
     "8-I", "2II", "НД"): nothing added (testers 2026-12-09: a block
     signal of a double-track line without its line track in the route
@@ -1039,10 +1107,10 @@ Brakes.dll's way above.
     Солнечная's 2 no longer runs on through Внуково's throat either. The
     test goes over every route of the installation: no line node gets
     two numbers through a third station's switches. Left as they are and
-    only listed: a single line straight between two stations whose main
-    tracks there are 1 and 2 (Chernyshevsk's разъезды, Novokuznetsk,
-    Pavlovsk, Stepy), and two tracks of one station meeting in its throat
-    (Малохитовка 1/2, Ильичёвск-II, Таганрог-II).
+    only listed: two tracks of one station meeting in its throat
+    (Малохитовка 1/2, Ильичёвск-II, Таганрог-II); a single line straight
+    between two stations whose main tracks there are 1 and 2 is 1 since
+    2026-12-23 (above).
   - **The wrong track's block signals with their backs, on the routes
     too** (testers 2026-12-13, Uspensk): past the last route of the chain
     planned, on a line track the train runs against the way of (its
@@ -1076,7 +1144,9 @@ Brakes.dll's way above.
   along 5 with 6, and with 5 then 7; Казарка: on 2 with 3 entered in 5 m
   and 0.25 m steps, the signals passed as the game gives them; Рзд.
   Ейский: out of 3 with 3, then 1 and 3 again on the routes out and
-  past them; Novokuznetsk's б/п 343 км: an even train along 1 with 1
+  past them; Рзд. Карабулак: out of 3 with 3, 5 past Н3; the line
+  numbers of Базарово — Промышленная (1, 2), Б/п 1453 км — Агрогородок
+  (1, 2) and Лесной Посёлок — Б/п 1453 км (1, single); Novokuznetsk's б/п 343 км: an even train along 1 with 1
   entered and along 2 with 2, on to Зеньково along 2 with 1 (ЧД), the
   …УКСПС units on their heads; Uspensk's Пост 890 км: II, I and the single
   line numbered 2, 1, 1; out of Малохитовка's 4 onto line 2 and onto the

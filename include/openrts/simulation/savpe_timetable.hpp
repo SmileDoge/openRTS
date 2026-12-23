@@ -48,7 +48,23 @@ struct SavpeTimetable {
     bool strict = true;  // strict: the limit less 10 km/h, 0.6 m/s²; else easy: less 20 km/h, 0.45 m/s²
     double start{};      // s of the day: the departure from the first stop
     std::vector<SavpeTimetableStop> stops;
+    // An express (testers 2026-12-22): its welcome "с остановками" and the
+    // stops it makes; only with more stops passed than made between its
+    // first and its last (savpe_express_allowed). Saved as an `express`
+    // line (older openRTS skips it).
+    bool express = false;
 };
+// The stops between a timetable's first and its last ticked one: made
+// (ticked) and passed (not).
+struct SavpeStopCounts {
+    std::size_t made{};
+    std::size_t passed{};
+};
+[[nodiscard]] SavpeStopCounts savpe_stop_counts(const SavpeTimetable& timetable) noexcept;
+[[nodiscard]] inline bool savpe_express_allowed(const SavpeTimetable& timetable) noexcept {
+    const auto counts = savpe_stop_counts(timetable);
+    return counts.passed > counts.made;
+}
 
 // How the timetable's train is driven: its speed up and down (m/s²) and
 // how far under the limit it runs (m/s).

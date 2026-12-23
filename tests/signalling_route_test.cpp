@@ -1123,6 +1123,55 @@ void trainer_on_route(const std::shared_ptr<const sg::sim::Line>& console) {
                 "minutes:%s\n",
                 automatic, idle_ms, busy_ms, where.c_str());
     check(busy_ms < 6000.0, "the trainer runs the route faster than its time (a tick is a tenth of a second)");
+    // A shunting engine sent into Краснодар-1's dead end 57 (277 m) by a shunting route, as the
+    // trainer's ДСП does (testers 2026-12-23): alone it stands on 57 only; with a freight train's
+    // 400 m, as the new train's form gave every kind, its body lies back over switches 7 and 9.
+    const auto k1 = in.station("Краснодар-1");
+    sg::SectionId dead_end = sg::SectionId::none;
+    if (k1 != sg::StationId::none)
+        for (const auto s : in.at(k1).sections)
+            if (in.at(s).name == "57П") dead_end = s;
+    check(dead_end != sg::SectionId::none, "Краснодар-1 has its track 57");
+    if (dead_end == sg::SectionId::none) return;
+    const auto occupied_with = [&](const int length_m) {
+        sim::Simulator one(line, line->scenario);
+        sim::SimAction take = hold;
+        take.object = "Краснодар-1";
+        one.act(take);
+        one.step();
+        const sg::Actor me{sim::player_user, 1, sg::Role::dsp};
+        for (const auto rid : in.at(k1).routes) {
+            const auto& r = in.at(rid);
+            if (r.kind != sg::RouteKind::shunting || r.destination != dead_end || r.start == sg::SignalId::none) continue;
+            const auto& from = in.at(r.start);
+            if (from.behind == sg::SectionId::none) continue;
+            sim::SimAction add;
+            add.kind = sim::SimAction::Kind::add_train;
+            add.train.number = "7014";
+            add.train.kind = 3;
+            add.train.dir = from.dir;
+            add.train.length_m = length_m;
+            add.train.speed_kmh = 40;
+            add.train.where = in.at(from.behind).key;
+            one.act(add);
+            one.step();
+            const sg::SetRoute set{r.start, sg::RouteEnd{sg::SignalId::none, r.destination}, sg::RouteKind::shunting, false, false};
+            if (!one.world().preview(set).reasons.empty()) continue;
+            one.submit(me, set, {}, 0);
+            for (int i = 0; i < 6000; ++i) one.step();
+            std::string names = r.name + ":";
+            for (const auto s : in.at(k1).sections)
+                if (one.world().state().sections[ix(s)].occupancy != sg::Occupancy::free) names += " " + in.at(s).name;
+            return names;
+        }
+        return std::string("no shunting route into 57 could be set");
+    };
+    const auto alone = occupied_with(20), long_one = occupied_with(400);
+    check(alone.find(" 57П") != std::string::npos && alone.find("7СП") == std::string::npos && alone.find("9СП") == std::string::npos,
+          "a shunting engine alone sent into Краснодар-1's 57 stands on it only: " + alone);
+    check(long_one.find(" 57П") != std::string::npos && long_one.find(" 7СП") != std::string::npos && long_one.find(" 9СП") != std::string::npos,
+          "400 m sent there lie back over switches 7 and 9: " + long_one);
+    std::printf("  Краснодар-1's dead end 57: 20 m %s; 400 m %s\n", alone.c_str(), long_one.c_str());
 }
 
 struct Timing {
@@ -1769,7 +1818,18 @@ void parks_by_name(const std::string& route, const sg::RouteLine& line) {
         for (const auto& sec : in.sections) section = section || (sec.station == id && sec.name.rfind("Порт ", 0) == 0 && sec.name.ends_with("П"));
         check(section, "a port track's section is «Порт NП»");
     }
-    if (route == "Kuban_RTS") apart("Краснодар-1", "Краснодар-2");
+    if (route == "Kuban_RTS") {
+        apart("Краснодар-1", "Краснодар-2");
+        // No departure round a track's exit signal over a park's tracks (testers 2026-12-22: НМIС to
+        // «ЧД» offered over the park's 14 or 12 and 12А, round НI); the reception onto 1н stays.
+        std::size_t round = 0, onto_1n = 0;
+        for (const auto& r : in.routes) {
+            if (r.key.rfind("Краснодар-2:НМIС-Витаминкомбинат", 0) == 0) ++round;
+            if (r.key == "Краснодар-2:НМIС-1нП") ++onto_1n;
+        }
+        check(round == 0, "Краснодар-2: no departure from НМIС round НI (" + std::to_string(round) + ")");
+        check(onto_1n == 1, "Краснодар-2: НМIС receives onto 1н");
+    }
     if (route == "Kievskij_hod_RTS") apart("Москва-Пасс-Киевская", "Москва-Сорт-Киевская");
     if (route == "Uspensk_RTS") apart("Успенская", "Успенская-II");
 }

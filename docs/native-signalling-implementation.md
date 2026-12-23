@@ -4058,6 +4058,10 @@ and the login are what remains of this stage.
     11 (М7 → 11), leaves them there and goes back.
   - **New cars.** «Новый поезд» has «вагоны без локомотива (на выбранной
     секции)»: standing cars put on the section chosen on the diagram.
+  - **A new train's length** follows its kind as it is chosen: passenger
+    and freight 400 m, suburban 220, shunting 20 (a locomotive alone;
+    2026-12-23, testers: a shunting engine left with a freight train's
+    400 m stood at the end of a 277 m dead end over its switches).
   - **The files.** A recording has the actions `uncouple` and `couple`, a
     snapshot the trains' cars; a file with neither is byte for byte what
     it was, and the format's number is 2 so that an older program refuses

@@ -786,7 +786,10 @@ struct Workplace::Impl {
             on_line = true;
             connect_open = false;
             message.clear();
-            remote_serial = remote->serial();
+            // A seat may come with the line, in the same pump: the server gives a console
+            // back the seat it kept for it (testers 2026-12-22: a ДСП back after a crash saw
+            // only the seats' window, his station marked as his). It is taken below.
+            remote_serial = 0;
             pick_sections.assign(line->sections.size(), 0);
             if (wanted) {
                 // The seat of before the connection broke, or the one asked on the command line.
@@ -920,7 +923,8 @@ struct Workplace::Impl {
                     else ImGui::TextDisabled("%s", tr("free: the automation or a bot"));
                     ImGui::TableNextColumn();
                     ImGui::PushID(static_cast<int>(i));
-                    ImGui::BeginDisabled(who != nullptr || remote->seat_pending());
+                    // His own seat may be asked again: the server gives it back as it is.
+                    ImGui::BeginDisabled((who != nullptr && !mine) || remote->seat_pending());
                     if (ImGui::Button(tr("Sit as its DSP"), {-FLT_MIN, 0.0f})) ask_seat(sg::Role::dsp, id, {});
                     ImGui::EndDisabled();
                     ImGui::PopID();
@@ -2025,7 +2029,15 @@ struct Workplace::Impl {
         ImGui::SameLine();
         const char* kinds[] = {tr("passenger"), tr("freight"), tr("suburban"), tr("shunting (a train)")};
         ImGui::SetNextItemWidth(140.0f);
-        ImGui::Combo("##kind", &kind, kinds, 4);
+        if (ImGui::Combo("##kind", &kind, kinds, 4)) {
+            // Its length with it (testers 2026-12-23: a shunting engine put
+            // with a freight train's 400 m stood at a dead end's end over its
+            // switches): passenger and freight 400 m as before, a suburban
+            // unit of ten cars 220, a shunting unit a locomotive alone (the
+            // simulator takes it as one piece, consist()).
+            constexpr int usual_m[] = {400, 400, 220, 20};
+            length_m = usual_m[std::clamp(kind, 0, 3)];
+        }
         ImGui::RadioButton(tr("odd, to the right"), &dir, 0);
         ImGui::SameLine();
         ImGui::RadioButton(tr("even, to the left"), &dir, 1);
@@ -2159,7 +2171,7 @@ struct Workplace::Impl {
         // The server's state comes after the line's description: until it has come (or when it is
         // of another line) there is nothing to read (testers 2026-12-22: a crash on choosing a
         // station at the ДСП's console).
-        if (st.switches.size() != in.switches.size()) {
+        if (st.switches.size() != in.switches.size() || (!simulator && client && !client->mirror.valid)) {
             ImGui::TextDisabled("%s", tr("waiting for the server's state..."));
             return;
         }

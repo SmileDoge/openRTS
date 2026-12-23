@@ -979,6 +979,7 @@ void Train::set_air(const std::size_t car, const Air& air) {
     c.control = (std::max)(air.control, 0.0f);
     if (c.definition && c.definition->engine) c.main_reservoir = (std::max)(air.main_reservoir, 0.0f);
     if (settings_.physical_air) impl_->physical.set_car_air(car, c);
+    impl_->air.set_car_air(car, c);
     asleep_ = false;
 }
 

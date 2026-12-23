@@ -52,6 +52,7 @@ void SavpeMaker::open(Source source, const simulation::SavpeTimetable* current) 
     if (current && current->path == source_.path) {
         draft_.number = current->number;
         draft_.strict = current->strict;
+        draft_.express = current->express;
         draft_.start = current->start;
         const auto matched = simulation::savpe_match_stops(*current, source_.stops);
         for (std::size_t i = 0; i < matched.size() && i < draft_.stops.size(); ++i) {
@@ -82,6 +83,7 @@ void SavpeMaker::recompute() {
 }
 
 std::optional<simulation::SavpeTimetable> SavpeMaker::save(const bool replace) {
+    if (!simulation::savpe_express_allowed(draft_)) draft_.express = false;
     auto all = load_savpe_timetables(source_.file);
     const auto same = std::find_if(all.begin(), all.end(), [&](const auto& t) { return t.number == draft_.number; });
     if (same != all.end() && !replace) {
@@ -148,6 +150,16 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
     }
     if (check == simulation::SavpeNumberCheck::fits) ImGui::TextDisabled("%s", check_text.c_str());
     else ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", check_text.c_str());
+    // An express (testers 2026-12-22): its welcome "с остановками" and the
+    // stops it makes; only with more passed than made.
+    const bool express_allowed = simulation::savpe_express_allowed(draft_);
+    bool express = draft_.express && express_allowed;
+    ImGui::BeginDisabled(!express_allowed);
+    if (ImGui::Checkbox(express_allowed ? tr("Express: «с остановками» and its stops##savpe_express")
+                                        : tr("Express: more stops passed than made needed##savpe_express"),
+                        &express))
+        draft_.express = express;
+    ImGui::EndDisabled();
 
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
     if (ImGui::InputText(tr("Leaves the first stop at (hh:mm)##savpe_start"), start_.data(), start_.size())) {

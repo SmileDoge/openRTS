@@ -2960,6 +2960,22 @@ void Launcher::State::draw_benchmark(const float height) {
                     warning(text.c_str());
                 }
             }
+            // The frames held to the monitor by the video card's settings
+            // (benchmark.hpp: vsync_capped): the parts held.
+            {
+                std::string parts;
+                const viewer::BenchmarkResult* held = nullptr;
+                for (const auto& part : run.segments) {
+                    if (!viewer::vsync_capped(part)) continue;
+                    if (!held) held = &part;
+                    if (run.full) parts += (parts.empty() ? "" : ", ") + viewer::benchmark_segment_short(part);
+                }
+                if (held) {
+                    std::string text = std::string(tr(viewer::vsync_note)) + " " + viewer::trf("The monitor: %d Hz.", held->refresh_hz);
+                    if (run.full) text += " " + viewer::trf("The parts held: %s", parts.c_str());
+                    warning(text.c_str());
+                }
+            }
             // The window out of focus (Windows may have slowed it): the
             // ordinary one's numbers, the full one's parts.
             {

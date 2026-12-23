@@ -127,6 +127,58 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         cs.push_back({from, to, gap, kind, weight});
     };
 
+    // Access tracks (подъездные): tracks hanging off one switch of the
+    // station, reached by no other way, with no cut and no signal for trains
+    // among them (shunting signals only). Drawn by their switch, each track
+    // as long as a dead end of its length (a column to about 90 m, up to
+    // five), never tied to the stretch's cut (testers 2026-12-22, from the
+    // ТРА's station plans: such tracks have nothing to do with the entry
+    // signals; Краснодар-2's 17, 19, 21 and 27 off switch 22, drawn on to
+    // «ЧД» because their far ends lie past it on the ground).
+    std::vector<std::uint32_t> access(N, none); // the group's switch
+    {
+        bool has_cut = false;
+        for (std::uint32_t v = 0; v < N; ++v) has_cut = has_cut || w.nodes[v].kind == Node::Kind::cut;
+        const auto train_signal = [&](const std::uint32_t v) {
+            for (const auto i : w.nodes[v].signals)
+                if (w.slice && i < w.slice->signals.size() && w.slice->signals[i].kind != SignalKind::shunt) return true;
+            return false;
+        };
+        std::vector<std::uint32_t> seen(N, 0), group, stack;
+        std::uint32_t stamp = 0;
+        for (std::uint32_t S = 0; has_cut && S < N; ++S) {
+            if (w.nodes[S].kind != Node::Kind::switch_ || access[S] != none) continue;
+            for (const auto e0 : w.adjacent[S]) {
+                const auto first = w.other(w.edges[e0], S);
+                if (first == S || access[first] != none) continue;
+                ++stamp;
+                seen[S] = seen[first] = stamp;
+                group.clear();
+                stack.assign(1, first);
+                bool ok = true;
+                while (ok && !stack.empty()) {
+                    const auto v = stack.back();
+                    stack.pop_back();
+                    group.push_back(v);
+                    if (w.nodes[v].kind == Node::Kind::cut || train_signal(v) || group.size() > 400) ok = false;
+                    for (const auto e : w.adjacent[v]) {
+                        const auto o = w.other(w.edges[e], v);
+                        if (o == S) {
+                            if (e != e0) ok = false; // a second way to the switch: no group of its own
+                            continue;
+                        }
+                        if (seen[o] != stamp) {
+                            seen[o] = stamp;
+                            stack.push_back(o);
+                        }
+                    }
+                }
+                if (ok)
+                    for (const auto v : group) access[v] = S;
+            }
+        }
+    }
+
     // Each piece: its diagonals at 45°, a level step where a signal or an end stands.
     // A switch's branch that leaves it level keeps a column of it level, or
     // both its branches could leave it as one diagonal.
@@ -147,7 +199,8 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             const double l = w.edges[e].length;
             if (acc + l >= R.length / 2) {
                 middle[e] = 1;
-                if (w.nodes[R.first].kind == Node::Kind::end || w.nodes[R.last].kind == Node::Kind::end)
+                if (w.nodes[R.first].kind == Node::Kind::end || w.nodes[R.last].kind == Node::Kind::end ||
+                    access[R.first] != none || access[R.last] != none)
                     dead_end[e] = std::clamp(std::round(R.length / 90.0), 1.0, 5.0);
                 break;
             }
@@ -201,7 +254,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     std::vector<std::uint32_t> track_ends;
     std::vector<Span> spans;
     for (const auto& R : w.runs) {
-        if (!order || R.unit < 0 || R.track < 0 || R.first == R.last) continue;
+        if (R.unit < 0 || R.track < 0 || R.first == R.last) continue;
         if (w.nodes[R.first].kind != Node::Kind::switch_ || w.nodes[R.last].kind != Node::Kind::switch_) continue;
         std::vector<std::uint32_t> signals;
         std::uint32_t v = R.first;
@@ -380,10 +433,10 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     }
     // A unit moved off a cut's row past the cut (rows.cpp) is still past it:
     // its nodes further along the station than the cut are drawn no nearer
-    // the middle than the cut (testers 2026-12-22: Краснодар-2's dead end
-    // 19-27, 50 m off main track I past its cut, then drawn under the middle
-    // of the station; Зикеево's two parks, one past the other's cut, drawn
-    // one over the other). Of the weakest kind: a contradiction drops it first.
+    // the middle than the cut (testers 2026-12-22: Зикеево's two parks, one
+    // past the other's cut, drawn one over the other). Not access tracks'
+    // (above): they are drawn by their switch. Of the weakest kind: a
+    // contradiction drops it first.
     for (const auto& [c, u] : w.past_cut) {
         const auto& cut = w.nodes[c];
         if (cut.stub == 0 || u < 0) continue;
@@ -391,7 +444,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             for (const auto e : w.runs[ri].edges)
                 for (const auto v : {w.edges[e].a, w.edges[e].b}) {
                     const auto& n = w.nodes[v];
-                    if (v == c || n.row == cut.row || (n.s - cut.s) * cut.stub <= 1.0) continue;
+                    if (v == c || n.row == cut.row || (n.s - cut.s) * cut.stub <= 1.0 || access[v] != none) continue;
                     if (cut.stub > 0) add(c, v, 0.0, 5, 0.25);
                     else add(v, c, 0.0, 5, 0.25);
                 }
@@ -615,8 +668,11 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         }
     };
     compact();
-    // The station's tracks as long as the tracks beside them (the final
-    // solution only, with the labels' room). First, two such tracks' ends
+    // The station's tracks as long as the tracks beside them, in the quick
+    // try too: the labels' order comes from it, and a track drawn short there
+    // kept a signal's name before names it stands far past on the ground
+    // (testers 2026-12-22: Краснодар-1's НМ8, 82 m from switch 117 beside НМ7
+    // and НМ9, held before switch 41's number, in the middle of track 8). First, two such tracks' ends
     // at one throat are kept near each other; where the drawing so found
     // puts a switch at another such track's end (on another row, well
     // inside a track's switches along the station) outside the track's

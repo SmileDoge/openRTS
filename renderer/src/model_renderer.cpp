@@ -691,11 +691,26 @@ constexpr std::size_t shading_path_count = 2;
         {.key = wgsl_name("thin_wire_pipeline"), .value = 1.0},
     }};
     const WGPUConstantEntry wire_vertex_constant{.key = wgsl_name("thin_wire_pipeline"), .value = 1.0};
+    // The cut-outs' shading after their depth (`equal`): a cut-out's in the
+    // shader (alpha_test, its coverage as the alpha) that cuts nothing
+    // (cut_before); the pipeline's key has no alpha test (no alpha to
+    // coverage: the depth drawn first holds the samples).
+    const std::array<WGPUConstantEntry, 5> equal_constants{{
+        {.key = wgsl_name("alpha_test"), .value = 1.0},
+        {.key = wgsl_name("alpha_to_coverage"), .value = render_sample_count() > 1 ? 1.0 : 0.0},
+        {.key = wgsl_name("hdr_output"), .value = scene_hdr() ? 1.0 : 0.0},
+        {.key = wgsl_name("blended"), .value = 0.0},
+        {.key = wgsl_name("cut_before"), .value = 1.0},
+    }};
+    const bool equal = study == StudyPipeline::equal;
     const WGPUFragmentState fragment{
         .module = shader,
         .entryPoint = wgsl_name(study == StudyPipeline::prepass ? "fs_prepass" : "fs_main"),
-        .constantCount = key.thin_wire ? wire_constants.size() : study == StudyPipeline::early ? constants.size() : constants.size() - 1,
-        .constants = key.thin_wire ? wire_constants.data() : constants.data(),
+        .constantCount = key.thin_wire ? wire_constants.size()
+                         : equal       ? equal_constants.size()
+                         : study == StudyPipeline::early ? constants.size()
+                                                         : constants.size() - 1,
+        .constants = key.thin_wire ? wire_constants.data() : equal ? equal_constants.data() : constants.data(),
         .targetCount = 1,
         .targets = &target,
     };
@@ -1567,12 +1582,15 @@ struct ModelRenderer::Impl {
     bool wire_pipelines_ready = false;
     // The benchmark's study of the cut-outs (benchmark_cutout_study, made
     // then alone), by faces culled or not and tangents: the alpha test
-    // early, the cut-outs' depth alone with it, their shading with the
-    // depth EQUAL; the last main pass's cut-outs counted.
+    // early; the last main pass's cut-outs counted.
     bool study_ready = false;
     std::array<std::array<std::array<WGPURenderPipeline, pipeline_variant_count>, 2>, 2> study_early{};
-    std::array<std::array<WGPURenderPipeline, 2>, 2> study_prepass{};
-    std::array<std::array<WGPURenderPipeline, 2>, 2> study_equal{};
+    // The cut-outs' depth first (cutout_depth_first), by faces culled or
+    // not and tangents: their depth alone with the alpha test, their
+    // shading with the depth EQUAL.
+    bool depth_first_ready = false;
+    std::array<std::array<WGPURenderPipeline, 2>, 2> depth_first_prepass{};
+    std::array<std::array<WGPURenderPipeline, 2>, 2> depth_first_equal{};
     CutoutStats cutout_frame;
     WGPUTextureView black_view = nullptr;
 
@@ -1938,7 +1956,7 @@ struct ModelRenderer::Impl {
             for (const auto& by_tangents : by_cull)
                 for (const auto pipeline : by_tangents)
                     if (pipeline) wgpuRenderPipelineRelease(pipeline);
-        for (const auto* set : {&study_prepass, &study_equal})
+        for (const auto* set : {&depth_first_prepass, &depth_first_equal})
             for (const auto& by_cull : *set)
                 for (const auto pipeline : by_cull)
                     if (pipeline) wgpuRenderPipelineRelease(pipeline);
@@ -2918,6 +2936,12 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
                     impl_->wire_pipelines[0][cull ? 0 : 1][depth_write ? 1 : 0] =
                         create_pipeline(device, pipeline_layout, shader, target_format, key, cull);
             }
+            for (const bool cull : {true, false}) {
+                impl_->depth_first_prepass[cull ? 0 : 1][0] = create_pipeline(device, pipeline_layout, shader, target_format,
+                                                                              {.blend = false, .depth_write = true, .alpha_test = true}, cull, false, StudyPipeline::prepass);
+                impl_->depth_first_equal[cull ? 0 : 1][0] = create_pipeline(device, pipeline_layout, shader, target_format,
+                                                                            {.blend = false, .depth_write = false, .alpha_test = false}, cull, false, StudyPipeline::equal);
+            }
         }
         wgpuShaderModuleRelease(shader);
     }
@@ -2934,6 +2958,17 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
                 }
             }
         }
+        for (const bool cull : {true, false}) {
+            impl_->depth_first_prepass[cull ? 0 : 1][1] = create_pipeline(device, experimental_layout, shader, target_format,
+                                                                          {.blend = false, .depth_write = true, .alpha_test = true}, cull, true, StudyPipeline::prepass);
+            impl_->depth_first_equal[cull ? 0 : 1][1] = create_pipeline(device, experimental_layout, shader, target_format,
+                                                                        {.blend = false, .depth_write = false, .alpha_test = false}, cull, true, StudyPipeline::equal);
+        }
+        impl_->depth_first_ready = true;
+        for (const auto* set : {&impl_->depth_first_prepass, &impl_->depth_first_equal})
+            for (const auto& by_cull : *set)
+                for (const auto pipeline : by_cull)
+                    if (!pipeline) impl_->depth_first_ready = false;
         for (const bool depth_write : {false, true}) {
             const PipelineKey key{.blend = true, .depth_write = depth_write, .alpha_test = false, .thin_wire = true};
             for (const bool cull : {true, false})
@@ -2961,10 +2996,6 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
                         impl_->study_early[c][t][key.index()] =
                             create_pipeline(device, experimental_layout, shader, target_format, key, cull, tangents, StudyPipeline::early);
                     }
-                impl_->study_prepass[c][t] = create_pipeline(device, experimental_layout, shader, target_format,
-                                                             {.blend = false, .depth_write = true, .alpha_test = true}, cull, tangents, StudyPipeline::prepass);
-                impl_->study_equal[c][t] = create_pipeline(device, experimental_layout, shader, target_format,
-                                                           {.blend = false, .depth_write = false, .alpha_test = false}, cull, tangents, StudyPipeline::equal);
             }
             wgpuShaderModuleRelease(shader);
         }
@@ -4625,15 +4656,16 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
     const bool study = experimental && impl_->study_ready;
     const bool as_opaque = study && benchmark_cutouts_as_opaque();
     const bool early_test = study && benchmark_early_alpha_test();
-    const bool depth_first = study && benchmark_cutout_prepass();
+    // The cut-outs' depth first (cutout_depth_first): the new renderer's.
+    const bool depth_first = experimental && impl_->depth_first_ready && cutout_depth_first();
     const std::size_t culled = impl_->face_culling ? 0 : 1;
     const auto prepassed = [](const auto& b) { return b.pipeline.alpha_test && !b.pipeline.blend && b.pipeline.depth_write && !b.translucent && !b.last; };
     bool predrawn = false;
     WGPURenderPipeline study_bound = nullptr;
     if (study) impl_->cutout_frame = {};
     // The cut-outs' depth alone with their alpha test, before the first of
-    // them is shaded (the study's depth_first): every one in a run of the
-    // same pipeline, buffers and binding, as `flush` draws them.
+    // them is shaded (depth_first): every one in a run of the same
+    // pipeline, buffers and binding, as `flush` draws them.
     const auto draw_depth_first = [&] {
         WGPURenderPipeline set = nullptr;
         const void* buffers = nullptr;
@@ -4662,7 +4694,7 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
                 continue;
             }
             const bool with_tangents = b.model->geometry->tangents;
-            const auto pipeline = impl_->study_prepass[culled][with_tangents ? 1 : 0];
+            const auto pipeline = impl_->depth_first_prepass[culled][with_tangents ? 1 : 0];
             if (pipeline != set) {
                 run();
                 set = pipeline;
@@ -4715,15 +4747,17 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
         // path's pipelines with them, their buffer.
         const bool tangents = experimental && batch.model->geometry->tangents;
         const auto pipeline_index = batch.pipeline.index() + (tangents ? 2 * pipeline_variant_count : 0);
-        // The study's pipeline for this cut-out, if any.
+        // The depth-first or the study's pipeline for this cut-out, if any.
         WGPURenderPipeline studied = nullptr;
-        if (study && batch.pipeline.alpha_test) {
-            auto& counted = impl_->cutout_frame;
-            ++counted.batches;
-            counted.instances += batch.count;
-            if (batch.draw->never_cut) {
-                ++counted.never_cut_batches;
-                counted.never_cut_instances += batch.count;
+        if (batch.pipeline.alpha_test && (study || depth_first)) {
+            if (study) {
+                auto& counted = impl_->cutout_frame;
+                ++counted.batches;
+                counted.instances += batch.count;
+                if (batch.draw->never_cut) {
+                    ++counted.never_cut_batches;
+                    counted.never_cut_instances += batch.count;
+                }
             }
             const std::size_t t = tangents ? 1 : 0;
             if (depth_first && prepassed(batch)) {
@@ -4740,7 +4774,7 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
                     bound_draw = nullptr;
                     study_bound = nullptr;
                 }
-                studied = impl_->study_equal[culled][t];
+                studied = impl_->depth_first_equal[culled][t];
             } else if (as_opaque && batch.draw->never_cut) {
                 auto key = batch.pipeline;
                 key.alpha_test = false;

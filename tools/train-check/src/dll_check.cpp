@@ -1781,11 +1781,11 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
                 // The УР: the valve working the pipe (realistic air), else the DLL's.
                 const auto* asked = train.demands_of(player);
                 const float ur = asked && asked->equalising >= 0.0f ? asked->equalising : e.equalising;
-                std::printf("%6.1f %7.2f %9.1f %5u %4d %5u %3u %6.2f %6.2f %6.2f %6.2f %8.1f %5llu  tail %.2f/%.2f\n", time,
+                std::printf("%6.1f %7.2f %9.1f %5u %4d %5u %3u %6.2f %6.2f %6.2f %6.2f %8.1f %5llu  tail %.2f/%.2f  РК %.2f\n", time,
                             train.speed() * 3.6, e.force / 1000.0, e.throttle, e.reverse, e.panto, e.main_switch,
                             s.pipe, ur, s.main_reservoir, (std::max)(s.cylinder, s.independent),
                             brake / 1000.0, static_cast<unsigned long long>(triggers), train.cars().back().pipe,
-                            train.cars().back().cylinder);
+                            train.cars().back().cylinder, s.control);
                 if (line) {
                     // On the line: where the front is, the next signal, and
                     // what BRAKES' КЛУБ makes of it (its limit, target,

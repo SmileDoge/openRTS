@@ -232,6 +232,7 @@ std::string savpe_write_timetables(const std::vector<SavpeTimetable>& timetables
         out += "train\t" + std::to_string(t.number) + "\n";
         out += "path\t" + t.path + "\n";
         out += std::string("driving\t") + (t.strict ? "strict" : "easy") + "\n";
+        if (t.express) out += "express\t1\n";
         out += "start\t" + savpe_clock_text(t.start) + "\n";
         for (const auto& s : t.stops) {
             char km[32];
@@ -242,6 +243,18 @@ std::string savpe_write_timetables(const std::vector<SavpeTimetable>& timetables
         }
         out += "end\n";
     }
+    return out;
+}
+
+SavpeStopCounts savpe_stop_counts(const SavpeTimetable& timetable) noexcept {
+    SavpeStopCounts out;
+    std::size_t first = timetable.stops.size(), last = 0;
+    for (std::size_t i = 0; i < timetable.stops.size(); ++i) {
+        if (!timetable.stops[i].stops) continue;
+        first = (std::min)(first, i);
+        last = i;
+    }
+    for (std::size_t i = first + 1; i < last; ++i) ++(timetable.stops[i].stops ? out.made : out.passed);
     return out;
 }
 
@@ -268,6 +281,8 @@ std::vector<SavpeTimetable> savpe_read_timetables(const std::string_view text) {
             open->path = std::string(value);
         } else if (key == "driving") {
             open->strict = value != "easy";
+        } else if (key == "express") {
+            open->express = value == "1";
         } else if (key == "start") {
             open->start = (std::max)(0.0, savpe_parse_clock(value));
         } else if (key == "stop" && f.size() >= 8) {
