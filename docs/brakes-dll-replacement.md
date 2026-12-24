@@ -297,7 +297,9 @@ scenarios run with Brakes.dll and with openRTS side by side
    apply and release sounds go by the air in the driven car's cylinder,
    not by its command alone: a train with no air is silent (testers: the
    ЭР9Т from cold, the cocks and the 367 shut, sounded them; RTS's does
-   not).
+   not). Since 2026-12-23 by its ЭВР's working chamber where it has one:
+   the cylinder let off by the ОТ button no longer silences them (testers,
+   the ЭП2К).
 2. **ТСКБМ** (done 2026-11-20): with "КЛУБ: openRTS" ТСКБМ is openRTS's
    too, part of the КЛУБ's step: its timer for the screens and the train's
    DLLs, its display and lamps (`TSKBM_DISP`, `PIT`, `L1` .. `L3`, L2's
@@ -514,11 +516,15 @@ scenarios run with Brakes.dll and with openRTS side by side
    ЭД9М's КЛУБ, modes, ТСКБМ, САУТ; the 2ЭС6, ЭП20, ЭП2К, ЭП1); tests
    `openrts.content.klub_ed9m_no_brakes_dll`, `klub_ep20_no_brakes_dll`. A
    multiple unit's other cars (the ЭД9М's motor and trailer cars, no КЛУБ)
-   keep Brakes.dll. Not yet without it: the speed recorder's cabs (their
-   ALSN delay), the 334 / 292 / ППТ, the КПД-3, УКБМ, МУ; the 367's lock
-   while moving and the cassette's state; the cab's aspect as the train's
-   DLL reads it (openRTS's КЛУБ keeps its own); a saved game without it
-   not checked.
+   keep Brakes.dll. Since 2026-12-23 the 367's lock is openRTS's there
+   too: its key does not turn with more than 0.2 atm in the pipe or another
+   cab's key in, not on an engine with a separating cock
+   (`trainplugin::brake_lock_refuses`, docs/train.md; testers: the ВЛ10's
+   key turned with the pipe charged). Not yet without it: the speed
+   recorder's cabs (their ALSN delay), the 334 / 292 / ППТ, the КПД-3,
+   УКБМ, МУ; the cassette's state; the cab's aspect as the train's DLL
+   reads it (openRTS's КЛУБ keeps its own); a saved game without it not
+   checked.
 
 In a network game the modules run in `simulation`, so the server can run
 them later as it does the air.
@@ -872,6 +878,53 @@ Brakes.dll's way above.
   2С and Промышленная's 2А with 1, 2 and 101 entered;
   `openrts-path-check … --ek-drive <track> --ek-file <file>` drives a
   route's paths with a file not yet installed.
+- **К1 at a fork** (2026-12-23, the testers' request, as the real
+  КЛУБ-У's): a station whose lines lead to more than one neighbouring
+  station is listed in the corrections file's `branches`, by the
+  neighbours' names in the route database: `main`, the line the ЭК
+  takes by default (one name, or one for each side), `others`, the
+  branches, `reach`, how far past the exit К1 is taken (metres, 1000 if
+  not given).
+
+  ```json5
+  {
+    branches: {
+      "Данилово": { main: "Краснодарская", others: ["Новоданилово"], reach: 1000 },
+    },
+  }
+  ```
+
+  The ЭК (by the station routes' table) leaves such a station only by
+  the routes whose line leads to the neighbour chosen: the main one
+  until К1 is entered, not the line by its number or the shortest route
+  as elsewhere (Pavlovsk's Данилово, even trains with 1 entered: both
+  lines are line track 1, and the ЭК took Новоданилово whatever way the
+  train went). К (command mode), 1, ВВОД switches it to the next of the
+  others its lines lead to that way, and round to the main one again;
+  the ЭК's way is planned again at once (the train may already be on
+  the main line's route in the throat). Taken while the ЭК is on, at
+  the station or within `reach` past the exit signal of its route out
+  (the last of the station's track signals along it); past that, "без
+  ЭК", at a station not listed, and out by its side with one line it is
+  not taken. The screen shows nothing of it (whether the real КЛУБ-У
+  does is not known): the log says "КЛУБ ЭК: К1 принята, ЭК ведёт на …"
+  or why not. Past the station's routes the ЭК follows the line the
+  train runs on, as before; the choice is forgotten once the train
+  runs on another station's routes. Back from a branch nothing is needed: the
+  station's routes from the branch lead on to its other side as they
+  always did. A route's neighbour is found along the line from the
+  route's end, every branch of the way followed up to the first other
+  station met (its end at the line, its entry signal or a track of it);
+  `openrts-path-check … --station-routes <station>` lists them ("toward")
+  for a route's file, and `--ek-drive … --ek-k1 <m>` enters К1 at those
+  metres of a path driven. Names not on the map, or that none of the
+  station's lines lead to, are noted in the log; a malformed entry (an
+  unknown key, no `main`) leaves the file not taken, as the other
+  sections. The test (`electronic_map_test`) drives Данилово with a
+  test-only fork (reach 200 m): К1 three times on track 1 (Новоданилово,
+  Краснодарская, Новоданилово), Ч16 past Ч1 for the branch, not taken
+  300 m past Ч1, out the other way or "без ЭК". No route's real forks
+  are in `packs/ek` yet.
 - **"Без ЭК":** no number, 99 (the instructions' way into it), a number no
   station of the route has; the entry signal of a station without the
   entered track passed; or, a track other than the main ones (1, 2)

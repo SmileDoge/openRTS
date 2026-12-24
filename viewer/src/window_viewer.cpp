@@ -7145,6 +7145,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // Its groups timed (the benchmark's split of the main pass).
         if (auto* timer = renderer::gpu_pass_timer()) timer->begin_groups(pass);
         stage_clock.mark(FrameStage::begin, stages);
+        // The cab's depth before anything else (the new renderer's; the
+        // world behind the cab then not shaded, ModelRenderer::render_cab_depth).
+        renderer.render_cab_depth(pass);
         scene.draw_background(pass, frame);
         stage_clock.mark(FrameStage::background, stages);
         renderer.render(pass, [&] { scene.draw_before_translucent(pass, frame); },

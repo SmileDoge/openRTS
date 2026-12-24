@@ -145,15 +145,15 @@ std::string* own_phrase(SavpePhrases& phrases, const std::string& key) {
 // "сл" in front of a name (a whole departure phrase, as the installed lines name them).
 constexpr std::string_view departure_mark = "\xD1\x81\xD0\xBB"; // "сл"
 
-// A stop's keys to look its own voice up by: its whole name, then without
-// its last words ("Москва-Сорт-Киевская": "Москва-Сорт", "Москва"), 4
-// letters at least.
+// A stop's keys to look its own voice up by: its whole name, however short
+// («о.п. ЗИП», testers 2026-12-24), then without its last words
+// ("Москва-Сорт-Киевская": "Москва-Сорт", "Москва"), 4 letters at least.
 std::vector<std::string> stop_keys(const std::string_view name) {
     std::vector<std::string> keys;
     std::string_view rest = name;
-    for (;;) {
+    for (bool whole = true;; whole = false) {
         const auto key = savpe_name_key(rest);
-        if (key.size() >= 4 && (keys.empty() || keys.back() != key)) keys.push_back(key);
+        if (!key.empty() && (whole || key.size() >= 4) && (keys.empty() || keys.back() != key)) keys.push_back(key);
         const auto cut = rest.find_last_of(" -");
         if (cut == std::string_view::npos || cut == 0) break;
         rest = rest.substr(0, cut);

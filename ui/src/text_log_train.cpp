@@ -83,6 +83,12 @@ constexpr TextPair texts[] = {
     {"КЛУБ ЭК, track %u: no signal ahead", "КЛУБ ЭК, путь %u: впереди нет светофора"},
     {"КЛУБ ЭК, track %u: target signal %u in %d m", "КЛУБ ЭК, путь %u: цель — светофор %u через %d м"},
     {"КЛУБ ЭК, track %u: target %s in %d m", "КЛУБ ЭК, путь %u: цель — %s через %d м"},
+    // К1: the ЭК onto the next line at a fork (testers 2026-12-23).
+    {"КЛУБ ЭК: К1 taken, the ЭК leads to %s", "КЛУБ ЭК: К1 принята, ЭК ведёт на %s"},
+    {"КЛУБ ЭК: К1 not taken: без ЭК", "КЛУБ ЭК: К1 не принята — режим без ЭК"},
+    {"КЛУБ ЭК: К1 not taken: no fork here", "КЛУБ ЭК: К1 не принята — здесь нет разветвления"},
+    {"КЛУБ ЭК: К1 not taken: %d m past the exit, more than %d", "КЛУБ ЭК: К1 не принята — %d м за выходным, больше %d"},
+    {"КЛУБ ЭК: К1 not taken: one line this way", "КЛУБ ЭК: К1 не принята — в эту сторону одна линия"},
     // The КЛУБ's ALSN frequency (the F key without the ЭК).
     {"КЛУБ: ALSN frequency %u Hz (the track's %.0f Hz)", "КЛУБ: частота АЛСН %u Гц (на пути %.0f Гц)"},
     {"КЛУБ: no codes: the ALSN frequency %u Hz is not the track's %.0f Hz",
@@ -98,8 +104,10 @@ constexpr TextPair texts[] = {
     // The locomotive DLLs and the native plugins.
     {"locomotive DLLs: the consist changed, starting them again", "DLL локомотивов: состав изменился, запускаем их заново"},
     {"САВПЭ: the train has an ИТП, the installed one runs (Usavp.dll)", "САВПЭ: у поезда есть ИТП, работает установленная (Usavp.dll)"},
-    {"САВПЭ: the train has an ИТП: the installed Usavp.dll runs it, openRTS's САВПЭ works beside it",
-     "САВПЭ: у поезда есть ИТП — его ведёт установленная Usavp.dll, САВПЭ openRTS работает рядом с ней"},
+    {"САВПЭ: the train's Usavp.dll also runs its ИТП or route board: kept, openRTS's САВПЭ works beside it",
+     "САВПЭ: Usavp.dll поезда ведёт и его ИТП или маршрутоуказатель — она оставлена, САВПЭ openRTS работает рядом с ней"},
+    {"САВПЭ: the train has none (no «Сеть» nor screen of it in its cabs): its Usavp.dll runs as installed, openRTS's САВПЭ says nothing",
+     "САВПЭ: у поезда её нет (в кабинах нет ни её «Сети», ни экрана) — его Usavp.dll работает как установлена, САВПЭ openRTS молчит"},
     {"locomotive DLLs: kept through the change, the player is in car %zu", "DLL локомотивов: сохранены после изменения, игрок в вагоне %zu"},
     {"locomotive DLLs: the player's other trains not taken in", "DLL локомотивов: другие поезда игрока не приняты"},
     {"locomotive DLLs: running, the player is in car %zu", "DLL локомотивов: работают, игрок в вагоне %zu"},

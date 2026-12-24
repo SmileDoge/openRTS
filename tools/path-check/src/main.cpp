@@ -2,7 +2,7 @@
 // openrts-path-check <installation root> <route> x --replan      (plan every path from its ends, compare)
 // openrts-path-check <installation root> <route> x --junction N  (a junction, its tracks and their signals)
 // openrts-path-check <installation root> <route> x --station-routes <station|*>  (the station routes as the КЛУБ's map lays them)
-// openrts-path-check <installation root> <route> x [path...] --ek-drive <track> [--ek-branch <junction> <branch>]... [--ek-move <node> <node>]... [--ek-file <corrections>]
+// openrts-path-check <installation root> <route> x [path...] --ek-drive <track> [--ek-branch <junction> <branch>]... [--ek-move <node> <node>]... [--ek-file <corrections>] [--ek-k1 <m>]...
 //     (the ЭК's target along each path; OPENRTS_EK_VERBOSE=1: its state and the way's limits too)
 // openrts-path-check <installation root> <route> x --ek-node <node>  (a node's line number, signals, neighbours; a switch's curves)
 //
@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--replan" || arg == "--savpe") {
         } else if (arg == "--ek" && i + 2 < argc) {
             i += 2;
-        } else if ((arg == "--ek-drive" || arg == "--ek-node" || arg == "--ek-file") && i + 1 < argc) {
+        } else if ((arg == "--ek-drive" || arg == "--ek-node" || arg == "--ek-file" || arg == "--ek-k1") && i + 1 < argc) {
             ++i;
         } else if ((arg == "--ek-branch" || arg == "--ek-move") && i + 2 < argc) {
             i += 2;
@@ -345,7 +345,8 @@ int main(int argc, char** argv) {
     // the КЛУБ's map lays them (ElectronicMap::routes): for each station
     // whose name holds the text, each route's way (both ways but a one-way
     // route's, each of its paths laid), its ends (a station track's number,
-    // "line" for an end onto a stretch), the train signals along it with
+    // "line" for an end onto a stretch, and the stations that line leads to:
+    // MapRoute::toward), the train signals along it with
     // their names and the switches it passes off the straight; then the
     // routes that were not laid. "@<file>": the station's name in a UTF-8
     // file (the console passes the code page's).
@@ -385,6 +386,12 @@ int main(int argc, char** argv) {
                         r.reverse ? " reversed" : "", r.alternative ? " (another path)" : "", r.main_track ? " [main]" : "",
                         r.shunting ? " [shunting]" : "", r.from.c_str(), end_of(r.from_track, r.from_line).c_str(), r.to.c_str(),
                         end_of(r.to_track, r.to_line).c_str(), r.length);
+            // The stations its line leads to (the names for the corrections' branches).
+            if (!r.toward.empty()) {
+                std::printf("  toward:");
+                for (std::size_t k = 0; k < r.toward.size(); ++k) std::printf("%s '%s'", k ? "," : "", r.toward[k].c_str());
+                std::printf("\n");
+            }
             std::printf("  signals:");
             for (const auto& s : r.signals) std::printf(" %s at %.0f", name_of(s.object).c_str(), s.distance);
             std::printf("\n  switches off the straight:");
@@ -557,6 +564,7 @@ int main(int argc, char** argv) {
     // <junction> <branch>: the path takes that facing junction's branch
     // (0 its first) instead (a train set onto another track of a station);
     // --ek-move <node> <node>: its points on the first node on the second.
+    // --ek-k1 <m>: К1 entered there (metres along the path; again for more).
     for (int a = 4; a + 1 < argc; ++a) {
         if (std::string(argv[a]) != "--ek-drive") continue;
         const auto number = static_cast<std::uint32_t>(std::atoi(argv[a + 1]));
@@ -578,7 +586,7 @@ int main(int argc, char** argv) {
                 if (const auto corrections = simulation::parse_ek_corrections(text, &wrong)) {
                     std::vector<std::string> notes;
                     map.set_corrections(*corrections, &notes);
-                    std::cout << "  " << file << ": " << corrections->stations.size() << " stations\n";
+                    std::cout << "  " << file << ": " << corrections->stations.size() << " stations, " << corrections->branches.size() << " forks\n";
                     for (const auto& note : notes) std::cout << "  " << note << "\n";
                 } else {
                     std::cout << "  " << file << ": " << (in ? wrong : std::string("not read")) << "\n";
@@ -612,6 +620,9 @@ int main(int argc, char** argv) {
             return name.empty() ? "(no name)" : name;
         };
         std::map<std::uint32_t, std::uint32_t> forced, moved;
+        std::vector<double> k1_at;
+        for (int b = 4; b + 1 < argc; ++b)
+            if (std::string(argv[b]) == "--ek-k1") k1_at.push_back(std::atof(argv[b + 1]));
         for (int b = 4; b + 2 < argc; ++b) {
             const std::string flag = argv[b];
             if (flag == "--ek-branch" || flag == "--ek-move")
@@ -637,6 +648,8 @@ int main(int argc, char** argv) {
             simulation::EkState state;
             std::string last, left;
             double done = 0.0;
+            std::size_t k1_done = 0;
+            std::sort(k1_at.begin(), k1_at.end());
             for (const auto& leg : built.legs) {
                 std::optional<simulation::TrackLocation> before;
                 for (double d = 0.0;; d += 5.0) {
@@ -650,7 +663,15 @@ int main(int argc, char** argv) {
                         for (const auto* s : on_node[at->node])
                             if (s->forward == at->forward && s->offset > low && s->offset <= high) passed.push_back(s->object);
                     }
+                    for (; k1_done < k1_at.size() && k1_at[k1_done] <= done + here; ++k1_done) ++state.branch_requests;
                     const auto target = map.update(state, *network, at->node, at->offset, at->forward, number, passed);
+                    if (target.branch != simulation::EkBranch::none) {
+                        static constexpr const char* answers[] = {"", "taken", "без ЭК", "no fork here", "too far", "one line this way"};
+                        std::printf("  %7.0f m: К1 %s%s%s", done + here, answers[static_cast<int>(target.branch)],
+                                    target.branch_to.empty() ? "" : ", the ЭК leads to ", target.branch_to.c_str());
+                        if (target.branch == simulation::EkBranch::too_far) std::printf(" (%.0f m past the exit, reach %.0f)", target.branch_past, target.branch_reach);
+                        std::printf("\n");
+                    }
                     std::string facing = "?";
                     if (target.has_target)
                         if (const auto it = by_object.find(target.object); it != by_object.end())

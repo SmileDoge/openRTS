@@ -388,7 +388,9 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
             trainplugin::LegacyConsist::set_without_brakes_dll(args[++i] == "none");
         } else if (args[i] == "--own-savpe") {
             // openRTS's САВПЭ chosen: Usavp.dll not loaded, unless it runs
-            // the train's ИТП too (LegacyConsist::savpe_runs_itp).
+            // the train's ИТП or roller route board too
+            // (LegacyConsist::savpe_runs_other_devices) or the
+            // train has no САВПЭ (LegacyConsist::has_savpe: the ПМУ alone).
             trainplugin::LegacyConsist::set_own_savpe(true);
         } else if (args[i] == "--dll64") {
             // The DLLs' 64-bit builds (name_64.dll) on openrts-dllhost64.

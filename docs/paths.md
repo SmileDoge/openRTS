@@ -217,7 +217,8 @@ train, else the driven one):
   folder (`%LOCALAPPDATA%\openRTS`; next to the program with `portable.txt`),
   never into the route, and appear in the path lists as `user/<name>`; the
   route's own `PATHS/*.pat` are listed too (a file that does not read as a
-  path is left out).
+  path is left out). The start window's train path list has them too,
+  after the route's own (2026-12-24, testers).
 
 ## Paths
 

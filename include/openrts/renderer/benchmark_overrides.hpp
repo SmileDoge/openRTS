@@ -55,6 +55,18 @@ inline bool& cutout_depth_first() {
     static bool on = true;
     return on;
 }
+// The cab's (RTS's last pass) opaque and alpha-tested primitives' depth
+// drawn first in the main pass, before the sky and the ground
+// (ModelRenderer::render_cab_depth): the world behind the cab and the
+// cab's own hidden layers then not shaded; its alpha-tested ones shaded
+// with the depth test EQUAL as the cut-outs above. The new renderer's way
+// since 2026-12-24 (players: the cab 2-3 times slower than outside on
+// Radeon RX 580, docs/benchmark.md), on; OPENRTS_CAB_DEPTH_FIRST=off for a
+// whole run.
+inline bool& cab_depth_first() {
+    static bool on = true;
+    return on;
+}
 // The fragments the main pass shades counted by its groups (pipeline
 // statistics queries; set before the device is made: the feature is asked
 // for then).

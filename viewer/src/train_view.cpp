@@ -2540,10 +2540,24 @@ void TrainView::attach_legacy() {
     }
 #endif
     // openRTS's САВПЭ chosen, the installed Usavp.dll kept: it also runs
-    // the train's ИТП (LegacyConsist::savpe_runs_itp); openRTS's САВПЭ
-    // works beside it.
+    // the train's other devices, an ИТП or a roller route board
+    // (LegacyConsist::savpe_runs_other_devices); openRTS's САВПЭ works
+    // beside it.
     if (legacy_ && legacy_->savpe_beside())
-        std::cerr << tr("САВПЭ: the train has an ИТП: the installed Usavp.dll runs it, openRTS's САВПЭ works beside it") << std::endl;
+        std::cerr << tr("САВПЭ: the train's Usavp.dll also runs its ИТП or route board: kept, openRTS's САВПЭ works beside it") << std::endl;
+    // openRTS's САВПЭ chosen, a Usavp.dll in the train but no САВПЭ in its
+    // cabs (LegacyConsist::has_savpe): the Usavp.dll runs as installed,
+    // openRTS's САВПЭ is off (testers 2026-12-24).
+    if (legacy_ && legacy_->driver() && own_savpe_ == 1) {
+        bool usavp = false, fitted = false;
+        for (const auto& car : unit.cars)
+            if (car.definition && car.definition->engine)
+                for (const auto& library : car.definition->engine->aux_libraries) {
+                    usavp = usavp || trainplugin::LegacyConsist::is_savpe_module(library.module);
+                    fitted = fitted || trainplugin::LegacyConsist::is_savpe_library(library);
+                }
+        if (usavp && !fitted) std::cerr << tr("САВПЭ: the train has none (no «Сеть» nor screen of it in its cabs): its Usavp.dll runs as installed, openRTS's САВПЭ says nothing") << std::endl;
+    }
     attach_native();
 }
 
@@ -14608,18 +14622,28 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         (legacy_ && !legacy_->savpe_stubbed() && !legacy_->savpe_beside()))
         return off();
     auto& unit = units_.front();
-    // The car with the installed САВПЭ (Usavp.dll and its script): its
-    // voice is the device's.
-    std::optional<core::VirtualPath> script;
-    for (const auto& car : unit.cars) {
-        if (!car.definition || !car.definition->engine) continue;
+    // The car with the САВПЭ (its Usavp.dll naming the САВПЭ's «Сеть» or
+    // screen, LegacyConsist::is_savpe_library) and its script: its voice is
+    // the device's. With the DLLs, the cab the player drives, as its screen
+    // and keys (update_savpe_panel); without them, the first such car. None:
+    // nothing said (testers 2026-12-24: a cab without a САВПЭ, whose
+    // Usavp.dll runs other devices alone, gave the welcome at the start).
+    const auto script_of = [](const auto& car) {
+        std::optional<core::VirtualPath> out;
+        if (!car.definition || !car.definition->engine) return out;
         for (const auto& library : car.definition->engine->aux_libraries) {
-            if (library.sound.empty() || !trainplugin::LegacyConsist::is_savpe_module(library.module)) continue;
+            if (library.sound.empty() || !trainplugin::LegacyConsist::is_savpe_library(library)) continue;
             if (const auto folder = core::VirtualPath::parse("TRAINS/TRAINSET/" + car.folder))
-                if (const auto path = folder->resolve(library.sound)) script = *path;
+                if (const auto path = folder->resolve(library.sound)) out = *path;
             break;
         }
-        if (script) break;
+        return out;
+    };
+    std::optional<core::VirtualPath> script;
+    if (legacy_) {
+        if (const auto player = legacy_->player(); player < unit.cars.size()) script = script_of(unit.cars[player]);
+    } else {
+        for (std::size_t i = 0; i < unit.cars.size() && !script; ++i) script = script_of(unit.cars[i]);
     }
     const auto id = unit.train->id();
     const auto* route = dispatcher_->route(id);
@@ -15040,6 +15064,24 @@ void TrainView::open_savpe_maker() {
         const float v = car.definition->engine->max_velocity;
         source.max_speed = source.max_speed > 0.0f ? (std::min)(source.max_speed, v) : v;
     }
+    // A loco-hauled train (not a multiple unit, as the brake journal tells
+    // it): its traction for a passenger train's times (2026-12-23, testers).
+    std::vector<const formats::WagonDefinition*> definitions;
+    tape::TrainMakeup makeup;
+    for (const auto& car : unit.train->cars()) {
+        if (!car.definition) continue;
+        definitions.push_back(car.definition);
+        ++makeup.cars;
+        makeup.length += car.definition->length;
+        if (!car.definition->engine) continue;
+        const bool seated = car.definition->passenger_capacity > 0.0f;
+        makeup.seated_engines += seated ? 1 : 0;
+        if (car.definition->engine->max_power >= tape::traction_power_w) {
+            ++makeup.traction;
+            makeup.seated_traction += seated ? 1 : 0;
+        }
+    }
+    if (!tape::multiple_unit(makeup)) source.hauled = simulation::savpe_hauled(definitions);
     source.clock = day_time_;
     source.line = savpe_->line();
     source.odd_direction = savpe_->odd_direction();

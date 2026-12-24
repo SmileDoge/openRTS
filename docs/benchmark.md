@@ -467,6 +467,68 @@ after:
 | Ultra | 130 | 167 (+28 %) | 2.89 | 0.90 + 0.24 |
 | Watt-burning | 65 | 76 (+17 %) | 3.47 | 1.09 + 0.23 |
 
+## The cab (2026-12-24)
+
+Players: on a Radeon RX 580 (Vulkan, MSAA 4x, HDR) the main pass took
+53-65 ms in the ЧС4з's cab against 8.5-10.7 ms outside (15-20 FPS against
+50-70); the RTS renderer has nothing of the kind there. Measured on the
+developer's PC (RTX 4070 Ti SUPER, and the Radeon graphics of its Ryzen 7
+9800X3D by `OPENRTS_GPU=amd`) with the players' settings (their preset
+code), noon, Test_Route, the ЧС4з's cab against `--spawn car`: the video
+card's frame, the median of `--frame-log` over a capture's last 11 s, the
+shaders changed through `--shader-dir`. On the RTX the same run gives
+5.5-7.3 ms from one start to the next (two levels): a difference smaller
+than that is not shown by one start.
+
+| | RTX 4070 Ti SUPER, 5120x1400 | Radeon graphics (RDNA2), 1280x720 |
+|---|---|---|
+| outside | 5.2 ms (main pass 2.7) | 69-78 ms |
+| the cab | 5.9-7.3 ms (main pass 3.4-4.8) | 93-98 ms |
+| the cab unlit (its texture alone) | 5.5 ms (main pass 2.9) | 65 ms |
+| the cab, MSAA 1x | 5.2 ms (main pass 2.7) | 82 ms |
+| the cab without ray queries (`OPENRTS_NO_RAY_QUERY=1`) | - | 72.5-76 ms |
+| the cab, the rays' nine pixels read where wanted (below) | 5.5-6.3 ms (main pass 3.0-3.7) | 73.5-75.4 ms |
+| the cab, hidden fragments not lit (its depth first imitated), rays on | 9.0 ms against 9.5 | 130.5 ms against 154 |
+
+- The cab's lighting is the difference: with the cab unlit its frame is
+  about the outside's.
+- The rays' nine pixels: where the video card has ray queries, the models'
+  shader read the ray mask's nine pixels round the fragment once and kept
+  them for the sun and every lamp (a private array), through all the
+  lighting and with the rays off too. The clustered lamps' loop alone
+  taken out (no lamp in it) gave the same as no ray queries (74.7-75.7
+  ms); the cab's own lamps' loop taken out, nothing.
+- The cab is drawn last, over the world already lit, with nothing of its
+  own in the depth: the world behind it and its own hidden layers were lit
+  in full. Imitated by a fragment behind the camera pre-pass's depth
+  returning at once (the cab's, or before a surface nearer than 6 m),
+  which still draws it: -0.43 ms of the RTX's main pass, -15 % of the
+  Radeon graphics' frame.
+
+Done:
+
+- **The cab's depth first** (`renderer::cab_depth_first`, on):
+  `ModelRenderer::render_cab_depth` draws the depth of the cab's opaque
+  primitives (`fs_prepass` without the alpha test) and of its alpha-tested
+  ones (with it, as the cut-outs' depth first) at the main pass's start,
+  before the sky and the ground. The cab's alpha-tested primitives are then
+  shaded with the depth EQUAL (no alpha test), its opaque ones with their
+  own pipelines (the depth test leaves the hidden ones out), its blended
+  ones (glass) after them as before. The final depth is the same, so is
+  the picture. In the split it is the cab's group.
+  `OPENRTS_CAB_DEPTH_FIRST=off` draws the cab as before for a whole run.
+- **The rays' nine pixels read where wanted** (`common/ray_shadow.wgsl`,
+  `effects_ray_around_at`): the same texels, the same picture; the Radeon
+  graphics' cab frame -22 ms (-23 %), as without ray queries; on the RTX
+  within its spread.
+
+Not reproduced: the RX 580's five times. It has no ray queries (its log),
+so the nine pixels were not its trouble, and the Radeon graphics without
+them drew the cab 5-10 % slower than outside. Left open: GCN's register
+file (wave64, 256 registers a lane, the heaviest shader over most of the
+screen in a cab), its alpha-to-coverage with MSAA (the cab's 56
+alpha-tested materials, now shaded with the depth EQUAL), the resolution.
+
 ## The scene
 
 | key | route | what |
@@ -604,7 +666,7 @@ is also timed by what it draws, as passes of their own named
 | `water` | the water layers |
 | `signals' lamps, track lines` | the signals' lamps, the track's and the wires' lines, the occlusion probe |
 | `transparent (glass, smoke, rain)` | the blended models (glass), the smoke, snow dust, precipitation, glows |
-| `the cab and its screens` | the cab, drawn last, its screens and digits |
+| `the cab and its screens` | the cab, drawn last (its depth first at the pass's start, [the cab](#the-cab-2026-12-24)), its screens and digits |
 | `the cut-outs' depth first` | the cut-out models' depth, drawn before the first of them is shaded ([the cut-outs' study](#the-cut-outs-study)) |
 | `start and end (clear, MSAA resolve)` | the pass's start to its first group and its last group to its end (the clears, the MSAA resolve, the menu's panels without HDR) |
 
@@ -876,6 +938,8 @@ An id is the day and five letters or digits: `2026-12-20-k7x2q`.
 - `OPENRTS_CUTOUT_DEPTH_FIRST=off`: the cut-outs drawn as before 2026-12-23
   for a whole viewer run, their depth not drawn first (a check of what it
   saves, or of a picture it might spoil).
+- `OPENRTS_CAB_DEPTH_FIRST=off`: the cab drawn as before 2026-12-24 for a
+  whole viewer run, its depth not drawn first ([the cab](#the-cab-2026-12-24)).
 - `OPENRTS_GPU_SPLIT=off` keeps the main pass whole in a benchmark (no
   timestamps inside it, the models in their usual order): a check of what
   the split costs.

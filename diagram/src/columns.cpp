@@ -680,17 +680,25 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     // again. Then a track drawn between its signals at under 0.75 of the
     // station's tracks' median columns per metre is drawn at 0.75 of it, and
     // the columns solved again. Both of the weakest kind (a contradiction
-    // drops them first); the new drawing kept unless it has more extra
-    // crossings, bad switches or overlaps than the first (scored as in
-    // build.cpp's choice of the drawing).
+    // drops them first); the new drawing kept unless it scores worse than
+    // the first (build.cpp's quick score: extra crossings 4, bad switches 3,
+    // overlaps 1); taken back, they are gone, so no later solution (an
+    // edit's, the length rule's below) brings them back.
+    // A drawing's extra crossings, bad switches and overlaps.
+    const auto faults = [&] {
+        for (std::uint32_t v = 0; v < N; ++v) w.nodes[v].col = w.x[v]; // as drawn (set again below)
+        Report r;
+        count_crossings(w, r);
+        return std::make_tuple(r.extra_crossings, r.bad_switches, r.overlaps);
+    };
+    const auto score = [&] {
+        const auto [extra, bad, overlaps] = faults();
+        return extra * 4 + bad * 3 + overlaps;
+    };
     if (!spans.empty()) {
-        const auto score = [&] {
-            for (std::uint32_t v = 0; v < N; ++v) w.nodes[v].col = w.x[v]; // as drawn (set again below)
-            Report r;
-            count_crossings(w, r);
-            return r.extra_crossings * 4 + r.bad_switches * 3 + r.overlaps;
-        };
         const auto first = w.x;
+        const auto first_on = on;
+        const std::size_t first_dropped = dropped;
         const std::size_t before = cs.size();
         // Two tracks' ends on one side at one throat on the ground (within
         // 60 m): within a ladder's columns of each other (one a row between
@@ -747,7 +755,150 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             w.x = first;
             const std::size_t first_score = score();
             w.x = now;
-            if (score() > first_score) w.x = first;
+            if (score() > first_score) {
+                w.x = first;
+                cs.resize(before);
+                on = first_on;
+                dropped = first_dropped;
+            }
+        }
+    }
+    // Every numbered track at the station's scale (dispatchers 2026-12-24:
+    // Краснодар-1's sorting tracks 19-24, 330-710 m on the ground, were
+    // drawn a column or two long beside the arrival park's 20 columns; «лучше
+    // пусть станция не влезает, чем будет каша»). The rule above takes only
+    // the tracks for trains, and against a median that the short tracks pull
+    // down; a track with no train signal at its ends (a sorting park, a fan
+    // of dead ends) kept its least length, a column or two, the dead ends up
+    // to five. Now a numbered track's level part (its ends' columns apart,
+    // less its diagonals there) is at least
+    //     round(scale × metres),
+    // metres its length on the ground (its pieces', not its ends' s apart:
+    // a track at an angle to the station or curving away is longer than its
+    // s says; measured on s, Успенская's quartile came out at 3.3 columns
+    // per 100 m, its yard's tracks about 0.6-0.8 of their length in s, and
+    // the station 368 columns wide, 247 before), scale the upper quartile of the
+    // columns per metre of the station's tracks of 200 m and more as drawn
+    // so far (the long ones drawn at their labels' length, not their
+    // least: the station's typical scale), never under a column to 120 m
+    // (0.75 of the dead ends' 90 m; the dispatchers on the first try, at 0.75
+    // of the quartile: «можно чуть длиннее»). Not an
+    // access track whose far end lies past a cut: those stay by their switch
+    // (testers 2026-12-22, Краснодар-2's 17-27 past its «ЧД»), nor a piece
+    // to a stretch's cut. Of the weakest kind; all of them kept unless the
+    // drawing then has more extra crossings, more bad switches or more
+    // overlaps than before, any one of them (dispatchers 2026-12-24: no
+    // station worse than before the rule; a weighted score took Сухиничи-
+    // Главные's crossing for five overlaps), or one of them contradicts
+    // another constraint, else each half tried on its own, and so on, six
+    // tries at most. On a console's layout (Work::label_pairs) a try is kept
+    // only where its labels over one another in the window do not grow
+    // either (all routes' consoles against v0.77.0, 2026-12-24: Краснодар-1's
+    // 152 over Г1, Междуреченск's 190 over 174), and the halves go on to 24
+    // tries, so that only the tracks by such a clash stay short, not the
+    // whole station. Only in the finished drawing's last solution
+    // (length_rule; build.cpp): the quick tries and the labels' pass, and
+    // so the drawing before the rule, are as without it. The station gets
+    // wider: it scrolls, the consoles pan it.
+    if (w.length_rule) {
+        constexpr double long_track = 200.0;         // metres
+        constexpr double least_scale = 0.75 / 90.0;  // columns per metre: a column to 120 m
+        struct Level {
+            std::uint32_t lo = 0, hi = 0; // its ends, by s
+            double off = 0.0;             // the columns of its diagonals at both ends
+            double metres = 0.0;
+        };
+        std::vector<Level> levels;
+        for (const auto& R : w.runs) {
+            if (R.unit < 0 || R.track < 0 || R.first == R.last || R.edges.empty()) continue;
+            if (w.nodes[R.first].kind == Node::Kind::cut || w.nodes[R.last].kind == Node::Kind::cut) continue;
+            const bool first_low = w.nodes[R.first].s <= w.nodes[R.last].s;
+            const std::uint32_t lo = first_low ? R.first : R.last, hi = first_low ? R.last : R.first;
+            double metres = 0.0; // on the ground
+            for (const auto e : R.edges) metres += w.edges[e].length;
+            if (metres <= inside) continue;
+            if (access[lo] != none || access[hi] != none) {
+                bool past = false;
+                for (std::uint32_t c = 0; c < N && !past; ++c) {
+                    const auto& n = w.nodes[c];
+                    if (n.kind != Node::Kind::cut || n.stub == 0) continue;
+                    past = n.stub > 0 ? w.nodes[hi].s > n.s + 1.0 : w.nodes[lo].s < n.s - 1.0;
+                }
+                if (past) continue;
+            }
+            const int row = w.units[static_cast<std::size_t>(R.unit)].row;
+            // The columns an end edge spends off the track's row (drawn_edges): its diagonal, and
+            // a bend's level lead before it.
+            const auto off_at = [&](const std::uint32_t v, const std::uint32_t e) {
+                const auto& E = w.edges[e];
+                double c = std::abs(w.nodes[v].row - row);
+                if (E.bend != none) c += v == w.low(E) ? E.lead_lo : E.lead_hi;
+                return c;
+            };
+            levels.push_back({lo, hi, off_at(R.first, R.edges.front()) + off_at(R.last, R.edges.back()), metres});
+        }
+        std::vector<double> per;
+        for (const auto& l : levels)
+            if (l.metres >= long_track && w.x[l.hi] >= w.x[l.lo]) per.push_back(std::max(0.0, w.x[l.hi] - w.x[l.lo] - l.off) / l.metres);
+        double scale = least_scale;
+        if (per.size() >= 3) {
+            const auto q = per.begin() + static_cast<std::ptrdiff_t>((per.size() - 1) * 3 / 4);
+            std::nth_element(per.begin(), q, per.end());
+            scale = std::max(scale, *q);
+        }
+        struct Want {
+            std::uint32_t lo = 0, hi = 0;
+            double gap = 0.0;
+        };
+        std::vector<Want> wants;
+        for (const auto& l : levels) {
+            if (w.x[l.hi] < w.x[l.lo]) continue; // drawn against s: left as it is
+            const double want = std::round(scale * l.metres);
+            if (want < 1.0) continue;
+            if (w.x[l.hi] - w.x[l.lo] < want + l.off - 1e-6) wants.push_back({l.lo, l.hi, want + l.off});
+        }
+        // Along the station, so that a half is one part of it.
+        std::sort(wants.begin(), wants.end(), [&](const Want& a, const Want& b) {
+            return std::make_tuple(w.nodes[a.lo].s, a.lo, a.hi) < std::make_tuple(w.nodes[b.lo].s, b.lo, b.hi);
+        });
+        if (!wants.empty()) {
+            auto best = faults();
+            const auto no_worse = [](const auto& a, const auto& b) {
+                return std::get<0>(a) <= std::get<0>(b) && std::get<1>(a) <= std::get<1>(b) && std::get<2>(a) <= std::get<2>(b);
+            };
+            // A console's labels over one another, the drawing as it stands (faults() set the nodes' columns).
+            const bool labels = static_cast<bool>(w.label_pairs);
+            std::size_t best_labels = labels ? w.label_pairs(w) : 0;
+            const int most_tries = labels ? 24 : 6;
+            std::vector<std::pair<std::size_t, std::size_t>> todo{{0, wants.size()}};
+            for (int tries = 0; !todo.empty() && tries < most_tries; ++tries) {
+                const auto range = todo.back();
+                todo.pop_back();
+                const auto x_was = w.x;
+                const auto on_was = on;
+                const std::size_t cs_was = cs.size(), dropped_was = dropped;
+                for (std::size_t i = range.first; i < range.second; ++i) add(wants[i].lo, wants[i].hi, wants[i].gap, 5, 0.25);
+                solve();
+                compact();
+                if (dropped == dropped_was) {
+                    if (const auto now = faults(); no_worse(now, best)) {
+                        if (const std::size_t pairs = labels ? w.label_pairs(w) : 0; pairs <= best_labels) {
+                            best = now;
+                            best_labels = pairs;
+                            continue;
+                        }
+                    }
+                }
+                w.x = x_was;
+                cs.resize(cs_was);
+                on = on_was;
+                dropped = dropped_was;
+                if (range.second - range.first > 1) {
+                    const std::size_t mid = range.first + (range.second - range.first) / 2;
+                    todo.emplace_back(mid, range.second);
+                    todo.emplace_back(range.first, mid);
+                }
+            }
         }
     }
 

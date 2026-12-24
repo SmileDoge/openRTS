@@ -7,10 +7,12 @@
 #include <iostream>
 #include <string>
 
+#include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/sound.hpp>
 #include <openrts/simulation/savpe.hpp>
 #include <openrts/simulation/savpe_panel.hpp>
 #include <openrts/simulation/savpe_timetable.hpp>
+#include <openrts/simulation/train.hpp>
 #include <openrts/trainplugin/legacy_consist.hpp>
 
 namespace {
@@ -717,6 +719,115 @@ void hand_arrival_checks() {
           "the hand-set arrival written as an `arrive` line and read back");
 }
 
+// A loco-hauled passenger train (2026-12-23, testers: it speeds up far
+// slower than a multiple unit): its traction from its cars' definitions,
+// a = (F(v) − W(v) − grade) / (m (1 + γ)) cell by cell, its own slowing
+// down, the grades; the timetable's `kind`, `hauled` and `resistance`.
+void hauled_checks() {
+    using namespace openrts;
+    using namespace openrts::simulation;
+    // An ЭП2К as its .eng gives it (MaxForce 3880 kN, MaxPower 3200 kW)
+    // with 16 cars of 58 t (a coach's Friction of the installed content).
+    formats::WagonDefinition engine;
+    engine.name = "mdd_EP2K-025";
+    engine.display_name = "ЭП2К-025";
+    engine.mass = 135000.0f;
+    engine.friction = {2300.0f, 0.0f, 6.0f, 1.35f, 1.75f};
+    engine.engine.emplace();
+    engine.engine->max_force = 3880000.0f;
+    engine.engine->max_power = 3200000.0f;
+    formats::WagonDefinition coach;
+    coach.mass = 58000.0f;
+    coach.friction = {785.0f, -0.1f, 5.0f, 10.6f, 1.55f};
+    std::vector<const formats::WagonDefinition*> cars{&engine};
+    for (int i = 0; i < 16; ++i) cars.push_back(&coach);
+    const auto hauled = savpe_hauled(cars);
+    check(hauled && hauled->locomotive == "ЭП2К-025" && hauled->cars == 16 && hauled->mass == 1063000.0f && hauled->force == 3880000.0f &&
+              hauled->power == 3200000.0f && hauled->resistance.size() == savpe_resistance_steps,
+          "a loco-hauled train from its cars: the locomotive, the cars it hauls, the mass, the traction");
+    const std::vector<const formats::WagonDefinition*> coaches{&coach, &coach};
+    check(!savpe_hauled(coaches), "no engine that pulls: no traction");
+    if (!hauled) return;
+    const float at100 = 10.0f * savpe_resistance_step;
+    check(std::abs(hauled->resistance[10] - (running_resistance(engine, at100) + 16.0f * running_resistance(coach, at100))) < 0.5f &&
+              std::abs(hauled->resistance_at(at100) - hauled->resistance[10]) < 0.5f && hauled->resistance[10] > hauled->resistance[0],
+          "its resistance: each car's Friction as the train's step takes it");
+    check(hauled->traction_at(0.0f, 1.0f) == 3880000.0f && std::abs(hauled->traction_at(20.0f, 1.0f) - 160000.0f) < 1.0f &&
+              std::abs(hauled->traction_at(20.0f, 0.8f) - 128000.0f) < 1.0f,
+          "its traction: the force up to the power's hyperbola, a share of it");
+
+    // 110 km/h all along, strict at 100: up to it 223 s and 3.50 km at 0.15
+    // m/s² (its traction less above about 60 km/h), down at 0.4 m/s² 69.4 s
+    // and 965 m, the rest at 100 km/h.
+    SavpeLimits flat;
+    flat.posts = {{0.0, 110.0f / 3.6f}};
+    const double strict = savpe_running_time(flat, 0.0, 6000.0, 0.0, 0.0f, savpe_passenger_strict, &*hauled);
+    check(std::abs(strict - 348.1) < 1.0, "a passenger train at 0.15 m/s², capped by its traction, on the flat (" + std::to_string(strict) + " s)");
+    const double easy = savpe_running_time(flat, 0.0, 6000.0, 0.0, 0.0f, savpe_passenger_easy, &*hauled);
+    check(std::abs(easy - 415.1) < 1.0, "easy: 0.1 m/s² up, 20 km/h under, 0.25 m/s² down (" + std::to_string(easy) + " s)");
+    const double unit = savpe_running_time(flat, 0.0, 6000.0, 0.0, 0.0f, savpe_strict);
+    check(std::abs(unit - 262.3) < 1.0 && strict > unit + 20.0, "slower than a multiple unit (" + std::to_string(unit) + " s)");
+    // 10 ‰ up and down under a 400 m train.
+    SavpeLimits up = flat, down = flat;
+    up.heights = {{0.0, 0.0}, {6000.0, 60.0}};
+    down.heights = {{0.0, 60.0}, {6000.0, 0.0}};
+    const double rising = savpe_running_time(up, 0.0, 6000.0, 400.0, 0.0f, savpe_passenger_strict, &*hauled);
+    const double falling = savpe_running_time(down, 0.0, 6000.0, 400.0, 0.0f, savpe_passenger_strict, &*hauled);
+    check(std::abs(rising - 395.6) < 1.5 && std::abs(falling - 343.3) < 1.5,
+          "up a grade slower, down it quicker (" + std::to_string(rising) + " / " + std::to_string(falling) + " s)");
+    check(savpe_running_time(up, 0.0, 6000.0, 400.0, 0.0f, savpe_strict) == savpe_running_time(flat, 0.0, 6000.0, 400.0, 0.0f, savpe_strict),
+          "a multiple unit as before: no grades");
+    // Too weak for 30 ‰: it crawls, the time stays finite.
+    auto weak = *hauled;
+    weak.force = 50000.0f;
+    SavpeLimits steep = flat;
+    steep.heights = {{0.0, 0.0}, {6000.0, 180.0}};
+    const double crawl = savpe_running_time(steep, 0.0, 6000.0, 400.0, 0.0f, savpe_passenger_strict, &weak);
+    check(std::isfinite(crawl) && crawl > 4000.0 && crawl < 4600.0, "too weak for a grade: it crawls (" + std::to_string(crawl) + " s)");
+
+    // The timetable: a passenger one by its traction, without it at its rates alone.
+    std::vector<SavpeStop> stops(2);
+    stops[0].name = "A";
+    stops[1].name = "B";
+    auto timetable = savpe_new_timetable(stops);
+    timetable.number = 6001;
+    timetable.path = "A - B.pat";
+    timetable.start = 12.0 * 3600.0;
+    const std::vector<double> along = {0.0, 6000.0};
+    savpe_make_times(timetable, along, flat, 0.0, 0.0f);
+    const double as_unit = timetable.stops[1].arrival;
+    timetable.kind = SavpeTrainKind::passenger;
+    savpe_make_times(timetable, along, flat, 0.0, 0.0f);
+    const double own_rates = savpe_running_time(flat, 0.0, 6000.0, 0.0, 0.0f, savpe_passenger_strict);
+    check(std::abs(own_rates - 343.3) < 1.0 && timetable.stops[1].arrival == savpe_round_arrival(43200.0 + own_rates) && timetable.stops[1].arrival > as_unit,
+          "a passenger train without its traction: 0.15 m/s² up, 0.4 down (" + std::to_string(own_rates) + " s)");
+    timetable.hauled = hauled;
+    savpe_make_times(timetable, along, flat, 0.0, 0.0f);
+    check(timetable.stops[1].arrival == savpe_round_arrival(43200.0 + strict) && timetable.stops[1].arrival > as_unit,
+          "a passenger train's times by its traction");
+
+    // Its lines in the file; a force typed over kept.
+    timetable.hauled->force = 120000.0f;
+    const auto text = savpe_write_timetables({timetable});
+    const auto back = savpe_read_timetables(text);
+    check(text.find("kind\tpassenger\n") != std::string::npos && text.find("hauled\t16\t1063.000\t120.000\t3200.000\tЭП2К-025\n") != std::string::npos &&
+              text.find("\nresistance\t") != std::string::npos,
+          "the `kind`, `hauled` and `resistance` lines written");
+    check(back.size() == 1 && back[0].kind == SavpeTrainKind::passenger && back[0].hauled && back[0].hauled->cars == 16 &&
+              back[0].hauled->locomotive == "ЭП2К-025" && std::abs(back[0].hauled->mass - 1063000.0f) < 1.0f &&
+              std::abs(back[0].hauled->force - 120000.0f) < 1.0f && std::abs(back[0].hauled->power - 3200000.0f) < 1.0f &&
+              back[0].hauled->resistance.size() == savpe_resistance_steps &&
+              std::abs(back[0].hauled->resistance[10] - hauled->resistance[10]) < 0.1f && back[0].stops[1].arrival == timetable.stops[1].arrival,
+          "and read back");
+    SavpeTimetable plain;
+    plain.number = 6003;
+    const auto plain_text = savpe_write_timetables({plain});
+    const auto plain_back = savpe_read_timetables(plain_text);
+    check(plain_text.find("kind\t") == std::string::npos && plain_back.size() == 1 && plain_back[0].kind == SavpeTrainKind::multiple_unit &&
+              !plain_back[0].hauled,
+          "a multiple unit's: none of them");
+}
+
 // "Со всеми остановками, кроме" the stops a timetable leaves out (testers 2026-12-20).
 void except_checks() {
     using namespace openrts::simulation;
@@ -894,26 +1005,76 @@ Tr_SMS (
 
 } // namespace
 
-// A consist whose Usavp.dll also runs an ИТП keeps the installed САВПЭ
-// (testers 2026-12-15: openRTS's in v0.74.0 left the ЭД4М's ИТП dark).
+// A consist whose САВПЭ Usavp.dll also runs other devices keeps the
+// installed one (testers 2026-12-15: openRTS's in v0.74.0 left the ЭД4М's
+// ИТП dark; 2026-12-24: the ЭР9П's roller route board did not turn).
 void itp_checks() {
     using namespace openrts;
+    using trainplugin::LegacyConsist;
     formats::AuxLibraryDefinition usavp;
     usavp.module = "..\\Libraries\\Usavp\\Usavp.dll";
     usavp.parameters = {{"USAVP_SW", 14.0f, {}}, {"USAVP_DISP", 499.0f, {}}, {"ITP_F1B", 154.0f, {}}};
     formats::EngineDefinition with_itp;
     with_itp.aux_libraries.push_back(usavp);
-    check(trainplugin::LegacyConsist::savpe_runs_itp(with_itp), "ЭД4М: Usavp.dll with ITP_ keys runs an ИТП");
-    usavp.parameters = {{"USAVP_SW", 14.0f, {}}, {"USAVP_DISP", 499.0f, {}}};
+    check(LegacyConsist::savpe_runs_other_devices(with_itp), "ЭД4М: Usavp.dll with ITP_ keys runs an ИТП");
+    usavp.parameters = {{"USAVP_SW", 14.0f, {}}, {"USAVP_DISP", 499.0f, {}}, {"USAVP_TRAIN", 0.0f, "эр9"}};
     formats::EngineDefinition without_itp;
     without_itp.aux_libraries.push_back(usavp);
-    check(!trainplugin::LegacyConsist::savpe_runs_itp(without_itp), "ЭП2К: Usavp.dll without ITP_ keys, openRTS's САВПЭ takes it");
+    check(!LegacyConsist::savpe_runs_other_devices(without_itp), "ЭП2К: Usavp.dll with the САВПЭ's keys alone, openRTS's САВПЭ takes it");
+    // The ЭР9П-106's: the САВПЭ and the roller route board (PMU_*), the
+    // rollers turned by the DLL on «Рулон вверх» / «Рулон вниз».
+    usavp.parameters = {{"USAVP_SW", 14.0f, {}},  {"USAVP_LAMP", 502.0f, {}}, {"USAVP_DISP", 499.0f, {}}, {"PMU_DISP1", 601.0f, {}},
+                        {"PMU_DISP2", 602.0f, {}}, {"PMU_RU2", 141.0f, {}},    {"PMU_RD2", 142.0f, {}}};
+    formats::EngineDefinition with_board;
+    with_board.aux_libraries.push_back(usavp);
+    check(LegacyConsist::has_savpe(with_board) && LegacyConsist::savpe_runs_other_devices(with_board),
+          "ЭР9П-106: Usavp.dll with PMU_ keys runs the route board, kept");
     formats::AuxLibraryDefinition other = usavp;
     other.module = "..\\Libraries\\Usavpl\\Usavpl.dll";
-    other.parameters = {{"itp_f1b", 154.0f, {}}};
+    other.parameters = {{"USAVP_SW", 14.0f, {}}, {"itp_f1b", 154.0f, {}}};
     formats::EngineDefinition other_library;
     other_library.aux_libraries.push_back(other);
-    check(!trainplugin::LegacyConsist::savpe_runs_itp(other_library), "ITP keys of another library are not the САВПЭ's");
+    check(!LegacyConsist::savpe_runs_other_devices(other_library), "ITP keys of another library are not the САВПЭ's");
+    formats::AuxLibraryDefinition pmu = usavp;
+    pmu.parameters = {{"PMU_DISP1", 601.0f, {}}, {"PMU_RU1", 144.0f, {}}};
+    formats::EngineDefinition board_alone;
+    board_alone.aux_libraries.push_back(pmu);
+    check(!LegacyConsist::savpe_runs_other_devices(board_alone), "ЭР9-03: the route board alone, no САВПЭ to keep it for");
+}
+
+// A train has a САВПЭ where its Usavp.dll names the САВПЭ's «Сеть» or
+// screen (testers 2026-12-24: on an ЭР9П without one the welcome came at
+// the start, as if a train had been entered): the ЭР9П-106's (the САВПЭ
+// and the ПМУ), not the ЭР9П-195's (the ПМУ alone) nor the ЭП2Д's.
+void fitted_checks() {
+    using namespace openrts;
+    using trainplugin::LegacyConsist;
+    formats::AuxLibraryDefinition usavp;
+    usavp.module = "../mdd_Libraries/Usavp/Usavp.dll";
+    usavp.sound = "../mdd_Libraries/Usavp/Usavp.sms";
+    usavp.parameters = {{"USAVP_SW", 14.0f, {}},  {"USAVP_LAMP", 502.0f, {}}, {"USAVP_DISP", 499.0f, {}}, {"USAVP_START", 21.0f, {}},
+                        {"USAVP_STB", 106.0f, {}}, {"PMU_DISP1", 601.0f, {}},  {"PMU_DISP2", 602.0f, {}}};
+    check(LegacyConsist::is_savpe_library(usavp), "ЭР9П-106: Usavp.dll with its «Сеть» and screen is a САВПЭ");
+    formats::EngineDefinition er9p_106;
+    er9p_106.aux_libraries.push_back(usavp);
+    check(LegacyConsist::has_savpe(er9p_106), "ЭР9П-106 has a САВПЭ");
+    formats::AuxLibraryDefinition pmu = usavp;
+    pmu.parameters = {{"PMU_DISP1", 601.0f, {}}, {"PMU_DISP2", 602.0f, {}}, {"PMU_RU1", 144.0f, {}}, {"PMU_RD1", 145.0f, {}}};
+    formats::EngineDefinition er9p_195;
+    er9p_195.aux_libraries.push_back(pmu);
+    check(!LegacyConsist::is_savpe_library(pmu) && !LegacyConsist::has_savpe(er9p_195),
+          "ЭР9П-195: Usavp.dll and its script for the ПМУ alone: no САВПЭ");
+    formats::AuxLibraryDefinition mode = usavp;
+    mode.parameters = {{"USAVP_MODE", 1.0f, {}}};
+    check(!LegacyConsist::is_savpe_library(mode), "ЭП2Д: Usavp.dll with USAVP_MODE alone: no САВПЭ");
+    formats::AuxLibraryDefinition screen = usavp;
+    screen.parameters = {{"usavp_disp", 499.0f, {}}};
+    check(LegacyConsist::is_savpe_library(screen), "its screen alone (any case) is a САВПЭ");
+    formats::AuxLibraryDefinition locomotive = usavp;
+    locomotive.module = "../mdd_Libraries/Usavpl/Usavpl.dll";
+    check(!LegacyConsist::is_savpe_library(locomotive), "the locomotives' Usavpl.dll is not this САВПЭ");
+    formats::EngineDefinition none;
+    check(!LegacyConsist::has_savpe(none), "no libraries: no САВПЭ");
 }
 
 // Matching a line's voices to the route's stops (testers 2026-12-17: on the
@@ -1126,6 +1287,18 @@ void own_voice_checks() {
     check(stops[1].voice == d + "Слюдянка.wav" && stops[1].approach.empty(), "a name beginning with \"сл\" is a name");
     check(!stops[2].own && stops[2].approach.size() == 3, "no own file: the installed voice kept");
     check(stops[3].voice == d + "Москва-Сорт.mp3", "a file named by the beginning of a stop's name");
+    {
+        // A name of three letters (testers 2026-12-24): its file whole, not a beginning of one.
+        SavpeOwnVoices short_names;
+        savpe_add_own_voices(short_names, {d + "зип.wav", d + "Мжк.wav"});
+        std::vector<SavpeStop> halts(3);
+        halts[0].name = "о.п. ЗИП";
+        halts[1].name = "МЖК";
+        halts[2].name = "ЗИП-2 Сады";
+        check(savpe_apply_own_voices(halts, short_names) == 2 && halts[0].voice == d + "зип.wav" && halts[1].voice == d + "Мжк.wav" &&
+                  halts[2].voice.empty(),
+              "a stop of a three-letter name by its file; a longer name not by its three-letter beginning");
+    }
     SavpePhrases phrases;
     phrases.next = own.phrases.next;
     phrases.doors = own.phrases.doors;
@@ -1398,10 +1571,12 @@ int main() {
     reckoning_checks();
     panel_checks();
     itp_checks();
+    fitted_checks();
     timetable_checks();
     pusk_checks();
     station_base_checks();
     hand_arrival_checks();
+    hauled_checks();
     key_beep_checks();
     except_checks();
     voice_checks();

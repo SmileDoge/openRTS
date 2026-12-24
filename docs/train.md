@@ -1663,7 +1663,34 @@ of MaDaDev's Brakes.dll:
   no air in the ЗР nothing sounds, whatever the ЭПТ is commanded; with air
   they come as before, the release lasting until the cylinder is let out
   (the realistic air's 305 lets it out slower than the ЭПТ's level falls).
-  Test `openrts.cab_brakes` (`ept_sounds_by_air`).
+  Since 2026-12-23 an engine with an ЭВР 305 (the realistic air) has them
+  go by its working chamber, not its cylinder (testers, the ЭП2К: the
+  cylinder let off by the ОТ button under the ЭПТ silenced the hiss while
+  the train went on braking): the chamber fills from the ЗР and lets out
+  whatever the cylinder is let off to (the ОТ button, the 254's I); with
+  no air in the ЗР it stays empty, still silent. Without an ЭВР, by the
+  cylinder as before (`CabBrakeAir::ep_chamber`, `EngineInputs::ep_chamber`).
+  Test `openrts.cab_brakes` (`ept_sounds_by_air`);
+- the blocking device 367 (2026-12-23, testers: on the ВЛ10 without
+  Brakes.dll its key turned with the pipe charged, and its 254 braked and
+  released with the lock off; RTS's does neither). Its key turns only with
+  at most 0.2 atm in the brake pipe at the car and no other cab's key in
+  (`trainplugin::brake_lock_refuses`), as Brakes.dll's lock in RTS and as
+  the real 367M's locking piston (Крылов 1983, §28, p. 117: the handle
+  comes off only after a braking with the pipe fully vented by the
+  driver's valve). Not on an engine with a separating cock
+  (`BR_RAZOBSHK`): its «Кран НМ» stands in the 367's place (the ЭД4М, the
+  ЭД2Т, the ЧС7) and turns freely. Where Brakes.dll is loaded its own lock
+  works as before. Off, the 367 shuts its three valves: the driver's valve
+  off the main reservoir's line and off the pipe, and the independent brake
+  valve's (254, 224, 4ВК) line to the cylinders, which keep what they had
+  whatever its handle does (the independent brake's target held). A «Кран
+  НМ» in its place shuts the driver's valve's feed only, its 254 working on.
+  The valve's УР still goes down in VЭ, V and VI with the 367 off or the
+  cocks shut: the 395 lets it out through its own ports (Крылов 1983,
+  pp. 101–102), and neither the 367's valves nor the cocks stand on the
+  УР's pipe; nothing refills it. Tests `openrts.dll_air`,
+  `openrts.cab_brakes`.
 
 Brakes.dll goes on running for the КЛУБ, the ЭПК, its springs and sounds:
 its ЭПК's trip (`var + 8` `0x01000000`, protocol 16's `AuxExchange::flags`)

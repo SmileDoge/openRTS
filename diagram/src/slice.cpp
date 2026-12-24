@@ -5,6 +5,8 @@
 
 #include "builder_work.hpp"
 
+#include <openrts/core/virtual_path.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -41,6 +43,18 @@ std::vector<std::array<double, 2>> clip(const RouteTrack& t, const std::uint32_t
 }
 
 } // namespace
+
+bool stop_platform(const std::string_view station, const std::string_view text) {
+    for (const auto written : {station, text}) {
+        const auto k = core::fold_case(written);
+        std::size_t b = 0;
+        while (b < k.size() && k[b] == ' ') ++b;
+        const std::string_view v = std::string_view(k).substr(b);
+        for (const std::string_view head : {"о.п.", "о.п ", "оп ", "з.п.", "з.п ", "зп.", "зп "})
+            if (v.substr(0, head.size()) == head) return true;
+    }
+    return false;
+}
 
 Slice slice(const signalling::RouteTrack& t, const signalling::DerivedStation& station) {
     Slice out;
@@ -195,10 +209,29 @@ Slice slice(const signalling::RouteTrack& t, const signalling::DerivedStation& s
             n.signal = it == signal_of.end() ? -1 : it->second;
         }
     // The station's platforms: a platform mark whose stretch made one of its
-    // tracks (derive_stations: the same spans), not a stop's.
-    for (const auto& m : t.marks) {
+    // tracks (derive_stations: the same spans), that track its own; and any
+    // other platform mark in the station's area for half its length at least,
+    // whatever its name or its track's (a label's, the route database's, none:
+    // dispatchers 2026-12-24, «проверь платформы везде», Kievskij_hod's
+    // «Внуково 3 путь», «Москва-Пасс-Киевская 19 путь» on the route database's
+    // tracks were on no console), its track the station's track it overlaps
+    // most along their pieces (-1: none). Not a stop's (stop_platform), nor a
+    // mark shorter than shortest_platform (a place's name: «Притомская» 2 m,
+    // «Путевой пост 912 км [нет платформы]»). Its side and bar as any
+    // platform's (rows.cpp, place_platforms).
+    const auto in_area = [&](const RouteTrack::Span& sp) {
+        const auto it = area.find(sp.piece);
+        if (it == area.end()) return 0.0;
+        const double lo = std::min(sp.from, sp.to), hi = std::max(sp.from, sp.to);
+        double sum = 0.0;
+        for (const auto& [a, b] : it->second) sum += std::max(0.0, std::min(hi, b) - std::max(lo, a));
+        return sum;
+    };
+    for (std::size_t mi = 0; mi < t.marks.size(); ++mi) {
+        const auto& m = t.marks[mi];
         if (m.kind != RouteTrack::Mark::Kind::platform || m.spans.empty()) continue;
-        for (std::size_t ti = 0; ti < station.tracks.size(); ++ti) {
+        int track = -1;
+        for (std::size_t ti = 0; ti < station.tracks.size() && track < 0; ++ti) {
             const auto& tr = station.tracks[ti];
             if (!tr.platform) continue;
             const bool ours = std::all_of(m.spans.begin(), m.spans.end(), [&](const RouteTrack::Span& sp) {
@@ -206,14 +239,36 @@ Slice slice(const signalling::RouteTrack& t, const signalling::DerivedStation& s
                     return o.piece == sp.piece && std::abs(o.from - sp.from) < 0.01 && std::abs(o.to - sp.to) < 0.01;
                 });
             });
-            if (!ours) continue;
-            Slice::Platform p;
-            p.text = m.text;
-            p.track = static_cast<int>(ti);
-            for (const auto& sp : m.spans) p.spans.push_back({t.pieces[sp.piece].tdb, std::min(sp.from, sp.to), std::max(sp.from, sp.to)});
-            out.platforms.push_back(std::move(p));
-            break;
+            if (ours) track = static_cast<int>(ti);
         }
+        if (track < 0) {
+            if (stop_platform(m.station, m.text)) continue;
+            double total = 0.0, inside = 0.0;
+            for (const auto& sp : m.spans) {
+                total += std::abs(sp.to - sp.from);
+                inside += in_area(sp);
+            }
+            if (total < shortest_platform || inside < 0.5 * total) continue;
+            double best = 0.0;
+            for (std::size_t ti = 0; ti < station.tracks.size(); ++ti) {
+                double overlap = 0.0;
+                for (const auto& sp : m.spans)
+                    for (const auto& o : station.tracks[ti].spans)
+                        if (o.piece == sp.piece)
+                            overlap += std::max(0.0, std::min(std::max(sp.from, sp.to), std::max(o.from, o.to)) -
+                                                         std::max(std::min(sp.from, sp.to), std::min(o.from, o.to)));
+                if (overlap > best) {
+                    best = overlap;
+                    track = static_cast<int>(ti);
+                }
+            }
+        }
+        Slice::Platform p;
+        p.text = m.text;
+        p.track = track;
+        p.mark = mi;
+        for (const auto& sp : m.spans) p.spans.push_back({t.pieces[sp.piece].tdb, std::min(sp.from, sp.to), std::max(sp.from, sp.to)});
+        out.platforms.push_back(std::move(p));
     }
     // Each edge's track: the station's track over most of it.
     for (auto& e : out.edges) {

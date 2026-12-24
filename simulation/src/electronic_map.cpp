@@ -382,6 +382,28 @@ void ElectronicMap::set_corrections(const EkCorrections& corrections, std::vecto
             }
         }
     }
+    // The forks: a station of the map (its tracks or its routes: a block
+    // post has none of the first), its neighbours by the stations its
+    // lines lead to; a name none of its lines leads to noted.
+    branches_.clear();
+    std::set<std::string> stations;
+    for (const auto& track : tracks_) stations.insert(track.station);
+    for (const auto& route : routes_) stations.insert(route.station);
+    for (const auto& [station, entry] : corrections.branches) {
+        if (!stations.contains(station)) {
+            if (notes) notes->push_back("branches: station '" + station + "': none of the map's");
+            continue;
+        }
+        std::set<std::string> reached;
+        for (const auto& route : routes_)
+            if (route.station == station && route.to_line && !route.shunting) reached.insert(route.toward.begin(), route.toward.end());
+        for (const auto* names : {&entry.main, &entry.others})
+            for (const auto& name : *names)
+                if (notes && !reached.contains(name))
+                    notes->push_back("branches: station '" + station + "': none of its lines leads to '" + name + "'" +
+                                     (stations.contains(name) ? std::string() : " (no such station on the map)"));
+        branches_[station] = entry;
+    }
 }
 
 std::string ek_corrections_path(const std::string_view route) {
@@ -411,7 +433,7 @@ std::vector<std::string> load_ek_corrections(ElectronicMap& map, const core::Vfs
     std::size_t numbers = 0;
     for (const auto& [station, entered] : corrections->stations) numbers += entered.size();
     out.push_back(name + ": " + std::to_string(corrections->stations.size()) + " stations, " + std::to_string(numbers) + " numbers, "
-                  + std::to_string(corrections->codes.size()) + " codes");
+                  + std::to_string(corrections->codes.size()) + " codes, " + std::to_string(corrections->branches.size()) + " forks");
     for (auto& note : notes) out.push_back(name + ": " + note);
     return out;
 }
@@ -465,6 +487,41 @@ std::optional<EkCorrections> parse_ek_corrections(const std::string_view text, s
                     return fail("station \"" + station + "\" " + key + " (" + tracks.where() + "): a track's name or a list of them");
                 }
             }
+        }
+    }
+    // branches: { "<station>": { main: "<neighbour>" | [...], others: "<neighbour>" | [...], reach: <m> } }
+    if (const auto* branches = root.find("branches")) {
+        if (!branches->is_object()) return fail("branches: not an object (" + branches->where() + ")");
+        for (const auto& [station, entry] : branches->members) {
+            const auto what = "branches: station \"" + station + "\"";
+            if (!entry.is_object()) return fail(what + " (" + entry.where() + "): not an object");
+            auto& to = out.branches[station];
+            // A neighbour's name or a list of them.
+            const auto names = [&](const core::json5::Value& value, std::vector<std::string>& list) {
+                if (value.is_string() && !value.string.empty()) {
+                    list.push_back(value.string);
+                    return true;
+                }
+                if (!value.is_array()) return false;
+                for (const auto& item : value.items) {
+                    if (!item.is_string() || item.string.empty()) return false;
+                    list.push_back(item.string);
+                }
+                return true;
+            };
+            for (const auto& [key, value] : entry.members) {
+                if (key == "main" || key == "others") {
+                    if (!names(value, key == "main" ? to.main : to.others))
+                        return fail(what + " " + key + " (" + value.where() + "): a station's name or a list of them");
+                } else if (key == "reach") {
+                    if (!value.is_number() || !(value.number > 0.0) || value.number > 100000.0)
+                        return fail(what + " reach (" + value.where() + "): metres past the exit, above 0");
+                    to.reach = value.number;
+                } else {
+                    return fail(what + ": \"" + key + "\" (" + value.where() + ") is none of main, others, reach");
+                }
+            }
+            if (to.main.empty()) return fail(what + " (" + entry.where() + "): no main");
         }
     }
     return out;
@@ -542,10 +599,12 @@ ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDa
     }
     // A station's entry signals: those within 40 m of its ends at the lines.
     constexpr double entry_reach = 40.0;
+    std::unordered_map<std::uint32_t, std::vector<std::pair<double, std::string>>> line_ends; // node -> (offset, station)
     for (const auto& point : database.points) {
         if (point.type != 1 || !(point.flags & 2u)) continue;
         const auto at = network.locate(point_of(point.point1.position), reach, 5.0);
         if (!at) continue;
+        line_ends[at->node].emplace_back(at->offset, point.station);
         const auto list = signals_.find(at->node);
         if (list == signals_.end()) continue;
         for (const auto& s : list->second) {
@@ -907,6 +966,92 @@ ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDa
         table_stations_.insert(route.station);
     }
     for (auto& [node, list] : route_nodes_) list.erase(std::unique(list.begin(), list.end()), list.end());
+
+    // Where each route out onto a line leads (MapRoute::toward; the К1's
+    // neighbours, testers 2026-12-23): from its end on along every branch
+    // (a facing switch's both, a trailing one's trunk), each way up to the
+    // first other station met: its end at the line, its entry signal or
+    // its track (the station's own tracks end that way, its own line ends
+    // and entries passed); within line_carry. One look a line end.
+    const auto stations_ahead = [&](const TrackLocation& from, const std::string& own) {
+        std::map<std::string, double> found; // station -> m
+        struct Step {
+            std::uint32_t node{};
+            bool forward = true;
+            double entry{}, distance{};
+        };
+        std::vector<Step> steps{{from.node, from.forward, from.offset, 0.0}};
+        using Entry = std::pair<double, std::size_t>;
+        std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
+        queue.push({0.0, 0});
+        std::set<std::pair<std::uint32_t, bool>> done;
+        std::vector<Arrival> next;
+        while (!queue.empty()) {
+            const auto [distance, index] = queue.top();
+            queue.pop();
+            const Step step = steps[index];
+            if (distance > line_carry || !done.insert({step.node, step.forward}).second) continue;
+            const bool first = index == 0;
+            // Offset `o` ahead on the node: its metres from the entry, else none.
+            const auto ahead = [&](const double o) -> std::optional<double> {
+                const double tolerance = first ? 0.5 : 0.0;
+                if (step.forward ? o < step.entry - tolerance : o > step.entry + tolerance) return std::nullopt;
+                return std::abs(o - step.entry);
+            };
+            std::optional<std::pair<double, std::string>> hit; // the nearest other station's
+            std::optional<double> own_track;
+            const auto consider = [&](const std::optional<double> at, const std::string& station) {
+                if (at && station != own && (!hit || *at < hit->first)) hit = std::pair(*at, station);
+            };
+            if (const auto it = spans_.find(step.node); it != spans_.end()) {
+                for (const auto& span : it->second) {
+                    if (step.forward ? span.to < step.entry : span.from > step.entry) continue;
+                    const double onto = step.forward ? (std::max)(span.from, step.entry) : (std::min)(span.to, step.entry);
+                    const double at = std::abs(onto - step.entry);
+                    if (tracks_[span.track].station == own) {
+                        if (!own_track || at < *own_track) own_track = at;
+                    } else {
+                        consider(at, tracks_[span.track].station);
+                    }
+                }
+            }
+            if (const auto it = line_ends.find(step.node); it != line_ends.end())
+                for (const auto& [o, station] : it->second) consider(ahead(o), station);
+            if (const auto it = signals_.find(step.node); it != signals_.end())
+                for (const auto& s : it->second)
+                    if (const auto entry = signal_entry_.find(s.object); entry != signal_entry_.end()) consider(ahead(s.offset), entry->second);
+            if (hit && (!own_track || hit->first <= *own_track)) {
+                const double at = distance + hit->first;
+                if (const auto [it, added] = found.insert({hit->second, at}); !added) it->second = (std::min)(it->second, at);
+                continue;
+            }
+            if (own_track) continue;
+            const double length = node_length(network, step.node);
+            const double leave = distance + (step.forward ? length - step.entry : step.entry);
+            arrivals(network, step.node, step.forward, false, next);
+            for (const auto& a : next) {
+                if (done.contains({a.node, a.forward})) continue;
+                steps.push_back({a.node, a.forward, a.forward ? 0.0 : node_length(network, a.node), leave});
+                queue.push({leave, steps.size() - 1});
+            }
+        }
+        std::vector<std::pair<double, std::string>> order;
+        for (const auto& [station, m] : found) order.emplace_back(m, station);
+        std::sort(order.begin(), order.end());
+        std::vector<std::string> out;
+        for (auto& [m, station] : order) out.push_back(std::move(station));
+        return out;
+    };
+    std::map<std::tuple<std::string, std::uint32_t, bool, long long>, std::vector<std::string>> looked;
+    for (auto& route : routes_) {
+        if (!route.to_line || route.shunting) continue;
+        const auto end = route.leg.at(route.length);
+        if (!end) continue;
+        const auto key = std::tuple(route.station, end->node, end->forward, std::llround(end->offset));
+        auto it = looked.find(key);
+        if (it == looked.end()) it = looked.emplace(key, stations_ahead(*end, route.station)).first;
+        route.toward = it->second;
+    }
 }
 
 std::vector<const MapRoute*> ElectronicMap::routes_into(const std::size_t track) const {
@@ -1468,8 +1613,166 @@ EkWay ElectronicMap::way(const TrackNetwork& network, const std::uint32_t node, 
     return out;
 }
 
+// К1 (testers 2026-12-23, as the real КЛУБ-У's): at a station whose lines
+// lead to more than one neighbour (EkCorrections::branches) the ЭК leaves
+// by the line to its main one; К1, within the station's reach past the exit
+// of the route out the ЭК planned, the next neighbour its lines lead to
+// that way, round to the main one again; the table's way planned again at
+// once. Elsewhere, "без ЭК", or further on: not taken.
 EkTarget ElectronicMap::update(EkState& state, const TrackNetwork& network, const std::uint32_t node, const double offset, const bool forward,
                                const std::uint32_t number, const std::span<const std::uint32_t> passed) const {
+    EkTarget answer;
+    bool replan = false;
+    for (; state.branch_requests > 0; --state.branch_requests) replan = branch_command(state, network, node, offset, number, answer) || replan;
+    auto out = follow(state, network, node, offset, forward, number, passed, replan);
+    // The route out of a fork station the table's way plans, the train on
+    // the station's routes (К1 within its reach past it, on the line too,
+    // the next station's routes planned ahead); on another station's
+    // routes, the one before and К1's choice there forgotten.
+    if (state.table && !state.chain.empty() && state.along >= 0.0 && !branches_.empty()) {
+        const auto& station = routes_[state.chain.front()].station;
+        state.branch_departure = departure_in_chain(state);
+        if (!state.branch_station.empty() && state.branch_station != station) {
+            state.branch_station.clear();
+            state.branch_to.clear();
+        }
+    }
+    out.branch = answer.branch;
+    out.branch_to = answer.branch_to;
+    out.branch_past = answer.branch_past;
+    out.branch_reach = answer.branch_reach;
+    return out;
+}
+
+std::optional<std::size_t> ElectronicMap::departure_in_chain(const EkState& state) const {
+    if (state.chain.empty()) return std::nullopt;
+    const auto& station = routes_[state.chain.front()].station;
+    if (!branches_.contains(station)) return std::nullopt;
+    for (const auto r : state.chain)
+        if (routes_[r].station == station && routes_[r].to_line) return r;
+    return std::nullopt;
+}
+
+double ElectronicMap::exit_along(const MapRoute& r) const {
+    std::optional<double> exit;
+    for (const auto& s : r.signals) {
+        if (s.distance > r.length + MapRoute::end_reach) break;
+        if (const auto it = signal_track_.find(s.object); it != signal_track_.end() && tracks_[it->second].station == r.station) exit = s.distance;
+    }
+    if (exit) return *exit;
+    return r.signals.empty() ? 0.0 : r.signals.front().distance;
+}
+
+std::vector<std::size_t> ElectronicMap::toward_chosen(const std::vector<std::size_t>& from, const EkState* state) const {
+    if (branches_.empty()) return from;
+    const MapRoute* line = nullptr;
+    for (const auto c : from)
+        if (routes_[c].to_line) {
+            line = &routes_[c];
+            break;
+        }
+    if (!line) return from;
+    const auto entry = branches_.find(line->station);
+    if (entry == branches_.end()) return from;
+    // Those onto a track, and out onto a line toward one of `names`; none
+    // out onto a line: none.
+    const auto only = [&](const std::vector<std::string>& names) {
+        std::vector<std::size_t> kept;
+        bool any = false;
+        for (const auto c : from) {
+            const auto& r = routes_[c];
+            const bool leads = r.to_line && std::any_of(names.begin(), names.end(), [&](const std::string& name) {
+                                   return std::find(r.toward.begin(), r.toward.end(), name) != r.toward.end();
+                               });
+            if (!r.to_line || leads) kept.push_back(c);
+            any = any || leads;
+        }
+        if (!any) kept.clear();
+        return kept;
+    };
+    if (state && state->branch_station == line->station && !state->branch_to.empty())
+        if (auto chosen = only({state->branch_to}); !chosen.empty()) return chosen;
+    if (auto main = only(entry->second.main); !main.empty()) return main;
+    return from;
+}
+
+bool ElectronicMap::branch_command(EkState& state, const TrackNetwork& network, const std::uint32_t node, const double offset,
+                                   const std::uint32_t number, EkTarget& out) const {
+    out.branch_to.clear();
+    if (!takes(number) || !state.started || !state.matched) {
+        out.branch = EkBranch::ek_off;
+        return false;
+    }
+    // The route out of a fork station: the table's way's, the train at the
+    // station (on its routes, or on a track of it short of them; the front's
+    // metres along it by the chain), else, out of the station's routes onto
+    // the line, the last one it planned (on from its end as the crow flies).
+    std::optional<std::size_t> departure;
+    std::optional<double> past;
+    const auto here = track_at(node, offset);
+    if (state.table && !state.chain.empty() &&
+        (state.along >= 0.0 || (here && tracks_[*here].station == routes_[state.chain.front()].station))) {
+        if (const auto found = departure_in_chain(state)) {
+            double start = -state.along; // m from the front to each route's start
+            for (std::size_t k = 0; k < state.chain.size(); ++k) {
+                if (k > 0) start += join(routes_[state.chain[k - 1]], routes_[state.chain[k]]);
+                if (state.chain[k] == *found) break;
+            }
+            departure = found;
+            past = -start - exit_along(routes_[*found]);
+        }
+    } else if (state.branch_departure) {
+        const auto& r = routes_[*state.branch_departure];
+        if (const auto front = network.point(node, offset)) {
+            departure = state.branch_departure;
+            past = r.length - exit_along(r) + std::hypot(world_x(*front) - r.end_x, world_z(*front) - r.end_z);
+        }
+    }
+    if (!departure) {
+        out.branch = EkBranch::no_fork;
+        return false;
+    }
+    const auto& d = routes_[*departure];
+    const auto& entry = branches_.at(d.station);
+    if (*past > entry.reach) {
+        out.branch = EkBranch::too_far;
+        out.branch_past = *past;
+        out.branch_reach = entry.reach;
+        return false;
+    }
+    // The neighbours the lines out of where the planned route starts lead to
+    // (the routes from its start point its way): its main ones, then the
+    // others, in the file's order.
+    std::set<std::string> reached;
+    for (const auto r : routes_from(d.station, d.from, d.start_heading))
+        if (routes_[r].to_line) reached.insert(routes_[r].toward.begin(), routes_[r].toward.end());
+    std::vector<std::string> ring;
+    for (const auto* names : {&entry.main, &entry.others})
+        for (const auto& name : *names)
+            if (reached.contains(name) && std::find(ring.begin(), ring.end(), name) == ring.end()) ring.push_back(name);
+    // The one it leads to now: the chosen one, else the line its planned
+    // route leads to (the main one).
+    std::string now = state.branch_station == d.station ? state.branch_to : std::string();
+    if (std::find(ring.begin(), ring.end(), now) == ring.end()) {
+        now.clear();
+        for (const auto& name : ring)
+            if (now.empty() && std::find(d.toward.begin(), d.toward.end(), name) != d.toward.end()) now = name;
+    }
+    if (ring.size() < 2) {
+        out.branch = EkBranch::one_line;
+        return false;
+    }
+    const auto at = std::find(ring.begin(), ring.end(), now);
+    const auto next = at == ring.end() || at + 1 == ring.end() ? ring.begin() : at + 1;
+    state.branch_station = d.station;
+    state.branch_to = *next;
+    out.branch = EkBranch::taken;
+    out.branch_to = *next;
+    return true;
+}
+
+EkTarget ElectronicMap::follow(EkState& state, const TrackNetwork& network, const std::uint32_t node, const double offset, const bool forward,
+                               const std::uint32_t number, const std::span<const std::uint32_t> passed, const bool replan) const {
     EkTarget out;
     // The signal past the entered track's own passed: its ЭК is over.
     if (state.left_exit && std::find(passed.begin(), passed.end(), state.left_exit->object) != passed.end()) state.left_exit.reset();
@@ -1480,10 +1783,19 @@ EkTarget ElectronicMap::update(EkState& state, const TrackNetwork& network, cons
     const auto as_line = line_of(number); // a code (101) as its number (1)
     const bool resume = fresh && as_line > 2 && left && left->number == number;
     // A number entered on the way: planned again from the start of the
-    // route the train is on (the table's way), the trains' direction kept.
-    const std::optional<std::size_t> before = fresh && state.started && state.table && !resume ? state.route : std::nullopt;
+    // route the train is on (the table's way), the trains' direction kept;
+    // so too a К1 taken.
+    std::optional<std::size_t> before = fresh && state.started && state.table && !resume ? state.route : std::nullopt;
+    if (!before && !fresh && replan && state.table) before = state.route;
     if (fresh) {
+        // К1's choice kept (EkState::branch_station).
+        auto branch_station = std::move(state.branch_station);
+        auto branch_to = std::move(state.branch_to);
+        const auto branch_departure = state.branch_departure;
         state = EkState{.number = number, .started = true, .parity = state.parity};
+        state.branch_station = std::move(branch_station);
+        state.branch_to = std::move(branch_to);
+        state.branch_departure = branch_departure;
         state.left_exit = left;
         if (resume) {
             state.table = true;
@@ -1728,7 +2040,7 @@ std::uint32_t ElectronicMap::route_line(const MapRoute& r, const bool end) const
 }
 
 std::optional<std::size_t> ElectronicMap::pick(const std::vector<std::size_t>& candidates, const std::uint32_t number, const int parity,
-                                               const std::optional<std::size_t> track, const double heading) const {
+                                               const std::optional<std::size_t> track, const double heading, const EkState* state) const {
     // Onto a track of number `n`: its nearest park's (the shortest route's),
     // there one going on from its end, the shortest (Албаши's "Ч => 5 путь"
     // on to ЧМ5, not "Ч => 5 путь до М18" onto its near half).
@@ -1753,18 +2065,20 @@ std::optional<std::size_t> ElectronicMap::pick(const std::vector<std::size_t>& c
         }
         return best;
     };
-    // Out onto the line: with a main track's number entered onto the line
-    // track of that number (testers 2026-12-08: an even train with 1
-    // entered out onto 1, not back over a crossover onto 2), then the
-    // train's way's, «Главный путь», not onto a line's wrong track, the
-    // shortest.
-    const auto out = [&](const std::vector<std::size_t>& from) {
+    // Out onto the line: at a fork of the corrections' branches only toward
+    // the neighbour chosen (К1, else the main one: testers 2026-12-23, not
+    // the line's number or the shortest), then with a main track's number
+    // entered onto the line track of that number (testers 2026-12-08: an
+    // even train with 1 entered out onto 1, not back over a crossover onto
+    // 2), then the train's way's, «Главный путь», not onto a line's wrong
+    // track, the shortest.
+    const auto out = [&](const std::vector<std::size_t>& all) {
         std::optional<std::size_t> best;
         const auto key = [&](const MapRoute& r) {
             const int line = line_of(number) <= 2 && route_line(r, true) != line_of(number) ? 1 : 0;
             return std::tuple(line, r.parity == parity ? 0 : 1, r.main_track ? 0 : 1, r.to_wrong_way ? 1 : 0, r.length);
         };
-        for (const auto c : from)
+        for (const auto c : toward_chosen(all, state))
             if (routes_[c].to_line && (!best || key(routes_[c]) < key(routes_[*best]))) best = c;
         return best;
     };
@@ -1820,7 +2134,7 @@ std::optional<std::size_t> ElectronicMap::pick(const std::vector<std::size_t>& c
 }
 
 std::vector<std::size_t> ElectronicMap::plan(const std::string& station, const std::string& name, double heading, const std::uint32_t number,
-                                             int parity) const {
+                                             int parity, const EkState* state) const {
     std::vector<std::size_t> chain;
     std::set<std::pair<std::string, std::string>> seen;
     std::string at = name;
@@ -1832,7 +2146,7 @@ std::vector<std::size_t> ElectronicMap::plan(const std::string& station, const s
         if (parity == 0) parity = parity_of(candidates);
         if (first) track = routes_[candidates.front()].from_track;
         first = false;
-        const auto chosen = pick(candidates, number, parity, track, heading);
+        const auto chosen = pick(candidates, number, parity, track, heading, state);
         if (!chosen) break;
         chain.push_back(*chosen);
         const auto& r = routes_[*chosen];
@@ -2048,7 +2362,7 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
         for (std::size_t t = 0; t < tracks_.size(); ++t) {
             const auto& track = tracks_[t];
             if (track.station != own.station || track.park != own.park || !answers(t, number)) continue;
-            auto planned = plan(track.station, track.name, from.start_heading, number, parity);
+            auto planned = plan(track.station, track.name, from.start_heading, number, parity, &state);
             if (planned.empty()) continue;
             // Abreast of its route (a little before its start too: the
             // track's point not at its end).
@@ -2076,7 +2390,7 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
         for (std::size_t t = 0; t < tracks_.size(); ++t) {
             const auto& other = tracks_[t];
             if (other.station != track.station || other.park != track.park || !answers(t, number)) continue;
-            auto planned = plan(other.station, other.name, onto.start_heading, number, parity);
+            auto planned = plan(other.station, other.name, onto.start_heading, number, parity, &state);
             if (planned.empty()) continue;
             auto way = walk(network, node, offset, forward, 0.0, horizon, &*start, true);
             if (!way.stopped) return false;
@@ -2116,7 +2430,7 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
         }
         if (!beside) return false;
         const auto& from = routes_[*beside];
-        auto planned = plan(from.station, from.from, from.start_heading, number, parity);
+        auto planned = plan(from.station, from.from, from.start_heading, number, parity, &state);
         if (planned.empty()) return false;
         const auto a = along_route(routes_[planned.front()], network, node, offset, forward, std::nullopt, 150.0);
         if (!a) return false;
@@ -2128,7 +2442,7 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
     // train is on (testers' rule 14: past ЧМ4Б 12 entered, from 4Б).
     if (before && !line_instead(*before, state.parity) && !entered_instead(*before, state.parity) && !arrive_instead(*before, state.parity)) {
         const auto& from = routes_[*before];
-        chain = plan(from.station, from.from, from.start_heading, number, state.parity);
+        chain = plan(from.station, from.from, from.start_heading, number, state.parity, &state);
         if (!chain.empty()) {
             along = along_route(routes_[chain.front()], network, node, offset, forward);
             if (!along) along = along_route(from, network, node, offset, forward);
@@ -2192,7 +2506,7 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
             on && !line_instead(on->route, state.parity != 0 ? state.parity : routes_[on->route].parity) &&
             !entered_instead(on->route, state.parity != 0 ? state.parity : routes_[on->route].parity)) {
             const auto& from = routes_[on->route];
-            chain = plan(from.station, from.from, from.start_heading, number, state.parity != 0 ? state.parity : from.parity);
+            chain = plan(from.station, from.from, from.start_heading, number, state.parity != 0 ? state.parity : from.parity, &state);
             if (!chain.empty()) {
                 along = along_route(routes_[chain.front()], network, node, offset, forward);
                 const auto& head = routes_[chain.front()];
@@ -2209,7 +2523,7 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
         if (!ahead.other && !ahead.routes.empty() && !entered_instead(ahead.routes.front(), state.parity)
             && !arrive_instead(ahead.routes.front(), state.parity)) {
             const auto& first = routes_[ahead.routes.front()];
-            chain = plan(first.station, first.from, first.start_heading, number, state.parity);
+            chain = plan(first.station, first.from, first.start_heading, number, state.parity, &state);
             if (!chain.empty() && !up_to_first()) along = -ahead.distance;
         }
     }

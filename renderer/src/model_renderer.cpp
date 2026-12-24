@@ -564,6 +564,13 @@ constexpr std::uint64_t depth_frame_size = sizeof(glm::mat4) * (1 + max_portals)
 // depth alone with its test (`prepass`: fs_prepass, no colour written), its
 // shading after that (`equal`: the depth test EQUAL, no depth written).
 enum class StudyPipeline { none, early, prepass, equal };
+// A main-pass batch the cab's depth first takes (render_cab_depth): the cab's
+// (RTS's last pass) opaque or alpha-tested primitives that write depth, not
+// the blended ones (glass: what is behind them shows) or those without depth.
+template <class Batch>
+[[nodiscard]] bool cab_depth_takes(const Batch& b) {
+    return b.last && !b.pipeline.blend && !b.pipeline.thin_wire && b.pipeline.depth_write;
+}
 // The cut-outs made since the start, and of them the never cut (the study).
 std::atomic<std::uint64_t>& cutouts_made() {
     static std::atomic<std::uint64_t> count{0};
@@ -1591,6 +1598,15 @@ struct ModelRenderer::Impl {
     bool depth_first_ready = false;
     std::array<std::array<WGPURenderPipeline, 2>, 2> depth_first_prepass{};
     std::array<std::array<WGPURenderPipeline, 2>, 2> depth_first_equal{};
+    // The cab's depth first (render_cab_depth): its opaque primitives'
+    // depth, no alpha test (fs_prepass with alpha_test off), by faces
+    // culled or not and tangents; its alpha-tested ones' with
+    // depth_first_prepass. The pass render_cab_depth drew into this frame
+    // (render() takes it: the cab's cut-outs shaded with depth_first_equal
+    // there).
+    bool cab_depth_ready = false;
+    std::array<std::array<WGPURenderPipeline, 2>, 2> cab_depth_opaque{};
+    WGPURenderPassEncoder cab_depth_pass = nullptr;
     CutoutStats cutout_frame;
     WGPUTextureView black_view = nullptr;
 
@@ -1956,7 +1972,7 @@ struct ModelRenderer::Impl {
             for (const auto& by_tangents : by_cull)
                 for (const auto pipeline : by_tangents)
                     if (pipeline) wgpuRenderPipelineRelease(pipeline);
-        for (const auto* set : {&depth_first_prepass, &depth_first_equal})
+        for (const auto* set : {&depth_first_prepass, &depth_first_equal, &cab_depth_opaque})
             for (const auto& by_cull : *set)
                 for (const auto pipeline : by_cull)
                     if (pipeline) wgpuRenderPipelineRelease(pipeline);
@@ -2941,6 +2957,8 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
                                                                               {.blend = false, .depth_write = true, .alpha_test = true}, cull, false, StudyPipeline::prepass);
                 impl_->depth_first_equal[cull ? 0 : 1][0] = create_pipeline(device, pipeline_layout, shader, target_format,
                                                                             {.blend = false, .depth_write = false, .alpha_test = false}, cull, false, StudyPipeline::equal);
+                impl_->cab_depth_opaque[cull ? 0 : 1][0] = create_pipeline(device, pipeline_layout, shader, target_format,
+                                                                           {.blend = false, .depth_write = true, .alpha_test = false}, cull, false, StudyPipeline::prepass);
             }
         }
         wgpuShaderModuleRelease(shader);
@@ -2963,12 +2981,18 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
                                                                           {.blend = false, .depth_write = true, .alpha_test = true}, cull, true, StudyPipeline::prepass);
             impl_->depth_first_equal[cull ? 0 : 1][1] = create_pipeline(device, experimental_layout, shader, target_format,
                                                                         {.blend = false, .depth_write = false, .alpha_test = false}, cull, true, StudyPipeline::equal);
+            impl_->cab_depth_opaque[cull ? 0 : 1][1] = create_pipeline(device, experimental_layout, shader, target_format,
+                                                                       {.blend = false, .depth_write = true, .alpha_test = false}, cull, true, StudyPipeline::prepass);
         }
         impl_->depth_first_ready = true;
         for (const auto* set : {&impl_->depth_first_prepass, &impl_->depth_first_equal})
             for (const auto& by_cull : *set)
                 for (const auto pipeline : by_cull)
                     if (!pipeline) impl_->depth_first_ready = false;
+        impl_->cab_depth_ready = impl_->depth_first_ready;
+        for (const auto& by_cull : impl_->cab_depth_opaque)
+            for (const auto pipeline : by_cull)
+                if (!pipeline) impl_->cab_depth_ready = false;
         for (const bool depth_write : {false, true}) {
             const PipelineKey key{.blend = true, .depth_write = depth_write, .alpha_test = false, .thin_wire = true};
             for (const bool cull : {true, false})
@@ -4586,6 +4610,86 @@ void ModelRenderer::build_ray_scene() {
 #endif
 }
 
+// The cab drawn last over a world already shaded, with nothing of its own in
+// the depth before it, shaded the world behind it and its own hidden layers
+// in full: on a Radeon RX 580 the cab's main pass took five times the
+// outside's (players, 2026-12-24; the cab's lighting alone made up the
+// difference, docs/benchmark.md). Its depth first, before the sky and the
+// ground, leaves them to the depth test.
+void ModelRenderer::render_cab_depth(const WGPURenderPassEncoder pass) {
+    if (!impl_) return;
+    impl_->cab_depth_pass = nullptr;
+    if (!pass || !cab_depth_first() || !ready() || impl_->shading != ShadingPath::experimental || !impl_->cab_depth_ready) return;
+    prepare();
+    if (!impl_->uploaded || impl_->batches.empty()) return;
+    const auto& batches = impl_->batches;
+    // The cab's batches are the last ones (its phase): none, nothing to do.
+    if (std::none_of(batches.begin(), batches.end(), [](const auto& b) { return cab_depth_takes(b); })) return;
+    const auto effects = impl_->effects_group();
+    if (!effects) return;
+    OPENRTS_ZONE("models: cab depth first");
+    // In the main pass's split the cab's: its depth and its shading together.
+    if (auto* timer = gpu_pass_timer(); timer && timer->splits_passes()) timer->mark(pass, GpuGroup::cab);
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, impl_->frame_binding, 0, nullptr);
+    wgpuRenderPassEncoderSetBindGroup(pass, 2, effects, 0, nullptr);
+    const bool multi = impl_->use_multi_draw();
+    const std::size_t culled = impl_->face_culling ? 0 : 1;
+    // Runs of the same pipeline, buffers and binding, one multi-draw each
+    // (the shape's order kept: the depth test makes it irrelevant here).
+    WGPURenderPipeline set = nullptr;
+    const void* buffers = nullptr;
+    WGPUBindGroup group = nullptr;
+    std::size_t first = 0, count = 0;
+    const auto run = [&] {
+        if (count == 0) return;
+        if (multi && count > 1) {
+            wgpuRenderPassEncoderMultiDrawIndexedIndirect(pass, impl_->indirect_buffer, first * sizeof(IndirectDraw), static_cast<std::uint32_t>(count));
+        } else {
+            for (std::size_t k = first; k < first + count; ++k) {
+                const auto& b = batches[k];
+                const auto& geometry = *b.model->geometry;
+                wgpuRenderPassEncoderDrawIndexed(pass, b.draw->range.index_count, b.count, b.draw->range.first_index + geometry.first_index(),
+                                                 geometry.base_vertex(), b.first);
+            }
+        }
+        count = 0;
+    };
+    for (std::size_t j = 0; j < batches.size(); ++j) {
+        const auto& b = batches[j];
+        if (!cab_depth_takes(b)) {
+            run();
+            continue;
+        }
+        const bool with_tangents = b.model->geometry->tangents;
+        const std::size_t t = with_tangents ? 1 : 0;
+        // The cut-outs' with their alpha test (as their shading's), the
+        // opaque ones' whole.
+        const auto pipeline = b.pipeline.alpha_test ? impl_->depth_first_prepass[culled][t] : impl_->cab_depth_opaque[culled][t];
+        if (pipeline != set) {
+            run();
+            set = pipeline;
+            wgpuRenderPassEncoderSetPipeline(pass, pipeline);
+        }
+        if (buffers != b.model->geometry->buffers()) {
+            run();
+            const auto& geometry = *b.model->geometry;
+            buffers = geometry.buffers();
+            wgpuRenderPassEncoderSetVertexBuffer(pass, 0, geometry.vertices, 0, WGPU_WHOLE_SIZE);
+            if (with_tangents) wgpuRenderPassEncoderSetVertexBuffer(pass, 1, geometry.tangents, 0, WGPU_WHOLE_SIZE);
+            wgpuRenderPassEncoderSetIndexBuffer(pass, geometry.indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+        }
+        if (group != b.binding) {
+            run();
+            group = b.binding;
+            wgpuRenderPassEncoderSetBindGroup(pass, 0, b.binding, 0, nullptr);
+        }
+        if (count == 0) first = j;
+        ++count;
+    }
+    run();
+    impl_->cab_depth_pass = pass;
+}
+
 void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function<void()>& before_translucent,
                            const std::function<void()>& before_last) {
     // The helpers' calls happen exactly once each and in order, whatever returns early.
@@ -4604,6 +4708,9 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
         const decltype(call_last)& f;
         ~CallAtExit() { f(); }
     } at_exit{call_last};
+    // The cab's depth drawn first in this pass (render_cab_depth): taken
+    // here, whatever returns early, so no later pass sees it.
+    const bool cab_depth_drawn = pass && impl_ && std::exchange(impl_->cab_depth_pass, nullptr) == pass;
     if (!ready()) return;
     prepare();
     OPENRTS_ZONE("models: main pass");
@@ -4783,6 +4890,13 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
             } else if (early_test) {
                 studied = impl_->study_early[culled][t][batch.pipeline.index()];
             }
+        }
+        // The cab's cut-outs after its depth drawn first (render_cab_depth):
+        // shaded as the scenery's above, the depth test EQUAL, no alpha test
+        // (the depth holds their samples); its opaque primitives keep their
+        // own pipelines, the depth test leaving the hidden ones out.
+        if (!studied && cab_depth_drawn && batch.pipeline.alpha_test && cab_depth_takes(batch)) {
+            studied = impl_->depth_first_equal[culled][tangents ? 1 : 0];
         }
         if (studied) {
             if (study_bound != studied) {
