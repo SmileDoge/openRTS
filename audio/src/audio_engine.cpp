@@ -90,6 +90,114 @@ ma_result stream_format(ma_data_source* source, ma_format* format, ma_uint32* ch
 
 ma_data_source_vtable stream_vtable = {stream_read, stream_seek, stream_format, nullptr, nullptr, nullptr, 0};
 
+// A device with more than two channels (5.1, 7.1; PROBABLE: the 7.1 Windows
+// shows a program while its spatial sound for headphones is on): the voices
+// are mixed in stereo, as on a stereo device, and this node spreads the mix
+// over the device's channels: the left side into every left channel, the
+// right into every right one, half of each into the centre ones and the
+// subwoofer.
+//
+// Without it miniaudio turns each voice into the device's channels by
+// itself: a mono file into every channel at full level, a stereo file into
+// the front and the side pairs alone, and nothing is panned. Every voice
+// placed in space (mono, play) and every mono file came from 6 channels of
+// a 5.1 device and 8 of a 7.1 one, the stereo files heard at the listener
+// (a cab's motors, the Brakes library's КЛУБ and 395) from 4: those were
+// 1.5 to 2 times quieter than the rest, and no direction was heard. The
+// spread leaves a mono file where it was, in every channel at full level,
+// and gives a stereo one the same. Not RTS: that plays everything through
+// the front pair (PROBABLE: its DirectSound buffers have no 3-D, 0x4AA178).
+class SpreadNode {
+public:
+    SpreadNode() = default;
+    SpreadNode(const SpreadNode&) = delete;
+    SpreadNode& operator=(const SpreadNode&) = delete;
+    ~SpreadNode() {
+        if (initialized_) ma_node_uninit(&body_.base, nullptr);
+    }
+
+    // Into `graph`: stereo in, `channels` out to `out`, placed as `map`
+    // says (the device's; null: miniaudio's own for that many channels).
+    bool init(ma_node_graph* graph, ma_node* out, const ma_uint32 channels, const ma_channel* map) {
+        if (!graph || !out || channels < 2 || channels > MA_MAX_CHANNELS) return false;
+        body_.channels = channels;
+        // A map without a left or a right channel (a blank one) is no map:
+        // miniaudio's own then.
+        const auto place = [&](const ma_channel* by) {
+            bool lefts = false, rights = false;
+            for (ma_uint32 c = 0; c < channels; ++c) {
+                body_.side[c] = side_of(ma_channel_map_get_channel(by, channels, c));
+                lefts = lefts || body_.side[c] == left;
+                rights = rights || body_.side[c] == right;
+            }
+            return lefts && rights;
+        };
+        if (!place(map)) place(nullptr);
+        static ma_node_vtable vtable = {&SpreadNode::on_process, nullptr, 1, 1, 0};
+        auto config = ma_node_config_init();
+        config.vtable = &vtable;
+        const ma_uint32 stereo = 2;
+        config.pInputChannels = &stereo;
+        config.pOutputChannels = &body_.channels;
+        if (ma_node_init(graph, &config, nullptr, &body_.base) != MA_SUCCESS) return false;
+        initialized_ = true;
+        if (ma_node_attach_output_bus(&body_.base, 0, out, 0) != MA_SUCCESS) {
+            ma_node_uninit(&body_.base, nullptr);
+            initialized_ = false;
+        }
+        return initialized_;
+    }
+    [[nodiscard]] ma_node* node() noexcept { return initialized_ ? &body_.base : nullptr; }
+
+private:
+    // What a channel plays: nothing, the left side, the right, half of each.
+    enum Side : std::uint8_t { none, left, right, both };
+    static Side side_of(const ma_channel position) {
+        switch (position) {
+        case MA_CHANNEL_NONE:
+            return none;
+        case MA_CHANNEL_FRONT_LEFT:
+        case MA_CHANNEL_BACK_LEFT:
+        case MA_CHANNEL_SIDE_LEFT:
+        case MA_CHANNEL_FRONT_LEFT_CENTER:
+        case MA_CHANNEL_TOP_FRONT_LEFT:
+        case MA_CHANNEL_TOP_BACK_LEFT:
+            return left;
+        case MA_CHANNEL_FRONT_RIGHT:
+        case MA_CHANNEL_BACK_RIGHT:
+        case MA_CHANNEL_SIDE_RIGHT:
+        case MA_CHANNEL_FRONT_RIGHT_CENTER:
+        case MA_CHANNEL_TOP_FRONT_RIGHT:
+        case MA_CHANNEL_TOP_BACK_RIGHT:
+            return right;
+        default: // the centre ones, the subwoofer, the ones without a place
+            return both;
+        }
+    }
+    struct Body {
+        ma_node_base base; // first: miniaudio's node
+        ma_uint32 channels = 2;
+        std::array<std::uint8_t, MA_MAX_CHANNELS> side{};
+    };
+    static void on_process(ma_node* node, const float** in, ma_uint32* frames_in, float** out, ma_uint32* frames_out) {
+        (void)frames_in;
+        const auto& body = *reinterpret_cast<const Body*>(node); // its ma_node_base first
+        const std::size_t channels = body.channels;
+        const float* from = in[0];
+        float* to = out[0];
+        const std::size_t frames = *frames_out;
+        for (std::size_t f = 0; f < frames; ++f) {
+            const float l = from[f * 2];
+            const float r = from[f * 2 + 1];
+            const float sides[4] = {0.0f, l, r, 0.5f * (l + r)};
+            for (std::size_t c = 0; c < channels; ++c) to[f * channels + c] = sides[body.side[c]];
+        }
+    }
+
+    Body body_{};
+    bool initialized_ = false;
+};
+
 } // namespace
 
 struct AudioEngine::Impl {
@@ -154,6 +262,12 @@ struct AudioEngine::Impl {
     ma_sound_group outside{};
     EchoNode echo;
     bool outside_ready = false;
+    // A device with more than two channels: the voices mixed in stereo,
+    // the mix spread over its channels (SpreadNode). `bus`: the channels a
+    // voice, a stream and the echo come out with (0: the engine's own, a
+    // mono or stereo device, no node).
+    SpreadNode spread;
+    ma_uint32 bus = 0;
     std::string error;
     std::uint32_t max_voices = 1024;
     std::uint32_t max_held_voices = 8192;
@@ -220,9 +334,21 @@ AudioEngine::AudioEngine(const AudioEngineOptions& options) : impl_(std::make_un
     auto* graph = ma_engine_get_node_graph(&impl_->engine);
     auto* endpoint = ma_engine_get_endpoint(&impl_->engine);
     const auto channels = ma_engine_get_channels(&impl_->engine);
-    if (ma_sound_group_init(&impl_->engine, 0, nullptr, &impl_->outside) == MA_SUCCESS) {
+    // More than two channels: mixed in stereo, spread over them as the
+    // device places them.
+    if (channels > 2) {
+        const auto* device = ma_engine_get_device(&impl_->engine);
+        const ma_channel* map = device && device->playback.channels == channels ? device->playback.channelMap : nullptr;
+        if (impl_->spread.init(graph, endpoint, channels, map)) impl_->bus = 2;
+    }
+    auto group = ma_sound_group_config_init_2(&impl_->engine);
+    group.flags = MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT; // to the echo, below
+    group.channelsIn = impl_->bus;
+    group.channelsOut = impl_->bus;
+    if (ma_sound_group_init_ex(&impl_->engine, &group, &impl_->outside) == MA_SUCCESS) {
         ma_sound_group_set_spatialization_enabled(&impl_->outside, MA_FALSE); // a group at the origin: no pan, no falloff
-        if (impl_->echo.init(graph, endpoint, channels, ma_engine_get_sample_rate(&impl_->engine))) {
+        if (impl_->echo.init(graph, impl_->bus ? impl_->spread.node() : endpoint, impl_->bus ? impl_->bus : channels,
+                             ma_engine_get_sample_rate(&impl_->engine))) {
             ma_node_attach_output_bus(&impl_->outside, 0, impl_->echo.node(), 0);
             impl_->outside_ready = true;
         } else {
@@ -397,7 +523,12 @@ AudioEngine::StreamId AudioEngine::open_stream(const std::uint32_t rate, const s
         ma_data_source_uninit(&s.source.base);
         return 0;
     }
-    if (ma_sound_init_from_data_source(&impl_->engine, &s.source, MA_SOUND_FLAG_NO_SPATIALIZATION, nullptr, &s.sound) != MA_SUCCESS) {
+    auto sound = ma_sound_config_init_2(&impl_->engine);
+    sound.pDataSource = &s.source;
+    sound.flags = MA_SOUND_FLAG_NO_SPATIALIZATION;
+    sound.channelsOut = impl_->bus;
+    sound.pInitialAttachment = impl_->spread.node(); // none: the engine's endpoint
+    if (ma_sound_init_ex(&impl_->engine, &sound, &s.sound) != MA_SUCCESS) {
         ma_pcm_rb_uninit(&s.ring);
         ma_data_source_uninit(&s.source.base);
         return 0;
@@ -523,7 +654,11 @@ VoiceId AudioEngine::play(std::shared_ptr<const AudioClip> clip, const VoicePlay
         ma_data_source_set_loop_point_in_pcm_frames(&voice->buffer, data.loop_start, data.loop_end);
     }
     ma_sound_group* group = space != VoiceSpace::flat && impl_->outside_ready ? &impl_->outside : nullptr;
-    if (ma_sound_init_from_data_source(&impl_->engine, &voice->buffer, 0, group, &voice->sound) != MA_SUCCESS) {
+    auto sound = ma_sound_config_init_2(&impl_->engine);
+    sound.pDataSource = &voice->buffer;
+    sound.channelsOut = impl_->bus;
+    sound.pInitialAttachment = group ? static_cast<ma_node*>(group) : impl_->spread.node(); // none: the engine's endpoint
+    if (ma_sound_init_ex(&impl_->engine, &sound, &voice->sound) != MA_SUCCESS) {
         ma_audio_buffer_uninit(&voice->buffer);
         return 0;
     }

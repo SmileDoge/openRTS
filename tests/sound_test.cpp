@@ -1,6 +1,7 @@
 // Sound scripts: parsing (.sms, .ws), the script runner against a recording
 // voice sink, and WAV decoding with loop regions.
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <numbers>
@@ -1721,6 +1722,68 @@ void test_engine() {
         check(std::abs(loud.first / flat.first - 1.0) < 0.01, "volume above 1 plays at 1 (0 dB)");
     }
 
+    // A device with more than two channels (5.1, 7.1): the voices are mixed
+    // in stereo, as on a stereo device, and the mix is spread over the
+    // channels: the left side into the left ones, the right into the right
+    // ones, half of each into the centre and the subwoofer (SpreadNode,
+    // audio_engine.cpp). miniaudio's own way had a mono file in all
+    // eight channels at full level and a stereo one in four (the front and
+    // the side pairs), nothing panned: the cab's and the libraries' stereo
+    // files (the КЛУБ's, the 395's) came 1.5 to 2 times quieter there than
+    // everything else.
+    {
+        auto stereo = std::make_shared<audio::AudioClip>();
+        stereo->channels = 2;
+        stereo->sample_rate = clip->sample_rate;
+        stereo->frames = clip->frames;
+        for (const float s : clip->samples) stereo->samples.insert(stereo->samples.end(), {s, s});
+        const auto channels = [&](const std::uint32_t count, const std::shared_ptr<const audio::AudioClip>& file,
+                                  const audio::VoiceSpace space, const glm::vec3& at) {
+            audio::AudioEngine e({.device = false, .channels = count, .sample_rate = 22050});
+            e.set_listener({0, 0, 0}, {0, 0, 1});
+            const auto v = e.play(file, audio::VoicePlayback::loop, space);
+            e.set(v, 1.0f, 1.0f, at);
+            std::vector<float> out(static_cast<std::size_t>(count) * 22050);
+            e.render(out.data(), 22050);
+            std::array<double, 8> rms{};
+            for (std::size_t i = 0; i < out.size(); ++i) rms[i % count] += static_cast<double>(out[i]) * out[i];
+            for (auto& r : rms) r = std::sqrt(r / 22050.0);
+            return rms;
+        };
+        // Eight channels (left, right, centre, subwoofer, back left and
+        // right, side left and right; six: without the back pair) against
+        // two: each left one as the left, each right one as the right, the
+        // centre and the subwoofer half of each (the test's sides are the
+        // same sound).
+        const auto as_two = [&](const std::uint32_t count, const char* what, const std::shared_ptr<const audio::AudioClip>& file,
+                                const audio::VoiceSpace space, const glm::vec3& at) {
+            const auto two = channels(2, file, space, at);
+            const auto more = channels(count, file, space, at);
+            std::cout << "  " << count << " channels, " << what << ":";
+            for (std::uint32_t c = 0; c < count; ++c) std::cout << ' ' << more[c];
+            std::cout << " (two: " << two[0] << ' ' << two[1] << ")\n";
+            const double half = 0.5 * (two[0] + two[1]);
+            const std::array<double, 8> expected{two[0], two[1], half, half, two[0], two[1], two[0], two[1]};
+            bool same = two[0] > 0.05;
+            for (std::uint32_t c = 0; c < count; ++c) same = same && near(more[c], expected[c], 1e-6);
+            return same;
+        };
+        const bool mono = as_two(8, "a mono file at the listener", clip, audio::VoiceSpace::flat, {0, 0, 0});
+        const bool pair = as_two(8, "a stereo file at the listener", stereo, audio::VoiceSpace::flat, {0, 0, 0});
+        check(mono && pair, "eight channels: a file heard at the listener in every channel as loud as with two");
+        const auto one = channels(8, clip, audio::VoiceSpace::flat, {0, 0, 0});
+        const auto both = channels(8, stereo, audio::VoiceSpace::flat, {0, 0, 0});
+        bool alike = true;
+        for (std::size_t c = 0; c < 8; ++c) alike = alike && near(one[c], both[c], 1e-6);
+        check(alike, "eight channels: a stereo file as loud as a mono one in each");
+        const bool ahead = as_two(8, "a stereo file placed ahead", stereo, audio::VoiceSpace::positional, {0, 0, 10});
+        const bool aside = as_two(8, "a mono file to the right", clip, audio::VoiceSpace::panned, {10, 0, 0});
+        check(ahead && aside, "eight channels: a placed voice as with two, panned too");
+        const bool six = as_two(6, "a stereo file at the listener", stereo, audio::VoiceSpace::flat, {0, 0, 0})
+                         && as_two(6, "a mono file to the right", clip, audio::VoiceSpace::panned, {10, 0, 0});
+        check(six, "six channels: the same");
+    }
+
     // A silent loop is held where it is (not mixed) and goes on from there.
     const auto quiet = engine.play(clip, audio::VoicePlayback::loop, audio::VoiceSpace::panned);
     engine.set(quiet, 1.0f, 1.0f, {0, 0, 10});
@@ -2267,6 +2330,31 @@ void test_doppler_and_echo() {
     check(dry < 1e-6, "no echo: silence after the burst");
     check(tunnel > 0.5, "in a tunnel the burst rings on");
     check(cab < 1e-6, "the cab's own sounds get no echo");
+    // A device with more than two channels: the stereo mix spread over them
+    // (test_engine), the echo with it: each pair as loud as the two
+    // channels of a stereo device.
+    {
+        audio::AudioEngine engine({.device = false, .channels = 8, .sample_rate = rate});
+        engine.set_listener({0, 0, 0}, {0, 0, 1});
+        engine.set_echo(1.0f);
+        std::vector<float> mix(8 * rate);
+        engine.render(mix.data(), rate);
+        const auto voice = engine.play(burst, audio::VoicePlayback::once, audio::VoiceSpace::panned);
+        engine.set(voice, 1.0f, 1.0f, {0, 0, 5});
+        engine.render(mix.data(), rate / 10);
+        engine.render(mix.data(), rate / 2);
+        double front = 0.0, back = 0.0, side = 0.0;
+        for (std::size_t i = 0; i < std::size_t{8} * (rate / 2); ++i) {
+            const double square = static_cast<double>(mix[i]) * mix[i];
+            if (i % 8 < 2) front += square;
+            else if (i % 8 == 4 || i % 8 == 5) back += square;
+            else if (i % 8 > 5) side += square;
+        }
+        std::cout << "  echo, eight channels: the front pair " << front << ", the back " << back << ", the side " << side << " (stereo "
+                  << tunnel << ")\n";
+        check(std::abs(front / tunnel - 1.0) < 0.02 && near(back, front, 1e-9) && near(side, front, 1e-9),
+              "eight channels: the echo in each pair as on a stereo device");
+    }
 }
 
 // The voice chat's sound (audio/voice.hpp, 2026-12-06): Opus both ways, the
