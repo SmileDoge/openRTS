@@ -355,11 +355,18 @@ HttpResponse Endpoint::handle(const HttpRequest& request) {
         };
         // What a tool throws is its answer: past here it would end the
         // program, and what is not saved with it.
-        auto run = [job = std::move(job), reply]() mutable {
+        auto run = [job = std::move(job), reply, guard = guard_]() mutable {
+            const auto cancel = guard ? guard() : std::function<void()>();
             try {
                 job(reply);
             } catch (const std::exception& e) {
-                reply(text_result(std::string("It failed: ") + e.what(), true));
+                std::string text = std::string("It failed: ") + e.what();
+                try {
+                    if (cancel) cancel();
+                } catch (const std::exception& again) {
+                    text += std::string("; what it began is not cancelled: ") + again.what();
+                }
+                reply(text_result(std::move(text), true));
             }
         };
         if (post_) {

@@ -1,15 +1,18 @@
 #include "asset_links.hpp"
 
 #include "project_work.hpp"
+#include "scatter.hpp"
 
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/load_budget.hpp>
 #include <openrts/editor/terrain_edit.hpp>
+#include <openrts/ui/text.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <map>
 
 namespace openrts::editor {
@@ -36,22 +39,19 @@ std::vector<project::FileReferences> AssetLinks::unsaved(const Frame& frame) {
     for (const auto& key : frame.world->unsaved()) {
         const auto* scene = frame.world->scene(key);
         if (!scene) continue;
-        out.push_back(project::scene_references("Scenes/" + utf8(frame.world->file_of(key).lexically_relative(project->scenes())), *scene));
+        out.push_back(project::scene_references(source_of(*frame.world, key), *scene));
     }
-    if (!frame.ground) return out;
-    for (const auto& [x, z] : frame.ground->unsaved()) {
-        const auto* tile = frame.ground->loaded(x, z);
-        if (!tile) continue;
-        project::FileReferences file{.file = "Terrain/" + std::to_string(x) + "_" + std::to_string(z) + ".terrain.json5", .own = true};
-        for (std::size_t i = 0; i < tile->layers.size(); ++i)
-            file.references.push_back({.text = tile->layers[i].material, .look = project::LookIn::content, .what = "layers[" + std::to_string(i) + "]"});
-        for (std::size_t i = 0; i < tile->patch_shaders.size(); ++i)
-            for (const auto& texture : tile->patch_shaders[i].textures)
-                file.references.push_back(
-                    {.text = texture, .look = project::LookIn::terrain_textures, .what = "patches.shaders[" + std::to_string(i) + "]"});
-        std::erase_if(file.references, [](const project::Reference& r) { return r.text.empty(); });
-        out.push_back(std::move(file));
-    }
+    if (frame.ground)
+        for (const auto& [x, z] : frame.ground->unsaved()) {
+            const auto* tile = frame.ground->loaded(x, z);
+            if (tile) out.push_back(project::ground_references(source_of(x, z), *tile));
+        }
+    if (frame.scatter)
+        for (const auto& key : frame.scatter->unsaved_tiles())
+            if (const auto* tile = frame.scatter->loaded(key)) {
+                auto& file = out.emplace_back(project::scatter_references(scatter_source_of(key.first, key.second), *tile));
+                std::erase_if(file.references, [](const project::Reference& r) { return r.what == project::unused_model_name; });
+            }
     return out;
 }
 
@@ -68,13 +68,26 @@ AssetLinks::~AssetLinks() {
     if (thread_.joinable()) thread_.join();
 }
 
-std::optional<SceneKey> AssetLinks::scene_of(const std::string_view source) {
-    const auto key = core::fold_case(source);
-    if (key == "scenes/route.scene.json5") return SceneKey::route_scene();
-    if (key == "scenes/track.scene.json5") return SceneKey::track_scene();
-    if (key.rfind("scenes/tiles/", 0) != 0) return std::nullopt;
-    const auto tile = assets::parse_tile_scene_name(source.substr(13));
+std::optional<SceneKey> AssetLinks::scene_of(const project::Source& source) {
+    if (source.root != project::Root::scenes) return std::nullopt;
+    const auto key = core::fold_case(source.path);
+    if (key == "route.scene.json5") return SceneKey::route_scene();
+    if (key == "track.scene.json5") return SceneKey::track_scene();
+    if (key.rfind("tiles/", 0) != 0) return std::nullopt;
+    const auto tile = assets::parse_tile_scene_name(std::string_view(source.path).substr(6));
     return tile ? std::optional(SceneKey::tile(tile->first, tile->second)) : std::nullopt;
+}
+
+project::Source AssetLinks::source_of(const World& world, const SceneKey& scene) {
+    return {project::Root::scenes, utf8(world.file_of(scene).lexically_relative(world.project()->scenes()))};
+}
+
+project::Source AssetLinks::source_of(const std::int32_t tile_x, const std::int32_t tile_z) {
+    return {project::Root::terrain, std::to_string(tile_x) + "_" + std::to_string(tile_z) + ".terrain.json5"};
+}
+
+project::Source AssetLinks::scatter_source_of(const std::int32_t tile_x, const std::int32_t tile_z) {
+    return {project::Root::scatter, assets::scatter_tile_name(tile_x, tile_z)};
 }
 
 std::string AssetLinks::state_of(const Frame& frame) {
@@ -97,7 +110,11 @@ void AssetLinks::start(const Frame& frame, const std::string& state) {
     options.in_game = in_game(frame.vfs, frame.work->installation());
     thread_ = std::jthread([this, project = *frame.work->project(), options = std::move(options), before = links_] {
         const core::LoadSlot load_slot;
-        finished_ = project::References::scan(project, options, before.get());
+        try {
+            finished_ = project::References::scan(project, options, before.get());
+        } catch (const std::exception& e) {
+            failed_ = e.what();
+        }
         done_ = true;
     });
 }
@@ -110,6 +127,11 @@ void AssetLinks::update(const Frame& frame) {
         if (state.substr(0, state.find('|')) != started_state_.substr(0, started_state_.find('|'))) cancel_ = true;
         if (done_) {
             thread_.join();
+            if (const auto why = std::exchange(failed_, {}); !why.empty() && !cancel_) { // not tried again till something changes
+                links_.reset();
+                links_state_ = started_state_;
+                if (frame.work) frame.work->say(std::string(ui::tr("the project's files could not be read")) + ": " + why);
+            }
             if (auto links = std::exchange(finished_, nullptr); links && !cancel_) {
                 links_ = std::move(links);
                 links_state_ = started_state_;
@@ -145,20 +167,31 @@ namespace {
 json5::Value text_value(std::string text) { return mcp::string_value(std::move(text)); }
 json5::Value count_value(const std::size_t n) { return mcp::number_value(static_cast<double>(n)); }
 
-// The file an argument names: a path in Content, ROUTES/<id>/..., a game's
-// GLOBAL/..., or a file name alone (the one of that name).
-std::optional<project::Found> file_named(const project::References& links, const std::string& route, std::string text, std::string& error) {
+// A file of the project, or (`game`) the installation's by its path.
+struct Named {
+    project::Source file;
+    bool game = false;
+    [[nodiscard]] bool content() const { return !game && file.root == project::Root::content; }
+    [[nodiscard]] std::string shown() const { return game ? file.path : project::shown_name(file); }
+};
+
+// The file an argument names: a path in Content, "Scenes/...", "Terrain/...",
+// "Scatter/...", ROUTES/<id>/..., a game's GLOBAL/..., or a file name alone (the one of that
+// name).
+std::optional<Named> file_named(const project::References& links, const std::string& route, std::string text, std::string& error) {
     std::replace(text.begin(), text.end(), '\\', '/');
     const auto prefix = core::fold_case("ROUTES/" + route + "/");
     if (core::fold_case(text).rfind(prefix, 0) == 0) text = text.substr(prefix.size());
     if (core::fold_case(text).ends_with(".orc")) text.resize(text.size() - 4);
     using Where = project::Found::Where;
-    if (auto there = links.content().spelled(text)) return project::Found{Where::content, *there};
-    if (links.file(text)) return project::Found{Where::content, links.file(text)->file};
-    if (!links.used_by(text, true).empty()) return project::Found{Where::game, text};
+    const auto source = project::source_named(text);
+    if (source.root != project::Root::content && links.file(source)) return Named{links.file(source)->file};
+    for (const auto& path : {source.path, text})
+        if (auto there = links.content().spelled(path)) return Named{{project::Root::content, *there}};
+    if (!links.used_by(text, true).empty()) return Named{{project::Root::content, text}, true};
     if (text.find('/') == std::string::npos) {
         const auto named = links.named(text);
-        if (named.size() == 1) return named.front();
+        if (named.size() == 1) return Named{{project::Root::content, named.front().path}, named.front().where == Where::game};
         if (named.size() > 1) {
             error = "several files of that name, give the path:";
             for (std::size_t i = 0; i < named.size() && i < 20; ++i) error += "\n" + named[i].path;
@@ -178,8 +211,10 @@ json5::Value names_value(const std::vector<std::string>& names) {
 // The files whose references could not be read: their uses are not known.
 json5::Value unread_value(const project::References& links) {
     std::vector<json5::Value> items;
+    for (const auto& u : links.unread())
+        if (items.size() < 50) items.push_back(text_value(u.path + ": " + u.why));
     for (const auto* f : links.files())
-        if (!f->error.empty() && items.size() < 50) items.push_back(text_value(f->file + ": " + f->error));
+        if (!f->error.empty() && items.size() < 50) items.push_back(text_value(project::shown_name(f->file) + ": " + f->error));
     return mcp::array_value(std::move(items));
 }
 
@@ -189,7 +224,7 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
     using mcp::object_schema;
     using mcp::typed_schema;
     const auto with_file = [this](const json5::Value& args, const mcp::Reply& reply,
-                                  std::function<json5::Value(const project::References&, const project::Found&, std::size_t limit)> answer) {
+                                  std::function<json5::Value(const project::References&, const Named&, std::size_t limit)> answer) {
         const auto* file = args.find("file");
         if (!file || !file->is_string() || file->string.empty()) return reply(mcp::text_result("file: a file's path or name", true));
         const auto* most = args.find("limit");
@@ -206,10 +241,11 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
         .name = "asset_used_by",
         .title = "Where a file is used",
         .description = "Where a file is used in the open project (docs/editor.md, \"Asset references\"): every reference to it in "
-                       "openRTS's files (scenes, materials, terrain, track pieces, glTF, .openrts, .rml, project.json5) and in the MSTS "
+                       "openRTS's files (scenes, materials, terrain, scattered instances, track pieces, glTF, .openrts, .rml, project.json5) and in the MSTS "
                        "files carried in Content (.s, .w, .t, .trk, .env, .sms, .dat: read_only, a move does not rewrite them). file: its "
                        "path in Content (\"SHAPES/box.s\"), a ROUTES/... or GLOBAL/... path, or its name alone. Answers files: each with "
-                       "its uses (the field, the line, a scene's object with the key for object_read; objects: how many), belongs_to: the "
+                       "its uses (the field, the line, a scene's object with the key for object_read, planted: how many instances the "
+                       "scatter brush planted on that tile), belongs_to: the "
                        "files it goes with by its name (a shape's .sd, an image's material), unread: files whose references are not "
                        "known. Changes not saved yet are counted.",
         .input_schema = object_schema({{"file", typed_schema("string", "The file's path or name.")},
@@ -217,8 +253,9 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
                                       {"file"}),
         .call =
             [with_file](const json5::Value& args, const mcp::Reply& reply) {
-                with_file(args, reply, [](const project::References& links, const project::Found& found, const std::size_t limit) {
-                    const auto uses = links.used_by(found.path, found.where == project::Found::Where::game);
+                with_file(args, reply, [](const project::References& links, const Named& found, const std::size_t limit) {
+                    // A scene or a ground tile: nobody names it.
+                    const auto uses = found.game || found.content() ? links.used_by(found.file.path, found.game) : std::vector<project::References::Use>{};
                     std::map<const project::FileReferences*, std::vector<const project::Reference*>> by_file;
                     std::vector<const project::FileReferences*> order;
                     for (const auto& use : uses) {
@@ -238,6 +275,7 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
                             if (!r->what.empty()) mcp::set_member(item, "field", text_value(r->what));
                             if (r->line > 0) mcp::set_member(item, "line", count_value(static_cast<std::size_t>(r->line)));
                             mcp::set_member(item, "written", text_value(r->text));
+                            if (r->planted > 0) mcp::set_member(item, "planted", count_value(r->planted));
                             if (r->object != 0 && scene) {
                                 auto key = mcp::object_value({});
                                 if (scene->track) mcp::set_member(key, "track", mcp::boolean_value(true));
@@ -253,19 +291,19 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
                             }
                             list.push_back(std::move(item));
                         }
-                        files.push_back(mcp::object_value({{"file", text_value(file->file)},
+                        files.push_back(mcp::object_value({{"file", text_value(project::shown_name(file->file))},
                                                            {"read_only", mcp::boolean_value(!file->own)},
                                                            {"count", count_value(by_file[file].size())},
                                                            // A model's: how many times it is placed itself.
-                                                           {"used", count_value(links.used_by(file->file).size())},
+                                                           {"used", count_value(file->file.root == project::Root::content ? links.used_by(file->file.path).size() : 0)},
                                                            {"uses", mcp::array_value(std::move(list))}}));
                         if (shown >= limit) break;
                     }
-                    return mcp::object_value({{"file", text_value(found.path)},
+                    return mcp::object_value({{"file", text_value(found.shown())},
                                               {"uses", count_value(uses.size())},
                                               {"files_using", count_value(order.size())},
                                               {"files", mcp::array_value(std::move(files))},
-                                              {"belongs_to", names_value(links.content().owners(found.path))},
+                                              {"belongs_to", names_value(found.content() ? links.content().owners(found.file.path) : std::vector<std::string>{})},
                                               {"unread", unread_value(links)}});
                 });
             },
@@ -275,18 +313,18 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
         .title = "What a file needs",
         .description = "The files a project's file names (docs/editor.md, \"Asset references\"): a model's images, a material's maps, a glTF's "
                        "buffers and images, a scene's models. file: as asset_used_by's (\"Scenes/tiles/<x>_<z>.scene.json5\", "
-                       "\"Terrain/<x>_<z>.terrain.json5\" too). Each with where it leads: content (its path in the project), game (the "
+                       "\"Terrain/<x>_<z>.terrain.json5\", \"Scatter/<x>_<z>.scatter.json5\" too). Each with where it leads: content (its path in the project), game (the "
                        "installation's), missing. goes_with: what goes by the file's name (its .sd, .openrts, material, seasons' variants).",
         .input_schema = object_schema({{"file", typed_schema("string", "The file's path or name.")},
                                        {"limit", typed_schema("integer", "How many at most (1..5000, default 200).")}},
                                       {"file"}),
         .call =
             [with_file](const json5::Value& args, const mcp::Reply& reply) {
-                with_file(args, reply, [](const project::References& links, const project::Found& found, const std::size_t limit) {
+                with_file(args, reply, [](const project::References& links, const Named& found, const std::size_t limit) {
                     // The same file named many times (a scene's trees): once.
                     std::vector<json5::Value> list;
                     std::map<std::string, std::size_t> counts;
-                    const auto needs = links.needs(found.path);
+                    const auto needs = found.game ? std::vector<project::References::Use>{} : links.needs(found.file);
                     for (const auto& need : needs) ++counts[std::to_string(static_cast<int>(need.found->where)) + need.found->path];
                     std::size_t missing = 0;
                     const auto names = counts.size();
@@ -304,12 +342,12 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
                                  {"count", count_value(it->second)}}));
                         counts.erase(it);
                     }
-                    const auto* read = links.file(found.path);
-                    return mcp::object_value({{"file", text_value(found.path)},
+                    const auto* read = found.game ? nullptr : links.file(found.file);
+                    return mcp::object_value({{"file", text_value(found.shown())},
                                               {"names", count_value(names)},
                                               {"missing", count_value(missing)},
                                               {"needs", mcp::array_value(std::move(list))},
-                                              {"goes_with", names_value(links.content().belongings(found.path))},
+                                              {"goes_with", names_value(found.content() ? links.content().belongings(found.file.path) : std::vector<std::string>{})},
                                               {"error", text_value(read ? read->error : std::string())}});
                 });
             },

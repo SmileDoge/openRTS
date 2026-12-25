@@ -3,12 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <fstream>
+#include <map>
 #include <set>
-#include <sstream>
 #include <thread>
+#include <tuple>
 
-#include <openrts/assets/world_scene.hpp>
+#include <openrts/assets/scatter.hpp>
+#include <openrts/assets/terrain_tile.hpp>
 #include <openrts/formats/shape_binary.hpp>
 #include <openrts/formats/shape_file.hpp>
 #include <openrts/formats/terrain.hpp>
@@ -28,18 +29,8 @@ std::string utf8(const fs::path& path) {
     return std::string(text.begin(), text.end());
 }
 
-fs::path from_utf8(const std::string_view text) { return fs::path(std::u8string(text.begin(), text.end())); }
-
 bool ends_with(const std::string_view s, const std::string_view tail) {
     return s.size() >= tail.size() && s.substr(s.size() - tail.size()) == tail;
-}
-
-std::optional<std::string> read_file(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return std::nullopt;
-    std::ostringstream text;
-    text << in.rdbuf();
-    return std::move(text).str();
 }
 
 std::string_view file_name(const std::string_view path) {
@@ -62,10 +53,10 @@ std::string joined(const std::string_view folder, const std::string_view name) {
     return folder.empty() ? std::string(name) : std::string(folder) + "/" + std::string(name);
 }
 
-// What a file is, by its name.
+// What a file is, by its folder and its name.
 enum class Kind : std::uint8_t {
     none,
-    scene, material, terrain, piece, project, // JSON5 of openRTS's
+    scene, material, terrain, scatter, piece, project, // JSON5 of openRTS's
     gltf, glb,
     shape_override, // .openrts
     markup,         // .rml, .rcss
@@ -78,12 +69,15 @@ constexpr std::string_view material_suffix = ".material.json5";
 constexpr std::string_view settings_suffix = ".import.json5";
 constexpr std::string_view override_suffix = ".openrts";
 
-Kind kind_of(const std::string_view file) {
-    const auto name = core::fold_case(file);
-    if (name == "project.json5") return Kind::project;
-    if (ends_with(name, ".scene.json5")) return Kind::scene;
+Kind kind_of(const Source& file) {
+    const auto name = core::fold_case(file.path);
+    // Of its own folder each: in Content a scene, a tile or a project.json5
+    // is a file like any other.
+    if (file.root == Root::project) return name == "project.json5" ? Kind::project : Kind::none;
+    if (file.root == Root::scenes) return ends_with(name, ".scene.json5") ? Kind::scene : Kind::none;
+    if (file.root == Root::terrain) return ends_with(name, ".terrain.json5") ? Kind::terrain : Kind::none;
+    if (file.root == Root::scatter) return ends_with(name, ".scatter.json5") ? Kind::scatter : Kind::none;
     if (ends_with(name, material_suffix)) return Kind::material;
-    if (ends_with(name, ".terrain.json5")) return Kind::terrain;
     if (ends_with(name, piece_suffix)) return Kind::piece;
     const auto extension = extension_of(name);
     if (extension == ".gltf") return Kind::gltf;
@@ -105,6 +99,7 @@ bool own_kind(const Kind kind) {
     case Kind::scene:
     case Kind::material:
     case Kind::terrain:
+    case Kind::scatter:
     case Kind::piece:
     case Kind::project:
     case Kind::gltf:
@@ -363,20 +358,128 @@ std::optional<LookIn> msts_look(const std::string_view file, const std::string_v
     return std::nullopt;
 }
 
-// The .w, .trk blocks a scene keeps as they were: their files are listed,
-// the text is not changed.
-void kept_blocks(Collector& c, const json5::Value* list, const std::string_view as) {
-    if (!list || !list->is_array()) return;
-    for (const auto& item : list->items) {
-        if (!item.is_string()) continue;
-        each_word(item.string, "()", [&](const Word& word) {
-            if (const auto look = msts_look(as, word.text)) c.add(word.text, *look, Written::binary, "other", item.line, 0, 0);
-        });
-    }
+// The scenes' fields (naming_fields, kept_blocks).
+constexpr std::array naming_list{
+    NamingField{"Model", "file", LookIn::shapes},
+    NamingField{"TrackPiece", "piece", LookIn::content},
+    NamingField{"Forest", "tree_texture", LookIn::textures},
+    NamingField{"MstsSpeedPost", "digit_texture", LookIn::textures},
+    NamingField{"TrackSpeedPost", "digit_texture", LookIn::textures},
+    NamingField{"TrackChainage", "post_model", LookIn::shapes},
+    NamingField{"TrackChainage", "picket_model", LookIn::shapes},
+    NamingField{"TrackChainage", "digit_texture", LookIn::textures},
+    NamingField{"TrackChainage", "picket_digit_texture", LookIn::textures},
+    NamingField{"Route", "environments[].file", LookIn::environments},
+};
+constexpr std::array kept_list{
+    KeptBlocks{"Route", "other", ".trk"},
+    KeptBlocks{"MstsObject", "other", ".w"},
+    KeptBlocks{"MstsWorldFile", "other", ".w"},
+};
+
+// How a field is told: by its component, by its own name too where that has
+// several.
+const std::string& what_of(const NamingField& field) {
+    static const auto names = [] {
+        std::array<std::string, naming_list.size()> out;
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const auto& f = naming_list[i];
+            const auto of_it = std::count_if(naming_list.begin(), naming_list.end(), [&](const NamingField& o) { return o.component == f.component; });
+            out[i] = of_it == 1 ? std::string(f.component) : std::string(f.component) + "." + std::string(f.field);
+        }
+        return out;
+    }();
+    return names[static_cast<std::size_t>(&field - naming_list.data())];
 }
 
-// The components read_scene looks into.
-constexpr std::array<std::string_view, 7> naming_components{"Model", "TrackPiece", "Forest", "MstsSpeedPost", "Route", "MstsObject", "MstsWorldFile"};
+// A field's first step ("environments", in a list) and the rest ("file").
+struct FieldStep {
+    std::string_view name, rest;
+    bool list = false;
+};
+FieldStep first_step(const std::string_view field) {
+    const auto dot = field.find('.');
+    FieldStep step{.name = field.substr(0, dot), .rest = dot == std::string_view::npos ? std::string_view() : field.substr(dot + 1)};
+    step.list = ends_with(step.name, "[]");
+    if (step.list) step.name.remove_suffix(2);
+    return step;
+}
+
+// The field's values in a component as its file has it.
+template <class Take>
+void each_value(const json5::Value& in, const std::string_view field, Take&& take) {
+    const auto step = first_step(field);
+    const auto* value = in.is_object() ? in.find(step.name) : nullptr;
+    if (!value) return;
+    const auto one = [&](const json5::Value& v) {
+        if (step.rest.empty()) take(v);
+        else each_value(v, step.rest, take);
+    };
+    if (!step.list) one(*value);
+    else if (value->is_array())
+        for (const auto& item : value->items) one(item);
+}
+
+// The field's texts in a component in memory.
+void each_text(const reflect::TypeInfo& type, const void* in, const std::string_view field, const std::function<void(std::string&)>& take) {
+    const auto step = first_step(field);
+    const auto* member = type.find(step.name);
+    if (!member || !member->address) return;
+    const auto one = [&](const reflect::ValueType& value, void* at) {
+        if (!step.rest.empty()) {
+            if (value.structure) each_text(*value.structure, at, step.rest, take);
+        } else if (value.kind == reflect::Kind::asset) {
+            take(static_cast<reflect::AssetPath*>(at)->path);
+        } else if (value.kind == reflect::Kind::text) {
+            take(*static_cast<std::string*>(at));
+        }
+    };
+    void* at = member->address(in);
+    if (!step.list) one(member->type, at);
+    else if (member->type.element)
+        for (std::size_t i = 0; i < member->type.size(at); ++i) one(*member->type.element, member->type.item(at, i));
+}
+
+// A ground tile's names in memory, in the order read_terrain gives them.
+template <typename Tile, typename Visit>
+void each_ground_text(Tile& tile, const Visit& visit) {
+    std::map<std::string, std::uint32_t> seen; // as count_fields
+    const auto one = [&](auto& text, const LookIn look, std::string what) {
+        if (text.empty()) return;
+        Reference r{.text = text, .look = look, .what = std::move(what)};
+        r.nth = seen[r.what]++;
+        visit(r, text);
+    };
+    for (std::size_t i = 0; i < tile.layers.size(); ++i) one(tile.layers[i].material, LookIn::content, "layers[" + std::to_string(i) + "]");
+    for (std::size_t i = 0; i < tile.patch_shaders.size(); ++i)
+        for (auto& texture : tile.patch_shaders[i].textures) one(texture, LookIn::terrain_textures, "patches.shaders[" + std::to_string(i) + "]");
+}
+
+// A tile's scattered models in memory, as read_scatter gives a file's: those
+// in use counted apart from the others, which a file written has not got.
+template <typename Tile, typename Visit>
+void each_scatter_model(Tile& tile, const Visit& visit) {
+    std::vector<std::uint32_t> planted(tile.models.size());
+    for (const auto& instance : tile.instances)
+        if (instance.model < planted.size()) ++planted[instance.model];
+    std::uint32_t used = 0, unused = 0;
+    for (std::size_t i = 0; i < tile.models.size(); ++i)
+        visit(Reference{.text = tile.models[i], .look = LookIn::shapes, .what = std::string(planted[i] ? "models" : unused_model_name),
+                        .nth = planted[i] ? used++ : unused++, .planted = planted[i]},
+              tile.models[i]);
+}
+
+// Which of its object's references of a field each one is (an object's
+// stand together).
+void count_fields(std::vector<Reference>& references) {
+    std::map<std::string, std::uint32_t> seen;
+    std::uint64_t object = 0;
+    for (auto& r : references) {
+        if (r.object != object) seen.clear();
+        object = r.object;
+        r.nth = seen[r.what]++;
+    }
+}
 
 void read_scene(FileReferences& out, const json5::Value& root) {
     Collector c{out};
@@ -392,22 +495,17 @@ void read_scene(FileReferences& out, const json5::Value& root) {
         for (const auto& component : components->items) {
             const auto* type = component.is_object() ? component.find("type") : nullptr;
             if (!type || !type->is_string()) continue;
-            const auto& kind = type->string;
-            if (kind == "Model") {
-                c.string(component.find("file"), LookIn::shapes, kind);
-            } else if (kind == "TrackPiece") {
-                c.string(component.find("piece"), LookIn::content, kind);
-            } else if (kind == "Forest") {
-                c.string(component.find("tree_texture"), LookIn::textures, kind);
-            } else if (kind == "MstsSpeedPost") {
-                c.string(component.find("digit_texture"), LookIn::textures, kind);
-            } else if (kind == "Route") {
-                if (const auto* environments = component.find("environments"); environments && environments->is_array())
-                    for (const auto& e : environments->items)
-                        if (e.is_object()) c.string(e.find("file"), LookIn::environments, kind);
-                kept_blocks(c, component.find("other"), ".trk");
-            } else if (kind == "MstsObject" || kind == "MstsWorldFile") {
-                kept_blocks(c, component.find("other"), ".w");
+            for (const auto& field : naming_list)
+                if (field.component == type->string) each_value(component, field.field, [&](const json5::Value& v) { c.string(&v, field.look, what_of(field)); });
+            for (const auto& blocks : kept_list) {
+                if (blocks.component != type->string) continue;
+                const auto* list = component.find(blocks.field);
+                if (!list || !list->is_array()) continue;
+                for (const auto& item : list->items)
+                    if (item.is_string())
+                        each_word(item.string, "()", [&](const Word& word) {
+                            if (const auto look = msts_look(blocks.as, word.text)) c.add(word.text, *look, Written::binary, std::string(kept_block_name), item.line, 0, 0);
+                        });
             }
         }
     }
@@ -425,8 +523,13 @@ void read_material(FileReferences& out, const json5::Value& root) {
     };
     patch(root, {});
     if (const auto* primitives = root.find("primitives"); primitives && primitives->is_array())
-        for (std::size_t i = 0; i < primitives->items.size(); ++i)
-            if (primitives->items[i].is_object()) patch(primitives->items[i], "primitives[" + std::to_string(i) + "].");
+        for (std::size_t i = 0; i < primitives->items.size(); ++i) {
+            const auto& item = primitives->items[i];
+            if (!item.is_object()) continue;
+            const auto before = "primitives[" + std::to_string(i) + "].";
+            if (const auto* match = item.find("match"); match && match->is_object()) c.string(match->find("image"), LookIn::model_image, before + "match.image");
+            patch(item, before);
+        }
 }
 
 void read_terrain(FileReferences& out, const json5::Value& root) {
@@ -440,6 +543,23 @@ void read_terrain(FileReferences& out, const json5::Value& root) {
     for (std::size_t i = 0; i < shaders->items.size(); ++i)
         if (const auto* textures = shaders->items[i].is_object() ? shaders->items[i].find("textures") : nullptr; textures && textures->is_array())
             for (const auto& t : textures->items) c.string(&t, LookIn::terrain_textures, "patches.shaders[" + std::to_string(i) + "]");
+}
+
+void read_scatter(FileReferences& out, const json5::Value& root) {
+    const auto* models = root.find("models");
+    if (!models || !models->is_array()) return;
+    std::vector<std::uint32_t> planted(models->items.size());
+    if (const auto* instances = root.find("instances"); instances && instances->is_array())
+        for (const auto& row : instances->items)
+            if (row.is_array() && row.items.size() > 1 && row.items[1].is_number() && row.items[1].number >= 0.0
+                && row.items[1].number < static_cast<double>(planted.size()))
+                ++planted[static_cast<std::size_t>(row.items[1].number)];
+    Collector c{out};
+    for (std::size_t i = 0; i < models->items.size(); ++i) {
+        const auto before = out.references.size();
+        c.string(&models->items[i], LookIn::shapes, std::string(planted[i] ? "models" : unused_model_name));
+        if (out.references.size() > before) out.references.back().planted = planted[i];
+    }
 }
 
 void read_gltf(FileReferences& out, const json5::Value& root) {
@@ -532,18 +652,43 @@ void read_words(FileReferences& out, const std::string_view text, const Written 
 
 } // namespace
 
-bool holds_references(const std::string_view file) { return kind_of(file) != Kind::none; }
-bool own_references(const std::string_view file) { return own_kind(kind_of(file)); }
+bool holds_references(const Source& file) { return kind_of(file) != Kind::none; }
+bool own_references(const Source& file) { return own_kind(kind_of(file)); }
 
-FileReferences scene_references(std::string file, const scene::Scene& scene) {
+std::optional<Source> model_of_material(const Source& material) {
+    if (material.root != Root::content || !ends_with(core::fold_case(material.path), material_suffix)) return std::nullopt;
+    auto model = material.path.substr(0, material.path.size() - material_suffix.size());
+    if (!is_model(core::fold_case(extension_of(model)))) return std::nullopt;
+    return Source{Root::content, std::move(model)};
+}
+
+std::vector<const Reference*> images_matched(const FileReferences& model, const std::string_view text) {
+    const auto name = [](const std::string_view path) {
+        const auto cut = path.find_last_of("/\\");
+        return core::fold_case(cut == std::string_view::npos ? path : path.substr(cut + 1));
+    };
+    std::vector<const Reference*> out;
+    for (const auto& r : model.references)
+        if ((r.what == "image" || r.what.starts_with("images[")) && name(r.text) == name(text)) out.push_back(&r);
+    return out;
+}
+
+std::span<const NamingField> naming_fields() { return naming_list; }
+std::span<const KeptBlocks> kept_blocks() { return kept_list; }
+
+FileReferences scene_references(Source file, const scene::Scene& scene) {
     FileReferences out{.file = std::move(file), .own = true};
     // As its file has them, the components that name files alone.
+    const auto names_files = [](const std::string_view component) {
+        return std::any_of(naming_list.begin(), naming_list.end(), [&](const NamingField& f) { return f.component == component; })
+            || std::any_of(kept_list.begin(), kept_list.end(), [&](const KeptBlocks& b) { return b.component == component; });
+    };
     json5::Value objects{.kind = json5::Kind::array};
     for (const auto* object : scene.ordered()) {
         json5::Value components{.kind = json5::Kind::array};
         for (const auto& component : object->components()) {
             const auto name = component->type_name();
-            if (std::find(naming_components.begin(), naming_components.end(), name) == naming_components.end()) continue;
+            if (!names_files(name)) continue;
             auto value = reflect::to_json5(component->type(), component->data());
             value.members.emplace_back("type", json5::Value{.kind = json5::Kind::string, .string = std::string(name)});
             components.items.push_back(std::move(value));
@@ -563,41 +708,80 @@ FileReferences scene_references(std::string file, const scene::Scene& scene) {
         r.line = 0;
         r.begin = r.end = 0;
     }
+    count_fields(out.references);
     return out;
 }
 
-std::vector<std::uint64_t> rename_in_scene(scene::Scene& scene,
-                                           const std::function<std::optional<std::string>(LookIn, const std::string&, std::uint64_t)>& name) {
+std::vector<std::uint64_t> rename_in_scene(scene::Scene& scene, const std::function<std::optional<std::string>(const Reference&)>& name) {
     std::vector<std::uint64_t> changed;
     for (auto* object : scene.ordered()) {
         bool any = false;
-        const auto ask = [&](const LookIn look, std::string& text) {
-            if (text.empty()) return;
-            if (auto now = name(look, text, object->id()); now && *now != text) {
-                text = std::move(*now);
-                any = true;
+        std::map<std::string, std::uint32_t> seen; // as count_fields
+        for (const auto& component : object->components())
+            for (const auto& field : naming_list) {
+                if (field.component != component->type_name()) continue;
+                Reference r{.look = field.look, .what = what_of(field), .object = object->id(), .object_name = object->name};
+                each_text(component->type(), component->data(), field.field, [&](std::string& text) {
+                    if (text.empty()) return;
+                    r.text = text;
+                    r.nth = seen[r.what]++;
+                    if (auto now = name(r); now && *now != text) {
+                        text = std::move(*now);
+                        any = true;
+                    }
+                });
             }
-        };
-        for (const auto& component : object->components()) {
-            const auto kind = component->type_name();
-            if (auto* route = kind == "Route" ? object->get<assets::Route>() : nullptr) {
-                for (auto& e : route->environments) ask(LookIn::environments, e.file);
-                continue;
-            }
-            const auto look = kind == "Model"                                ? std::optional(LookIn::shapes)
-                              : kind == "TrackPiece"                         ? std::optional(LookIn::content)
-                              : kind == "Forest" || kind == "MstsSpeedPost" ? std::optional(LookIn::textures)
-                                                                             : std::nullopt;
-            if (!look) continue;
-            for (const auto& member : component->type().members)
-                if (member.type.kind == reflect::Kind::asset) ask(*look, static_cast<reflect::AssetPath*>(member.address(component->data()))->path);
-        }
         if (any) changed.push_back(object->id());
     }
     return changed;
 }
 
-FileReferences read_references(std::string file, const std::string_view bytes, const fs::path& folder) {
+FileReferences ground_references(Source file, const assets::TerrainTile& tile) {
+    FileReferences out{.file = std::move(file), .own = true};
+    each_ground_text(tile, [&](const Reference& r, const std::string&) { out.references.push_back(r); });
+    return out;
+}
+
+std::size_t rename_in_ground(assets::TerrainTile& tile, const std::function<std::optional<std::string>(const Reference&)>& name) {
+    std::size_t n = 0;
+    each_ground_text(tile, [&](const Reference& r, std::string& text) {
+        auto now = name(r);
+        if (!now || *now == text) return;
+        text = std::move(*now);
+        ++n;
+    });
+    return n;
+}
+
+FileReferences scatter_references(Source file, const assets::ScatterTile& tile) {
+    FileReferences out{.file = std::move(file), .own = true};
+    each_scatter_model(tile, [&](const Reference& r, const std::string&) { out.references.push_back(r); });
+    return out;
+}
+
+std::size_t rename_in_scatter(assets::ScatterTile& tile, const std::function<std::optional<std::string>(const Reference&)>& name) {
+    std::size_t n = 0;
+    each_scatter_model(tile, [&](const Reference& r, std::string& text) {
+        auto now = name(r);
+        if (!now || *now == text) return;
+        text = std::move(*now);
+        ++n;
+    });
+    return n;
+}
+
+std::function<std::optional<std::string>(const Reference&)> names_by_place(const std::vector<Reference>& references,
+                                                                           const std::vector<std::optional<std::string>>& texts) {
+    std::map<std::tuple<std::uint64_t, std::string, std::uint32_t>, std::string> names;
+    for (std::size_t i = 0; i < references.size() && i < texts.size(); ++i)
+        if (texts[i]) names[{references[i].object, references[i].what, references[i].nth}] = *texts[i];
+    return [names = std::move(names)](const Reference& r) -> std::optional<std::string> {
+        const auto it = names.find({r.object, r.what, r.nth});
+        return it == names.end() ? std::nullopt : std::optional(it->second);
+    };
+}
+
+FileReferences read_references(Source file, const std::string_view bytes, const fs::path& folder) {
     const auto kind = kind_of(file);
     FileReferences out{.file = std::move(file), .own = own_kind(kind)};
     const auto json = [&](const std::string_view text, const auto& read) {
@@ -618,6 +802,7 @@ FileReferences read_references(std::string file, const std::string_view bytes, c
     case Kind::scene: json(bytes, read_scene); break;
     case Kind::material: json(bytes, read_material); break;
     case Kind::terrain: json(bytes, read_terrain); break;
+    case Kind::scatter: json(bytes, read_scatter); break;
     case Kind::piece:
         json(bytes, [](FileReferences& o, const json5::Value& root) {
             const auto* piece = root.find("piece");
@@ -657,11 +842,12 @@ FileReferences read_references(std::string file, const std::string_view bytes, c
         } else {
             Collector c{out};
             each_word(text->utf8, "()", [&](const Word& w) {
-                if (const auto look = msts_look(out.file, w.text)) c.add(w.text, *look, Written::binary, {}, w.line, 0, 0);
+                if (const auto look = msts_look(out.file.path, w.text)) c.add(w.text, *look, Written::binary, {}, w.line, 0, 0);
             });
             // A shape's .sd names its shape: the same name is no use of it.
-            if (ends_with(core::fold_case(out.file), ".sd")) {
-                const auto own = core::fold_case(file_name(out.file).substr(0, file_name(out.file).size() - 3)) + ".s";
+            if (ends_with(core::fold_case(out.file.path), ".sd")) {
+                const auto shape = file_name(out.file.path);
+                const auto own = core::fold_case(shape.substr(0, shape.size() - 3)) + ".s";
                 std::erase_if(out.references, [&](const Reference& r) { return core::fold_case(r.text) == own; });
             }
         }
@@ -698,12 +884,13 @@ FileReferences read_references(std::string file, const std::string_view bytes, c
                     if (d >= '0' && d <= '9') c.object = c.object * 10 + static_cast<std::uint64_t>(d - '0');
             }
             before = w.text;
-            if (const auto look = msts_look(out.file, w.text)) c.add(w.text, *look, Written::binary, {}, w.line, 0, 0);
+            if (const auto look = msts_look(out.file.path, w.text)) c.add(w.text, *look, Written::binary, {}, w.line, 0, 0);
         });
         break;
     }
     case Kind::terrain_tile: {
-        const auto tile = formats::terrain_tile_of_name(file_name(out.file).substr(0, file_name(out.file).size() - 2));
+        const auto name = file_name(out.file.path);
+        const auto tile = formats::terrain_tile_of_name(name.substr(0, name.size() - 2));
         if (!tile || folder.empty()) break;
         const auto read = formats::load_terrain_tile(folder, tile->first, tile->second);
         Collector c{out};
@@ -715,13 +902,14 @@ FileReferences read_references(std::string file, const std::string_view bytes, c
         break;
     }
     }
+    count_fields(out.references);
     return out;
 }
 
-std::optional<std::string> rewrite_references(const std::string_view file, const std::string_view bytes,
-                                              const std::vector<std::optional<std::string>>& texts, std::string& error) {
+std::optional<std::string> rewrite_references(const Source& file, const std::string_view bytes,
+                                              const std::vector<std::optional<std::string>>& texts, std::string& error, const FileReferences* read) {
     const auto kind = kind_of(file);
-    const auto old = read_references(std::string(file), bytes);
+    const auto old = read ? *read : read_references(file, bytes);
     if (!own_kind(kind) || !old.error.empty()) {
         error = !old.error.empty() ? old.error : "read only";
         return std::nullopt;
@@ -797,7 +985,7 @@ std::optional<std::string> rewrite_references(const std::string_view file, const
         result = decoded ? encode(text, decoded->utf16) : std::move(text);
     }
     // Read again: the same references, those named changed.
-    const auto now = read_references(std::string(file), result);
+    const auto now = read_references(file, result);
     bool same = now.error.empty() && now.references.size() == old.references.size();
     for (std::size_t i = 0; same && i < texts.size(); ++i) {
         const auto& r = now.references[i];
@@ -821,7 +1009,7 @@ std::optional<std::string> ContentFiles::spelled(const std::string_view path) co
     return it == files_.end() ? std::nullopt : std::optional(it->second);
 }
 
-std::vector<std::pair<std::string, bool>> ContentFiles::places(const std::string_view file, const LookIn look, const std::string_view text) const {
+std::vector<std::pair<std::string, bool>> ContentFiles::places(const Source& file, const LookIn look, const std::string_view text) const {
     std::vector<std::pair<std::string, bool>> out;
     const std::string route = "ROUTES/" + (route_.empty() ? std::string("route") : route_);
     const auto route_key = core::fold_case(route) + "/";
@@ -839,7 +1027,9 @@ std::vector<std::pair<std::string, bool>> ContentFiles::places(const std::string
         out.emplace_back(inside, false);
         for (const auto& mount : mounts_) out.emplace_back("ROUTES/" + mount + "/" + inside, true);
     };
-    const auto folder = folder_of(file);
+    // The folder beside a file is Content's: a scene has none there.
+    const bool beside = file.root == Root::content;
+    const auto folder = beside ? folder_of(file.path) : std::string_view();
     switch (look) {
     case LookIn::content: add(""); break;
     case LookIn::shapes:
@@ -858,24 +1048,28 @@ std::vector<std::pair<std::string, bool>> ContentFiles::places(const std::string
         add("GLOBAL/TEXTURES", true);
         break;
     case LookIn::sounds:
-        add(folder);
+        if (beside) add(folder);
         add("SOUND");
         add("GLOBAL/SOUND", true);
         add("SOUND", true);
         break;
-    case LookIn::beside: add(folder); break;
+    case LookIn::beside:
+        if (beside) add(folder);
+        break;
     case LookIn::shape_images:
         add("TEXTURES");
         add("GLOBAL/TEXTURES", true);
+        if (!beside) break;
         add(folder);
         add(joined(folder, "TEXTURES"));
         add(joined(folder_of(folder), "TEXTURES"));
         break;
+    case LookIn::model_image: break; // where its model says (References)
     }
     return out;
 }
 
-Found ContentFiles::find(const std::string_view file, const LookIn look, const std::string_view text) const {
+Found ContentFiles::find(const Source& file, const LookIn look, const std::string_view text) const {
     for (const auto& [path, game] : places(file, look, text)) {
         if (!game) {
             if (const auto name = spelled(path)) return {Found::Where::content, *name};
@@ -933,13 +1127,12 @@ std::vector<std::string> ContentFiles::owners(const std::string_view path) const
 
 // ---- The project ---------------------------------------------------------
 
-fs::path source_file(const Project& project, const std::string_view source) {
-    const auto key = core::fold_case(source.substr(0, 8));
-    if (key.rfind("scenes/", 0) == 0) return project.scenes() / from_utf8(source.substr(7));
-    if (key == "terrain/") return project.terrain() / from_utf8(source.substr(8));
-    if (core::fold_case(source) == "project.json5") return project.root / "project.json5";
-    return project.content() / from_utf8(source);
-}
+namespace {
+
+// A file by its folder and its name in any case.
+std::string name_key(const Source& file) { return std::to_string(static_cast<int>(file.root)) + "|" + core::fold_case(file.path); }
+
+} // namespace
 
 std::shared_ptr<const References> References::scan(const Project& project, const ScanOptions& options, const References* before) {
     auto result = std::make_shared<References>();
@@ -947,43 +1140,49 @@ std::shared_ptr<const References> References::scan(const Project& project, const
     result->content_ = ContentFiles(project.id, project.mounts, options.in_game);
     std::error_code ec;
     struct Wanted {
-        std::string name;
+        Source source;
         fs::path file;
         std::uintmax_t size = 0;
         std::int64_t time = 0;
     };
     std::vector<Wanted> wanted;
-    const auto want = [&](std::string name, const fs::directory_entry& entry) {
+    const auto want = [&](Source source, const fs::directory_entry& entry) {
         std::error_code e;
         const auto size = entry.file_size(e);
         const auto time = entry.last_write_time(e).time_since_epoch().count();
-        wanted.push_back({std::move(name), entry.path(), size, static_cast<std::int64_t>(time)});
+        wanted.push_back({std::move(source), entry.path(), size, static_cast<std::int64_t>(time)});
     };
-    if (const fs::directory_entry file(project.root / "project.json5", ec); file.is_regular_file(ec)) want("project.json5", file);
-    for (const auto& [root, prefix] : {std::pair{project.content(), std::string()}, std::pair{project.scenes(), std::string("Scenes/")},
-                                       std::pair{project.terrain(), std::string("Terrain/")}}) {
-        if (!fs::is_directory(root, ec)) continue;
-        for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
-             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            if (stopped()) return nullptr;
-            if (!it->is_regular_file(ec)) continue;
-            const auto name = prefix + utf8(it->path().lexically_relative(root));
-            if (name.find(".tmp-") != std::string::npos) continue;
-            const auto kind = kind_of(name);
-            if (prefix == "Scenes/" && kind != Kind::scene) continue;
-            if (prefix == "Terrain/" && kind != Kind::terrain) continue;
-            if (prefix.empty()) result->content_.add(name);
-            // A scene or a tile elsewhere is a file like any other.
-            if (kind == Kind::none || (prefix.empty() && (kind == Kind::scene || kind == Kind::terrain || kind == Kind::project))) continue;
-            want(name, *it);
+    if (const fs::directory_entry file(project.root / project_file_name, ec); file.is_regular_file(ec)) want({Root::project, project_file_name}, file);
+    for (const auto root : {Root::content, Root::scenes, Root::terrain, Root::scatter}) {
+        auto walk = walk_files(source_file(project, {root, {}}), options.cancel);
+        if (stopped()) return nullptr;
+        for (auto& u : walk.unread) result->unread_.push_back({shown_name({root, std::move(u.path)}), std::move(u.why), u.folder});
+        for (auto& link : walk.links) result->links_.push_back({root, std::move(link)});
+        for (auto& f : walk.files) {
+            if (root == Root::content) result->content_.add(f.path);
+            Source source{root, std::move(f.path)};
+            if (holds_references(source)) want(std::move(source), f.entry);
         }
     }
-    std::sort(wanted.begin(), wanted.end(), [](const Wanted& a, const Wanted& b) { return a.name < b.name; });
+    std::sort(wanted.begin(), wanted.end(), [](const Wanted& a, const Wanted& b) { return a.source < b.source; });
 
     std::map<std::string, const FileReferences*> unsaved;
-    for (const auto& f : options.unsaved) unsaved[core::fold_case(f.file)] = &f;
+    for (const auto& f : options.unsaved) unsaved[name_key(f.file)] = &f;
     result->entries_.resize(wanted.size());
     std::atomic<std::size_t> next{0};
+    const auto read_one = [&](const Wanted& w, Entry& entry) { // false: it is there and does not open
+        bool there = false;
+        const auto bytes = read_whole(w.file, &there, 1);
+        FileReferences none{.file = w.source, .own = own_references(w.source), .error = "cannot be read", .closed = there};
+        try {
+            if (bytes) none = read_references(w.source, *bytes, w.file.parent_path());
+        } catch (const std::exception& e) { // a reader's: this file's fault alone
+            none.error = e.what();
+        }
+        if (!bytes) entry.time = -1; // read again next time
+        entry.read = std::make_shared<const FileReferences>(std::move(none));
+        return bytes || !there;
+    };
     const auto worker = [&] {
         for (;;) {
             if (stopped()) return;
@@ -994,21 +1193,14 @@ std::shared_ptr<const References> References::scan(const Project& project, const
             entry.size = w.size;
             entry.time = w.time;
             if (before) {
-                const auto it = before->by_name_.find(core::fold_case(w.name));
+                const auto it = before->by_name_.find(name_key(w.source));
                 if (it != before->by_name_.end()) {
                     const auto& old = before->entries_[it->second];
-                    if (!old.unsaved && old.size == w.size && old.time == w.time && old.read->file == w.name) entry.read = old.read;
+                    if (!old.unsaved && old.size == w.size && old.time == w.time && old.read->file == w.source) entry.read = old.read;
                 }
             }
             if (entry.read) continue;
-            const auto bytes = read_file(w.file);
-            if (bytes) {
-                entry.read = std::make_shared<const FileReferences>(read_references(w.name, *bytes, w.file.parent_path()));
-            } else {
-                entry.read = std::make_shared<const FileReferences>(
-                    FileReferences{.file = w.name, .own = own_references(w.name), .error = "cannot be read"});
-                entry.time = -1; // read again next time
-            }
+            read_one(w, entry);
         }
     };
     {
@@ -1017,9 +1209,20 @@ std::shared_ptr<const References> References::scan(const Project& project, const
         for (std::size_t t = 1; t < threads; ++t) pool.emplace_back(worker);
         worker();
     }
+    // Held by another program for a moment: once more, all of them at once.
+    std::vector<std::size_t> closed;
+    for (std::size_t i = 0; i < wanted.size() && !stopped(); ++i)
+        if (result->entries_[i].read->closed) closed.push_back(i);
+    for (int again = 0; again < 10 && !closed.empty() && !stopped(); ++again) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        std::erase_if(closed, [&](const std::size_t i) {
+            result->entries_[i].time = wanted[i].time;
+            return read_one(wanted[i], result->entries_[i]);
+        });
+    }
     if (stopped()) return nullptr;
     for (auto& entry : result->entries_)
-        if (const auto it = unsaved.find(core::fold_case(entry.read->file)); it != unsaved.end()) {
+        if (const auto it = unsaved.find(name_key(entry.read->file)); it != unsaved.end()) {
             entry.read = std::make_shared<const FileReferences>(*it->second);
             entry.unsaved = true;
             unsaved.erase(it);
@@ -1030,35 +1233,51 @@ std::shared_ptr<const References> References::scan(const Project& project, const
 
     // Where each leads; the same name of the same place is looked up once.
     std::unordered_map<std::string, std::uint32_t> known;
+    for (std::uint32_t e = 0; e < result->entries_.size(); ++e) result->by_name_[name_key(result->entries_[e].read->file)] = e;
     for (std::uint32_t e = 0; e < result->entries_.size(); ++e) {
         if (stopped()) return nullptr;
         auto& entry = result->entries_[e];
         const auto& read = *entry.read;
-        result->by_name_[core::fold_case(read.file)] = e;
         entry.found.reserve(read.references.size());
         for (std::uint32_t r = 0; r < read.references.size(); ++r) {
             const auto& reference = read.references[r];
             const bool by_folder = reference.look == LookIn::beside || reference.look == LookIn::sounds || reference.look == LookIn::shape_images;
-            const auto key = std::to_string(static_cast<int>(reference.look)) + "|" + (by_folder ? core::fold_case(folder_of(read.file)) : std::string())
+            const bool matched = reference.look == LookIn::model_image;
+            const auto key = std::to_string(static_cast<int>(reference.look)) + "|"
+                + (matched ? core::fold_case(read.file.path) : by_folder ? std::to_string(static_cast<int>(read.file.root)) + core::fold_case(folder_of(read.file.path)) : std::string())
                 + "|" + core::fold_case(reference.text);
             auto [it, fresh] = known.try_emplace(key, static_cast<std::uint32_t>(result->found_.size()));
-            if (fresh) result->found_.push_back(result->content_.find(read.file, reference.look, reference.text));
+            if (fresh && matched) {
+                // The first of the model's images of this name that is there.
+                Found found{Found::Where::missing, reference.text};
+                const auto of = model_of_material(read.file);
+                if (const auto* model = of ? result->file(*of) : nullptr)
+                    for (const auto* image : images_matched(*model, reference.text))
+                        if (found.where == Found::Where::missing) found = result->content_.find(model->file, image->look, image->text);
+                result->found_.push_back(std::move(found));
+            } else if (fresh) {
+                result->found_.push_back(result->content_.find(read.file, reference.look, reference.text));
+            }
             entry.found.push_back(it->second);
             const auto& found = result->found_[it->second];
-            if (found.where == Found::Where::missing) ++result->missing_;
+            if (found.where == Found::Where::missing) result->missing_ += matched ? 0 : 1;
             else result->users_[user_key(found.path, found.where == Found::Where::game)].emplace_back(e, r);
         }
     }
     return result;
 }
 
-std::vector<References::Use> References::needs(const std::string_view path) const {
+std::vector<References::Use> References::needs(const Source& file) const {
     std::vector<Use> out;
-    const auto it = by_name_.find(core::fold_case(path));
+    const auto it = by_name_.find(name_key(file));
     if (it == by_name_.end()) return out;
     const auto& entry = entries_[it->second];
     out.reserve(entry.found.size());
-    for (std::size_t i = 0; i < entry.found.size(); ++i) out.push_back({entry.read.get(), &entry.read->references[i], &found_[entry.found[i]]});
+    for (std::size_t i = 0; i < entry.found.size(); ++i) {
+        const auto& r = entry.read->references[i];
+        const auto& found = found_[entry.found[i]];
+        if (r.look != LookIn::model_image || found.where != Found::Where::missing) out.push_back({entry.read.get(), &r, &found});
+    }
     return out;
 }
 
@@ -1085,8 +1304,8 @@ std::vector<Found> References::named(const std::string_view name) const {
     return out;
 }
 
-const FileReferences* References::file(const std::string_view path) const {
-    const auto it = by_name_.find(core::fold_case(path));
+const FileReferences* References::file(const Source& file) const {
+    const auto it = by_name_.find(name_key(file));
     return it == by_name_.end() ? nullptr : entries_[it->second].read.get();
 }
 

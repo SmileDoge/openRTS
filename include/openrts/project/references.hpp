@@ -2,13 +2,14 @@
 
 // Which of a project's files use which (docs/editor.md, "Asset references"):
 // the references are paths, so they are read out of the files: openRTS's own
-// (scenes, materials, terrain, track pieces, glTF and GLB, .openrts, .rml and
-// .rcss, project.json5), which a move rewrites (move.hpp), and MSTS's carried
-// in Content (.s, .w, .t, .trk, .env, .sms, .dat ...), which are read only.
+// (scenes, materials, terrain, scattered instances, track pieces, glTF and
+// GLB, .openrts, .rml and .rcss, project.json5), which a move rewrites
+// (move.hpp), and MSTS's carried in Content (.s, .w, .t, .trk, .env, .sms,
+// .dat ...), which are read only.
 //
-// A file is called by its source's name, as the build calls it: its path in
-// Content ("SHAPES/box.s"), "Scenes/..." for a scene, "Terrain/..." for a
-// terrain tile, and "project.json5".
+// A file that names others is a Source (project.hpp): the folder of the
+// project it is in and its path there. What a reference leads to is always
+// Content's, by its path in it ("SHAPES/box.s"), or the installation's.
 
 #include <atomic>
 #include <cstdint>
@@ -17,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -25,7 +27,12 @@
 
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/project/project.hpp>
+#include <openrts/project/walk.hpp>
 
+namespace openrts::assets {
+struct ScatterTile;
+struct TerrainTile;
+}
 namespace openrts::scene {
 class Scene;
 }
@@ -43,6 +50,7 @@ enum class LookIn : std::uint8_t {
     sounds,               // the file's folder, SOUND, GLOBAL/SOUND
     beside,               // the file's folder
     shape_images,         // a shape's image: TEXTURES, GLOBAL/TEXTURES, the shape's folder, its TEXTURES, the one beside it
+    model_image,          // an image of the model a material is of, by its file name alone (a primitive's match)
 };
 
 // How the name stands in the file.
@@ -58,48 +66,90 @@ struct Reference {
     std::string text; // the name as the file means it (its escapes read)
     LookIn look = LookIn::content;
     Written written = Written::binary;
-    std::string what;          // the field: "Model", "base_color", "images[0]"
+    std::string what;          // the field: "Model", "TrackChainage.post_model", "base_color", "images[0]"
+    std::uint32_t nth = 0;     // of its object's references of this field, from 0
     std::uint64_t object = 0;  // a scene's: the object's id (a .w's: its UiD)
     std::string object_name;
     int line = 0;              // 1 the first; 0 when not in a text
+    std::uint32_t planted = 0; // a scatter tile's: its instances of this model
     std::uint32_t begin = 0, end = 0; // its bytes in the text, quotes with it
 };
 
 struct FileReferences {
-    std::string file; // the source's name
+    Source file;
     bool own = false; // openRTS's: a move rewrites it; MSTS's (and scripts): listed only
     std::vector<Reference> references;
     std::string error; // it did not read: no references known
+    bool closed = false; // it is there and does not open: another program holds it, or it may not be read
 };
 
-// Whether files of this name are read for references, and whether a move
-// rewrites them.
-[[nodiscard]] bool holds_references(std::string_view file);
-[[nodiscard]] bool own_references(std::string_view file);
+// Whether a file is read for references, and whether a move rewrites it.
+[[nodiscard]] bool holds_references(const Source& file);
+[[nodiscard]] bool own_references(const Source& file);
+
+// The fields of the scenes' components that name files, and where the game
+// looks for them: the one list a scene is read by, rewritten by on the disk
+// and in memory (a component of either registry with a new field of a file
+// goes here; openrts.project_references tells when one is not).
+struct NamingField {
+    std::string_view component;
+    std::string_view field; // "file"; in a list's items: "environments[].file"
+    LookIn look = LookIn::content;
+};
+[[nodiscard]] std::span<const NamingField> naming_fields();
+// Their MSTS blocks kept as they were: the files in them are listed, never
+// changed. `as`: the MSTS file the blocks are of.
+struct KeptBlocks {
+    std::string_view component, field, as;
+};
+[[nodiscard]] std::span<const KeptBlocks> kept_blocks();
+// Reference::what of a name in them.
+inline constexpr std::string_view kept_block_name = "other";
+
+// The model a material is of by its name ("house.gltf" of
+// "house.gltf.material.json5"); nullopt: it is an image's.
+[[nodiscard]] std::optional<Source> model_of_material(const Source& material);
+// The references of `model` to its images that a material's match of the
+// name `text` means: their file names alone count.
+[[nodiscard]] std::vector<const Reference*> images_matched(const FileReferences& model, std::string_view text);
 
 // The references of one file. A terrain tile .t reads its files from
 // `folder` (the others nothing but `bytes`).
-[[nodiscard]] FileReferences read_references(std::string file, std::string_view bytes, const std::filesystem::path& folder = {});
-// A scene as it is in memory: its names' places in the text are not known.
-[[nodiscard]] FileReferences scene_references(std::string file, const scene::Scene& scene);
+[[nodiscard]] FileReferences read_references(Source file, std::string_view bytes, const std::filesystem::path& folder = {});
+// A scene as it is in memory, its references as its file would have them:
+// their places in the text are not known.
+[[nodiscard]] FileReferences scene_references(Source file, const scene::Scene& scene);
 
 // The names in a scene in memory given anew: `name` is asked for each a
-// move rewrites (where it is looked for, as it is written, its object's
-// id), nullopt leaves it. Returns the ids of the objects changed.
-std::vector<std::uint64_t> rename_in_scene(scene::Scene& scene,
-                                           const std::function<std::optional<std::string>(LookIn, const std::string&, std::uint64_t)>& name);
+// move rewrites (as scene_references gives it), nullopt leaves it. Returns
+// the ids of the objects changed.
+std::vector<std::uint64_t> rename_in_scene(scene::Scene& scene, const std::function<std::optional<std::string>(const Reference&)>& name);
+// The same of a ground tile in memory (the count of the names changed).
+[[nodiscard]] FileReferences ground_references(Source file, const assets::TerrainTile& tile);
+std::size_t rename_in_ground(assets::TerrainTile& tile, const std::function<std::optional<std::string>(const Reference&)>& name);
+// The same of a tile's scattered instances. A model none of them is of (its
+// file will not have it; the undo may bring one back) is
+// unused_model_name's.
+[[nodiscard]] FileReferences scatter_references(Source file, const assets::ScatterTile& tile);
+std::size_t rename_in_scatter(assets::ScatterTile& tile, const std::function<std::optional<std::string>(const Reference&)>& name);
+inline constexpr std::string_view unused_model_name = "models without instances";
+// `texts`, one for each of `references`, for a renaming: each by its place.
+[[nodiscard]] std::function<std::optional<std::string>(const Reference&)> names_by_place(const std::vector<Reference>& references,
+                                                                                         const std::vector<std::optional<std::string>>& texts);
 
 // The file's bytes with its references (as read_references gives them, in
 // their order) saying `texts` instead, where one is given: the names alone
 // change, every other byte stays. nullopt with `error` when that cannot be
-// done (read only, not the text it was).
-[[nodiscard]] std::optional<std::string> rewrite_references(std::string_view file, std::string_view bytes,
-                                                            const std::vector<std::optional<std::string>>& texts, std::string& error);
+// done (read only, not the text it was). `read`: what read_references gave
+// of these very bytes, not to read them again.
+[[nodiscard]] std::optional<std::string> rewrite_references(const Source& file, std::string_view bytes,
+                                                            const std::vector<std::optional<std::string>>& texts, std::string& error,
+                                                            const FileReferences* read = nullptr);
 
 // What a reference leads to.
 struct Found {
     enum class Where : std::uint8_t { missing, content, game } where = Where::missing;
-    std::string path; // Content's: its source's name as the disk has it; the game's: "GLOBAL/SHAPES/x.s"; missing: as written
+    std::string path; // Content's: its path in it as the disk has it; the game's: "GLOBAL/SHAPES/x.s"; missing: as written
     bool operator==(const Found&) const = default;
 };
 
@@ -123,10 +173,10 @@ public:
     [[nodiscard]] const std::map<std::string, std::string>& all() const noexcept { return files_; } // by the folded name
 
     // Where a name of `file` leads.
-    [[nodiscard]] Found find(std::string_view file, LookIn look, std::string_view text) const;
-    // The places it is looked for, in order: {the source's name or the
-    // game's path, whether it is the game's}.
-    [[nodiscard]] std::vector<std::pair<std::string, bool>> places(std::string_view file, LookIn look, std::string_view text) const;
+    [[nodiscard]] Found find(const Source& file, LookIn look, std::string_view text) const;
+    // The places it is looked for, in order: {the path in Content or the
+    // game's, whether it is the game's}.
+    [[nodiscard]] std::vector<std::pair<std::string, bool>> places(const Source& file, LookIn look, std::string_view text) const;
 
     // The files that belong to `path` by its name alone (no reference says
     // so) and go where it goes: a shape's .sd, .openrts and material, an
@@ -167,8 +217,9 @@ public:
     [[nodiscard]] static std::shared_ptr<const References> scan(const Project& project, const ScanOptions& options,
                                                                 const References* before = nullptr);
 
-    // «Что ему нужно»: the file's own references, as they stand in it.
-    [[nodiscard]] std::vector<Use> needs(std::string_view path) const;
+    // «Что ему нужно»: the file's own references, as they stand in it (a
+    // match of an image the model carries in itself is none).
+    [[nodiscard]] std::vector<Use> needs(const Source& file) const;
     // «Где используется»: every reference that leads to it, by file. `game`:
     // the path is an installation's file ("GLOBAL/SHAPES/x.s").
     [[nodiscard]] std::vector<Use> used_by(std::string_view path, bool game = false) const;
@@ -176,12 +227,18 @@ public:
     // name in any case.
     [[nodiscard]] std::vector<Found> named(std::string_view file_name) const;
     // The file's reading (its error); null when it holds none.
-    [[nodiscard]] const FileReferences* file(std::string_view path) const;
+    [[nodiscard]] const FileReferences* file(const Source& file) const;
     [[nodiscard]] const ContentFiles& content() const noexcept { return content_; }
     // Every file with references, by its name.
     [[nodiscard]] std::vector<const FileReferences*> files() const;
     // References that lead nowhere.
     [[nodiscard]] std::size_t missing() const noexcept { return missing_; }
+    // The project's folders that could not be read whole, by their names for
+    // a person: what is in them is not known.
+    [[nodiscard]] const std::vector<UnreadFolder>& unread() const noexcept { return unread_; }
+    // Folders and files that are links to another place: such a folder is
+    // not gone into.
+    [[nodiscard]] const std::vector<Source>& links() const noexcept { return links_; }
 
 private:
     struct Entry {
@@ -192,14 +249,13 @@ private:
         std::vector<std::uint32_t> found; // per reference, in found_
     };
     std::vector<Entry> entries_;
-    std::unordered_map<std::string, std::uint32_t> by_name_; // folded
+    std::unordered_map<std::string, std::uint32_t> by_name_; // by the folder and the folded path (name_key)
     std::vector<Found> found_;
     std::unordered_map<std::string, std::vector<std::pair<std::uint32_t, std::uint32_t>>> users_; // by the file led to (user_key): entry, reference
     ContentFiles content_;
     std::size_t missing_ = 0;
+    std::vector<UnreadFolder> unread_;
+    std::vector<Source> links_;
 };
-
-// Where a source is on the disk.
-[[nodiscard]] std::filesystem::path source_file(const Project& project, std::string_view source);
 
 } // namespace openrts::project

@@ -249,7 +249,7 @@ struct Fixture {
         const auto built = project::build_project(*project, {.output = out, .jobs = 2, .version = "test"});
         if (!built.ok()) std::cerr << "build: " << built.error << "\n";
         for (const auto& s : built.sources)
-            if (s.state == project::SourceState::State::failed) std::cerr << "build: " << s.source << ": " << s.message << "\n";
+            if (s.state == project::SourceState::State::failed) std::cerr << "build: " << project::shown_name(s.source) << ": " << s.message << "\n";
         return built.ok();
     }
     // The built route read afresh (a new index of its files).
@@ -541,6 +541,51 @@ void saved_and_built() {
                            .call = [](const core::json5::Value&, const mcp::Reply&) { throw std::runtime_error("no room"); }});
         answer = call_tool(endpoint, "test_throws", "{}", &failed);
         check(failed && answer.find("no room") != std::string::npos, "an exception is an answer: " + answer);
+        // One that throws with something begun: that is cancelled, no step of it;
+        // what was begun before it stays.
+        endpoint.set_guard([&] { return cancel_what_begins(world, terrain, fill); });
+        const auto throws_in = [&](const std::string& name, const std::function<void()>& begins) {
+            endpoint.add_tool({.name = name, .title = "", .description = "", .input_schema = mcp::object_schema({}), .changes = true,
+                               .call = [begins](const core::json5::Value&, const mcp::Reply&) {
+                                   begins();
+                                   throw std::runtime_error("no room");
+                               }});
+        };
+        const auto pines_here = brush_of({{"pine.s", 1.0}}, 20.0);
+        const auto trees = forest(fill.field());
+        const auto steps_before = world.undo().size();
+        const auto ground_before = terrain.tiles().loaded(0, 0)->heights;
+        BrushSettings mound;
+        mound.radius = 30.0;
+        throws_in("test_throws_planting", [&] {
+            check(fill.field().begin(pines_here), "a stroke begins");
+            fill.field().to({-300.0, 300.0});
+            check(fill.field().count() > here, "and plants");
+        });
+        throws_in("test_throws_ground", [&] {
+            check(terrain.press(mound, {300.0, 300.0}), "a stroke of the ground begins");
+            terrain.drag({330.0, 300.0}, 0.2);
+        });
+        throws_in("test_throws_step", [&] {
+            world.set_step_prefix("MCP: ");
+            world.add_to_step({}, {}, 0);
+        });
+        const auto free = [&] { return !world.stepping() && !fill.field().stroking() && !terrain.stroking() && world.undo().size() == steps_before; };
+        for (const char* tool : {"test_throws_planting", "test_throws_ground", "test_throws_step"}) {
+            answer = call_tool(endpoint, tool, "{}", &failed);
+            check(failed && answer.find("no room") != std::string::npos && free(), std::string(tool) + ": what it began is cancelled: " + answer);
+        }
+        check(forest(fill.field()) == trees, "the trees as they were");
+        check(terrain.tiles().loaded(0, 0) && terrain.tiles().loaded(0, 0)->heights == ground_before, "the ground too");
+        check(fill.field().begin(pines_here), "the person's stroke");
+        fill.field().to({-300.0, 300.0});
+        call_tool(endpoint, "test_throws", "{}", &failed);
+        check(failed && fill.field().stroking() && world.stepping() && fill.field().count() > here, "stays when a tool throws");
+        fill.field().cancel();
+        check(free() && forest(fill.field()) == trees, "till it is cancelled");
+        // The next step is nobody's but its own.
+        check(fill.field().stroke(pines_here, std::vector<RoutePoint>{{-300.0, 300.0}}, "mine").planted > 0 && world.undo().undo_name() == "mine", "its name: " + world.undo().undo_name());
+        world.undo().undo();
         // A tile with trees keeps its ground.
         check(fill.field().standing(0, 0) == here && fill.field().standing(9, 9) == 0, "standing on 0, 0");
         const auto contents = terrain.tile_contents(0, 0);

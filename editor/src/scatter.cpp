@@ -486,11 +486,37 @@ std::vector<ScatterField::TileKey> ScatterField::tiles() {
     return out;
 }
 
-std::size_t ScatterField::unsaved() const {
-    std::size_t n = 0;
+std::size_t ScatterField::unsaved() const { return unsaved_tiles().size(); }
+
+std::vector<ScatterField::TileKey> ScatterField::unsaved_tiles() const {
+    std::vector<TileKey> out;
     // (A tile emptied again that never had a source has nothing to save.)
-    for (const auto& [_, tile] : tiles_) n += tile->changed && tile->error.empty() && (tile->file || !tile->data.instances.empty()) ? 1 : 0;
-    return n;
+    for (const auto& [key, tile] : tiles_)
+        if (tile->changed && tile->error.empty() && (tile->file || !tile->data.instances.empty())) out.push_back(key);
+    return out;
+}
+
+const assets::ScatterTile* ScatterField::loaded(const TileKey& key) const {
+    const auto it = tiles_.find(key);
+    return it != tiles_.end() && it->second->error.empty() ? &it->second->data : nullptr;
+}
+
+void ScatterField::rename_files(
+    const std::function<std::vector<std::optional<std::string>>(const TileKey&, const std::vector<project::Reference>&)>& names) {
+    for (auto& [key, tile] : tiles_) {
+        if (!tile->error.empty()) continue;
+        auto& data = tile->data;
+        const auto references = project::scatter_references({}, data).references;
+        const auto were = data.models;
+        if (project::rename_in_scatter(data, project::names_by_place(references, names(key, references))) == 0) continue;
+        tile->models.clear();
+        for (std::size_t m = 0; m < data.models.size(); ++m) tile->models.emplace(core::fold_case(data.models[m]), static_cast<std::uint16_t>(m));
+        for (const auto& instance : data.instances)
+            if (data.models[instance.model] != were[instance.model])
+                changes_.push_back({key.first, key.second, assets::scatter_uid_base + instance.id, assets::scatter_placement(data, instance)});
+        if (world_) world_->touch_tile(key.first, key.second);
+    }
+    send();
 }
 
 bool ScatterField::save(std::string& error) {

@@ -234,19 +234,22 @@ void make_link_rows(AssetsBrowser& browser) {
     const auto uses = links.used_by(source);
     browser.used_count = uses.size();
     std::map<const project::FileReferences*, std::size_t> rows;
+    std::map<const project::FileReferences*, std::uint32_t> planted;
     for (const auto& use : uses) {
         const auto& file = use.file->file;
         const auto [it, fresh] = rows.try_emplace(use.file, browser.used_rows.size());
         if (fresh) {
-            const bool scene = file.rfind("Scenes/", 0) == 0;
-            AssetsBrowser::LinkRow row{.text = file, .scene = scene ? file : std::string()};
-            if (links.content().has(file)) row.source = file;
+            const bool scene = file.root == project::Root::scenes;
+            AssetsBrowser::LinkRow row{.text = project::shown_name(file)};
+            if (scene) row.scene = file;
+            if (file.root == project::Root::content && links.content().has(file.path)) row.source = file.path;
             if (!use.file->own) row.note = tr("MSTS file");
             else if (use.reference->line > 0 && !scene) row.note = trf("line %d", use.reference->line);
             browser.used_rows.push_back(std::move(row));
         }
         auto& row = browser.used_rows[it->second];
-        if (use.reference->object != 0 && !row.scene.empty())
+        if (use.reference->planted > 0) row.note = trf("planted: %u", planted[use.file] += use.reference->planted); // under several names, it may be
+        if (use.reference->object != 0 && row.scene)
             row.objects.emplace_back(use.reference->object, use.reference->object_name.empty() ? std::to_string(use.reference->object) : use.reference->object_name);
     }
     for (const auto& owner : links.content().owners(source)) {
@@ -255,7 +258,7 @@ void make_link_rows(AssetsBrowser& browser) {
     }
     // What it needs: each file once.
     std::map<std::string, bool> seen;
-    for (const auto& need : links.needs(source)) {
+    for (const auto& need : links.needs({project::Root::content, source})) {
         const auto where = need.found->where;
         if (!seen.emplace(std::to_string(static_cast<int>(where)) + need.found->path, true).second) continue;
         AssetsBrowser::LinkRow row{.text = need.found->path, .missing = where == Where::missing};
@@ -285,7 +288,7 @@ void draw_link_rows(AssetsBrowser& browser, const std::vector<AssetsBrowser::Lin
             if (ImGui::TreeNode("##objects", "%s", trf("%s: objects %zu", row.text.c_str(), row.objects.size()).c_str())) {
                 for (std::size_t o = 0; o < row.objects.size() && o < most; ++o) {
                     ImGui::PushID(static_cast<int>(o));
-                    if (ImGui::Selectable(row.objects[o].second.c_str()) && browser.show_object) browser.show_object(row.scene, row.objects[o].first);
+                    if (ImGui::Selectable(row.objects[o].second.c_str()) && browser.show_object) browser.show_object(*row.scene, row.objects[o].first);
                     ImGui::PopID();
                 }
                 if (row.objects.size() > most) ImGui::TextDisabled("%s", trf("and %zu more", row.objects.size() - most).c_str());
@@ -293,7 +296,7 @@ void draw_link_rows(AssetsBrowser& browser, const std::vector<AssetsBrowser::Lin
             }
         } else if (row.objects.size() == 1) {
             if (ImGui::Selectable((row.text + ": " + row.objects.front().second).c_str()) && browser.show_object)
-                browser.show_object(row.scene, row.objects.front().first);
+                browser.show_object(*row.scene, row.objects.front().first);
         } else if (!row.source.empty() || !row.game.empty()) {
             const auto width = ImGui::CalcTextSize(row.text.c_str()).x;
             if (ImGui::Selectable(row.text.c_str(), false, 0, {width, 0.0f})) {
@@ -345,7 +348,7 @@ void source_pane(AssetsBrowser& browser, const std::string& path, const float he
         return;
     }
     if (browser.rows_source != source || browser.rows_links != browser.links.get()) make_link_rows(browser);
-    if (const auto* read = browser.links->file(source); read && !read->error.empty())
+    if (const auto* read = browser.links->file({project::Root::content, source}); read && !read->error.empty())
         ImGui::TextWrapped("%s", trf("Its references could not be read: %s", read->error.c_str()).c_str());
     if (ImGui::CollapsingHeader((trf("Where it is used: %zu", browser.used_count) + "###links_used").c_str(), ImGuiTreeNodeFlags_DefaultOpen))
         draw_link_rows(browser, browser.used_rows, "used", tr("Nowhere in the project."));
@@ -396,6 +399,16 @@ void make_source_rows(AssetsBrowser& browser, const std::string& filter) {
     const bool flat = !filter.empty() || browser.only_problems;
     const std::string prefix = browser.source_folder.empty() ? std::string() : browser.source_folder + "/";
     std::map<std::string, std::pair<std::size_t, std::size_t>> folders; // name: failed, waiting
+    std::map<std::string, std::string> unread;                          // name: why
+    for (const auto& u : browser.unread_folders) {
+        if (flat && browser.only_problems) unread[u.path] = u.why;
+        if (flat || !u.path.starts_with(prefix)) continue;
+        const auto rest = u.path.substr(prefix.size());
+        const auto slash = rest.find('/');
+        if (rest.empty()) continue;
+        ++folders[rest.substr(0, slash)].first;
+        if (slash == std::string::npos) unread[rest] = u.why;
+    }
     for (std::size_t i = 0; i < browser.sources.size(); ++i) {
         const auto& source = browser.sources[i];
         const auto status = i < browser.source_status.size() ? browser.source_status[i] : source_unknown;
@@ -420,7 +433,9 @@ void make_source_rows(AssetsBrowser& browser, const std::string& filter) {
     for (auto& row : browser.source_rows) row.behind = row.behind && behind_its_shape(names, lower(row.name));
     std::vector<AssetsBrowser::SourceRow> rows;
     rows.reserve(folders.size() + browser.source_rows.size());
-    for (const auto& [name, counts] : folders) rows.push_back({.name = name, .folder = true, .failed = counts.first, .waiting = counts.second});
+    if (flat)
+        for (const auto& [name, why] : unread) rows.push_back({.name = name, .folder = true, .failed = 1, .error = why});
+    for (const auto& [name, counts] : folders) rows.push_back({.name = name, .folder = true, .failed = counts.first, .waiting = counts.second, .error = unread[name]});
     for (auto& row : browser.source_rows) rows.push_back(std::move(row));
     browser.source_rows = std::move(rows);
 }
@@ -437,16 +452,14 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
     browser.sources_building = work.building();
     if (browser.sources_listed_at != now || build_ended || browser.sources.empty()) {
         browser.sources.clear();
-        std::error_code ec;
-        for (auto it = fs::recursive_directory_iterator(content, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            auto relative = utf8(it->path().lexically_relative(content));
-            if (relative.find(".tmp-") != std::string::npos || lower(relative).ends_with(".import.json5")) continue;
-            browser.sources.push_back(std::move(relative));
-        }
+        auto walk = project::walk_files(content);
+        for (auto& file : walk.files)
+            if (!lower(file.path).ends_with(".import.json5")) browser.sources.push_back(std::move(file.path));
+        browser.unread_folders = std::move(walk.unread);
         std::sort(browser.sources.begin(), browser.sources.end());
         browser.source_status.assign(browser.sources.size(), source_unknown);
-        browser.source_failed = browser.source_waiting = 0;
+        browser.source_failed = browser.unread_folders.size();
+        browser.source_waiting = 0;
         for (std::size_t i = 0; i < browser.sources.size(); ++i) {
             browser.source_status[i] = status_of(work.source(browser.sources[i]));
             if (browser.source_status[i] == source_failed) ++browser.source_failed;
@@ -545,7 +558,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         const auto slash = browser.source_folder.rfind('/');
         return slash == std::string::npos ? std::string() : browser.source_folder.substr(0, slash);
     };
-    const auto folder_of_row = [&](const AssetsBrowser::SourceRow& row) { return browser.source_folder.empty() ? row.name : browser.source_folder + "/" + row.name; };
+    const auto folder_of_row = [&](const AssetsBrowser::SourceRow& row) { return flat || browser.source_folder.empty() ? row.name : browser.source_folder + "/" + row.name; };
     // A row's menu and drag, the table's and the tiles'.
     const auto folder_menu = [&](const std::string& folder) {
         if (!ImGui::BeginPopupContextItem()) return;
@@ -557,7 +570,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         model_drag_source(source);
         if (!ImGui::BeginPopupContextItem()) return;
         if (ImGui::MenuItem(tr("Rename or move..."), "F2") && browser.move) browser.move(source, false);
-        if (ImGui::MenuItem(tr("Import again"), nullptr, false, !work.building())) work.build({source}, true);
+        if (ImGui::MenuItem(tr("Import again"), nullptr, false, !work.building())) work.build({{project::Root::content, source}}, true);
         if (ImGui::MenuItem(tr("Show in Explorer"))) show_in_explorer(content / std::filesystem::path(std::u8string(source.begin(), source.end())));
         if (ImGui::MenuItem(tr("Copy the path"))) ImGui::SetClipboardText(source.c_str());
         ImGui::EndPopup();
@@ -642,7 +655,8 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
                         enter = folder;
                     folder_menu(folder);
                     ImGui::TableNextColumn();
-                    if (row.failed) ImGui::TextColored(look::colour::bad, "%s", trf("errors: %zu", row.failed).c_str());
+                    if (!row.error.empty()) ImGui::TextColored(look::colour::bad, "%s", trf("no, an error: %s", row.error.c_str()).c_str());
+                    else if (row.failed) ImGui::TextColored(look::colour::bad, "%s", trf("errors: %zu", row.failed).c_str());
                     else if (row.waiting) ImGui::TextColored(look::colour::warn, "%s", trf("not built yet: %zu", row.waiting).c_str());
                     continue;
                 }
@@ -669,7 +683,10 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         ImGui::EndTable();
     }
     if (browser.source_rows.empty()) empty_note(flat ? tr("Nothing found.") : tr("No files here. Drag some in from Explorer."));
-    if (enter) browser.source_folder = *enter;
+    if (enter) {
+        browser.source_folder = *enter;
+        browser.only_problems = false; // from their list
+    }
     if (browser.previews) {
         // The chosen source as the game reads it (its built file).
         std::string path;

@@ -626,34 +626,54 @@ void World::follow_track_edits() {
     }
 }
 
-void World::rename_files(const std::function<std::optional<std::string>(const SceneKey&, project::LookIn, const std::string&, std::uint64_t)>& name,
+void World::rename_files(const std::function<std::vector<std::optional<std::string>>(const SceneKey&, const std::vector<project::Reference>&)>& names,
                          const std::function<std::string(const std::string&)>& file) {
     auto& impl = *impl_;
     // The models' lamps are kept by the name their models are placed by.
     std::map<std::string, std::string> models; // folded: before, after
+    std::map<std::string, std::set<ObjectKey>> parents;
     bool track = false;
     for (auto& [key, loaded] : impl.scenes) {
         if (!loaded.scene) continue;
-        const auto renamed = project::rename_in_scene(*loaded.scene, [&](const project::LookIn look, const std::string& text, const std::uint64_t object) {
-            auto now = name(key, look, text, object);
-            if (now && look == project::LookIn::shapes) models[core::fold_case(text)] = core::fold_case(*now);
-            return now;
+        const auto references = project::scene_references({}, *loaded.scene).references;
+        const auto now = names(key, references);
+        if (std::none_of(now.begin(), now.end(), [](const auto& n) { return n.has_value(); })) continue;
+        const auto by_place = project::names_by_place(references, now);
+        const auto renamed = project::rename_in_scene(*loaded.scene, [&](const project::Reference& r) {
+            auto name = by_place(r);
+            if (name && r.look == project::LookIn::shapes) {
+                const auto before = core::fold_case(r.text), after = core::fold_case(*name);
+                models[before] = after;
+                // The object alone: another may keep the name it had.
+                if (const auto it = impl.lamp_parents.find(before); it != impl.lamp_parents.end() && it->second.erase({key, r.object}) > 0) {
+                    parents[after].insert({key, r.object});
+                    if (it->second.empty()) impl.lamp_parents.erase(it);
+                }
+            }
+            return name;
         });
         if (renamed.empty()) continue;
         impl.pending.insert(key);
         if (key.track) track = true;
     }
+    std::set<std::string> went; // the models whose files did
     if (impl.project) {
         const auto route = "ROUTES/" + impl.project->id + "/";
-        for (auto& [_, entry] : impl.lamps)
-            if (entry.source && core::fold_case(entry.source->shape).starts_with(core::fold_case(route)))
-                entry.source->shape = route + file(entry.source->shape.substr(route.size()));
+        for (auto& [name, entry] : impl.lamps) {
+            if (!entry.source || !core::fold_case(entry.source->shape).starts_with(core::fold_case(route))) continue;
+            auto now = route + file(entry.source->shape.substr(route.size()));
+            if (now == entry.source->shape) continue;
+            entry.source->shape = std::move(now);
+            went.insert(name);
+        }
     }
     std::map<std::string, Impl::ModelLamps> lamps;
-    std::map<std::string, std::set<ObjectKey>> parents;
     for (const auto& [before, after] : models) {
-        if (auto it = impl.lamps.find(before); it != impl.lamps.end()) lamps.insert_or_assign(after, std::move(it->second)), impl.lamps.erase(it);
-        if (auto it = impl.lamp_parents.find(before); it != impl.lamp_parents.end()) parents[after].merge(it->second), impl.lamp_parents.erase(it);
+        const auto it = impl.lamps.find(before);
+        // Still the model of others placed by that name.
+        if (it == impl.lamps.end() || (!went.contains(before) && impl.lamp_parents.contains(before))) continue;
+        lamps.insert_or_assign(after, std::move(it->second));
+        impl.lamps.erase(it);
     }
     for (auto& [key, entry] : lamps) {
         // Changed and not saved: the game shows them under the new name too.
@@ -1633,6 +1653,7 @@ void World::touch_tile(const std::int32_t tile_x, const std::int32_t tile_z) {
 
 std::vector<PlacementChange> World::take_changes() {
     flush();
+    if (held_) return {}; // the tools' own (push_changes) too
     return std::exchange(impl_->changes, {});
 }
 

@@ -54,8 +54,10 @@ struct AssetsBrowser {
         bool folder = false;
         int index = -1;                      // a file's, in `sources`
         std::size_t failed = 0, waiting = 0; // a folder's files with problems
+        std::string error;                   // a folder's: it could not be read whole
         bool behind = false;                 // a model's .sd with nothing wrong: its tile stands for both
     };
+    std::vector<project::UnreadFolder> unread_folders; // of Content: not all their files are in `sources`
     std::vector<SourceRow> source_rows;
     std::string source_rows_key; // what they were made for
     // The chosen file's picture (3.1): the game's (Bridge::thumbnail).
@@ -72,14 +74,14 @@ struct AssetsBrowser {
     bool links_wanted = false;
     // To a scene's object ("Scenes/tiles/...", its id); an MSTS world file's
     // objects are not led to.
-    std::function<void(const std::string& scene, std::uint64_t object)> show_object;
+    std::function<void(const project::Source& scene, std::uint64_t object)> show_object;
     struct LinkRow {
         std::string text;            // the file (a needed one that is missing: as written)
         std::string note;            // dimmed after it
         std::string source;          // Content's file to go to ("" none)
         std::string game;            // the game's file to go to ("" none)
         bool missing = false;
-        std::string scene;           // the scene its objects are in
+        std::optional<project::Source> scene; // the one its objects are in
         std::vector<std::pair<std::uint64_t, std::string>> objects; // id, name
     };
     std::vector<LinkRow> used_rows, needs_rows;

@@ -879,6 +879,30 @@ void FillTools::draw_window() {
     ImGui::End();
 }
 
+void FillTools::rename_files(
+    const std::function<std::vector<std::optional<std::string>>(const ScatterField::TileKey*, const std::vector<project::Reference>&)>& names) {
+    field_.rename_files([&](const ScatterField::TileKey& tile, const std::vector<project::Reference>& references) { return names(&tile, references); });
+    std::vector<std::string*> models;
+    for (auto& model : brush_.models) models.push_back(&model.file);
+    models.push_back(&row_.model);
+    std::vector<project::Reference> references;
+    for (std::uint32_t i = 0; i < models.size(); ++i) references.push_back({.text = *models[i], .look = project::LookIn::shapes, .what = "fill", .nth = i});
+    const auto now = names(nullptr, references);
+    for (std::size_t i = 0; i < models.size() && i < now.size(); ++i)
+        if (now[i]) *models[i] = *now[i];
+}
+
+std::function<void()> cancel_what_begins(World& world, TerrainTools& terrain, FillTools& fill) {
+    const bool planting = fill.field().stroking(), ground = terrain.stroking(), preview = terrain.previewing(), step = world.stepping();
+    return [&world, &terrain, &fill, planting, ground, preview, step] {
+        if (!planting) fill.field().cancel();
+        if (!ground) terrain.cancel_stroke();
+        if (!preview) terrain.cancel_heightmap();
+        if (!step && world.stepping()) world.cancel();
+        world.set_step_prefix({});
+    };
+}
+
 // MCP
 
 void FillTools::add_tools(mcp::Endpoint& endpoint) {

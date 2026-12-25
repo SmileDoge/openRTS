@@ -38,6 +38,7 @@
 #include <openrts/assets/scatter.hpp>
 #include <openrts/editor/terrain_edit.hpp>
 #include <openrts/editor/world.hpp>
+#include <openrts/project/references.hpp>
 #include <openrts/track/network.hpp>
 
 namespace openrts::assets {
@@ -182,6 +183,14 @@ public:
     [[nodiscard]] std::vector<TileKey> tiles();
 
     [[nodiscard]] std::size_t unsaved() const;
+    [[nodiscard]] std::vector<TileKey> unsaved_tiles() const;
+    // A tile in memory; null: not read yet, or its source does not read.
+    [[nodiscard]] const assets::ScatterTile* loaded(const TileKey& key) const;
+    // Files of the project moved (docs/editor.md, "Moving assets"): the
+    // models of the tiles in memory under their new names, a tile that was
+    // saved staying so (its file was rewritten the same way). `names`: the
+    // new name of each of a tile's models (nullopt: it stays).
+    void rename_files(const std::function<std::vector<std::optional<std::string>>(const TileKey& tile, const std::vector<project::Reference>& references)>& names);
     // The changed tiles' sources written (an emptied tile's deleted).
     bool save(std::string& error);
 

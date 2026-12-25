@@ -7,6 +7,7 @@
 
 #include <openrts/core/directory_watcher.hpp>
 #include <openrts/project/build.hpp>
+#include <openrts/project/move.hpp>
 #include <openrts/project/project.hpp>
 
 #include <atomic>
@@ -79,7 +80,7 @@ public:
     [[nodiscard]] std::vector<std::string> installed_routes() const;
 
     // Starts a build (none while one runs): every source, or `only`'s.
-    void build(std::vector<std::string> only = {}, bool rebuild = false);
+    void build(std::vector<project::Source> only = {}, bool rebuild = false);
     [[nodiscard]] bool building() const noexcept { return running_.load(); }
     // Each frame: a finished build taken in, a partial one started when
     // sources changed and settled (auto build).
@@ -88,7 +89,7 @@ public:
 
     // The status bar's text, translated.
     [[nodiscard]] std::string status() const;
-    // A source's state ("" none yet), and its message.
+    // The state of a source of Content ("" none yet), and its message.
     struct SourceView {
         project::SourceState::State state{};
         bool known = false;
@@ -116,8 +117,11 @@ public:
     void draw_dialogs();
 
     // Files of Content moved with their references (project/move.hpp):
-    // project.json5 read again, the references too.
-    void files_moved();
+    // project.json5 read again, the references too. `asked`: the files and
+    // folders as they were asked to go. A folder files are dropped into
+    // (Project::drop_folders) that is one of those folders, or in one, is
+    // the one at its new place; a file that went takes none with it.
+    void files_moved(const std::vector<project::FileMove>& asked = {});
     // A line for `log`.
     void say(std::string line);
 
@@ -158,14 +162,16 @@ private:
     std::uint64_t builds_ = 0;
     mutable std::mutex mutex_;
     std::optional<project::BuildReport> report_, finished_;
-    std::map<std::string, project::SourceState> states_;
-    std::set<std::string> stale_;
-    std::set<std::string> changed_; // since the last partial build (watcher thread)
+    std::map<project::Source, project::SourceState> states_;
+    std::set<project::Source> stale_;
+    std::set<project::Source> changed_; // since the last partial build (watcher thread)
+    bool all_changed_ = false;          // too many to be told apart
     std::chrono::steady_clock::time_point last_change_{};
     std::unique_ptr<core::detail::DirectoryWatcher> watcher_;
-    // Terrain/'s (its tiles' descriptions and images, "Terrain/..." names).
+    // Terrain/'s (its tiles' descriptions and images).
     std::unique_ptr<core::detail::DirectoryWatcher> terrain_watcher_;
-    std::vector<std::string> pending_; // a build asked while one ran
+    std::vector<project::Source> pending_; // a build asked while one ran
+    bool all_pending_ = false;             // of every source
 
     // Dropped files waiting for an answer about a taken name.
     struct Waiting {

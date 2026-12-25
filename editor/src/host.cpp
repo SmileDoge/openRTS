@@ -425,6 +425,7 @@ struct Host::Impl {
         endpoint = std::make_unique<mcp::Endpoint>(info, mcp.token, mcp.port);
         endpoint->set_post([this](std::function<void()> job) { post(std::move(job)); });
         endpoint->set_read_only(mcp.read_only);
+        endpoint->set_guard([this] { return cancel_what_begins(objects.world(), terrain, fill); });
         using mcp::enum_schema;
         using mcp::object_schema;
         using mcp::typed_schema;
@@ -501,16 +502,15 @@ struct Host::Impl {
                 [this](const json5::Value& args, const mcp::Reply& reply) {
                     if (!project.project()) return reply(mcp::text_result("no project is open", true));
                     if (project.building()) return reply(mcp::text_result("a build runs already", true));
-                    std::vector<std::string> sources;
+                    std::vector<project::Source> sources;
                     if (const auto* list = args.find("sources"); list && list->is_array())
                         for (const auto& item : list->items)
-                            if (item.is_string() && !item.string.empty()) sources.push_back(item.string);
+                            if (item.is_string() && !item.string.empty()) sources.push_back({project::Root::content, item.string});
                     if (sources.empty()) return reply(mcp::text_result("sources: the Content-relative paths to import again", true));
-                    const auto content = project.project()->content();
                     for (const auto& source : sources) {
                         std::error_code error;
-                        if (!std::filesystem::is_regular_file(content / std::filesystem::path(std::u8string(source.begin(), source.end())), error))
-                            return reply(mcp::text_result("no such source in Content: " + source, true));
+                        if (!std::filesystem::is_regular_file(project::source_file(*project.project(), source), error))
+                            return reply(mcp::text_result("no such source in Content: " + source.path, true));
                     }
                     const auto count = sources.size();
                     project.build(std::move(sources), true);
@@ -898,13 +898,13 @@ struct Host::Impl {
                     wanted_window = assets_window;
                     std::error_code ec;
                     if (const auto* folder = args.find("folder"); folder && folder->is_string()) {
-                        const auto place = project::source_file(*project.project(), folder->string);
+                        const auto place = project::source_file(*project.project(), {project::Root::content, folder->string});
                         if (!folder->string.empty() && !std::filesystem::is_directory(place, ec)) return reply(mcp::text_result("no such folder: " + folder->string, true));
                         assets.source_folder = folder->string;
                         assets.show_sources = true;
                     }
                     if (const auto* file = args.find("file"); file && file->is_string() && !file->string.empty()) {
-                        if (!std::filesystem::is_regular_file(project::source_file(*project.project(), file->string), ec))
+                        if (!std::filesystem::is_regular_file(project::source_file(*project.project(), {project::Root::content, file->string}), ec))
                             return reply(mcp::text_result("no such file: " + file->string, true));
                         assets.reveal_source = file->string;
                     }
@@ -1022,18 +1022,17 @@ struct Host::Impl {
         const auto limit = static_cast<std::size_t>(std::clamp(number_of(args.find("limit"), 100.0), 1.0, 500.0));
         // Every match by path, then the page.
         std::vector<std::pair<std::string, json5::Value>> found;
+        std::vector<json5::Value> unread; // folders whose files are not known
         if (where == "project") {
             if (!project.project()) return mcp::text_result("no project is open", true);
-            const auto content = project.project()->content();
-            auto start = content;
-            if (!folder.empty()) start /= fs::path(std::u8string(folder.begin(), folder.end()));
-            std::error_code error;
-            for (auto it = fs::recursive_directory_iterator(start, error); !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
-                if (!it->is_regular_file(error)) continue;
-                const auto spelled = it->path().lexically_relative(content).generic_u8string();
-                std::string relative(spelled.begin(), spelled.end());
+            while (folder.ends_with('/')) folder.pop_back();
+            const auto walk = project::walk_files(project::source_file(*project.project(), {project::Root::content, folder}));
+            for (const auto& u : walk.unread)
+                unread.push_back(mcp::object_value({{"folder", mcp::string_value(folder.empty() || u.path.empty() ? folder + u.path : folder + "/" + u.path)}, {"error", mcp::string_value(u.why)}}));
+            for (const auto& file : walk.files) {
+                const auto relative = folder.empty() ? file.path : folder + "/" + file.path;
                 const auto folded = core::fold_case(relative);
-                if (relative.find(".tmp-") != std::string::npos || folded.ends_with(".import.json5")) continue;
+                if (folded.ends_with(".import.json5")) continue;
                 if (!wanted.empty() && folded.find(wanted) == std::string::npos) continue;
                 const auto view = project.source(relative);
                 using State = project::SourceState::State;
@@ -1078,12 +1077,13 @@ struct Host::Impl {
         std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return core::fold_case(a.first) < core::fold_case(b.first); });
         std::vector<json5::Value> page;
         for (std::size_t i = offset; i < found.size() && page.size() < limit; ++i) page.push_back(std::move(found[i].second));
-        const auto result = mcp::object_value({
+        std::vector<std::pair<std::string, json5::Value>> result{
             {"in", mcp::string_value(where)},
             {"matched", number(static_cast<double>(found.size()))},
             {"files", mcp::array_value(std::move(page))},
-        });
-        return mcp::text_result(json5::write(result, {.strict = true}));
+        };
+        if (!unread.empty()) result.emplace_back("unread", mcp::array_value(std::move(unread)));
+        return mcp::text_result(json5::write(mcp::object_value(std::move(result)), {.strict = true}));
     }
 
     [[nodiscard]] std::string state_json() const {
@@ -2377,7 +2377,7 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->assets.show_moved = [impl = impl_.get()] { impl->moves.show_offers(); };
     impl_->assets.move = [impl = impl_.get()](const std::string& path, const bool folder) { impl->moves.ask(path, folder); };
     // "Where it is used": to the object, chosen and in the view.
-    impl_->assets.show_object = [impl = impl_.get()](const std::string& scene, const std::uint64_t object) {
+    impl_->assets.show_object = [impl = impl_.get()](const project::Source& scene, const std::uint64_t object) {
         const auto key = AssetLinks::scene_of(scene);
         auto& world = impl->objects.world();
         if (!key || !world.active() || !world.find({*key, object})) {
@@ -2524,10 +2524,12 @@ void Host::end_frame(const core::Vfs* vfs) {
     impl.links.update({.work = &impl.project,
                        .world = &impl.objects.world(),
                        .ground = &impl.terrain.tiles(),
+                       .scatter = &impl.fill.field(),
                        .vfs = impl.bridge.vfs ? impl.bridge.vfs() : nullptr});
     impl.moves.update({.work = &impl.project,
                        .world = &impl.objects.world(),
                        .terrain = &impl.terrain,
+                       .fill = &impl.fill,
                        .track = &impl.track,
                        .links = &impl.links,
                        .vfs = impl.bridge.vfs ? impl.bridge.vfs() : nullptr});

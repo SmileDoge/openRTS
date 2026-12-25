@@ -1,13 +1,17 @@
 #include <openrts/project/project.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <sstream>
 
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/project/build.hpp>
+#include <openrts/project/walk.hpp>
 #include <openrts/scene/scene_file.hpp>
 
 #ifdef _WIN32
@@ -48,6 +52,40 @@ std::array<std::pair<const char*, double*>, 7> track_limit_fields(TrackLimits& l
 fs::path Project::output_for(const fs::path& installation) const {
     if (!output.empty()) return output.is_absolute() ? output : root / output;
     return installation / "ROUTES_OPENRTS" / from_utf8(id);
+}
+
+fs::path source_file(const Project& project, const Source& source) {
+    const auto folder = source.root == Root::content   ? project.content()
+                        : source.root == Root::scenes  ? project.scenes()
+                        : source.root == Root::terrain ? project.terrain()
+                        : source.root == Root::scatter ? project.scatter()
+                                                       : project.root;
+    return source.path.empty() ? folder : folder / from_utf8(source.path);
+}
+
+std::string shown_name(const Source& source) {
+    const auto in = [&](const char* folder) { return source.path.empty() ? std::string(folder) : std::string(folder) + "/" + source.path; };
+    switch (source.root) {
+    case Root::content: break;
+    case Root::scenes: return in("Scenes");
+    case Root::terrain: return in("Terrain");
+    case Root::scatter: return in("Scatter");
+    case Root::project: return source.path;
+    }
+    return !source.path.empty() && source_named(source.path) == source ? source.path : in("Content");
+}
+
+Source source_named(const std::string_view shown) {
+    std::string key(shown);
+    for (auto& c : key)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    for (const auto& [root, folder] : {std::pair{Root::content, std::string_view("content")}, std::pair{Root::scenes, std::string_view("scenes")},
+                                       std::pair{Root::terrain, std::string_view("terrain")}, std::pair{Root::scatter, std::string_view("scatter")}}) {
+        if (key == folder) return {root, {}};
+        if (key.starts_with(folder) && key[folder.size()] == '/') return {root, std::string(shown.substr(folder.size() + 1))};
+    }
+    if (key == project_file_name) return {Root::project, std::string(shown)};
+    return {Root::content, std::string(shown)};
 }
 
 bool valid_route_id(const std::string_view id) {
@@ -215,6 +253,46 @@ std::string project_text(const Project& p) {
 bool save_project(const Project& project, std::string& error) {
     if (!write_file_atomically(project.root / project_file_name, project_text(project))) {
         error = utf8(project.root / project_file_name) + ": cannot be written";
+        return false;
+    }
+    return true;
+}
+
+bool rename_drop_folders(const fs::path& root, const std::map<std::string, std::string>& folders, std::string& error) {
+    const auto file = root / project_file_name;
+    auto text = read_whole(file);
+    if (!text) {
+        error = utf8(file) + ": cannot be read";
+        return false;
+    }
+    const auto before = *text;
+    const auto parsed = json5::parse(before);
+    const auto* all = parsed.ok() ? parsed.value->find("drop_folders") : nullptr;
+    if (!all || !all->is_object()) {
+        error = utf8(file) + ": drop_folders: an object expected";
+        return false;
+    }
+    // Where each is written, the last one first: those before it stay in place.
+    std::map<std::size_t, std::pair<std::size_t, std::string>, std::greater<>> places; // begin: end, the new text
+    for (const auto& [kind, folder] : folders) {
+        const auto* value = all->find(kind);
+        std::size_t at = 0;
+        for (int line = 1; value && line < value->line && at != std::string::npos; ++line) at = before.find('\n', at) + 1;
+        for (int column = 1; value && column < value->column && at < before.size(); ++column)
+            do ++at;
+            while (at < before.size() && (static_cast<unsigned char>(before[at]) & 0xC0) == 0x80); // a column per character
+        if (!value || !value->is_string() || at >= before.size() || (before[at] != '"' && before[at] != '\'')) {
+            error = utf8(file) + ": drop_folders: " + kind + ": a folder expected";
+            return false;
+        }
+        std::size_t end = at + 1;
+        while (end < before.size() && before[end] != before[at]) end += before[end] == '\\' ? 2 : 1;
+        places[at] = {(std::min)(end + 1, before.size()), json5::quote(folder)};
+    }
+    for (const auto& [begin, change] : places) text->replace(begin, change.first - begin, change.second);
+    // As the file is still: another program's change is never written over.
+    if (!write_file_atomically(file, *text, [&] { return read_whole(file) == before; })) {
+        error = utf8(file) + ": cannot be written";
         return false;
     }
     return true;

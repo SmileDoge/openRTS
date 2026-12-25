@@ -313,12 +313,12 @@ void build_checks(const fs::path& work) {
     write(content / "TEXTURES" / "b.png.import.json5", "{ max_size: 1 }");
     // A partial build (the hot reload's): that file only.
     write(content / "TEXTURES" / "a.png", formats::encode_png(1, 1, {1, 1, 1, 255}));
-    options.only = {"TEXTURES/a.png"};
+    options.only = {{project::Root::content, "TEXTURES/a.png"}};
     r = project::build_project(p, options);
     check(r.sources.size() == 1 && r.built == 1 && fs::exists(out / "TEXTURES" / "b.png.orc"), "a partial build touches only its file");
     // A folder named: the files in it.
     write(content / "TEXTURES" / "a.png", formats::encode_png(1, 1, {2, 2, 2, 255}));
-    options.only = {"TEXTURES"};
+    options.only = {{project::Root::content, "TEXTURES"}};
     r = project::build_project(p, options);
     // b.png too: its last build failed (the wrong setting), now it is right.
     check(r.sources.size() == 2 && r.built == 2, "a folder named builds its files (" + std::to_string(r.built) + ")");
@@ -384,7 +384,7 @@ void terrain_checks(const fs::path& work) {
           "a terrain tile built, its images not carried: " + r.error + " (" + std::to_string(r.built) + " built, " + std::to_string(r.failed) + " failed" +
               [&] {
                   std::string all;
-                  for (const auto& s : r.sources) all += "; " + s.source + " " + std::to_string(static_cast<int>(s.state)) + " " + s.message;
+                  for (const auto& s : r.sources) all += "; " + project::shown_name(s.source) + " " + std::to_string(static_cast<int>(s.state)) + " " + s.message;
                   return all;
               }() + ")");
     check(fs::exists(out / "notes" / "old.terrain.json5"), "a .terrain.json5 outside Terrain/ carried");
@@ -400,7 +400,7 @@ void terrain_checks(const fs::path& work) {
     // description): the image named, the tile built again.
     tile.heights.assign(tile.heights.size(), 2500);
     write(p.terrain() / "3_-2.height.png", assets::terrain_tile_sources(tile).files.at("3_-2.height.png"));
-    options.only = {"Terrain/3_-2.height.png"};
+    options.only = {{project::Root::terrain, "3_-2.height.png"}};
     r = project::build_project(p, options);
     check(r.built == 1 && r.sources.size() == 1, "a terrain image changed builds its tile (" + std::to_string(r.built) + ")");
     options.only.clear();
@@ -534,6 +534,151 @@ void content_checks(const fs::path& work, const fs::path& rts) {
           "with its .sd's data");
 }
 
+std::string told(const project::BuildReport& r) {
+    std::string all = r.error;
+    for (const auto& s : r.sources) all += "; " + project::shown_name(s.source) + " " + std::to_string(static_cast<int>(s.state)) + " " + s.message;
+    return all;
+}
+
+const project::SourceState* state_of(const project::BuildReport& r, const project::Source& source) {
+    const auto it = std::find_if(r.sources.begin(), r.sources.end(), [&](const auto& s) { return s.source == source; });
+    return it == r.sources.end() ? nullptr : &*it;
+}
+
+// Content's own folders called Scenes, Terrain and Scatter: files like any
+// other, told apart from the project's scenes, ground and planting.
+void own_folders_checks(const fs::path& work) {
+    using project::Root;
+    std::string error;
+    auto p = *project::create_project(work / "own-proj", "Own folders", "Own_folders", error);
+    check(project::write_route_scene(p, error), "its route scene: " + error);
+    const auto c = p.content();
+    write(c / "Scenes" / "readme.txt", "of Content");
+    write(c / "Scenes" / "route.scene.json5", read(p.scenes() / "route.scene.json5"));
+    const std::string trees = "{ format: \"openrts-scatter\", version: 1, tile: [0, 0], models: [\"pine.s\"], instances: [[1,0,0,0,0,0]] }";
+    write(p.scatter() / "0_0.scatter.json5", trees);
+    write(p.scatter() / "notes.txt", "of nobody"); // only the tiles are the build's
+    write(c / "Scatter" / "0_0.scatter.json5", trees);
+    const auto out = work / "own-out" / "Own_folders";
+    project::BuildOptions options{.output = out, .jobs = 2, .version = "test"};
+    auto r = project::build_project(p, options);
+    const auto *planted = state_of(r, {Root::scatter, "0_0.scatter.json5"}), *carried = state_of(r, {Root::content, "Scatter/0_0.scatter.json5"});
+    check(planted && planted->state == project::SourceState::State::built && fs::exists(out / "Scatter" / "0_0.scatter.json5.orc"), "the project's planting is built: " + told(r));
+    check(carried && carried->state == project::SourceState::State::carried && read(out / "Scatter" / "0_0.scatter.json5") == trees && !state_of(r, {Root::scatter, "notes.txt"}),
+          "Content's file of that name is carried as it is: " + told(r));
+    const auto *ours = state_of(r, {Root::scenes, "route.scene.json5"}), *theirs = state_of(r, {Root::content, "Scenes/route.scene.json5"});
+    check(ours && ours->state == project::SourceState::State::built && fs::exists(out / "Scenes" / "route.scene.json5.orc"), "the project's scene is built: " + told(r));
+    check(theirs && theirs->state == project::SourceState::State::failed && r.failed == 1 && theirs->message.find("Scenes/route.scene.json5") != std::string::npos,
+          "a file of Content for the same output fails and says why: " + told(r));
+    check(read(out / "Scenes" / "readme.txt") == "of Content", "another one is carried");
+    const auto db = read(p.library() / "build.db");
+    check(db.find("\"Scenes/route.scene.json5\"") != std::string::npos && db.find("\"Content/Scenes/readme.txt\"") != std::string::npos, "each kept by its own name:\n" + db);
+    options.only = {{Root::content, "Scenes"}};
+    r = project::build_project(p, options);
+    check(r.sources.size() == 2 && !state_of(r, {Root::scenes, "route.scene.json5"}), "that folder of Content alone: " + told(r));
+    options.only.clear();
+    fs::remove(c / "Scenes" / "route.scene.json5");
+    fs::rename(c / "Scenes" / "readme.txt", c / "read me.txt");
+    r = project::build_project(p, options);
+    check(r.ok() && fs::exists(out / "Scenes" / "route.scene.json5.orc") && !fs::exists(out / "Scenes" / "readme.txt"), "gone from Content/Scenes: the project's scene stays: " + told(r));
+    check(r.moved == std::vector<project::MovedOutside>{{"Scenes/readme.txt", {"read me.txt"}}}, "known to have moved");
+}
+
+// A glTF's buffer whose name its uri writes in percents: the model is built
+// again when it changes.
+void buffer_checks(const fs::path& work) {
+    std::string error;
+    const auto p = *project::create_project(work / "bin-proj", "Buffers", "Buffers_route", error);
+    const auto models = p.content() / "Models";
+    write(models / "tent.gltf",
+          R"({ "asset": { "version": "2.0" }, "scene": 0, "scenes": [ { "nodes": [0] } ], "nodes": [ { "mesh": 0 } ],
+  "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0 } } ] } ],
+  "accessors": [ { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 2, 0] } ],
+  "bufferViews": [ { "buffer": 0, "byteLength": 36 } ], "buffers": [ { "byteLength": 36, "uri": "%D0%94%D0%BE%D0%BC%201.bin" } ] })");
+    const auto corners = [&](const float high) {
+        const float xyz[9] = {0, 0, 0, 1, 0, 0, 0, high, 0};
+        write(models / fs::path(u8"Дом 1.bin"), std::string(reinterpret_cast<const char*>(xyz), sizeof xyz));
+    };
+    corners(2.0f);
+    const project::BuildOptions options{.output = work / "bin-out" / "Buffers_route", .jobs = 2, .version = "test"};
+    auto r = project::build_project(p, options);
+    const auto built = read(options.output / "Models" / "tent.gltf.orc");
+    check(r.ok() && !built.empty(), "the tent is built: " + told(r));
+    r = project::build_project(p, options);
+    check(r.built == 0, "and not again: " + told(r));
+    corners(1.5f);
+    r = project::build_project(p, options);
+    const auto* tent = state_of(r, {project::Root::content, "Models/tent.gltf"});
+    check(tent && tent->state == project::SourceState::State::built && read(options.output / "Models" / "tent.gltf.orc") != built, "its buffer changed: built again: " + told(r));
+}
+
+#ifdef _WIN32
+// A source called the same in another case: what was built of it just now is
+// not taken for the old name's and deleted.
+void case_checks(const fs::path& work) {
+    std::string error;
+    const auto p = *project::create_project(work / "case-proj", "Case", "Case_route", error);
+    write(p.content() / "Sounds" / "horn.wav", "horn");
+    write(p.content() / "Sounds" / "bell.wav", "bell");
+    const auto out = work / "case-out" / "Case_route";
+    const project::BuildOptions options{.output = out, .jobs = 2, .version = "test"};
+    (void)project::build_project(p, options);
+    fs::rename(p.content() / "Sounds" / "horn.wav", p.content() / "Sounds" / "Horn.wav");
+    fs::rename(p.content() / "Sounds", p.content() / "SOUNDS");
+    for (int again = 0; again < 2; ++again) {
+        const auto r = project::build_project(p, options);
+        check(r.ok() && r.deleted.empty() && r.moved.empty(), "built under another case: " + told(r) + " deleted " + std::to_string(r.deleted.size()));
+        check(read(out / "SOUNDS" / "Horn.wav") == "horn" && read(out / "SOUNDS" / "bell.wav") == "bell", "both there");
+    }
+    fs::remove(p.content() / "SOUNDS" / "Horn.wav");
+    const auto r = project::build_project(p, options);
+    check(r.deleted.size() == 1 && !fs::exists(out / "SOUNDS" / "Horn.wav") && fs::exists(out / "SOUNDS" / "bell.wav"), "deleted when it is gone");
+}
+
+// A folder Windows does not open by its path: a source that failed; what was
+// built of its files stays, none of them is taken for gone.
+void unread_checks(const fs::path& work) {
+    using project::Root;
+    std::string error;
+    const auto near = work / "deep-near", inside = fs::path("Content") / "Sounds" / std::string(100, 'a');
+    // The same project where that folder's path is 270 letters long.
+    const auto far_name = std::string(270 - fs::absolute(work).native().size() - inside.native().size() - 2, 'p');
+    const auto far_away = work / far_name;
+    {
+        const auto p = *project::create_project(near, "Deep", "Deep_route", error);
+        write(p.root / inside / "one.wav", "one");
+        write(p.root / inside / "two.wav", "two");
+        write(p.content() / "Sounds" / "near.wav", "near");
+        write(p.content() / "Zones" / "last.txt", "last"); // after it by the alphabet
+    }
+    const auto out = work / "deep-out" / "Deep_route";
+    project::BuildOptions options{.output = out, .jobs = 2, .version = "test"};
+    auto r = project::build_project(*project::load_project(near, error), options);
+    check(r.ok() && r.built == 4, "built whole: " + told(r));
+    fs::rename(near, far_away);
+    const auto p = *project::load_project(far_away, error);
+    write(p.content() / "Zones" / "last.txt", "last, changed");
+    const project::Source folder{Root::content, "Sounds/" + std::string(100, 'a')};
+    for (int again = 0; again < 2; ++again) {
+        r = project::build_project(p, options);
+        const auto* state = state_of(r, folder);
+        check(state && state->state == project::SourceState::State::failed && !state->message.empty() && r.failed == 1 && !r.ok(), "the folder is told of: " + told(r));
+        check(r.deleted.empty() && r.moved.empty() && read(out / "Sounds" / std::string(100, 'a') / "one.wav") == "one", "what was built of it stays: " + std::to_string(r.deleted.size()));
+        check(read(out / "Zones" / "last.txt") == "last, changed", "the others are built");
+    }
+    fs::rename(far_away, near);
+    r = project::build_project(*project::load_project(near, error), options);
+    check(r.ok() && r.skipped == 4 && r.built == 0 && r.deleted.empty() && r.moved.empty(), "read again: nothing was forgotten: " + told(r));
+    // A built route that does not read whole is not packed.
+    check(project::pack_built_route(out, error), "packed: " + error);
+    const auto long_out = work / (std::string(270 - fs::absolute(work).native().size() - std::string("/Sounds/").size() - 100 - 1, 'o'));
+    fs::rename(out, long_out);
+    error.clear();
+    check(!project::pack_built_route(long_out, error) && error.find("Sounds") != std::string::npos, "not packed without a folder, and says so: " + error);
+    fs::rename(long_out, out);
+}
+#endif
+
 } // namespace
 
 int main(const int argc, char* argv[]) {
@@ -545,6 +690,12 @@ int main(const int argc, char* argv[]) {
     track_build_checks(work);
     own_route_checks(work);
     terrain_checks(work);
+    own_folders_checks(work);
+    buffer_checks(work);
+#ifdef _WIN32
+    unread_checks(work);
+    case_checks(work);
+#endif
     atomic_checks(work);
     import_settings_checks();
     mount_checks(work);

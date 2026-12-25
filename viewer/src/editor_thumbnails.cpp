@@ -223,11 +223,12 @@ void EditorThumbnails::poll(std::shared_ptr<const core::Vfs> vfs) {
                              return make(*vfs, path);
                          })});
     }
-    // At most `kept`: the longest not asked for go.
+    // At most `kept`: the longest not asked for go, never one in sight now
+    // (those without a picture take the places of others, not of the card).
     if (entries_.size() > kept) {
         std::vector<std::pair<std::uint64_t, std::string>> by_age;
         for (const auto& [path, entry] : entries_)
-            if (!being_made(path)) by_age.emplace_back(entry.asked, path);
+            if (!being_made(path) && entry.asked + 1 < frame_) by_age.emplace_back(entry.asked, path);
         std::sort(by_age.begin(), by_age.end());
         for (std::size_t i = 0; i < by_age.size() && entries_.size() > kept; ++i) {
             auto it = entries_.find(by_age[i].second);

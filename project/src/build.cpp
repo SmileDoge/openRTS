@@ -1,5 +1,7 @@
 #include <openrts/project/build.hpp>
 #include <openrts/project/files.hpp>
+#include <openrts/project/references.hpp>
+#include <openrts/project/walk.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -19,17 +21,20 @@
 #include <openrts/assets/scatter.hpp>
 #include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/texture.hpp>
+#include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/zip_archive.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/shape_description.hpp>
 #include <openrts/formats/shape_file.hpp>
 #include <openrts/track/components.hpp>
+#include <openrts/ui/text.hpp>
 
 namespace openrts::project {
 
 namespace fs = std::filesystem;
 namespace json5 = core::json5;
+using ui::trf;
 
 namespace {
 
@@ -76,8 +81,14 @@ std::optional<core::Hash128> parse_hex(const std::string& text) {
 
 constexpr const char* settings_suffix = ".import.json5";
 
-// What the last build left: per source, its key and outputs (relative to
-// the output folder).
+// A source's place in the built route: Content is the route's folder, the
+// project's scenes, ground and planting go beside what is in it.
+std::string route_name(const Source& source) {
+    return (source.root == Root::scenes ? "Scenes/" : source.root == Root::terrain ? "Terrain/" : source.root == Root::scatter ? "Scatter/" : "") + source.path;
+}
+
+// What the last build left: per source (shown_name), its key and outputs
+// (relative to the output folder).
 struct Entry {
     core::Hash128 key{};
     std::vector<std::string> outputs;
@@ -130,9 +141,9 @@ Database load_database(const fs::path& file) {
         for (const auto& item : files->items) {
             const auto* source = item.find("source");
             const auto* content = item.find("content");
-            const auto parsed = content ? parse_hex(content->string) : std::nullopt;
-            if (!source || !parsed) continue;
-            Gone g{.content = *parsed};
+            const auto bytes = content ? parse_hex(content->string) : std::nullopt;
+            if (!source || !bytes) continue;
+            Gone g{.content = *bytes};
             if (const auto* since = item.find("since")) g.since = static_cast<std::uint32_t>(since->number);
             if (const auto* until = item.find("until")) g.until = static_cast<std::uint32_t>(until->number);
             db.gone[source->string] = g;
@@ -170,15 +181,15 @@ std::vector<MovedOutside> moved_outside(const Database& db) {
     std::map<core::Hash128, std::vector<const std::pair<const std::string, Entry>*>> there;
     if (db.gone.empty()) return {};
     for (const auto& entry : db.entries)
-        if (entry.second.content != core::Hash128{}) there[entry.second.content].push_back(&entry);
+        if (entry.second.content != core::Hash128{} && source_named(entry.first).root == Root::content) there[entry.second.content].push_back(&entry);
     std::vector<MovedOutside> out;
     for (const auto& [source, g] : db.gone) {
         const auto same = there.find(g.content);
         if (same == there.end()) continue;
-        MovedOutside moved{.from = source};
+        MovedOutside moved{.from = source_named(source).path};
         for (const auto* entry : same->second)
-            if (entry->second.since > g.since && lower(utf8(from_utf8(entry->first).extension())) == lower(utf8(from_utf8(source).extension())))
-                moved.to.push_back(entry->first);
+            if (entry->second.since >= g.until && lower(utf8(from_utf8(entry->first).extension())) == lower(utf8(from_utf8(source).extension())))
+                moved.to.push_back(source_named(entry->first).path);
         if (!moved.to.empty()) out.push_back(std::move(moved));
     }
     return out;
@@ -190,7 +201,7 @@ bool forget_gone(const Project& project, const std::vector<std::string>& sources
     const auto file = project.library() / "build.db";
     auto db = load_database(file);
     std::size_t n = 0;
-    for (const auto& s : sources) n += db.gone.erase(s);
+    for (const auto& s : sources) n += db.gone.erase(shown_name({Root::content, s}));
     return n == 0 || write_file_atomically(file, database_text(db));
 }
 
@@ -250,7 +261,7 @@ void limit_texture(formats::AceRgbaImage& image, const std::uint32_t max_size) {
 }
 
 struct Job {
-    std::string source; // relative to Content/, '/'
+    Source source;
     fs::path file;
     Rule rule = Rule::copy;
 };
@@ -325,7 +336,7 @@ std::optional<ImportSettings> parse_import_settings(const std::string_view text,
     return s;
 }
 
-bool write_file_atomically(const fs::path& file, const std::string_view bytes) {
+bool write_file_atomically(const fs::path& file, const std::string_view bytes, const std::function<bool()>& still) {
     std::error_code ec;
     if (file.has_parent_path()) fs::create_directories(file.parent_path(), ec);
     static std::atomic<unsigned> counter{0};
@@ -341,6 +352,10 @@ bool write_file_atomically(const fs::path& file, const std::string_view bytes) {
             fs::remove(temporary, ec);
             return false;
         }
+    }
+    if (still && !still()) {
+        fs::remove(temporary, ec);
+        return false;
     }
     fs::rename(temporary, file, ec);
     if (ec) {
@@ -548,56 +563,72 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
 
     // The sources, and the import settings beside them.
     std::vector<Job> jobs;
-    std::map<std::string, std::string> settings_text; // by the source they belong to (lower case)
-    std::set<std::string> present;
+    std::map<std::string, std::string> settings_text; // by the source of Content they belong to (lower case)
+    std::set<Source> present;
+    std::vector<SourceState> unread; // the folders whose files are not all known, the files whose names do not read
+    std::string track_unread;        // the first folder of Content of them
     // Content/ as the route's folder; Scenes/ under Scenes/ (scenes only),
     // Terrain/ under Terrain/ (its tiles' descriptions: their images are
     // read with them), Scatter/ under Scatter/ (its tiles' instances).
-    for (const auto& [root, prefix] : {std::pair{content, std::string()}, std::pair{project.scenes(), std::string("Scenes/")},
-                                       std::pair{project.terrain(), std::string("Terrain/")},
-                                       std::pair{project.scatter(), std::string("Scatter/")}})
-    for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
-         fs::exists(root) && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
-        const auto relative = prefix + utf8(fs::relative(it->path(), root, ec));
-        if (relative.size() == prefix.size() || relative.find(".tmp-") != std::string::npos) continue;
-        auto rule = rule_for(it->path());
-        if (prefix == "Scenes/" && rule != Rule::scene) continue;
-        if (prefix == "Terrain/" && rule != Rule::terrain) continue;
-        if (prefix == "Scatter/" && rule != Rule::scatter) continue;
-        // A ".terrain.json5" or ".scatter.json5" elsewhere is a file like any other.
-        if (prefix != "Terrain/" && rule == Rule::terrain) rule = Rule::copy;
-        if (prefix != "Scatter/" && rule == Rule::scatter) rule = Rule::copy;
-        if (rule == Rule::settings) {
-            if (auto text = read_file(it->path())) {
-                const auto target = lower(relative.substr(0, relative.size() - std::string(settings_suffix).size()));
-                settings_text[target] = std::move(*text);
-            }
-            continue;
+    for (const auto root : {Root::content, Root::scenes, Root::terrain, Root::scatter}) {
+        auto walk = walk_files(source_file(project, {root, {}}), options.cancel);
+        for (auto& u : walk.unread) {
+            if (root == Root::content && u.folder && track_unread.empty()) track_unread = shown_name({root, u.path}) + ": " + u.why;
+            unread.push_back({.source = {root, std::move(u.path)}, .state = SourceState::State::failed, .message = std::move(u.why)});
         }
-        if (prefix.empty() && track_source(relative)) continue;
-        present.insert(relative);
-        jobs.push_back({relative, it->path(), rule});
+        for (auto& found : walk.files) {
+            const auto& file = found.entry.path();
+            auto rule = rule_for(file);
+            if (root == Root::scenes && rule != Rule::scene) continue;
+            if (root == Root::terrain && rule != Rule::terrain) continue;
+            if (root == Root::scatter && rule != Rule::scatter) continue;
+            // A ".terrain.json5" or ".scatter.json5" elsewhere is a file like any other.
+            if (root != Root::terrain && rule == Rule::terrain) rule = Rule::copy;
+            if (root != Root::scatter && rule == Rule::scatter) rule = Rule::copy;
+            if (rule == Rule::settings) {
+                if (auto text = read_file(file)) {
+                    const auto target = lower(found.path.substr(0, found.path.size() - std::string(settings_suffix).size()));
+                    settings_text[target] = std::move(*text);
+                }
+                continue;
+            }
+            if (root == Root::content && track_source(found.path)) continue;
+            const Source source{root, std::move(found.path)};
+            present.insert(source);
+            jobs.push_back({source, file, rule});
+        }
     }
     std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.source < b.source; });
+    const auto in_unread = [&](const Source& source) {
+        return std::any_of(unread.begin(), unread.end(), [&](const SourceState& u) {
+            return u.source.root == source.root && (u.source.path.empty() || core::fold_case(source.path).starts_with(core::fold_case(u.source.path) + "/"));
+        });
+    };
+    // Its own pieces may be in one: the track stays as it was built.
+    if (!track_unread.empty() && track_inputs && track_inputs->ok()) track_inputs->error = track_unread;
+    // A file of Content where the project's own scene, ground or planting is built:
+    // the project's is.
+    const auto output_name_of = [](const Job& job) { return job.rule == Rule::copy ? route_name(job.source) : route_name(job.source) + ".orc"; };
+    std::map<std::string, const Source*> own_outputs;
+    for (const auto& job : jobs)
+        if (job.source.root != Root::content) own_outputs.emplace(core::fold_case(output_name_of(job)), &job.source);
     // A partial build: these sources only (the others keep their entries).
-    std::set<std::string> only(options.only.begin(), options.only.end());
+    const std::set<Source> only(options.only.begin(), options.only.end());
     std::vector<Job> wanted;
     for (const auto& job : jobs)
         if (only.empty() || only.contains(job.source) || [&] {
                 // A folder named (the watcher tells a folder whose files
                 // changed): everything in it.
-                for (std::string folder = job.source; !folder.empty();) {
-                    const auto slash = folder.rfind('/');
-                    if (slash == std::string::npos) break;
-                    folder.resize(slash);
+                for (auto folder = job.source; !folder.path.empty();) {
+                    const auto slash = folder.path.rfind('/');
+                    folder.path.resize(slash == std::string::npos ? 0 : slash);
                     if (only.contains(folder)) return true;
                 }
                 // A terrain tile's image changed: its tile.
                 if (job.rule == Rule::terrain) {
-                    const auto stem = job.source.substr(0, job.source.size() - std::string(".terrain.json5").size());
+                    const auto stem = job.source.path.substr(0, job.source.path.size() - std::string(".terrain.json5").size());
                     for (const char* suffix : terrain_image_suffixes)
-                        if (only.contains(stem + suffix)) return true;
+                        if (only.contains({job.source.root, stem + suffix})) return true;
                 }
                 return false;
             }())
@@ -609,6 +640,13 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     const auto run = [&](const Job& job) -> Result {
         Result r;
         r.state.source = job.source;
+        const auto in_route = lower(route_name(job.source));
+        const auto output_name = output_name_of(job);
+        if (const auto own = own_outputs.find(core::fold_case(output_name)); job.source.root == Root::content && own != own_outputs.end()) {
+            r.state.state = SourceState::State::failed;
+            r.state.message = trf("%s of the project is built into the same file", shown_name(*own->second).c_str());
+            return r;
+        }
         const auto bytes = read_file(job.file);
         if (!bytes) {
             r.state.state = SourceState::State::failed;
@@ -621,12 +659,12 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         if (!bytes->empty()) r.content = content_hash;
         key.add(content_hash);
         ImportSettings settings;
-        if (const auto s = settings_text.find(lower(job.source)); s != settings_text.end()) {
+        if (const auto s = job.source.root == Root::content ? settings_text.find(lower(job.source.path)) : settings_text.end(); s != settings_text.end()) {
             std::string error;
             const auto parsed = parse_import_settings(s->second, error);
             if (!parsed) {
                 r.state.state = SourceState::State::failed;
-                r.state.message = job.source + settings_suffix + ": " + error;
+                r.state.message = shown_name(job.source) + settings_suffix + ": " + error;
                 return r;
             }
             settings = *parsed;
@@ -641,19 +679,13 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             key.add(std::uint64_t{model_rule_version})
                 .add(std::uint64_t{assets::gltf_importer_version})
                 .add(std::uint64_t{assets::model_container_version});
-            if (model_kind == ".gltf") {
-                if (const auto parsed = json5::parse(*bytes); parsed.ok() && parsed.value->is_object()) {
-                    if (const auto* buffers = parsed.value->find("buffers"); buffers && buffers->is_array()) {
-                        for (const auto& buffer : buffers->items) {
-                            const auto* uri = buffer.find("uri");
-                            if (!uri || !uri->is_string() || uri->string.rfind("data:", 0) == 0) continue;
-                            const auto file = job.file.parent_path() / from_utf8(uri->string);
-                            if (const auto bin = read_file(file)) key.add(core::hash128(*bin));
-                            gltf_files.push_back(lower(utf8(file.lexically_relative(content))));
-                        }
-                    }
+            if (model_kind == ".gltf")
+                for (const auto& used : read_references(job.source, *bytes).references) {
+                    if (!used.what.starts_with("buffers")) continue;
+                    const auto file = job.file.parent_path() / from_utf8(used.text);
+                    if (const auto bin = read_file(file)) key.add(core::hash128(*bin));
+                    gltf_files.push_back(lower(utf8(file.lexically_relative(content))));
                 }
-            }
         } else if (job.rule == Rule::model) {
             key.add(std::uint64_t{model_rule_version})
                 .add(std::uint64_t{assets::msts_shape_importer_version})
@@ -671,8 +703,8 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             key.add(std::uint64_t{scene_rule_version});
             // The track scene: what the track is built with. A tile's: the
             // world objects the track scene stands for.
-            if (track_inputs && lower(job.source) == "scenes/track.scene.json5") key.add(track_inputs->key);
-            else if (track_inputs && lower(job.source).starts_with("scenes/tiles/") && !track_inputs->stood_for.empty()) key.add(track_inputs->key);
+            if (track_inputs && in_route == "scenes/track.scene.json5") key.add(track_inputs->key);
+            else if (track_inputs && in_route.starts_with("scenes/tiles/") && !track_inputs->stood_for.empty()) key.add(track_inputs->key);
         } else if (job.rule == Rule::terrain) {
             key.add(std::uint64_t{terrain_rule_version})
                 .add(std::uint64_t{assets::terrain_importer_version})
@@ -694,9 +726,8 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         }
         key.add(std::uint64_t{assets::container_version});
         r.key = key.digest();
-        const std::string output_name = job.rule == Rule::copy ? job.source : job.source + ".orc";
         const auto output = report.output / from_utf8(output_name);
-        if (const auto old = db.entries.find(job.source);
+        if (const auto old = db.entries.find(shown_name(job.source));
             !options.rebuild && old != db.entries.end() && old->second.key == r.key && old->second.error.empty() && fs::exists(output, ec)) {
             r.state.state = SourceState::State::skipped;
             r.state.outputs = old->second.outputs;
@@ -720,7 +751,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 return r;
             }
             // The images it carries, beside it as built textures.
-            const auto source_folder = job.source.rfind('/') == std::string::npos ? std::string() : job.source.substr(0, job.source.rfind('/') + 1);
+            const auto source_folder = job.source.path.substr(0, job.source.path.rfind('/') + 1);
             for (const auto& image : imported.embedded) {
                 auto texture = assets::import_image(image.bytes, image.extension);
                 if (!texture.ok()) {
@@ -739,7 +770,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 more_outputs.push_back(image_output);
             }
             auto& model = imported.model;
-            model.origin.source = lower(job.source);
+            model.origin.source = in_route;
             model.origin.key = r.key;
             model.origin.dependencies = gltf_files;
             written = assets::write_container(assets::model_container(model));
@@ -779,7 +810,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 }
                 model.origin.dependencies.push_back(lower(utf8(fs::relative(description, content, ec))));
             }
-            model.origin.source = lower(job.source);
+            model.origin.source = in_route;
             model.origin.key = r.key;
             written = assets::write_container(assets::model_container(model));
         } else if (job.rule == Rule::texture) {
@@ -797,7 +828,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 texture.image.bc1.clear();
                 texture.image.blocks.clear();
             }
-            texture.origin.source = lower(job.source);
+            texture.origin.source = in_route;
             texture.origin.key = r.key;
             written = assets::write_container(assets::texture_container(texture));
         } else if (job.rule == Rule::scene) {
@@ -809,9 +840,9 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             }
             // What only the editor reads stays in the project.
             scene::strip_editor_only(*loaded.scene);
-            const bool track_scene = track_inputs && lower(job.source) == "scenes/track.scene.json5";
+            const bool track_scene = track_inputs && in_route == "scenes/track.scene.json5";
             // A tile's TrackObj and Dyntrack the track scene stands for: left out.
-            if (track_inputs && !track_inputs->stood_for.empty() && lower(job.source).starts_with("scenes/tiles/")) {
+            if (track_inputs && !track_inputs->stood_for.empty() && in_route.starts_with("scenes/tiles/")) {
                 std::vector<scene::Object*> gone;
                 for (auto* object : loaded.scene->ordered()) {
                     const auto* msts = object->get<assets::MstsObject>();
@@ -928,7 +959,12 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             if (options.cancel && options.cancel->load()) return;
             const auto i = next.fetch_add(1);
             if (i >= wanted.size()) return;
-            results[i] = run(wanted[i]);
+            try {
+                results[i] = run(wanted[i]);
+            } catch (const std::exception& e) { // this file's fault alone
+                results[i] = {};
+                results[i].state = {.source = wanted[i].source, .state = SourceState::State::failed, .message = e.what()};
+            }
             const auto count = done.fetch_add(1) + 1;
             if (options.progress) {
                 const std::lock_guard lock(progress_mutex);
@@ -954,6 +990,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     for (const auto& [source, entry] : db.entries)
         for (const auto& o : entry.outputs) old_outputs.insert(o);
     for (const auto& r : results) {
+        const auto source = shown_name(r.state.source);
         Entry e;
         e.key = r.key;
         e.outputs = r.state.outputs;
@@ -961,7 +998,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             e.error = r.state.message.empty() ? "failed" : r.state.message;
             ++report.failed;
             // Its old output stays until it builds again.
-            if (const auto old = db.entries.find(r.state.source); old != db.entries.end()) e.outputs = old->second.outputs;
+            if (const auto old = db.entries.find(source); old != db.entries.end()) e.outputs = old->second.outputs;
         } else if (r.state.state == SourceState::State::skipped) {
             ++report.skipped;
         } else {
@@ -969,29 +1006,42 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         }
         e.content = r.content;
         e.since = db.build + 1;
-        if (const auto old = db.entries.find(r.state.source); old != db.entries.end()) e.since = old->second.since;
-        db.entries[r.state.source] = std::move(e);
+        if (const auto old = db.entries.find(source); old != db.entries.end()) e.since = old->second.since;
+        db.entries[source] = std::move(e);
         report.sources.push_back(r.state);
     }
+    std::set<std::string> names_now; // Content's, folded
+    for (const auto& source : present)
+        if (source.root == Root::content) names_now.insert(core::fold_case(source.path));
     for (auto it = db.entries.begin(); it != db.entries.end();) {
-        if (present.contains(it->first)) {
+        const auto source = source_named(it->first);
+        // Not seen, and nobody knows whether it is gone: there as before.
+        if (!present.contains(source) && in_unread(source)) present.insert(source);
+        if (present.contains(source)) {
             ++it;
             continue;
         }
         // Content's alone: a scene or a terrain tile is found by its name.
-        if (it->second.content != core::Hash128{} && !it->first.starts_with("Scenes/") && !it->first.starts_with("Terrain/"))
+        // One called the same in another case is found as before.
+        if (it->second.content != core::Hash128{} && source.root == Root::content && !names_now.contains(core::fold_case(source.path)))
             db.gone[it->first] = {.content = it->second.content, .since = it->second.since, .until = db.build + 1};
         it = db.entries.erase(it);
     }
-    for (const auto& source : present) db.gone.erase(source);
+    report.failed += unread.size();
+    for (auto& u : unread) report.sources.push_back(std::move(u));
+    for (const auto& source : present) db.gone.erase(shown_name(source));
     while (db.gone.size() > most_gone)
         db.gone.erase(std::min_element(db.gone.begin(), db.gone.end(), [](const auto& a, const auto& b) { return a.second.until < b.second.until; }));
     report.moved = moved_outside(db);
     for (const auto& [source, entry] : db.entries)
         for (const auto& o : entry.outputs) kept_outputs.insert(o);
+    std::map<std::string, std::string> kept_folded;
+    for (const auto& o : kept_outputs) kept_folded.emplace(core::fold_case(o), o);
     for (const auto& o : old_outputs) {
         if (kept_outputs.contains(o)) continue;
         const auto file = report.output / from_utf8(o);
+        // The same file under a name of another case, built just now.
+        if (const auto same = kept_folded.find(core::fold_case(o)); same != kept_folded.end() && fs::equivalent(file, report.output / from_utf8(same->second), ec)) continue;
         if (fs::remove(file, ec)) report.deleted.push_back(o);
         // Folders left empty go too.
         for (auto folder = file.parent_path(); folder != report.output && fs::is_directory(folder, ec) && fs::is_empty(folder, ec);
@@ -1017,7 +1067,8 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     m.start_tile_z = project.start_tile_z;
     m.mounts = project.mounts;
     m.converted_from = project.converted_from;
-    for (const auto& source : present) {
+    for (const auto& there : present) {
+        const auto source = route_name(there);
         const auto slash = source.find('/');
         const auto folder = lower(source.substr(0, slash == std::string::npos ? 0 : slash));
         const auto name = source.substr(source.rfind('/') + 1);
@@ -1026,7 +1077,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         if (lower(source).starts_with("scenes/tiles/"))
             if (const auto tile = assets::parse_tile_scene_name(name)) m.tiles.push_back(*tile);
         if (slash == std::string::npos && m.description.empty() && ends_with(lower(source), ".trk"))
-            if (const auto text = read_file(content / from_utf8(source))) m.description = *text;
+            if (const auto text = read_file(source_file(project, there))) m.description = *text;
     }
     // The .trk of the project's own (below) from a build before, no
     // source's output now: gone (made again below if still wanted), so it
@@ -1068,14 +1119,18 @@ bool pack_built_route(const fs::path& built, std::string& error) {
     auto archive = built;
     archive += ".zip";
     core::ZipWriter zip(archive);
-    for (auto it = fs::recursive_directory_iterator(built, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
-        const auto bytes = read_file(it->path());
+    auto walk = walk_files(built);
+    if (!walk.unread.empty()) {
+        error = utf8(built / from_utf8(walk.unread.front().path)) + ": " + walk.unread.front().why;
+        return false;
+    }
+    std::sort(walk.files.begin(), walk.files.end(), [](const WalkedFile& a, const WalkedFile& b) { return a.path < b.path; });
+    for (const auto& [name, entry] : walk.files) {
+        const auto bytes = read_file(entry.path());
         if (!bytes) {
-            error = utf8(it->path()) + ": cannot be read";
+            error = utf8(entry.path()) + ": cannot be read";
             return false;
         }
-        const auto name = utf8(fs::relative(it->path(), built, ec));
         // Built containers are compressed already.
         const auto method = ends_with(lower(name), ".orc") ? core::ZipMethod::stored : core::ZipMethod::zstd;
         if (!zip.add(name, *bytes, {.method = method})) {

@@ -3388,9 +3388,11 @@ for it, in any case and with either slash.
 
 | File | Its references | Looked for in |
 |---|---|---|
-| `.scene.json5` | the model; the track piece; a forest's texture; a post's digits; the route's environments | `SHAPES`, `GLOBAL/SHAPES`, then from `Content`; from `Content`; `TEXTURES`, `GLOBAL/TEXTURES`; `ENVFILES` |
+| `.scene.json5` | the model; the track piece; a forest's texture; the posts' models and digits (the track scene's too); the route's environments | `SHAPES`, `GLOBAL/SHAPES`, then from `Content`; from `Content`; `TEXTURES`, `GLOBAL/TEXTURES`; `ENVFILES` |
 | `.material.json5` | the maps (`base_color`, `orm`, `normal`, ...) | beside the file |
+| a model's `.material.json5` | `match: { image }` too | among the model's own images, by the file name |
 | `.terrain.json5` | the layers' materials; the patches' textures | from `Content`; `TERRTEX` |
+| `.scatter.json5` | the planted models | as a scene's |
 | `.trackpiece.json5` | the model | as a scene's |
 | `.gltf`, `.glb` | the buffers' and images' `uri` | beside the file |
 | `.openrts`, `.rml`, `.rcss` | a screen's document, script, font; pictures and styles | beside the file |
@@ -3404,9 +3406,18 @@ for it, in any case and with either slash.
   `x.s` has `x.sd`, `x.s.openrts`, `x.s.material.json5`; an image its
   `.material.json5` and its variants in `SNOW`, `NIGHT`, `AUTUMN` and the
   other folders; any file its `.import.json5`.
-- Scenes and ground not saved yet are taken as the editor holds them.
+- The scenes' fields that name files are one list (`naming_fields`): a
+  scene is read by it, rewritten by it on the disk and in memory.
+- A file is known by its folder of the project (`Content`, `Scenes`,
+  `Terrain`, `Scatter`) and its path in it: `Content/Scenes` is not the
+  project's `Scenes`.
+- Scenes, ground and planting not saved yet are taken as the editor holds
+  them.
 - Read on a thread of its own; the second time only the files that changed
   (by size and time).
+- A folder that is a link to another place (a junction) is not gone into. A
+  folder that does not read, a file whose name does not, is told of
+  (`References::unread`).
 
 **"Where it is used" and "What it needs"** are at the right of the project
 tab of "Assets", under the chosen file's picture (the "Picture and links"
@@ -3415,14 +3426,17 @@ tick).
   the "The game's files" tab.
 - A click on a scene's object chooses it and brings the Edit camera to it;
   the project's route has to be open.
+- A tile of the planting says how many of the model stand on it.
 - What is neither in the project nor in the game is red.
 
 **MCP:** `asset_used_by`, `asset_needs`.
 
 **Test** `openrts.project_references`: references in every kind of file,
 names with blanks, Cyrillic letters, another case and the other slash; names
-written into a file with every other byte in its place; every asset field of
-the scenes' components known to this list.
+written into a file with every other byte in its place; each field of the
+list rewritten alike in the file and in an open scene; the planting alike in
+its file and in memory, how many of each model; a new text field of a
+scene's component fails the test till it is said whether it names a file.
 
 **Gaps:** a `.s`'s image names not in Latin letters do not read (nor does
 the game read them), "Assets" says so; overlays (`Overlays/`) are
@@ -3444,14 +3458,31 @@ changed meanwhile, the new list is shown and it is decided again.
 
 **What goes with a file** is what belongs to it by its name: `x.s` takes
 its `.sd`, `.openrts` and material; an image its material and its seasons'
-variants; a `.gltf` going to another folder its `.bin` when that is beside
-it and nobody else's. A material shared by two images stays, and that is
-said.
+variants with theirs; a `.gltf` going to another folder its `.bin` when that
+is beside it and nobody else's. A material shared by two images stays, and
+that is said. Said too: a file waiting at the new place that will belong to
+the one moved by its name, and the other way round.
+
+A name of another kind is refused: the extension stays, both of them in
+`x.trackpiece.json5`, `.scene.json5`, `.material.json5`. So are the folders
+`Content/Scenes`, `Content/Terrain`, `Content/Scatter`: the built scenes,
+ground and planting have those names.
+
+**A folder that goes whole** takes with it the project's folder for dropped
+files (`drop_folders` in `project.json5`) when that is it or is in it; a
+file moved out of the folder does not, though it was the last. That one name
+is rewritten, the rest of `project.json5` stays to the letter, with its
+comments and what was changed by hand.
 
 **How the new reference is written:** from the folder it was counted from,
 with the slash it had; `../` only when nothing else leads there. The name
 alone changes, every other byte of the file stays (comments, order,
-blanks).
+blanks). A match in a material follows its image's name in the glTF; a
+`.s` keeps the old name, and so does its material's match.
+
+**Another case alone** (`Models` to `models`) is a move too: the file or
+the folder is called so on the disk. A folder with other files in it keeps
+its spelling when a file goes into it.
 
 **So that nobody's work is lost** (`project/move.hpp`):
 1. First everything is worked out: each file whole, before and after.
@@ -3463,13 +3494,34 @@ blanks).
    files are put back as they were, with a line about it in "Assets". A
    file edited between the two stays as edited, and is named.
 
-Nothing is written outside the project.
+- **Another program.** Each file is read again right before it is replaced:
+  one changed meanwhile is not overwritten, the move is put back and the
+  file named.
+- **Another editor** with the same project: one at a time moves files. The
+  lock (`Library/move.lock`) is held by the system while the program lives,
+  so a closed or fallen one leaves none.
+- **A file another program holds** is waited for (0.3 s). One that still
+  does not open: nothing is moved or taken back, it is named. When a move
+  cut short is put back, the journal waits for it till the next opening.
+- **A folder that does not read whole** (a path longer than 260 characters,
+  no rights), a file whose name does not read (half a letter in it): nothing
+  is moved, it is named. The build counts it as an error in "Assets" and
+  keeps what was built of the folder's files.
+- **Nothing is written outside the project**, through a link (a junction, a
+  symbolic link) in it neither: such a move is refused and the link named.
 
-**Undo** is one step of Ctrl+Z: each file not changed since comes back byte
-for byte, in the others the names alone go back. Scenes and ground not
-saved are renamed in memory: a saved scene stays saved, one not saved stays
-so. When it cannot be undone (another program holds a file) the step stays
-on the undo's list.
+**Undo** is one step of Ctrl+Z, and it takes back what the move did, no
+more: the files, and the references it rewrote, each at its place (the
+object, the field). A reference that had the new name before the move keeps
+it. Each file not changed since comes back byte for byte, in the others the
+names alone go back; a name that cannot be told whose it is stays, and the
+file is named. Scenes, ground and planting not saved are renamed in memory:
+a saved scene stays saved, one not saved stays so. The Ground brush's
+material and the Fill tool's models go with their files too. When it cannot be undone (another
+program holds a file) the step stays on the undo's list. The files' texts
+wait for it in a temporary file in `Library/`, not in memory: a big move
+does not push earlier edits off the list. With no room on the disk the names
+alone go back.
 
 The game shows the new models once the route is built; the build starts by
 itself after a move.
@@ -3494,12 +3546,27 @@ file or a folder in "Assets"); undone with `objects_history`.
 **Tests** `openrts.project_move`, `openrts.editor_asset_move`: a file, a
 folder, an image, a `.gltf` moved; the undo byte for byte; a failure in the
 middle; the program closed after every step of a move, and of putting it
-back; a file another program holds; a scene and ground not saved; a file moved by hand, and two the same.
+back; a file another program holds or changes meanwhile; a second program
+opening the project; links; a folder and a name that do not read; another
+case alone; a match in a material; what is tied by the name alone; a big
+scene's move on the undo's list, the disk refusing its texts; `Content`'s own
+`Scenes` and `project.json5`; the old and the new name both in the
+references before the move, undone and done again; a scene, ground and
+planting not saved, the brushes; a file moved by hand, and two the same.
 
-**Gaps:** files in the ground's trash (`Trash/`) are not rewritten; files
-the game finds by their name and place (`.trk`, `.tdb`, `.w`, `.t`, `.dat`)
-move with a warning; edits in the game's "Model" window not written yet
-when the file moves are written under its old name.
+**Gaps:**
+- files in the ground's trash (`Trash/`) are not rewritten;
+- files the game finds by their name and place (`.trk`, `.tdb`, `.w`, `.t`,
+  `.dat`) move with a warning;
+- edits in the game's "Model" window not written yet when the file moves are
+  written under its old name;
+- objects copied before a move and pasted after it, and the post and
+  crossing models chosen for placing, have the old name;
+- a file made for the new name after the move (`y.s.openrts`) stays there
+  when the move is undone;
+- the window waits while a move is done: some 6 s for a folder of 10 000
+  files in a project of 20 000 files and 1000 scenes, some 9 s for its undo;
+  several times longer when other programs load the PC.
 
 ### Tiles (built 2026-12-25)
 
@@ -3717,13 +3784,10 @@ Still planned:
   rests (10 frames).
 - **Limits:** a stroke plants 100,000 at most (the window and MCP say
   so); a radius of 1–500 m; a density of 0.01–400.
-- **Not yet with the assets' references** ("Asset references", "Moving
-  assets" above): the `Scatter` files are not read for what they name,
-  so a model's "Where it is used" does not list them, and a model moved
-  or renamed keeps its old name in them (its instances are not drawn
-  till the move is undone). Wanted: their kind in
-  `project/src/references.cpp` and their names in memory in
-  `editor/src/asset_move.cpp`.
+- **Tied with the assets' references** ("Asset references", "Moving
+  assets" above): a model's "Where it is used" lists the tiles it is
+  planted on, with how many; a model moved or renamed goes by its new name
+  in them, in the files and in memory, in the brush's mix and the row too.
 - **The streamer** (`renderer/src/route_streamer.cpp`): many changes of
   one tile at once (64 and more) are applied in one pass over its
   objects (a stroke of 20,000 was a pass per instance); changes that
@@ -3991,7 +4055,9 @@ example wanted: Київ — Дніпро (the train 079/080) as a real line.
 - a read-only mode.
 
 **Running calls.** The HTTP thread queues a call; the main thread runs it
-between frames. A capture waits for the next frame drawn.
+between frames. A capture waits for the next frame drawn. A call that ends
+in an exception takes back what it began (a stroke, a preview, an open step);
+what the person holds stays.
 
 **Several clients at once** (the user, 2026-12-05: can several agents
 connect, say ten building one line?). They can now: the server keeps no

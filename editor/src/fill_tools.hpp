@@ -18,6 +18,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -75,6 +76,11 @@ public:
     // The ground changed (the Ground tool's strokes, their undo): what
     // stands on it follows.
     void ground_changed(std::span<const TerrainUpdate> updates);
+
+    // Files of the project moved: the models of the tiles in memory, and of
+    // the brush and the row (null: nobody's file), under their new names, as
+    // TerrainTools::rename_files.
+    void rename_files(const std::function<std::vector<std::optional<std::string>>(const ScatterField::TileKey* tile, const std::vector<project::Reference>& references)>& names);
 
     [[nodiscard]] ScatterField& field() noexcept { return field_; }
     [[nodiscard]] ScatterBrush& brush() noexcept { return brush_; }
@@ -146,5 +152,10 @@ private:
     track::TrackPathIndex track_index_;
     std::uint64_t track_index_seen_ = 0;
 };
+
+// For Endpoint::set_guard: what a tool began and did not end when it threw
+// (a stroke, a preview, a step) is cancelled. What the person has begun
+// before the call stays.
+[[nodiscard]] std::function<void()> cancel_what_begins(World& world, TerrainTools& terrain, FillTools& fill);
 
 } // namespace openrts::editor

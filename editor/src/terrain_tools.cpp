@@ -954,19 +954,17 @@ GroundCover TerrainTools::fallback_cover() {
 }
 
 void TerrainTools::rename_files(
-    const std::function<std::optional<std::string>(const TerrainKey*, project::LookIn, const std::string&)>& name) {
-    const auto ask = [&](const TerrainKey* tile, const project::LookIn look, std::string& text) {
-        if (text.empty()) return;
-        if (auto now = name(tile, look, text)) text = std::move(*now);
-    };
+    const std::function<std::vector<std::optional<std::string>>(const TerrainKey*, const std::vector<project::Reference>&)>& names) {
     for (const auto& key : tiles_.keys()) {
         auto* tile = tiles_.loaded(key.first, key.second);
         if (!tile) continue;
-        for (auto& layer : tile->layers) ask(&key, project::LookIn::content, layer.material);
-        for (auto& shader : tile->patch_shaders)
-            for (auto& texture : shader.textures) ask(&key, project::LookIn::terrain_textures, texture);
+        const auto references = project::ground_references({}, *tile).references;
+        project::rename_in_ground(*tile, project::names_by_place(references, names(&key, references)));
     }
-    ask(nullptr, project::LookIn::content, brush_.layer.material);
+    if (auto& material = brush_.layer.material; !material.empty()) {
+        const auto now = names(nullptr, {{.text = material, .look = project::LookIn::content, .what = "new_ground.material"}});
+        if (now.size() == 1 && now.front()) material = *now.front();
+    }
     usual_ground_.reset();
 }
 

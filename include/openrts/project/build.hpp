@@ -16,7 +16,8 @@
 // outputs are as the last build left them (Library/build.db) is skipped.
 // The files are built in parallel, each written atomically; the outputs of
 // sources that are gone are deleted; the manifest (route.orc) is written
-// last.
+// last. A folder that could not be read whole is a source that failed: what
+// was built of its files stays, and none of them counts as gone.
 //
 // The track (docs/editor.md stage 4, part 6): with a track scene
 // (Scenes/track.scene.json5) the route's <route>.tdb and tsection.dat are
@@ -92,10 +93,9 @@ struct BuildOptions {
     std::filesystem::path output;       // overrides the project's
     unsigned jobs = 0;                  // 0: the processor's threads
     std::string version;                // openRTS's, in the manifest
-    // Builds only these sources (relative to Content/, '/'; a folder: the
-    // files in it), then the manifest; empty: every file (the hot
-    // reload's partial build).
-    std::vector<std::string> only;
+    // Builds only these sources (a folder: the files in it), then the
+    // manifest; empty: every file (the hot reload's partial build).
+    std::vector<Source> only;
     // Builds `only`'s sources even when nothing changed ("Import again").
     bool rebuild = false;
     // Added to every key (tests: a new importer version).
@@ -106,7 +106,7 @@ struct BuildOptions {
 
 // A source's state after a build.
 struct SourceState {
-    std::string source; // relative to Content/
+    Source source; // a folder: it could not be read whole
     enum class State : std::uint8_t { built, skipped, failed, carried } state = State::built;
     std::string message; // a failure's
     std::vector<std::string> outputs;
@@ -116,7 +116,7 @@ struct SourceState {
 // appeared since: it was moved or renamed outside the editor (to one of
 // them). Known by the fingerprints in Library/build.db.
 struct MovedOutside {
-    std::string from;
+    std::string from; // both in Content
     std::vector<std::string> to; // several: nobody knows which
     bool operator==(const MovedOutside&) const = default;
 };
@@ -178,7 +178,8 @@ struct RouteManifest {
 // ROUTES/<id> as the folder is; false with `error`.
 bool pack_built_route(const std::filesystem::path& built, std::string& error);
 
-// Writes `bytes` to `file` through a temporary file and a rename.
-bool write_file_atomically(const std::filesystem::path& file, std::string_view bytes);
+// Writes `bytes` to `file` through a temporary file and a rename. `still`
+// is asked right before the rename: false leaves the file as it is.
+bool write_file_atomically(const std::filesystem::path& file, std::string_view bytes, const std::function<bool()>& still = {});
 
 } // namespace openrts::project

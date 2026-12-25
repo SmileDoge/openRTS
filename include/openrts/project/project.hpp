@@ -94,6 +94,26 @@ struct Project {
     [[nodiscard]] std::filesystem::path output_for(const std::filesystem::path& installation) const;
 };
 
+// The project's folder a source is in. Told apart from the source's path:
+// Content may have a folder Scenes or a file project.json5 of its own, and
+// they are not the project's.
+enum class Root : std::uint8_t { content, scenes, terrain, scatter, project };
+
+// A source file of the project (or a folder of them).
+struct Source {
+    Root root = Root::content;
+    std::string path; // from that folder, '/' ("SHAPES/box.s"); the project's own file: "project.json5"
+    auto operator<=>(const Source&) const = default;
+};
+// Where it is on the disk.
+[[nodiscard]] std::filesystem::path source_file(const Project& project, const Source& source);
+// As it is told to a person: Content's by its path in it, "Scenes/...",
+// "Terrain/...", "Scatter/...", "project.json5"; Content's own that would read
+// as one of those with "Content/" before it.
+[[nodiscard]] std::string shown_name(const Source& source);
+// The other way round. A name no source has is Content's.
+[[nodiscard]] Source source_named(std::string_view shown);
+
 // A route id: letters, digits, '_', '-' and '.', not starting with a dot.
 [[nodiscard]] bool valid_route_id(std::string_view id);
 
@@ -104,6 +124,10 @@ struct Project {
 [[nodiscard]] std::string project_text(const Project& project);
 // Writes project.json5 (atomically); false with `error`.
 bool save_project(const Project& project, std::string& error);
+// The drop folders of these kinds under other names, in project.json5 alone
+// where they are written: the rest of the file stays to the letter, with its
+// comments and what was changed by hand. False with `error`: nothing written.
+bool rename_drop_folders(const std::filesystem::path& root, const std::map<std::string, std::string>& folders, std::string& error);
 // A new project in `folder` (made when missing, it must hold no
 // project.json5): its folders and project.json5.
 [[nodiscard]] std::optional<Project> create_project(const std::filesystem::path& folder, const std::string& name, const std::string& id,

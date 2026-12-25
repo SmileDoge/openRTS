@@ -3,7 +3,7 @@
 // Moving and renaming the project's files in the editor (docs/editor.md,
 // "Moving assets"): the change worked out on a thread of its own
 // (project/move.hpp), shown whole before anything is written, done with
-// the scenes and the ground the editor holds, one step of the undo. The
+// the scenes, the ground and the planting the editor holds, one step of the undo. The
 // Assets window's menu opens its dialog, MCP's asset_move does the same.
 
 #include "asset_links.hpp"
@@ -20,12 +20,12 @@
 #include <optional>
 #include <string>
 #include <thread>
-#include <tuple>
 #include <utility>
 #include <vector>
 
 namespace openrts::editor {
 
+class FillTools;
 class TerrainTools;
 class TrackTools;
 
@@ -35,6 +35,7 @@ public:
         ProjectWork* work = nullptr;
         World* world = nullptr;
         TerrainTools* terrain = nullptr;
+        FillTools* fill = nullptr;
         TrackTools* track = nullptr;
         AssetLinks* links = nullptr;
         std::shared_ptr<const core::Vfs> vfs;
@@ -88,14 +89,17 @@ public:
     void add_tools(mcp::Endpoint& endpoint);
 
 private:
-    // The names as they were written in memory: a step taken back returns
-    // them to the letter. By the file, the object, where it is looked for,
-    // the name now.
-    using Written = std::map<std::tuple<std::string, std::uint64_t, int, std::string>, std::string>;
     struct Step {
         std::filesystem::path root; // the project's
+        // What was done last, with the places of the names it changed: the
+        // way back. The files held in memory otherwise than on the disk have
+        // theirs beside them (FileChange::held). The files' texts are on the
+        // disk between two takings back.
         project::MovePlan done;
-        Written written;
+        std::vector<project::FileMove> asked; // as it was asked to go: a folder by its own name
+        project::MoveTexts texts;
+        std::vector<project::NamePlace> brush; // the ground brush's material
+        std::vector<project::NamePlace> fill;  // the scatter brush's and the row's models
     };
     struct Job {
         Request request;
@@ -111,14 +115,20 @@ private:
         std::optional<Preview> preview;
         Request request;    // the preview's
         std::string error;  // of doing it
+        int moving = 0;     // frames till it is done: the window says so first
     };
 
     [[nodiscard]] project::MoveOptions options() const;
     [[nodiscard]] std::string why_busy() const;
     [[nodiscard]] Preview with_unsaved(project::MovePlan plan) const;
-    // What the editor holds in memory given its new names.
-    [[nodiscard]] Written carry(const project::MovePlan& plan, const Written& before);
-    void after(const project::MovePlan& plan);
+    // What the editor holds in memory called as the files are now, after
+    // step.done: for the first time by its names, their places noted in it;
+    // `undone`, the plan step.done took back: by its places alone.
+    void carry(Step& step, const project::MovePlan* undone);
+    // The step done, waiting on the undo's list: what it needs alone stays
+    // in memory.
+    void rest(Step& step);
+    void after(const Step& step);
     bool take_back(Step& step);
     void preview_ui(const Preview& preview);
     void look_for_offers();
@@ -138,11 +148,13 @@ private:
     Request offers_request_;      // what their preview is of
     std::optional<Preview> offers_preview_;
     std::string offers_error_;
+    int offers_moving_ = 0;       // as Dialog::moving
     std::uint64_t version_ = 0;
     std::string shown_;
     // The game keeps its placements till these are built.
     std::vector<core::VirtualPath> awaited_;
     double held_since_ = 0.0;
+    std::uint64_t held_builds_ = 0; // ProjectWork::builds() then, or at the last build looked at
 };
 
 } // namespace openrts::editor

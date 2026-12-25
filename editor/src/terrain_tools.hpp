@@ -133,6 +133,8 @@ public:
     bool press(const BrushSettings& brush, const RoutePoint& at);
     void drag(const RoutePoint& at, double seconds);
     void release();
+    // Dropped: the ground as it was before it.
+    void cancel_stroke();
     // A whole stroke along route points (MCP, the tests): one step of the
     // undo named `name`.
     StrokeResult stroke(const BrushSettings& brush, std::span<const RoutePoint> points, bool keep_objects, const std::string& name);
@@ -218,8 +220,9 @@ public:
     // Files of the project moved (docs/editor.md, "Moving assets"): the
     // materials and textures of the tiles in memory and of the brush under
     // their new names, a tile that was saved staying so (its file was
-    // rewritten the same way). `name` gets the tile's file (null: the brush).
-    void rename_files(const std::function<std::optional<std::string>(const TerrainKey* tile, project::LookIn look, const std::string& text)>& name);
+    // rewritten the same way). `names`: the new name of each of a tile's
+    // references (nullopt: it stays); null: the brush's.
+    void rename_files(const std::function<std::vector<std::optional<std::string>>(const TerrainKey* tile, const std::vector<project::Reference>& references)>& names);
     [[nodiscard]] BrushSettings& brush() noexcept { return brush_; }
     bool keep_objects = true;
     // "Add ground": the new ground's height where no ground is beside it (a
@@ -328,7 +331,6 @@ private:
     StrokeResult finish(std::unique_ptr<TerrainEdit> edit, bool keep_objects, const std::string& name);
     void apply_patches(const std::vector<std::string>& patches);
     void end_stroke();
-    void cancel_stroke();
     void brush_settings_ui();
     void import_ui();
     [[nodiscard]] std::string tile_line();

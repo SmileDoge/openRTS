@@ -10,6 +10,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -28,6 +29,17 @@ std::string utf8(const fs::path& path) {
 }
 
 fs::path from_utf8(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); }
+
+// What a watcher tells of (on its own thread); "" a name that is no text:
+// the build of everything says which file it is.
+std::string watched_name(const core::detail::WatchEvent& event) {
+    if (event.overflow) return {};
+    try {
+        return utf8(event.relative);
+    } catch (const std::exception&) {
+        return {};
+    }
+}
 
 std::string lower(std::string s) {
     for (auto& c : s)
@@ -221,11 +233,32 @@ bool ProjectWork::set_new_ground(const project::NewGround& ground, std::string& 
     return true;
 }
 
-void ProjectWork::files_moved() {
+void ProjectWork::files_moved(const std::vector<project::FileMove>& asked) {
     if (!project_) return;
     std::string error;
-    if (const auto now = project::load_project(project_->root, error)) project_->new_ground = now->new_ground;
+    if (const auto now = project::load_project(project_->root, error)) {
+        project_->new_ground = now->new_ground;
+        project_->drop_folders = now->drop_folders;
+    }
     ++files_version_;
+    std::map<std::string, std::string> changed;
+    for (const auto& [kind, folder] : project_->drop_folders) {
+        static const std::string content = "Content/";
+        std::error_code ec;
+        if (!folder.starts_with(content) || fs::exists(project_->root / from_utf8(folder), ec)) continue;
+        const auto name = folder.substr(content.size());
+        for (const auto& m : asked) {
+            if (m.from.empty() || !core::fold_case(name + "/").starts_with(core::fold_case(m.from) + "/")) continue;
+            // As many folders of it as were asked for go, the ones in them stay as they are written.
+            std::size_t at = 0;
+            for (auto deep = std::count(m.from.begin(), m.from.end(), '/') + 1; deep > 0 && at != std::string::npos; --deep) at = name.find('/', at ? at + 1 : 0);
+            changed[kind] = content + m.to + (at == std::string::npos ? std::string() : name.substr(at));
+        }
+    }
+    if (changed.empty()) return;
+    if (project::rename_drop_folders(project_->root, changed, error))
+        for (auto& [kind, folder] : changed) project_->drop_folders[kind] = std::move(folder);
+    else say(error);
 }
 
 bool ProjectWork::set_start_tile(const std::int32_t tile_x, const std::int32_t tile_z, std::string& error) {
@@ -257,7 +290,9 @@ void ProjectWork::close() {
     states_.clear();
     stale_.clear();
     changed_.clear();
+    all_changed_ = false;
     pending_.clear();
+    all_pending_ = false;
 }
 
 void ProjectWork::watch() {
@@ -268,15 +303,14 @@ void ProjectWork::watch() {
         [this](const core::detail::WatchEvent& event) {
             ++files_version_;
             const std::lock_guard lock(mutex_);
-            if (event.overflow) {
-                changed_.insert({}); // everything
+            if (auto relative = watched_name(event); relative.empty()) {
+                all_changed_ = true;
             } else {
-                auto relative = utf8(event.relative);
                 if (relative.find(".tmp-") != std::string::npos) return;
                 // Import settings count as their source's.
                 if (lower(relative).ends_with(".import.json5")) relative.resize(relative.size() - 13);
-                changed_.insert(relative);
-                stale_.insert(relative);
+                changed_.insert({project::Root::content, relative});
+                stale_.insert({project::Root::content, relative});
             }
             last_change_ = std::chrono::steady_clock::now();
         },
@@ -291,23 +325,22 @@ void ProjectWork::watch() {
         [this](const core::detail::WatchEvent& event) {
             ++files_version_;
             const std::lock_guard lock(mutex_);
-            if (event.overflow) {
-                changed_.insert({});
+            if (const auto relative = watched_name(event); relative.empty()) {
+                all_changed_ = true;
             } else {
-                const auto relative = "Terrain/" + utf8(event.relative);
                 if (relative.find(".tmp-") != std::string::npos) return;
-                changed_.insert(relative);
+                changed_.insert({project::Root::terrain, relative});
             }
             last_change_ = std::chrono::steady_clock::now();
         },
         error);
 }
 
-void ProjectWork::build(std::vector<std::string> only, const bool rebuild) {
+void ProjectWork::build(std::vector<project::Source> only, const bool rebuild) {
     if (!project_) return;
     if (running_) {
         const std::lock_guard lock(mutex_);
-        if (only.empty()) pending_ = {""};
+        if (only.empty()) all_pending_ = true;
         else pending_.insert(pending_.end(), only.begin(), only.end());
         return;
     }
@@ -322,7 +355,12 @@ void ProjectWork::build(std::vector<std::string> only, const bool rebuild) {
         total_ = total;
     };
     thread_ = std::jthread([this, project = *project_, options] {
-        auto report = project::build_project(project, options);
+        project::BuildReport report;
+        try {
+            report = project::build_project(project, options);
+        } catch (const std::exception& e) {
+            report.error = e.what();
+        }
         const std::lock_guard lock(mutex_);
         finished_ = std::move(report);
         running_ = false;
@@ -345,7 +383,12 @@ void ProjectWork::convert(const std::string& route, const fs::path& folder, cons
         total_ = total;
     };
     thread_ = std::jthread([this, options] {
-        const auto report = route_convert::convert_route(options);
+        auto report = route_convert::Report{};
+        try {
+            report = route_convert::convert_route(options);
+        } catch (const std::exception& e) {
+            report.error = e.what();
+        }
         const std::lock_guard lock(mutex_);
         converted_ = Converted{options.project,          report.error,         report.tiles,
                                report.objects,           report.copied,        report.carried_tiles,
@@ -445,7 +488,8 @@ void ProjectWork::update() {
         }
     }
     std::optional<project::BuildReport> finished;
-    std::vector<std::string> next;
+    std::vector<project::Source> next;
+    bool next_all = false;
     {
         const std::lock_guard lock(mutex_);
         finished = std::exchange(finished_, std::nullopt);
@@ -460,18 +504,17 @@ void ProjectWork::update() {
                 states_[s.source] = s;
                 stale_.erase(s.source);
             }
-            for (const auto& d : finished->deleted) states_.erase(d);
+            for (const auto& d : finished->deleted) states_.erase({project::Root::content, d});
             // What the watcher named that is no file to build (a folder, a
             // file gone) is not "changed" any more.
             std::error_code ec;
-            const auto content = project_->content();
             for (auto it = stale_.begin(); it != stale_.end();) {
-                if (!fs::is_regular_file(content / from_utf8(*it), ec)) it = stale_.erase(it);
+                if (!fs::is_regular_file(project::source_file(*project_, *it), ec)) it = stale_.erase(it);
                 else ++it;
             }
         }
         for (const auto& s : finished->sources)
-            if (s.state == project::SourceState::State::failed) say(trf("build: %s: %s", s.source.c_str(), s.message.c_str()));
+            if (s.state == project::SourceState::State::failed) say(trf("build: %s: %s", project::shown_name(s.source).c_str(), s.message.c_str()));
         if (finished->error.empty())
             say(trf("build: %zu built, %zu unchanged, %zu failed, %zu deleted", finished->built, finished->skipped, finished->failed,
                     finished->deleted.size()));
@@ -479,24 +522,24 @@ void ProjectWork::update() {
         const std::lock_guard lock(mutex_);
         report_ = std::move(finished);
         next = std::exchange(pending_, {});
+        next_all = std::exchange(all_pending_, false);
     }
-    if (!next.empty() && !running_) {
-        if (std::find(next.begin(), next.end(), std::string{}) != next.end()) build();
-        else build(next);
+    if ((next_all || !next.empty()) && !running_) {
+        if (next_all) next.clear();
+        build(std::move(next));
         return;
     }
     // The hot reload: what changed, once it settled (300 ms, as the VFS's).
     if (!auto_build || running_ || !project_) return;
-    std::vector<std::string> changed;
+    std::vector<project::Source> changed; // none: every one
     {
         const std::lock_guard lock(mutex_);
-        if (changed_.empty() || std::chrono::steady_clock::now() - last_change_ < std::chrono::milliseconds(300)) return;
-        const bool all = changed_.contains(std::string{});
-        if (!all) changed.assign(changed_.begin(), changed_.end());
+        if ((changed_.empty() && !all_changed_) || std::chrono::steady_clock::now() - last_change_ < std::chrono::milliseconds(300)) return;
+        if (!all_changed_) changed.assign(changed_.begin(), changed_.end());
         changed_.clear();
-        if (all) changed.clear();
+        all_changed_ = false;
     }
-    build(changed);
+    build(std::move(changed));
 }
 
 std::string ProjectWork::status() const {
@@ -522,12 +565,13 @@ std::string ProjectWork::status() const {
 ProjectWork::SourceView ProjectWork::source(const std::string& relative) const {
     SourceView view;
     const std::lock_guard lock(mutex_);
-    if (const auto it = states_.find(relative); it != states_.end()) {
+    const project::Source source{project::Root::content, relative};
+    if (const auto it = states_.find(source); it != states_.end()) {
         view.known = true;
         view.state = it->second.state;
         view.message = it->second.message;
     }
-    view.stale = stale_.contains(relative);
+    view.stale = stale_.contains(source);
     return view;
 }
 
@@ -632,11 +676,11 @@ void ProjectWork::draw_dialogs() {
     waiting_.pop_front();
     for (const auto& m : result.missing) say(trf("dropped: missing beside it: %s", m.c_str()));
     for (const auto& e : result.errors) say(trf("dropped: %s", e.c_str()));
-    std::vector<std::string> sources;
+    std::vector<project::Source> sources;
     const auto content = project_->content();
     for (const auto& copied : result.copied) {
         const auto relative = fs::relative(copied, content, ec);
-        if (!ec && !relative.empty() && *relative.begin() != "..") sources.push_back(utf8(relative));
+        if (!ec && !relative.empty() && *relative.begin() != "..") sources.push_back({project::Root::content, utf8(relative)});
     }
     say(trf("dropped: %zu files copied into %s", result.copied.size(), utf8(fs::relative(front.folder, project_->root, ec)).c_str()));
     if (!sources.empty()) build(sources);

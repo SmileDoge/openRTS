@@ -1451,7 +1451,7 @@ add_test(NAME openrts.project_references COMMAND openrts_project_references_test
 # Moving files with the references to them (docs/editor.md, "Moving assets").
 add_executable(openrts_project_move_test project_move_test.cpp)
 openrts_configure_target(openrts_project_move_test)
-target_link_libraries(openrts_project_move_test PRIVATE openrts_project openrts_scene openrts_text)
+target_link_libraries(openrts_project_move_test PRIVATE openrts_project openrts_track openrts_scene openrts_text)
 add_test(NAME openrts.project_move COMMAND openrts_project_move_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.project_build COMMAND openrts_project_build_test "${OPENRTS_TEST_ROOT}")

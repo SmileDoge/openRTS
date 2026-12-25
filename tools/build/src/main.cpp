@@ -137,7 +137,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     for (const auto& s : report.sources)
-        if (s.state == openrts::project::SourceState::State::failed) std::cerr << "failed: " << s.source << ": " << s.message << "\n";
+        if (s.state == openrts::project::SourceState::State::failed) std::cerr << "failed: " << openrts::project::shown_name(s.source) << ": " << s.message << "\n";
     std::cout << utf8(report.output) << ": " << report.built << " built, " << report.skipped << " unchanged, " << report.failed << " failed, "
               << report.deleted.size() << " deleted\n";
     if (pack) {

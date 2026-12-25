@@ -3,7 +3,7 @@
 // The open project's references for the editor (docs/editor.md, "Asset
 // references"): read on a thread of its own when somebody asks for them and
 // the files or the live world changed since (project/references.hpp), the
-// scenes and the ground not saved yet as the editor holds them. The Assets
+// scenes, the ground and the planting not saved yet as the editor holds them. The Assets
 // window shows them, MCP's asset_used_by and asset_needs give them.
 
 #include <openrts/core/vfs.hpp>
@@ -25,6 +25,7 @@
 namespace openrts::editor {
 
 class ProjectWork;
+class ScatterField;
 class TerrainTiles;
 
 class AssetLinks {
@@ -35,6 +36,7 @@ public:
         ProjectWork* work = nullptr;
         World* world = nullptr;
         TerrainTiles* ground = nullptr;
+        ScatterField* scatter = nullptr;
         std::shared_ptr<const core::Vfs> vfs; // the installation's files
     };
 
@@ -50,13 +52,18 @@ public:
     // `then` once with the references as they are now (null: no project).
     void when_ready(std::function<void(const Links&)> then);
 
-    // What the editor holds changed and not saved: its scenes and ground.
+    // What the editor holds changed and not saved: its scenes, ground and
+    // planting.
     [[nodiscard]] static std::vector<project::FileReferences> unsaved(const Frame& frame);
     // Whether the installation has a file: by its VFS, else on the disk.
     [[nodiscard]] static project::ContentFiles::InGame in_game(std::shared_ptr<const core::Vfs> vfs, std::filesystem::path root);
 
-    // The scene of a source's name ("Scenes/tiles/<x>_<z>.scene.json5").
-    [[nodiscard]] static std::optional<SceneKey> scene_of(std::string_view source);
+    // The scene of a source (Scenes/tiles/<x>_<z>.scene.json5), and the
+    // other way round; a ground tile's source, a planting tile's.
+    [[nodiscard]] static std::optional<SceneKey> scene_of(const project::Source& source);
+    [[nodiscard]] static project::Source source_of(const World& world, const SceneKey& scene);
+    [[nodiscard]] static project::Source source_of(std::int32_t tile_x, std::int32_t tile_z);
+    [[nodiscard]] static project::Source scatter_source_of(std::int32_t tile_x, std::int32_t tile_z);
 
     // asset_used_by, asset_needs.
     void add_tools(mcp::Endpoint& endpoint);
@@ -71,6 +78,7 @@ private:
     std::jthread thread_;
     std::atomic<bool> done_{false}, cancel_{false};
     Links finished_;
+    std::string failed_; // why there is none
     bool wanted_ = false;
     double settle_ = 0.0; // when a changed state was first seen
     std::string settling_;

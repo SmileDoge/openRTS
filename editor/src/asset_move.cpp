@@ -1,5 +1,6 @@
 #include "asset_move.hpp"
 
+#include "fill_tools.hpp"
 #include "project_work.hpp"
 #include "terrain_tools.hpp"
 #include "track_tools.hpp"
@@ -16,6 +17,9 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <exception>
+#include <set>
+#include <tuple>
 
 namespace openrts::editor {
 
@@ -34,8 +38,32 @@ std::string utf8(const std::filesystem::path& path) {
     return std::string(text.begin(), text.end());
 }
 
-std::string file_of_tile(const TerrainKey& key) {
-    return "Terrain/" + std::to_string(key.first) + "_" + std::to_string(key.second) + ".terrain.json5";
+// A file by its name: the disk may have its folders in another case than the
+// editor writes them (Scenes/Tiles).
+bool same_file(const project::Source& a, const project::Source& b) { return a.root == b.root && core::fold_case(a.path) == core::fold_case(b.path); }
+
+project::FileChange* change_of(project::MovePlan& plan, const project::Source& file) {
+    const auto it = std::find_if(plan.changes.begin(), plan.changes.end(), [&](const auto& c) { return same_file(c.file, file); });
+    return it == plan.changes.end() ? nullptr : &*it;
+}
+
+using Names = std::vector<std::optional<std::string>>;
+
+// What a file on the disk did to its references, for one in memory with the
+// same references; nullopt: it has others (changed and not saved).
+std::optional<Names> as_on_disk(const project::FileChange& change, const std::vector<project::Reference>& held) {
+    using Place = std::tuple<std::uint64_t, std::string, std::uint32_t>;
+    const auto before = project::read_references(change.file, change.before), after = project::read_references(change.file, change.after);
+    if (!before.error.empty() || !after.error.empty() || before.references.size() != held.size() || after.references.size() != held.size()) return std::nullopt;
+    std::map<Place, std::size_t> at;
+    for (std::size_t i = 0; i < before.references.size(); ++i) at[{before.references[i].object, before.references[i].what, before.references[i].nth}] = i;
+    Names out(held.size());
+    for (std::size_t i = 0; i < held.size(); ++i) {
+        const auto it = at.find({held[i].object, held[i].what, held[i].nth});
+        if (it == at.end() || before.references[it->second].text != held[i].text) return std::nullopt;
+        if (const auto& now = after.references[it->second].text; now != held[i].text) out[i] = now;
+    }
+    return out;
 }
 
 std::size_t references_of(const project::MovePlan& plan) {
@@ -45,9 +73,9 @@ std::size_t references_of(const project::MovePlan& plan) {
 }
 
 // The same change: the files that go, every file rewritten to the letter,
-// the references left.
+// the references left, the files not known.
 bool same_change(const project::MovePlan& a, const project::MovePlan& b) {
-    if (a.files != b.files || a.changes.size() != b.changes.size() || a.left.size() != b.left.size()) return false;
+    if (a.files != b.files || a.changes.size() != b.changes.size() || a.left.size() != b.left.size() || a.unread != b.unread) return false;
     for (std::size_t i = 0; i < a.changes.size(); ++i)
         if (a.changes[i].file != b.changes[i].file || a.changes[i].before != b.changes[i].before || a.changes[i].after != b.changes[i].after) return false;
     for (std::size_t i = 0; i < a.left.size(); ++i)
@@ -90,11 +118,12 @@ std::string AssetMoves::why_busy() const {
 AssetMoves::Preview AssetMoves::with_unsaved(project::MovePlan plan) const {
     Preview out;
     if (plan.ok())
-        for (const auto& file : AssetLinks::unsaved({.work = frame_.work, .world = frame_.world, .ground = frame_.terrain ? &frame_.terrain->tiles() : nullptr})) {
+        for (const auto& file : AssetLinks::unsaved({.work = frame_.work, .world = frame_.world, .ground = frame_.terrain ? &frame_.terrain->tiles() : nullptr,
+                                                     .scatter = frame_.fill ? &frame_.fill->field() : nullptr})) {
             std::size_t n = 0;
             for (const auto& r : file.references)
-                if (plan.names(file.file, r.look, r.text)) ++n;
-            if (n > 0) out.unsaved.emplace_back(file.file, n);
+                if (r.what != project::kept_block_name && plan.names(file.file, r.look, r.text)) ++n;
+            if (n > 0) out.unsaved.emplace_back(project::shown_name(file.file), n);
         }
     out.plan = std::move(plan);
     return out;
@@ -118,7 +147,7 @@ void AssetMoves::update(const Frame& frame) {
             jobs_.pop_front();
             if (!links || !frame_.work || !frame_.work->project()) {
                 Preview none;
-                none.plan.error = tr("no project is open");
+                none.plan.error = frame_.work && frame_.work->project() ? tr("the project's files could not be read") : tr("no project is open");
                 job.then(std::move(none));
                 return;
             }
@@ -128,7 +157,12 @@ void AssetMoves::update(const Frame& frame) {
                 const core::LoadSlot load_slot;
                 how.known = links.get();
                 how.files_there = request.files_there;
-                finished_ = project::plan_move(project, request.moves, how);
+                try {
+                    finished_ = project::plan_move(project, request.moves, how);
+                } catch (const std::exception& e) {
+                    finished_ = {};
+                    finished_.error = e.what();
+                }
                 done_ = true;
             });
         });
@@ -140,7 +174,18 @@ void AssetMoves::update(const Frame& frame) {
         const auto held = seconds_now() - held_since_;
         if (route && !frame_.work->building())
             std::erase_if(awaited_, [&](const core::VirtualPath& p) { return assets::exists(*frame_.vfs, p); });
-        // Not built (an error, another program): the game says what it misses.
+        // A build has ended: the files it could not build are waited for no
+        // longer, the game says what it misses; those it built are, however
+        // long the game takes to see them.
+        if (route && !frame_.work->building() && frame_.work->builds() != held_builds_) {
+            held_builds_ = frame_.work->builds();
+            const auto report = frame_.work->last_report();
+            if (!report || !report->error.empty()) awaited_.clear();
+            else
+                for (const auto& source : report->sources)
+                    if (source.state == project::SourceState::State::failed && source.source.root == project::Root::content)
+                        std::erase_if(awaited_, [&](const core::VirtualPath& p) { return core::VirtualPath::parse("ROUTES/" + frame_.work->project()->id + "/" + source.source.path) == p; });
+        }
         if (!route || (awaited_.empty() && held > 0.5 && !frame_.work->building()) || held > 30.0) {
             awaited_.clear();
             held_since_ = 0.0;
@@ -191,47 +236,85 @@ void AssetMoves::look_for_offers() {
     });
 }
 
-AssetMoves::Written AssetMoves::carry(const project::MovePlan& plan, const Written& before) {
-    Written now;
-    const auto name = [&](const std::string& file, const project::LookIn look, const std::string& text, const std::uint64_t object) {
-        const auto it = before.find({file, object, static_cast<int>(look), text});
-        auto out = it != before.end() ? std::optional(it->second) : plan.names(file, look, text);
-        if (out) now[{file, object, static_cast<int>(look), *out}] = text;
+void AssetMoves::carry(Step& step, const project::MovePlan* undone) {
+    auto& plan = step.done;
+    const auto given = [&](const project::Source& file, const std::vector<project::Reference>& references) {
+        Names out(references.size());
+        for (std::size_t i = 0; i < references.size(); ++i)
+            if (references[i].what != project::kept_block_name) out[i] = plan.names(file, references[i].look, references[i].text);
         return out;
     };
-    if (frame_.world && frame_.world->project()) {
-        const auto scenes = frame_.world->project()->scenes();
-        frame_.world->rename_files(
-            [&](const SceneKey& scene, const project::LookIn look, const std::string& text, const std::uint64_t object) {
-                return name("Scenes/" + utf8(frame_.world->file_of(scene).lexically_relative(scenes)), look, text, object);
-            },
-            [&](const std::string& file) { return plan.names.moved(file); });
-    }
+    const auto names = [&](const project::Source& file, const std::vector<project::Reference>& references) {
+        auto* change = change_of(plan, file);
+        if (!undone) {
+            auto out = given(file, references);
+            // Not what the file on the disk has: noted for the way back.
+            auto held = project::name_places(references, out);
+            if (change ? change->places == held : held.empty()) return out;
+            if (!change) {
+                const auto bytes = project::read_whole(project::source_file(*frame_.work->project(), file)).value_or(std::string());
+                change = &plan.changes.emplace_back(project::FileChange{.file = file, .before = bytes, .after = bytes});
+            }
+            change->held = std::move(held);
+            return out;
+        }
+        // Neither there: the move did nothing to it.
+        if (!change) return Names(references.size());
+        const auto was = std::find_if(undone->changes.begin(), undone->changes.end(), [&](const auto& c) { return same_file(c.file, file); });
+        // Held otherwise than on the disk: by its own places. An edit not
+        // saved may read as the file does after the move, and is not the move's.
+        if (was != undone->changes.end() && was->held) return project::names_back(references, *was->held).texts;
+        if (auto out = as_on_disk(*change, references)) return std::move(*out);
+        return was == undone->changes.end() ? Names(references.size()) : project::names_back(references, was->places).texts;
+    };
+    // A brush is nobody's file.
+    const auto of_tool = [&](std::vector<project::NamePlace>& places, const std::vector<project::Reference>& references) {
+        auto out = undone ? project::names_back(references, places).texts : given({project::Root::project, project::project_file_name}, references);
+        places = project::name_places(references, out);
+        return out;
+    };
+    if (frame_.world && frame_.world->project())
+        frame_.world->rename_files([&](const SceneKey& scene, const std::vector<project::Reference>& references) { return names(AssetLinks::source_of(*frame_.world, scene), references); },
+                                   [&](const std::string& file) { return plan.names.moved(file); });
     if (frame_.terrain)
-        frame_.terrain->rename_files([&](const TerrainKey* tile, const project::LookIn look, const std::string& text) {
-            return name(tile ? file_of_tile(*tile) : std::string("project.json5"), look, text, 0);
+        frame_.terrain->rename_files([&](const TerrainKey* tile, const std::vector<project::Reference>& references) {
+            return tile ? names(AssetLinks::source_of(tile->first, tile->second), references) : of_tool(step.brush, references);
         });
-    return now;
+    if (frame_.fill)
+        frame_.fill->rename_files([&](const ScatterField::TileKey* tile, const std::vector<project::Reference>& references) {
+            return tile ? names(AssetLinks::scatter_source_of(tile->first, tile->second), references) : of_tool(step.fill, references);
+        });
 }
 
-void AssetMoves::after(const project::MovePlan& plan) {
+void AssetMoves::rest(Step& step) {
+    step.texts.take(*frame_.work->project(), step.done);
+    step.done.names = {};
+    step.done.left.clear();
+    step.done.warnings.clear();
+    step.done.unread.clear();
+}
+
+void AssetMoves::after(const Step& step) {
+    const auto& plan = step.done;
     auto& work = *frame_.work;
-    work.files_moved();
+    work.files_moved(plan.files_there ? std::vector<project::FileMove>() : step.asked);
     // A track piece, or the model of one, under another name.
     const auto piece = [](const std::string& file) { return core::fold_case(file).ends_with(".trackpiece.json5"); };
     if (frame_.track
         && (std::any_of(plan.files.begin(), plan.files.end(), [&](const auto& m) { return piece(m.to); })
-            || std::any_of(plan.changes.begin(), plan.changes.end(), [&](const auto& c) { return piece(c.file); })))
+            || std::any_of(plan.changes.begin(), plan.changes.end(), [&](const auto& c) { return piece(c.file.path); })))
         frame_.track->reload_library();
     // The game looks for the new names once they are built.
     if (frame_.world && frame_.world->active() && frame_.vfs) {
         awaited_.clear();
         for (const auto& m : plan.files) {
-            if (!m.to.ends_with(".s") && !m.to.ends_with(".gltf") && !m.to.ends_with(".glb") && !m.to.ends_with(".ace") && !m.to.ends_with(".png")) continue;
-            if (!std::filesystem::is_regular_file(project::source_file(*work.project(), m.to))) continue; // references taken back alone
+            const auto low = core::fold_case(m.to); // MSTS content has ".S" too
+            if (!low.ends_with(".s") && !low.ends_with(".gltf") && !low.ends_with(".glb") && !low.ends_with(".ace") && !low.ends_with(".png")) continue;
+            if (!std::filesystem::is_regular_file(project::source_file(*work.project(), {project::Root::content, m.to}))) continue; // references taken back alone
             if (auto path = core::VirtualPath::parse("ROUTES/" + work.project()->id + "/" + m.to)) awaited_.push_back(std::move(*path));
         }
         held_since_ = seconds_now();
+        held_builds_ = work.builds();
         frame_.world->hold(true);
     }
     work.build();
@@ -258,18 +341,33 @@ bool AssetMoves::apply(const Request& request, const project::MovePlan& shown, s
         return false;
     }
     if (!project::apply_move(project, plan, error)) return false;
-    auto step = std::make_shared<Step>();
-    step->root = project.root;
-    step->written = carry(plan, {});
-    after(plan);
     // As it was asked: a folder by its own name, several by the first.
     const auto from = request.moves.front().from, to = request.moves.front().to;
     const auto others = request.moves.size() > 1 ? " " + trf("and %zu more", request.moves.size() - 1) : std::string();
-    frame_.work->say(plan.files_there ? trf("references led to %s: %zu in %zu files", (to + others).c_str(), references_of(plan), plan.changes.size())
-                                      : trf("moved: %s to %s, references rewritten: %zu in %zu files", (from + others).c_str(), to.c_str(), references_of(plan), plan.changes.size()));
-    std::size_t bytes = 0;
-    for (const auto& c : plan.changes) bytes += c.before.size() + c.after.size();
+    const auto told = plan.files_there ? trf("references led to %s: %zu in %zu files", (to + others).c_str(), references_of(plan), plan.changes.size())
+                                      : trf("moved: %s to %s, references rewritten: %zu in %zu files", (from + others).c_str(), to.c_str(), references_of(plan), plan.changes.size());
+    auto step = std::make_shared<Step>();
+    step->root = project.root;
     step->done = std::move(plan);
+    step->asked = request.moves;
+    for (auto& m : step->asked)
+        for (auto* name : {&m.from, &m.to}) {
+            std::replace(name->begin(), name->end(), '\\', '/');
+            while (name->ends_with('/')) name->pop_back();
+        }
+    carry(*step, nullptr);
+    after(*step);
+    frame_.work->say(told);
+    rest(*step);
+    // A move of many files does not push the edits before it off the list.
+    std::size_t bytes = 0;
+    const auto places_bytes = [](const std::vector<project::NamePlace>& places) {
+        std::size_t n = 0;
+        for (const auto& p : places) n += sizeof p + p.what.size() + p.was.size() + p.now.size();
+        return n;
+    };
+    for (const auto& m : step->done.files) bytes += sizeof m + m.from.size() + m.to.size();
+    for (const auto& c : step->done.changes) bytes += sizeof c + places_bytes(c.places) + (c.held ? places_bytes(*c.held) : 0);
     if (frame_.world)
         frame_.world->undo().push({.name = trf(step->done.files_there ? "the references to %s" : "the move of %s", (from + others).c_str()),
                                    .bytes = bytes,
@@ -286,16 +384,21 @@ bool AssetMoves::take_back(Step& step) {
     if (error.empty() && frame_.work->project()->root != step.root) error = tr("it was in another project");
     if (error.empty()) {
         const auto project = *frame_.work->project();
-        auto how = options();
-        const auto known = frame_.links ? frame_.links->links() : nullptr;
-        how.known = known.get();
-        auto back = project::plan_back(project, step.done, how);
+        auto done = step.done;
+        step.texts.give(done);
+        auto back = project::plan_back(project, done);
         if (!back.ok()) {
             error = back.error;
         } else if (project::apply_move(project, back, error)) {
-            step.written = carry(back, step.written);
-            after(back);
-            step.done = std::move(back);
+            const auto undone = std::exchange(step.done, std::move(back));
+            for (auto& m : step.asked) std::swap(m.from, m.to);
+            carry(step, &undone);
+            after(step);
+            // Changed since so that nobody knows whose the names are.
+            std::set<std::string> doubtful(step.done.unread.begin(), step.done.unread.end());
+            for (const auto& l : step.done.left) doubtful.insert(project::shown_name(l.file));
+            for (const auto& file : doubtful) frame_.work->say(trf("the move is taken back, but the references in this file are not: %s", file.c_str()));
+            rest(step);
             return true;
         }
     }
@@ -327,7 +430,11 @@ struct FootNote {
     }
 };
 
-FootNote foot_note(const std::string& error, const std::string& busy) {
+// The button pressed: the window waits for the move, so what it does is
+// shown first, in a frame that is seen.
+constexpr int frames_told = 3;
+FootNote foot_note(const std::string& error, const std::string& busy, const int moving) {
+    if (moving > 0) return {tr("Moving..."), yellow};
     if (!error.empty()) return {error, red};
     if (!busy.empty()) return {busy, yellow};
     return {tr("Nothing is written till the button is pressed. Undo: Ctrl+Z."), std::nullopt};
@@ -352,7 +459,7 @@ void AssetMoves::preview_ui(const Preview& preview) {
         for (std::size_t i = 0; i < plan.changes.size() && i < most; ++i) {
             const auto& c = plan.changes[i];
             ImGui::PushID(static_cast<int>(i));
-            if (ImGui::TreeNode("##change", "%s: %zu", c.file.c_str(), c.references)) {
+            if (ImGui::TreeNode("##change", "%s: %zu", project::shown_name(c.file).c_str(), c.references)) {
                 for (const auto& [before, after] : c.names) ImGui::TextUnformatted((before + "  ->  " + after).c_str());
                 ImGui::TreePop();
             }
@@ -369,7 +476,7 @@ void AssetMoves::preview_ui(const Preview& preview) {
         if (shown) {
             for (std::size_t i = 0; i < plan.left.size() && i < most; ++i) {
                 const auto& l = plan.left[i];
-                std::string text = l.file + ": " + l.text;
+                std::string text = project::shown_name(l.file) + ": " + l.text;
                 if (l.line > 0) text += ", " + trf("line %d", l.line);
                 if (!l.leads_after.empty()) text += ", " + trf("it will take %s", l.leads_after.c_str());
                 ImGui::TextUnformatted(text.c_str());
@@ -415,7 +522,7 @@ void AssetMoves::draw() {
     }
     const bool current = d.preview && d.asked == d.text;
     const auto busy = why_busy();
-    const auto note = foot_note(d.error, busy);
+    const auto note = foot_note(d.error, busy, d.moving);
     if (ImGui::BeginChild("##move_changes", {0.0f, -note.room()}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         if (d.text == d.path) ImGui::TextDisabled("%s", tr("Type the new path: what changes is listed here."));
         else if (!current) ImGui::TextDisabled("%s", tr("Reading the project's files..."));
@@ -424,8 +531,10 @@ void AssetMoves::draw() {
     }
     ImGui::EndChild();
     note.draw();
-    ImGui::BeginDisabled(!current || !d.preview->plan.ok() || !busy.empty());
-    if (ui::look::button(ui::look::Icon::none, tr("Move the files"), {.primary = true})) {
+    const bool ready = current && d.preview->plan.ok() && busy.empty();
+    ImGui::BeginDisabled(!ready || d.moving > 0);
+    if (ui::look::button(ui::look::Icon::none, tr("Move the files"), {.primary = true})) d.moving = frames_told;
+    else if (d.moving > 0 && --d.moving == 0 && ready) {
         std::optional<project::MovePlan> now;
         if (apply(d.request, d.preview->plan, d.error, &now)) d.open = false;
         else if (now) d.preview = with_unsaved(std::move(*now));
@@ -443,6 +552,7 @@ void AssetMoves::draw_offers() {
     if (std::exchange(offers_begin_, false)) {
         ImGui::OpenPopup(title.c_str());
         offers_error_.clear();
+        offers_moving_ = 0;
     }
     const auto* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
@@ -490,7 +600,7 @@ void AssetMoves::draw_offers() {
             });
     }
     const auto busy = why_busy();
-    const auto note = foot_note(offers_error_, busy);
+    const auto note = foot_note(offers_error_, busy, offers_moving_);
     if (ImGui::BeginChild("##offers_changes", {0.0f, -note.room()}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         if (request.moves.empty()) ImGui::TextDisabled("%s", tr("Choose a file: what changes is listed here."));
         else if (!offers_preview_) ImGui::TextDisabled("%s", tr("Reading the project's files..."));
@@ -499,8 +609,10 @@ void AssetMoves::draw_offers() {
     }
     ImGui::EndChild();
     note.draw();
-    ImGui::BeginDisabled(!offers_preview_ || !offers_preview_->plan.ok() || !busy.empty());
-    if (ui::look::button(ui::look::Icon::none, tr("Fix the references"), {.primary = true})) {
+    const bool ready = offers_preview_ && offers_preview_->plan.ok() && busy.empty();
+    ImGui::BeginDisabled(!ready || offers_moving_ > 0);
+    if (ui::look::button(ui::look::Icon::none, tr("Fix the references"), {.primary = true})) offers_moving_ = frames_told;
+    else if (offers_moving_ > 0 && --offers_moving_ == 0 && ready) {
         std::optional<project::MovePlan> now;
         if (apply(offers_request_, offers_preview_->plan, offers_error_, &now)) offers_open_ = false;
         else if (now) offers_preview_ = with_unsaved(std::move(*now));
@@ -545,12 +657,12 @@ json5::Value AssetMoves::json_of(const Preview& preview) {
         std::vector<json5::Value> names;
         for (const auto& [before, after] : plan.changes[i].names)
             names.push_back(mcp::object_value({{"was", text_value(before)}, {"becomes", text_value(after)}}));
-        changes.push_back(mcp::object_value({{"file", text_value(plan.changes[i].file)},
+        changes.push_back(mcp::object_value({{"file", text_value(project::shown_name(plan.changes[i].file))},
                                              {"references", count_value(plan.changes[i].references)},
                                              {"names", mcp::array_value(std::move(names))}}));
     }
     for (std::size_t i = 0; i < plan.left.size() && i < most; ++i)
-        left.push_back(mcp::object_value({{"file", text_value(plan.left[i].file)},
+        left.push_back(mcp::object_value({{"file", text_value(project::shown_name(plan.left[i].file))},
                                           {"line", count_value(static_cast<std::size_t>(std::max(plan.left[i].line, 0)))},
                                           {"written", text_value(plan.left[i].text)},
                                           {"leads_now", text_value(plan.left[i].leads_now)},
@@ -601,7 +713,7 @@ void AssetMoves::add_tools(mcp::Endpoint& endpoint) {
                 if (from.empty() || to.empty()) return reply(mcp::text_result("from and to: paths in Content", true));
                 if (!frame_.work || !frame_.work->project()) return reply(mcp::text_result("no project is open (File > Open project)", true));
                 if (flag("dialog")) {
-                    const auto place = project::source_file(*frame_.work->project(), from);
+                    const auto place = project::source_file(*frame_.work->project(), {project::Root::content, from});
                     std::error_code ec;
                     ask(from, std::filesystem::is_directory(place, ec));
                     dialog_.text = to;
