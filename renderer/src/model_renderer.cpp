@@ -4814,11 +4814,17 @@ void ModelRenderer::render_cab_depth(const WGPURenderPassEncoder pass) {
 }
 
 void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function<void()>& before_translucent,
-                           const std::function<void()>& before_last) {
+                           const std::function<void()>& before_last, const std::function<void()>& after_solids) {
     // The helpers' calls happen exactly once each and in order, whatever returns early.
+    bool called_solids = !after_solids;
     bool called = false;
     bool called_last = false;
+    const auto call_solids = [&] {
+        if (!called_solids) after_solids();
+        called_solids = true;
+    };
     const auto call = [&] {
+        call_solids();
         if (!called && before_translucent) before_translucent();
         called = true;
     };
@@ -4948,8 +4954,29 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
         }
         run();
     };
+    // The helpers set their own pipelines and bindings.
+    const auto unbound = [&] {
+        bound_pipeline.reset();
+        bound_buffers = nullptr;
+        bound_draw = nullptr;
+        study_bound = nullptr;
+        bind_frame();
+        marked.reset();
+    };
     for (std::size_t i = 0; i < batches.size(); ++i) {
         const auto& batch = batches[i];
+        // Past the solid ones (a phase's depth writers come first): the
+        // cut-outs' depth and the ground.
+        if (!called_solids && (batch.translucent || batch.last || batch.pipeline.alpha_test || !batch.pipeline.depth_write)) {
+            flush();
+            if (depth_first && !batch.translucent && !batch.last) {
+                if (marking) timer->mark(pass, GpuGroup::cutout_depth);
+                draw_depth_first();
+                predrawn = true;
+            }
+            call_solids();
+            unbound();
+        }
         if ((batch.translucent && !called) || (batch.last && !called_last)) {
             flush();
             if (batch.last) {
@@ -4957,13 +4984,7 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
             } else {
                 call();
             }
-            // The helpers set their own pipelines and bindings.
-            bound_pipeline.reset();
-            bound_buffers = nullptr;
-            bound_draw = nullptr;
-            study_bound = nullptr;
-            bind_frame();
-            marked.reset();
+            unbound();
         }
         if (marking) {
             const auto group = batch.last ? GpuGroup::cab : batch.translucent ? GpuGroup::transparent : static_cast<GpuGroup>(batch.group);

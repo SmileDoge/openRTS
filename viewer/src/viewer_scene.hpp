@@ -327,6 +327,9 @@ public:
     [[nodiscard]] virtual SceneEnvironment environment() const { return {}; }
     // Draws behind everything else (sky); called before the models are rendered.
     virtual void draw_background(WGPURenderPassEncoder, const FrameView&) {}
+    // In the main pass after the solid models and the cut-outs' depth, before
+    // what writes none (ModelRenderer::render, `after_solids`): the ground.
+    virtual void draw_after_solids(WGPURenderPassEncoder, const FrameView&) {}
     virtual void submit(renderer::ModelRenderer& renderer, const FrameView& frame) = 0;
     // Draws after the models (debug overlays such as the track network).
     virtual void draw_foreground(WGPURenderPassEncoder, const FrameView&) {}

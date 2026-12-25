@@ -1515,10 +1515,12 @@ namespace {
         .passOp = WGPUStencilOperation_Keep,
     };
     // RTS terrain: depth test GL_LEQUAL with writes, blend and alpha test off.
+    // The new renderer's comes after the solid models (ground_after_models):
+    // at the same depth they stay, as they did when drawn over it.
     const WGPUDepthStencilState depth{
         .format = depth_format,
         .depthWriteEnabled = WGPUOptionalBool_True,
-        .depthCompare = depth_nearer_or_equal,
+        .depthCompare = experimental ? depth_nearer : depth_nearer_or_equal,
         .stencilFront = keep_stencil,
         .stencilBack = keep_stencil,
         .stencilReadMask = ~0u,
@@ -2582,6 +2584,16 @@ void TerrainRenderer::render_water(const WGPURenderPassEncoder pass) {
 
 void TerrainRenderer::set_sky_probe(const WGPUTextureView cube) {
     if (impl_) impl_->sky_probe = cube;
+}
+
+bool TerrainRenderer::lays_clear_water(const glm::mat4& view_projection) const {
+    if (!impl_ || impl_->native_active()) return false;
+    if (std::none_of(impl_->water_layers.begin(), impl_->water_layers.end(), [](const auto& layer) { return layer.blended; })) return false;
+    const auto frustum = Frustum::from_view_projection(view_projection);
+    return std::any_of(impl_->tiles.begin(), impl_->tiles.end(), [&](const auto& entry) {
+        return entry.second.water_vertices > 0
+               && frustum.intersects_sphere(impl_->tile_offset(entry.first), static_cast<float>(formats::route_tile_size * 0.75));
+    });
 }
 
 bool TerrainRenderer::draws_native_water() const noexcept {

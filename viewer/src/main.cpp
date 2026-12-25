@@ -1002,6 +1002,11 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         openrts::renderer::cab_depth_first() = false;
         std::cout << "cab's depth first: off for the whole run" << std::endl;
     }
+    // The ground before the models for the whole run (after them by default; the A/B).
+    if (const char* ground = std::getenv("OPENRTS_GROUND_AFTER_MODELS"); ground && std::string_view(ground) == "off") {
+        openrts::renderer::ground_after_models() = false;
+        std::cout << "ground after the models: off for the whole run" << std::endl;
+    }
     // The models' short shader off for the whole run (on by default; the A/B).
     if (const char* plain = std::getenv("OPENRTS_PLAIN_SHADERS"); plain && std::string_view(plain) == "off") {
         openrts::renderer::plain_shaders() = false;

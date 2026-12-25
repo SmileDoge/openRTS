@@ -43,6 +43,7 @@
 #include <openrts/audio/world_sounds.hpp>
 #include <deque>
 #include <unordered_set>
+#include <openrts/renderer/benchmark_overrides.hpp>
 #include <openrts/renderer/photometric.hpp>
 #include <openrts/renderer/weather_particles.hpp>
 #include <openrts/renderer/bc7.hpp>
@@ -1764,7 +1765,9 @@ public:
         };
     }
 
-    // Sky first (no depth test), then terrain; models follow.
+    // Sky first (no depth test), then terrain; models follow. The new
+    // renderer's terrain after the solid models (draw_after_solids), unless a
+    // see-through water layer lies on it.
     void draw_background(const WGPURenderPassEncoder pass, const FrameView& frame) override {
         // openRTS's own sky is drawn after the opaque objects instead
         // (draw_before_translucent), where only the sky is left; the RTS
@@ -1778,11 +1781,20 @@ public:
                 sky_renderer_->render(pass, frame.projection, frame.view, *sky_state_);
             }
         }
-        if (terrain_) {
-            renderer::gpu_group_mark(pass, renderer::GpuGroup::terrain);
-            terrain_->set_sky_probe(sky_renderer_ ? sky_renderer_->reflection_probe() : nullptr);
-            terrain_->render(pass, frame.projection * frame.view, environment().lighting, frame.effects);
-        }
+        terrain_after_solids_ =
+            experimental_ && renderer::ground_after_models() && terrain_ && !terrain_->lays_clear_water(frame.projection * frame.view);
+        if (!terrain_after_solids_) draw_terrain(pass, frame);
+    }
+
+    void draw_after_solids(const WGPURenderPassEncoder pass, const FrameView& frame) override {
+        if (std::exchange(terrain_after_solids_, false)) draw_terrain(pass, frame);
+    }
+
+    void draw_terrain(const WGPURenderPassEncoder pass, const FrameView& frame) {
+        if (!terrain_) return;
+        renderer::gpu_group_mark(pass, renderer::GpuGroup::terrain);
+        terrain_->set_sky_probe(sky_renderer_ ? sky_renderer_->reflection_probe() : nullptr);
+        terrain_->render(pass, frame.projection * frame.view, environment().lighting, frame.effects);
     }
 
     void draw_depth(const WGPURenderPassEncoder pass, const std::uint32_t slot, const glm::mat4& view_projection,
@@ -1800,7 +1812,7 @@ public:
 
     void submit(ModelRenderer& renderer, const FrameView& frame) override {
         OPENRTS_ZONE("scene: submit");
-        // The terrain is drawn before (draw_background): it takes the path from the next frame.
+        // The terrain draws by the models' path, in this frame's main pass already.
         if (terrain_) terrain_->set_shading_path(renderer.shading_path());
         experimental_ = renderer.shading_path() == renderer::ShadingPath::experimental;
         last_view_projection_ = frame.steady_projection.value_or(frame.projection) * frame.view;
@@ -4447,6 +4459,7 @@ private:
                       << std::endl;
     }
     bool experimental_ = false; // the renderer's shading path, from the last frame
+    bool terrain_after_solids_ = false; // this frame's terrain waits for draw_after_solids
     float max_light_distance_ = 0.0f; // RTS config MaxLightDistance, m (0: none)
     float view_distance_ = 0.0f;      // RTS config ViewDistance, m (RTS: 1000 without it)
 

@@ -7295,8 +7295,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         renderer.render_cab_depth(pass);
         scene.draw_background(pass, frame);
         stage_clock.mark(FrameStage::background, stages);
+        // RTS's own order (its path draws the ground first) is left as it is.
+        std::function<void()> after_solids;
+        if (renderer.shading_path() == renderer::ShadingPath::experimental) after_solids = [&] { scene.draw_after_solids(pass, frame); };
         renderer.render(pass, [&] { scene.draw_before_translucent(pass, frame); },
-                        [&] { scene.draw_after_translucent(pass, frame); });
+                        [&] { scene.draw_after_translucent(pass, frame); }, after_solids);
         stage_clock.mark(FrameStage::models, stages);
         scene.draw_foreground(pass, frame);
 #ifdef OPENRTS_HAS_IMGUI

@@ -647,8 +647,13 @@ public:
     // hide behind solid models; `before_last` once after the translucent pass
     // and before the cab (RTS pass 3: its light loop sits there, 0x408574).
     // Each is called at the end when there is nothing after its place.
+    // `after_solids`, if any, first of all: once after the opaque geometry
+    // that writes depth and, on the experimental path, the alpha-tested
+    // one's depth (cutout_depth_first), for the ground: it shows only where
+    // they leave it. What writes no depth (MSTS's z_buf_mode 3: roads, marks
+    // laid on the ground) comes after it.
     void render(WGPURenderPassEncoder pass, const std::function<void()>& before_translucent = {},
-                const std::function<void()>& before_last = {});
+                const std::function<void()>& before_last = {}, const std::function<void()>& after_solids = {});
     // The new renderer's cab depth first (cab_depth_first(),
     // benchmark_overrides.hpp): the depth of the cab's opaque and
     // alpha-tested primitives (RTS's last pass; its alpha test the same as

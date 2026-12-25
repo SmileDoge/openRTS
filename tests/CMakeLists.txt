@@ -371,6 +371,13 @@ if(OPENRTS_ENABLE_WGPU)
     openrts_copy_wgpu_runtime(openrts_shader_compile_test)
     add_test(NAME openrts.shader_compile COMMAND openrts_shader_compile_test)
 
+    # The ground after the solid models: the picture as with the ground first.
+    add_executable(openrts_ground_order_test ground_order_test.cpp)
+    openrts_configure_target(openrts_ground_order_test)
+    target_link_libraries(openrts_ground_order_test PRIVATE openrts_renderer)
+    openrts_copy_wgpu_runtime(openrts_ground_order_test)
+    add_test(NAME openrts.ground_order COMMAND openrts_ground_order_test)
+
     # The models' short shader draws what the whole one draws.
     add_executable(openrts_plain_shader_test plain_shader_test.cpp)
     openrts_configure_target(openrts_plain_shader_test)

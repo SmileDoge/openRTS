@@ -19,6 +19,8 @@ inline constexpr WGPUTextureFormat depth_format = WGPUTextureFormat_Depth32Float
 inline constexpr float depth_clear_value = 0.0f;
 // "Nearer or equal" (GL_LEQUAL in RTS) under reversed Z.
 inline constexpr WGPUCompareFunction depth_nearer_or_equal = WGPUCompareFunction_GreaterEqual;
+// "Nearer": what is drawn already stays at the same depth.
+inline constexpr WGPUCompareFunction depth_nearer = WGPUCompareFunction_Greater;
 
 // Multisampling of the scene targets, chosen once before any renderer or
 // pipeline is created (the viewer's --msaa): 1, 2, 4 or 8, as the device
