@@ -4185,6 +4185,78 @@ numbers and the infrastructure hash stay as they were.
     (`real_crossing_edges`, kept in `Work::real_edge_pairs`, shared by the
     work's copies), and every count reads them; the drawn lines are taken
     once a count, not three times. The drawings are the same, only faster.
+  - *No empty row between near neighbours* (testers 2026-12-25 on
+    Краснодар-1's right throat, tracks 2 and 1 past switches 34 and 38:
+    «все нормально сделано, но тут зачем увеличил междупутье?», «проверь
+    на всех маршрутах»; `spacing.cpp`, `near_rows.cpp`, `build.cpp`). The
+    one-row move of the narrow islands put 1Б, 2Б, 3 and 1 down a row; 2
+    past switch 34 is a unit of its own (its tail is not joined to 2Б's
+    line) and stayed, and the move allows itself one empty row beside a
+    unit it leaves behind: 1336 m of 2 and 1, 5 m apart on site, two rows
+    apart. In v0.78.0 40 stations had 30 m or more of such rows over
+    v0.77.0 (the cause looked into at Краснодар-1 only), but most such
+    rows are older: the energy weighs all neighbours together, and a
+    line's unit has one row for its whole length.
+    - *The counter* (`diagram::spacing_gaps`, on a finished layout,
+      whoever drew it). Along each level piece, every 5 m of its ground
+      line, the nearest track across within 2.5–8 m, running the same
+      way; where the two are drawn two rows apart or more over those
+      columns, with a row between them that no line stands on or crosses
+      and no platform's bar there, the metres are counted; stretches of
+      30 m or more (`shortest_gap`; a shorter one is a throat's own step)
+      are listed with the tracks, the rows, the columns.
+    - *The rows* (`close_near_gaps`), after the platforms' two moves, on
+      the rows kept. The lines are cut at their switches into pieces, and
+      the rows are found for all of them at once, the sum of the pairs'
+      costs the least: a metre of near neighbours costs one for each empty
+      row; a line may step a row at a switch for `step_cost` (300 metres, a
+      main line twice that; never through a double slip's symbol); an
+      order between lines, a slip's two rows and a platform's gap as it
+      was may not be broken; other neighbours farther apart cost their
+      metres, a platform's gap `platform_cost` a row; the lowest and the
+      highest row stay. Each cost is convex in the difference of two rows,
+      so the minimum is found exactly: a set of pieces moves a row while a
+      minimal cut finds one that lowers the sum. Whole numbers only, the
+      pieces and the pairs in the order of (s, id). A short piece standing
+      over or under both its neighbours (a hump, under 300 m, a main line's
+      under 1000 m) is tied to the nearer one and the rows are found again.
+    - *Kept or not.* The rows so moved are laid out, and that drawing
+      kept where it has no more extra crossings, overlaps or bad switches,
+      on a console no more labels over one another, a last pass no less,
+      no more islands over one row, and fewer metres counted. Where it
+      has a fault the kept drawing has not, the lines there keep the rows
+      between them (the second time every line within 30 m of the place)
+      and the rows are found again, six drawings at most; a drawing with
+      more faults before its last pass is not finished.
+      `Report::near_gaps` says how many there were, how many are left and
+      what decided it.
+    - *Why a row stays* (`BuildOptions::explain`, `near_gap_reasons`: the
+      pair forbidden its empty row, the rows found again, what they then
+      pay most for). `openrts-signalling --root <game> --route <name>
+      --spacing`, with `--route "*"` every route in `ROUTES`, prints each
+      with its reason; `--layout` prints them under the station's report.
+    - *Over the 404 different stations of two installations*, the
+      consoles' layouts, v0.77.0 / v0.78.0 / now: 850 / 811 / 645 places,
+      311 / 287 / 153 km; extra crossings 187 / 179 / 170, overlaps
+      162 / 155 / 151, bad switches 24 / 24 / 22, labels over one another
+      20 / 3 / 2, rows summed 3968 / 3852 / 3720; at no station more of
+      any of these than in v0.78.0. Over a line's track stand 172 labels,
+      were 164. Краснодар-1: 7630 / 5316 / 1105 m, 2 and 1 a row apart
+      from 34 and 38 on. Building all of them, the consoles and the
+      overviews, takes 8 % longer (the overviews 18 %, the consoles 2 %):
+      the extra drawing is paid for by the ground lines' lengths kept with
+      their edges (`Edge::sums`), a quick refusal of segments far apart
+      and fewer copies in the columns.
+    - *What stays, and why* (the consoles, 153 km): 62 km beside a
+      double slip (its symbol's diagonal takes the row over and under its
+      line), 27 km where a line would step a row for less than a step is
+      worth, 20 km with a line between them elsewhere along the station,
+      13 km where the closed row crossed or covered lines, 9 km where the
+      whole drawing had more faults (5.5 of them at one station,
+      Novokuznetsk's Новокузнецк-Восточный as one of the installations has
+      it), 8 km where other neighbours
+      would stand farther apart, 8 km a platform's gap; 6 km a throat's
+      short ways, which have no row of their own.
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,
@@ -4248,7 +4320,13 @@ numbers and the infrastructure hash stay as they were.
   sides on the ground (1, 3, 5 above their lines, 2, 4, 6 below), the
   bars of the islands between 2 and 3 and between 4 and 5 each on one
   line in the middle between the two tracks, `island_bar` thick, those
-  tracks at most two rows apart; Тимашевская-1's п.5 covered by the bars beside track 5 at
+  tracks at most two rows apart; two mains 5 m apart with a dead end
+  between them farther on and an island on the other side: a row apart past
+  the switch, the island as narrow, and with no switch there the row kept
+  and the dead end named as what keeps it; the counter itself on a layout
+  pulled a row apart by hand, and with a platform there; Краснодар-1's
+  switches 34 and 38 on rows side by side, the empty rows of Kuban's
+  consoles under 2.5 km (7.2 before); Тимашевская-1's п.5 covered by the bars beside track 5 at
   its place and length on 5's own columns per metre. Bounds raised for
   the wider drawing: Краснодар-1's overview within 180 columns (was 150)
   and 1.5 s (1 s), Староминская-Тимашевская's console within 140 columns

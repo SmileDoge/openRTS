@@ -37,6 +37,12 @@
 //       missing, on the wrong side, off their track's line or short; and every
 //       platform in the route's TDB by where it lies: on a console, a stop's, a
 //       place's name, at a place with no console, outside its station's area
+//   openrts-signalling --root <game> --route Kuban_RTS --spacing
+//   openrts-signalling --root <game> --route "*" --spacing
+//       every pair of tracks side by side on the ground (2.5-8 m) that a station's
+//       console draws with an empty row between them and no platform there
+//       (diagram::spacing_gaps): the tracks, the metres, the columns, why the row
+//       stays; how many there were before the last step closed them
 //
 // A tool for checking: its output is English.
 
@@ -94,6 +100,7 @@ struct Options {
     bool stretches = false;    // the places and stretches of the line, its infrastructure's hash
     std::string near;          // the marks with this text and what lies near them
     bool platforms = false;    // every station's platforms checked as their consoles draw them
+    bool spacing = false;      // every station's empty rows between near neighbours, as its console draws them
     int width = 1920, height = 1080;
 };
 
@@ -103,7 +110,9 @@ void usage() {
                "  [--console]  the layout as the consoles of a real route get it (its own spacing)\n"
                "  [--slice file.json]  the station's slice (nodes, pieces, signals: metres) with the switches' numbers and places\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --platforms\n"
-               "  every station's platforms as their consoles draw them; \"*\": every route in ROUTES\n",
+               "  every station's platforms as their consoles draw them; \"*\": every route in ROUTES\n"
+               "openrts-signalling --root <game> --route <name or \"*\"> --spacing\n"
+               "  the tracks side by side on the ground their consoles draw with an empty row between them, each with why\n",
                stderr);
 }
 
@@ -146,6 +155,39 @@ std::vector<diagram::Edit> read_edits(const std::filesystem::path& path) {
         out.push_back(e);
     }
     return out;
+}
+
+// Why a row stays empty between two near neighbours (BuildOptions::explain).
+std::string gap_reason(const diagram::SpacingGap& g, const diagram::Report::NearGaps& near) {
+    using Why = diagram::SpacingGap::Why;
+    using Result = diagram::Report::NearGaps::Result;
+    // A track by its number, a line with none by the switches at its ends.
+    const bool ends = g.by.find("end") != std::string::npos || g.by.find('-') != std::string::npos;
+    const std::string line = g.by.empty() || g.by == "end-end" ? std::string("another line") : (ends ? "the line " : "track ") + g.by;
+    switch (g.why) {
+    case Why::between: return line + " stands between them elsewhere";
+    case Why::slip: return "a double slip there: two rows to the line beside it";
+    case Why::platform: return "a platform's gap would grow";
+    case Why::fault: return "closed, lines crossed or touched there";
+    case Why::step: return line + " would step a row at a switch, for fewer metres than a step is worth";
+    case Why::farther: return line + " would stand farther from its neighbours";
+    case Why::height: return "no row left over or under it";
+    case Why::apart: return "a dead end or a branch placed after the rows";
+    case Why::worse:
+        return near.result == Result::more_faults    ? "closed, the drawing had more faults"
+               : near.result == Result::more_labels  ? "closed, more labels stood over one another"
+               : near.result == Result::lengths_lost ? "closed, the tracks' lengths were lost"
+               : near.result == Result::wider_islands ? "closed, an island was wider"
+                                                      : "closed, the drawing had no fewer of them";
+    case Why::unknown: break;
+    }
+    return "a throat's short way: no row of its own";
+}
+
+void print_gap(const diagram::SpacingGap& g, const diagram::Report::NearGaps& near) {
+    const auto name = [](const std::string& s) { return s.empty() ? std::string("-") : s; };
+    std::printf("    %s / %s: %.0f m, %.1f m apart, %d row%s empty, rows %d and %d, columns %.0f..%.0f: %s\n", name(g.upper).c_str(), name(g.lower).c_str(),
+                g.metres, g.across, g.rows, g.rows == 1 ? "" : "s", g.upper_row, g.lower_row, g.x0, g.x1, gap_reason(g, near).c_str());
 }
 
 void print_report(const diagram::Report& r) {
@@ -195,6 +237,20 @@ void print_report(const diagram::Report& r) {
                            : g.result == Result::no_closer    ? "not kept: no island closer"
                                                               : "no block to move";
         std::printf("  islands' gaps over one row (others' over two): %zu, blocks moved a row %zu, left %zu; %s\n", g.wide, g.moves, g.left, what);
+    }
+    if (r.near_gaps.wide > 0) {
+        using Result = diagram::Report::NearGaps::Result;
+        const auto& g = r.near_gaps;
+        const char* what = g.result == Result::kept            ? "kept"
+                           : g.result == Result::more_faults   ? "not kept: more faults"
+                           : g.result == Result::more_labels   ? "not kept: more labels over one another"
+                           : g.result == Result::lengths_lost  ? "not kept: the tracks' lengths lost"
+                           : g.result == Result::wider_islands ? "not kept: an island wider"
+                           : g.result == Result::no_closer     ? "not kept: no fewer of them"
+                                                               : "nothing to move";
+        std::printf("  empty rows between near neighbours: %zu (%.0f m), moves of a row %zu, steps at switches %zu, drawings tried %zu, left %zu (%.0f m); %s\n",
+                    g.wide, g.metres, g.moves, g.steps, g.tries, g.left, g.metres_left, what);
+        for (const auto& gap : g.gaps) print_gap(gap, g);
     }
     {
         const char* last = r.last_pass == 2 ? "labels off the bars and the station's scale" : r.last_pass == 1 ? "the station's scale alone" : "neither";
@@ -583,6 +639,72 @@ void print_platform_totals(const char* what, const PlatformTotals& t) {
                 t.stops_in_area, t.stops_on_stretch, t.names, t.no_console, t.outside, t.lost);
 }
 
+// The empty rows between near neighbours (--spacing).
+struct SpacingTotals {
+    std::size_t routes = 0, stations = 0, with = 0;     // with: stations with any left
+    std::size_t wide = 0, left = 0, steps = 0, kept = 0; // the pairs before the last step, the ones left; its lines' steps, its drawings kept
+    double metres = 0.0, metres_left = 0.0;
+};
+
+void print_spacing_totals(const std::string& what, const SpacingTotals& t) {
+    std::printf("%s%zu routes, %zu stations laid out as their consoles draw them: pairs of near neighbours with an empty row between them %zu (%.0f m), left %zu "
+                "(%.0f m) at %zu stations; closed at %zu, lines' steps at switches %zu\n",
+                what.c_str(), t.routes, t.stations, t.wide, t.metres, t.left, t.metres_left, t.with, t.kept, t.steps);
+}
+
+int spacing_report(core::Vfs& vfs, const std::string& name, SpacingTotals& all) {
+    const auto route = core::VirtualPath::parse("ROUTES/" + name);
+    std::string error;
+    const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+    if (!network) {
+        std::printf("%s: the route's track does not load: %s\n", name.c_str(), error.c_str());
+        return 1;
+    }
+    const auto database = formats::load_route_database(vfs, *route);
+    const auto track = signalling::route_track(*network, database);
+    const auto stations = signalling::derive_stations(track, *network, database);
+    SpacingTotals here;
+    here.routes = 1;
+    auto options = diagram::console_spacing;
+    options.explain = true;
+    int failed = 0;
+    for (const auto& st : stations.stations) {
+        try {
+            const auto sl = diagram::slice(track, st);
+            if (sl.edges.empty()) continue;
+            const auto built = diagram::build(sl, {}, options);
+            const auto& g = built.report.near_gaps;
+            ++here.stations;
+            here.wide += g.wide;
+            here.metres += g.metres;
+            here.left += g.left;
+            here.metres_left += g.metres_left;
+            if (g.left > 0) ++here.with;
+            if (g.result == diagram::Report::NearGaps::Result::kept) {
+                ++here.kept;
+                here.steps += g.steps;
+            }
+            if (g.wide == 0) continue;
+            std::printf("  %s: %zu (%.0f m), left %zu (%.0f m)\n", st.name.c_str(), g.wide, g.metres, g.left, g.metres_left);
+            for (const auto& gap : g.gaps) print_gap(gap, g);
+        } catch (const std::exception& e) {
+            ++failed;
+            std::printf("  %s: ERROR %s\n", st.name.c_str(), e.what());
+        }
+    }
+    print_spacing_totals(name + ": ", here);
+    all.routes += here.routes;
+    all.stations += here.stations;
+    all.with += here.with;
+    all.wide += here.wide;
+    all.left += here.left;
+    all.steps += here.steps;
+    all.kept += here.kept;
+    all.metres += here.metres;
+    all.metres_left += here.metres_left;
+    return failed ? 1 : 0;
+}
+
 int platforms_report(core::Vfs& vfs, const std::string& name, PlatformTotals& all) {
     using diagram::PlatformCheck;
     using signalling::RouteTrack;
@@ -749,6 +871,7 @@ int main(int argc, char** argv) {
         else if (a == "--stretches") o.stretches = true;
         else if (a == "--near" && more) o.near = argv[++i];
         else if (a == "--platforms") o.platforms = true;
+        else if (a == "--spacing") o.spacing = true;
         else if (a == "--no-crossings") o.no_crossings = true;
         else if (a == "--flyovers" && more) o.flyovers = static_cast<std::size_t>(std::atoi(argv[++i]));
         else if (a == "--items" && more) {
@@ -768,7 +891,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -776,16 +899,21 @@ int main(int argc, char** argv) {
     core::Vfs vfs;
     core::mount_installation(vfs, o.root, core::load_installation_config(o.root));
     vfs.build_index();
-    if (o.platforms) {
+    if (o.platforms || o.spacing) {
         PlatformTotals all;
+        SpacingTotals spacing;
         int failed = 0;
-        if (o.route != "*") return platforms_report(vfs, o.route, all);
+        if (o.route != "*") return o.platforms ? platforms_report(vfs, o.route, all) : spacing_report(vfs, o.route, spacing);
         std::vector<std::string> routes;
         std::error_code ec;
         for (const auto& entry : std::filesystem::directory_iterator(o.root / "ROUTES", ec))
             if (entry.is_directory(ec)) routes.push_back(core::path_text(entry.path().filename()));
         std::sort(routes.begin(), routes.end());
-        for (const auto& name : routes) failed += platforms_report(vfs, name, all);
+        for (const auto& name : routes) failed += o.platforms ? platforms_report(vfs, name, all) : spacing_report(vfs, name, spacing);
+        if (o.spacing) {
+            print_spacing_totals("every route: ", spacing);
+            return failed ? 1 : 0;
+        }
         print_platform_totals(("every route: " + std::to_string(all.routes) + " routes, ").c_str(), all);
         return failed ? 1 : 0;
     }
@@ -886,10 +1014,10 @@ int main(int argc, char** argv) {
                 const bool good = r.switches_placed == r.switches && built.layout.tracks.size() > 0;
                 good ? ++ok : ++failed;
                 worst_ms = std::max(worst_ms, r.milliseconds);
-                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu  labels %zu/%zu on tracks %zu  %.1f ms%s\n",
+                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  %.1f ms%s\n",
                             st.name.c_str(), r.columns, r.rows, r.switches_placed, r.switches, r.tracks_placed, r.tracks, r.signals_placed,
                             r.real_crossings, r.kept_crossings, r.extra_crossings, r.overlaps, r.bad_switches, r.whole.overlaps, r.whole.labels,
-                            r.whole.on_tracks, r.milliseconds, good ? "" : "  ERROR");
+                            r.whole.on_tracks, r.near_gaps.left, r.near_gaps.metres_left, r.milliseconds, good ? "" : "  ERROR");
                 if (!o.png_folder.empty()) {
                     std::filesystem::create_directories(core::utf8_path(o.png_folder));
                     const auto pic = tools::draw_layout(built.layout, o.width, o.height, {}, o.caption ? st.name : std::string{});
@@ -913,7 +1041,9 @@ int main(int argc, char** argv) {
     const auto sl = diagram::slice(track, *st);
     std::printf("%s: %zu nodes, %zu pieces, %zu signals, %zu tracks, %zu parks\n", st->name.c_str(), sl.nodes.size(), sl.edges.size(),
                 sl.signals.size(), sl.tracks.size(), sl.parks.size());
-    const auto built = diagram::build(sl, edits, o.console ? diagram::console_spacing : diagram::BuildOptions{});
+    auto options = o.console ? diagram::console_spacing : diagram::BuildOptions{};
+    options.explain = true;
+    const auto built = diagram::build(sl, edits, options);
     print_report(built.report);
     if (o.console) {
         // In the console's window: the diagram's part of a 1920 × 1080 screen.
