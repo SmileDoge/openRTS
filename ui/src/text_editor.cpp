@@ -1201,6 +1201,7 @@ constexpr TextPair texts[] = {
     {"A click on the track places the generator: the kilometres grow the way the trains that see it on their chosen side run; from there along the track (through switches the straighter way) a picket every so many metres of the chainage and a kilometre post (a speed post with no limit, its number the kilometres) on each whole step.", "Щелчок по пути ставит генератор: километры растут по ходу поездов, которые видят его с выбранной стороны; от него вдоль пути (на стрелках — по более прямому направлению) через заданное число метров ставятся пикеты, а на каждом целом шаге — километровый знак (знак скорости без ограничения, его число — километры)."},
     {"The speed post", "Знак скорости"},
     {"Change a speed post", "Изменить знак скорости"},
+    {"Change a speed post's sign", "Изменить табличку знака"},
     {"Its items: %zu", "Объектов пути: %zu"},
     {"%s, path %u, %.1f m; for the trains: %s; item %s", "%s, путь %u, %.1f м; для поездов: %s; объект %s"},
     {"where the RTS route has it (not on the built track)", "где он в маршруте RTS (не на собранном пути)"},

@@ -2825,7 +2825,9 @@ track, the heads' ways):**
 - **MCP:** `track_speed_post_models` (the track scene's speed post
   models, with counts by kind), `track_place_speed_post`,
   `track_speed_post` (what a post says, its trains, its items made again
-  on the tracks within `abreast` metres), `track_chainage` (a generator
+  on the tracks within `abreast` metres; 2026-12-25 its sign too:
+  `digit_texture`, `plates`, `text_size`, for a model no post of the
+  scene has yet), `track_chainage` (a generator
   placed or changed, its posts made again; `number`: `at_post` or
   `next_km`; `remove`: deleted).
 - **Run in the editor** on Kuban converted again (a scratch project and
@@ -3095,6 +3097,88 @@ gaps:
 5. built, packed, run on another PC.
 
 What breaks or is missing is fixed first or goes into the stages below.
+
+## What the acceptance run found (2026-12-25)
+
+The small route above was made from nothing over the editor's MCP alone:
+an empty project, ground of three tiles from a PNG16 heightmap with a
+grass cover of its own, 5 km of track (a main line, a station with a
+600 m loop on two turnouts of the library), a platform, a loop track's
+marker, eight signals on a `sigcfg.dat` and a `sigscr.dat` written for
+it, kilometre posts, five glTF models made by a script (a booth, a
+bench, a lamp post, a platform slab, a kilometre post). Built, packed,
+the archive put into an installation that has only GLOBAL, TRAINS and
+SOUND, with an empty user folder and no project: the route opens, a
+train of the installation stands on the rails at the station, its cab
+shows the track, the kilometre posts show their numbers to both
+directions, and along a path the dispatcher holds the way through both
+turnouts for the train (4200 m, the next signal clear). Not driven
+under power: that needs the keyboard, which the run did not use.
+
+**Fixed in the run** (each with a test beside the stage's tests):
+- `openrts-build --new` made a project without its route scene (the
+  editor's File > New wrote it): now both do.
+- A heightmap laid exactly on tile borders made the ring of tiles round
+  it too (15 tiles for 3): a tile the picture touches only along an
+  edge or at a corner is not made.
+- A route with no ENVFILES had no sun, no sky and no light (grey on
+  grey): the game takes openRTS's own environment (sun, moon, native
+  sky; no rain or snow textures) and says so once in the log.
+- The ground's height was not known on a route without track (objects
+  and the first track went to height 0): the editor reads the project's
+  tiles itself there.
+- `track_draw` into a connector: a last place already on the
+  connector's line became a corner halfway (a 50 m curve for the 200 m
+  asked); two connectors facing each other on one line got a "curve"
+  and its warnings. Both are a straight now.
+- Packing had no MCP tool: `pack_route` (the built route to
+  `<id>.zip`).
+- `sigscr.dat` saved in UTF-16 (as `sigcfg.dat` is) gave "no script"
+  for every signal without a word: read now.
+- A kilometre post of an own model could not get its plates (a route
+  made from nothing has no post to copy them from, `object_set` does
+  not take them): `track_speed_post` sets the sign (`digit_texture`,
+  `plates`, `text_size`), the next posts and the generators copy it
+  (a generator made before: its `post_model` given again).
+- Between two tracks 5 m apart a signal or a post went to the nearer
+  one, whichever was meant: the placing tools take `track` (the track
+  object's id).
+- `openrts-pack unpack` of a built route's archive spilled its files
+  over the installation's root: they go to `ROUTES_OPENRTS/<id>`.
+
+**Left, by weight:**
+1. *A train's start.* A route made from nothing has no paths (`.pat`)
+   and the editor makes none: the game puts no train ("the route has no
+   paths"), Play in the editor has no train either; only Track control
+   by mouse works. A two-point `.pat` written by hand in
+   `Content/PATHS` does work (the dispatcher finds the way between the
+   points). Needed: a path tool in the editor (a start, an end, via
+   points), and Play "from here". Goes to stage 8.
+2. *Signals.* A new route has no `sigcfg.dat`/`sigscr.dat`, and writing
+   them is not an author's work: the run's own files drive the logic,
+   but their lights' places were guessed for the model, and close by
+   the head looks dark (the lights show from afar). Needed: openRTS's
+   own small set (a signal model, the two files) offered to a new
+   project. Goes with the native signals plan.
+3. *Ground cover.* A new project's ground has no material; the author
+   makes a texture and a `.material.json5` by hand. Needed: a few
+   starter materials and a picker (stage 6, assets).
+4. *The track's profile.* `track_draw` takes heights only at the ends;
+   there is no "ground to the track" tool, only the ramp brush stroke
+   by stroke. Stage 8 (cuttings and embankments).
+5. *A new project over MCP.* Only File > New and `openrts-build --new`.
+6. *Station tracks.* A loop's 200 m curves are reported against the
+   main line's limits; a track cannot be marked as a station track.
+7. *Play before the first build of the track* starts under the ground
+   with no train; opening the route again after the build helps.
+8. *Small things.* `object_set` does not take list fields (plates,
+   text sizes); after undoing a heightmap `unsaved_tiles` keeps its
+   count; the archive is zstd inside ZIP, which Windows' own unpacker
+   does not read (put the `.zip` into ROUTES_OPENRTS as it is, or
+   `openrts-pack unpack`); the library's turnouts are not hand switches
+   in the game; a new project's route has speed limit 0; a post's sign
+   changed by `track_speed_post` is drawn anew only after the route is
+   opened again; traffic without a path does not move.
 
 ## Stage 6: assets (plan, 2026-12-20)
 
@@ -3445,7 +3529,8 @@ by stage 3 (when the tools edit):
   project's sources with their build state, or the game's files under a
   folder), `asset_used_by` (a model: the objects placing it; a texture:
   the placed `.s` naming it, read in the background), `asset_reimport`,
-  `build_route`, `route_convert`, `asset_picture`;
+  `build_route`, `route_convert`, `asset_picture`; (2026-12-25)
+  `pack_route` (the built route to `<id>.zip`);
 - stage 3:
   - objects: the tree (by pages), reading an object, creating one from an
     asset at a point, fields, components, deleting, duplicating, the
@@ -3470,7 +3555,8 @@ by stage 3 (when the tools edit):
   `track_speed_post`, `track_chainage` (part 3); `track_place_platform`,
   `track_platform`, `track_level_crossing_models`,
   `track_place_level_crossing`, `track_level_crossing` (part 4);
-  `track_turnout` (part 5).
+  `track_turnout` (part 5). The placing tools take `track` (2026-12-25):
+  the track object the thing goes on, between tracks side by side.
 
 **Resources:** the editor's documents, a tile's scene, the log. Built
 (2026-12-09): `openrts://editor/state`, `openrts://editor/log`,

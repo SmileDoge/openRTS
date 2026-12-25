@@ -136,8 +136,14 @@ std::optional<track::TrackPlaceFound> TrackObjectTools::track_place(const glm::d
     return track::nearest_track_place(index(), point, within);
 }
 
-std::optional<SignalPlacing> TrackObjectTools::placing_at(const glm::dvec3& point, const double within) {
-    const auto found = track_place(point, within);
+std::optional<SignalPlacing> TrackObjectTools::placing_at(const glm::dvec3& point, const double within, const scene::ObjectId only) {
+    auto found = only ? std::optional<track::TrackPlaceFound>{} : track_place(point, within);
+    if (only)
+        for (const auto& place : track::track_places_within(index(), point, within))
+            if (place.track == only) {
+                found = place; // nearest first
+                break;
+            }
     if (!found) return std::nullopt;
     SignalPlacing placing;
     placing.at = *found;
@@ -1109,6 +1115,7 @@ void TrackObjectTools::add_tools(mcp::Endpoint& endpoint) {
                                        {"sideways", typed_schema("number", "Metres from the track's centre line.")},
                                        {"reversed", typed_schema("boolean", "For the trains running against the path (instead of by the side).")},
                                        {"reach", typed_schema("number", "The track found within these metres (25 default).")},
+                                       {"track", typed_schema("integer", "A track object's id: put on that one alone (between tracks side by side).")},
                                        {"name", typed_schema("string", "Its name (default: the shape's).")}},
                                       {"shape", "place"}),
         .changes = true,
@@ -1121,7 +1128,7 @@ void TrackObjectTools::add_tools(mcp::Endpoint& endpoint) {
                 const auto saved_sideways = sideways;
                 if (const auto* v = args.find("stand"); v && v->is_string()) stand = v->string == "left" ? track::TrackSide::left : track::TrackSide::right;
                 sideways = std::clamp(number_of(args.find("sideways"), sideways), 0.0, 50.0);
-                auto placing = placing_at(*at, std::clamp(number_of(args.find("reach"), 25.0), 0.1, 500.0));
+                auto placing = placing_at(*at, std::clamp(number_of(args.find("reach"), 25.0), 0.1, 500.0), only_track(args));
                 stand = saved_stand;
                 sideways = saved_sideways;
                 if (!placing) return reply(mcp::text_result("no track there", true));

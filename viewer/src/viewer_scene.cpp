@@ -28,6 +28,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <set>
 #include <sstream>
 #include <optional>
 #include <tuple>
@@ -179,6 +180,40 @@ void apply_snapshot(const net::Snapshot& snapshot, simulation::TrackNetwork& net
 
 [[nodiscard]] core::VirtualPath child(const core::VirtualPath& directory, const std::string_view name) {
     return directory.resolve(name).value_or(directory);
+}
+
+// A route with no environment of its own (one made from nothing in the map
+// editor: no ENVFILES, no Environment block): openRTS's, so that the world
+// is lit and openRTS's sky is drawn. A sun up from 05:00 to 21:00 and a
+// moon for the night; no dome's layers and no textures (RTS's sky then
+// shows the sun's colour only), no rain or snow of its own.
+[[nodiscard]] const formats::EnvironmentDefinition& builtin_environment() {
+    static const formats::EnvironmentDefinition made = [] {
+        formats::EnvironmentDefinition e;
+        e.fog_distance = 4000.0f;
+        e.fog_day_colour = 0xFFB4C4D4u;
+        e.fog_night_colour = 0xFF05070Au;
+        formats::SkySatellite sun;
+        sun.low_scale = 150;
+        sun.high_scale = 100;
+        sun.rise_position = 90;
+        sun.rise_time = 5 * 3600;
+        sun.set_time = 21 * 3600;
+        sun.direct_colours[0] = 0xFFB0A27Cu, sun.direct_colours[1] = 0xFFFFFFFFu, sun.direct_colours[2] = 0xFFB0A688u;
+        sun.ambient_colours[0] = 0xFF666460u, sun.ambient_colours[1] = 0xFF808080u, sun.ambient_colours[2] = 0xFF666460u;
+        sun.light = true;
+        formats::SkySatellite moon;
+        moon.low_scale = 80;
+        moon.high_scale = 70;
+        moon.rise_position = 90;
+        moon.rise_time = 21 * 3600 - 86400; // before the midnight, as the parser keeps it
+        moon.set_time = 5 * 3600;
+        moon.direct_colours[0] = 0xFF15151Bu, moon.direct_colours[1] = 0xFF0A0A0Au, moon.direct_colours[2] = 0xFF15151Bu;
+        moon.ambient_colours[0] = 0xFF171717u, moon.ambient_colours[1] = 0xFF101010u, moon.ambient_colours[2] = 0xFF171717u;
+        e.satellites = {sun, moon};
+        return e;
+    }();
+    return made;
 }
 
 // The world a scenario's events see (ActivityView): the trains by their
@@ -3381,17 +3416,24 @@ private:
         environment_ = nullptr;
         sky_simulation_.reset();
         sky_state_.reset();
-        if (!entry) return;
 
         const auto envfiles = child(route_, "ENVFILES");
-        auto [it, inserted] = loaded_environments_.try_emplace(entry->file);
-        if (inserted) {
-            it->second = formats::load_environment(*content_.vfs(), child(envfiles, entry->file));
-            if (!it->second.ok()) std::cout << trf("environment '%s' not loaded: %s", entry->file.c_str(), it->second.error.c_str()) << '\n';
+        if (entry) {
+            auto [it, inserted] = loaded_environments_.try_emplace(entry->file);
+            if (inserted) {
+                it->second = formats::load_environment(*content_.vfs(), child(envfiles, entry->file));
+                if (!it->second.ok()) std::cout << trf("environment '%s' not loaded: %s", entry->file.c_str(), it->second.error.c_str()) << '\n';
+            }
+            if (it->second.ok()) environment_ = &it->second;
         }
-        if (!it->second.ok()) return;
-
-        environment_ = &it->second;
+        if (!environment_) {
+            // None of its own (a route made in the map editor), or it does
+            // not read: openRTS's, said once.
+            environment_ = &builtin_environment();
+            environment_name_ = "openRTS";
+            if (!builtin_environment_said_) std::cout << tr("environment: the route has none of its own, openRTS's sun and sky are used") << '\n';
+            builtin_environment_said_ = true;
+        }
         sky_simulation_.emplace(*environment_);
         if (terrain_) {
             // The environment's water over the water patches (RTS 0x4A2144).
@@ -3441,6 +3483,7 @@ private:
     std::optional<std::pair<renderer::rts::Season, renderer::rts::Weather>> conditions_;
     const formats::EnvironmentDefinition* environment_ = nullptr;
     std::string environment_name_;
+    bool builtin_environment_said_ = false;
     std::unique_ptr<renderer::TerrainRenderer> terrain_;
     audio::AudioEngine* audio_ = nullptr;
     std::unique_ptr<audio::WorldSounds> world_sounds_;
@@ -3635,6 +3678,8 @@ private:
         if (!update.tile) {
             if (terrain_) terrain_->set_no_tile(update.tile_x, update.tile_z);
             edited_ground_.erase(key);
+            removed_ground_.insert(key);
+            if (own_ground_) own_ground_->forget(update.tile_x, update.tile_z);
             if (train_) {
                 auto none = std::make_shared<assets::HeightGrid>();
                 none->samples = 2;
@@ -3655,9 +3700,11 @@ private:
                 if (update.cells) terrain_->update_own_cells(update.tile, update.row0, update.column0, update.rows, update.columns);
             }
         }
+        removed_ground_.erase(key);
         auto& grid = edited_ground_[key];
         if (update.whole || !grid || grid->heights.size() != tile.heights.size()) {
             grid = std::make_shared<assets::HeightGrid>(assets::height_grid(tile));
+            if (own_ground_) own_ground_->forget(update.tile_x, update.tile_z);
             if (train_) train_->set_ground_tile(update.tile_x, update.tile_z, grid);
             return;
         }
@@ -3673,10 +3720,13 @@ private:
     }
     [[nodiscard]] bool take_terrain_files_changed() override { return std::exchange(terrain_files_changed_, false); }
     std::map<std::pair<std::int32_t, std::int32_t>, std::shared_ptr<assets::HeightGrid>> edited_ground_;
+    std::set<std::pair<std::int32_t, std::int32_t>> removed_ground_; // the editor's tiles taken off: no ground there
 #else
     [[nodiscard]] bool take_terrain_files_changed() override { return std::exchange(terrain_files_changed_, false); }
 #endif
     bool terrain_files_changed_ = false;
+    // The ground asked with no trains' view (editor_ground): a route with no track.
+    mutable std::unique_ptr<assets::HeightField> own_ground_;
 
     [[nodiscard]] std::vector<EditorObjectId> editor_object_ids() const override {
         std::vector<EditorObjectId> ids;
@@ -3688,8 +3738,30 @@ private:
     }
 
     [[nodiscard]] std::optional<float> editor_ground(const glm::vec3& local) const override {
-        if (!train_) return std::nullopt;
-        return train_->ground_at(local);
+        if (train_) return train_->ground_at(local);
+        // No trains' view: a route with no track yet (one made from nothing
+        // in the map editor). Its ground all the same, so that the first
+        // track and objects land on it: the editor's tiles first, a removed
+        // one no ground, else the route's files.
+        if (!own_ground_)
+            own_ground_ = std::make_unique<assets::HeightField>(
+                [this, route = assets::HeightField::route_tiles(*content_.vfs(), route_)](const std::int32_t x, const std::int32_t z)
+                    -> std::shared_ptr<const assets::HeightGrid> {
+#ifdef OPENRTS_HAS_IMGUI
+                    if (const auto it = edited_ground_.find({x, z}); it != edited_ground_.end()) return it->second;
+                    if (removed_ground_.contains({x, z})) return nullptr;
+#endif
+                    return route(x, z);
+                });
+        constexpr double tile_size = formats::route_tile_size;
+        const double absolute_x = static_cast<double>(origin_.tile_x) * tile_size + origin_.x + local.x;
+        const double absolute_z = static_cast<double>(origin_.tile_z) * tile_size + origin_.z + local.z;
+        const auto tile_x = static_cast<std::int32_t>(std::floor((absolute_x + tile_size * 0.5) / tile_size));
+        const auto tile_z = static_cast<std::int32_t>(std::floor((absolute_z + tile_size * 0.5) / tile_size));
+        const auto height = own_ground_->height(tile_x, tile_z, absolute_x - static_cast<double>(tile_x) * tile_size,
+                                                absolute_z - static_cast<double>(tile_z) * tile_size);
+        if (!height) return std::nullopt;
+        return *height - static_cast<float>(origin_.y);
     }
 
     [[nodiscard]] std::optional<std::pair<glm::vec3, float>> editor_track_near(const glm::vec3& local, const float metres) const override {

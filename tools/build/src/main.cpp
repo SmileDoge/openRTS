@@ -99,7 +99,9 @@ int main(int argc, char* argv[]) {
     std::string error;
     if (!made.empty()) {
         const auto p = openrts::project::create_project(made, name, id, error);
-        if (!p) {
+        // Its route described from the start, as the editor's "New project"
+        // does (the route scene is where its name and start are edited).
+        if (!p || !openrts::project::write_route_scene(*p, error)) {
             std::cerr << "error: " << error << "\n";
             return 1;
         }

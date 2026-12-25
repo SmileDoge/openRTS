@@ -502,6 +502,40 @@ void heightmaps() {
         cancelled.cancel();
         check(!tiles.get(40, 40), "cancelled: no tile");
     }
+    // A heightmap laid exactly on a tile's edges (its last row and column the
+    // next tiles' first samples): that tile made, none round it (they would
+    // be tiles of its edge repeated); a tile of ground beside it takes the
+    // shared edge.
+    {
+        auto tiles = flat_tiles();
+        HeightmapImage whole{.width = 3, .height = 3, .values = std::vector<float>(9, 1000.0f)};
+        HeightmapSettings m = s;
+        m.feather = 0.0;
+        m.blend = HeightmapBlend::replace;
+        m.spacing = 1024.0;
+        m.multiplier = 0.01;
+        m.offset = 0.0;
+        m.corner = {50.0 * 2048.0 - 1024.0, 50.0 * 2048.0 + 1024.0};
+        TerrainEdit edit(tiles, {});
+        const TerrainEdit::MakeTile make = [](const std::int32_t x, const std::int32_t z) {
+            return std::make_shared<assets::TerrainTile>(assets::flat_terrain_tile(x, z, 0.0));
+        };
+        check(edit.heightmap(m, whole, nullptr, make, error), "on a tile's edges: " + error);
+        (void)edit.take_changes();
+        int made = 0;
+        for (int z = 49; z <= 51; ++z)
+            for (int x = 49; x <= 51; ++x) made += tiles.get(x, z) != nullptr;
+        check(tiles.get(50, 50) != nullptr && made == 1, "its tile made, none round it (" + std::to_string(made) + " tiles)");
+        check(near(*ground(tiles, {50.0 * 2048.0, 50.0 * 2048.0}), 10.0) && near(*ground(tiles, {50.0 * 2048.0 + 1020.0, 50.0 * 2048.0 - 1020.0}), 10.0),
+              "the heightmap's heights to its edges");
+        edit.cancel();
+        // Only an edge of it over no ground: nothing to make.
+        m.corner = {60.0 * 2048.0 + 1024.0, 60.0 * 2048.0 + 1024.0};
+        HeightmapImage line{.width = 1, .height = 3, .values = std::vector<float>(3, 1000.0f)};
+        TerrainEdit edge(tiles, {});
+        check(!edge.heightmap(m, line, nullptr, make, error) && !tiles.get(60, 60) && !tiles.get(61, 60), "an edge alone makes no tile");
+        edge.cancel();
+    }
     // A made tile has the heightmap's heights as they are whatever the blend
     // (no ground before to add to, keep or mask); past the image its edge
     // pixels'; counted before Apply.

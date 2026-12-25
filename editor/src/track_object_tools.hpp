@@ -146,7 +146,9 @@ public:
     // How a signal goes at a route point: on the nearest track's place, on
     // the point's side of it, facing the trains for which that side is
     // `stand` (right: they see it on their right).
-    [[nodiscard]] std::optional<SignalPlacing> placing_at(const glm::dvec3& point, double reach);
+    // `only`: on that track object alone (between tracks side by side the
+    // nearest is not always the one meant).
+    [[nodiscard]] std::optional<SignalPlacing> placing_at(const glm::dvec3& point, double reach, scene::ObjectId only = 0);
     // A signal of the sigcfg shape placed (one step): its model the shape's
     // file, its sub-objects shown those not optional and the optional ones
     // on by default, a head each SIGNAL_HEAD of them (its type the shape's,
@@ -200,6 +202,14 @@ public:
     // What a chosen speed post says changed (one step); `items_again`: its
     // items on its track and those within spec.abreast metres made again.
     std::string set_speed_post(const ObjectKey& key, const SpeedPostSpec& spec, bool items_again, const std::string& name);
+    // A post's sign as the game writes its number: the digits' texture, the
+    // plates (their places in the model, their turns) and the text's size
+    // (height, advance, raise); those given are set (one step). A new
+    // model's own: the posts placed after it and the generators copy them
+    // from this one.
+    std::string set_speed_post_sign(const ObjectKey& key, const std::optional<std::string>& digit_texture,
+                                    const std::optional<std::vector<track::SpeedPostPlate>>& plates,
+                                    const std::optional<std::array<float, 3>>& text_size, const std::string& name);
     // A speed post's spec as it is.
     [[nodiscard]] std::optional<SpeedPostSpec> speed_post_spec(const ObjectKey& key);
     // A kilometre post generator placed and its posts made (one step): the

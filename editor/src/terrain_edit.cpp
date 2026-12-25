@@ -1674,6 +1674,20 @@ bool TerrainEdit::heightmap(const HeightmapSettings& settings, const HeightmapIm
         finished_.push_back({.tile = it->first, .removed = true});
         it = work_.erase(it);
     }
+    // A tile with no ground that the heightmap only touches along an edge or
+    // at a corner is left alone (a heightmap laid exactly on the tiles'
+    // edges: its last row and column are the next tiles' first samples).
+    // Made, it would be a tile of the heightmap's edge repeated: a ring of
+    // such tiles round the heightmap (the acceptance, 2026-12-25).
+    std::erase_if(keys, [&](const TerrainKey& key) {
+        if (tiles_.shared(key.first, key.second)) return false;
+        const auto lo_c = first_column(key.first), lo_r = north_row(key.second) - cells;
+        return (std::min)(box.c1, lo_c + cells) <= (std::max)(box.c0, lo_c) || (std::min)(box.r1, lo_r + cells) <= (std::max)(box.r0, lo_r);
+    });
+    if (keys.empty()) {
+        error = "The heightmap covers no tile's inside (only an edge)";
+        return false;
+    }
     for (const auto& key : keys) {
         if (tiles_.shared(key.first, key.second) || !make) continue;
         auto tile = make(key.first, key.second);

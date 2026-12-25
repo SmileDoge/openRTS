@@ -281,6 +281,8 @@ struct SkyRenderer::Impl {
                                        const core::Vfs& vfs,
                                        const std::vector<core::VirtualPath>& directories) const {
         element.shader = rts::named_shader_from_environment_name(shader.shader_name);
+        // No texture named (openRTS's own environment of a route with none): not drawn.
+        if (shader.texture.empty()) return false;
 
         std::optional<core::VirtualPath> path;
         for (const auto& directory : directories) {

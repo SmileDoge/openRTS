@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <string>
 
@@ -36,6 +37,12 @@ inline constexpr ImU32 colour_chosen = IM_COL32(120, 200, 255, 240);
 inline constexpr ImU32 colour_new = IM_COL32(255, 230, 120, 230);
 inline constexpr ImU32 colour_way = IM_COL32(90, 230, 110, 240);
 inline constexpr ImU32 colour_not_way = IM_COL32(240, 90, 80, 240);
+
+// A placing tool's `track`: the track object the thing goes on (0: the nearest).
+[[nodiscard]] inline std::uint64_t only_track(const json5::Value& args) {
+    const auto* v = args.find("track");
+    return v && v->is_number() && v->number > 0.0 ? static_cast<std::uint64_t>(v->number) : std::uint64_t{0};
+}
 
 [[nodiscard]] inline double number_of(const json5::Value* value, const double otherwise) {
     return value && value->is_number() ? value->number : otherwise;

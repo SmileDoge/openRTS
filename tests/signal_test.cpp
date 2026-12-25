@@ -87,6 +87,16 @@ void test_compiler() {
     const auto& script = file.scripts.front();
     check(script.ok(), "compiles: " + script.error);
     check(script.name == "t_head_yg", "script name lower-cased");
+    {
+        // The same file saved as UTF-16 with its mark (as sigcfg.dat is).
+        std::string wide = "\xFF\xFE";
+        for (const char c : yg_source) {
+            wide.push_back(c);
+            wide.push_back('\0');
+        }
+        const auto utf16 = formats::compile_signal_scripts(wide);
+        check(utf16.scripts.size() == 1 && utf16.scripts.front().ok() && utf16.scripts.front().assembly == yg_assembly, "a UTF-16 script file compiles the same");
+    }
     check(script.assembly == yg_assembly, "assembly as RTS writes it");
     // Repeated labels: the second `JZ if0` jumps to the second `:if0`.
     std::vector<std::uint32_t> jz;

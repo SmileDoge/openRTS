@@ -418,6 +418,27 @@ struct Host::Impl {
                 },
         });
         endpoint->add_tool({
+            .name = "pack_route",
+            .title = "Pack the built route",
+            .description = "Packs the open project's built route into <id>.zip beside its folder (docs/editor.md, 2.3), as Route > Pack "
+                           "the built route does: the archive another installation takes in its ROUTES_OPENRTS. The route as last "
+                           "built (build_route first; refused while a build runs). Answers the archive's path.",
+            .input_schema = object_schema({}),
+            .call =
+                [this](const json5::Value&, const mcp::Reply& reply) {
+                    if (!project.project()) return reply(mcp::text_result("no project is open (File > Open project)", true));
+                    if (project.building()) return reply(mcp::text_result("a build runs: pack once project.building is false", true));
+                    std::string error;
+                    if (!project::pack_built_route(project.output(), error)) {
+                        project.log.push_back(trf("packing: %s", error.c_str()));
+                        return reply(mcp::text_result("not packed: " + error, true));
+                    }
+                    const auto archive = utf8_path(project.output()) + ".zip";
+                    project.log.push_back(trf("packed: %s.zip", utf8_path(project.output()).c_str()));
+                    reply(mcp::text_result(json5::write(mcp::object_value({{"archive", mcp::string_value(archive)}}), {.strict = true})));
+                },
+        });
+        endpoint->add_tool({
             .name = "assets_find",
             .title = "Find files",
             .description = "Files by name (docs/editor.md, 2.3). in: project (the default with a project open): the project's "

@@ -501,7 +501,7 @@ void TrackObjectTools::add_span_tools(mcp::Endpoint& endpoint) {
         if (!at) return std::nullopt;
         const auto saved_stand = stand;
         if (const auto* v = args.find("stand"); v && v->is_string()) stand = v->string == "left" ? track::TrackSide::left : track::TrackSide::right;
-        auto placing_now = placing_at(*at, std::clamp(number_of(args.find("reach"), 25.0), 0.1, 500.0));
+        auto placing_now = placing_at(*at, std::clamp(number_of(args.find("reach"), 25.0), 0.1, 500.0), only_track(args));
         stand = saved_stand;
         if (placing_now) {
             placing_now->sideways = 0.0;
@@ -526,7 +526,8 @@ void TrackObjectTools::add_span_tools(mcp::Endpoint& endpoint) {
                                        {"passengers", typed_schema("number", "A platform's passengers waiting (20 default).")},
                                        {"stand", mcp::enum_schema({"right", "left"}, "The side of its trains the place is on.")},
                                        {"reversed", typed_schema("boolean", "Facing against the path (instead of by the side).")},
-                                       {"reach", typed_schema("number", "The track found within these metres (25 default).")}},
+                                       {"reach", typed_schema("number", "The track found within these metres (25 default).")},
+                                       {"track", typed_schema("integer", "A track object's id: put on that one alone (between tracks side by side).")}},
                                       {"place"}),
         .changes = true,
         .call =
@@ -600,6 +601,7 @@ void TrackObjectTools::add_span_tools(mcp::Endpoint& endpoint) {
                                        {"abreast", typed_schema("number", "Items also on the tracks within these metres (10 default).")},
                                        {"reversed", typed_schema("boolean", "Facing against the path.")},
                                        {"reach", typed_schema("number", "The track found within these metres (25 default).")},
+                                       {"track", typed_schema("integer", "A track object's id: put on that one alone (between tracks side by side).")},
                                        {"name", typed_schema("string", "Its name.")}},
                                       {"model", "place"}),
         .changes = true,
