@@ -67,7 +67,12 @@ train, else the driven one):
   its number at the span shown is left unnumbered; the
   kilometre posts, the speed limits ahead, the signals (their normal heads'
   lamp in the console map's palette, grey when that head lights nothing,
-  2026-12-13; names on spans up to 5 km) and the stations; the train as a stroke
+  2026-12-13; names on spans up to 5 km) and the stations; the
+  neutral inserts of alternating current (2026-12-25, testers' request): the
+  blue sign «Отключить ток» at the start, «Включить ток» at the end, a blue
+  line between them; an insert is wire in no electrosection with alternating
+  current on both sides of it, by the route's own files
+  (`Electrification::neutral_inserts`); the train as a stroke
   of its length with its mass and cars. The wheel over it: 2, 5, 10, 20 km
   on the screen; a drag shifts it, a double click puts it back. Built again
   every second. The other panels keep below it; remembered as

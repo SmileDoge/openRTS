@@ -7519,6 +7519,12 @@ void TrainView::draw_profile_strip(const Unit& unit) {
                     profile_marks_.push_back({ProfileMark::Kind::signal, at.distance, signal_names_ ? signal_names_(at.object) : std::string(), colour});
                 }
             }
+            if (electrification_) {
+                for (const auto& insert : electrification_->neutral_inserts(*lead, ahead, behind)) {
+                    if (insert.from_seen) profile_marks_.push_back({ProfileMark::Kind::neutral_start, insert.from, {}, 0});
+                    if (insert.to_seen) profile_marks_.push_back({ProfileMark::Kind::neutral_end, insert.to, {}, 0});
+                }
+            }
             for (const auto& place : stations_ahead(unit)) {
                 if (place.distance > ahead) continue;
                 profile_marks_.push_back({place.siding ? ProfileMark::Kind::siding : ProfileMark::Kind::station, place.distance, place.name, 0});

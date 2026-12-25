@@ -237,6 +237,44 @@ void test_line() {
 // «Ток по маршруту» (testers 2026-12-18): a route laid over the docking
 // section gives its pieces the source the train's engines work on, kept
 // till a train on the other kind of current is routed over them.
+// The neutral inserts along the way (testers 2026-12-25): wire in no section
+// between two of alternating current, wherever the train stands and faces;
+// not between direct and alternating, nor a dead end's.
+void test_neutral_inserts() {
+    const auto network = simulation::straight_test_track(2000.0);
+    if (!network) return;
+    const auto along = [&](const Electrification& line, const double offset, const bool forward, const double ahead, const double behind) {
+        return line.neutral_inserts(simulation::TrackTraveller(*network, 1, offset, forward), ahead, behind);
+    };
+    const auto with = [&](const std::string& pieces) {
+        auto data = route(false, true, true);
+        std::string text = database_text;
+        const std::string old = "Electricity ( 3 1 0 00000000 0 800 00000001 2 1000 00000001 )";
+        text.replace(text.find(old), old.size(), "Electricity ( " + pieces + " )");
+        data.database = formats::parse_electro_database(text);
+        data.has_database = data.database.ok();
+        check(data.has_database, "the insert's database");
+        return data;
+    };
+    const Electrification line(with("3 2 0 00000000 0 800 00000001 2 1000 00000001"), *network);
+    auto found = along(line, 300.0, true, 1500.0, 200.0);
+    check(found.size() == 1 && near(found[0].from, 500.0, 0.1) && near(found[0].to, 700.0, 0.1) && found[0].from_seen && found[0].to_seen,
+          "an insert ahead: its start, then its end");
+    found = along(line, 1500.0, false, 1400.0, 100.0);
+    check(found.size() == 1 && near(found[0].from, 500.0, 0.1) && near(found[0].to, 700.0, 0.1), "the other way: from its other end");
+    found = along(line, 1500.0, true, 400.0, 1400.0);
+    check(found.size() == 1 && near(found[0].from, -700.0, 0.1) && near(found[0].to, -500.0, 0.1), "behind the train");
+    found = along(line, 900.0, true, 500.0, 500.0);
+    check(found.size() == 1 && near(found[0].from, -100.0, 0.1) && near(found[0].to, 100.0, 0.1), "under the train: one, not two halves");
+    found = along(line, 300.0, true, 600.0, 200.0);
+    check(found.size() == 1 && near(found[0].from, 500.0, 0.1) && found[0].from_seen && !found[0].to_seen, "its end past the way looked at");
+    check(along(line, 300.0, true, 400.0, 200.0).empty(), "none near");
+    check(along(Electrification(route(true, true, true), *network), 300.0, true, 1500.0, 200.0).empty(), "direct current before it: not one of these");
+    const auto dead_end = along(Electrification(with("2 2 0 00000000 0 800 00000001"), *network), 300.0, true, 2500.0, 200.0);
+    check(dead_end.empty(), "wire without voltage to the end of the track is no insert");
+    check(along(Electrification(route(false, true, true), *network), 300.0, true, 1500.0, 200.0).empty(), "no sections: none");
+}
+
 void test_route_supply() {
     const auto network = simulation::straight_test_track(2000.0);
     if (!network) return;
@@ -477,6 +515,7 @@ void test_content(const std::filesystem::path& root) {
 int main(const int argc, char** argv) {
     test_parse();
     test_line();
+    test_neutral_inserts();
     test_route_supply();
     test_load();
     if (argc > 1) test_content(argv[1]);

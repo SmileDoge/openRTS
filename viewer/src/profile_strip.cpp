@@ -34,6 +34,23 @@ ImU32 grade_colour(const double grade, const int alpha) {
     if (grade < -1.0) return mix(110, 205, 120, 60, 140, 235, (-grade - 1.0) / 9.0, alpha);
     return IM_COL32(205, 205, 205, alpha);
 }
+
+// The signs of a neutral insert, blue diamonds: «Отключить ток» (the broken
+// loop: two dots over a bar) and «Включить ток» (the whole loop).
+void draw_current_sign(ImDrawList* draw, const ImVec2 at, const float r, const bool on) {
+    const auto diamond = [&](const float k, const ImU32 colour) {
+        draw->AddQuadFilled(ImVec2(at.x, at.y - k), ImVec2(at.x + k, at.y), ImVec2(at.x, at.y + k), ImVec2(at.x - k, at.y), colour);
+    };
+    diamond(r, IM_COL32(15, 15, 15, 255));
+    diamond(r - (std::max)(1.5f, r * 0.12f), IM_COL32(0, 174, 239, 255));
+    const ImU32 white = IM_COL32(255, 255, 255, 255);
+    const float half = r * 0.13f, side = r * 0.29f; // half the loop's thickness, its middle line off the centre
+    draw->AddRectFilled(ImVec2(at.x - side - half, at.y + side - half), ImVec2(at.x + side + half, at.y + side + half), white);
+    for (const float x : {at.x - side, at.x + side}) {
+        if (on) draw->AddRectFilled(ImVec2(x - half, at.y - side - half), ImVec2(x + half, at.y + side), white);
+        else draw->AddCircleFilled(ImVec2(x, at.y - side), half * 1.3f, white);
+    }
+}
 #endif
 
 // "-0,4": one decimal, the comma.
@@ -192,6 +209,52 @@ void ProfileStrip::draw(const ProfileView& view) {
                 if (ty < top - font * 0.2f) ty = (std::min)(lowest + font * 0.5f, bottom - font * 1.05f);
                 draw->AddText(ImVec2(cx, ty), IM_COL32(255, 255, 255, 255), label.c_str());
             }
+        }
+        // The neutral inserts: a sign at each end at the foot of the profile
+        // (clear of the signals and the limits), a blue line between them. On
+        // a far span the two are moved apart, so both are read.
+        {
+            constexpr ImU32 blue = IM_COL32(0, 174, 239, 255);
+            const float r = font * 0.95f, y = bottom - r - 1.0f;
+            const auto end_sign = [&](const std::size_t from) -> const ProfileMark* {
+                for (std::size_t k = from; k < view.marks.size(); ++k) {
+                    if (view.marks[k].kind == ProfileMark::Kind::neutral_end) return &view.marks[k];
+                    if (view.marks[k].kind == ProfileMark::Kind::neutral_start) return nullptr;
+                }
+                return nullptr;
+            };
+            draw->PushClipRect(ImVec2(x0, top - font), ImVec2(x1, bottom), true);
+            const auto post = [&](const ProfileMark& mark, const float x, const bool on) {
+                draw->AddLine(ImVec2(x_of(mark.distance), line_y(mark.distance)), ImVec2(x, y), blue, 1.0f);
+                draw_current_sign(draw, ImVec2(x, y), r, on);
+            };
+            bool paired = false;
+            for (std::size_t k = 0; k < view.marks.size(); ++k) {
+                const auto& mark = view.marks[k];
+                if (mark.kind == ProfileMark::Kind::neutral_start) {
+                    const auto* end = end_sign(k + 1);
+                    paired = end != nullptr;
+                    float a = x_of(mark.distance), b = end ? x_of(end->distance) : x1 + r;
+                    if (b - a < 2.0f * r + 1.0f) {
+                        const float middle = (a + b) * 0.5f;
+                        a = middle - r - 0.5f;
+                        b = middle + r + 0.5f;
+                    }
+                    if (b < x0 - r || a > x1 + r) continue;
+                    draw->AddLine(ImVec2(a, y), ImVec2(b, y), blue, 2.0f);
+                    post(mark, a, false);
+                    if (end) post(*end, b, true);
+                } else if (mark.kind == ProfileMark::Kind::neutral_end) {
+                    // One whose start is behind what the strip looked at.
+                    if (!paired && mark.distance >= left && mark.distance <= right) {
+                        const float x = x_of(mark.distance);
+                        draw->AddLine(ImVec2(x0, y), ImVec2(x, y), blue, 2.0f);
+                        post(mark, x, true);
+                    }
+                    paired = false;
+                }
+            }
+            draw->PopClipRect();
         }
         // The signals on the line, their names over them on the near spans.
         float name_end = -1e9f;
