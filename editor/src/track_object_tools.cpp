@@ -80,13 +80,15 @@ void TrackObjectTools::update(const TrackFrame& frame) {
     // The tool left during a drag: the drag kept.
     if (dragging_ && frame_.tool != Tool::track_objects) end_drag(true);
     if (choosing_way_ && frame_.tool != Tool::track_objects) choosing_way_.reset();
-    // A train path chosen elsewhere (the hierarchy, the Problems list).
+    // A train path or a contact line chosen elsewhere (the hierarchy, the Problems list).
     if (const auto active = frame_.world ? frame_.world->active_choice() : std::nullopt; active != active_) {
         active_ = active;
         const auto* object = active && active->scene.track ? frame_.world->find(*active) : nullptr;
         if (object && track::is_train_path_object(*object)) placing = TrackPlacing::train_path;
+        else if (object && track::is_catenary_object(*object)) placing = TrackPlacing::catenary;
     }
     if (frame_.tool != Tool::track_objects || placing != TrackPlacing::train_path) paths_.leave();
+    if (frame_.tool != Tool::track_objects || placing != TrackPlacing::catenary) lines_.leave();
     if (check_job_.valid() && check_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) check_ = check_job_.get();
 }
 
@@ -104,6 +106,7 @@ void TrackObjectTools::attach() {
     dragging_.reset();
     choosing_way_.reset();
     paths_.leave();
+    lines_.forget();
     if (check_job_.valid()) check_job_.wait();
     check_job_ = {};
     check_ = {};
@@ -397,9 +400,10 @@ void TrackObjectTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, cons
     has_mouse_ = false;
     preview_line_.clear();
     cursor_.reset();
-    const bool on = frame_.world && frame_.world->active() && frame_.tab == Tab::edit && frame_.tool == Tool::track_objects && frame_.frame
-                    && frame_.frame->edit_camera.valid && size.x > 0.0f && size.y > 0.0f;
-    if (!on) {
+    const bool shown = frame_.world && frame_.world->active() && frame_.tab == Tab::edit && frame_.frame && frame_.frame->edit_camera.valid && size.x > 0.0f
+                       && size.y > 0.0f;
+    if (shown && (frame_.tool != Tool::track_objects || placing != TrackPlacing::catenary)) lines_.draw_chosen(pos, size);
+    if (!shown || frame_.tool != Tool::track_objects) {
         if (dragging_) end_drag(true);
         return;
     }
@@ -412,6 +416,11 @@ void TrackObjectTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, cons
     if (placing == TrackPlacing::train_path) {
         paths_.draw_in_picture(pos, size, hovered, cursor_);
         has_mouse_ = paths_.has_mouse();
+        return;
+    }
+    if (placing == TrackPlacing::catenary) {
+        lines_.draw_in_picture(pos, size, hovered, cursor_);
+        has_mouse_ = lines_.has_mouse();
         return;
     }
     auto* s = track_scene();
@@ -564,7 +573,8 @@ void TrackObjectTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, cons
     case TrackPlacing::level_crossing:
         line = crossing_model.empty() ? std::string(tr("Choose the level crossing's model in the Track objects window.")) : file_name(crossing_model);
         break;
-    case TrackPlacing::train_path: break; // its own part (above)
+    case TrackPlacing::train_path:
+    case TrackPlacing::catenary: break; // their own parts (above)
     }
     line += "\n" + trf("%s, path %u, %.1f m", t ? World::label(*t).c_str() : "?", placing->at.path, placing->at.distance) + "; "
             + (placing->reversed ? tr("for the trains running against the path") : tr("for the trains running along the path")) + ", " + side;
@@ -594,7 +604,8 @@ void TrackObjectTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, cons
             if (place_crossing(crossing_model, *placing, crossing_abreast, {}, error)) last_result_ = trf("Placed %s.", file_name(crossing_model).c_str());
             else last_result_ = error;
             break;
-        case TrackPlacing::train_path: break;
+        case TrackPlacing::train_path:
+        case TrackPlacing::catenary: break;
         }
     }
 }
@@ -602,6 +613,7 @@ void TrackObjectTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, cons
 bool TrackObjectTools::shortcuts(const bool picture) {
     if (frame_.tool != Tool::track_objects || !picture || ImGui::GetIO().WantTextInput || dragging_) return false;
     if (placing == TrackPlacing::train_path) return ImGui::IsKeyPressed(ImGuiKey_F, false) && paths_.turn_key();
+    if (placing == TrackPlacing::catenary) return false;
     const auto chosen = chosen_on_track();
     if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
         if (chosen.empty()) stand = stand == track::TrackSide::right ? track::TrackSide::left : track::TrackSide::right;
@@ -617,6 +629,7 @@ bool TrackObjectTools::shortcuts(const bool picture) {
 bool TrackObjectTools::escape() {
     if (frame_.tool != Tool::track_objects) return false;
     if (placing == TrackPlacing::train_path) return paths_.escape();
+    if (placing == TrackPlacing::catenary) return lines_.escape();
     if (dragging_) {
         end_drag(false);
         return true;
@@ -630,7 +643,10 @@ bool TrackObjectTools::escape() {
 
 std::string TrackObjectTools::status() const {
     if (frame_.tool != Tool::track_objects) return {};
-    auto line = placing == TrackPlacing::train_path ? paths_.status() : preview_line_.empty() ? last_result_ : preview_line_;
+    auto line = placing == TrackPlacing::train_path ? paths_.status()
+                : placing == TrackPlacing::catenary ? lines_.status()
+                : preview_line_.empty()             ? last_result_
+                                                    : preview_line_;
     std::replace(line.begin(), line.end(), '\n', ' ');
     return line;
 }
@@ -868,6 +884,7 @@ void TrackObjectTools::draw_window() {
             {tr("a signal"), TrackPlacing::signal},     {tr("a speed post"), TrackPlacing::speed_post}, {tr("kilometre posts"), TrackPlacing::chainage},
             {tr("a platform"), TrackPlacing::platform}, {tr("a siding"), TrackPlacing::siding},         {tr("a level crossing"), TrackPlacing::level_crossing},
             {tr("a train path"), TrackPlacing::train_path},
+            {tr("a contact line"), TrackPlacing::catenary},
         };
         bool first = true;
         for (const auto& [label, value] : choices) {
@@ -876,8 +893,9 @@ void TrackObjectTools::draw_window() {
             if (ImGui::RadioButton(label, placing == value)) placing = value;
         }
     }
-    if (placing == TrackPlacing::train_path) {
-        paths_.draw_ui();
+    if (placing == TrackPlacing::train_path || placing == TrackPlacing::catenary) {
+        if (placing == TrackPlacing::train_path) paths_.draw_ui();
+        else lines_.draw_ui();
         ImGui::End();
         return;
     }
@@ -968,6 +986,7 @@ json5::Value TrackObjectTools::settings_json() const {
                          : placing == TrackPlacing::siding         ? "siding"
                          : placing == TrackPlacing::level_crossing ? "level_crossing"
                          : placing == TrackPlacing::train_path     ? "train_path"
+                         : placing == TrackPlacing::catenary       ? "catenary"
                                                                    : "signal";
     return mcp::object_value({{"shape", mcp::string_value(chosen_shape)},
                               {"stand", mcp::string_value(stand == track::TrackSide::right ? "right" : "left")},
@@ -998,7 +1017,8 @@ json5::Value TrackObjectTools::settings_json() const {
                               {"siding_name", mcp::string_value(siding_spec.name)},
                               {"siding_length", mcp::number_value(siding_spec.length)},
                               {"crossing_model", mcp::string_value(crossing_model)},
-                              {"crossing_abreast", mcp::number_value(crossing_abreast)}});
+                              {"crossing_abreast", mcp::number_value(crossing_abreast)},
+                              {"contact_line", lines_.settings_json()}});
 }
 
 void TrackObjectTools::load_settings(const json5::Value& value) {
@@ -1015,6 +1035,7 @@ void TrackObjectTools::load_settings(const json5::Value& value) {
               : places == "siding"         ? TrackPlacing::siding
               : places == "level_crossing" ? TrackPlacing::level_crossing
               : places == "train_path"     ? TrackPlacing::train_path
+              : places == "catenary"       ? TrackPlacing::catenary
                                            : TrackPlacing::signal;
     post.two_sided = bool_of(value.find("post_two_sided"), post.two_sided);
     platform_spec.name = string_of(value.find("platform_name"), platform_spec.name);
@@ -1026,6 +1047,7 @@ void TrackObjectTools::load_settings(const json5::Value& value) {
     siding_spec.length = std::clamp(number_of(value.find("siding_length"), siding_spec.length), 1.0, 10000.0);
     crossing_model = string_of(value.find("crossing_model"), crossing_model);
     crossing_abreast = std::clamp(number_of(value.find("crossing_abreast"), crossing_abreast), 0.0, 50.0);
+    if (const auto* line = value.find("contact_line")) lines_.load_settings(*line);
     post_model = string_of(value.find("post_model"), post_model);
     post.kind = static_cast<track::SpeedPostKind>(std::clamp(static_cast<int>(number_of(value.find("post_kind"), 0.0)), 0, 3));
     post.speed = static_cast<float>(std::clamp(number_of(value.find("post_speed"), post.speed), 0.0, 400.0));
@@ -1310,6 +1332,7 @@ void TrackObjectTools::add_tools(mcp::Endpoint& endpoint) {
     add_speed_post_tools(endpoint);
     add_span_tools(endpoint);
     paths_.add_tools(endpoint);
+    lines_.add_tools(endpoint);
 }
 
 } // namespace openrts::editor

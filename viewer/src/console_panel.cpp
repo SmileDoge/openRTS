@@ -1303,7 +1303,7 @@ void ConsolePanel::dispatching(NetSession& net, TrainView& trains, TrackControl*
 }
 
 void ConsolePanel::route_setting(NetSession& net, const net::ConsoleState& state) {
-    static constexpr const char* states[] = {"waiting", "set", "set part of the way", "the train on it", "left"};
+    static constexpr const char* states[] = {"waiting", "set", "set part of the way", "the train on it", "the train has left it"};
     const auto state_text = [](const net::ConsoleSegment& g) {
         return std::string(tr(g.state < 5 ? states[g.state] : "?")) + ", " + std::to_string(g.thrown) + "/" + std::to_string(g.junctions);
     };
@@ -1420,7 +1420,7 @@ void ConsolePanel::route_setting(NetSession& net, const net::ConsoleState& state
 
 // Every train's queue (rts_server.exe's lower list).
 void ConsolePanel::all_queues(NetSession& net, const net::ConsoleState& state) {
-    static constexpr const char* states[] = {"waiting", "set", "set part of the way", "the train on it", "left"};
+    static constexpr const char* states[] = {"waiting", "set", "set part of the way", "the train on it", "the train has left it"};
     const auto state_text = [](const net::ConsoleSegment& g) {
         return std::string(tr(g.state < 5 ? states[g.state] : "?")) + ", " + std::to_string(g.thrown) + "/" + std::to_string(g.junctions);
     };

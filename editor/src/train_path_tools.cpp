@@ -18,8 +18,6 @@
 #include <numbers>
 #include <set>
 
-#include <glm/gtc/matrix_transform.hpp>
-
 namespace openrts::editor {
 
 namespace json5 = core::json5;
@@ -45,27 +43,6 @@ constexpr double names_within = 400.0;
 // The mouse moved this far with the button down is a drag, less a click.
 constexpr float drag_pixels = 4.0f;
 constexpr float line_pixels = 9.0f; // this near the chosen path's line takes it
-
-// The Edit picture's projection (TrackObjectTools::on_screen's), made once a frame.
-struct Picture {
-    glm::mat4 clip{1.0f};
-    glm::dvec3 origin{0.0}, eye{0.0};
-    ImVec2 pos{}, size{};
-
-    [[nodiscard]] std::optional<ImVec2> at(const glm::dvec3& route) const {
-        const glm::vec4 c = clip * glm::vec4(glm::vec3(route - origin), 1.0f);
-        if (c.w <= 0.05f) return std::nullopt;
-        const float x = c.x / c.w, y = c.y / c.w;
-        if (std::abs(x) > 4.0f || std::abs(y) > 4.0f) return std::nullopt;
-        return ImVec2{pos.x + (x + 1.0f) * 0.5f * size.x, pos.y + (1.0f - y) * 0.5f * size.y};
-    }
-    [[nodiscard]] bool shows(const glm::dvec3& route) const {
-        const auto p = at(route);
-        return p && p->x >= pos.x && p->y >= pos.y && p->x <= pos.x + size.x && p->y <= pos.y + size.y;
-    }
-};
-
-float pixels_between(const ImVec2 a, const ImVec2 b) { return std::hypot(a.x - b.x, a.y - b.y); }
 
 // A way's lines in the picture: unbroken stretches of them, each point
 // with its place in the lines (the far ones and those a pixel apart left out).
@@ -211,23 +188,15 @@ void break_mark(ImDrawList* list, const Picture& picture, const project::TrainPa
     if (other) list->AddCircle(*other, 7.0f, colour_end, 0, 2.5f);
 }
 
-std::string length_text(const double metres) { return metres < 1000.0 ? trf("%.0f m", metres) : trf("%.2f km", metres / 1000.0); }
-
 // A name of a path between two named places ("" when it would say nothing).
 std::string between(const std::string& start, const std::string& end) {
     return start.empty() || end.empty() || start == end ? std::string() : start + " — " + end;
 }
 
 // A form's row with a text field that gives its text when left or Enter is pressed.
-bool text_row(const char* label, const char* id, std::string& value) {
+bool words_row(const char* label, const char* id, std::string& value) {
     look::form_row(label);
-    char buffer[256];
-    std::snprintf(buffer, sizeof buffer, "%s", value.c_str());
-    bool given = ImGui::InputText(id, buffer, sizeof buffer, ImGuiInputTextFlags_EnterReturnsTrue);
-    given = given || ImGui::IsItemDeactivatedAfterEdit();
-    if (!given || value == buffer) return false;
-    value = buffer;
-    return true;
+    return text_field(id, value);
 }
 
 // A button beside the last one, a row lower where it has no room.
@@ -254,18 +223,7 @@ std::string train_path_way_text(const project::TrainPathWay& way) {
 }
 
 std::string train_path_problem_text(const project::TrainPathProblem& problem) {
-    const std::string text = tr(problem.message.c_str());
-    std::string out;
-    std::size_t next = 0;
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        if (text.compare(i, 2, "%s") != 0) {
-            out += text[i];
-            continue;
-        }
-        if (next < problem.arguments.size()) out += problem.arguments[next++];
-        ++i;
-    }
-    return out;
+    return filled(tr(problem.message.c_str()), problem.arguments);
 }
 
 // The ways
@@ -587,12 +545,7 @@ void TrainPathTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const 
     auto* s = objects_.track_scene();
     if (!world || !s || !objects_.frame_.frame) return;
     const auto& io = ImGui::GetIO();
-    const auto& camera = objects_.frame_.frame->edit_camera;
-    Picture picture{.clip = glm::perspective(camera.fov, camera.aspect, 0.05f, 20000.0f) * camera.view,
-                    .origin = route_metres(camera.origin),
-                    .pos = pos,
-                    .size = size};
-    picture.eye = picture.origin + glm::dvec3(camera.eye);
+    const auto picture = picture_of(objects_.frame_.frame->edit_camera, pos, size);
     auto* list = ImGui::GetWindowDrawList();
     list->PushClipRect(pos, {pos.x + size.x, pos.y + size.y}, true);
     struct Clip {
@@ -891,9 +844,9 @@ void TrainPathTools::chosen_ui(const ObjectKey& key, scene::Object& object, cons
     ImGui::SeparatorText(tr("The chosen path"));
     TrainPathWords words{object.name, path.start_name, path.end_name};
     look::begin_form("##path_words", 0.26f);
-    bool changed = text_row(tr("Name"), "##path_name", words.name);
-    changed = text_row(tr("The start"), "##path_start", words.start) || changed;
-    changed = text_row(tr("The end"), "##path_end", words.end) || changed;
+    bool changed = words_row(tr("Name"), "##path_name", words.name);
+    changed = words_row(tr("The start"), "##path_start", words.start) || changed;
+    changed = words_row(tr("The end"), "##path_end", words.end) || changed;
     look::end_form();
     if (changed) {
         result_ = set_words(key, words, tr("Change a train path's names"));
@@ -961,7 +914,7 @@ void TrainPathTools::chosen_ui(const ObjectKey& key, scene::Object& object, cons
     }
     auto file = path.file;
     look::begin_form("##path_file_form", 0.40f);
-    const bool named = text_row(tr("Its file in PATHS"), "##path_file", file);
+    const bool named = words_row(tr("Its file in PATHS"), "##path_file", file);
     look::end_form();
     if (named) {
         result_ = set_file(key, file, tr("Change a train path's file"));

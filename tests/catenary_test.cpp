@@ -285,6 +285,22 @@ void hanging() {
     std::size_t ends = 0; // the wires' own insulators by the anchor masts
     for (const auto& b : shape.bars) ends += b.stuff == Stuff::insulator && near(b.radius_from, 0.06, 1e-6);
     check(ends == 4, "an insulator in each wire by each anchor mast: " + std::to_string(ends));
+    // Two stays from each anchor mast into a block whose head is over the
+    // ground (0.5 m and more under the rails) and whose foot is deep in it.
+    std::size_t blocks = 0, stays = 0;
+    for (const auto& b : shape.bars) {
+        if (b.stuff != Stuff::concrete || b.count != 2 || !near(b.radius_from, 0.24, 1e-6)) continue;
+        const auto &foot = shape.points[b.first], &head = shape.points[b.first + 1];
+        const auto from_mast = [&](const track::CatenaryPost& p) { return posts[0].pose.position + glm::dvec3(head[0], head[1], head[2]) - track::mast_place(p, form); };
+        const auto first = from_mast(posts.front()), last = from_mast(posts.back());
+        const double level = head[1] - (glm::length(first) < glm::length(last) ? first : last).y; // its mast's rail heads
+        blocks += foot[1] - level < -1.5 && head[1] - level > -0.5 && head[1] - level < 0.0;
+        for (const auto& stay : shape.bars) {
+            const auto& end = shape.points[stay.first + stay.count - 1];
+            stays += stay.stuff == Stuff::steel && std::hypot(end[0] - head[0], end[1] - head[1], end[2] - head[2]) < 0.1f;
+        }
+    }
+    check(blocks == 2 && stays == 4, "each anchor mast's two stays held by a block in the ground: " + std::to_string(blocks) + ", " + std::to_string(stays));
     std::size_t reached = 0;
     for (std::size_t i = 1; i + 1 < posts.size(); ++i) {
         const auto wire = track::over_track(posts[i].pose, posts[i].stagger, 6.25) - posts[0].pose.position;

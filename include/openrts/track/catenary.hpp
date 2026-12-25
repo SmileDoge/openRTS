@@ -191,6 +191,8 @@ struct CatenaryPosts {
     std::vector<std::size_t> of; // each one's index in TrackCatenary::supports
 };
 [[nodiscard]] CatenaryPosts catenary_posts(const scene::Object& object, const PieceSource& pieces);
+// The same of masts no object has yet.
+[[nodiscard]] CatenaryPosts catenary_posts(const scene::Scene& scene, std::span<const CatenarySupport> supports, const PieceSource& pieces);
 
 // A mast at a place of the track found, its `place` kept to the millimetre.
 [[nodiscard]] CatenarySupport catenary_support(const TrackPlaceFound& at, const CatenaryStand& stand);

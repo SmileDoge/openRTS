@@ -3,6 +3,7 @@
 #include <openrts/scene/components.hpp>
 #include <openrts/track/alignment.hpp>
 #include <openrts/track/bundle.hpp>
+#include <openrts/track/catenary_lay.hpp>
 #include <openrts/track/chainage.hpp>
 #include <openrts/track/components.hpp>
 #include <openrts/track/formula.hpp>
@@ -99,6 +100,7 @@ public:
         }
         crossings(connectors);
         track_objects();
+        contact_lines();
         std::stable_sort(issues_.begin(), issues_.end(), [](const TrackIssue& a, const TrackIssue& b) { return a.kind < b.kind; });
         out.issues = std::move(issues_);
         return out;
@@ -451,6 +453,22 @@ private:
         }
     }
 
+    // The contact lines on the rails as they are now.
+    void contact_lines() {
+        std::optional<TrackWays> ways; // made for the first of them
+        for (const auto* object : scene_.ordered()) {
+            if (!is_catenary_object(*object) || !object->active_in_hierarchy()) continue;
+            if (!ways) ways.emplace(index_track_paths(scene_, pieces_));
+            for (const auto& fault : catenary_faults(*object, pieces_, *ways)) {
+                auto text = catenary_fault_text(fault);
+                std::vector<scene::ObjectId> objects{object->id()};
+                if (fault.track) objects.push_back(fault.track);
+                add(TrackIssueKind::catenary, std::move(text.message), std::move(text.arguments), fault.position, std::move(objects),
+                    Where{"Contact line \"%s\"", {object->name}});
+            }
+        }
+    }
+
     // Two objects' centre lines crossing within a metre of height, not at
     // their ends (where joined tracks meet).
     void crossings(const std::vector<NetworkConnector>& connectors) {
@@ -530,6 +548,7 @@ const char* track_issue_kind_key(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::track_objects: return "track_objects";
     case TrackIssueKind::train_path: return "train_path";
     case TrackIssueKind::trains: return "trains";
+    case TrackIssueKind::catenary: return "catenary";
     }
     return "joint";
 }
@@ -550,6 +569,7 @@ const char* track_issue_kind_name(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::track_objects: return "The objects on the track's notes";
     case TrackIssueKind::train_path: return "Train paths";
     case TrackIssueKind::trains: return "Consists and cars";
+    case TrackIssueKind::catenary: return "Contact lines";
     }
     return "";
 }

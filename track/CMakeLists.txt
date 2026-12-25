@@ -10,6 +10,7 @@ add_library(openrts_track STATIC
     src/attach.cpp
     src/build.cpp
     src/catenary.cpp
+    src/catenary_lay.cpp
     src/chainage.cpp
     src/check.cpp
     src/components.cpp
@@ -28,6 +29,7 @@ add_library(openrts_track STATIC
     src/placements.cpp
     src/sections.cpp
     src/train_paths.cpp
+    src/way.cpp
     src/turnout.cpp)
 openrts_configure_target(openrts_track)
 target_link_libraries(openrts_track PUBLIC openrts_scene openrts_formats PRIVATE openrts_script Luau.Ast)

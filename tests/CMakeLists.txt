@@ -1496,6 +1496,13 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_track_ground_test PRIVATE openrts_editor openrts_track openrts_project openrts_simulation openrts_assets openrts_formats openrts_scene openrts_core)
     target_include_directories(openrts_editor_track_ground_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_track_ground COMMAND openrts_editor_track_ground_test)
+
+    # Its contact lines (docs/editor.md, "Contact line"): laid, changed, checked, built, their current.
+    add_executable(openrts_editor_catenary_test editor_catenary_test.cpp)
+    openrts_configure_target(openrts_editor_catenary_test)
+    target_link_libraries(openrts_editor_catenary_test PRIVATE openrts_editor openrts_ui openrts_track openrts_project openrts_simulation openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_catenary_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_catenary COMMAND openrts_editor_catenary_test)
     # Its map overlays (docs/editor.md 3.4): images, map tiles, their cache.
     add_executable(openrts_editor_overlay_test editor_overlay_test.cpp)
     openrts_configure_target(openrts_editor_overlay_test)

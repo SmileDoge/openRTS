@@ -1,6 +1,7 @@
 #include <openrts/project/build.hpp>
 #include <openrts/project/files.hpp>
 #include <openrts/project/references.hpp>
+#include <openrts/project/catenary_power.hpp>
 #include <openrts/project/train_paths.hpp>
 #include <openrts/project/walk.hpp>
 
@@ -30,6 +31,7 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/core/zip_archive.hpp>
+#include <openrts/formats/electrification.hpp>
 #include <openrts/formats/material.hpp>
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/route_world.hpp>
@@ -925,8 +927,11 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         if (b.written.empty()) return there(b.file) ? b.file : std::string();
         return assets::find_model_image(model, b.written, there).value_or(std::string());
     };
+    // What keeps the contact lines' current out of the route (part of the track scene's key).
+    const auto no_power = builds_track ? catenary_power_barred(project) : std::string();
     // A partial build: these sources only (the others keep their entries).
     const std::set<Source> only(options.only.begin(), options.only.end());
+    const bool power_changed = std::any_of(only.begin(), only.end(), [](const Source& s) { return catenary_power_source(route_name(s)); });
     // A prefab changed, or gone (a folder of them): the scenes and prefabs
     // that may be made of it, which their keys tell.
     const auto prefab_of = [](const Source& source) { return source.root == Root::content && scene::prefab_file(source.path); };
@@ -950,6 +955,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     const auto asked = [&](const Job& job) {
         if (touched(job.source)) return true;
         if (prefab_changed && (job.rule == Rule::scene || job.rule == Rule::prefab)) return true;
+        if (power_changed && job.source == Source{Root::scenes, "track.scene.json5"}) return true;
         // A terrain tile's image changed: its tile.
         if (job.rule == Rule::terrain) {
             const auto stem = job.source.path.substr(0, job.source.path.size() - std::string(".terrain.json5").size());
@@ -1057,6 +1063,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                     key.add(std::uint64_t{train_path_rule_version});
                     for (const auto& name : own_paths) key.add(std::string_view(name));
                 }
+                if (bytes->find("TrackCatenary") != std::string::npos) key.add(std::uint64_t{catenary_power_rule_version}).add(std::string_view(no_power));
             } else if (track_inputs && in_route.starts_with("scenes/tiles/") && !track_inputs->stood_for.empty()) {
                 key.add(track_inputs->key);
             }
@@ -1343,6 +1350,24 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 }
                 if (!track.issues.empty())
                     r.state.message = std::to_string(track.issues.size()) + " track issues, the first: " + track::track_build_issue_message(track.issues.front());
+                const auto note = [&](const std::string& text) { r.state.message += (r.state.message.empty() ? "" : "; ") + text; };
+                // Its contact lines' current: the route's electrification.
+                if (has_catenary_power(*loaded.scene)) {
+                    const auto power = no_power.empty() ? catenary_power(*loaded.scene, *track_inputs, track) : CatenaryPower{.notes = {no_power}};
+                    if (power.any()) {
+                        const auto stem = track_inputs->database_name.substr(0, track_inputs->database_name.rfind('.'));
+                        for (const auto& [name, text] : {std::pair{stem + ".electrotype", formats::write_electric_types(power.types)},
+                                                         std::pair{stem + ".electrodb", formats::write_electro_database(power.database)}}) {
+                            if (!write_file_atomically(report.output / from_utf8(name), text)) {
+                                r.state.state = SourceState::State::failed;
+                                r.state.message = name + ": cannot be written";
+                                return r;
+                            }
+                            more_outputs.push_back(name);
+                        }
+                    }
+                    if (!power.notes.empty()) note(std::to_string(power.notes.size()) + " contact line notes, the first: " + power.notes.front());
+                }
                 // Its train paths.
                 if (has_train_paths(*loaded.scene)) {
                     const auto paths = train_path_files(*loaded.scene, *track_inputs, track, own_paths);
@@ -1356,9 +1381,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                         }
                         more_outputs.push_back(name);
                     }
-                    if (!paths.notes.empty())
-                        r.state.message += (r.state.message.empty() ? "" : "; ") + std::to_string(paths.notes.size()) + " train path notes, the first: "
-                            + paths.notes.front();
+                    if (!paths.notes.empty()) note(std::to_string(paths.notes.size()) + " train path notes, the first: " + paths.notes.front());
                 }
             }
             const auto built = scene::build_scene(*loaded.scene);

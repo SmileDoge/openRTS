@@ -90,26 +90,6 @@ constexpr std::uint32_t mph_flag = 0x100u;
     return base;
 }
 
-// A model's file: typed, or dragged from the Assets window. True: given
-// (typed and left, Enter, or dropped).
-bool model_field(const char* id, const char* hint, std::string& value) {
-    char buffer[260];
-    std::snprintf(buffer, sizeof buffer, "%s", value.c_str());
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    bool given = false;
-    if (ImGui::InputTextWithHint(id, hint, buffer, sizeof buffer, ImGuiInputTextFlags_EnterReturnsTrue)) given = true;
-    if (ImGui::IsItemDeactivatedAfterEdit()) given = true;
-    if (given) value = buffer;
-    if (ImGui::BeginDragDropTarget()) {
-        if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_ASSET")) {
-            value.assign(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize));
-            given = true;
-        }
-        ImGui::EndDragDropTarget();
-    }
-    return given;
-}
-
 // A generator's kilometre post (its pickets: a model, or a numbered post
 // with no items).
 [[nodiscard]] bool is_generated_post(const scene::Object& object) {

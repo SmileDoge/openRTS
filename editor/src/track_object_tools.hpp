@@ -4,7 +4,7 @@
 // 2-3): the Track objects tool (U) and its window. A click on the track
 // places a signal, a speed post or a kilometre post generator (the
 // window's choice); speed posts and the generator: track_speed_posts.cpp;
-// a train path: train_path_tools.hpp.
+// a train path: train_path_tools.hpp; a contact line: catenary_tools.hpp.
 // A signal of the route's
 // sigcfg.dat placed on the track under the cursor, a chosen one dragged
 // along the track, Tab: to the other side, F: turned round; its heads'
@@ -17,6 +17,7 @@
 
 #include "track_tools.hpp"
 #include "train_path_tools.hpp"
+#include "catenary_tools.hpp"
 
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/track/attach.hpp>
@@ -50,7 +51,7 @@ struct SignalPlacing {
 };
 
 // What a click on the track places.
-enum class TrackPlacing : std::uint8_t { signal, speed_post, chainage, platform, siding, level_crossing, train_path };
+enum class TrackPlacing : std::uint8_t { signal, speed_post, chainage, platform, siding, level_crossing, train_path, catenary };
 
 // A platform or siding: its name, a platform's station, least wait and
 // passengers, its length from its first end the way it faces.
@@ -243,8 +244,9 @@ public:
     // (walked along the track; the picture's line).
     [[nodiscard]] std::vector<glm::dvec3> span_line(const scene::Object& object);
 
-    // The train paths.
+    // The train paths, the contact lines.
     [[nodiscard]] TrainPathTools& train_paths() noexcept { return paths_; }
+    [[nodiscard]] CatenaryTools& contact_lines() noexcept { return lines_; }
 
     // What a click places, and the speed posts' and generators' settings.
     TrackPlacing placing = TrackPlacing::signal;
@@ -272,10 +274,12 @@ public:
 private:
     friend class TrainPathTools;
     friend class TrackGroundTools;
+    friend class CatenaryTools;
     TrackTools& track_;
     TrackFrame frame_;
     TrainPathTools paths_{*this, track_};
-    std::optional<ObjectKey> active_; // the choice's active object last seen (a train path brings its tool's part)
+    CatenaryTools lines_{*this, track_};
+    std::optional<ObjectKey> active_; // the choice's active object last seen (a train path, a contact line bring their tool's part)
     std::string attached_;
     const void* attached_route_ = nullptr;
     std::shared_ptr<const formats::SignalConfig> config_;

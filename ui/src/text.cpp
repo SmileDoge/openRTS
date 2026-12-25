@@ -3377,7 +3377,9 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"set", "задан"},
         {"set part of the way", "задан частично"},
         {"the train on it", "поезд на нём"},
-        {"left", "освобождён"},
+        {"the train has left it", "освобождён"},
+        {"left", "слева"},
+        {"right", "справа"},
         {"A signal's own actions: right-click it on the map. Here: every signal of a type, and the defaults.", "Действия с одним сигналом — правым щелчком по нему на карте. Здесь — все сигналы одного типа и умолчания."},
         {"a type...", "тип..."},
         {"Signal type", "Тип сигнала"},
@@ -3656,7 +3658,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         for (const auto texts : {server_texts(), console_texts(), log_train_texts(), log_net_texts(), log_window_texts(), log_scene_texts(),
                                   fields_texts(), editor_texts(), consist_texts(), fill_texts(), air_texts(), dispatch_texts(), benchmark_texts(),
                                   menu_texts(), mods_texts(), tape_texts(), desk_texts(), sky_texts(), look_texts(), import_texts(), cargo_texts(), spawn_texts(),
-                                  train_path_texts()})
+                                  train_path_texts(), catenary_texts()})
             for (const auto& [english, russian] : texts) table.emplace(english, russian);
         return true;
     }();

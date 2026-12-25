@@ -29,21 +29,6 @@ namespace {
 constexpr ImU32 colour_platform = IM_COL32(255, 170, 60, 220);
 constexpr ImU32 colour_siding = IM_COL32(90, 220, 230, 220);
 
-// A text field that gives its text when left or Enter is pressed.
-bool text_row(const char* label, const char* id, std::string& value) {
-    ui::wrapped_text(label);
-    char buffer[256];
-    std::snprintf(buffer, sizeof buffer, "%s", value.c_str());
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    bool given = ImGui::InputText(id, buffer, sizeof buffer, ImGuiInputTextFlags_EnterReturnsTrue);
-    given = given || ImGui::IsItemDeactivatedAfterEdit();
-    if (given && value != buffer) {
-        value = buffer;
-        return true;
-    }
-    return false;
-}
-
 // A number field that gives its value when left (or stepped).
 bool number_row(const char* label, const char* id, double& value, const double step, const double fast, const char* format, const double low,
                 const double high) {

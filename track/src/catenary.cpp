@@ -155,9 +155,10 @@ void add_bracket(ShapeBuilder& out, const CatenaryPost& post, const CatenaryForm
 void add_anchor(ShapeBuilder& out, const CatenaryPost& post, const CatenaryForm& form, const double out_way) {
     const auto mast = mast_place(post, form);
     const auto way = forward_of(post.pose.heading) * out_way;
-    const auto ground = mast + way * 6.0 - up * 1.6;
+    const auto ground = mast + way * 6.0 - up * 0.3; // the block's head: over the ground, 0.5 to 1 m under the rails' heads
     out.bar(Stuff::steel, 0.014, mast + up * (form.height + form.drop), ground);
     out.bar(Stuff::steel, 0.014, mast + up * (form.height + anchor_contact_rise), ground);
+    out.bar(Stuff::concrete, 0.24, ground - up * 2.7, ground + up * 0.05);
     const auto weights = mast - way * 0.48;
     out.bar(Stuff::concrete, 0.17, weights + up * 1.6, weights + up * 3.4);
     out.bar(Stuff::steel, 0.01, weights + up * 3.4, weights + up * (form.height + form.drop));
@@ -589,12 +590,15 @@ std::optional<TrainPathSpot> support_spot(const scene::Scene& scene, const Caten
 } // namespace
 
 CatenaryPosts catenary_posts(const scene::Object& object, const PieceSource& pieces) {
-    CatenaryPosts out;
     const auto* line = object.get<TrackCatenary>();
-    if (!line) return out;
-    for (std::size_t i = 0; i < line->supports.size(); ++i) {
-        const auto& support = line->supports[i];
-        const auto spot = support_spot(object.scene(), support, pieces);
+    return line ? catenary_posts(object.scene(), line->supports, pieces) : CatenaryPosts{};
+}
+
+CatenaryPosts catenary_posts(const scene::Scene& scene, const std::span<const CatenarySupport> supports, const PieceSource& pieces) {
+    CatenaryPosts out;
+    for (std::size_t i = 0; i < supports.size(); ++i) {
+        const auto& support = supports[i];
+        const auto spot = support_spot(scene, support, pieces);
         if (!spot) continue;
         out.posts.push_back({.pose = spot->pose, .side = support.side == TrackSide::left ? -1 : 1, .away = support.away});
         out.of.push_back(i);

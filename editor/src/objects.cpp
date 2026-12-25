@@ -10,6 +10,7 @@
 #include <openrts/scene/components.hpp>
 #include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene_file.hpp>
+#include <openrts/track/catenary.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
@@ -1331,6 +1332,7 @@ std::vector<ObjectMark> ObjectsEditor::marks() {
                 add_copy(k, *object, is_active, false);
                 continue;
             }
+            if (track::is_catenary_object(*object)) continue; // shown along its wires (CatenaryTools::draw_chosen)
             if (const auto pose = world_.route_pose(k)) {
                 ObjectMark mark;
                 mark.pose = *pose;

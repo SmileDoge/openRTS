@@ -3585,6 +3585,75 @@ the ground):**
   undone, redone, saved, the house moved, the mast and the platform kept,
   a stretch, a train path; MCP).
 
+**Built 2026-12-25, part 9 (the contact line):**
+- **The tool**: "a contact line" among what a click on the track places
+  (the Track objects window, U). A click on the rails starts a stretch, a
+  second one ends it; the way between them is found along the rails, and
+  the masts, the brackets and the wires over it are shown while the mouse
+  moves, with the number of masts and the length by the cursor. Esc takes
+  the start back.
+- **The masts place themselves** (`track/catenary_lay.hpp`). The spans go
+  by the curves' radius: 65 m on the straight, less where the wire, straight
+  from mast to mast, would leave the pantograph (0.45 m from its middle,
+  the wind counted): about 52 m at R 600. No mast stands on a turnout
+  (by one past its blades, where there is no other place), within 8 m of a
+  level crossing, in another track's clearance (3.1 m from its axis to the
+  mast), on a signal or another stretch's mast; by a platform it stands
+  behind it (5.7 m). With two tracks abreast each stretch keeps to its own
+  outer side. Tracks on both sides leave no room: the tool says so, a
+  gantry over them is placed as a model for now.
+- **The settings**: the masts' model (dragged from Assets; none: openRTS's
+  own concrete ones), the side, the longest span, the wire's height over
+  the rail heads (6.25 m; 5.75 to 6.8). Under "More": the current
+  (alternating 25 kV, direct 3 kV, none), the contact wires (by the
+  current: one, two for direct), the messenger's height over them, the
+  masts' distance from the axis, a model's turn and openRTS's brackets on
+  it. They are a new stretch's until one is chosen, then that one's: its
+  masts are placed again where they depend on them.
+- **A chosen stretch**: its ends are dragged along the rails (the masts
+  placed again), a mast between them too: that one alone moves and stays
+  where it was put when the others are placed again ("Back to its own
+  place" lets it go). Each change is one step of the undo. With another
+  tool on, it is shown whole along its wires, not in a box.
+- **The wires**: the contact wire runs straight between the masts, pulled
+  0.3 m aside in turn on the straight, 0.4 m to the outside in a curve;
+  the messenger over it hangs in a parabola, a dropper at most every
+  8.5 m. The stretch starts and ends on an anchor mast, where the wires
+  leave the track's axis in the last span. In the picture they are
+  geometry of their real thickness, widened to a pixel far off
+  (`renderer/thin_wires.hpp`), in both renderers.
+- **Kept** as the component `TrackCatenary` on an object of the track
+  scene (`track/catenary.hpp`): its masts are places on track objects, as
+  a train path's points, and go with the rails.
+- **The build** writes the masts and the wires into the tiles' scenes
+  (pieces of five spans) and, for the stretches that carry a current,
+  `<route>.electrotype` and `<route>.electrodb`
+  (`project/catenary_power.hpp`): each stretch a section fed by its own
+  substation, 27.5 kV or 3.3 kV all along, the wire from its first mast to
+  its last. An electric locomotive runs under it and loses the line past
+  its end. Not written, with a note of the build, when the project has its
+  own `.electrotype` or `.electrodb`, or when the route is marked
+  Electrified with neither: its whole line is live already, and a
+  database would leave the tracks without a stretch dead.
+- **The Problems list** (the kind "Contact lines"): a mast or a span
+  without rails, a mast nearer than 3.1 m to a track, a span longer than
+  the curve lets it be.
+- **MCP:** `contact_lines` (each with its settings, problems, masts),
+  `contact_line_draw` (`start`, `end`, settings), `contact_line_edit`
+  (settings, ends, `again`), `contact_line_mast` (`place`, `side`, `away`,
+  `free`); deleted as any object (`objects_edit`).
+- **Not done**: gantries and flexible cross-spans; overlaps between two
+  stretches and neutral sections; points' crossing wires. Wires of a
+  converted route are its models as before: nothing is drawn from
+  `CatenaryTypes`.
+- Tests: `catenary` (the masts' places, the wires' geometry, the pieces
+  over tiles' borders, what the renderer makes of them) and
+  `editor_catenary` (a stretch past a platform, a turnout and a crossing;
+  two and three tracks abreast; refusals; settings, a mast, an end,
+  undone and redone to the byte; the rails moved and taken away; MCP;
+  built: current under the wire, none past its end; the project's own
+  files left alone).
+
 ## Before stage 6: a small acceptance run (plan, 2026-12-20)
 
 Stages 1–5 were built in two weeks and checked by tests and captures; no
@@ -4639,7 +4708,8 @@ by stage 3 (when the tools edit):
   `train_paths`, `train_path_draw`, `train_path_edit`,
   `train_path_reverse` (part 6); `play_control` with `path` and
   `from: "view"` (part 7); `terrain_to_track`, `track_draw` with
-  `profile` and `max_grade` (part 8).
+  `profile` and `max_grade` (part 8); `contact_lines`, `contact_line_draw`,
+  `contact_line_edit`, `contact_line_mast` (part 9).
 - stage 6: assets. Built (2026-12-25): `prefab`, `asset_used_by`,
   `asset_needs`, `asset_move`, `assets_moved_outside`, `assets_view`.
 - stage 8: a brush's stroke, a row of objects, the track's aids. Built
@@ -4771,6 +4841,9 @@ splines.
   `track/src/ground_profile.cpp`, `editor/src/track_ground.cpp` and
   `track_ground_tools.cpp`: the profile along the ground, the ground
   brought to the track (part 8).
+  `track/src/catenary.cpp`, `catenary_lay.cpp`, `way.cpp`,
+  `renderer/src/catenary_shape.cpp`, `project/src/catenary_power.cpp` and
+  `editor/src/catenary_tools.cpp`: the contact line (part 9).
 - `assets/src/scatter.cpp`, `editor/src/scatter.cpp`,
   `editor/src/fill_row.cpp`, `editor/src/fill_tools.cpp`: the scatter
   brush and the rows of objects (stage 8, parts 1 and 2);

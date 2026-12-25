@@ -17,6 +17,7 @@ add_library(openrts_formats STATIC
     src/car_companion.cpp
     src/cab_description.cpp
     src/electrification.cpp
+    src/electrification_writer.cpp
     src/object_index.cpp
     src/signal_config.cpp
     src/signal_script.cpp

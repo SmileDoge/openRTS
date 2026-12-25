@@ -771,29 +771,34 @@ void World::follow_track_edits() {
         if (track::move_items(*object, impl.pieces, was.spot)) changed(key.scene);
     }
     // The track objects the step changed: the objects on them follow; the
-    // train paths too, and those whose rails it took away.
+    // train paths and the contact lines too, and those whose rails it took
+    // away.
     std::set<scene::ObjectId> tracks, gone, paths;
     for (const auto& [key, state] : impl.before) {
         if (!key.scene.track) continue;
         const auto* object = find(key);
         if (!object) gone.insert(key.id);
-        else if (track::is_train_path_object(*object)) paths.insert(key.id);
+        else if (track::is_train_path_object(*object) || track::is_catenary_object(*object)) paths.insert(key.id);
         else if (track::is_track_object(*object) && state_of(object) != state) tracks.insert(key.id);
     }
     if (tracks.empty() && gone.empty() && paths.empty()) return;
     auto* s = scene(SceneKey::track_scene());
     if (!s) return;
     for (auto* object : s->ordered()) {
-        if (const auto* path = object->get<track::TrackTrainPath>()) {
+        const auto* path = object->get<track::TrackTrainPath>();
+        const auto* line = object->get<track::TrackCatenary>();
+        if (path || line) {
             // Its points put on the rails there now (a point whose rails
             // went before gets those just laid there).
-            const bool on_them = paths.contains(object->id()) || std::any_of(path->points.begin(), path->points.end(), [&](const auto& point) {
-                return tracks.contains(point.track.id) || gone.contains(point.track.id) || (!tracks.empty() && !s->find(point.track.id));
-            });
-            if (!on_them) continue;
+            const auto on_them = [&](const auto& points) {
+                return std::any_of(points.begin(), points.end(), [&](const auto& point) {
+                    return tracks.contains(point.track.id) || gone.contains(point.track.id) || (!tracks.empty() && !s->find(point.track.id));
+                });
+            };
+            if (!paths.contains(object->id()) && !(path ? on_them(path->points) : on_them(line->supports))) continue;
             const ObjectKey key{SceneKey::track_scene(), object->id()};
             touch(key);
-            if (track::follow_train_path(*object, impl.pieces)) changed(key.scene);
+            if (path ? track::follow_train_path(*object, impl.pieces) : track::follow_catenary(*object, impl.pieces)) changed(key.scene);
             continue;
         }
         const auto* a = object->get<track::TrackAttachment>();

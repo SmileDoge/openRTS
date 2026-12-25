@@ -517,7 +517,7 @@ void TrackIssues::add_tools(mcp::Endpoint& endpoint) {
                        "(trains: cars that are nowhere) and the terrain's holes no model covers (looked for in the "
                        "background: holes is \"looking\" till they come). Each with its level: an error (joints, crossings, the "
                        "objects' own, the train paths) or a warning (the rest). kinds: those listed (joint, curvature_jump, cant_jump, limits, "
-                       "crossing, free_end, shape, converted, build, hole, train_path, trains, msts_joint: two converted objects' joints apart within 0.2 m, a "
+                       "crossing, free_end, shape, converted, build, hole, train_path, trains, catenary, msts_joint: two converted objects' joints apart within 0.2 m, a "
                        "warning); offset, limit (up to 500, default 50); go_to: an index of the list "
                        "answered, its objects chosen and the camera taken there, or its consist opened; holes_again: the holes looked for again.",
         .input_schema = object_schema({{"kinds", mcp::object_value({{"type", mcp::string_value("array")},

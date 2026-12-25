@@ -138,6 +138,22 @@ void test_parse() {
                   n.electricity[1].flags == 1u, "a dead piece");
         check(n.catenary.size() == 1 && n.catenary[0].length == -1.0f, "catenary to the node end");
     }
+    // Written (the map editor's contact lines): read again, the same.
+    auto written_types = types;
+    written_types.supply_types[0].voltage = 3300.7f;
+    const auto types_bytes = formats::write_electric_types(written_types), base_bytes = formats::write_electro_database(db);
+    const auto types_again = formats::parse_electric_types(types_bytes);
+    const auto base_again = formats::parse_electro_database(base_bytes);
+    check(types_bytes.starts_with("\xFF\xFE") && base_bytes.starts_with("\xFF\xFE"), "written in UTF-16, as RTS has them");
+    check(types_again.ok() && types_again.supply_types.size() == 2 && types_again.supply_types[0].voltage == 3300.7f && types_again.supply_types[1].name == "AC"
+              && types_again.supply_types[0].colour == 0xffffaa00u && types_again.catenary_types.size() == 1 && types_again.substations.size() == 2
+              && types_again.substations[0].power == types.substations[0].power && formats::write_electric_types(types_again) == types_bytes,
+          "electrotype written and read: " + types_again.error);
+    check(base_again.ok() && base_again.sections.size() == 2 && base_again.sections[1].current_source == 0 && base_again.sections[0].sources[0].feeder.has_value()
+              && base_again.nodes.size() == 1 && base_again.nodes[0].electricity.size() == 3 && base_again.nodes[0].electricity[1].start == 800.0f
+              && base_again.nodes[0].electricity[1].flags == 1u && base_again.nodes[0].catenary[0].length == -1.0f
+              && formats::write_electro_database(base_again) == base_bytes,
+          "electrodb written and read: " + base_again.error);
     const auto engine = formats::parse_wagon(engine_text(
         "WorksOnLineVoltages ( 2 LineVoltage ( 19000 30000 50 50 ) LineVoltage ( 2400 4000 0 0 ) )"));
     check(engine.engine && engine.engine->line_voltages.size() == 2 && engine.engine->line_voltages[1].max_voltage == 4000.0f &&
