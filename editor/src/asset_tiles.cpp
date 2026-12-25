@@ -1,5 +1,7 @@
 #include "asset_tiles.hpp"
 
+#include <openrts/ui/look.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -123,8 +125,9 @@ TileEvents draw_tiles(TileView& view, const char* id, const ImVec2 area, const i
     view.size = std::clamp(view.size, TileView::least, TileView::most);
     // As many as fit, then a little wider so that they fill the row.
     const float width = ImGui::GetContentRegionAvail().x, gap = style.ItemSpacing.x;
-    const int columns = std::max(1, static_cast<int>((width + gap) / (view.size + gap)));
-    const float side = std::floor(std::min((width - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns), view.size * 1.3f));
+    const float least = view.size * ui::look::scale(); // with the interface's scale, as its letters
+    const int columns = std::max(1, static_cast<int>((width + gap) / (least + gap)));
+    const float side = std::floor(std::min((width - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns), least * 1.3f));
     const float pad = std::max(4.0f, std::floor(side * 0.05f)), line = ImGui::GetTextLineHeight(), picture = side - pad * 2.0f;
     const int rows = (count + columns - 1) / columns;
     // Each row as high as its longest name.
@@ -194,7 +197,7 @@ TileEvents draw_tiles(TileView& view, const char* id, const ImVec2 area, const i
                 draw_lines(draw, {a.x, under}, t.name, picture, ImGui::GetColorU32(ImGuiCol_Text));
                 if (!t.note.empty())
                     draw_lines(draw, {a.x, under + line * static_cast<float>(lines_of(t.name, picture))}, t.note, picture, ImGui::GetColorU32(t.note_colour));
-                if (t.chosen) draw.AddRect(min, max, ImGui::GetColorU32(ImGuiCol_CheckMark), rounding, 0, 2.0f);
+                if (t.chosen) draw.AddRect(min, max, ImGui::GetColorU32(ImGuiCol_CheckMark), rounding, 0, ui::look::px(2.0f));
             }
             ImGui::PopID();
         }

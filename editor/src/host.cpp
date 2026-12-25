@@ -12,6 +12,7 @@
 #include "track_tools.hpp"
 #include "track_aids.hpp"
 #include "project_work.hpp"
+#include "start_screen.hpp"
 
 #include <openrts/assets/route_content.hpp>
 #include <openrts/core/installation.hpp>
@@ -19,6 +20,7 @@
 #include <openrts/mcp/http_server.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/ui/game_view.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui_internal.h>
@@ -38,6 +40,7 @@
 namespace openrts::editor {
 
 namespace json5 = core::json5;
+namespace look = ui::look;
 using ui::tr;
 using ui::trf;
 
@@ -92,9 +95,36 @@ constexpr PreviewMode modes[] = {
 constexpr const char* tool_names[] = {"Selection", "Moving", "Turning", "Scaling", "Ground", "Track laying", "Track objects", "Fill"};
 constexpr const char* tool_ids[] = {"select", "move", "rotate", "scale", "terrain", "track", "track_objects", "fill"};
 constexpr const char* tool_keys[] = {"Q", "W", "E", "R", "T", "Y", "U", "I"};
+// Their icons, in their order.
+constexpr look::Icon tool_icons[] = {look::Icon::cursor,  look::Icon::move,  look::Icon::rotate, look::Icon::scale,
+                                     look::Icon::terrain, look::Icon::track, look::Icon::signal, look::Icon::tree};
+// What the mouse does with each, a line over the Edit picture (the track
+// tools say their own there while they have one).
+constexpr const char* tool_hints[] = {
+    "A click chooses, Shift adds, Ctrl toggles, a drag draws a box",
+    "Drag an arrow or a square; Shift copies, Ctrl flips the snapping",
+    "Drag a ring; Shift copies, Ctrl flips the snapping",
+    "Drag a handle; Shift copies, Ctrl flips the snapping",
+    "The left button works the ground; the brushes are in the Ground window",
+    "The pieces and the settings are in the Track window",
+    "A click on the track places what the Track objects window has chosen",
+    "The left button plants and sets a row's points; the models are in the Fill window",
+};
 // The tools built so far: Select .. Scale, Ground (3.3), Track laying
 // (stage 4, part 2), Track objects (stage 5, part 2), Fill (stage 8).
 constexpr int ready_tools = 8;
+
+// The interface's scales offered (View > Interface scale), per cent.
+constexpr int scale_choices[] = {100, 125, 150, 175, 200};
+
+// A scale as one of those the menu offers: the system's 1.2 is 125 %.
+[[nodiscard]] float snapped_scale(const float scale) {
+    const float per_cent = std::clamp(scale, 1.0f, 2.0f) * 100.0f;
+    int best = scale_choices[0];
+    for (const int choice : scale_choices)
+        if (std::abs(static_cast<float>(choice) - per_cent) < std::abs(static_cast<float>(best) - per_cent)) best = choice;
+    return static_cast<float>(best) / 100.0f;
+}
 
 [[nodiscard]] std::string random_token() {
     std::random_device device;
@@ -102,45 +132,6 @@ constexpr int ready_tools = 8;
     static constexpr char hex[] = "0123456789abcdef";
     for (int i = 0; i < 32; ++i) token += hex[device() % 16];
     return token;
-}
-
-enum class Icon { play, pause, stop };
-
-// A button with an icon drawn in its left part and its label beside it.
-bool icon_button(const char* label, const Icon icon, const bool lit = false, const bool enabled = true) {
-    const float side = ImGui::GetFontSize();
-    ImGui::BeginDisabled(!enabled);
-    if (lit) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-    const std::string text = std::string("     ") + label;
-    const bool pressed = ImGui::Button(text.c_str());
-    if (lit) ImGui::PopStyleColor();
-    const ImVec2 min = ImGui::GetItemRectMin();
-    const ImVec2 max = ImGui::GetItemRectMax();
-    auto* list = ImGui::GetWindowDrawList();
-    const ImU32 colour = ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled);
-    const float x = min.x + ImGui::GetStyle().FramePadding.x + 1.0f;
-    const float cy = (min.y + max.y) * 0.5f;
-    const float h = side * 0.38f;
-    switch (icon) {
-    case Icon::play: list->AddTriangleFilled({x, cy - h}, {x, cy + h}, {x + h * 1.7f, cy}, colour); break;
-    case Icon::pause:
-        list->AddRectFilled({x, cy - h}, {x + h * 0.55f, cy + h}, colour);
-        list->AddRectFilled({x + h * 1.05f, cy - h}, {x + h * 1.6f, cy + h}, colour);
-        break;
-    case Icon::stop: list->AddRectFilled({x, cy - h}, {x + h * 1.6f, cy + h}, colour); break;
-    }
-    ImGui::EndDisabled();
-    return pressed && enabled;
-}
-
-// A toggle drawn as a button, lit when on.
-bool toggle_button(const char* label, const bool on, const bool enabled = true) {
-    ImGui::BeginDisabled(!enabled);
-    if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-    const bool pressed = ImGui::Button(label);
-    if (on) ImGui::PopStyleColor();
-    ImGui::EndDisabled();
-    return pressed && enabled;
 }
 
 [[nodiscard]] json5::Value number(const double value) {
@@ -197,6 +188,8 @@ struct Host::Impl {
     ShowFlags show;
     Snapping snap;
     float camera_speed = 1.0f;
+    // The interface's scale (ui/look.hpp), 1 .. 2; 0: the system's.
+    float ui_scale = 0.0f;
     int material_view = 0;
     bool maximized = false;
     bool reset_layout = false;
@@ -231,6 +224,22 @@ struct Host::Impl {
     bool convert_terrain = false;
     char new_name[128]{}, new_id[64]{}, new_folder[512]{}, open_folder[512]{};
     std::string project_error;
+    // The start screen (start_screen.hpp): over the Edit picture while no
+    // project is open, until the route is looked at.
+    StartScreen start_page;
+    bool start_shown = true;
+    std::string start_error;   // why the recent project clicked there did not open
+    std::string start_project; // the open project's folder as last seen ("" none)
+    // The open project's picture for its card there: the Edit picture once
+    // its route has been shown for a while, and again after a save.
+    bool thumb_wanted = false;
+    double thumb_wait = 3.0;   // seconds of the route shown before it is taken
+    double thumb_since = -1.0; // since when it can be taken (ImGui's time; < 0: it cannot)
+    // Told over the picture as they happen (ui/look.hpp, toast): a build's
+    // end, a play session's start, the camera's speed set by the wheel.
+    bool was_building = false;
+    std::string session_note_told;
+    bool speed_changed = false;
 
     // MCP.
     struct McpSettings {
@@ -302,6 +311,7 @@ struct Host::Impl {
             if (parsed.ok() && parsed.value->is_object()) {
                 const auto& v = *parsed.value;
                 camera_speed = std::clamp(static_cast<float>(number_of(v.find("camera_speed"), 1.0)), 0.05f, 50.0f);
+                if (const double saved = number_of(v.find("ui_scale"), 0.0); saved > 0.0) ui_scale = snapped_scale(static_cast<float>(saved));
                 tool = static_cast<Tool>(std::clamp(static_cast<int>(number_of(v.find("tool"), 0)), 0, ready_tools - 1));
                 if (const auto* t = v.find("terrain")) terrain.load_settings(*t);
                 if (const auto* t = v.find("track")) track.load_settings(*t);
@@ -341,6 +351,7 @@ struct Host::Impl {
                 if (const auto* r = v.find("recent_projects"); r && r->is_array())
                     for (const auto& item : r->items)
                         if (item.is_string()) project.recent.push_back(item.string);
+                if (const auto* t = v.find("recent_times")) start_page.load(*t);
                 mcp_open = bool_of(v.find("mcp_open"), mcp_open);
             }
         }
@@ -361,6 +372,7 @@ struct Host::Impl {
         out << "// The map editor's settings (openRTS, docs/editor.md). The MCP token is a password: keep it to yourself.\n"
             << "{\n"
             << "  camera_speed: " << json5::number(camera_speed, true) << ",\n"
+            << "  ui_scale: " << json5::number(ui_scale, true) << ",\n"
             << "  tool: " << static_cast<int>(tool) << ",\n"
             << "  show: {grid: " << (show.grid ? "true" : "false") << ", tile_borders: " << (show.tile_borders ? "true" : "false")
             << ", selection: " << (show.selection ? "true" : "false") << ", overlays: " << (show.overlays ? "true" : "false") << "},\n"
@@ -384,6 +396,7 @@ struct Host::Impl {
                    for (std::size_t i = 0; i < project.recent.size(); ++i) list += (i ? ", " : "") + json5::quote(project.recent[i]);
                    return list;
                }() << "],\n"
+            << "  recent_times: " << start_page.settings_text(project.recent) << ",\n"
             << "}\n";
     }
 
@@ -719,6 +732,23 @@ struct Host::Impl {
                     else if (name == "fill") wanted_window = "###editor_fill", fill.open_window();
                     else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map, consist or fill", true));
                     reply(mcp::text_result("window: " + name + " (in front with the next frame)"));
+                },
+        });
+        endpoint->add_tool({
+            .name = "start_screen",
+            .title = "Show or put away the start screen",
+            .description = "The start screen covers the Edit picture while no project is open (New project, Open project, Convert "
+                           "an RTS route, the recent projects). `show` false puts it away (the route is looked at, a snapshot of "
+                           "the whole window shows the picture), true brings it back. editor_state says whether it is there.",
+            .input_schema = object_schema({{"show", typed_schema("boolean", "Whether it is shown.")}}, {"show"}),
+            .changes = false,
+            .call =
+                [this](const json5::Value& args, const mcp::Reply& reply) {
+                    const auto* show_it = args.find("show");
+                    if (!show_it || !show_it->is_boolean()) return reply(mcp::text_result("show: true or false", true));
+                    start_shown = show_it->boolean;
+                    reply(mcp::text_result(project.project() ? "start_screen: a project is open, it is not shown"
+                                                             : start_shown ? "start_screen: shown" : "start_screen: put away"));
                 },
         });
         endpoint->add_tool({
@@ -1069,6 +1099,7 @@ struct Host::Impl {
             {"paused", mcp::boolean_value(frame.paused)},
             {"loading", mcp::boolean_value(frame.loading)},
             {"maximized", mcp::boolean_value(maximized)},
+            {"start_screen", mcp::boolean_value(start_visible())},
             {"view_size", mcp::array_value({number(target_width), number(target_height)})},
             {"camera_speed", number(camera_speed)},
         });
@@ -1126,10 +1157,22 @@ struct Host::Impl {
         ImGui::DockBuilderRemoveNode(dock_id);
         ImGui::DockBuilderAddNode(dock_id, ImGuiDockNodeFlags_DockSpace);
         ImGui::DockBuilderSetNodeSize(dock_id, viewport->WorkSize);
+        // The windows round the picture as large as their words need, not a
+        // share of the editor's: in a small one the picture keeps the room.
+        // (The bars' room is off the work size from the second frame on.)
+        const float wide = (std::max)(viewport->WorkSize.x, 1.0f);
+        const float high =
+            (std::max)(viewport->WorkSize.y < viewport->Size.y ? viewport->WorkSize.y : viewport->Size.y - ImGui::GetFrameHeight() * 4.0f, 1.0f);
+        const float left_wide = std::clamp(wide * 0.16f, look::px(200.0f), look::px(340.0f));
+        // (At 280 the Inspector's X, Y, Z still stand in one row.)
+        const float right_wide = std::clamp(wide * 0.20f, look::px(280.0f), look::px(420.0f));
+        // (The Assets window's bars and one row of its tiles.)
+        const float bottom_high = std::clamp(high * 0.30f, look::px(170.0f), look::px(340.0f));
         ImGuiID centre = dock_id;
-        const ImGuiID left = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, 0.19f, nullptr, &centre);
-        const ImGuiID right = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.27f, nullptr, &centre);
-        const ImGuiID bottom = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.27f, nullptr, &centre);
+        const ImGuiID left = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, (std::min)(left_wide / wide, 0.30f), nullptr, &centre);
+        const ImGuiID right =
+            ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, (std::min)(right_wide / (std::max)(wide - left_wide, 1.0f), 0.40f), nullptr, &centre);
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, (std::min)(bottom_high / high, 0.40f), nullptr, &centre);
         ImGui::DockBuilderDockWindow(edit_window, centre);
         ImGui::DockBuilderDockWindow(play_window, centre);
         ImGui::DockBuilderDockWindow("###editor_map", centre); // the viewer's track map (track_control.cpp)
@@ -1232,6 +1275,16 @@ struct Host::Impl {
             ImGui::MenuItem(tr("MCP server"), nullptr, &mcp_open);
             if (ImGui::MenuItem(tr("Consist"), nullptr, consist.window_open())) wanted_window = "###editor_consist", consist.open_window();
             ImGui::Separator();
+            if (ImGui::BeginMenu(tr("Interface scale"))) {
+                const float system = snapped_scale(options.system_scale);
+                if (ImGui::MenuItem(trf("As the system's (%d %%)", static_cast<int>(std::lround(system * 100.0f))).c_str(), nullptr, ui_scale == 0.0f))
+                    set_scale(0.0f);
+                for (const int choice : scale_choices) {
+                    const float value = static_cast<float>(choice) / 100.0f;
+                    if (ImGui::MenuItem(trf("%d %%", choice).c_str(), nullptr, ui_scale == value)) set_scale(value);
+                }
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem(tr("Reset the windows' layout"))) reset_layout = true;
             ImGui::EndMenu();
         }
@@ -1264,168 +1317,127 @@ struct Host::Impl {
         ImGui::EndMainMenuBar();
     }
 
-    void toolbar(ImGuiViewport* viewport) {
-        const float height = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f;
-        const auto flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings;
-        if (ImGui::BeginViewportSideBar("##editor_toolbar", viewport, ImGuiDir_Up, height, flags)) {
-            if (icon_button(frame.session ? tr("Playing") : tr("Play"), Icon::play, frame.session && !frame.paused, !frame.session || frame.paused)) {
-                if (frame.session) commands.pause = true;
-                else commands.play = true;
-            }
-            ImGui::SameLine();
-            if (icon_button(frame.paused && frame.session ? tr("Paused") : tr("Pause"), Icon::pause, frame.paused && frame.session, frame.session))
-                commands.pause = true;
-            ImGui::SameLine();
-            if (icon_button(tr("Stop"), Icon::stop, false, frame.session)) commands.stop = true;
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
-            ImGui::TextUnformatted(frame.session_note.empty() ? tr("Play runs the trains, the clock and the scenario; Stop puts them back") : frame.session_note.c_str());
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
-            ImGui::BeginDisabled(!project.project() || project.building());
-            if (ImGui::Button(project.building() ? tr("Building...") : tr("Build"))) project.build();
-            ImGui::EndDisabled();
-            // The track changed since the route was loaded: Play drives the
-            // track loaded with it (docs/editor.md stage 4, part 6); the new
-            // one once the route is built and opened again.
-            if (objects.world().track_changed() || open_after_build) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("|");
-                ImGui::SameLine();
-                ImGui::BeginDisabled(frame.session || open_after_build || !project.project());
-                if (ImGui::Button(open_after_build ? tr("The new track: building, then the route opens again")
-                                                   : tr("Play drives the track loaded; the new one: save, build, open again"))) {
-                    std::string error;
-                    if (objects.save(error)) {
-                        project.build();
-                        open_after_build = true;
-                    } else {
-                        std::fprintf(stderr, "%s\n", error.c_str());
-                    }
+    // The interface's scale in use: the chosen one, else the system's.
+    [[nodiscard]] float scale_in_use() const { return ui_scale > 0.0f ? ui_scale : snapped_scale(options.system_scale); }
+
+    // 0: the system's. The viewer makes the fonts again before the next frame.
+    void set_scale(const float scale) {
+        ui_scale = scale;
+        commands.ui_scale = scale_in_use();
+        save_settings();
+    }
+
+    // The toolbar's items, the same calls when they are measured and when
+    // they are drawn (look::Flow): Play and Build, the tools, and at the
+    // right edge how the gizmo and the picture are worked with. `keys`:
+    // the tools' keys beside their names.
+    void toolbar_items(look::Flow& flow, const bool keys) {
+        using look::Icon;
+        enum : int { group_play, group_build, group_tools, group_gizmo, group_picture };
+        const auto item = [&flow](const Icon icon, const char* label, const look::ButtonLook& how, const int group, const bool right = false) {
+            return flow.item(look::button_width(icon, label, how), group, right) && look::button(icon, label, how);
+        };
+        // A button at the right edge that opens a menu under itself, their
+        // right edges in line (`width` at 100 %; 0: as wide as its items).
+        const auto menu = [&flow](const Icon icon, const char* label, look::ButtonLook how, const int group, const char* popup,
+                                  const float width = 0.0f) {
+            how.quiet = true;
+            how.menu = true;
+            if (!flow.item(look::button_width(icon, label, how), group, true)) return false;
+            if (look::button(icon, label, how)) ImGui::OpenPopup(popup);
+            const ImVec2 corner = ImGui::GetItemRectMax();
+            ImGui::SetNextWindowPos({corner.x, corner.y + look::px(4.0f)}, ImGuiCond_Always, {1.0f, 0.0f});
+            if (width > 0.0f) ImGui::SetNextWindowSize({look::px(width), 0.0f});
+            return ImGui::BeginPopup(popup);
+        };
+
+        // Play, Pause, Stop: the labels stay, the one in force is lit.
+        const bool running = frame.session && !frame.paused;
+        if (item(Icon::play, tr("Play"), {.selected = running, .quiet = true, .enabled = !running}, group_play)) {
+            if (frame.session) commands.pause = true;
+            else commands.play = true;
+        }
+        if (item(Icon::pause, tr("Pause"), {.selected = frame.session && frame.paused, .quiet = true, .enabled = frame.session}, group_play))
+            commands.pause = true;
+        if (item(Icon::stop, tr("Stop"), {.quiet = true, .enabled = frame.session}, group_play)) commands.stop = true;
+
+        {
+            look::ButtonLook how{.quiet = true, .enabled = project.project().has_value() && !project.building()};
+            // As wide with either label: nothing beside it moves when a build starts.
+            how.width = (std::max)(look::button_width(Icon::build, tr("Build"), how), look::button_width(Icon::build, tr("Building..."), how));
+            if (flow.item(how.width, group_build) && look::button(Icon::build, project.building() ? tr("Building...") : tr("Build"), how))
+                project.build();
+        }
+        // The track changed since the route was loaded: Play drives the
+        // track loaded with it (docs/editor.md stage 4, part 6); the new
+        // one once the route is built and opened again.
+        if (objects.world().track_changed() || open_after_build) {
+            const look::ButtonLook how{.quiet = true,
+                                       .enabled = !frame.session && !open_after_build && project.project().has_value(),
+                                       .tone = look::Tone::warn};
+            if (item(Icon::refresh, open_after_build ? tr("New track: building...") : tr("New track: save, build, reopen"), how, group_build)) {
+                std::string error;
+                if (objects.save(error)) {
+                    project.build();
+                    open_after_build = true;
+                } else {
+                    std::fprintf(stderr, "%s\n", error.c_str());
                 }
-                ImGui::EndDisabled();
-            }
-            if (open_after_build && !project.building()) {
-                open_after_build = false;
-                if (const auto report = project.last_report(); report && report->ok()) open_project_route();
             }
         }
-        ImGui::End();
-    }
 
-    void status_bar(ImGuiViewport* viewport) {
-        const float height = ImGui::GetFrameHeight();
-        const auto flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
-        if (ImGui::BeginViewportSideBar("##editor_status", viewport, ImGuiDir_Down, height, flags)) {
-            if (ImGui::BeginMenuBar()) {
-                ImGui::TextUnformatted(frame.route.c_str());
-                ImGui::TextDisabled("|");
-                ImGui::TextUnformatted(tab == Tab::edit ? tr("Edit tab") : tr("Play tab"));
-                ImGui::TextDisabled("|");
-                ImGui::TextUnformatted(frame.camera_place.c_str());
-                ImGui::TextDisabled("|");
-                if (!objects.active() && !objects.why_off().empty()) ImGui::TextUnformatted(tr("objects: not edited here (why: over the Edit picture)"));
-                else if (const auto objects_line = objects.status(); !objects_line.empty()) ImGui::TextUnformatted(objects_line.c_str());
-                else if (const auto ground_line = terrain.status(); !ground_line.empty()) ImGui::TextUnformatted(ground_line.c_str());
-                else if (const auto track_line = track.status(); !track_line.empty()) ImGui::TextUnformatted(track_line.c_str());
-                else if (const auto on_track_line = track_objects.status(); !on_track_line.empty()) ImGui::TextUnformatted(on_track_line.c_str());
-                else if (const auto fill_line = fill.status(); !fill_line.empty()) ImGui::TextUnformatted(fill_line.c_str());
-                else ImGui::TextUnformatted(frame.selection.empty() ? tr("nothing chosen") : trf("chosen: %s", frame.selection.c_str()).c_str());
-                ImGui::TextDisabled("|");
-                ImGui::TextUnformatted(project.status().c_str());
-                ImGui::TextDisabled("|");
-                ImGui::TextUnformatted(status_mcp().c_str());
-                ImGui::TextDisabled("|");
-                // The editor's windows' rate (the game's picture has its own, in its corner).
-                ImGui::TextUnformatted(trf("editor %.0f FPS", static_cast<double>(frame.fps)).c_str());
-                ImGui::EndMenuBar();
-            }
-        }
-        ImGui::End();
-    }
-
-    [[nodiscard]] std::string status_mcp() const {
-        if (!mcp.enabled) return tr("MCP: off");
-        if (!mcp_error.empty()) return trf("MCP: %s", mcp_error.c_str());
-        if (!endpoint) return tr("MCP: off");
-        const auto client = endpoint->client();
-        if (client.empty() || endpoint->requests() == 0) return trf("MCP: waiting for a client (port %u)", static_cast<unsigned>(server.port()));
-        return trf("MCP: %s (port %u)", client.c_str(), static_cast<unsigned>(server.port()));
-    }
-
-    // The Edit panel's bar: the tools, the snapping, the menus.
-    // The Edit panel's bar from `left` (the panel's x, its content's
-    // coordinates): its buttons in rows, the next row when one does not fit
-    // (2026-12-05: a narrow panel cut the last ones off).
-    void edit_bar(const float left) {
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - style.ItemSpacing.x;
-        bool first = true;
-        // Before an item `width` wide: beside the last one when it fits, else a row lower.
-        const auto flow = [&](const float width) {
-            if (first) {
-                first = false;
-                return;
-            }
-            if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= edge) {
-                ImGui::SameLine();
-            } else {
-                ImGui::SetCursorPosX(left);
-            }
-        };
-        const auto button_width = [&](const char* label) { return ImGui::CalcTextSize(label, nullptr, true).x + style.FramePadding.x * 2.0f; };
-        // A "|" between groups, only inside a row.
-        const auto divider = [&] {
-            const float width = ImGui::CalcTextSize("|").x;
-            if (!first && ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= edge) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("|");
-            }
-        };
-
+        // The tools: the chosen one lit. One chosen from the Play tab shows the Edit tab.
         for (int i = 0; i < static_cast<int>(std::size(tool_names)); ++i) {
-            const bool ready = i < ready_tools;
-            const std::string label = std::string(tr(tool_names[i])) + " " + tool_keys[i] + "##tool" + std::to_string(i);
-            flow(button_width(label.c_str()));
-            if (toggle_button(label.c_str(), tool == static_cast<Tool>(i), ready)) tool = static_cast<Tool>(i);
+            const std::string label = std::string(tr(tool_names[i])) + "##tool" + std::to_string(i);
+            const look::ButtonLook how{.selected = tool == static_cast<Tool>(i),
+                                       .quiet = true,
+                                       .enabled = i < ready_tools,
+                                       .key = keys ? tool_keys[i] : nullptr};
+            const look::Icon icon = i < static_cast<int>(std::size(tool_icons)) ? tool_icons[i] : look::Icon::object;
+            if (item(icon, label.c_str(), how, group_tools)) {
+                tool = static_cast<Tool>(i);
+                if (tab != Tab::edit) wanted_tab = Tab::edit;
+            }
         }
-        divider();
-        const char* space_label = snap.space == Space::local ? tr("Local##space") : tr("World##space");
-        flow(button_width(space_label));
-        if (toggle_button(space_label, false)) snap.space = snap.space == Space::local ? Space::world : Space::local;
-        const char* pivot_label = snap.pivot == PivotMode::pivot ? tr("Pivot##pivot") : tr("Centre##pivot");
-        flow(button_width(pivot_label));
-        if (toggle_button(pivot_label, false)) snap.pivot = snap.pivot == PivotMode::pivot ? PivotMode::centre : PivotMode::pivot;
-        const char* snap_label = snap.on ? tr("Snapping: on") : tr("Snapping: off");
-        flow(button_width(snap_label));
-        if (toggle_button(snap_label, snap.on)) snap.on = !snap.on;
-        const char* steps_label = tr("Snap ...##snap_menu");
-        flow(button_width(steps_label));
-        if (ImGui::Button(steps_label)) ImGui::OpenPopup("##snap_popup");
-        if (ImGui::BeginPopup("##snap_popup")) {
-            ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat(tr("Move step, m"), &snap.move, 0.05f, 0.01f, 100.0f, "%.2f");
-            ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat(tr("Turn step, degrees"), &snap.rotate, 0.5f, 1.0f, 90.0f, "%.1f");
-            ImGui::SetNextItemWidth(120.0f);
-            ImGui::DragFloat(tr("Scale step"), &snap.scale, 0.01f, 0.01f, 1.0f, "%.2f");
+
+        // At the right edge. The gizmo: its axes, its point, the snapping.
+        const bool local = snap.space == Space::local;
+        if (item(local ? Icon::cube : Icon::globe, local ? tr("Local##space") : tr("World##space"), {.quiet = true}, group_gizmo, true))
+            snap.space = local ? Space::world : Space::local;
+        {
+            const bool pivot = snap.pivot == PivotMode::pivot;
+            look::ButtonLook how{.quiet = true};
+            how.width = (std::max)(look::button_width(Icon::pivot, tr("Pivot##pivot"), how), look::button_width(Icon::centre, tr("Centre##pivot"), how));
+            if (flow.item(how.width, group_gizmo, true)
+                && look::button(pivot ? Icon::pivot : Icon::centre, pivot ? tr("Pivot##pivot") : tr("Centre##pivot"), how))
+                snap.pivot = pivot ? PivotMode::centre : PivotMode::pivot;
+        }
+        if (item(Icon::magnet, tr("Snapping##snap"), {.selected = snap.on, .quiet = true}, group_gizmo, true)) snap.on = !snap.on;
+        if (menu(Icon::ruler, tr("Steps##snap_menu"), {}, group_gizmo, "##snap_popup", 360.0f)) {
+            look::begin_form("##steps", 0.56f);
+            look::form_row(tr("Move step, m"));
+            ImGui::DragFloat("##move", &snap.move, 0.05f, 0.01f, 100.0f, "%.2f");
+            look::form_row(tr("Turn step, degrees"));
+            ImGui::DragFloat("##turn", &snap.rotate, 0.5f, 1.0f, 90.0f, "%.1f");
+            look::form_row(tr("Scale step"));
+            ImGui::DragFloat("##scale", &snap.scale, 0.01f, 0.01f, 1.0f, "%.2f");
             const char* surfaces[] = {tr("not to a surface"), tr("to the ground"), tr("to the ground, along its normal"), tr("to the track")};
-            ImGui::SetNextItemWidth(220.0f);
+            look::form_wide(tr("Put onto"));
             int surface = static_cast<int>(snap.surface);
-            if (ImGui::Combo(tr("Put onto"), &surface, surfaces, 4)) snap.surface = static_cast<SurfaceSnap>(surface);
-            ImGui::TextDisabled("%s", tr("Ctrl held while dragging: the snapping the other way"));
+            if (ImGui::Combo("##onto", &surface, surfaces, 4)) snap.surface = static_cast<SurfaceSnap>(surface);
+            look::end_form();
+            look::hint(tr("Ctrl held while dragging: the snapping the other way"));
             ImGui::EndPopup();
         }
-        divider();
-        const char* mode_name = tr("The picture");
+
+        // The picture: what it shows, what is drawn over it, the camera.
+        const PreviewMode* mode = &modes[0];
         for (const auto& m : modes)
-            if (m.material_view == material_view) mode_name = tr(m.name);
-        const std::string view_label = std::string(tr("View: ")) + mode_name + " ...##view_menu";
-        flow(button_width(view_label.c_str()));
-        if (ImGui::Button(view_label.c_str())) ImGui::OpenPopup("##view_popup");
-        if (ImGui::BeginPopup("##view_popup")) {
+            if (m.material_view == material_view) mode = &m;
+        // Not the final picture: the mode's name there, in the warning's colour.
+        const bool final_picture = mode->material_view == 0;
+        const std::string view_label = final_picture ? std::string(tr("View##view_menu")) : std::string(tr(mode->name)) + "##view_menu";
+        if (menu(Icon::eye, view_label.c_str(), {.tone = final_picture ? look::Tone::neutral : look::Tone::warn}, group_picture, "##view_popup")) {
             for (const auto& m : modes) {
                 if (ImGui::MenuItem(tr(m.name), nullptr, material_view == m.material_view)) material_view = m.material_view;
             }
@@ -1435,10 +1447,7 @@ struct Host::Impl {
             }
             ImGui::EndPopup();
         }
-        const char* show_label = tr("Show ...##show_menu");
-        flow(button_width(show_label));
-        if (ImGui::Button(show_label)) ImGui::OpenPopup("##show_popup");
-        if (ImGui::BeginPopup("##show_popup")) {
+        if (menu(Icon::layers, tr("Show##show_menu"), {}, group_picture, "##show_popup")) {
             ImGui::MenuItem(tr("Grid"), nullptr, &show.grid);
             ImGui::MenuItem(tr("Tile borders"), nullptr, &show.tile_borders);
             ImGui::MenuItem(tr("The chosen object's frame"), nullptr, &show.selection);
@@ -1450,23 +1459,187 @@ struct Host::Impl {
             if (ImGui::MenuItem(tr("Junction and signal names (L)"), nullptr, &show.labels)) commands.toggle_labels = true;
             ImGui::EndPopup();
         }
-        const std::string camera_label = trf("Camera: speed x%.2f", static_cast<double>(camera_speed)) + " ...##camera_menu";
-        flow(button_width(camera_label.c_str()));
-        if (ImGui::Button(camera_label.c_str())) ImGui::OpenPopup("##camera_popup");
-        if (ImGui::BeginPopup("##camera_popup")) {
-            ImGui::SetNextItemWidth(200.0f);
-            ImGui::SliderFloat(tr("Speed (the wheel in Edit)"), &camera_speed, 0.05f, 50.0f, "x%.2f", ImGuiSliderFlags_Logarithmic);
+        if (menu(Icon::camera, tr("Camera##camera_menu"), {}, group_picture, "##camera_popup", 360.0f)) {
+            look::form_wide(tr("Speed (the wheel in Edit)"));
+            ImGui::SliderFloat("##speed", &camera_speed, 0.05f, 50.0f, "x%.2f", ImGuiSliderFlags_Logarithmic);
             if (objects.active()) {
                 if (ImGui::MenuItem(tr("To the chosen object"), "F", false, !objects.world().choice().empty())) objects.focus();
             } else if (ImGui::MenuItem(tr("To the chosen object"), "F", false, !frame.selection.empty())) {
                 commands.focus = true;
             }
-            ImGui::TextDisabled("%s", tr("Saved views: Ctrl+F6 saves one (debug_views)"));
+            look::hint(tr("Saved views: Ctrl+F6 saves one (debug_views)"));
             ImGui::EndPopup();
         }
     }
 
-    // The Edit or Play panel: its bar (Edit) and the game's picture.
+    // The toolbar under the menu: one row where the window is wide enough
+    // (1920 px at 100 %), more rows where it is not, nothing cut off.
+    void toolbar(ImGuiViewport* viewport) {
+        // Its buttons higher than a window's, its sides closer.
+        const ImVec2 padding{look::px(8.0f), look::px(6.0f)};
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {look::px(6.0f), look::px(6.0f)});
+        const float room = viewport->WorkSize.x - padding.x * 2.0f;
+        bool keys = true;
+        bar_flow.measure(room);
+        toolbar_items(bar_flow, keys);
+        bar_flow.arrange();
+        // The tools' keys beside their names only while they cost no row
+        // (the Tools menu and the tool's line over the picture have them).
+        if (bar_flow.rows() > 1) {
+            bar_flow_plain.measure(room);
+            toolbar_items(bar_flow_plain, false);
+            bar_flow_plain.arrange();
+            keys = bar_flow_plain.rows() >= bar_flow.rows();
+        }
+        look::Flow& flow = keys ? bar_flow : bar_flow_plain;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, look::colour::base);
+        const auto flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings;
+        const bool shown = ImGui::BeginViewportSideBar("##editor_toolbar", viewport, ImGuiDir_Up, flow.height() + padding.y * 2.0f, flags);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        if (shown) {
+            flow.draw();
+            toolbar_items(flow, keys);
+            flow.done();
+            // A line under it, between the bar and the windows' tabs.
+            const ImVec2 corner = ImGui::GetWindowPos();
+            const ImVec2 size = ImGui::GetWindowSize();
+            ImGui::GetWindowDrawList()->AddRectFilled({corner.x, corner.y + size.y - 1.0f}, {corner.x + size.x, corner.y + size.y},
+                                                      look::u32(look::colour::border_soft));
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+        if (open_after_build && !project.building()) {
+            open_after_build = false;
+            if (const auto report = project.last_report(); report && report->ok()) open_project_route();
+        }
+    }
+
+    // The status bar: at the left the route, what is chosen (and not
+    // saved) and where the camera is; at the right the project's build,
+    // MCP and the editor's rate. A narrow window drops the least needed
+    // (the camera's place, the rate, MCP), nothing is cut off; the chosen
+    // tool's own line is over the Edit picture (tool_line).
+    void status_bar(ImGuiViewport* viewport) {
+        const float height = ImGui::GetFrameHeight();
+        const auto flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
+        ImGui::PushStyleColor(ImGuiCol_MenuBarBg, look::colour::base);
+        const bool shown = ImGui::BeginViewportSideBar("##editor_status", viewport, ImGuiDir_Down, height, flags);
+        ImGui::PopStyleColor();
+        if (shown && ImGui::BeginMenuBar()) {
+            std::string state;
+            if (!objects.active() && !objects.why_off().empty()) state = tr("objects: not edited here (why: over the Edit picture)");
+            else if (auto objects_line = objects.status(); !objects_line.empty()) state = std::move(objects_line);
+            else if (auto ground_line = terrain.status(); !ground_line.empty()) state = std::move(ground_line);
+            else if (auto fill_line = fill.status(); !fill_line.empty()) state = std::move(fill_line);
+            else state = frame.selection.empty() ? std::string(tr("nothing chosen")) : trf("chosen: %s", frame.selection.c_str());
+            // The project's build: a mark in its state's colour before its line.
+            std::string build;
+            look::Tone build_tone = look::Tone::neutral;
+            if (project.converting()) {
+                build = project.status();
+                build_tone = look::Tone::accent;
+            } else if (const auto& open = project.project()) {
+                build = project.status();
+                const auto report = project.last_report();
+                build_tone = project.building()                                ? look::Tone::accent
+                             : report && !report->ok()                         ? look::Tone::bad
+                             : build == trf("%s: built", open->id.c_str())     ? look::Tone::good
+                                                                               : look::Tone::warn;
+            }
+            const auto [mcp_line, mcp_tone] = status_mcp_short();
+            // The editor's windows' rate (the game's picture has its own, in its corner).
+            const std::string rate = trf("editor %.0f FPS", static_cast<double>(frame.fps));
+            const auto width_of = [](const std::string& text) { return text.empty() ? 0.0f : ImGui::CalcTextSize(text.c_str()).x; };
+            const float gap = look::px(20.0f);
+            const float mark = look::px(13.0f); // a state's round mark and the space after it
+            const float left = ImGui::GetCursorPosX();
+            const float right = ImGui::GetWindowWidth() - left;
+            bool with_route = !frame.route.empty(), with_place = !frame.camera_place.empty(), with_mcp = !mcp_line.empty(), with_rate = true;
+            const float route_width = width_of(frame.route), state_width = width_of(state), place_width = width_of(frame.camera_place);
+            const float build_width = build.empty() ? 0.0f : mark + width_of(build), mcp_width = mark + width_of(mcp_line), rate_width = width_of(rate);
+            const auto needed = [&] {
+                float sum = state_width;
+                if (with_route) sum += route_width + gap;
+                if (with_place) sum += gap + place_width;
+                if (!build.empty()) sum += gap + build_width;
+                if (with_mcp) sum += gap + mcp_width;
+                if (with_rate) sum += gap + rate_width;
+                return sum;
+            };
+            if (needed() > right - left) with_place = false;
+            if (needed() > right - left) with_rate = false;
+            if (needed() > right - left) with_mcp = false;
+            if (needed() > right - left) with_route = false;
+            const float line = ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset;
+            const auto put = [&](const float x, const std::string& text, const ImVec4& ink, const look::Tone* tone = nullptr) {
+                ImGui::SetCursorPosX(x);
+                if (tone) {
+                    const ImVec2 pos = ImGui::GetCursorScreenPos();
+                    ImGui::GetWindowDrawList()->AddCircleFilled({pos.x + look::px(4.0f), std::floor(pos.y + line + ImGui::GetFontSize() * 0.56f)},
+                                                                look::px(3.5f), look::u32(look::tone_colour(*tone)), 16);
+                    ImGui::SetCursorPosX(x + mark);
+                }
+                ImGui::PushStyleColor(ImGuiCol_Text, ink);
+                ImGui::TextUnformatted(text.c_str());
+                ImGui::PopStyleColor();
+            };
+            // The right side from the edge backwards.
+            float x_right = right;
+            float x_rate = 0.0f, x_mcp = 0.0f, x_build = 0.0f;
+            if (with_rate) x_rate = x_right - rate_width, x_right = x_rate - gap;
+            if (with_mcp) x_mcp = x_right - mcp_width, x_right = x_mcp - gap;
+            if (!build.empty()) x_build = x_right - build_width, x_right = x_build - gap;
+            float x = left;
+            if (with_route) {
+                put(x, frame.route, look::colour::text);
+                x += route_width + gap;
+            }
+            // What is chosen: with dots at its end if even so it has no room.
+            if (x + state_width <= x_right) {
+                put(x, state, look::colour::text);
+            } else {
+                ImGui::SetCursorPosX(x);
+                const ImVec2 pos = ImGui::GetCursorScreenPos();
+                const float end = ImGui::GetWindowPos().x + (std::max)(x_right, x + look::px(40.0f));
+                ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), {pos.x, pos.y + line}, {end, pos.y + line + ImGui::GetFontSize()}, end, end,
+                                          state.c_str(), nullptr, nullptr);
+                ImGui::Dummy({(std::max)(end - pos.x, 1.0f), ImGui::GetFontSize()});
+            }
+            x += state_width + gap;
+            if (with_place) put(x, frame.camera_place, look::colour::text_dim);
+            if (!build.empty()) put(x_build, build, look::colour::text, &build_tone);
+            if (with_mcp) put(x_mcp, mcp_line, look::colour::text_dim, &mcp_tone);
+            if (with_rate) put(x_rate, rate, look::colour::text_faint);
+            ImGui::EndMenuBar();
+        }
+        ImGui::End();
+    }
+
+    // MCP's state in a few words for the status bar ("": it is off), and
+    // its colour: a client is talking, it waits, it could not start.
+    [[nodiscard]] std::pair<std::string, look::Tone> status_mcp_short() const {
+        if (!mcp.enabled) return {};
+        if (!mcp_error.empty()) return {trf("MCP: %s", mcp_error.c_str()), look::Tone::bad};
+        if (!endpoint) return {};
+        const auto client = endpoint->client();
+        if (client.empty() || endpoint->requests() == 0) return {trf("MCP: port %u", static_cast<unsigned>(server.port())), look::Tone::neutral};
+        return {trf("MCP: %s", client.c_str()), look::Tone::good};
+    }
+
+    [[nodiscard]] std::string status_mcp() const {
+        if (!mcp.enabled) return tr("MCP: off");
+        if (!mcp_error.empty()) return trf("MCP: %s", mcp_error.c_str());
+        if (!endpoint) return tr("MCP: off");
+        const auto client = endpoint->client();
+        if (client.empty() || endpoint->requests() == 0) return trf("MCP: waiting for a client (port %u)", static_cast<unsigned>(server.port()));
+        return trf("MCP: %s (port %u)", client.c_str(), static_cast<unsigned>(server.port()));
+    }
+
+    // The Edit or Play panel: the game's picture, over it (Edit) why the
+    // objects are not edited here.
     void game_panel(const Tab which, const char* name) {
         // No padding and no border: the picture to the panel's edges, none
         // of its pixels under the window's border line.
@@ -1489,15 +1662,20 @@ struct Host::Impl {
                 const ImVec2 start = ImGui::GetCursorStartPos();
                 const float left = start.x + ImGui::GetStyle().ItemSpacing.x;
                 ImGui::SetCursorPos({left, start.y + ImGui::GetStyle().ItemSpacing.y * 0.5f});
-                edit_bar(left);
-                route_notice(left);
-                ImGui::SetCursorPosX(start.x);
-                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y * 0.5f);
+                if (route_notice(left)) {
+                    ImGui::SetCursorPosX(start.x);
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().ItemSpacing.y * 0.5f);
+                } else {
+                    // Nothing to say: the picture from the panel's top.
+                    ImGui::SetCursorPos(start);
+                }
             }
             if (tab == which) {
                 picture(focused, which);
+                if (which == Tab::edit && start_visible()) start_screen();
             } else {
-                ImGui::TextDisabled("%s", tr("The other tab is active: click here to switch."));
+                look::empty_state(which == Tab::edit ? look::Icon::edit : look::Icon::play, nullptr,
+                                  tr("The other tab is active: click here to switch."));
                 if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) wanted_tab = which;
             }
         }
@@ -1521,45 +1699,149 @@ struct Host::Impl {
         commands.restart_project = utf8_path(project.project()->root);
     }
 
-    // Over the Edit picture: why the objects are not edited here, in plain
-    // words, and the way to edit them.
-    void route_notice(const float left) {
-        if (frame.loading || objects.active() || !frame.route_content) return;
+    // Why the objects are not edited here, in plain words, with the way to
+    // edit them ("" nothing to say). `offer`: the open project's built
+    // route can be shown instead.
+    [[nodiscard]] std::string notice_text(bool& offer) const {
+        offer = false;
+        if (frame.loading || objects.active() || !frame.route_content) return {};
         const auto& manifest = frame.route_content->manifest();
-        std::string text;
-        bool offer = false;
         if (const auto& open = project.project()) {
             if (!manifest) {
-                text = trf("The game shows the RTS route %s, and the project %s is open: objects are edited on the project's built route.",
+                offer = true;
+                return trf("The game shows the RTS route %s, and the project %s is open: objects are edited on the project's built route.",
                            frame.route.c_str(), open->id.c_str());
-                offer = true;
-            } else if (manifest->id != open->id) {
-                text = trf("The game shows the route %s, and the project %s is open: objects are edited on the project's built route.",
-                           manifest->id.c_str(), open->id.c_str());
-                offer = true;
-            } else if (const auto why = objects.why_off(); !why.empty()) {
-                text = trf("Objects are not edited: %s", why.c_str());
             }
-        } else if (!manifest) {
-            text = tr("An RTS route is only looked at here: to edit it, convert it into a project (File > Convert an RTS route...).");
-        } else {
-            text = tr("A built route: to edit it, open its project (File > Open project... or File > Recent projects).");
+            if (manifest->id != open->id) {
+                offer = true;
+                return trf("The game shows the route %s, and the project %s is open: objects are edited on the project's built route.",
+                           manifest->id.c_str(), open->id.c_str());
+            }
+            if (const auto why = objects.why_off(); !why.empty()) return trf("Objects are not edited: %s", why.c_str());
+            return {};
         }
-        if (text.empty()) return;
+        if (!manifest) return tr("An RTS route is only looked at here: to edit it, convert it into a project (File > Convert an RTS route...).");
+        return tr("A built route: to edit it, open its project (File > Open project... or File > Recent projects).");
+    }
+
+    // Over the Edit picture: that line, and the way on beside it (back to
+    // the start screen without a project, the project's own route with
+    // one). False when there is nothing to say; the start screen says it
+    // while it is there.
+    bool route_notice(const float left) {
+        bool offer = false;
+        const std::string text = notice_text(offer);
+        if (text.empty() || start_visible()) return false;
+        const bool no_project = !project.project();
+        const float right = ImGui::GetContentRegionMax().x - ImGui::GetStyle().ItemSpacing.x;
+        // Without a project the button stands at the line's right end, the
+        // words up to it; under them when the panel is narrow.
+        const float button = no_project ? look::button_width(look::Icon::none, tr("Getting started")) : 0.0f;
+        const bool beside = no_project && right - left - button - look::px(12.0f) >= look::px(280.0f);
+        const float top = ImGui::GetCursorPosY();
         ImGui::SetCursorPosX(left);
-        ImGui::PushTextWrapPos(ImGui::GetContentRegionMax().x - ImGui::GetStyle().ItemSpacing.x);
-        ImGui::TextColored({1.0f, 0.82f, 0.4f, 1.0f}, "%s", text.c_str());
+        if (beside) ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, look::colour::warn);
+        ImGui::TextUnformatted(look::glyph(look::Icon::info));
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::PushTextWrapPos(beside ? right - button - look::px(12.0f) : right);
+        ImGui::TextUnformatted(text.c_str());
         ImGui::PopTextWrapPos();
-        if (!offer) return;
+        ImGui::PopStyleColor();
+        if (no_project) {
+            const float under = ImGui::GetCursorPosY();
+            if (beside) ImGui::SetCursorPos({right - button, top});
+            else ImGui::SetCursorPosX(left);
+            if (look::button(look::Icon::none, tr("Getting started"))) start_shown = true;
+            if (beside) ImGui::SetCursorPosY((std::max)(under, ImGui::GetCursorPosY()));
+            return true;
+        }
+        if (!offer) return true;
         ImGui::SetCursorPosX(left);
         const bool ready = project_route_built() && !project.building();
-        ImGui::BeginDisabled(!ready);
-        if (ImGui::Button(trf("Open the project's route %s (the editor starts again)", project.project()->id.c_str()).c_str())) open_project_route();
-        ImGui::EndDisabled();
+        if (look::button(look::Icon::refresh, trf("Open the project's route %s (the editor starts again)", project.project()->id.c_str()).c_str(),
+                         {.primary = true, .enabled = ready}))
+            open_project_route();
         if (!ready) {
             ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("%s", project.building() ? tr("after the build") : tr("build the project first (Ctrl+B)"));
         }
+        return true;
+    }
+
+    // The start screen is over the Edit picture: no project open, the
+    // route not asked to be looked at.
+    [[nodiscard]] bool start_visible() const { return start_shown && !project.project() && !maximized; }
+
+    // The start screen over the Edit picture just drawn; what its cards ask for.
+    void start_screen() {
+        StartScreen::Frame shown;
+        shown.pos = game_pos;
+        shown.size = game_size;
+        shown.picture_hovered = game_hovered;
+        shown.recent = &project.recent;
+        shown.bridge = &bridge;
+        if (!frame.loading && frame.route_content)
+            shown.why = frame.route_content->manifest() ? tr("A built route is only looked at here. To edit it, open its project.")
+                                                        : tr("An RTS route is only looked at here. To edit it, convert it into a project.");
+        if (project.converting()) shown.busy = project.status();
+        shown.error = start_error;
+        shown.can_convert = !project.building() && !project.converting();
+        const auto asked = start_page.draw(shown);
+        if (asked.new_project) new_open = true;
+        if (asked.open_project) open_open = true;
+        if (asked.convert) convert_open = true;
+        if (asked.new_project || asked.open_project || asked.convert) start_error.clear();
+        if (!asked.recent.empty()) {
+            open_project(asked.recent);
+            start_error = std::exchange(project_error, {});
+        }
+        if (asked.close) start_shown = false;
+    }
+
+    // The project opened or closed since the last frame: the start screen
+    // comes back when it closed; an opened one's time is kept, and its
+    // picture asked for when it has none.
+    void follow_project() {
+        const std::string now = !project.project() ? std::string()
+                                : project.recent.empty() ? utf8_path(project.project()->root) : project.recent.front();
+        if (now == start_project) return;
+        start_project = now;
+        thumb_wanted = false;
+        thumb_since = -1.0;
+        if (now.empty()) {
+            start_shown = true;
+            return;
+        }
+        start_error.clear();
+        start_page.opened(now);
+        save_settings();
+        thumb_wanted = !start_page.has_picture(now);
+        thumb_wait = 3.0;
+    }
+
+    // The open project's picture for the start screen: a snapshot of the
+    // Edit picture once it has shown the project's own route for a while.
+    void project_picture() {
+        const bool can = thumb_wanted && bridge.snapshot && project.project() && objects.active() && tab == Tab::edit && !frame.loading
+                         && !frame.session && game_size.x >= 64.0f && game_size.y >= 64.0f;
+        if (!can) {
+            thumb_since = -1.0;
+            return;
+        }
+        const double now = ImGui::GetTime();
+        if (thumb_since < 0.0) thumb_since = now;
+        if (now - thumb_since < thumb_wait || start_page.keeping()) return;
+        thumb_wanted = false;
+        thumb_since = -1.0;
+        bridge.snapshot(
+            [this, folder = start_project](mcp::ToolResult result) {
+                if (result.error || result.content.empty()) return;
+                const auto* data = result.content.front().find("data");
+                if (data && data->is_string()) (void)start_page.keep_picture(folder, data->string);
+            },
+            false);
     }
 
     // The game's picture in the window being drawn, its rectangle kept.
@@ -1602,6 +1884,119 @@ struct Host::Impl {
             fill.draw_in_picture(at, size, game_hovered);
             overlays.draw_in_picture(at, size);
         }
+        // Over it: the compass and the chosen tool's line (Edit), the
+        // messages that fade above that line.
+        float bottom = at.y + size.y - look::px(10.0f);
+        if (which == Tab::edit && !frame.loading && !start_visible()) {
+            compass(at, size);
+            bottom = tool_line(at, size) - look::px(8.0f);
+        }
+        look::draw_toasts(ImGui::GetWindowDrawList(), {std::floor(at.x + size.x * 0.5f), bottom}, size.x - look::px(24.0f));
+    }
+
+    // The points of the compass in the Edit picture's top right corner,
+    // turned as the camera looks: the dial's top is where it looks, the
+    // number its course in degrees from north.
+    void compass(const ImVec2 at, const ImVec2 size) {
+        const auto& camera = frame.edit_camera;
+        if (!camera.valid || size.x < look::px(240.0f) || size.y < look::px(170.0f)) return;
+        // The camera's axes in the world (the view's rows): right, up, back.
+        const glm::vec3 right{camera.view[0][0], camera.view[1][0], camera.view[2][0]};
+        const glm::vec3 up{camera.view[0][1], camera.view[1][1], camera.view[2][1]};
+        const glm::vec3 back{camera.view[0][2], camera.view[1][2], camera.view[2][2]};
+        // On the ground (x east, z north): ahead, which is the picture's
+        // top when the camera looks straight down, and to the right.
+        glm::vec2 ahead{-back.x, -back.z};
+        if (glm::length(ahead) < 0.05f) ahead = back.y > 0.0f ? glm::vec2{up.x, up.z} : glm::vec2{-up.x, -up.z};
+        glm::vec2 side{right.x, right.z};
+        if (glm::length(ahead) < 1e-4f || glm::length(side) < 1e-4f) return;
+        ahead = glm::normalize(ahead);
+        side = glm::normalize(side);
+        // North and east on the dial: x to the right, y up.
+        const glm::vec2 north{side.y, ahead.y}, east{side.x, ahead.x};
+        double course = glm::degrees(std::atan2(static_cast<double>(ahead.x), static_cast<double>(ahead.y)));
+        if (course < 0.0) course += 360.0;
+        const float radius = look::px(32.0f);
+        const ImVec2 centre{std::floor(at.x + size.x - radius - look::px(14.0f)), std::floor(at.y + radius + look::px(14.0f))};
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        list->AddCircleFilled(centre, radius, look::u32(look::colour::base, 0.80f), 64);
+        list->AddCircle(centre, radius, look::u32(look::colour::border), 64, look::px(1.0f));
+        // Short ticks between the four points.
+        for (int i = 0; i < 4; ++i) {
+            const float angle = glm::radians(45.0f + 90.0f * static_cast<float>(i));
+            const glm::vec2 way = north * std::cos(angle) + east * std::sin(angle);
+            const ImVec2 to{way.x, -way.y};
+            list->AddLine({centre.x + to.x * (radius - look::px(5.0f)), centre.y + to.y * (radius - look::px(5.0f))},
+                          {centre.x + to.x * (radius - look::px(1.5f)), centre.y + to.y * (radius - look::px(1.5f))},
+                          look::u32(look::colour::text_faint, 0.8f), look::px(1.0f));
+        }
+        // North: a red pointer on the rim.
+        {
+            const ImVec2 to{north.x, -north.y}, across{-to.y, to.x};
+            const float tip = radius + look::px(4.0f), base = radius - look::px(2.0f), half = look::px(4.0f);
+            list->AddTriangleFilled({centre.x + to.x * tip, centre.y + to.y * tip},
+                                    {centre.x + to.x * base + across.x * half, centre.y + to.y * base + across.y * half},
+                                    {centre.x + to.x * base - across.x * half, centre.y + to.y * base - across.y * half},
+                                    look::u32(look::colour::axis_x));
+        }
+        // The four letters inside the rim, north's the bright one.
+        const struct {
+            glm::vec2 way;
+            const char* letter;
+            bool north;
+        } points[] = {{north, tr("N##compass"), true}, {east, tr("E##compass"), false}, {-north, tr("S##compass"), false}, {-east, tr("W##compass"), false}};
+        const float reach = radius - look::px(13.0f);
+        for (const auto& point : points) {
+            ImFont* font = look::font(point.north ? look::Font::bold : look::Font::caption);
+            const char* end = ImGui::FindRenderedTextEnd(point.letter);
+            const ImVec2 letter = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, point.letter, end);
+            list->AddText(font, font->FontSize,
+                          {std::floor(centre.x + point.way.x * reach - letter.x * 0.5f), std::floor(centre.y - point.way.y * reach - letter.y * 0.5f)},
+                          look::u32(point.north ? look::colour::text : look::colour::text_dim), point.letter, end);
+        }
+        // The course in the middle.
+        ImFont* font = look::font(look::Font::caption);
+        char degrees[16];
+        std::snprintf(degrees, sizeof degrees, "%.0f°", course >= 359.5 ? 0.0 : course);
+        const ImVec2 number = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, degrees);
+        list->AddText(font, font->FontSize, {std::floor(centre.x - number.x * 0.5f), std::floor(centre.y - number.y * 0.5f)},
+                      look::u32(look::colour::text), degrees);
+    }
+
+    // The chosen tool's line at the Edit picture's bottom left: its name,
+    // its key and what the mouse does with it (the track tools' own line
+    // while they have one). Returns the line's top.
+    float tool_line(const ImVec2 at, const ImVec2 size) {
+        const auto index = static_cast<std::size_t>(tool);
+        // Not in a strip of a picture (a large window docked under it).
+        if (index >= std::size(tool_names) || size.y < look::px(64.0f)) return at.y + size.y;
+        std::string words;
+        if (tool == Tool::track) words = track.status();
+        else if (tool == Tool::track_objects) words = track_objects.status();
+        if (words.empty() && index < std::size(tool_hints)) words = tr(tool_hints[index]);
+        const float margin = look::px(10.0f);
+        return look::picture_line(ImGui::GetWindowDrawList(), {at.x + margin, at.y + size.y - margin}, size.x - margin * 2.0f,
+                                  index < std::size(tool_icons) ? tool_icons[index] : look::Icon::object, tr(tool_names[index]),
+                                  index < std::size(tool_keys) ? tool_keys[index] : nullptr, words.c_str());
+    }
+
+    // What happened since the last frame, told over the picture: a build
+    // ended, a play session began, the wheel set the camera's speed.
+    void tell_changes() {
+        const bool building = project.building();
+        if (was_building && !building && project.project()) {
+            const auto report = project.last_report();
+            const bool ok = report && report->ok();
+            look::toast(ok ? look::Icon::check : look::Icon::error, project.status(), ok ? look::Tone::good : look::Tone::bad, ok ? 2.6f : 6.0f,
+                        "build");
+        }
+        was_building = building;
+        if (frame.session_note != session_note_told) {
+            session_note_told = frame.session_note;
+            if (!session_note_told.empty()) look::toast(look::Icon::play, session_note_told, look::Tone::neutral, 5.0f, "session");
+        }
+        if (std::exchange(speed_changed, false))
+            look::toast(look::Icon::camera, trf("Camera speed x%.2f", static_cast<double>(camera_speed)), look::Tone::neutral, 1.6f, "camera_speed");
     }
 
     void maximized_panel(ImGuiViewport* viewport) {
@@ -1639,29 +2034,54 @@ struct Host::Impl {
         return std::string(text.begin(), text.end());
     }
 
+    // A folder's path in a dialog: the field, and the system's folder
+    // picker beside it where the viewer has one.
+    void folder_field(const char* id, char* text, const std::size_t size, const char* title) {
+        const bool can_browse = static_cast<bool>(bridge.pick_folder);
+        const char* browse = tr("Browse...");
+        const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+        const float button = can_browse ? look::button_width(look::Icon::folder, browse) + gap : 0.0f;
+        ImGui::SetNextItemWidth((std::max)(ImGui::GetContentRegionAvail().x - button, look::px(80.0f)));
+        ImGui::InputText(id, text, size);
+        if (!can_browse) return;
+        ImGui::SameLine(0.0f, gap);
+        ImGui::PushID(id);
+        if (look::button(look::Icon::folder, browse)) {
+            const std::filesystem::path start(std::u8string(text, text + std::strlen(text)));
+            if (const auto chosen = bridge.pick_folder(start, title)) std::snprintf(text, size, "%s", utf8_path(*chosen).c_str());
+        }
+        ImGui::PopID();
+    }
+
+    // Where the project will be: a dim line that wraps.
+    static void project_place(const std::filesystem::path& folder) {
+        look::hint(trf("the project: %s", utf8_path(folder).c_str()).c_str());
+    }
+
     // File > New project / Open project.
     void project_dialogs() {
         // A route just converted: its built route offered at once.
         if (project.take_converted()) converted_popup = true;
         if (std::exchange(converted_popup, false)) ImGui::OpenPopup("###converted_route");
         const std::string converted_title = std::string(tr("The route is converted")) + "###converted_route";
-        if (ImGui::BeginPopupModal(converted_title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (look::begin_dialog(converted_title.c_str(), 520.0f)) {
             const auto id = project.project() ? project.project()->id : std::string();
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
             const auto text = trf("The project %s is made. Its objects are edited on its built route: the editor opens it, starting again (a few seconds). The RTS route stays as it was.", id.c_str());
+            ImGui::PushTextWrapPos(0.0f);
             ImGui::TextUnformatted(text.c_str());
             ImGui::PopTextWrapPos();
             const bool ready = project_route_built() && !project.building();
-            if (!ready) ImGui::TextDisabled("%s", tr("Building the route..."));
-            ImGui::BeginDisabled(!ready);
-            if (ImGui::Button(tr("Open the project's route"))) {
+            if (!ready) look::note(look::Icon::clock, tr("Building the route..."), look::Tone::accent);
+            // No keys here: it comes up by itself, minutes after it was asked for.
+            switch (look::dialog_buttons(tr("Open the project's route"), tr("Later"), ready, false)) {
+            case look::DialogChoice::ok:
                 open_project_route();
                 ImGui::CloseCurrentPopup();
+                break;
+            case look::DialogChoice::cancel: ImGui::CloseCurrentPopup(); break;
+            default: break;
             }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button(tr("Later"))) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
+            look::end_dialog();
         }
         if (std::exchange(new_open, false)) {
             if (!new_folder[0]) {
@@ -1676,18 +2096,25 @@ struct Host::Impl {
             ImGui::OpenPopup("###open_project");
         }
         const std::string new_title = std::string(tr("New project")) + "###new_project";
-        if (ImGui::BeginPopupModal(new_title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted(tr("A project is a folder of sources; Build makes a route of it in ROUTES_OPENRTS."));
-            ImGui::InputText(tr("Name"), new_name, sizeof new_name);
-            ImGui::InputText(tr("Route id (a folder name: letters, digits, _ -)"), new_id, sizeof new_id);
-            ImGui::InputText(tr("Into the folder"), new_folder, sizeof new_folder);
+        if (look::begin_dialog(new_title.c_str())) {
+            look::hint(tr("A project is a folder of sources; Build makes a route of it in ROUTES_OPENRTS."));
+            if (look::begin_form("##new", 0.26f)) {
+                look::form_row(tr("Name"));
+                if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+                ImGui::InputText("##name", new_name, sizeof new_name);
+                look::form_row(tr("Route id"));
+                ImGui::InputTextWithHint("##id", tr("letters, digits, _ -"), new_id, sizeof new_id);
+                look::form_row(tr("Folder"));
+                folder_field("##folder", new_folder, sizeof new_folder, tr("The folder for the project"));
+                look::end_form();
+            }
             const std::string id = new_id;
             const auto folder = std::filesystem::path(std::u8string(new_folder, new_folder + std::strlen(new_folder))) / std::filesystem::path(std::u8string(id.begin(), id.end()));
-            ImGui::TextDisabled("%s", trf("the project: %s", utf8_path(folder).c_str()).c_str());
-            if (!id.empty() && !project::valid_route_id(id)) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", tr("the id is not a valid folder name"));
-            if (!project_error.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", project_error.c_str());
-            ImGui::BeginDisabled(!project::valid_route_id(id));
-            if (ImGui::Button(tr("Make"))) {
+            project_place(folder);
+            if (!id.empty() && !project::valid_route_id(id)) look::note(look::Icon::error, tr("the id is not a valid folder name"), look::Tone::bad);
+            if (!project_error.empty()) look::note(look::Icon::error, project_error.c_str(), look::Tone::bad);
+            switch (look::dialog_buttons(tr("Make"), tr("Cancel"), project::valid_route_id(id))) {
+            case look::DialogChoice::ok: {
                 std::string error;
                 if (project.create(folder, new_name[0] ? new_name : id, id, error)) {
                     project_error.clear();
@@ -1696,11 +2123,12 @@ struct Host::Impl {
                 } else {
                     project_error = error;
                 }
+                break;
             }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
+            case look::DialogChoice::cancel: ImGui::CloseCurrentPopup(); break;
+            default: break;
+            }
+            look::end_dialog();
         }
         if (std::exchange(convert_open, false)) {
             convert_routes = project.installed_routes();
@@ -1712,58 +2140,72 @@ struct Host::Impl {
             ImGui::OpenPopup("###convert_route");
         }
         const std::string convert_title = std::string(tr("Convert an RTS route")) + "###convert_route";
-        if (ImGui::BeginPopupModal(convert_title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted(tr("The route becomes an openRTS project: its world tiles scenes, its other files sources."));
-            ImGui::TextUnformatted(tr("The original is only read; then the project is opened and built."));
-            const char* shown = convert_route >= 0 && convert_route < static_cast<int>(convert_routes.size())
-                                    ? convert_routes[static_cast<std::size_t>(convert_route)].c_str()
-                                    : tr("(choose)");
-            ImGui::SetNextItemWidth(360.0f);
-            if (ImGui::BeginCombo(tr("Route"), shown)) {
-                for (std::size_t i = 0; i < convert_routes.size(); ++i)
-                    if (ImGui::Selectable(convert_routes[i].c_str(), static_cast<int>(i) == convert_route)) {
-                        convert_route = static_cast<int>(i);
-                        std::snprintf(convert_id, sizeof convert_id, "%s_openrts", convert_routes[i].c_str());
-                    }
-                ImGui::EndCombo();
+        if (look::begin_dialog(convert_title.c_str(), 620.0f)) {
+            look::hint((std::string(tr("The route becomes an openRTS project: its world tiles scenes, its other files sources.")) + " "
+                        + tr("The original is only read; then the project is opened and built."))
+                           .c_str());
+            if (look::begin_form("##convert", 0.26f)) {
+                look::form_row(tr("Route"));
+                const char* shown = convert_route >= 0 && convert_route < static_cast<int>(convert_routes.size())
+                                        ? convert_routes[static_cast<std::size_t>(convert_route)].c_str()
+                                        : tr("(choose)");
+                if (ImGui::BeginCombo("##route", shown)) {
+                    for (std::size_t i = 0; i < convert_routes.size(); ++i)
+                        if (ImGui::Selectable(convert_routes[i].c_str(), static_cast<int>(i) == convert_route)) {
+                            convert_route = static_cast<int>(i);
+                            std::snprintf(convert_id, sizeof convert_id, "%s_openrts", convert_routes[i].c_str());
+                        }
+                    ImGui::EndCombo();
+                }
+                if (convert_routes.empty()) {
+                    look::form_row("");
+                    look::note(look::Icon::warning, tr("no routes in ROUTES"), look::Tone::bad);
+                }
+                look::form_row(tr("Route id"));
+                ImGui::InputTextWithHint("##id", tr("letters, digits, _ -"), convert_id, sizeof convert_id);
+                look::form_row(tr("Folder"));
+                folder_field("##folder", convert_folder, sizeof convert_folder, tr("The folder for the project"));
+                look::end_form();
             }
-            if (convert_routes.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", tr("no routes in ROUTES"));
-            ImGui::InputText(tr("Route id (a folder name: letters, digits, _ -)"), convert_id, sizeof convert_id);
-            ImGui::InputText(tr("Into the folder"), convert_folder, sizeof convert_folder);
-            ImGui::Checkbox(tr("With the mods (the route as the game shows it)"), &convert_mods);
-            ImGui::Checkbox(tr("The terrain made openRTS's own too (2 m tiles with MSTS's holes, water and patches; takes more disk)"),
-                            &convert_terrain);
+            look::checkbox(tr("With the mods (the route as the game shows it)"), &convert_mods);
+            look::checkbox(tr("The terrain made openRTS's own too (2 m tiles with MSTS's holes, water and patches; takes more disk)"),
+                           &convert_terrain);
             const std::string id = convert_id;
             const auto folder = std::filesystem::path(std::u8string(convert_folder, convert_folder + std::strlen(convert_folder)))
                                 / std::filesystem::path(std::u8string(id.begin(), id.end()));
-            ImGui::TextDisabled("%s", trf("the project: %s", utf8_path(folder).c_str()).c_str());
-            if (!id.empty() && !project::valid_route_id(id)) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", tr("the id is not a valid folder name"));
+            project_place(folder);
+            if (!id.empty() && !project::valid_route_id(id)) look::note(look::Icon::error, tr("the id is not a valid folder name"), look::Tone::bad);
             const bool ready = convert_route >= 0 && project::valid_route_id(id);
-            ImGui::BeginDisabled(!ready);
-            if (ImGui::Button(tr("Convert"))) {
+            switch (look::dialog_buttons(tr("Convert"), tr("Cancel"), ready)) {
+            case look::DialogChoice::ok:
                 project.convert(convert_routes[static_cast<std::size_t>(convert_route)], folder, id, convert_mods, convert_terrain);
                 ImGui::CloseCurrentPopup();
+                break;
+            case look::DialogChoice::cancel: ImGui::CloseCurrentPopup(); break;
+            default: break;
             }
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
+            look::end_dialog();
         }
         const std::string open_title = std::string(tr("Open project")) + "###open_project";
-        if (ImGui::BeginPopupModal(open_title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted(tr("The project's folder (the one with project.json5):"));
-            ImGui::SetNextItemWidth(520.0f);
-            ImGui::InputText("##open_folder", open_folder, sizeof open_folder);
-            for (const auto& r : project.recent)
-                if (ImGui::Selectable(r.c_str())) std::snprintf(open_folder, sizeof open_folder, "%s", r.c_str());
-            if (!project_error.empty()) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", project_error.c_str());
-            if (ImGui::Button(tr("Open"))) {
+        if (look::begin_dialog(open_title.c_str(), 620.0f)) {
+            look::form_wide(tr("The project's folder (the one with project.json5):"));
+            if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+            folder_field("##open_folder", open_folder, sizeof open_folder, tr("The project's folder"));
+            if (!project.recent.empty()) {
+                look::section(tr("Recent projects"), look::Icon::clock);
+                for (const auto& r : project.recent)
+                    if (ImGui::Selectable(r.c_str())) std::snprintf(open_folder, sizeof open_folder, "%s", r.c_str());
+            }
+            if (!project_error.empty()) look::note(look::Icon::error, project_error.c_str(), look::Tone::bad);
+            switch (look::dialog_buttons(tr("Open"), tr("Cancel"), open_folder[0] != 0)) {
+            case look::DialogChoice::ok:
                 open_project(open_folder);
                 if (project_error.empty()) ImGui::CloseCurrentPopup();
+                break;
+            case look::DialogChoice::cancel: ImGui::CloseCurrentPopup(); break;
+            default: break;
             }
-            ImGui::SameLine();
-            if (ImGui::Button(tr("Cancel"))) ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
+            look::end_dialog();
         }
         project.draw_dialogs();
         close_dialog();
@@ -1777,24 +2219,19 @@ struct Host::Impl {
             close_error.clear();
         }
         ask_close = false;
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
-        if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+        if (!look::begin_dialog(title.c_str(), 600.0f)) return;
         ImGui::TextUnformatted(tr("Not saved:"));
         if (const auto scenes = objects.world().unsaved().size() + objects.world().unsaved_models().size(); scenes > 0)
             ImGui::BulletText("%s", trf("the world's objects: files %zu", scenes).c_str());
         if (const auto tiles = terrain.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the ground: tiles %zu", tiles).c_str());
         if (const auto tiles = fill.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the trees: tiles %zu", tiles).c_str());
         if (consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
-        if (!close_error.empty()) {
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-            ImGui::TextColored({1.0f, 0.45f, 0.40f, 1.0f}, "%s", close_error.c_str());
-            ImGui::PopTextWrapPos();
-        }
-        const bool save = ImGui::Button(tr("Save and close"));
-        ImGui::SameLine();
-        bool close = ImGui::Button(tr("Close without saving"));
-        ImGui::SameLine();
-        const bool back = ImGui::Button(tr("Back to the editor"));
+        if (!close_error.empty()) look::note(look::Icon::error, close_error.c_str(), look::Tone::bad);
+        // Enter saves and closes, Esc goes back.
+        const auto choice = look::dialog_buttons(tr("Save and close"), tr("Back to the editor"), true, true, tr("Close without saving"));
+        const bool save = choice == look::DialogChoice::ok;
+        bool close = choice == look::DialogChoice::other;
+        const bool back = choice == look::DialogChoice::cancel;
         if (save) {
             close_error.clear();
             close = objects.world().active() ? objects.save(close_error) : terrain.save(close_error);
@@ -1807,7 +2244,7 @@ struct Host::Impl {
         }
         if (close) close_confirmed = commands.quit = true;
         if (close || back) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        look::end_dialog();
     }
 
     void shortcuts() {
@@ -1819,7 +2256,9 @@ struct Host::Impl {
         // Esc in Edit: the choice dropped, whichever of its windows has the
         // keys (an open menu or popup takes it first, to close).
         const bool escape = tab == Tab::edit && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-        if (escape && (terrain.escape() || track_aids.escape() || track.escape() || track_objects.escape() || fill.escape())) {
+        // The start screen first: Esc puts it away.
+        if (escape && start_visible()) start_shown = false;
+        else if (escape && (terrain.escape() || track_aids.escape() || track.escape() || track_objects.escape() || fill.escape())) {
         } else if (escape && objects.active()) objects.escape();
         else if (escape && !frame.selection.empty()) commands.deselect = true;
         objects.shortcuts(game_focused || game_hovered);
@@ -1907,6 +2346,8 @@ struct Host::Impl {
         ImGui::End();
     }
 
+    look::Flow bar_flow;       // the toolbar's rows
+    look::Flow bar_flow_plain; // the same without the tools' keys, when that saves a row
     bool visible_[2] = {true, true};
 };
 
@@ -1914,6 +2355,7 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->options = std::move(options);
     const auto text = impl_->options.layout_file.u8string();
     impl_->layout_text.assign(text.begin(), text.end());
+    impl_->start_page.set_user_data(impl_->options.settings_file.parent_path());
     impl_->load_settings();
     impl_->project.set_installation(impl_->options.installation);
     impl_->project.set_version(impl_->options.version);
@@ -1924,7 +2366,11 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->objects.set_also_save([impl = impl_.get()](std::string& error) { return impl->terrain.save(error) && impl->fill.save(error); },
                                  [impl = impl_.get()] { return impl->terrain.unsaved() + impl->fill.unsaved(); });
     impl_->objects.set_saved_callback([impl = impl_.get()] {
+        look::toast(look::Icon::check, tr("Saved"), look::Tone::good);
         if (!impl->project.project()) return;
+        // The project's picture on the start screen: as it is now.
+        impl->thumb_wanted = true;
+        impl->thumb_wait = 0.5;
         if (impl->project.building()) impl->build_after_save = true;
         else impl->project.build();
     });
@@ -1956,6 +2402,9 @@ Host::~Host() {
 
 void Host::begin_frame(const FrameState& state) {
     auto& impl = *impl_;
+    // The editor's look on its menu, bars, dock space and panels; off
+    // again for the game's windows drawn after (ui/look.hpp).
+    const look::Scope editor_look;
     impl.frame = state;
     impl.objects.update({.frame = &impl.frame,
                          .bridge = &impl.bridge,
@@ -2046,8 +2495,8 @@ void Host::begin_frame(const FrameState& state) {
         impl.maximized_panel(viewport);
     } else {
         // The edit panel first: as tabs of one node only the shown one draws.
-        const std::string edit = std::string(tr("Edit (the world)")) + edit_window;
-        const std::string play = std::string(tr("Play (the game)")) + play_window;
+        const std::string edit = std::string(tr("Edit##tab")) + edit_window;
+        const std::string play = std::string(tr("Play##tab")) + play_window;
         impl.game_panel(Tab::edit, edit.c_str());
         impl.game_panel(Tab::play, play.c_str());
     }
@@ -2062,8 +2511,12 @@ void Host::begin_frame(const FrameState& state) {
 
 void Host::end_frame(const core::Vfs* vfs) {
     auto& impl = *impl_;
+    const look::Scope editor_look;
     impl.project_dialogs();
     impl.project.update();
+    impl.follow_project();
+    impl.project_picture();
+    impl.tell_changes();
     if (impl.build_after_save && impl.project.project() && !impl.project.building()) {
         impl.build_after_save = false;
         impl.project.build();
@@ -2200,6 +2653,7 @@ float Host::camera_speed() const noexcept {
 
 void Host::scale_camera_speed(const float wheel_steps) noexcept {
     impl_->camera_speed = std::clamp(impl_->camera_speed * std::pow(1.25f, wheel_steps), 0.05f, 50.0f);
+    impl_->speed_changed = true; // told over the picture with the next frame
 }
 
 int Host::material_view() const noexcept {
@@ -2236,6 +2690,10 @@ bool Host::over_game(const double x, const double y) const noexcept {
 
 bool Host::maximized() const noexcept {
     return impl_->maximized;
+}
+
+float Host::ui_scale() const noexcept {
+    return impl_->scale_in_use();
 }
 
 Commands Host::take_commands() {

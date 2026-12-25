@@ -110,7 +110,7 @@ looked at and given what the F12 inspector does.
 - The editor always runs with the HDR frame. A material view chosen in
   the old renderer turns the new one on (said in the log; F10 turns it
   back); only on OpenGL it cannot, and the View menu says so.
-- The chosen lamp's gizmo is the Edit bar's: Moving (W) for its arrows,
+- The chosen lamp's gizmo is the toolbar's: Moving (W) for its arrows,
   Turning (E) for its rings, World/Local beside them; the F12 inspector's
   small "Tools" window is not shown in the editor. The Play tab has none of
   the editor's marks: no box round the chosen object, no lamps, no gizmo.
@@ -215,8 +215,9 @@ looked at and given what the F12 inspector does.
      objects on it are locked until ⏹.
    - Only the tab being looked at is drawn. With the two tabs side by
      side, the other shows its last frame; both live is "Later".
-8. **The Edit tab's bar.** Every button has its caption: the meaning is in
-   the label, not in a tooltip.
+8. **The Edit tab's bar** (since 2026-12-25 its buttons stand in the one
+   toolbar under the menu: "The editor's look"). Every button has its
+   caption: the meaning is in the label, not in a tooltip.
    - Tools: Select Q, Move W, Rotate E, Scale R, Terrain T, Track Y,
      Track objects U. The last three are greyed out until their stages.
    - Snapping:
@@ -266,7 +267,8 @@ looked at and given what the F12 inspector does.
 12. **Starting it.**
     - `--editor [--project <folder> | --route <name>]`.
     - With neither, a start page: recent projects, "New", "Open",
-      "Convert an RTS route".
+      "Convert an RTS route" (built 2026-12-25 as the start screen over
+      the Edit picture while no project is open: "The editor's look").
     - An "Editor" button in the launcher (`game/src/launcher.cpp`).
 13. **MCP v1** (below, "MCP").
 
@@ -282,6 +284,141 @@ looked at and given what the F12 inspector does.
 - side effects of the docking branch (the server's window, ImGuizmo);
 - HUD places missed;
 - the TAA and DLSS targets made again on every resize.
+
+## The editor's look (built 2026-12-25)
+
+**Goal:** the editor reads as one tool: one palette, one way a button
+looks, icons and pictures where there were rows of names. Nothing that
+took one click takes two; the keys, the commands and MCP's names stay.
+
+- **The theme** (`include/openrts/ui/look.hpp`, `ui/src/look.cpp`, in
+  `openrts_ui`): the colours, spacing, rounding, fonts and icons in one
+  place, kin to the start menu's (`viewer/src/menu_style.hpp`): a calm
+  dark ground and one accent. Text is in a proportional font (Segoe UI;
+  without it Tahoma, Arial, Verdana, DejaVu Sans or Noto Sans); the
+  monospaced one (Consolas, Lucida Console, Courier New, DejaVu Sans
+  Mono) stays for the Log. A table's numbers are in the text's font
+  (its digits are one width) at their column's right edge, digit under
+  digit. A field, a tick box, a round switch and a button have a thin
+  rim: an empty box is seen on the panel.
+  - It is not the program's ImGui style. `ui::look::Scope` puts it on
+    round the editor's own windows and takes it off again, so the game's
+    windows (the F12 inspector, the panel, the HUD and the track control
+    in the Play tab) look as they did: ImGui's style and font after the
+    editor's frame are those before it (`tests/editor_look_test.cpp`).
+    The game's windows the editor keeps docked (Settings, the Log, the
+    viewer's Hierarchy and Inspector, the Map tab) do get it.
+  - The icons are the editor's own: strokes on a 16 unit grid, drawn by
+    code (`ui/src/look_icons.cpp`) into the font atlas as glyphs from
+    U+E000, so any label takes one (`look::label(icon, text)`). No icon
+    font is shipped.
+  - The interface's scale: View → "Interface scale", 100 to 200 %, the
+    system's by default (`ui_scale` in `editor.json5`; 0 is the
+    system's). The fonts are made again at the scale; a size in the
+    code goes through `look::px()`.
+  - The tabs round the picture are "Edit", "Play" and "Map" («Мир»,
+    «Игра», «Карта»), without the English word after them. The windows
+    of the right column have short names on their tabs ("Model",
+    "Ground", "Track laying", "Track objects"); a tab's cross shows
+    under the mouse, and only on a tab with room for it beside the
+    name (tabs that do not fit their row are squeezed, ImGui's way).
+- **The toolbar**: one bar under the menu, across the window, in place of
+  the main bar and the Edit tab's bar: Play, Pause, Stop | Build | the
+  tools (an icon, the name, the key; the chosen one filled with the
+  accent) | at the right Local/World, Pivot/Centre, Snapping and the
+  menus "Steps", "View", "Show", "Camera". It is one row in a window
+  1920 wide; a narrower window wraps it by groups and nothing is cut
+  off. The tools' keys beside their names go first when they would cost
+  a row (the Tools menu and the tool's line over the picture have
+  them). The commands and the keys are the same.
+- **The Inspector and the Hierarchy** of the live world
+  (`editor/src/objects.cpp`, `field_ui.cpp`): a component is a card with
+  its icon and a header that folds; a field's label and its value stand
+  in two columns, the unit in the label; a position's numbers are X, Y,
+  Z in the gizmo's colours (in a narrow window the three stand in a row
+  under their label, in a still narrower one under one another: a
+  number is never cut off); a list's name longer than the label column
+  runs on over the value's; the Inspector does not scroll sideways: its
+  lines wrap. A row of the tree has its kind's icon, then the name, then
+  dim what else it is ("(tied to the track)", "(hidden)": the kind is
+  the icon's to say); a row longer than the window ends in "..." there,
+  and the tree scrolls sideways; "Save" is lit while something is not
+  saved; with nothing chosen the Inspector says what to click. The
+  converted RTS objects' fields and kinds have their Russian
+  (`ui/src/text_fields.cpp`).
+- **The windows' first places** (and after View → "Reset the windows'
+  layout"): the Hierarchy, the Inspector and the strip below are as
+  large as their words need (200 to 340 and 280 to 420 px wide, the
+  strip 170 to 340 px high, at 100 %), not a share of the editor's
+  window, so in a window of 1280 × 720 the picture keeps most of the
+  room. A layout already kept stays as it is.
+- **The start screen** (`editor/src/start_screen.cpp`): while no project
+  is open it lies over the Edit picture. Three large cards, "New
+  project", "Open project" and "Convert an RTS route", open the File
+  menu's dialogs; under them the recent projects are cards with a
+  picture, the name and when it was opened (four at most; the File menu
+  has them all). "Look at the route", Esc or a click beside it puts it
+  away; the line over the picture then says why the route is only
+  looked at and has the button "Getting started" that brings it back.
+  Closing the project brings it back as well. In a low picture the
+  cards get smaller, then their names take one line; with no room even
+  for those the screen is the three large cards alone.
+  - A project's picture is the Edit picture made small (480 × 270),
+    taken three seconds after the project's own route is shown, when it
+    has none, and again after a save. It is kept in the user's folder
+    (`editor_thumbs/`), never in the project; the times are in
+    `editor.json5` (`recent_times`).
+  - MCP: `start_screen` with `show` puts it away or brings it back (a
+    snapshot of the whole window then shows the picture);
+    `editor_state` has `start_screen`.
+- **The dialogs** of the project (New project, Open project, Convert an
+  RTS route, "The route is converted") and the question at closing with
+  something not saved are in one style (`look::begin_dialog`,
+  `look::dialog_buttons`): a label at the left and its field at the
+  right, the main button in the accent at the bottom right; Enter
+  presses it, Esc goes back. A folder's field has "Browse..." beside it:
+  the system's folder dialog (`Bridge::pick_folder`, Windows).
+- **Over the Edit picture**: a compass in the top right corner (its top
+  is where the camera looks, the red mark on its rim is north, the
+  number is the course from north); the
+  chosen tool's line at the bottom left: its icon, name and key and
+  what the mouse does with it (the track tools' own line while they
+  have one); above it short messages that fade: "Saved", a build's end,
+  why a save failed, a play session's start, the camera's speed as the
+  wheel sets it.
+- **The status bar** is shorter: the route, what is chosen and not
+  saved, where the camera is; at the right the project's build with a
+  mark in its state's colour, MCP ("MCP: port N", "MCP: <client>") and
+  the editor's rate. A narrow window drops the camera's place, then the
+  rate, then MCP: nothing is cut off.
+- **The Assets and the Consist windows** are in it too, what they do
+  and say as before: buttons with icons (Build, the consist's New,
+  Open, Save, Show on the track, lit while the consist stands there),
+  the path over the list as quiet buttons, a lens in the search
+  fields, a folder's or a file's kind as an icon before its name in
+  the tables, sections' titles, the palette's colours for errors and
+  warnings, the numbers of the cars' table at their column's right
+  edge, the consist's small dialogs as the project's; tiles grow with
+  the interface's scale. Rows of ticks and buttons go a row lower
+  instead of past the window's edge.
+- **For the other windows** (the tools' windows move to it one by one):
+  `look::button` (an icon and a caption; chosen,
+  main, quiet), `look::Flow` (a row of buttons that wraps),
+  `look::section`, `look::begin_card`/`end_card`,
+  `look::begin_form`/`form_row`/`form_wide`, `look::drag_axes`,
+  `look::search_field`, `look::tile_button`, `look::picture_card`,
+  `look::chip`, `look::note`, `look::hint`, `look::empty_state`,
+  `look::toast`, `look::begin_dialog`/`dialog_buttons`,
+  `look::checkbox`. A window drawn outside `Host`'s frame puts
+  `const ui::look::Scope look;` before its `Begin`.
+- **The Ground window** says when the ground under the camera has no
+  cover (a new project's ground is grey) and which brush lays one.
+
+**Checks:** `openrts.editor_look` (the style and the font round the
+editor's frame, the icons, the scale, the toolbar's rows at 1920, 1280
+and 1000, the start screen without a project) and `openrts.ui_text`;
+snapshots of the whole window at 1280 × 720, 1920 × 1080 and
+2560 × 1440, at 100 and 150 %, in Russian and in English.
 
 ## Stage 2: the representation, projects, building, the converter
 
@@ -883,8 +1020,8 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
   them without converting again. Ctrl+S writes the changed models' lamps
   into their `Content/<path>.s.openrts` (what else it holds kept), the
   build taking them to the route. A lamp of a model outside the project
-  (GLOBAL, another route) is shown, not edited: the window "Model: lamps
-  and materials" edits those. A lamp cannot be copied, grouped or given another parent.
+  (GLOBAL, another route) is shown, not edited: the window "Model"
+  edits those. A lamp cannot be copied, grouped or given another parent.
 - **Thumbnails** (`assets/thumbnail.*`, on the processor): a model's
   nearest level seen from the front right and above, twice supersampled,
   its textures on, lit; an image fitted. Three at a time are made
@@ -1210,7 +1347,7 @@ GeoTIFF and HGT: stage 7 (relief from elevation data, built 2026-12-21).
   `.height.png`, `.splat0/1.png`, `.holes.png`, `.water.png`, each
   atomically; images the tile no longer has are deleted. The Edit menu's
   Save counts them, the status line says how many wait.
-- **The window** "Ground: brushes and heightmaps" (the Ground tool, T;
+- **The window** "Ground" (the Ground tool, T;
   docked by the Inspector the first time): the brush as a row of
   choices, its settings with their meaning in the labels ("Strength: a
   dab moves the ground up to 0.50 m"), [ and ] change the radius in the
@@ -1935,7 +2072,7 @@ scene):**
   their grades kept near them, vertical curves where the grade changes;
   its curve for the game).
 - **The Track tool** (Y, `editor/src/track_tools.*`), with its window
-  "Track: laying and drawing":
+  "Track laying":
   - Pieces: tsection.dat's shapes (the route's and GLOBAL's: 12 053 on
     Kuban) in a list with a filter; a click lays the chosen one, the
     magnet landing it on a free end near the cursor; [ and ] turn a free
@@ -3848,8 +3985,8 @@ example wanted: Київ — Дніпро (the train 079/080) as a real line.
 
 **Turning it on:**
 - off by default;
-- the status line says "MCP: waiting for a client (port N)" or "MCP:
-  <client> connected";
+- the status line says "MCP: port N" while it waits for a client, then
+  "MCP: <client>";
 - a read-only mode.
 
 **Running calls.** The HTTP thread queues a call; the main thread runs it

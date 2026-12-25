@@ -29,6 +29,7 @@
 #include <imgui.h>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #endif
 
 namespace openrts::viewer {
@@ -406,7 +407,8 @@ void Inspector::draw_tree(const InspectorWorld& world) {
 #ifdef OPENRTS_HAS_IMGUI
     ImGui::SetNextWindowPos({16.0f, 96.0f}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize({380.0f, 560.0f}, ImGuiCond_FirstUseEver);
-    // In the map editor: its Hierarchy, docked, never closed.
+    // In the map editor: its Hierarchy, docked, never closed, in its look.
+    const ui::look::Scope editor_look(editor_);
     if (editor_) ui::dockable_next_window();
     const std::string title = std::string(editor_ ? tr("Hierarchy") : tr("Inspector: the map's objects")) + "###inspector_tree";
     if (!ImGui::Begin(title.c_str(), editor_ ? nullptr : &open_)) {
@@ -414,7 +416,9 @@ void Inspector::draw_tree(const InspectorWorld& world) {
         return;
     }
     if (editor_) {
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("%s", editor_picks_ ? tr("A click in the world chooses (the Edit tab)") : tr("In the Play tab clicks work the game"));
+        ImGui::PopTextWrapPos();
     } else {
         ImGui::Checkbox(tr("Choose with a click in the world"), &picking_);
     }
@@ -423,7 +427,8 @@ void Inspector::draw_tree(const InspectorWorld& world) {
     const std::string filter = lower(trim(filter_));
     const auto shown = [&](const std::string& name) { return filter.empty() || lower(name).find(filter) != std::string::npos; };
     ImGui::Separator();
-    ImGui::BeginChild("##inspector_tree_list");
+    // In the editor's narrow column a long name scrolls sideways.
+    ImGui::BeginChild("##inspector_tree_list", {}, ImGuiChildFlags_None, editor_ ? ImGuiWindowFlags_HorizontalScrollbar : ImGuiWindowFlags_None);
     // The world: the tiles around the camera, their objects by kind and name.
     if (world.instances) {
         std::map<std::pair<std::int32_t, std::int32_t>, std::vector<const renderer::StreamedInstance*>> tiles;
@@ -510,9 +515,10 @@ void Inspector::draw_properties(const InspectorWorld& world) {
 #ifdef OPENRTS_HAS_IMGUI
     ImGui::SetNextWindowPos({412.0f, 96.0f}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize({520.0f, 560.0f}, ImGuiCond_FirstUseEver);
+    const ui::look::Scope editor_look(editor_);
     if (editor_) ui::dockable_next_window();
     // The editor's live world: the Model window beside its own Inspector.
-    const std::string title = objects_mode_ ? std::string(tr("Model: lamps and materials")) + "###inspector_model"
+    const std::string title = objects_mode_ ? std::string(tr("Model")) + "###inspector_model"
                                             : std::string(editor_ ? tr("Inspector") : tr("Inspector: properties")) + "###inspector_properties";
     // A narrow window (the editor's dock): the text wraps, the button rows
     // break; what cannot (a wide table) scrolls sideways.

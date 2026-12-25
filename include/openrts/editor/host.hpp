@@ -194,6 +194,9 @@ struct Commands {
     // open project's built route, when the game shows another.
     std::string restart_route;
     std::string restart_project;
+    // The interface's scale changed (View > Interface scale): the editor's
+    // fonts and style made again at it (ui/look.hpp, install). 0: as it is.
+    float ui_scale = 0.0f;
 };
 
 // The viewer's side of MCP's tools (called on the main thread).
@@ -262,6 +265,10 @@ struct Bridge {
     // (GameMods::command, docs/mods-api.md §1.14); `may_change` false:
     // status and breakpoints only.
     std::function<std::string(const std::string& request, bool may_change)> mods;
+    // The system's folder picker, starting in `start`, titled `title`
+    // (UTF-8); blocks until it closes. Nothing when cancelled; not set
+    // where the system has none.
+    std::function<std::optional<std::filesystem::path>(const std::filesystem::path& start, const std::string& title)> pick_folder;
 };
 
 struct Options {
@@ -276,6 +283,9 @@ struct Options {
     // project opened at start (--project).
     std::filesystem::path installation;
     std::filesystem::path project;
+    // The system's scale of the editor's window (1: 96 dpi): the
+    // interface's scale until the user chooses one.
+    float system_scale = 1.0f;
 };
 
 class Host {
@@ -322,6 +332,9 @@ public:
     [[nodiscard]] bool over_game(double x, double y) const noexcept;
     // Shift+Space: the game over the whole window.
     [[nodiscard]] bool maximized() const noexcept;
+    // The interface's scale in use (1 .. 2): the user's choice, else the
+    // system's. The viewer installs the editor's look at it (ui/look.hpp).
+    [[nodiscard]] float ui_scale() const noexcept;
 
     // Files dropped on the window from Explorer: into the project (on the
     // Assets window: the folder by kind; see docs/editor.md, 2.3).

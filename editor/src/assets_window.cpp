@@ -3,6 +3,7 @@
 #include "project_work.hpp"
 
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -30,6 +31,7 @@ namespace openrts::editor {
 
 using ui::tr;
 using ui::trf;
+namespace look = ui::look;
 
 namespace {
 
@@ -118,9 +120,35 @@ constexpr float splitter_width = 8.0f;
 constexpr float min_preview = 90.0f;
 constexpr float min_list = 200.0f;
 
+// A file's kind before its name in the table.
+[[nodiscard]] look::Icon kind_icon(const std::string_view name) {
+    const auto low = lower(name);
+    const auto is = [&](const std::string_view end) { return low.ends_with(end); };
+    if (is(".s") || is(".gltf") || is(".glb") || is(".s.orc")) return look::Icon::cube;
+    if (is(".ace") || is(".png") || is(".dds") || is(".jpg") || is(".jpeg") || is(".tga") || is(".bmp") || is(".ace.orc")) return look::Icon::image;
+    if (is(".wav") || is(".ogg") || is(".sms")) return look::Icon::sound;
+    if (is(".con")) return look::Icon::train;
+    return look::Icon::file;
+}
+
+// A folder of the path over the list: a quiet button, beside the last one
+// when it fits in the row. `root`: the first one, a folder before its name.
+bool crumb(const char* label, const bool root) {
+    const look::ButtonLook how{.quiet = true};
+    const look::Icon icon = root ? look::Icon::folder : look::Icon::none;
+    if (!root) {
+        const char* arrow = look::glyph(look::Icon::chevron_right);
+        ui::same_line_if_fits(ImGui::CalcTextSize(arrow).x + look::button_width(icon, label, how));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", arrow);
+        ImGui::SameLine(0.0f, 0.0f);
+    }
+    return look::button(icon, label, how);
+}
+
 // The table or the tiles, and how large they are.
 void view_switch(AssetsBrowser& browser) {
-    ui::same_line_for(tr("Tiles"));
+    look::same_line_for_box(tr("Tiles"));
     ImGui::Checkbox(tr("Tiles"), &browser.tiles.on);
     if (!browser.tiles.on) return;
     // The number beside it: the handle would cover it.
@@ -274,7 +302,7 @@ void draw_link_rows(AssetsBrowser& browser, const std::vector<AssetsBrowser::Lin
             }
             note();
         } else {
-            if (row.missing) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", row.text.c_str());
+            if (row.missing) ImGui::TextColored(look::colour::bad, "%s", row.text.c_str());
             else ImGui::TextUnformatted(row.text.c_str());
             note();
         }
@@ -297,7 +325,10 @@ void source_pane(AssetsBrowser& browser, const std::string& path, const float he
         return;
     }
     const auto room = ImGui::GetContentRegionAvail();
-    ImGui::TextWrapped("%s", source.c_str());
+    {
+        const look::FontScope bold(look::Font::bold);
+        ImGui::TextWrapped("%s", source.c_str());
+    }
     const auto shown = !path.empty() && browser.thumbnail ? browser.thumbnail(path) : Thumbnail{.state = Thumbnail::State::failed};
     if (shown.state == Thumbnail::State::ready) {
         const float side = std::max(16.0f, std::min(room.x, height * 0.45f));
@@ -436,17 +467,17 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         scroll_to_chosen = true;
     }
     // The bar: building, the filter.
-    if (ImGui::Button(work.building() ? tr("Building...") : tr("Build (Ctrl+B)")) && !work.building()) work.build();
-    ui::same_line_for(tr("Build when a file changes"));
+    if (look::button(look::Icon::build, work.building() ? tr("Building...") : tr("Build (Ctrl+B)")) && !work.building()) work.build();
+    look::same_line_for_box(tr("Build when a file changes"));
     ImGui::Checkbox(tr("Build when a file changes"), &work.auto_build);
-    ui::same_line_for(tr("Open the built route's folder"));
-    if (ImGui::Button(tr("Open the built route's folder"))) show_in_explorer(work.output() / "route.orc");
-    ui::same_line_for(tr("Picture and links"));
+    ui::same_line_if_fits(look::button_width(look::Icon::folder, tr("Open the built route's folder")));
+    if (look::button(look::Icon::folder, tr("Open the built route's folder"))) show_in_explorer(work.output() / "route.orc");
+    look::same_line_for_box(tr("Picture and links"));
     ImGui::Checkbox(tr("Picture and links"), &browser.previews);
     view_switch(browser);
-    ui::same_line_if_fits(ImGui::GetFontSize() * 14.0f);
+    ui::same_line_if_fits(ImGui::GetFontSize() * 11.0f);
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##sources_filter", tr("Search the whole project by name"), browser.source_filter, sizeof browser.source_filter);
+    look::search_field("##sources_filter", tr("Search the whole project by name"), browser.source_filter, sizeof browser.source_filter);
     const std::string filter = lower(browser.source_filter);
     const bool flat = !filter.empty() || browser.only_problems;
     const std::string place = "project\n" + browser.source_folder + (browser.only_problems ? "\n1\n" : "\n0\n") + filter;
@@ -456,25 +487,19 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         browser.source_rows_key = rows_key;
     }
     // Where: Content/, then a button per folder down to the shown one.
-    ImGui::AlignTextToFramePadding();
     if (!flat) {
-        if (ImGui::SmallButton(tr("Content (the project's files)##sources_root"))) browser.source_folder.clear();
+        if (crumb(tr("Content (the project's files)##sources_root"), true)) browser.source_folder.clear();
         std::size_t at = 0;
-        const std::string& path = browser.source_folder;
+        const std::string path = browser.source_folder; // a copy: a click changes it
         while (at < path.size()) {
             const auto slash = path.find('/', at);
             const auto end = slash == std::string::npos ? path.size() : slash;
-            ImGui::SameLine();
-            ImGui::TextDisabled("/");
-            ImGui::SameLine();
             const std::string label = path.substr(at, end - at) + "##source_crumb" + path.substr(0, end);
-            if (ImGui::SmallButton(label.c_str())) {
-                browser.source_folder = path.substr(0, end);
-                break;
-            }
+            if (crumb(label.c_str(), false)) browser.source_folder = path.substr(0, end);
             at = end + 1;
         }
     } else {
+        ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%s", trf(browser.only_problems ? "Files with problems, the whole project: %zu." : "Found in the whole project: %zu.", browser.source_rows.size()).c_str());
     }
     // What is in the route, what is not: the problems counted, shown alone
@@ -491,19 +516,20 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
     } else {
         if (browser.source_failed) {
             ImGui::SameLine();
-            ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", trf("Not built, errors: %zu.", browser.source_failed).c_str());
+            ImGui::TextColored(look::colour::bad, "%s", trf("Not built, errors: %zu.", browser.source_failed).c_str());
         }
         if (browser.source_waiting) {
             ImGui::SameLine();
-            ImGui::TextColored({1.0f, 0.8f, 0.3f, 1.0f}, "%s", trf("Changed, not built yet: %zu.", browser.source_waiting).c_str());
+            ImGui::TextColored(look::colour::warn, "%s", trf("Changed, not built yet: %zu.", browser.source_waiting).c_str());
         }
         ImGui::SameLine();
         ImGui::Checkbox(tr("Show only these"), &browser.only_problems);
     }
     if (browser.moved_outside > 0) {
-        ImGui::TextColored({1.0f, 0.8f, 0.3f, 1.0f}, "%s", trf("Files moved outside the editor: %zu.", browser.moved_outside).c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr("Fix the references...")) && browser.show_moved) browser.show_moved();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(look::colour::warn, "%s %s", look::glyph(look::Icon::warning), trf("Files moved outside the editor: %zu.", browser.moved_outside).c_str());
+        ui::same_line_if_fits(look::button_width(look::Icon::none, tr("Fix the references...")));
+        if (look::button(look::Icon::none, tr("Fix the references...")) && browser.show_moved) browser.show_moved();
     }
     // Pictures come from the built route: the game shows it only when it is
     // the route open.
@@ -552,7 +578,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
             return browser.source_rows[static_cast<std::size_t>(shown[static_cast<std::size_t>(i - first)])];
         };
         const auto source_at = [&](const int i) -> const std::string& { return browser.sources[static_cast<std::size_t>(row_at(i).index)]; };
-        constexpr ImVec4 red{1.0f, 0.45f, 0.4f, 1.0f}, yellow{1.0f, 0.8f, 0.3f, 1.0f};
+        constexpr ImVec4 red = look::colour::bad, yellow = look::colour::warn;
         const auto events = draw_tiles(
             browser.tiles, "##sources_tiles", {list_width, height}, static_cast<int>(shown.size()) + first, place, "project\n" + rows_key,
             [&](const int i) {
@@ -593,7 +619,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         if (!flat && !browser.source_folder.empty()) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            if (ImGui::Selectable(tr(".. (up)##sources_up"), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)
+            if (ImGui::Selectable(look::label(look::Icon::folder, tr(".. (up)##sources_up")).c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)
                 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                 enter = up();
         }
@@ -610,18 +636,18 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
                 ImGui::TableNextColumn();
                 if (row.folder) {
                     const std::string folder = folder_of_row(row);
-                    const std::string label = "[" + row.name + "]##source_folder" + folder;
+                    const std::string label = look::label(look::Icon::folder, (row.name + "##source_folder" + folder).c_str());
                     if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)
                         && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                         enter = folder;
                     folder_menu(folder);
                     ImGui::TableNextColumn();
-                    if (row.failed) ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", trf("errors: %zu", row.failed).c_str());
-                    else if (row.waiting) ImGui::TextColored({1.0f, 0.8f, 0.3f, 1.0f}, "%s", trf("not built yet: %zu", row.waiting).c_str());
+                    if (row.failed) ImGui::TextColored(look::colour::bad, "%s", trf("errors: %zu", row.failed).c_str());
+                    else if (row.waiting) ImGui::TextColored(look::colour::warn, "%s", trf("not built yet: %zu", row.waiting).c_str());
                     continue;
                 }
                 const auto& source = browser.sources[static_cast<std::size_t>(row.index)];
-                const std::string label = row.name + "##source" + source;
+                const std::string label = look::label(kind_icon(row.name), (row.name + "##source" + source).c_str());
                 if (ImGui::Selectable(label.c_str(), browser.chosen_source == source, ImGuiSelectableFlags_SpanAllColumns))
                     browser.chosen_source = source;
                 if (scroll_to_chosen && browser.chosen_source == source) ImGui::SetScrollHereY(0.5f);
@@ -630,9 +656,9 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
                 ImGui::TableNextColumn();
                 const auto status = browser.source_status[static_cast<std::size_t>(row.index)];
                 if (status == source_failed) {
-                    ImGui::TextColored({1.0f, 0.45f, 0.4f, 1.0f}, "%s", trf("no, an error: %s", work.source(source).message.c_str()).c_str());
+                    ImGui::TextColored(look::colour::bad, "%s", trf("no, an error: %s", work.source(source).message.c_str()).c_str());
                 } else if (status == source_waiting) {
-                    ImGui::TextColored({1.0f, 0.8f, 0.3f, 1.0f}, "%s", work.source(source).known ? tr("changed, not built yet") : tr("new, not built yet"));
+                    ImGui::TextColored(look::colour::warn, "%s", work.source(source).known ? tr("changed, not built yet") : tr("new, not built yet"));
                 } else if (status == source_unknown) {
                     ImGui::TextDisabled("%s", work.building() ? tr("building...") : tr("not built yet"));
                 } else {
@@ -709,36 +735,36 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
     if (browser.listed_vfs != vfs || browser.listed.key() != browser.folder.key() || browser.listed_generation != vfs->generation())
         relist(browser, *vfs);
     // Where: a button per folder up the path.
-    ImGui::AlignTextToFramePadding();
-    if (ImGui::SmallButton(tr("Root##assets_root"))) browser.folder = {};
+    if (crumb(tr("Root##assets_root"), true)) browser.folder = {};
     {
         std::string so_far;
-        const std::string& path = browser.folder.str();
+        const std::string path = browser.folder.str(); // a copy: a click changes it
         std::size_t at = 0;
         while (at < path.size()) {
             const auto slash = path.find('/', at);
             const auto part = path.substr(at, slash == std::string::npos ? std::string::npos : slash - at);
             so_far += (so_far.empty() ? "" : "/") + part;
-            ImGui::SameLine();
-            ImGui::TextDisabled("/");
-            ImGui::SameLine();
             const std::string label = part + "##crumb" + so_far;
-            if (ImGui::SmallButton(label.c_str())) {
+            if (crumb(label.c_str(), false)) {
                 if (auto parsed = core::VirtualPath::parse(so_far)) browser.folder = *parsed;
             }
             if (slash == std::string::npos) break;
             at = slash + 1;
         }
     }
-    ImGui::SameLine();
+    ui::same_line_if_fits(ImGui::GetFontSize() * 11.0f);
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##assets_filter", tr("Filter by name"), browser.filter, sizeof browser.filter);
+    look::search_field("##assets_filter", tr("Filter by name"), browser.filter, sizeof browser.filter);
     const std::string filter = lower(browser.filter);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", tr("Double click: into a folder; a .con into the consist editor. Files from GLOBAL, TRAINS and packs are read only here."));
-    ImGui::SameLine();
     ImGui::Checkbox(tr("Pictures"), &browser.previews);
     view_switch(browser);
+    {
+        // Beside the ticks when it fits whole, else under them, wrapped.
+        const char* what = tr("Double click: into a folder; a .con into the consist editor. Files from GLOBAL, TRAINS and packs are read only here.");
+        ui::same_line_if_fits(ImGui::CalcTextSize(what).x);
+        ImGui::AlignTextToFramePadding();
+        look::hint(what);
+    }
     const float height = std::max(ImGui::GetContentRegionAvail().y, 1.0f);
     const float list_width = list_width_of(browser);
     // A row's menu and drag, the table's and the tiles'.
@@ -801,7 +827,7 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
         if (!browser.folder.empty()) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            if (ImGui::Selectable(tr(".. (up)##assets_up"), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)
+            if (ImGui::Selectable(look::label(look::Icon::folder, tr(".. (up)##assets_up")).c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)
                 && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                 enter = browser.folder.parent();
         }
@@ -811,7 +837,7 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
             if (!filter.empty() && lower(name).find(filter) == std::string::npos) continue;
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            const std::string label = (row.entry.directory ? "[" + name + "]" : name) + "##asset" + std::to_string(i);
+            const std::string label = look::label(row.entry.directory ? look::Icon::folder : kind_icon(name), (name + "##asset" + std::to_string(i)).c_str());
             if (ImGui::Selectable(label.c_str(), browser.chosen == i, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
                 browser.chosen = i;
                 if (row.entry.directory && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) enter = row.entry.path;

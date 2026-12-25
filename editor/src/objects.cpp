@@ -9,6 +9,7 @@
 #include <openrts/scene/components.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/ui/game_view.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -28,6 +29,7 @@ namespace openrts::editor {
 using ui::tr;
 using ui::trf;
 namespace json5 = core::json5;
+namespace look = ui::look;
 
 namespace {
 
@@ -71,6 +73,61 @@ std::string component_title(const std::string_view name) {
     for (const auto& [key, title] : titles)
         if (key == name) return tr(title);
     return std::string(name);
+}
+
+// The component types' icons, the ones that say most of an object first:
+// a card's in the Inspector, an object's in the Hierarchy.
+constexpr std::pair<std::string_view, look::Icon> component_icons[] = {
+    {"TrackSignal", look::Icon::signal},
+    {"MstsSignal", look::Icon::signal},
+    {"TrackSpeedPost", look::Icon::speed_post},
+    {"MstsSpeedPost", look::Icon::speed_post},
+    {"TrackLevelCrossing", look::Icon::crossing},
+    {"MstsLevelCrossing", look::Icon::crossing},
+    {"TrackPlatform", look::Icon::pin},
+    {"TrackSiding", look::Icon::pin},
+    {"TrackPiece", look::Icon::track},
+    {"TrackAlignment", look::Icon::track},
+    {"TrackBundle", look::Icon::track},
+    {"MstsDyntrack", look::Icon::track},
+    {"Light", look::Icon::light},
+    {"ModelLamp", look::Icon::light},
+    {"Forest", look::Icon::tree},
+    {"MstsTransfer", look::Icon::image},
+    {"MstsCarSpawner", look::Icon::train},
+    {"MstsPickup", look::Icon::package},
+    {"Model", look::Icon::cube},
+    // Not what an object is: a card's only.
+    {"Transform", look::Icon::move},
+    {"TrackAttachment", look::Icon::pin},
+    {"MstsObject", look::Icon::object},
+    {"MstsLink", look::Icon::pin},
+    {"EditorState", look::Icon::eye},
+    {"Route", look::Icon::globe},
+    {"MstsWorldFile", look::Icon::file},
+};
+constexpr std::size_t object_icons = 19; // the first ones: what an object is
+
+look::Icon component_icon(const std::string_view name) {
+    for (const auto& [key, icon] : component_icons)
+        if (key == name) return icon;
+    return look::Icon::sliders;
+}
+
+// What an object is, by its components: a group or an empty one without them.
+look::Icon object_icon(const scene::Object& object) {
+    std::size_t best = object_icons;
+    for (const auto& component : object.components()) {
+        const auto name = component->type_name();
+        for (std::size_t i = 0; i < best; ++i)
+            if (component_icons[i].first == name) best = i;
+    }
+    if (best < object_icons) return component_icons[best].second;
+    return object.children().empty() ? look::Icon::object : look::Icon::folder;
+}
+
+look::Icon scene_icon(const SceneKey& key) {
+    return key.track ? look::Icon::track : key.route ? look::Icon::globe : look::Icon::tile;
 }
 
 bool model_file(const std::string& path) {
@@ -571,16 +628,22 @@ void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, 
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (world_.chosen(key)) flags |= ImGuiTreeNodeFlags_Selected;
-    std::string label = World::label(object);
-    // What it is, said in its line (not a tooltip).
+    // Its kind's icon, its name.
+    const std::string label = look::label(object_icon(object), World::label(object).c_str());
+    // What it is, said in its line (not a tooltip): after the name, dim (its
+    // kind is the icon's to say).
+    std::string tail;
+    const auto add_tail = [&tail](const char* text) {
+        if (!tail.empty()) tail += ' ';
+        tail += text;
+    };
     if (const auto* state = object.get<scene::EditorState>()) {
-        if (state->hidden) label += "  " + std::string(tr("(hidden)"));
-        if (state->locked) label += "  " + std::string(tr("(locked)"));
+        if (state->hidden) add_tail(tr("(hidden)"));
+        if (state->locked) add_tail(tr("(locked)"));
     }
-    if (const auto* msts = object.get<assets::MstsObject>(); msts && assets::tied_to_track(msts->kind))
-        label += "  " + trf("(%s, tied to the track)", formats::to_string(msts->kind));
-    if (object.get<scene::Light>()) label += "  " + std::string(tr("(light)"));
-    if (object.get<scene::ModelLamp>()) label += "  " + std::string(tr("(the model's lamp: the same at each of its placements)"));
+    if (const auto* msts = object.get<assets::MstsObject>(); msts && assets::tied_to_track(msts->kind)) add_tail(tr("(tied to the track)"));
+    if (object.get<scene::Light>()) add_tail(tr("(light)"));
+    if (object.get<scene::ModelLamp>()) add_tail(tr("(the model's lamp: the same at each of its placements)"));
     ImGui::PushID(static_cast<int>(object.id() & 0x7fffffff));
     if (scroll_to_ && *scroll_to_ == key) {
         ImGui::SetScrollHereY(0.4f);
@@ -605,7 +668,9 @@ void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, 
             open = true;
         }
     } else {
-        open = ImGui::TreeNodeEx("##node", flags, "%s", label.c_str());
+        // The node without its text: the text after it, ending in "..." at
+        // the window's edge.
+        open = ImGui::TreeNodeEx("##node", flags);
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
             const auto& io = ImGui::GetIO();
             world_.choose(std::span(&key, 1), io.KeyCtrl ? ChooseMode::toggle : io.KeyShift ? ChooseMode::add : ChooseMode::replace);
@@ -630,6 +695,8 @@ void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, 
             }
             ImGui::EndDragDropTarget();
         }
+        look::row_text(label.c_str());
+        if (!tail.empty()) look::row_note(tail.c_str());
     }
     if (open && !children.empty()) {
         for (auto* child : children) tree_node(scene_key, *child, filter);
@@ -648,29 +715,38 @@ void ObjectsEditor::draw_windows() {
         auto& undo = world_.undo();
         const auto unsaved = world_.unsaved().size();
         const auto lamps = world_.unsaved_models().size();
-        ImGui::BeginDisabled(unsaved + lamps == 0);
         const std::string save_label = unsaved && lamps ? trf("Save %zu scenes and the lamps of %zu models (Ctrl+S)", unsaved, lamps)
                                      : unsaved          ? trf("Save %zu scenes (Ctrl+S)", unsaved)
                                      : lamps            ? trf("Save the lamps of %zu models (Ctrl+S)", lamps)
                                                         : std::string(tr("Saved"));
-        if (ImGui::SmallButton(save_label.c_str())) {
-            std::string error;
-            save(error);
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!undo.can_undo() || world_.stepping());
-        if (ImGui::SmallButton(undo.can_undo() ? trf("Undo: %s", undo.undo_name().c_str()).c_str() : tr("Undo"))) undo.undo();
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!undo.can_redo() || world_.stepping());
-        if (ImGui::SmallButton(undo.can_redo() ? trf("Redo: %s", undo.redo_name().c_str()).c_str() : tr("Redo"))) undo.redo();
-        ImGui::EndDisabled();
+        // Save at the left (lit while something is not saved), Undo and
+        // Redo at the right; a row lower when the window is narrow. The
+        // steps' names are in the Edit menu.
+        const look::ButtonLook save_look{.primary = unsaved + lamps > 0, .quiet = unsaved + lamps == 0, .enabled = unsaved + lamps > 0};
+        const look::ButtonLook undo_look{.quiet = true, .enabled = undo.can_undo() && !world_.stepping()};
+        const look::ButtonLook redo_look{.quiet = true, .enabled = undo.can_redo() && !world_.stepping()};
+        const look::Icon save_icon = unsaved + lamps > 0 ? look::Icon::save : look::Icon::check;
+        static look::Flow bar; // the windows are drawn on one thread
+        const auto bar_items = [&] {
+            if (bar.item(look::button_width(save_icon, save_label.c_str(), save_look), 0) && look::button(save_icon, save_label.c_str(), save_look)) {
+                std::string error;
+                save(error);
+            }
+            if (bar.item(look::button_width(look::Icon::undo, tr("Undo"), undo_look), 1, true) && look::button(look::Icon::undo, tr("Undo"), undo_look))
+                undo.undo();
+            if (bar.item(look::button_width(look::Icon::redo, tr("Redo"), redo_look), 1, true) && look::button(look::Icon::redo, tr("Redo"), redo_look))
+                undo.redo();
+        };
+        bar.measure(ImGui::GetContentRegionAvail().x);
+        bar_items();
+        bar.arrange();
+        bar.draw();
+        bar_items();
+        bar.done();
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##objects_filter", tr("Filter the opened tiles by name"), filter_, sizeof filter_);
+        look::search_field("##objects_filter", tr("Filter the opened tiles by name"), filter_, sizeof filter_);
         std::string filter = filter_;
         std::transform(filter.begin(), filter.end(), filter.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        ImGui::Separator();
         // Long names (a shape's, its notes) scroll sideways.
         ImGui::BeginChild("##objects_tree", {0.0f, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
         const auto& camera = frame_.frame->edit_camera;
@@ -702,7 +778,7 @@ void ObjectsEditor::draw_windows() {
                     if (lower.find(filter) == std::string::npos) continue;
                     const ObjectKey k{key, object->id()};
                     ImGui::PushID(static_cast<int>(object->id() & 0x7fffffff));
-                    const std::string line = name + "   " + tile_label(key);
+                    const std::string line = look::label(object_icon(*object), name.c_str()) + "   " + tile_label(key);
                     if (ImGui::Selectable(line.c_str(), world_.chosen(k))) {
                         const auto& io = ImGui::GetIO();
                         world_.choose(std::span(&k, 1), io.KeyCtrl ? ChooseMode::toggle : io.KeyShift ? ChooseMode::add : ChooseMode::replace);
@@ -713,14 +789,13 @@ void ObjectsEditor::draw_windows() {
             }
         } else {
             for (const auto& key : scenes) {
-                std::string label = tile_label(key);
-                if (!key.route && key.tile_x == cx && key.tile_z == cz) label += "  " + std::string(tr("(the camera is here)"));
+                const std::string label = look::label(scene_icon(key), tile_label(key).c_str());
+                const bool here = !key.route && key.tile_x == cx && key.tile_z == cz;
                 const auto error = world_.load_error(key);
-                if (!error.empty()) label += "  " + trf("(did not read: %s)", error.c_str());
                 ImGui::PushID(key.track ? -2 : key.route ? -1 : (key.tile_x * 7919 + key.tile_z));
                 // The active choice's tile open.
                 if (scroll_to_ && scroll_to_->scene == key) ImGui::SetNextItemOpen(true);
-                const bool open = ImGui::TreeNodeEx("##scene", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", label.c_str());
+                const bool open = ImGui::TreeNodeEx("##scene", ImGuiTreeNodeFlags_SpanAvailWidth);
                 if (ImGui::BeginDragDropTarget()) {
                     if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_OBJECT")) {
                         ObjectKey dragged;
@@ -733,6 +808,9 @@ void ObjectsEditor::draw_windows() {
                     object_menu(key, nullptr);
                     ImGui::EndPopup();
                 }
+                look::row_text(label.c_str());
+                if (here) look::row_note(tr("(the camera is here)"));
+                if (!error.empty()) look::row_note(trf("(did not read: %s)", error.c_str()).c_str(), look::Tone::bad);
                 if (open) {
                     if (auto* s = world_.scene(key)) {
                         if (s->roots().empty()) ImGui::TextDisabled("%s", tr("(no objects)"));
@@ -751,7 +829,9 @@ void ObjectsEditor::draw_windows() {
 
     ui::dockable_next_window();
     const std::string inspector_title = std::string(tr("Inspector")) + "###inspector_properties";
-    if (ImGui::Begin(inspector_title.c_str(), nullptr, ImGuiWindowFlags_HorizontalScrollbar)) inspector();
+    // No sideways scroll: its lines wrap and its fields are as wide as the
+    // window (with one, a line once wider than the window stayed so).
+    if (ImGui::Begin(inspector_title.c_str())) inspector();
     ImGui::End();
 }
 
@@ -766,17 +846,29 @@ void ObjectsEditor::inspector() {
             objects.push_back(object);
         }
     if (objects.empty()) {
-        ImGui::TextWrapped("%s", tr("Nothing is chosen: click an object in the Edit picture (a drag draws a box), or in the Hierarchy."));
+        look::empty_state(look::Icon::cursor, tr("Nothing is chosen"),
+                          tr("Click an object in the Edit picture (a drag draws a box) or in the Hierarchy."));
         return;
     }
-    ImGui::PushTextWrapPos(0.0f);
+    // Its name, large (one object: typed over there), under it what it is.
     if (objects.size() == 1) {
         auto& object = *objects.front();
-        ImGui::TextUnformatted(trf("%s  (id %llu, %s)", World::label(object).c_str(), static_cast<unsigned long long>(object.id()),
-                                   tile_label(keys.front().scene).c_str())
-                                   .c_str());
+        char name[256];
+        std::snprintf(name, sizeof name, "%s", object.name.c_str());
+        {
+            const look::FontScope bold(look::Font::bold);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputTextWithHint("##object_name", tr("Name"), name, sizeof name, ImGuiInputTextFlags_EnterReturnsTrue) && object.name != name)
+                world_.rename(keys.front(), name);
+        }
+        look::hint(trf("%s  (id %llu, %s)", World::label(object).c_str(), static_cast<unsigned long long>(object.id()),
+                       tile_label(keys.front().scene).c_str())
+                       .c_str());
     } else {
+        const look::FontScope bold(look::Font::bold);
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(trf("%zu objects chosen (the last one active: %s)", objects.size(), World::label(*objects.back()).c_str()).c_str());
+        ImGui::PopTextWrapPos();
     }
     // Why some may not change.
     bool any_fixed = false;
@@ -784,27 +876,20 @@ void ObjectsEditor::inspector() {
         const auto why = world_.why_fixed(key);
         if (why.empty()) continue;
         any_fixed = true;
-        ImGui::TextColored({1.0f, 0.75f, 0.35f, 1.0f}, "%s", trf("%s: %s", World::label(*world_.find(key)).c_str(), why.c_str()).c_str());
+        look::note(look::Icon::lock, trf("%s: %s", World::label(*world_.find(key)).c_str(), why.c_str()).c_str(), look::Tone::warn);
         if (keys.size() > 1) break;
     }
-    ImGui::PopTextWrapPos();
-    // Its name and whether it is active (one object).
+    // Whether it is active (one object).
     if (objects.size() == 1) {
         auto& object = *objects.front();
-        char name[256];
-        std::snprintf(name, sizeof name, "%s", object.name.c_str());
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::InputTextWithHint("##object_name", tr("Name"), name, sizeof name, ImGuiInputTextFlags_EnterReturnsTrue) && object.name != name)
-            world_.rename(keys.front(), name);
         bool active = object.active;
-        if (ImGui::Checkbox(tr("Active (drawn in the game)"), &active)) {
+        if (look::checkbox(tr("Active (drawn in the game)"), &active)) {
             world_.touch(keys.front());
             object.active = active;
             world_.changed(keys.front().scene);
             world_.commit(active ? tr("Turn on") : tr("Turn off"));
         }
     }
-    ImGui::Separator();
     // The components all of them have, in the first one's order.
     std::vector<const reflect::TypeInfo*> common;
     for (const auto& component : objects.front()->components()) {
@@ -825,9 +910,9 @@ void ObjectsEditor::inspector() {
     bool edited = false;
     const reflect::TypeInfo* remove = nullptr;
     for (const auto* type : common) {
-        ImGui::PushID(type->name.c_str());
         const bool editor_state = type->name == "EditorState";
-        const bool open = ImGui::CollapsingHeader(component_title(type->name).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+        // A card each: its header opens and closes it, the right button on it its menu.
+        const bool open = look::begin_card(type->name.c_str(), component_title(type->name).c_str(), component_icon(type->name));
         if (type->name != "Transform" && !any_fixed) {
             if (ImGui::BeginPopupContextItem("##component_menu")) {
                 if (ImGui::MenuItem(tr("Remove the component"))) remove = type;
@@ -844,10 +929,17 @@ void ObjectsEditor::inspector() {
             options.before_change = touch_all;
             if (edit_members(*type, data, options)) edited = true;
             if (type->name != "Transform" && !any_fixed) {
-                if (ImGui::SmallButton(tr("Remove the component"))) remove = type;
+                // Small and dim at the card's right: there, not in the way.
+                const look::FontScope caption(look::Font::caption);
+                const look::ButtonLook how{.quiet = true};
+                const float width = look::button_width(look::Icon::trash, tr("Remove the component"), how);
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (std::max)(ImGui::GetContentRegionAvail().x - width, 0.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, look::colour::text_dim);
+                if (look::button(look::Icon::trash, tr("Remove the component"), how)) remove = type;
+                ImGui::PopStyleColor();
             }
         }
-        ImGui::PopID();
+        look::end_card();
     }
     if (edited)
         for (const auto& key : keys) world_.changed(key.scene);
@@ -867,14 +959,13 @@ void ObjectsEditor::inspector() {
     }
     if (any_fixed) return;
     // Add a component: the registry's types not on all of them.
-    ImGui::Separator();
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::BeginCombo("##add_component", tr("Add a component..."))) {
+    if (ImGui::BeginCombo("##add_component", look::label(look::Icon::plus, tr("Add a component...")).c_str())) {
         const auto& registry = assets::world_registry();
         for (const auto* type : registry.types()) {
             if (type->name == "Transform" || std::find(common.begin(), common.end(), type) != common.end()) continue;
             if (type->name == "Route" || type->name == "MstsWorldFile") continue; // the converter's
-            if (ImGui::Selectable(component_title(type->name).c_str())) {
+            if (ImGui::Selectable(look::label(component_icon(type->name), component_title(type->name).c_str()).c_str())) {
                 for (std::size_t i = 0; i < objects.size(); ++i) {
                     bool has = false;
                     for (const auto& c : objects[i]->components())
@@ -916,6 +1007,8 @@ bool ObjectsEditor::save(std::string& error) {
     bool ok = world_.save(error);
     if (ok && also_save_) ok = also_save_(error);
     if (ok && saved_) saved_();
+    // Why not, over the picture: whichever way the save was asked for.
+    if (!ok && !error.empty()) look::toast(look::Icon::error, trf("Not saved: %s", error.c_str()), look::Tone::bad, 7.0f, "save");
     return ok;
 }
 
@@ -1386,6 +1479,8 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                                                            : ChooseMode::replace;
                 if (keys.empty() && how == ChooseMode::replace) world_.choose_none();
                 else world_.choose(keys, how);
+                // The tree shows it, as after a click in the picture.
+                scroll_to_ = world_.active_choice();
                 std::vector<json5::Value> chosen;
                 for (const auto& key : world_.choice()) chosen.push_back(key_value(key));
                 reply(mcp::text_result(json5::write(mcp::array_value(std::move(chosen)), {.strict = true})));

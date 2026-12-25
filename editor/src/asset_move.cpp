@@ -7,6 +7,7 @@
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/load_budget.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -63,7 +64,7 @@ bool text_field(const char* id, std::string& text) {
     return true;
 }
 
-constexpr ImVec4 red{1.0f, 0.45f, 0.4f, 1.0f}, yellow{1.0f, 0.8f, 0.3f, 1.0f};
+constexpr ImVec4 red = ui::look::colour::bad, yellow = ui::look::colour::warn; // the editor's palette
 
 } // namespace
 
@@ -424,14 +425,14 @@ void AssetMoves::draw() {
     ImGui::EndChild();
     note.draw();
     ImGui::BeginDisabled(!current || !d.preview->plan.ok() || !busy.empty());
-    if (ImGui::Button(tr("Move the files"))) {
+    if (ui::look::button(ui::look::Icon::none, tr("Move the files"), {.primary = true})) {
         std::optional<project::MovePlan> now;
         if (apply(d.request, d.preview->plan, d.error, &now)) d.open = false;
         else if (now) d.preview = with_unsaved(std::move(*now));
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button(tr("Cancel"))) d.open = false;
+    if (ui::look::button(ui::look::Icon::none, tr("Cancel"))) d.open = false;
     if (!d.open) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
@@ -499,7 +500,7 @@ void AssetMoves::draw_offers() {
     ImGui::EndChild();
     note.draw();
     ImGui::BeginDisabled(!offers_preview_ || !offers_preview_->plan.ok() || !busy.empty());
-    if (ImGui::Button(tr("Fix the references"))) {
+    if (ui::look::button(ui::look::Icon::none, tr("Fix the references"), {.primary = true})) {
         std::optional<project::MovePlan> now;
         if (apply(offers_request_, offers_preview_->plan, offers_error_, &now)) offers_open_ = false;
         else if (now) offers_preview_ = with_unsaved(std::move(*now));
@@ -507,14 +508,14 @@ void AssetMoves::draw_offers() {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(!busy.empty());
-    if (ImGui::Button(tr("Do not offer these again"))) {
+    if (ui::look::button(ui::look::Icon::none, tr("Do not offer these again"))) {
         std::vector<std::string> files;
         for (const auto& o : offers_) files.push_back(o.from);
         if (frame_.work->forget_moved(files)) offers_open_ = false;
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button(tr("Close"))) offers_open_ = false;
+    if (ui::look::button(ui::look::Icon::none, tr("Close"))) offers_open_ = false;
     if (!offers_open_) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }

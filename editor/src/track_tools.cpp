@@ -1916,7 +1916,7 @@ void TrackTools::draw_window() {
     ui::dockable_next_window();
     ImGui::SetNextWindowSize({380.0f, 620.0f}, ImGuiCond_FirstUseEver);
     if (chosen) ImGui::SetNextWindowFocus();
-    const std::string title = std::string(tr("Track: laying and drawing")) + "###editor_track";
+    const std::string title = std::string(tr("Track laying")) + "###editor_track";
     if (!ImGui::Begin(title.c_str(), &window_open_)) {
         ImGui::End();
         return;

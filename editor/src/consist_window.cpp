@@ -6,6 +6,7 @@
 #include <openrts/project/project.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -23,6 +24,7 @@ namespace openrts::editor {
 using ui::tr;
 using ui::trf;
 namespace json5 = core::json5;
+namespace look = ui::look;
 
 namespace {
 
@@ -31,8 +33,32 @@ constexpr const char* car_payload = "OPENRTS_CONSIST_CAR";
 constexpr float unread_length = 14.0f; // m: a car whose file is not read, in the side view
 constexpr std::size_t most_shown = 5000;
 
-const ImVec4 error_colour{1.0f, 0.45f, 0.40f, 1.0f};
-const ImVec4 warning_colour{1.0f, 0.78f, 0.35f, 1.0f};
+// The editor's palette (include/openrts/ui/look.hpp).
+const ImVec4 error_colour = look::colour::bad;
+const ImVec4 warning_colour = look::colour::warn;
+const ImVec4 engine_colour = look::colour::accent_text; // a locomotive's name
+
+// A number at its column's right edge: a column's digits one under another.
+void number_cell(const double value, const int decimals) {
+    char text[32];
+    std::snprintf(text, sizeof text, "%.*f", decimals, value);
+    const float room = ImGui::GetContentRegionAvail().x, wide = ImGui::CalcTextSize(text).x;
+    if (wide < room) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + room - wide);
+    ImGui::TextUnformatted(text);
+}
+
+// A button of a row of them: beside the last one when it fits in the row,
+// else a row lower.
+bool row_button(const look::Icon icon, const char* label, const bool first = false, const look::ButtonLook& how = {}) {
+    if (!first) ui::same_line_if_fits(look::button_width(icon, label, how));
+    return look::button(icon, label, how);
+}
+
+// A search field as wide as its place, what it searches said in it.
+bool search_field(const char* id, const char* hint, char* buffer, const std::size_t size) {
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    return look::search_field(id, hint, buffer, size);
+}
 
 // A caption on its own line, then the field as wide as its place.
 bool text_field(const char* caption, const char* id, char* buffer, const std::size_t size, const ImGuiInputTextFlags flags = 0) {
@@ -260,26 +286,23 @@ void ConsistWindow::run_asked() {
 }
 
 void ConsistWindow::toolbar() {
-    if (ImGui::Button(tr("New consist"))) {
+    if (row_button(look::Icon::file_plus, tr("New consist"), true)) {
         put(new_name_, sizeof new_name_, "");
         new_open_ = true;
     }
-    ui::same_line_for(tr("Open a consist..."));
-    if (ImGui::Button(tr("Open a consist..."))) {
+    if (row_button(look::Icon::folder, tr("Open a consist..."))) {
         inserting_ = false;
         open_open_ = true;
     }
     ImGui::BeginDisabled(!model_.open());
-    ui::same_line_for(tr("Save the consist"));
-    if (ImGui::Button(tr("Save the consist"))) (void)save();
-    ui::same_line_for(tr("Save as..."));
-    if (ImGui::Button(tr("Save as..."))) save_open_ = true;
+    if (row_button(look::Icon::save, tr("Save the consist"))) (void)save();
+    if (row_button(look::Icon::download, tr("Save as..."))) save_open_ = true;
     ImGui::EndDisabled();
     const bool can_show = frame_.bridge && frame_.bridge->show_consist && model_.open() && !model_.cars().empty();
     ImGui::BeginDisabled(!can_show && !on_track_);
     const char* label = on_track_ ? tr("Take off the track") : tr("Show on the track");
-    ui::same_line_for(label);
-    if (ImGui::Button(label)) {
+    // On the track: the button lit.
+    if (row_button(look::Icon::eye, label, false, {.selected = on_track_})) {
         const auto error = show_on_track(!on_track_);
         if (!error.empty()) say(trf("Not shown on the track: %s", error.c_str()), true);
         else say(on_track_ ? tr("The consist stands on the track beside the Edit camera.") : tr("The consist is taken off the track."));
@@ -289,12 +312,12 @@ void ConsistWindow::toolbar() {
 
 void ConsistWindow::stock_pane(const float height) {
     ImGui::BeginChild("##stock", {0.0f, height});
-    ImGui::SeparatorText(tr("Cars to take"));
-    text_field(tr("Search (a name or a folder)"), "##stock_search", search_, sizeof search_);
+    look::section(tr("Cars to take"));
+    search_field("##stock_search", tr("Search (a name or a folder)"), search_, sizeof search_);
     ImGui::Checkbox(tr("Locomotives"), &show_engines_);
-    ui::same_line_for(tr("Wagons"));
+    look::same_line_for_box(tr("Wagons"));
     ImGui::Checkbox(tr("Wagons"), &show_wagons_);
-    ui::same_line_for(tr("Pictures"));
+    look::same_line_for_box(tr("Pictures"));
     ImGui::Checkbox(tr("Pictures"), &pictures_);
     const auto key = std::string(search_) + (show_engines_ ? "|e" : "|") + (show_wagons_ ? "w|" : "|") + std::to_string(listed_generation_);
     if (key != found_key_) {
@@ -334,13 +357,13 @@ void ConsistWindow::stock_pane(const float height) {
                 }
                 stock_drag_source(stock_path(item));
                 auto* draw = ImGui::GetWindowDrawList();
-                const ImU32 name_colour = item.engine ? ImGui::GetColorU32({0.62f, 0.80f, 1.0f, 1.0f}) : ImGui::GetColorU32(ImGuiCol_Text);
+                const ImU32 name_colour = item.engine ? ImGui::GetColorU32(engine_colour) : ImGui::GetColorU32(ImGuiCol_Text);
                 const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
                 if (pictures_) {
                     const auto picture = stock_picture(item);
                     const ImVec2 corner{at.x + side, at.y + side};
-                    if (picture.state == Thumbnail::State::ready) draw->AddImage(picture.texture, at, corner);
-                    else draw->AddRectFilled({at.x + 2.0f, at.y + 2.0f}, {corner.x - 2.0f, corner.y - 2.0f}, IM_COL32(255, 255, 255, picture.state == Thumbnail::State::waiting ? 18 : 8), 3.0f);
+                    if (picture.state == Thumbnail::State::ready) draw->AddImageRounded(picture.texture, at, corner, {0.0f, 0.0f}, {1.0f, 1.0f}, IM_COL32_WHITE, look::px(4.0f));
+                    else draw->AddRectFilled({at.x + 2.0f, at.y + 2.0f}, {corner.x - 2.0f, corner.y - 2.0f}, IM_COL32(255, 255, 255, picture.state == Thumbnail::State::waiting ? 18 : 8), look::px(4.0f));
                     const float top = at.y + (side - em * 2.3f) * 0.5f;
                     draw->AddText({at.x + side + pad, top}, name_colour, item.name.c_str());
                     draw->AddText({at.x + side + pad, top + em * 1.25f}, dim, folder.c_str());
@@ -489,7 +512,9 @@ void ConsistWindow::cars_table(const float height) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::PushID(static_cast<int>(i));
-        if (ImGui::Selectable(std::to_string(i + 1).c_str(), model_.is_chosen(i), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) choose_click(i);
+        const bool row_clicked =
+            ImGui::Selectable(std::to_string(i + 1).c_str(), model_.is_chosen(i), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+        if (row_clicked) choose_click(i);
         if (i == model_.chosen() && table_choice_ != i) {
             ImGui::SetScrollHereY(0.5f);
             table_choice_ = i;
@@ -499,16 +524,16 @@ void ConsistWindow::cars_table(const float height) {
         ImGui::PopID();
         if (model_.revision() != shown) break; // the consist changed here: the rows with the next frame
         ImGui::TableNextColumn();
-        if (car.engine) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.62f, 0.80f, 1.0f, 1.0f});
+        if (car.engine) ImGui::PushStyleColor(ImGuiCol_Text, engine_colour);
         ImGui::TextUnformatted(car.name.empty() ? tr("(no file named)") : car.name.c_str());
         if (car.engine) ImGui::PopStyleColor();
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(car.folder.c_str());
         ImGui::TableNextColumn();
-        if (info && info->read()) ImGui::Text("%.2f", static_cast<double>(info->length));
+        if (info && info->read()) number_cell(static_cast<double>(info->length), 2);
         else ImGui::TextDisabled("—");
         ImGui::TableNextColumn();
-        if (info && info->read()) ImGui::Text("%.1f", static_cast<double>(info->mass) / 1000.0);
+        if (info && info->read()) number_cell(static_cast<double>(info->mass) / 1000.0, 1);
         else ImGui::TextDisabled("—");
         ImGui::TableNextColumn();
         if (car.flipped) ImGui::TextUnformatted(tr("yes"));
@@ -564,9 +589,8 @@ void ConsistWindow::totals_and_issues() {
     const auto chosen = model_.selection().size();
     const float top = ImGui::GetCursorPosY();
     std::optional<std::string> error;
-    const auto button = [&](const char* label, const bool first = false) {
-        if (!first) ui::same_line_for(label);
-        return ImGui::Button(label);
+    const auto button = [&](const char* label, const bool first = false, const look::ButtonLook& how = {}) {
+        return row_button(look::Icon::none, label, first, how);
     };
     ImGui::BeginDisabled(count == 0);
     if (button(tr("Towards the head"), true)) error = model_.shift_chosen(false);
@@ -575,7 +599,7 @@ void ConsistWindow::totals_and_issues() {
     if (button(tr("Duplicate"))) error = model_.duplicate_chosen();
     if (button(chosen > 1 ? tr("Remove the cars") : tr("Remove the car"))) error = model_.remove_chosen();
     ImGui::EndDisabled();
-    if (button(tr("More to do..."))) ImGui::OpenPopup("##consist_more");
+    if (button(tr("More to do..."), false, {.menu = true})) ImGui::OpenPopup("##consist_more");
     if (ImGui::BeginPopup("##consist_more")) {
         cars_menu();
         ImGui::EndPopup();
@@ -593,9 +617,7 @@ void ConsistWindow::totals_and_issues() {
     const auto& issues = model_.issues();
     if (count == 0) return; // the empty place for the cars says it
     if (issues.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.55f, 0.85f, 0.55f, 1.0f});
-        ui::wrapped_text(tr("No problems found."));
-        ImGui::PopStyleColor();
+        look::note(look::Icon::check, tr("No problems found."), look::Tone::good);
         return;
     }
     ui::wrapped_text(trf("Problems: %zu (a click chooses the car)", issues.size()).c_str());
@@ -646,7 +668,7 @@ void ConsistWindow::shortcuts() {
 // double-clicked or taken with the button.
 std::string ConsistWindow::consists_list(const float below, const char* button) {
     std::string taken;
-    text_field(tr("Search among the game's consists"), "##open_search", open_search_, sizeof open_search_);
+    search_field("##open_search", tr("Search among the game's consists"), open_search_, sizeof open_search_);
     if (const auto key = std::to_string(listed_generation_) + "|" + open_search_; key != consist_rows_key_) {
         consist_rows_key_ = key;
         consist_rows_.clear();
@@ -677,30 +699,28 @@ std::string ConsistWindow::consists_list(const float below, const char* button) 
     ImGui::EndChild();
     const bool any = consist_choice_ >= 0 && static_cast<std::size_t>(consist_choice_) < consists_.size();
     ImGui::BeginDisabled(!any);
-    if (ImGui::Button(button) && any) taken = consists_[static_cast<std::size_t>(consist_choice_)];
+    if (look::button(look::Icon::none, button, {.primary = true}) && any) taken = consists_[static_cast<std::size_t>(consist_choice_)];
     ImGui::EndDisabled();
     return taken;
 }
 
 void ConsistWindow::dialogs() {
-    const auto centre = ImGui::GetMainViewport()->GetCenter();
+    const auto* viewport = ImGui::GetMainViewport();
+    const auto centre = viewport->GetCenter();
     const float em = ImGui::GetFontSize();
+    using Choice = look::DialogChoice;
 
     if (new_open_) {
         ImGui::OpenPopup("###consist_new");
         new_open_ = false;
     }
-    ImGui::SetNextWindowPos(centre, ImGuiCond_Appearing, {0.5f, 0.5f});
-    ImGui::SetNextWindowSize({em * 28.0f, 0.0f}, ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal((std::string(tr("New consist")) + "###consist_new").c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) {
+    if (look::begin_dialog((std::string(tr("New consist")) + "###consist_new").c_str(), 448.0f)) {
         const bool enter = text_field(tr("The consist's name"), "##new_name", new_name_, sizeof new_name_, ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::BeginDisabled(new_name_[0] == '\0');
-        const bool create = ImGui::Button(tr("Create")) || (enter && new_name_[0] != '\0');
-        ImGui::EndDisabled();
-        ui::same_line_for(tr("Cancel"));
-        const bool cancel = ImGui::Button(tr("Cancel"));
+        const auto choice = look::dialog_buttons(tr("Create"), tr("Cancel"), new_name_[0] != '\0', false);
+        const bool create = choice == Choice::ok || (enter && new_name_[0] != '\0');
+        const bool cancel = choice == Choice::cancel;
         if (create || cancel) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        look::end_dialog();
         if (create) ask(Ask::make_new, new_name_);
     }
 
@@ -709,7 +729,8 @@ void ConsistWindow::dialogs() {
         open_open_ = false;
     }
     ImGui::SetNextWindowPos(centre, ImGuiCond_Appearing, {0.5f, 0.5f});
-    ImGui::SetNextWindowSize({em * 44.0f, em * 34.0f}, ImGuiCond_Appearing);
+    // No larger than the window it is in.
+    ImGui::SetNextWindowSize({(std::min)(em * 44.0f, viewport->WorkSize.x - em * 2.0f), (std::min)(em * 34.0f, viewport->WorkSize.y - em * 2.0f)}, ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal((std::string(inserting_ ? tr("Insert a consist") : tr("Open a consist")) + "###consist_open").c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) {
         std::string open_file, open_game;
         if (inserting_) ui::wrapped_text(tr("Its cars go behind the chosen one."));
@@ -717,10 +738,9 @@ void ConsistWindow::dialogs() {
                                   inserting_ ? tr("Insert the chosen consist") : tr("Open the chosen consist"));
         const bool enter = text_field(tr("Or a .con file on the disk (its full path)"), "##open_path", open_path_, sizeof open_path_, ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::BeginDisabled(open_path_[0] == '\0');
-        if (ImGui::Button(inserting_ ? tr("Insert the file") : tr("Open the file")) || (enter && open_path_[0] != '\0')) open_file = open_path_;
+        if (look::button(look::Icon::none, inserting_ ? tr("Insert the file") : tr("Open the file")) || (enter && open_path_[0] != '\0')) open_file = open_path_;
         ImGui::EndDisabled();
-        ui::same_line_for(tr("Cancel"));
-        const bool cancel = ImGui::Button(tr("Cancel"));
+        const bool cancel = row_button(look::Icon::none, tr("Cancel"));
         if (cancel || !open_game.empty() || !open_file.empty()) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         const auto behind = model_.selection().empty() ? model_.cars().size() : model_.selection().back() + 1;
@@ -738,24 +758,16 @@ void ConsistWindow::dialogs() {
         ImGui::OpenPopup("###consist_save");
         save_open_ = false;
     }
-    ImGui::SetNextWindowPos(centre, ImGuiCond_Appearing, {0.5f, 0.5f});
-    ImGui::SetNextWindowSize({em * 44.0f, 0.0f}, ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal((std::string(tr("Save the consist as")) + "###consist_save").c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) {
+    if (look::begin_dialog((std::string(tr("Save the consist as")) + "###consist_save").c_str(), 704.0f)) {
         const bool enter = text_field(tr("The file (its full path)"), "##save_path", save_path_, sizeof save_path_, ImGuiInputTextFlags_EnterReturnsTrue);
         ui::wrapped_hint(tr("Never inside the game's folder: its files are only read."));
-        if (message_error_ && !message_.empty()) {
-            ImGui::PushStyleColor(ImGuiCol_Text, error_colour);
-            ui::wrapped_text(message_.c_str());
-            ImGui::PopStyleColor();
-        }
-        ImGui::BeginDisabled(save_path_[0] == '\0');
-        const bool save = ImGui::Button(tr("Save the consist")) || (enter && save_path_[0] != '\0');
-        ImGui::EndDisabled();
-        ui::same_line_for(tr("Cancel"));
-        const bool cancel = ImGui::Button(tr("Cancel"));
+        if (message_error_ && !message_.empty()) look::note(look::Icon::error, message_.c_str(), look::Tone::bad);
+        const auto choice = look::dialog_buttons(tr("Save the consist"), tr("Cancel"), save_path_[0] != '\0', false);
+        const bool save = choice == Choice::ok || (enter && save_path_[0] != '\0');
+        const bool cancel = choice == Choice::cancel;
         const bool saved = save && save_to(core::utf8_path(save_path_)).empty();
         if (cancel || saved) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        look::end_dialog();
         // Saved on the way to another consist: on to it.
         if ((cancel || saved) && std::exchange(after_save_, false)) {
             if (saved) run_asked();
@@ -767,15 +779,12 @@ void ConsistWindow::dialogs() {
         ImGui::OpenPopup("###consist_confirm");
         confirm_open_ = false;
     }
-    ImGui::SetNextWindowPos(centre, ImGuiCond_Appearing, {0.5f, 0.5f});
-    ImGui::SetNextWindowSize({em * 30.0f, 0.0f}, ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal((std::string(tr("Unsaved changes")) + "###consist_confirm").c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) {
+    if (look::begin_dialog((std::string(tr("Unsaved changes")) + "###consist_confirm").c_str(), 640.0f)) {
         ui::wrapped_text(tr("The consist has changes that are not saved. Save them first?"));
-        const bool save = ui::wrapped_button(tr("Save and go on"));
-        const bool go = ui::wrapped_button(tr("Go on without saving"));
-        const bool cancel = ui::wrapped_button(tr("Back to the consist"));
+        const auto choice = look::dialog_buttons(tr("Save and go on"), tr("Back to the consist"), true, false, tr("Go on without saving"));
+        const bool save = choice == Choice::ok, go = choice == Choice::other, cancel = choice == Choice::cancel;
         if (save || go || cancel) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        look::end_dialog();
         if (save && !model_.own_file()) save_open_ = after_save_ = true; // where to first
         else if (save && !save_to(model_.file()).empty()) asked_ = Ask::none;
         else if (save || go) run_asked();
@@ -822,7 +831,7 @@ void ConsistWindow::draw_open_window() {
     }
     if (!model_.open()) {
         // Nothing open: the game's consists to open one of.
-        ImGui::SeparatorText(tr("The game's consists"));
+        look::section(tr("The game's consists"));
         if (const auto game = consists_list(0.0f, tr("Open the chosen consist")); !game.empty()) ask(Ask::open_game, game);
     } else {
         // The name; where it is kept.
@@ -856,7 +865,7 @@ void ConsistWindow::draw_open_window() {
             stock_pane(height);
             ImGui::TableNextColumn();
             ImGui::BeginChild("##consist", {0.0f, height});
-            ImGui::SeparatorText(tr("The consist from the side: its head on the left"));
+            look::section(tr("The consist from the side: its head on the left"), look::Icon::train);
             const float side = em * 4.6f;
             side_view(side);
             // Under the table: the buttons, the totals and as many lines as

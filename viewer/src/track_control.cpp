@@ -19,6 +19,7 @@
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
@@ -756,11 +757,13 @@ void TrackControl::draw(TrainView& trains, simulation::SignalSystem* signals) {
         if (driven && driven->placed() && driven->front_end()) map_.centre_on(driven->front_end()->pose());
     }
     bool shown = false;
+    // The editor's tab in the editor's look.
+    const ui::look::Scope editor_look(editor_tab_);
     if (editor_tab_) {
         // The editor's tab, beside its Edit tab ("###editor_edit", editor/src/host.cpp).
         ui::dockable_next_window();
         ui::dock_next_beside("###editor_edit");
-        const std::string title = std::string(tr("Map (the route's track)")) + "###editor_map";
+        const std::string title = std::string(tr("Map##tab")) + "###editor_map";
         shown = ImGui::Begin(title.c_str(), nullptr, ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoCollapse);
     } else {
         ImGui::SetNextWindowSize(ImVec2(1150.0f, 720.0f), ImGuiCond_FirstUseEver);

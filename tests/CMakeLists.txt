@@ -1239,6 +1239,12 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_test)
     target_link_libraries(openrts_editor_test PRIVATE openrts_editor openrts_mcp openrts_core)
     add_test(NAME openrts.editor COMMAND openrts_editor_test)
+    # Its look (ui/look.hpp): on round the editor's frame, ImGui's own style
+    # and font after it as before (the game's windows keep theirs).
+    add_executable(openrts_editor_look_test editor_look_test.cpp)
+    openrts_configure_target(openrts_editor_look_test)
+    target_link_libraries(openrts_editor_look_test PRIVATE openrts_editor openrts_ui openrts_core)
+    add_test(NAME openrts.editor_look COMMAND openrts_editor_look_test)
     # The consist editor's model (docs/consist-editor.md, stages 1, 2): edits as
     # steps of the undo, the totals, the checks, saving.
     add_executable(openrts_consist_editor_test consist_editor_test.cpp)

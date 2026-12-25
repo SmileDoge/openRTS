@@ -18,6 +18,7 @@
 #include <openrts/track/placements.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -1768,7 +1769,7 @@ void TerrainTools::draw_window() {
     ui::dockable_next_window();
     ImGui::SetNextWindowSize({380.0f, 620.0f}, ImGuiCond_FirstUseEver);
     if (chosen) ImGui::SetNextWindowFocus();
-    const std::string title = std::string(tr("Ground: brushes and heightmaps")) + "###editor_terrain";
+    const std::string title = std::string(tr("Ground")) + "###editor_terrain";
     if (!ImGui::Begin(title.c_str(), &window_open_)) {
         ImGui::End();
         return;
@@ -1793,6 +1794,16 @@ void TerrainTools::draw_window() {
     if (ui::wrapped_button(tr("Relief from a map..."))) open_geodata_map();
     ImGui::Separator();
     if (mode_ == TerrainMode::brushes) {
+        // Ground with no cover is grey (a new project's): what lays one.
+        if (frame_.frame && frame_.frame->edit_camera.valid) {
+            const auto& camera = frame_.frame->edit_camera;
+            const glm::dvec3 origin{camera.origin.tile_x * tile_size + camera.origin.x, camera.origin.y, camera.origin.tile_z * tile_size + camera.origin.z};
+            const glm::dvec3 eye = origin + glm::dvec3(glm::vec3(glm::inverse(camera.view)[3]));
+            const auto under = tile_of(eye.x, eye.z);
+            if (const auto* tile = tiles_.get(under.first, under.second); tile && tile->layers.empty() && tile->patches.empty())
+                ui::look::note(ui::look::Icon::info, tr("The ground here has no cover (grey): the \"Paint a layer\" brush lays a material."),
+                               ui::look::Tone::warn);
+        }
         brush_settings_ui();
         ImGui::Separator();
         ui::wrapped_text(tile_line().c_str());

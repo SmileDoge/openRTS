@@ -519,7 +519,7 @@ std::string World::why_fixed(const ObjectKey& key) {
         const auto* entry = model ? impl_->lamps_of(model->file.path) : nullptr;
         if (!entry) return tr("a lamp of a model the game did not find");
         if (!impl_->editable(*entry))
-            return trf("a lamp of %s, a model outside the project: its lamps are edited in the window Model: lamps and materials", entry->source->shape.c_str());
+            return trf("a lamp of %s, a model outside the project: its lamps are edited in the Model window", entry->source->shape.c_str());
         return {};
     }
     for (const auto* o : object->scene().ordered()) {

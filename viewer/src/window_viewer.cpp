@@ -5,6 +5,7 @@
 #include "editor_brush_decal.hpp"
 #include "editor_overlay_decal.hpp"
 #include "editor_thumbnails.hpp"
+#include "file_dialog.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -114,6 +115,7 @@
 #include <openrts/editor/host.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #endif
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
@@ -1251,6 +1253,9 @@ public:
         ImGui::StyleColorsDark();
         ImGui::GetStyle().Colors[ImGuiCol_ModalWindowDimBg] = {0.0f, 0.0f, 0.0f, 0.55f};
         load_font();
+        // The map editor's own look (ui/look.hpp): its fonts and icons beside
+        // the game's, put on round the editor's windows only.
+        if (editor) ui::look::install(1.0f);
         // Callbacks are forwarded by the viewer's own GLFW handlers.
         ImGui_ImplGlfw_InitForOther(window, false);
 
@@ -1273,6 +1278,9 @@ public:
         ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext();
     }
+
+    // The map editor's interface at this scale (1 .. 2) from the next frame.
+    void set_look_scale(const float scale) const { look_scale_wanted_ = scale; }
 
     DebugOverlay(const DebugOverlay&) = delete;
     DebugOverlay& operator=(const DebugOverlay&) = delete;
@@ -1344,6 +1352,15 @@ private:
     // its memory, and a new view at the same address would show the old
     // picture); remade at the next draw.
     void new_frame() const {
+        // The editor's interface at another scale: the fonts made again at
+        // it (the game's with them: the atlas is one), then the backend's
+        // texture of them.
+        if (const float scale = std::exchange(look_scale_wanted_, 0.0f); scale > 0.0f && scale != ui::look::scale()) {
+            ImGui::GetIO().Fonts->Clear();
+            load_font();
+            ui::look::install(scale);
+            drop_image_bind_groups_ = true;
+        }
         if (std::exchange(drop_image_bind_groups_, false)) ImGui_ImplWGPU_InvalidateDeviceObjects();
         ImGui_ImplWGPU_NewFrame();
     }
@@ -1646,8 +1663,12 @@ private:
             ImGui::SetNextWindowPos({8.0f, 8.0f}, ImGuiCond_Always);
             ImGui::SetNextWindowSize({680.0f, ImGui::GetIO().DisplaySize.y - 16.0f}, ImGuiCond_Always);
         }
-        // In the map editor: its Settings window, docked.
-        if (editor) ui::dockable_next_window();
+        // In the map editor: its Settings window, docked, in the editor's look.
+        std::optional<ui::look::Scope> settings_look;
+        if (editor) {
+            ui::dockable_next_window();
+            settings_look.emplace();
+        }
         // Its text wraps at its shown edge; what cannot (a row of buttons, a
         // wide table) scrolls sideways (2026-12-06: text ran past the edges).
         ImGui::Begin(editor ? tr("Settings###viewer") : tr("openRTS viewer###viewer"), nullptr, ImGuiWindowFlags_HorizontalScrollbar);
@@ -2628,6 +2649,7 @@ private:
 
         ImGui::PopTextWrapPos();
         ImGui::End();
+        settings_look.reset();
 
         // The HDR calibration (its patterns drawn under the panels).
         if (panel.hdr_calibration > 0 && renderer::hdr_output()) {
@@ -2988,6 +3010,7 @@ private:
     WGPUDevice device_ = nullptr;
     mutable LoadingPicture picture_;
     mutable bool drop_image_bind_groups_ = false;
+    mutable float look_scale_wanted_ = 0.0f; // the editor's interface scale asked for (0: none)
 };
 #endif
 
@@ -5307,7 +5330,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             .mcp_token = options.editor_mcp_token,
             .installation = options.identity.root,
             .project = options.editor_project,
+            .system_scale = [&] {
+                float x = 1.0f, y = 1.0f;
+                glfwGetWindowContentScale(window.get(), &x, &y);
+                return x;
+            }(),
         });
+        overlay.set_look_scale(editor->ui_scale());
         // Files dropped from Explorer go into the project.
         glfwSetDropCallback(window.get(), [](GLFWwindow*, const int count, const char** paths) {
             if (!editor_host) return;
@@ -5417,6 +5446,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             .consist_car_at = [&](const float x, const float y, const bool through) { return scene.editor_consist_car_at(x, y, through); },
             .mark_consist = [&](const std::vector<std::size_t>& cars) { scene.editor_mark_consist(cars); },
             .mods = [&](const std::string& request, const bool may_change) { return game_mods.command(request, may_change); },
+#ifdef _WIN32
+            .pick_folder =
+                [](const std::filesystem::path& start, const std::string& title) {
+                    return open_folder_dialog(start, std::filesystem::path(std::u8string(title.begin(), title.end())).wstring());
+                },
+#endif
         });
     }
     struct EditorGone {
@@ -6135,6 +6170,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // What the editor asked: play, pause, stop (docs/editor.md, 1.7).
             const auto commands = editor->take_commands();
             if (commands.quit) glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
+            if (commands.ui_scale > 0.0f) overlay.set_look_scale(commands.ui_scale);
             // The open project's built route: the editor closes and starts
             // again on it (main.cpp, once everything here is let go).
             if (!commands.restart_route.empty()) {

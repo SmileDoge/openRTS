@@ -8,6 +8,7 @@
 
 #include <openrts/core/core.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -23,13 +24,14 @@ namespace openrts::editor {
 
 using ui::tr;
 using ui::trf;
+namespace look = ui::look;
 
 namespace {
 
 constexpr const char* several = "—"; // the chosen cars differ
 constexpr double kmh = 3.6;
 
-const ImVec4 warning_colour{1.0f, 0.78f, 0.35f, 1.0f};
+const ImVec4 warning_colour = look::colour::warn; // the editor's palette
 
 // Captions on the left, the fields on the right.
 bool begin_rows(const char* id) {
@@ -150,7 +152,7 @@ const std::vector<std::string>& ConsistWindow::shapes_of(const std::string& fold
 void ConsistWindow::model_menu(const std::string& folder, const std::function<void(const std::string&)>& chosen) {
     const float em = ImGui::GetFontSize();
     ImGui::SetNextItemWidth(em * 18.0f);
-    ImGui::InputTextWithHint("##model_search", tr("Search"), model_search_, sizeof model_search_);
+    look::search_field("##model_search", tr("Search"), model_search_, sizeof model_search_);
     const auto wanted = core::fold_case(model_search_);
     if (ImGui::BeginChild("##models", {em * 18.0f, em * 14.0f}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         std::size_t shown = 0;
@@ -180,7 +182,7 @@ void ConsistWindow::settings_pane(const float height) {
 }
 
 void ConsistWindow::consist_settings() {
-    ImGui::SeparatorText(tr("The whole consist"));
+    look::section(tr("The whole consist"));
     if (!begin_rows("##consist_rows")) return;
     const auto& document = model_.document();
     const auto limit = document.max_velocity();
@@ -202,7 +204,7 @@ void ConsistWindow::car_settings() {
     const auto chosen = model_.selection();
     const auto active = model_.chosen();
     const auto& cars = model_.cars();
-    ImGui::SeparatorText((chosen.size() == 1 ? trf("Car %zu", active + 1) : trf("Cars chosen: %zu", chosen.size())).c_str());
+    look::section((chosen.size() == 1 ? trf("Car %zu", active + 1) : trf("Cars chosen: %zu", chosen.size())).c_str());
     if (chosen.size() == 1) ui::wrapped_hint(cars[active].name.empty() ? tr("(no file named)") : cars[active].name.c_str());
     if (std::all_of(chosen.begin(), chosen.end(), [&](const std::size_t i) { return cars[i].name.empty(); })) return;
     if (!begin_rows("##car_rows")) return;
@@ -268,7 +270,7 @@ void ConsistWindow::loads_settings() {
     const auto chosen = model_.selection();
     const auto active = model_.chosen();
     if (active >= model_.cars().size() || model_.cars()[active].name.empty()) return;
-    ImGui::SeparatorText(chosen.size() == 1 ? tr("Its cargo") : trf("Cargo of car %zu", active + 1).c_str());
+    look::section(chosen.size() == 1 ? tr("Its cargo") : trf("Cargo of car %zu", active + 1).c_str(), look::Icon::package);
     const auto shown = model_.revision();
     const auto loads = model_.document().settings(active).freight;
     const bool differ = std::any_of(chosen.begin(), chosen.end(), [&](const std::size_t i) { return !same_loads(model_.document().settings(i).freight, loads); });
@@ -345,7 +347,10 @@ void ConsistWindow::load_fields(const std::size_t load) {
     };
     std::optional<std::string> error;
     ImGui::PushID(static_cast<int>(load));
-    ui::wrapped_text(trf("%zu. %s", load + 1, load_text(cargo, freight).c_str()).c_str());
+    {
+        const look::FontScope bold(look::Font::bold);
+        ui::wrapped_text(trf("%zu. %s", load + 1, load_text(cargo, freight).c_str()).c_str());
+    }
     const auto kind_row = [&] {
         row(tr("Kind"));
         const auto* kind = freight.cargo_type.empty() ? nullptr : cargo.kinds.find(std::string_view(freight.cargo_type));

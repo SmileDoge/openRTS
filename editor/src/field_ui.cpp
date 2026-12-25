@@ -1,5 +1,6 @@
 #include "field_ui.hpp"
 
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -17,6 +18,7 @@
 namespace openrts::editor {
 
 using ui::tr;
+namespace look = ui::look;
 
 namespace {
 
@@ -44,24 +46,75 @@ void set_all(const reflect::ValueType& type, std::span<void* const> addresses, c
     for (auto* address : addresses) type.set(address, value);
 }
 
-// A row of the table: the label, then the value's widget the column wide.
-void row_label(const std::string& label) {
+// Where the line under the last row's label starts (the screen's pixels).
+ImVec2 under_label{};
+
+// A row of the table: the label (dim; a long one wraps), then the value's
+// widget the column wide. The unit is said once, in the label ("Place, m"):
+// the numbers stay short.
+void row_label(const std::string& label, const std::string& unit = {}) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label.c_str());
-    if (ImGui::IsItemHovered() && ImGui::CalcTextSize(label.c_str()).x > ImGui::GetColumnWidth()) ImGui::SetTooltip("%s", label.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, look::colour::text_dim);
+    ImGui::PushTextWrapPos(0.0f);
+    if (unit.empty()) ImGui::TextUnformatted(label.c_str());
+    else ImGui::TextUnformatted((label + ", " + unit).c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+    under_label = ImGui::GetCursorScreenPos();
     ImGui::TableSetColumnIndex(1);
     ImGui::SetNextItemWidth(-FLT_MIN);
 }
 
-// A row opening a subtree (a structure, a list): its node in the label column.
+// A vector's fields after its row's label: beside the label when the value
+// column has room for them in a row; in a row under the label, the table
+// wide, when it has not (a narrow Inspector stays short); one under
+// another only in a table too narrow even for that.
+bool axes_row(double* values, const int count, const float speed, const char* format) {
+    const ImGuiTable* table = ImGui::GetCurrentTable();
+    const float need = look::axes_width(count);
+    if (!table || table->ColumnsCount < 2 || ImGui::GetContentRegionAvail().x >= need) return look::drag_axes("##v", values, count, speed, format);
+    const float right = table->Columns[1].WorkMaxX;
+    if (right - under_label.x < need) return look::drag_axes("##v", values, count, speed, format);
+    // The label's column again, its clip rectangle opened to the table's
+    // right edge for the fields.
+    ImGui::TableSetColumnIndex(0);
+    ImGui::SetCursorScreenPos(under_label);
+    ImRect clip(under_label, {right, under_label.y + ImGui::GetFrameHeightWithSpacing()});
+    clip.ClipWithFull(table->InnerClipRect);
+    ImGui::PushClipRect(clip.Min, clip.Max, false);
+    ImGui::SetNextItemWidth(right - under_label.x);
+    const bool changed = look::drag_axes("##v", values, count, speed, format);
+    ImGui::PopClipRect();
+    return changed;
+}
+
+// A row opening a subtree (a structure, a list): its node in the label
+// column, its note in the value's. A name longer than the label column runs
+// on over the value's, the note after it: nothing is cut off.
 bool row_node(const std::string& label, const std::string& note) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
+    const ImGuiTable* table = ImGui::GetCurrentTable();
+    const float need = ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(label.c_str(), nullptr, true).x;
+    if (!table || table->ColumnsCount < 2 || need <= ImGui::GetContentRegionAvail().x) {
+        const bool open = ImGui::TreeNodeEx(label.c_str(), ImGuiTreeNodeFlags_SpanFullWidth);
+        ImGui::TableSetColumnIndex(1);
+        if (!note.empty()) ImGui::TextDisabled("%s", note.c_str());
+        return open;
+    }
+    // The label column's clip rectangle opened to the table's right edge.
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImRect clip(at, {table->Columns[1].WorkMaxX, at.y + ImGui::GetFrameHeightWithSpacing()});
+    clip.ClipWithFull(table->InnerClipRect);
+    ImGui::PushClipRect(clip.Min, clip.Max, false);
     const bool open = ImGui::TreeNodeEx(label.c_str(), ImGuiTreeNodeFlags_SpanFullWidth);
-    ImGui::TableSetColumnIndex(1);
-    if (!note.empty()) ImGui::TextDisabled("%s", note.c_str());
+    if (!note.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", note.c_str());
+    }
+    ImGui::PopClipRect();
     return open;
 }
 
@@ -130,14 +183,14 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
             if (!options.read_only && type.fixed == 0) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(1);
-                if (ImGui::SmallButton(tr("Add an item"))) {
+                if (ImGui::SmallButton(look::label(look::Icon::plus, tr("Add an item")).c_str())) {
                     if (options.before_change) options.before_change();
                     for (auto* address : addresses) type.resize(address, sizes[0] + 1);
                     changed = true;
                 }
                 if (sizes[0] > 0) {
                     ImGui::SameLine();
-                    if (ImGui::SmallButton(tr("Remove the last"))) {
+                    if (ImGui::SmallButton(look::label(look::Icon::minus, tr("Remove the last")).c_str())) {
                         if (options.before_change) options.before_change();
                         for (auto* address : addresses) type.resize(address, sizes[0] - 1);
                         changed = true;
@@ -154,11 +207,14 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
     for (auto* address : addresses) values.push_back(type.get(address));
     const bool is_mixed = !same(values);
     const auto& value = values.front();
-    row_label(label);
+    const auto unit = unit_of(meta);
+    // A number's unit in its label; a turn's degrees stay with its numbers.
+    const bool numbers = type.kind == Kind::integer || type.kind == Kind::object || type.kind == Kind::real
+                         || (type.kind == Kind::vector && !type.quaternion && !meta.colour);
+    row_label(label, numbers ? unit : std::string());
     ImGui::BeginDisabled(options.read_only);
     if (is_mixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     bool changed = false;
-    const auto unit = unit_of(meta);
     switch (type.kind) {
     case Kind::boolean: {
         bool on = std::holds_alternative<bool>(value) && std::get<bool>(value);
@@ -171,8 +227,8 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
     case Kind::integer:
     case Kind::object: {
         std::int64_t whole = std::holds_alternative<std::int64_t>(value) ? std::get<std::int64_t>(value) : 0;
-        const std::string format = is_mixed ? std::string(mixed) : "%lld" + (unit.empty() ? std::string() : " " + unit);
-        if (ImGui::DragScalar("##v", ImGuiDataType_S64, &whole, 0.2f, nullptr, nullptr, format.c_str())) {
+        const char* format = is_mixed ? mixed : "%lld";
+        if (ImGui::DragScalar("##v", ImGuiDataType_S64, &whole, 0.2f, nullptr, nullptr, format)) {
             if (meta.min) whole = (std::max)(whole, static_cast<std::int64_t>(*meta.min));
             if (meta.max) whole = (std::min)(whole, static_cast<std::int64_t>(*meta.max));
             set_all(type, addresses, whole, options);
@@ -182,10 +238,10 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
     }
     case Kind::real: {
         double real = std::holds_alternative<double>(value) ? std::get<double>(value) : 0.0;
-        const std::string format = is_mixed ? std::string(mixed) : "%.3f" + (unit.empty() ? std::string() : " " + unit);
+        const char* format = is_mixed ? mixed : "%.3f";
         const double speed = (std::max)(std::abs(real) * 0.005, 0.01);
         const double low = meta.min.value_or(-1e300), high = meta.max.value_or(1e300);
-        if (ImGui::DragScalar("##v", ImGuiDataType_Double, &real, static_cast<float>(speed), &low, &high, format.c_str())) {
+        if (ImGui::DragScalar("##v", ImGuiDataType_Double, &real, static_cast<float>(speed), &low, &high, format)) {
             set_all(type, addresses, real, options);
             changed = true;
         }
@@ -233,9 +289,11 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
         if (type.quaternion) {
             // Shown as angles about x, y, z (degrees).
             const glm::quat q(static_cast<float>(v[3]), static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
-            glm::vec3 angles = glm::degrees(glm::eulerAngles(q));
-            const std::string format = is_mixed ? std::string(mixed) : std::string("%.2f°");
-            if (ImGui::DragFloat3("##v", &angles.x, 0.25f, 0.0f, 0.0f, format.c_str())) {
+            const glm::vec3 shown = glm::degrees(glm::eulerAngles(q));
+            double turn[3] = {shown.x, shown.y, shown.z};
+            // Each axis behind its letter and colour (X Y Z), as the gizmo draws them.
+            if (axes_row(turn, 3, 0.25f, is_mixed ? mixed : "%.2f°")) {
+                const glm::vec3 angles{static_cast<float>(turn[0]), static_cast<float>(turn[1]), static_cast<float>(turn[2])};
                 const glm::quat turned(glm::radians(angles));
                 set_all(type, addresses, reflect::Vector{turned.x, turned.y, turned.z, turned.w}, options);
                 changed = true;
@@ -249,10 +307,7 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
                 changed = true;
             }
         } else {
-            const std::string format = is_mixed ? std::string(mixed) : "%.3f" + (unit.empty() ? std::string() : " " + unit);
-            const double speed = 0.01;
-            if (ImGui::DragScalarN("##v", ImGuiDataType_Double, v.data(), type.arity, static_cast<float>(speed), nullptr, nullptr,
-                                   format.c_str())) {
+            if (axes_row(v.data(), static_cast<int>(type.arity), 0.01f, is_mixed ? mixed : "%.3f")) {
                 set_all(type, addresses, v, options);
                 changed = true;
             }
@@ -272,7 +327,10 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
 
 bool edit_members(const reflect::TypeInfo& type, const std::span<void* const> objects, const FieldOptions& options) {
     if (objects.empty()) return false;
-    if (!ImGui::BeginTable("##fields", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) return false;
+    // The line between the columns only while it is dragged: the labels
+    // and the fields stand in two even columns without it.
+    if (!ImGui::BeginTable("##fields", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoBordersInBodyUntilResize))
+        return false;
     ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthStretch, 0.42f);
     ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
     const bool changed = edit_structure(type, objects, options, 0);
