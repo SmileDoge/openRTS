@@ -5394,6 +5394,26 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 return editor::LampSource{.shape = std::move(found->first), .lights = std::move(found->second)};
             },
             .set_model_lamps = [&](const std::string& shape, const std::vector<formats::ShapeLight>& lights) { scene.editor_set_model_lamps(shape, lights); },
+            .show_consist =
+                [&](const std::filesystem::path& file) {
+                    if (!edit_camera_made) {
+                        other_camera = camera;
+                        edit_camera_made = true;
+                    }
+                    auto& edit = cameras_swapped ? camera : other_camera;
+                    std::optional<std::pair<glm::vec3, glm::vec3>> look;
+                    const auto error = scene.editor_show_consist(file, edit.eye(), look);
+                    // Seen whole from its side when first put down.
+                    if (error.empty() && look) {
+                        const auto ahead = glm::normalize(look->second - look->first);
+                        edit.fly = true;
+                        edit.position = look->first;
+                        edit.pitch = -std::asin(std::clamp(ahead.y, -1.0f, 1.0f));
+                        edit.yaw = std::atan2(-ahead.x, -ahead.z);
+                        edit.target = edit.position + edit.forward() * edit.distance;
+                    }
+                    return error;
+                },
             .mods = [&](const std::string& request, const bool may_change) { return game_mods.command(request, may_change); },
         });
     }

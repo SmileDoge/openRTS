@@ -3715,6 +3715,74 @@ private:
         return std::pair{at, point->heading};
     }
 
+    [[nodiscard]] std::string editor_show_consist(const std::filesystem::path& file, const glm::vec3& near,
+                                                  std::optional<std::pair<glm::vec3, glm::vec3>>& look) override {
+        if (!train_ || !track_ || !loading_.done) return tr("the route is not loaded yet");
+        if (editor_consist_id_ != 0) {
+            if (train_->remove_train(editor_consist_id_)) std::cout << tr("editor: the consist taken off the track") << std::endl;
+            editor_consist_id_ = 0;
+        }
+        if (file.empty()) {
+            editor_consist_where_.reset();
+            return {};
+        }
+        constexpr double tile_size = formats::route_tile_size;
+        constexpr int reach = 2000; // m
+        auto& network = track_->network();
+        const bool again = editor_consist_where_.has_value();
+        simulation::TrackLocation where;
+        if (again) {
+            where = *editor_consist_where_;
+        } else {
+            const double x = origin_.x + near.x, z = origin_.z + near.z;
+            const auto tx = static_cast<std::int32_t>(std::floor((x + tile_size * 0.5) / tile_size));
+            const auto tz = static_cast<std::int32_t>(std::floor((z + tile_size * 0.5) / tile_size));
+            simulation::TrackPoint target;
+            target.tile_x = origin_.tile_x + tx;
+            target.tile_z = origin_.tile_z + tz;
+            target.x = x - tx * tile_size;
+            target.y = origin_.y + near.y;
+            target.z = z - tz * tile_size;
+            const auto found = network.locate(target, reach);
+            if (!found) return trf("no track within %d m of the Edit camera", reach);
+            where = {found->node, found->offset, true};
+        }
+        // Its front there, its cars behind it: along the track, else against it.
+        const auto name = core::path_text(file);
+        std::string error;
+        std::uint64_t id = 0;
+        double length = 0.0;
+        simulation::TrackPoint head, tail;
+        for (int attempt = 0; attempt < (again ? 1 : 2); ++attempt) {
+            if (attempt == 1) where.forward = !where.forward;
+            error = train_->put_asleep(name, where, id, length, head, tail);
+            if (error.empty()) break;
+        }
+        if (!error.empty()) return error;
+        editor_consist_id_ = id;
+        editor_consist_where_ = where;
+        std::cout << trf("editor: the consist put on the track (%.0f m)", length) << std::endl;
+        // Looked at anew when first put down and when it grew or shrank
+        // (an edit that keeps its length leaves the view where it is).
+        if (again && std::abs(length - editor_consist_length_) < 0.5) return {};
+        editor_consist_length_ = length;
+        const auto local = [&](const simulation::TrackPoint& point) {
+            return glm::vec3{static_cast<float>((point.tile_x - origin_.tile_x) * tile_size + point.x - origin_.x), static_cast<float>(point.y - origin_.y),
+                             static_cast<float>((point.tile_z - origin_.tile_z) * tile_size + point.z - origin_.z)};
+        };
+        const auto front = local(head), rear = local(tail);
+        glm::vec3 along{front.x - rear.x, 0.0f, front.z - rear.z};
+        if (glm::dot(along, along) < 1.0f) return {};
+        along = glm::normalize(along);
+        // The head to the left of the view, as the window's side view has it
+        // (the screen's right is {-cos yaw, 0, sin yaw}: ViewerCamera::move).
+        const glm::vec3 side{-along.z, 0.0f, along.x};
+        const auto middle = (front + rear) * 0.5f;
+        const float away = std::clamp(glm::distance(front, rear) * 0.75f, 30.0f, 600.0f);
+        look = std::pair{middle + side * away + glm::vec3{0.0f, 4.0f + away * 0.12f, 0.0f}, middle + glm::vec3{0.0f, 2.0f, 0.0f}};
+        return {};
+    }
+
     [[nodiscard]] std::optional<std::pair<std::string, std::vector<formats::ShapeLight>>> editor_model_lamps(const std::string& model) const override {
         const auto vfs = content_.vfs();
         if (!vfs) return std::nullopt;
@@ -4724,6 +4792,10 @@ private:
     double loading_report_ = 0.0; // s into the loading of its last progress line
     std::optional<TrackView> track_;
     std::unique_ptr<TrainView> train_;
+    // The consist editor's train on the track (editor_show_consist) and where it stands.
+    std::uint64_t editor_consist_id_ = 0;
+    std::optional<simulation::TrackLocation> editor_consist_where_;
+    double editor_consist_length_ = 0.0;
     std::unique_ptr<ActivityView> activity_; // a scenario (--activity)
     std::set<std::int32_t> reported_;        // --capture-report: the menus picked from
     std::unique_ptr<NetSession> net_; // --mp-connect: the server's game

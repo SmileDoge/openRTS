@@ -7,6 +7,8 @@ add_library(openrts_editor STATIC
     src/assets_window.cpp
     src/project_work.cpp
     src/undo.cpp
+    src/consist.cpp
+    src/consist_window.cpp
     src/world.cpp
     src/field_ui.cpp
     src/objects.cpp

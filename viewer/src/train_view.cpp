@@ -4236,6 +4236,40 @@ std::string TrainView::spawn(const std::string_view consist, const simulation::T
     return {};
 }
 
+std::string TrainView::put_asleep(const std::string_view consist, const simulation::TrackLocation& where, std::uint64_t& id, double& length,
+                                  simulation::TrackPoint& head, simulation::TrackPoint& tail) {
+    Unit unit;
+    std::vector<std::unique_ptr<formats::WagonDefinition>> stock;
+    // Looked at only: the mods are not asked about it.
+    if (auto error = make_unit(consist, unit, stock, {.ask = false, .place = &where}); !error.empty()) return error;
+    std::string error;
+    if (!unit.train->place(*network_, where.node, where.offset, where.forward, &error)) {
+        std::vector<std::uint32_t> made;
+        for (const auto& car : unit.cars) made.push_back(car.key);
+        release_cars(made);
+        return error;
+    }
+    unit.start_state = 0;
+    for (std::size_t i = 0; i < unit.train->cars().size(); ++i) unit.train->set_air(i, {});
+    length = 0.0;
+    for (const auto& car : unit.cars)
+        if (car.definition) length += car.definition->length;
+    if (const auto ends = unit.train->car_ends(); !ends.empty()) {
+        head = ends.front().front;
+        tail = ends.back().rear;
+    }
+    for (auto& definition : stock) stock_.push_back(std::move(definition));
+    number_cars(unit);
+    unit.name += " #" + std::to_string(++spawned_);
+    unit.role = Role::standing;
+    unit.settle();
+    unit.train->set_asleep(true);
+    id = unit.train->id();
+    units_.push_back(std::move(unit));
+    attach_role(units_.back());
+    return {};
+}
+
 // rts1.exe 0x50D3B4's inputs per diesel exhaust: what a DLL sets in its
 // ExhaustContr, else the .eng's values at the engine's load: the throttle of
 // the player's train without a DLL, idling (0.1) for the others (0x50B430,

@@ -1202,6 +1202,13 @@ public:
     [[nodiscard]] std::string spawn(std::string_view consist, const simulation::TrackLocation& where, Role role,
                                     std::optional<simulation::TrainCategory> category = std::nullopt,
                                     std::optional<int> start_state = std::nullopt, std::uint8_t chocks = 0);
+    // The consist editor's "Show on the track" (docs/consist-editor.md): a
+    // consist put down as spawn() does, to stand asleep and cold: it never
+    // becomes the player's and no DLL of its cars is run. `id`: the train
+    // made, `length`: its cars' lengths together, m, `head` and `tail`: its
+    // two ends on the track. remove_train() takes it off.
+    [[nodiscard]] std::string put_asleep(std::string_view consist, const simulation::TrackLocation& where, std::uint64_t& id, double& length,
+                                         simulation::TrackPoint& head, simulation::TrackPoint& tail);
     // Saves train `id`'s path as <user_path_folder>/<name>.pat (never into the route).
     [[nodiscard]] std::string save_path(std::uint64_t id, const std::string& name);
     // The camera follows train `id` (0: the driven train).

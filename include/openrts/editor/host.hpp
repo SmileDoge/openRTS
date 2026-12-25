@@ -245,6 +245,12 @@ struct Bridge {
     // model (World::set_lamps, docs/editor.md 3.1).
     std::function<std::optional<LampSource>(const std::string& model_file)> model_lamps;
     std::function<void(const std::string& shape, const std::vector<formats::ShapeLight>& lights)> set_model_lamps;
+    // The consist editor's "Show on the track" (docs/consist-editor.md): the
+    // .con at `file` put down as a standing, sleeping train on the track
+    // nearest the Edit camera, the camera moved to its side; put down again
+    // in the same place when it is shown already. An empty path: taken off.
+    // "" done, else why not.
+    std::function<std::string(const std::filesystem::path& file)> show_consist;
     // The script mods' status and debugger: one JSON5 request, its answer
     // (GameMods::command, docs/mods-api.md §1.14); `may_change` false:
     // status and breakpoints only.

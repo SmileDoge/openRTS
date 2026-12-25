@@ -28,6 +28,8 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> fields_texts();
 // The map editor's (text_editor.cpp).
 [[nodiscard]] std::span<const TextPair> editor_texts();
+// The consist editor's (text_consist.cpp).
+[[nodiscard]] std::span<const TextPair> consist_texts();
 // The pneumatics inspector's and the devices' parts' names (text_air.cpp).
 [[nodiscard]] std::span<const TextPair> air_texts();
 // The dispatchers' consoles: the АРМ's windows and legends (text_dispatch.cpp).

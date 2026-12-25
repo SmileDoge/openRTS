@@ -505,6 +505,16 @@ public:
         return std::nullopt;
     }
     [[nodiscard]] virtual std::optional<std::pair<glm::vec3, glm::vec3>> editor_model_box(const EditorObjectId&) const { return std::nullopt; }
+    // The consist editor's "Show on the track" (docs/consist-editor.md): the
+    // .con at `file` put down as a standing, sleeping train on the track
+    // nearest `near` (the scene's space), in place of the one shown before
+    // and where that one stood; an empty path: taken off. `look`: where to
+    // see it whole from its side (the eye, the point looked at), given when
+    // it is first put down and when its length changed. "" done, else why not.
+    [[nodiscard]] virtual std::string editor_show_consist(const std::filesystem::path& /*file*/, const glm::vec3& /*near*/,
+                                                          std::optional<std::pair<glm::vec3, glm::vec3>>& /*look*/) {
+        return "this scene has no track";
+    }
     // A model's lamps as the game has them (the editor's model lamps,
     // docs/editor.md 3.1): its file as found (VFS) and its lamps; and the
     // lamps the editor gave a model, shown at once.

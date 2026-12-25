@@ -1165,6 +1165,17 @@ openrts_configure_target(openrts_zds_rts_route_test)
 target_link_libraries(openrts_zds_rts_route_test PRIVATE openrts_simulation openrts_formats openrts_core openrts_track glm::glm ZLIB::ZLIB)
 add_test(NAME openrts.zds_rts_route COMMAND openrts_zds_rts_route_test)
 
+# The consist editor's document (docs/consist-editor.md, stage 1): a .con kept
+# whole, edited car by car; with the test installation, every .con of it
+# read there and written to a scratch folder in the build tree.
+add_executable(openrts_consist_document_test consist_document_test.cpp)
+openrts_configure_target(openrts_consist_document_test)
+target_link_libraries(openrts_consist_document_test PRIVATE openrts_formats openrts_core)
+add_test(NAME openrts.consist_document COMMAND openrts_consist_document_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.consist_document COMMAND openrts_consist_document_test "${OPENRTS_TEST_ROOT}" "${CMAKE_BINARY_DIR}/consist_document_scratch")
+endif()
+
 # The map editor's shell: a point in the game panel, the target's steady
 # size, the MCP server (both protocol eras, token, Origin, HTTP).
 if(TARGET openrts_editor)
@@ -1172,6 +1183,12 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_test)
     target_link_libraries(openrts_editor_test PRIVATE openrts_editor openrts_mcp openrts_core)
     add_test(NAME openrts.editor COMMAND openrts_editor_test)
+    # The consist editor's model (docs/consist-editor.md, stage 1): edits as
+    # steps of the undo, the totals, the checks, saving.
+    add_executable(openrts_consist_editor_test consist_editor_test.cpp)
+    openrts_configure_target(openrts_consist_editor_test)
+    target_link_libraries(openrts_consist_editor_test PRIVATE openrts_editor openrts_formats openrts_text openrts_core)
+    add_test(NAME openrts.consist_editor COMMAND openrts_consist_editor_test)
     # Its live world (docs/editor.md 3.1): steps, undo, paste, lights.
     add_executable(openrts_editor_world_test editor_world_test.cpp)
     openrts_configure_target(openrts_editor_world_test)

@@ -3,6 +3,7 @@
 #include "assets_window.hpp"
 #include "objects.hpp"
 #include "overlay_tools.hpp"
+#include "consist_window.hpp"
 #include "terrain_tools.hpp"
 #include "track_object_tools.hpp"
 #include "track_tools.hpp"
@@ -273,6 +274,8 @@ struct Host::Impl {
     // Objects on the track (stage 5): signals.
     TrackObjectTools track_objects{track};
     OverlayTools overlays;
+    // The consist editor (docs/consist-editor.md): its steps on the objects' undo.
+    ConsistWindow consist;
     bool build_after_save = false; // Ctrl+S during a build: built again after it
     bool model_tab_seen = false;   // the viewer's Model window docked beside the Inspector
 
@@ -651,7 +654,7 @@ struct Host::Impl {
                            "log (the Log, its kinds' ticks), assets (opened if closed), hierarchy, inspector, overlays (the map "
                            "overlays' window, opened if closed), track (the Track window, opened if closed), problems (the "
                            "track's Problems list, opened if closed), track_map (the Track map, opened if closed).",
-            .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector", "overlays", "track", "problems", "track_map"},
+            .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector", "overlays", "track", "problems", "track_map", "consist"},
                                                                   "Which window.")}},
                                           {"window"}),
             .changes = false,
@@ -667,7 +670,8 @@ struct Host::Impl {
                     else if (name == "track") wanted_window = "###editor_track", track.open_window();
                     else if (name == "problems") wanted_window = "###editor_track_issues", track.open_problems();
                     else if (name == "track_map") wanted_window = "###editor_track_map", track.open_track_map();
-                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems or track_map", true));
+                    else if (name == "consist") wanted_window = "###editor_consist", consist.open_window();
+                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map or consist", true));
                     reply(mcp::text_result("window: " + name + " (in front with the next frame)"));
                 },
         });
@@ -799,6 +803,7 @@ struct Host::Impl {
         track.add_tools(*endpoint);
         track_objects.add_tools(*endpoint);
         overlays.add_tools(*endpoint);
+        consist.add_tools(*endpoint);
         endpoint->add_resource({
             .uri = "openrts://editor/state",
             .name = "Editor state",
@@ -1101,6 +1106,7 @@ struct Host::Impl {
             ImGui::Separator();
             ImGui::MenuItem(tr("Assets"), nullptr, &assets_open);
             ImGui::MenuItem(tr("MCP server"), nullptr, &mcp_open);
+            if (ImGui::MenuItem(tr("Consist"), nullptr, consist.window_open())) wanted_window = "###editor_consist", consist.open_window();
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Reset the windows' layout"))) reset_layout = true;
             ImGui::EndMenu();
@@ -1111,6 +1117,8 @@ struct Host::Impl {
                 const std::string name = std::string(tr(tool_names[i])) + (ready ? "" : tr(" (a later stage)"));
                 if (ImGui::MenuItem(name.c_str(), tool_keys[i], tool == static_cast<Tool>(i), ready)) tool = static_cast<Tool>(i);
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem(tr("Consist editor"), nullptr, consist.window_open())) wanted_window = "###editor_consist", consist.open_window();
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("Route"))) {
@@ -1883,6 +1891,22 @@ void Host::end_frame(const core::Vfs* vfs) {
             ImGui::DockBuilderDockWindow("###editor_track_objects", inspector->DockId);
     impl.track_objects.draw_window();
     impl.overlays.draw_window();
+    // The consist editor: the game's files, the objects' undo; its window
+    // beside Assets the first time it shows.
+    {
+        auto held = impl.bridge.vfs ? impl.bridge.vfs() : nullptr;
+        impl.consist.update({.vfs = held ? held.get() : vfs,
+                             .held = held,
+                             .bridge = &impl.bridge,
+                             .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                             .installation = impl.project.installation(),
+                             .user_data = impl.options.settings_file.parent_path(),
+                             .undo = &impl.objects.world().undo()});
+        if (impl.consist.window_open() && !ImGui::FindWindowByName("###editor_consist") && !ImGui::FindWindowSettingsByID(ImHashStr("###editor_consist")))
+            if (const auto* assets = ImGui::FindWindowByName(assets_window); assets && assets->DockId)
+                ImGui::DockBuilderDockWindow("###editor_consist", assets->DockId);
+        impl.consist.draw_window();
+    }
     // The viewer's Model window (lamps, materials) beside the Inspector, the
     // first time it shows.
     if (impl.objects.active() && !ImGui::FindWindowByName("###inspector_model") && !ImGui::FindWindowSettingsByID(ImHashStr("###inspector_model")))
@@ -1990,6 +2014,9 @@ bool Host::maximized() const noexcept {
 }
 
 Commands Host::take_commands() {
+    // Play: the consist editor's train leaves the track first (the session
+    // saves and puts back the game's own trains only).
+    if (impl_->commands.play && impl_->consist.on_track()) (void)impl_->consist.show_on_track(false);
     return std::exchange(impl_->commands, {});
 }
 
