@@ -226,11 +226,11 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
     }
 
     int mode = draft_.strict ? 0 : 1;
-    bool mode_changed = ImGui::RadioButton(by_traction ? tr("strict: 10 km/h under the limits, 0.15 m/s² up, 0.4 down")
-                                                       : tr("strict: 10 km/h under the limits, 0.6 m/s²"),
+    bool mode_changed = ImGui::RadioButton(by_traction ? tr("strict: 10 km/h under the allowed speed, 0.15 m/s² up, 0.4 down")
+                                                       : tr("strict: 10 km/h under the allowed speed, 0.6 m/s²"),
                                            &mode, 0);
-    mode_changed = ImGui::RadioButton(by_traction ? tr("easy: 20 km/h under the limits, 0.1 m/s² up, 0.25 down")
-                                                  : tr("easy: 20 km/h under the limits, 0.45 m/s²"),
+    mode_changed = ImGui::RadioButton(by_traction ? tr("easy: 20 km/h under the allowed speed, 0.1 m/s² up, 0.25 down")
+                                                  : tr("easy: 20 km/h under the allowed speed, 0.45 m/s²"),
                                       &mode, 1) ||
                    mode_changed;
     if (mode_changed) {

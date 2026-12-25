@@ -162,12 +162,12 @@ double savpe_running_time(const SavpeLimits& limits, const double from, const do
     const double ds = (to - from) / static_cast<double>(n);
     const auto behind = static_cast<std::size_t>(std::ceil((std::max)(train_length, 0.0) / ds));
     // The limit for the front at each place from a train's length behind
-    // `from` on: the posts', less the margin (at least half of it), the
-    // switches' where one lies, the train's own.
+    // `from` on: the posts', the switches' where one lies, the train's own
+    // top speed; the lowest of them less the margin, at least half of it.
     const auto speed_for = [&](const float limit) {
-        float v = limit > 0.0f ? (std::max)(limit - driving.under, limit * 0.5f) : 0.0f;
-        if (max_speed > 0.0f) v = v > 0.0f ? (std::min)(v, max_speed) : max_speed;
-        return v > 0.0f ? v : 120.0f / 3.6f; // no limit anywhere: a suburban train's
+        float allowed = max_speed > 0.0f ? max_speed : savpe_suburban_speed; // no limit anywhere: a suburban train's
+        if (limit > 0.0f) allowed = max_speed > 0.0f ? (std::min)(limit, max_speed) : limit;
+        return (std::max)(allowed - driving.under, allowed * 0.5f);
     };
     std::vector<float> front(n + 1 + behind);
     for (std::size_t i = 0; i < front.size(); ++i) {
@@ -243,6 +243,9 @@ void savpe_make_times(SavpeTimetable& timetable, const std::vector<double>& alon
     const SavpeHauled* hauled =
         timetable.kind == SavpeTrainKind::passenger && timetable.hauled && timetable.hauled->usable() ? &*timetable.hauled : nullptr;
     const auto driving = savpe_driving(timetable.strict, timetable.kind);
+    const float most = timetable.kind == SavpeTrainKind::passenger ? max_speed
+                       : max_speed > 0.0f                          ? (std::min)(max_speed, savpe_suburban_speed)
+                                                                   : savpe_suburban_speed;
     std::optional<std::size_t> last;
     double t = timetable.start;
     for (std::size_t i = 0; i < timetable.stops.size(); ++i) {
@@ -250,7 +253,7 @@ void savpe_make_times(SavpeTimetable& timetable, const std::vector<double>& alon
         stop.arrival = stop.departure = stop.earliest = -1.0;
         if (!stop.stops || i >= along.size()) continue;
         if (last) {
-            t += savpe_running_time(limits, along[*last], along[i], train_length, max_speed, driving, hauled);
+            t += savpe_running_time(limits, along[*last], along[i], train_length, most, driving, hauled);
             t = savpe_round_arrival(t);
             stop.earliest = t;
             if (stop.set_arrival >= 0.0) {

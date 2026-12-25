@@ -596,9 +596,12 @@ can choose it again.
 - **Running times**: the path's speed posts for the train's category and
   its switches off the straight (by the sharpest radius on the switch's
   path: 40 / 80 / 120 km/h), both without the +3 km/h tolerance; in steps
-  of 5 m. The speed aimed at: the limit less 10 km/h (strict) or 20
-  (easy), at least half the limit, at most the train's top speed (the
-  lowest of its engines', 120 km/h when none says). A higher limit only
+  of 5 m. The allowed speed: the limit, or the train's top speed when that
+  is lower (the lowest of its engines', 120 km/h when none says); a
+  multiple unit's never over 120 km/h, a suburban train is not let faster.
+  The speed aimed at is 10 km/h under it (strict) or 20 (easy), at least
+  half of it: a train built for 120 runs at 110 where the post allows 140
+  (testers, 2026-12-25). A higher limit only
   once the whole train is past its post. A multiple unit speeds up and
   slows down at 0.6 m/s² (strict) or 0.45 (easy), the same for every one
   (testers' figures).

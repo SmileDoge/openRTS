@@ -100,7 +100,7 @@ struct SavpeTimetableStop {
 struct SavpeTimetable {
     std::uint32_t number{};
     std::string path;    // the path it was made on (its .pat file)
-    bool strict = true;  // strict: the limit less 10 km/h, 0.6 m/s²; else easy: less 20 km/h, 0.45 m/s²
+    bool strict = true;  // strict: 10 km/h under the allowed speed, 0.6 m/s²; else easy: 20 km/h under, 0.45 m/s²
     double start{};      // s of the day: the departure from the first stop
     std::vector<SavpeTimetableStop> stops;
     // An express (testers 2026-12-22): its welcome "с остановками" and the
@@ -128,7 +128,8 @@ struct SavpeStopCounts {
 }
 
 // How the timetable's train is driven: its speeding up (m/s²) and how far
-// under the limit it runs (m/s); a passenger train its own slowing down
+// under the limit, or its own top speed when that is lower, it runs (m/s;
+// testers 2026-12-25); a passenger train its own slowing down
 // (m/s², a multiple unit's the same as up), and with its SavpeHauled
 // (savpe_running_time) the share of its traction that caps `acceleration`.
 struct SavpeDriving {
@@ -137,6 +138,9 @@ struct SavpeDriving {
     float traction = 1.0f;
     float braking{};
 };
+// A multiple unit's at most, whatever the posts and the train allow: a
+// suburban train is not let faster (testers 2026-12-25).
+inline constexpr float savpe_suburban_speed = 120.0f / 3.6f;
 inline constexpr SavpeDriving savpe_strict{0.6f, 10.0f / 3.6f};
 inline constexpr SavpeDriving savpe_easy{0.45f, 20.0f / 3.6f};
 inline constexpr SavpeDriving savpe_passenger_strict{savpe_passenger_acceleration_strict, 10.0f / 3.6f, 1.0f, savpe_passenger_braking_strict};

@@ -377,6 +377,35 @@ void timetable_checks() {
     check(savpe_running_time(flat, 0.0, 2000.0, 0.0, 0.0f, savpe_strict) < savpe_running_time(flat, 0.0, 2000.0, 0.0, 0.0f, savpe_easy),
           "strict is quicker than easy");
 
+    {
+        // The margin is under the lower of the limit and the train's own top
+        // speed (testers 2026-12-25): 140 allowed, a train built for 120.
+        const auto posts = [](const float km_h) {
+            SavpeLimits out;
+            out.posts = {{0.0, km_h / 3.6f}};
+            return out;
+        };
+        const auto run_of = [&](const float limit, const float top, const SavpeDriving driving) {
+            return savpe_running_time(posts(limit), 0.0, 20000.0, 0.0, top / 3.6f, driving);
+        };
+        const SavpeDriving at_110{savpe_strict.acceleration, 0.0f};
+        check(std::abs(run_of(140.0f, 120.0f, savpe_strict) - run_of(110.0f, 0.0f, at_110)) < 0.01, "strict: 110 of a train built for 120, not 120");
+        check(std::abs(run_of(140.0f, 120.0f, savpe_easy) - run_of(120.0f, 0.0f, savpe_easy)) < 0.01, "easy: 100 of it");
+        check(std::abs(run_of(80.0f, 120.0f, savpe_strict) - run_of(80.0f, 0.0f, savpe_strict)) < 0.01, "a lower limit: under that");
+        check(std::abs(run_of(0.0f, 0.0f, savpe_strict) - run_of(120.0f, 0.0f, savpe_strict)) < 0.01, "no limit anywhere: a suburban train's");
+        // The timetable: a multiple unit never over 120, a passenger train by its own.
+        SavpeTimetable trip;
+        trip.start = 3600.0;
+        trip.stops = {SavpeTimetableStop{.name = "A"}, SavpeTimetableStop{.name = "B"}};
+        const auto arrives = [&](const float limit, const float top) {
+            savpe_make_times(trip, {0.0, 20000.0}, posts(limit), 0.0, top / 3.6f);
+            return trip.stops[1].arrival;
+        };
+        const double suburban = arrives(120.0f, 120.0f);
+        check(suburban > 0.0 && arrives(140.0f, 160.0f) == suburban && arrives(130.0f, 0.0f) == suburban, "a multiple unit: as at 120 where 130 and 140 are allowed");
+        trip.kind = SavpeTrainKind::passenger;
+        check(arrives(160.0f, 160.0f) < arrives(120.0f, 160.0f), "a passenger train: faster where it may");
+    }
     std::vector<SavpeStop> stops(3);
     stops[0].name = "A";
     stops[0].station = true;
