@@ -2471,7 +2471,7 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
     // the entered track, not the one the train is on (testers 2026-12-05,
     // Немцово: the train on 2 at ЧМ2, 4 entered "без ЭК", 1 entered ЧМ2;
     // the ЭК to ЧМ4 and ЧМ1 abreast). In the throat past the track's signal
-    // the routes from the train's track (rule 14).
+    // throat_instead below, then the routes from the train's track (rule 14).
     const auto own_track = track_at(node, offset);
     const auto entered_instead = [&](const std::size_t r, const int parity) {
         const auto& from = routes_[r];
@@ -2489,6 +2489,43 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
             if (!a) continue;
             chain = std::move(planned);
             along = a;
+            return true;
+        }
+        return false;
+    };
+    // The front in the throat on route `r` out of a station track of
+    // another number, past that track, its park having a track of the
+    // entered number whose own signal that way is still ahead abreast:
+    // planned from the entered track too, the train taken to run on it
+    // abreast of itself, till that signal is behind (testers 2026-12-13,
+    // Uspensk's Малохитовка: out of 4, 2 entered past Ч4, ЧII standing
+    // beside some 75 m on; line 2's block signal was shown at once). That
+    // signal behind, or the route leading onto a track of the number: the
+    // routes from the train's own track (rule 14).
+    bool in_throat = false;
+    const auto throat_instead = [&](const std::size_t r, const int parity) {
+        const auto& from = routes_[r];
+        if (own_track || !from.from_track || answers(*from.from_track, number)) return false;
+        if (from.to_track && answers(*from.to_track, number)) return false;
+        std::size_t span = 0;
+        if (const auto on = from.leg.locate(node, offset, 0, &span); !on || from.leg.spans[span].forward != forward) return false;
+        const auto& own = tracks_[*from.from_track];
+        for (std::size_t t = 0; t < tracks_.size(); ++t) {
+            const auto& track = tracks_[t];
+            if (track.station != own.station || track.park != own.park || !answers(t, number)) continue;
+            auto planned = plan(track.station, track.name, from.start_heading, number, parity, &state);
+            if (planned.empty()) continue;
+            const auto& beside = routes_[planned.front()];
+            const auto a = along_route(beside, network, node, offset, forward, std::nullopt, 150.0);
+            if (!a) continue;
+            const bool ahead = std::any_of(beside.signals.begin(), beside.signals.end(), [&](const MapRoute::Signal& s) {
+                const auto it = signal_track_.find(s.object);
+                return it != signal_track_.end() && it->second == t && s.distance > *a;
+            });
+            if (!ahead) continue;
+            chain = std::move(planned);
+            along = a;
+            in_throat = true;
             return true;
         }
         return false;
@@ -2558,9 +2595,24 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
         return true;
     };
     // A number entered afresh: planned again from the start of the route the
-    // train is on (testers' rule 14: past ЧМ4Б 12 entered, from 4Б).
-    if (before && !line_instead(*before, state.parity) && !entered_instead(*before, state.parity) && !arrive_instead(*before, state.parity)) {
-        const auto& from = routes_[*before];
+    // train is on (testers' rule 14: past ЧМ4Б 12 entered, from 4Б). The
+    // chain was planned from another track of the station beside the train's
+    // way (entered_instead, throat_instead) and the front is in the throat
+    // on the route out of its own track: that route is the one it is on.
+    auto on_route = before;
+    if (on_route && !own_track && routes_[*on_route].from_track) {
+        const auto& planned_from = routes_[*on_route];
+        std::size_t span = 0;
+        if (const auto d = planned_from.leg.locate(node, offset, 0, &span); !d || planned_from.leg.spans[span].forward != forward) {
+            if (const auto on = on_routes(node, offset, forward)) {
+                const auto& real = routes_[on->route];
+                if (real.from_track && real.from_track != planned_from.from_track && real.station == planned_from.station) on_route = on->route;
+            }
+        }
+    }
+    if (on_route && !line_instead(*on_route, state.parity) && !entered_instead(*on_route, state.parity) &&
+        !throat_instead(*on_route, state.parity) && !arrive_instead(*on_route, state.parity)) {
+        const auto& from = routes_[*on_route];
         chain = plan(from.station, from.from, from.start_heading, number, state.parity, &state);
         if (!chain.empty()) {
             along = along_route(routes_[chain.front()], network, node, offset, forward);
@@ -2628,7 +2680,8 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
     if (chain.empty()) {
         if (const auto on = on_routes(node, offset, forward);
             on && !line_instead(on->route, state.parity != 0 ? state.parity : routes_[on->route].parity) &&
-            !entered_instead(on->route, state.parity != 0 ? state.parity : routes_[on->route].parity)) {
+            !entered_instead(on->route, state.parity != 0 ? state.parity : routes_[on->route].parity) &&
+            !throat_instead(on->route, state.parity != 0 ? state.parity : routes_[on->route].parity)) {
             const auto& from = routes_[on->route];
             chain = plan(from.station, from.from, from.start_heading, number, state.parity != 0 ? state.parity : from.parity, &state);
             if (!chain.empty()) {
@@ -2654,7 +2707,7 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
     // The main tracks' numbers on the line before a station: the line's way
     // (the other line track's signals too), below; on a stretch without the
     // track the signal before the station looked for here, as a side track's.
-    if (chain.empty() || !along || (main && !state.without_track && *along < 0.0 && !track_at(node, offset))) {
+    if (chain.empty() || !along || (main && !state.without_track && *along < 0.0 && !in_throat && !track_at(node, offset))) {
         state.route.reset();
         state.chain.clear();
         return std::nullopt;

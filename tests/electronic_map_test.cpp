@@ -1623,7 +1623,7 @@ int main(int argc, char* argv[]) {
     if (const auto uspensk = core::VirtualPath::parse("ROUTES/Uspensk_RTS")) {
         std::string load_error;
         if (auto net = simulation::TrackNetwork::load(vfs, *uspensk, &load_error)) {
-            const EkMap ek(vfs, *uspensk, *net);
+            EkMap ek(vfs, *uspensk, *net);
             const auto* from2 = ek.route("ПОСТ 890 КМ", "ЧII => Ч Песчаная Балка");
             const auto* from1 = ek.route("ПОСТ 890 КМ", "ЧI => Ч Песчаная Балка");
             check(from2 && from1 && !from2->leg.spans.empty() && !from1->leg.spans.empty(), "Uspensk: Пост 890 км's routes ЧII and ЧI => Ч Песчаная Балка");
@@ -1670,6 +1670,32 @@ int main(int argc, char* argv[]) {
                 }
                 check(at_250 == "1" && at_450 == "1", std::string("Uspensk, out of Малохитовка by ") + laid + ", 1 entered: «1» with its back, got " + at_250 +
                                                           " at 250 m, " + at_450 + " at 450 m");
+            }
+            // Out of Малохитовка's 4 onto line 2 with 4 entered, 2 entered
+            // past Ч4 short of ЧII, which stands beside some 75 m on
+            // (testers 2026-12-13): ЧII by its coordinate while it is ahead,
+            // then line 2's block signal «2» (it was shown at once), in the
+            // tests' steps and in the game's.
+            if (const auto* out = ek.route("МАЛОХИТОВКА", "Ч4 => Ч Федосово")) {
+                for (const auto& j : out->leg.junctions) net->throw_junction(j.junction, j.branch);
+                if (const auto start = out->leg.at(0.0)) {
+                    for (const double step : {5.0, 0.25}) {
+                        const std::string title = std::string("Uspensk, out of Малохитовка's 4, 2 entered past Ч4") + (step == 5.0 ? "" : ", the game's steps");
+                        const auto e = drive_ek(ek, *start, 300.0, 300.0, 4, 2, -25.0, title, nullptr, step);
+                        std::string after; // what the ЭК showed with 2 entered, in order
+                        for (const auto& [m, what] : e)
+                            if (m >= 24.0) after += (after.empty() ? "" : ", ") + what;
+                        check(after == "ЧII, 2" && shown_at(e, 60.0) == "ЧII" && shown_at(e, 150.0) == "2",
+                              title + ": ЧII beside, then «2», got " + after + "; " + shown_at(e, 60.0) + " at 60 m, " + shown_at(e, 150.0) + " at 150 m");
+                    }
+                    // 1 entered next, abreast of the route out of 2 past its
+                    // start, ЧI behind: line 1's «1» by the route the train
+                    // is on (rule 14), not ЧII by the one planned beside it.
+                    const auto third = drive_ek(ek, *start, 300.0, 300.0, 4, 2, -25.0, "Uspensk, out of Малохитовка's 4, 2 past Ч4, then 1", nullptr, 5.0, 1, 78.0);
+                    check(shown_at(third, 60.0) == "ЧII" && shown_at(third, 82.0) == "1" && shown_at(third, 150.0) == "1",
+                          "Uspensk, out of Малохитовка's 4, 2 past Ч4, then 1: ЧII, then «1», got " + shown_at(third, 60.0) + " at 60 m, " +
+                              shown_at(third, 82.0) + " at 82 m, " + shown_at(third, 150.0) + " at 150 m");
+                }
             }
         } else {
             std::cout << "electronic_map_test: no Uspensk_RTS, its check skipped" << std::endl;

@@ -1082,7 +1082,10 @@ Brakes.dll's way above.
     next signal). Standing on a track of the number: with ЭК at once.
   - **A number entered on the way** (rule 14) is planned from the start of
     the route the train is on: 12 entered past ЧМI with 1 gives ЧМ12 at
-    once.
+    once. In the throat that is the route out of the train's own track,
+    also after the chain was planned from another track beside it (below):
+    out of Малохитовка's 4, 2 entered past Ч4, then 1 gives line 1's «1»,
+    not ЧII.
   - **Another track of the station entered** (testers 2026-12-05): the
     train on a track of another number, its park having a track of the
     entered number, is taken to stand on that track abreast of itself,
@@ -1093,8 +1096,13 @@ Brakes.dll's way above.
     leads onto the track. At Немцово, on 2 at ЧМ2: 4 gives ЧМ4, 1 gives
     ЧМ1, not "без ЭК" or ЧМ2. At Дачная, on 5 anywhere: 6 gives Ч6, then
     ПЧ past Ч6 abreast (it stands 46 m short of Ч5), not "без ЭК" or Ч5.
-    In the throat past the track's signal the routes from the train's own
-    track (rule 14).
+    In the throat past its own track's signal (testers 2026-12-13,
+    `throat_instead`): while the entered track's own signal is still ahead
+    abreast, the train is taken to run on that track too. Out of Uspensk's
+    Малохитовка's 4, 2 entered past Ч4 gives ЧII, which stands beside some
+    75 m on, then line 2's block signal (that one was shown at once). That
+    signal behind, or the route the train is on leading onto a track of
+    the number: the routes from the train's own track (rule 14).
   - **A main track's number entered, the train on the other line track**
     (testers 2026-12-08): the ЭК knows the entered track, not where the
     train runs. Come in from the line on the other line track, the chain
@@ -1232,7 +1240,8 @@ Brakes.dll's way above.
   entered and along 2 with 2, on to Зеньково along 2 with 1 (ЧД), the
   …УКСПС units on their heads; Uspensk's Пост 890 км: II, I and the single
   line numbered 2, 1, 1; out of Малохитовка's 4 onto line 2 and onto the
-  wrong track 1 with 1 entered on the way: «1» with its back; every
+  wrong track 1 with 1 entered on the way: «1» with its back, and with 2
+  entered past Ч4: ЧII beside, then «2», in steps of 5 m and 0.25 m; every
   route: no line number through a third station's switches),
   `tests/klub_test.cpp` (`test_electronic_map`,
   `test_stretch_without_the_track`).
