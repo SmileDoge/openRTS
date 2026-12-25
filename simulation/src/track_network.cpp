@@ -255,35 +255,60 @@ std::optional<TrackPoint> TrackNetwork::node_position(const std::uint32_t index)
     return std::nullopt;
 }
 
+namespace {
+
+// Each vector node's nearest place within `limit()` of `target`, given to
+// `found` (locate, locate_all). Refined round its best sample before it is
+// compared with the other nodes: just past a switch the branches are
+// centimetres apart, the samples up to half a step off, and the other
+// branch's sample may be the nearer one (2026-12-25: a path from such a place
+// did not connect).
+template <typename Limit, typename Found>
+void each_nearest(const TrackNetwork& network, const std::vector<NetworkNode>& nodes, const TrackPoint& target,
+                  const double max_distance, const double step, const Limit& limit, const Found& found) {
+    std::optional<TrackNetwork::Location> nearest;
+    const auto consider = [&](const std::uint32_t node, const double offset) {
+        const auto p = network.point(node, offset);
+        if (!p) return;
+        const double d = distance(*p, target);
+        if (!nearest || d < nearest->distance) nearest = TrackNetwork::Location{node, offset, d};
+    };
+    for (const auto& node : nodes) {
+        if (node.kind != formats::TrackNodeKind::vector || node.sections.empty()) continue;
+        // Skip nodes whose start is far beyond their length (cheap tile cull).
+        const auto start = network.point(node.index, 0.0);
+        if (!start || distance(*start, target) > node.length + max_distance) continue;
+        nearest.reset();
+        for (double offset = 0.0; offset < node.length; offset += step) consider(node.index, offset);
+        consider(node.index, node.length);
+        // A node whose track cannot be near enough (half a step nearer than
+        // its sample) is left out.
+        if (!nearest || nearest->distance - step * 0.5 > limit()) continue;
+        for (double span = step; span > 0.001; span *= 0.5) {
+            const auto centre = nearest->offset;
+            for (const double candidate : {centre - span * 0.5, centre + span * 0.5})
+                if (candidate >= 0.0 && candidate <= node.length) consider(node.index, candidate);
+        }
+        if (nearest->distance <= max_distance) found(*nearest);
+    }
+}
+
+} // namespace
+
 std::optional<TrackNetwork::Location> TrackNetwork::locate(const TrackPoint& target, const double max_distance,
                                                            const double step) const {
     std::optional<Location> best;
-    const auto consider = [&](const std::uint32_t node, const double offset) {
-        const auto p = point(node, offset);
-        if (!p) return;
-        const double d = distance(*p, target);
-        if (d <= max_distance && (!best || d < best->distance)) best = Location{node, offset, d};
-    };
-    for (const auto& node : nodes_) {
-        if (node.kind != formats::TrackNodeKind::vector || node.sections.empty()) continue;
-        // Skip nodes whose start is far beyond their length (cheap tile cull).
-        const auto start = point(node.index, 0.0);
-        if (!start || distance(*start, target) > node.length + max_distance) continue;
-        for (double offset = 0.0; offset < node.length; offset += step) consider(node.index, offset);
-        consider(node.index, node.length);
-    }
-    if (!best) return best;
-    // Refine around the best sample.
-    for (double span = step; span > 0.01; span *= 0.5) {
-        const auto centre = best->offset;
-        for (const double candidate : {centre - span * 0.5, centre + span * 0.5}) {
-            const auto* node = this->node(best->node);
-            if (candidate < 0.0 || candidate > node->length) continue;
-            const auto p = point(best->node, candidate);
-            if (p && distance(*p, target) < best->distance) best = Location{best->node, candidate, distance(*p, target)};
-        }
-    }
+    each_nearest(*this, nodes_, target, max_distance, step, [&] { return best ? best->distance : max_distance; },
+                 [&](const Location& place) {
+                     if (!best || place.distance < best->distance) best = place;
+                 });
     return best;
+}
+
+std::vector<TrackNetwork::Location> TrackNetwork::locate_all(const TrackPoint& target, const double max_distance, const double step) const {
+    std::vector<Location> found;
+    each_nearest(*this, nodes_, target, max_distance, step, [&] { return max_distance; }, [&](const Location& place) { found.push_back(place); });
+    return found;
 }
 
 JointStatistics TrackNetwork::measure_joints(const std::size_t worst) const {

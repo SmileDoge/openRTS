@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
     }
     simulation::SignalSystem signals(*network, config, scripts, std::move(placements));
     simulation::Dispatcher dispatcher(*network);
-    signals.set_authority([&](const simulation::Train& train) { return dispatcher.authority_ahead(train.id()); });
+    signals.set_authority([&](const simulation::Train& train) { return dispatcher.reserved_way(train.id()); });
     const auto definition = formats::load_route_definition(vfs, route);
     simulation::SpeedLimits limits(*network, definition.ok() ? definition.speed_limit : 0.0f);
     std::printf("%s: %zu signal heads, %zu limit posts, route limit %.0f km/h\n", route_name.c_str(), signals.heads().size(),
@@ -854,6 +854,7 @@ int main(int argc, char** argv) {
             simulation::PathPlan bare = *plan;
             bare.points = {plan->points.back()};
             bare.points.front().through.clear();
+            bare.points.front().places.clear();
             bare.points.front().branches.clear();
             const auto planned = simulation::build_route(*network, bare);
             if (!original.ok() || !planned.ok()) {

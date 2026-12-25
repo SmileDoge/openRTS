@@ -111,7 +111,7 @@ Conditions run:
 | `PlayerBoardsTrain ( Area )` | the player in the train's cab (`CABIN`, `INTERIOR`, `SALON`; `EXTERIOR` not yet) |
 | `ReachLocation ( Location Radius ReachWith SpeedNotAbove SpeedNotBelow )` | `ReachWith` (activity.pdf; `Reach` read too): `WAGON_ANY` (default), `WAGON_ALL`, `WAGON_FRONT`, `WAGON_BACK`, `WAGON_PLAYER` / `PLAYER_POSITION` (the player's car); a car is in the radius when any of it is, coupler to coupler (the points at signals are the signal's place on the track: a cab past it by its overhang has passed it); speeds in m/s |
 | `CoupleCars ( ConjTrainID )` | the event's train and that one coupled |
-| `ReachReversePoint ( PointID )` | the train reached reverse point `PointID` of its path (from 0; an `AssignService`'s path counts anew): it stood at its end of the leg and went on to the next |
+| `ReachReversePoint ( PointID )` | the train reached reverse point `PointID` of its path (from 0; an `AssignService`'s path counts anew): the whole train stands on the track the point lies on, wherever on it, as RTS takes a player's reverse points (`paths.md`, "Reservations"; before 2026-12-25 within 30 m of the point), and goes on to the next leg |
 | `WagonState` | see below |
 | `OnActivationLevel ( WhenAbove ( a ) WhenBelow ( b ) )` | as its level changes (`SetActivationLevel`, `IncreaseActivationLevel`), above `a` or below `b` (the exams' failures: an event at level 0 set to 1) |
 | `ReachVelocity ( SpeedNotAbove ( v1 ) SpeedNotBelow ( v2 ) )` | the train's speed at or below `v1` (0: standing; 0.01 m/s allowed) or above `v2` |
@@ -180,7 +180,10 @@ keeps service `s`'s trains not started yet back, `SINGLE` / `SERIAL`
 lets them start at their times), `SetSpeedLimit ( v )` (m/s till the next
 one, not positive none: the driven train's DLL and the speed panel take
 it under the track's limit, traffic keeps under it; it goes with the
-train through `AssignService`), `SuccessfullyCompleteActivity`,
+train through `AssignService`), `StartIgnoringSignals ( NORMAL )` /
+`StopIgnoringSignals` and `StartIgnoringSpeedLimits` /
+`StopIgnoringSpeedLimits` (traffic, 2026-12-25; `docs/traffic.md`),
+`SuccessfullyCompleteActivity`,
 `ActivityFailed`. An outcome's `TrainID`
 names its train (default the event's).
 

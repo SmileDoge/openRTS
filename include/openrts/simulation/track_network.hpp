@@ -190,7 +190,8 @@ public:
     [[nodiscard]] std::optional<TrackPoint> node_position(std::uint32_t node) const;
 
     // Nearest point of any vector node to `target` within `max_distance`
-    // metres (sampled every `step` metres, then refined). RTS (0x47E364)
+    // metres (each node sampled every `step` metres and refined round its
+    // nearest sample, then the nodes compared). RTS (0x47E364)
     // instead takes the first 5 m sample within tolerance + 2.6 m, in node
     // order.
     struct Location {
@@ -198,6 +199,9 @@ public:
         double offset{};
         double distance{};
     };
+    // Every vector node within `max_distance` of `target`, each at its
+    // nearest place, in node order.
+    [[nodiscard]] std::vector<Location> locate_all(const TrackPoint& target, double max_distance, double step = 2.0) const;
     [[nodiscard]] std::optional<Location> locate(const TrackPoint& target, double max_distance, double step = 2.0) const;
 
     // Measured, not enforced: real routes are hand-built and have gaps.

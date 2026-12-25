@@ -127,7 +127,7 @@ struct SignalSystem::Impl {
     std::vector<char> written;
     std::vector<std::vector<std::uint32_t>> dep_nodes, dep_junctions;
     std::vector<char> dirty, in_chain, was_in_chain, always, stale;
-    std::function<std::optional<double>(const Train&)> authority;
+    std::function<std::optional<ReservedWay>(const Train&)> authority;
     std::function<bool(const Train&)> player;
     std::map<std::uint32_t, SignalOverride> overrides;            // by head
     std::map<std::uint64_t, TrainSignalSettings> train_settings;  // by train id
@@ -1088,8 +1088,10 @@ void SignalSystem::update(const std::span<const Train* const> trains, const doub
         auto& state = impl.trains[train->id()];
         state.chain.clear();
         state.other_chain.clear();
-        const auto lead = train->leading_end();
+        auto lead = train->leading_end();
         if (!lead) continue;
+        auto other = train->trailing_end();
+        const bool was_front = state.lead_is_front;
         {
             const auto front = train->front_end();
             state.lead_is_front = !front || (front->node() == lead->node() && std::abs(front->offset() - lead->offset()) < 1e-3
@@ -1097,19 +1099,36 @@ void SignalSystem::update(const std::span<const Train* const> trains, const doub
         }
         const double passing = std::abs(train->speed()) * dt * 1.5;
         const auto authority = impl.authority ? impl.authority(*train) : std::nullopt;
+        // A train on a path looks along it, unless it runs the other way now.
+        // Given to the end it last moved by, the way back from a reverse
+        // point opened no signal while the train stood (testers 2026-12-25:
+        // an exit signal a scenario tells the player to wait for stayed at
+        // danger), and a traffic train saw the signals behind it.
+        bool on_way = !authority || authority->front_leads == state.lead_is_front;
+        if (!on_way && other) {
+            const double speed = train->speed();
+            const bool runs_against = std::abs(speed) >= 0.1 && (speed > 0.0) == state.lead_is_front;
+            if (!runs_against) {
+                std::swap(lead, other);
+                state.lead_is_front = !state.lead_is_front;
+                on_way = true;
+            }
+        }
+        // The other end leads: its signals are not the ones the last step
+        // watched, and none of those was passed.
+        if (state.lead_is_front != was_front) state.nearest_object = no_index;
         const auto flags = impl.train_settings.find(train->id());
         const TrainSignalSettings* settings = flags == impl.train_settings.end() ? nullptr : &flags->second;
-        run_pass(*lead, state.chain, authority, false, passing, settings);
+        const auto reserved = authority ? std::optional{authority->ahead} : std::nullopt;
+        run_pass(*lead, state.chain, on_way ? reserved : std::nullopt, !on_way, passing, settings);
         // The player's train: the other end too, also when it stands or
         // backs off (0x508520 runs both passes for train types 1 and 4). A
-        // train with a path has nothing reserved that way. Other trains run
+        // train with a path has its way at one end only. Other trains run
         // the front pass when moving forward or flag +4 bit 0x80 is clear,
         // the rear one when moving back or it is set; what the flag is is
         // UNKNOWN, so they keep the end they last moved towards.
         if (impl.player && impl.player(*train)) {
-            if (const auto other = train->trailing_end()) {
-                run_pass(*other, state.other_chain, std::nullopt, authority.has_value(), passing, settings);
-            }
+            if (other) run_pass(*other, state.other_chain, on_way ? std::nullopt : reserved, authority && on_way, passing, settings);
         }
         // What the train sees, and passes.
         state.ahead = {};
@@ -1163,7 +1182,7 @@ void SignalSystem::update(const std::span<const Train* const> trains, const doub
     flash();
 }
 
-void SignalSystem::set_authority(std::function<std::optional<double>(const Train&)> authority) {
+void SignalSystem::set_authority(std::function<std::optional<ReservedWay>(const Train&)> authority) {
     impl_->authority = std::move(authority);
 }
 

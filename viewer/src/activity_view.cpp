@@ -894,6 +894,42 @@ bool ActivityView::run_outcome(Script& script, const formats::ActivityNode& o, A
         world.set_speed_limit(train, static_cast<float>(number(&o, 0, 0.0)));
         return true;
     }
+    if (name == "startignoringsignals" || name == "stopignoringsignals") {
+        // activity.pdf 4.2 27, 28: ( types TrainID ), the types of signal
+        // heads (none named: NORMAL). Traffic keeps to NORMAL only unless
+        // told otherwise, so the others are ignored already.
+        const bool on = name == "startignoringsignals";
+        bool normal = o.values.empty();
+        std::string others;
+        for (const auto& value : o.values) {
+            std::istringstream types(value);
+            for (std::string type; std::getline(types, type, '|');) {
+                type = lower(type);
+                if (type == "distance" || type == "info" || type == "shunting" || type == "repeater") {
+                    others += ' ' + type;
+                } else {
+                    normal = true;
+                }
+            }
+        }
+        if (normal) {
+            world.ignore_signals(train, on);
+            std::cout << (on ? trf("activity: train %u %u ignores signals", train.service, train.train)
+                             : trf("activity: train %u %u obeys signals", train.service, train.train))
+                      << std::endl;
+        }
+        if (!on && !others.empty() && not_run_.insert(name + others).second)
+            std::cout << trf("activity: outcome %s not run yet", (name + others).c_str()) << std::endl;
+        return true;
+    }
+    if (name == "startignoringspeedlimits" || name == "stopignoringspeedlimits") {
+        const bool on = name == "startignoringspeedlimits"; // activity.pdf 4.2 30, 31
+        world.ignore_speed_limits(train, on);
+        std::cout << (on ? trf("activity: train %u %u ignores speed limits", train.service, train.train)
+                         : trf("activity: train %u %u obeys speed limits", train.service, train.train))
+                  << std::endl;
+        return true;
+    }
     if (name == "sendsoundtrigger") {
         // ( ObjectNum TriggerID ( Num ) ): object -1, the sounds of car Num.
         const auto object = static_cast<std::int32_t>(number(&o, 0, -1));

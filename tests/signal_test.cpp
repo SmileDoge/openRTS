@@ -17,9 +17,11 @@
 #include <openrts/formats/signal_script.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
+#include <openrts/simulation/dispatcher.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
+#include <openrts/simulation/train_route.hpp>
 
 namespace {
 
@@ -279,6 +281,76 @@ void test_system() {
     system.update(trains, simulation::train_step);
     check(system.heads()[1].aspect() == SignalAspect::clear_2, "the player's train keeps the signal ahead of its front (CLEAR_2)");
     check(system.ahead(train).object != 1, "what the train obeys still comes from the end it moves towards");
+}
+
+// A head as the exit signals' scripts are: at STOP unless a train's way is
+// reserved past it (`enabled`) and its block is clear.
+const std::string exit_scripts = R"(  header line padding for the 32-character start of the search
+SCRIPT TestHead
+	extern float block_state ();
+	extern float def_draw_state ();
+	extern float state;
+	extern float draw_state;
+	extern float enabled;
+	state = SIGASP_STOP;
+	if (enabled)
+	{
+		if (block_state () ==# BLOCK_CLEAR)
+		{
+			state = SIGASP_CLEAR_2;
+		}
+	}
+	draw_state = def_draw_state (state);
+)";
+
+// A path that goes back (testers 2026-12-25: after coupling to cars ahead in
+// a scenario the exit signal never opened for the train standing): the engine
+// couples to the cars ahead of it, its way then goes out past the exit signal
+// behind it.
+// The signals look along the way the path goes, not the way the train last
+// moved. `reverse_at`: the path's reverse point on the track; the engine at
+// 500..520 m faces the cars standing at 300..500 m, the exit signal stands
+// at 1000 m behind it.
+void test_way_back(const double reverse_at, const std::string& what) {
+    auto network = signal_track();
+    if (!network) return;
+    auto config = std::make_shared<formats::SignalConfig>(formats::parse_signal_config(test_config));
+    auto scripts = std::make_shared<formats::SignalScriptFile>(formats::compile_signal_scripts(exit_scripts, config.get()));
+    check(scripts->scripts.size() == 1 && scripts->scripts.front().ok(), "the exit signal's script compiles");
+    std::vector<formats::WorldObjectPlacement> placements;
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        formats::WorldObjectPlacement placement{.kind = formats::WorldObjectKind::signal, .uid = i, .shape_file = "test.s"};
+        placement.signal_units.push_back({.sub_object = 0, .track_item = i});
+        placements.push_back(placement);
+    }
+    simulation::SignalSystem system(*network, config, scripts, placements);
+    const auto engine = formats::parse_wagon(engine_text);
+    simulation::Train train({{.definition = &engine}});
+    simulation::Train cars(std::vector<simulation::CarSetup>(10, simulation::CarSetup{.definition = &engine}));
+    std::string error;
+    check(train.place(*network, 1, 500.0, false, &error), what + ": the engine placed: " + error);
+    check(cars.place(*network, 1, 300.0, false, &error), what + ": the cars placed: " + error);
+    simulation::PathPlan plan{.name = "back", .start = {1, 520.0, false}, .points = {}};
+    plan.points.push_back({.kind = simulation::PlanPointKind::reverse, .node = 1, .offset = reverse_at});
+    plan.points.push_back({.kind = simulation::PlanPointKind::end, .node = 1, .offset = 4000.0});
+    auto route = simulation::build_route(*network, plan);
+    check(route.ok() && route.legs.size() == 2, what + ": the path there and back builds: " + route.error);
+    simulation::Dispatcher dispatcher(*network);
+    dispatcher.assign(train.id(), plan, route);
+    dispatcher.set_player_service(train.id(), true);
+    system.set_authority([&](const simulation::Train& t) { return dispatcher.reserved_way(t.id()); });
+    system.set_player([&](const simulation::Train& t) { return t.id() == train.id(); });
+    check(train.couple(cars, true, false, 0.0) && train.cars().size() == 11, what + ": the engine coupled to the cars ahead");
+    const simulation::Train* trains[] = {&train};
+    for (int i = 0; i < 40; ++i) {
+        dispatcher.update(trains);
+        system.update(trains, simulation::train_step);
+    }
+    const auto* p = dispatcher.progress(train.id());
+    check(p && p->on_route && p->leg == 1 && !p->front_leads && std::abs(p->head - (520.0 - reverse_at)) < 1.0,
+          what + ": standing with the cars, the train is on its way back (leg " + (p ? std::to_string(p->leg) : std::string("-")) + ", head "
+              + (p ? std::to_string(p->head) : std::string("-")) + ")");
+    check(system.heads()[0].aspect() == SignalAspect::clear_2, what + ": the exit signal opens for the train standing");
 }
 
 // Another train standing ahead (SignalSystem::other_train): openRTS's КЛУБ
@@ -1387,6 +1459,9 @@ void test_uspensk_names(const std::filesystem::path& root) {
 int main(int argc, char* argv[]) {
     test_compiler();
     test_system();
+    test_way_back(290.0, "the reverse point 10 m past the cars");
+    test_way_back(400.0, "the reverse point under the cars");
+    test_way_back(100.0, "the reverse point 200 m past the cars");
     test_other_train();
     test_modes();
     test_dispatched();

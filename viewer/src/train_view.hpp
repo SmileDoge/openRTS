@@ -509,6 +509,9 @@ public:
     void activity_block_point(std::uint32_t service, std::int32_t point, bool enabled, double distance);
     void activity_modify_velocity(ActivityId train, float speed, float acceleration, float deceleration);
     void activity_wait_here(ActivityId train, double time);
+    // Start / StopIgnoringSignals, Start / StopIgnoringSpeedLimits (nothing:
+    // unchanged).
+    void activity_ignore(ActivityId train, std::optional<bool> signals, std::optional<bool> speed_limits);
     // The cars of a scenario's train now (0: none in play).
     [[nodiscard]] std::size_t activity_car_count(ActivityId train) const;
     // UncoupleCars: a scenario's train cut in two since the last call: the

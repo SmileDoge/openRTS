@@ -66,6 +66,13 @@ struct FakeWorld final : viewer::ActivityWorld {
     void set_default_uncouple(ActivityTrainId, const viewer::ActivityUncoupleRule& r) override { rule = r; }
     void set_service_startup(const std::uint32_t service, const bool starts) override { startups.emplace_back(service, starts); }
     void set_speed_limit(ActivityTrainId, const float limit) override { limits.push_back(limit); }
+    std::vector<std::string> ignores; // Start / StopIgnoringSignals and the like
+    void ignore_signals(const ActivityTrainId train, const bool on) override {
+        ignores.push_back((on ? "signals off " : "signals on ") + std::to_string(train.service) + ' ' + std::to_string(train.train));
+    }
+    void ignore_speed_limits(const ActivityTrainId train, const bool on) override {
+        ignores.push_back((on ? "limits off " : "limits on ") + std::to_string(train.service) + ' ' + std::to_string(train.train));
+    }
     [[nodiscard]] std::optional<std::size_t> reverse_points_reached(ActivityTrainId) const override { return reversed; }
     [[nodiscard]] bool released(const std::uint32_t service, const std::int32_t point) const {
         return std::any_of(blocks.begin(), blocks.end(), [&](const Block& b) { return b.service == service && b.point == point && !b.enabled; });
@@ -298,6 +305,30 @@ void test_exam() {
     run(view, world, clock, 1.0, false);
     check(journal_count(view, "chocks left") == 1, "WagonState without WagonNum: car 2's chock seen; OnActivationLevel fires once");
     check(view.outcome() == ActivityView::Outcome::failed, "SetActivationLevel ( -1 12 1 ): ActivityFailed");
+}
+
+// A traffic train told to pass signals at danger and back (testers
+// 2026-12-25: it stood before one for good), and the same for speed limits.
+void test_ignoring() {
+    const auto activity = std::make_shared<const formats::Activity>(formats::parse_activity(R"(SIMISA@@@@@@@@@@JINX0a1t______
+Tr_Activity_Header ( RouteID ( R ) Name ( "Ignoring" ) ActivityStarts ( 10:00:00 ) )
+Services ( Service ( ID ( 1 ) Name ( "Me" ) Type ( PLAYER ) Path ( A 1 ) ServiceTrains ( 1 Train ( ID ( 1 ) Consist ( A 1 ) TrainStartTime ( 10:00:00 ) ) )
+	ServiceEvents ( 1
+		ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( OnStart (  ) )
+			Outcome ( StartIgnoringSignals ( NORMAL TrainID ( 6 1 ) ) StartIgnoringSignals (  ) StopIgnoringSignals ( SHUNTING )
+				StartIgnoringSpeedLimits ( TrainID ( 6 1 ) ) StopIgnoringSignals ( NORMAL TrainID ( 6 1 ) ) StopIgnoringSpeedLimits (  ) ) )
+	) ) )
+)"));
+    check(activity->ok(), "the ignoring scenario reads");
+    ActivityView view(activity);
+    FakeWorld world;
+    double clock = 10 * 3600;
+    view.start(clock, world);
+    run(view, world, clock, 0.5, false);
+    std::string said;
+    for (const auto& line : world.ignores) said += line + "; ";
+    check(said == "signals off 6 1; signals off 1 1; limits off 6 1; signals on 6 1; limits on 1 1; ",
+          "Start / StopIgnoringSignals and SpeedLimits reach their trains: " + said);
 }
 
 void test_semantics() {
@@ -603,6 +634,7 @@ int main(int argc, char* argv[]) {
     test_timers();
     test_faster_time();
     test_exam();
+    test_ignoring();
     if (argc > 1) {
         const std::filesystem::path root(std::u8string(reinterpret_cast<const char8_t*>(argv[1])));
         test_express(root);

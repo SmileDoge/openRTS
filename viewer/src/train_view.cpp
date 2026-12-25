@@ -6413,6 +6413,20 @@ namespace {
 
 } // namespace
 
+namespace {
+
+// The train `id` is the one a block point of `owner` (0 a global one) names
+// in ReleaseOnReach / ReleaseOnApproach ( ServiceID TrainID ): service -2 the
+// point's own, -1 any; train -1 any.
+[[nodiscard]] bool names_train(const std::optional<std::pair<std::int32_t, std::int32_t>>& who, const std::uint32_t owner,
+                               const std::pair<std::uint32_t, std::uint32_t>& id) {
+    if (!who) return false;
+    const std::int32_t service = who->first == -2 ? static_cast<std::int32_t>(owner) : who->first;
+    return (service < 0 || id.first == static_cast<std::uint32_t>(service)) && (who->second < 0 || id.second == static_cast<std::uint32_t>(who->second));
+}
+
+} // namespace
+
 std::vector<simulation::RouteBlock> TrainView::activity_blocks(const formats::ActivityService& service, const ActivityId train,
                                                                 const simulation::TrainRoute& route) const {
     std::vector<simulation::RouteBlock> blocks;
@@ -6440,6 +6454,23 @@ std::vector<simulation::RouteBlock> TrainView::activity_blocks(const formats::Ac
         if (affects(point.affects, train.second)) place(point, service.id, false);
     for (const auto& point : activity_->global_block_points)
         if (affects(point.affects, service.id)) place(point, 0, true);
+    // Other trains' points that this one releases when it reaches them or has
+    // its way reserved up to them (2026-12-25: only a train the point itself
+    // holds released it, so a train waiting for one of another service to
+    // come by stood for good).
+    const auto watch = [&](const formats::ActivityBlockPoint& point, const std::uint32_t owner) {
+        const auto key = block_key(owner, point.id);
+        if (!point.location || (!names_train(point.release_on_reach, owner, train) && !names_train(point.release_on_approach, owner, train))
+            || std::ranges::any_of(blocks, [&](const simulation::RouteBlock& b) { return b.key == key; }))
+            return;
+        const auto& p = *point.location;
+        const simulation::TrackPoint target{.tile_x = p.tile_x, .tile_z = p.tile_z, .x = p.x, .y = p.y, .z = p.z};
+        for (const auto& crossing : simulation::route_crossings(*network_, route, target, 10.0))
+            blocks.push_back({.key = key, .leg = crossing.leg, .distance = crossing.distance, .holds = false});
+    };
+    for (const auto& other : activity_->services)
+        for (const auto& point : other.block_points) watch(point, other.id);
+    for (const auto& point : activity_->global_block_points) watch(point, 0);
     return blocks;
 }
 
@@ -6453,10 +6484,16 @@ std::string TrainView::give_activity_path(Unit& unit, const formats::ActivitySer
     if (!route.ok()) return path->file + ": " + route.error;
     auto blocks = unit.activity_id ? activity_blocks(service, *unit.activity_id, route) : std::vector<simulation::RouteBlock>{};
     const auto id = unit.train->id();
-    const auto count = blocks.size();
+    const auto count = std::ranges::count_if(blocks, [](const simulation::RouteBlock& b) { return b.holds; });
+    if (route.places > 0)
+        std::cout << trf("activity: %s: its path was made for another version of the route, laid by its points (%zu of %zu not passed)",
+                         service.name.c_str(), route.missed, route.places)
+                  << std::endl;
     dispatcher_->assign(id, std::move(*plan), std::move(route));
     dispatcher_->set_blocks(id, std::move(blocks));
-    if (count > 0) std::cout << trf("activity: %s: %zu block points on its path", service.name.c_str(), count) << std::endl;
+    // A player's reverse points are taken as RTS takes them (set_player_service).
+    dispatcher_->set_player_service(id, unit.role == Role::driven || service.type == formats::ActivityServiceType::player);
+    if (count > 0) std::cout << trf("activity: %s: %zu block points on its path", service.name.c_str(), static_cast<std::size_t>(count)) << std::endl;
     if (!units_.empty() && &unit == &units_.front() && unit.role == Role::driven) set_timetable(unit, service);
     return {};
 }
@@ -6833,26 +6870,12 @@ void TrainView::update_traffic() {
         if (!dispatcher_->block_enabled(key)) continue;
         const auto& point = *block.point;
         bool release = point.release_time && due(now, *point.release_time);
-        const auto matches = [&](const std::pair<std::int32_t, std::int32_t>& who, const Unit& unit) {
-            if (!unit.activity_id) return false;
-            const std::int32_t service = who.first == -2 ? static_cast<std::int32_t>(block.service) : who.first;
-            return (service < 0 || unit.activity_id->first == static_cast<std::uint32_t>(service))
-                && (who.second < 0 || unit.activity_id->second == static_cast<std::uint32_t>(who.second));
-        };
         if (!release && (point.release_on_reach || point.release_on_approach)) {
             for (const auto& unit : units_) {
+                if (!unit.activity_id) continue;
                 const auto id = unit.train->id();
-                const auto* blocks = dispatcher_->blocks(id);
-                const auto* progress = dispatcher_->progress(id);
-                if (!blocks || !progress || !progress->on_route) continue;
-                for (const auto& b : *blocks) {
-                    if (b.key != key || b.leg != progress->leg) continue;
-                    if (point.release_on_reach && matches(*point.release_on_reach, unit)
-                        && progress->head >= b.distance - simulation::traffic_stop_margin - 5.0)
-                        release = true;
-                    if (point.release_on_approach && matches(*point.release_on_approach, unit) && progress->blocked_point == key)
-                        release = true;
-                }
+                release = release || (names_train(point.release_on_reach, block.service, *unit.activity_id) && dispatcher_->reached_block(id, key))
+                       || (names_train(point.release_on_approach, block.service, *unit.activity_id) && dispatcher_->reserved_to_block(id, key));
             }
         }
         if (release) {
@@ -6861,15 +6884,19 @@ void TrainView::update_traffic() {
             std::cout << trf("activity: block point %u %d released by its condition", block.service, point.id) << std::endl;
         }
     }
-    // The log: where the traffic is, once a minute of game time.
+    // The log: where the traffic and the player's train are on their paths,
+    // once a minute of game time.
     if (std::abs(now - traffic_logged_) >= 60.0) {
         traffic_logged_ = now;
         for (const auto& unit : units_) {
-            if (!unit.scenario_traffic || !unit.activity_id) continue;
             const auto* progress = dispatcher_->progress(unit.train->id());
             const auto* route = dispatcher_->route(unit.train->id());
-            std::string line = trf("traffic %u %u (train %llu): %.1f m/s", unit.activity_id->first, unit.activity_id->second,
-                                   static_cast<unsigned long long>(unit.train->id()), static_cast<double>(std::abs(unit.train->speed())));
+            const bool driven = unit.role == Role::driven && route;
+            if ((!unit.scenario_traffic && !driven) || !unit.activity_id) continue;
+            const auto id = static_cast<unsigned long long>(unit.train->id());
+            const auto speed = static_cast<double>(std::abs(unit.train->speed()));
+            std::string line = driven ? trf("player's train %u %u (train %llu): %.1f m/s", unit.activity_id->first, unit.activity_id->second, id, speed)
+                                      : trf("traffic %u %u (train %llu): %.1f m/s", unit.activity_id->first, unit.activity_id->second, id, speed);
             if (progress && route && progress->on_route) {
                 line += trf(", leg %zu/%zu at %.1f of %.1f m, way to %.1f", progress->leg + 1, route->legs.size(), progress->head,
                             route->legs[progress->leg].length(), progress->authority);
@@ -6930,6 +6957,16 @@ void TrainView::activity_modify_velocity(const ActivityId train, const float spe
         if (speed > 0.0f) settings.max_speed = speed;
         if (acceleration > 0.0f) settings.acceleration = acceleration;
         if (deceleration > 0.0f) settings.deceleration = deceleration;
+        unit.traffic_settings = settings;
+    }
+}
+
+void TrainView::activity_ignore(const ActivityId train, const std::optional<bool> signals, const std::optional<bool> speed_limits) {
+    for (auto& unit : units_) {
+        if (unit.activity_id != train || !unit.traffic) continue;
+        auto& settings = unit.traffic->settings();
+        settings.ignore_signals = signals.value_or(settings.ignore_signals);
+        settings.ignore_speed_limits = speed_limits.value_or(settings.ignore_speed_limits);
         unit.traffic_settings = settings;
     }
 }

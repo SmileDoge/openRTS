@@ -48,6 +48,12 @@ struct PlanPoint {
     // Vector nodes the way must not run onto (other trains standing there;
     // the server's routes), but for the point's own node.
     std::set<std::uint32_t> avoid;
+    // Instead of `through`, for a .pat made for another version of the route
+    // (plan_from_path): the places it lists on the way here, in order, each
+    // as the nodes that lie there now (tracks, a junction). The way passes as
+    // many of them as it can; a place left out is counted (TrainRoute::missed).
+    // `branches` are then preferred, not kept to.
+    std::vector<std::vector<std::uint32_t>> places;
 };
 
 // An editable train path.
@@ -84,6 +90,15 @@ struct RouteMark {
     std::size_t point{}; // index into PathPlan::points
 };
 
+// The way reserved for a train on its path: the metres ahead of the end the
+// path leads by, and which end that is. Not always the end the train last
+// moved by: standing at a reverse point, or coupled to cars ahead of it, it
+// goes on the other way.
+struct ReservedWay {
+    double ahead{};
+    bool front_leads = true; // the train's front (car 0) leads
+};
+
 // One run in one direction; a reverse point ends a leg.
 struct RouteLeg {
     std::vector<RouteSpan> spans;
@@ -108,6 +123,10 @@ struct TrainRoute {
     // route where the old one lay (testers 2026-12-25: the САВПЭ kept the
     // stops of the path's first version).
     std::uint64_t made = 0;
+    // A path made for another version of the route: its places
+    // (PlanPoint::places) and how many of them the way does not pass.
+    std::size_t places = 0;
+    std::size_t missed = 0;
     [[nodiscard]] bool ok() const noexcept { return error.empty() && !legs.empty(); }
 };
 

@@ -87,6 +87,8 @@ struct Way {
     std::vector<std::pair<Step, double>> junctions;
     TrackLocation arrival;
     double length{};
+    double cost{};        // what it was chosen by
+    std::size_t missed{}; // of the plan point's places
 };
 
 // A facing junction taken off its main route costs this much more than
@@ -99,14 +101,27 @@ struct Way {
 // made it worse on some routes and better on others, so it is not used.
 constexpr double diverging_cost = 100.0;
 
+// A place of PlanPoint::places the way does not pass costs this much, m: a
+// path of another version of the route may have a place where no track leads
+// on now, which must not send the way round over other lines.
+constexpr double missed_place_cost = 500.0;
+
+// How near a track lies to a place of a path to be the one it was on, m:
+// under half the gap between station tracks (4.5 m and more); past a switch
+// both branches.
+constexpr double place_tolerance = 1.5;
+
 // Way from `from` to (node, offset), arriving in any direction: the
 // cheapest, a facing junction off its main route costing `diverging_cost`
 // more (straight through a station and on the line's own track rather than
 // a marginally shorter way over crossovers). RTS re-routes between Track
 // control's points along the junctions' main routes (0x48BBF0). With
-// `rules.through` the way must pass exactly those junctions in order.
+// `rules.through` the way must pass exactly those junctions in order;
+// `furthest`: the most of them any way passed, whether or not one was found.
+// With `rules.places` it passes them in order as far as it can
+// (missed_place_cost).
 std::optional<Way> find_way(const TrackNetwork& network, const TrackLocation& from, const std::uint32_t target_node,
-                            const double target_offset, const PlanPoint& rules) {
+                            const double target_offset, const PlanPoint& rules, std::size_t* furthest = nullptr) {
     const auto* start = network.node(from.node);
     const auto* goal = network.node(target_node);
     if (!start || !goal || start->kind != formats::TrackNodeKind::vector || goal->kind != formats::TrackNodeKind::vector) {
@@ -120,7 +135,23 @@ std::optional<Way> find_way(const TrackNetwork& network, const TrackLocation& fr
             if (k >= through.size() || through[k] != step.junction) return std::nullopt;
             ++k;
         }
+        if (furthest) *furthest = (std::max)(*furthest, k);
         return k;
+    };
+    // The places a node of the way passes: how many of the list are behind
+    // it then, from `k`. `skip`: when the next one does not lie on it, the
+    // nearest later one that does, those between missed.
+    const auto& places = rules.places;
+    const auto pass = [&](const std::uint32_t node, std::size_t& k, std::size_t& missed, const bool skip) {
+        const auto on = [&](const std::size_t i) { return std::ranges::find(places[i], node) != places[i].end(); };
+        if (skip && k < places.size() && !on(k)) {
+            auto later = k + 1;
+            while (later < places.size() && !on(later)) ++later;
+            if (later >= places.size()) return;
+            missed += later - k;
+            k = later;
+        }
+        while (k < places.size() && on(k)) ++k;
     };
 
     struct State {
@@ -131,11 +162,13 @@ std::optional<Way> find_way(const TrackNetwork& network, const TrackLocation& fr
         double distance{};
         std::ptrdiff_t parent = -1;
         std::vector<Step> steps; // junctions passed to get here
+        std::size_t missed{};    // places left out
     };
     std::vector<State> states;
     using Entry = std::pair<double, std::size_t>;
     std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
     std::map<std::tuple<std::uint32_t, bool, std::size_t>, double> settled;
+    std::map<std::pair<std::uint32_t, bool>, std::size_t> passed; // with places: the most of them passed on the way to a node
 
     double best = std::numeric_limits<double>::infinity();
     std::ptrdiff_t best_state = -2; // -1: directly on the start node
@@ -143,53 +176,86 @@ std::optional<Way> find_way(const TrackNetwork& network, const TrackLocation& fr
     if (from.node == target_node && through.empty()) {
         const bool ahead = from.forward ? target_offset >= from.offset - 1e-6 : target_offset <= from.offset + 1e-6;
         if (ahead) {
-            best = std::abs(target_offset - from.offset);
+            std::size_t k = 0, missed = 0;
+            pass(from.node, k, missed, false);
+            best = std::abs(target_offset - from.offset) + missed_place_cost * static_cast<double>(places.size() - k);
             best_state = -1;
         }
     }
     std::vector<Transition> out;
-    const auto expand = [&](const std::uint32_t node, const bool forward, const std::size_t k, const double leave,
+    const auto expand = [&](const std::uint32_t node, const bool forward, const std::size_t k, const std::size_t missed, const double leave,
                             const std::ptrdiff_t parent) {
         out.clear();
-        transitions(network, node, forward ? 1 : 0, rules.branches, out);
+        // With places the branches are what the path took, not an order.
+        static const std::map<std::uint32_t, std::uint32_t> any;
+        transitions(network, node, forward ? 1 : 0, places.empty() ? rules.branches : any, out);
         for (auto& t : out) {
             if (t.node != target_node && rules.avoid.contains(t.node)) continue;
             const auto next_k = advance(t.steps, k);
             if (!next_k) continue;
             double cost = leave;
             for (const auto& step : t.steps) {
+                if (!step.facing) continue;
                 const auto* state = network.junction(step.junction);
-                if (step.facing && state && step.branch != state->main_route) cost += diverging_cost;
+                const auto taken = places.empty() ? rules.branches.end() : rules.branches.find(step.junction);
+                if (taken != rules.branches.end() ? step.branch != taken->second : state && step.branch != state->main_route)
+                    cost += diverging_cost;
             }
-            states.push_back({t.node, t.forward, *next_k, t.offset, cost, parent, std::move(t.steps)});
-            open.push({cost, states.size() - 1});
+            // In order as they come; and with places left out, dearer.
+            const auto arrive = [&](const bool skip) {
+                std::size_t at = places.empty() ? *next_k : k, left_out = missed;
+                if (!places.empty()) {
+                    for (const auto& step : t.steps) pass(step.junction, at, left_out, skip);
+                    pass(t.node, at, left_out, skip);
+                    if (skip && left_out == missed) return;
+                }
+                const double total = cost + missed_place_cost * static_cast<double>(left_out - missed);
+                states.push_back({t.node, t.forward, at, t.offset, total, parent, t.steps, left_out});
+                open.push({total, states.size() - 1});
+            };
+            arrive(false);
+            if (!places.empty()) arrive(true);
         }
     };
-    expand(from.node, from.forward, 0, from.forward ? start->length - from.offset : from.offset, -1);
+    std::size_t first = 0, first_missed = 0;
+    if (!places.empty()) pass(from.node, first, first_missed, false);
+    expand(from.node, from.forward, first, 0, from.forward ? start->length - from.offset : from.offset, -1);
     for (std::size_t guard = 0; !open.empty() && guard < 200000; ++guard) {
         const auto [cost, index] = open.top();
         open.pop();
         if (cost > best) break;
+        if (!places.empty()) {
+            // Not cheaper than one that passed as many places or more.
+            const auto [it, fresh] = passed.try_emplace({states[index].node, states[index].forward}, states[index].k);
+            if (!fresh && it->second >= states[index].k) continue;
+            it->second = states[index].k;
+        }
         const auto key = std::tuple{states[index].node, states[index].forward, states[index].k};
         if (const auto it = settled.find(key); it != settled.end() && it->second <= cost) continue;
         settled[key] = cost;
         const auto& state = states[index];
         const auto* info = network.node(state.node);
         if (!info) continue;
-        if (state.node == target_node && state.k == through.size()) {
+        if (state.node == target_node && (!places.empty() || state.k == through.size())) {
             const double along = state.forward ? target_offset - state.entry : state.entry - target_offset;
-            const double total = cost + (std::max)(along, 0.0);
+            const double total = cost + (std::max)(along, 0.0)
+                               + (places.empty() ? 0.0 : missed_place_cost * static_cast<double>(places.size() - state.k));
             if (along >= -1e-6 && total < best) {
                 best = total;
                 best_state = static_cast<std::ptrdiff_t>(index);
             }
         }
-        expand(state.node, state.forward, state.k, cost + info->length,
+        expand(state.node, state.forward, state.k, state.missed, cost + info->length,
                static_cast<std::ptrdiff_t>(index));
     }
     if (best_state == -2) return std::nullopt;
 
     Way way;
+    way.cost = best;
+    if (!places.empty()) {
+        const auto* last = best_state >= 0 ? &states[static_cast<std::size_t>(best_state)] : nullptr;
+        way.missed = last ? last->missed + places.size() - last->k : places.size() - first;
+    }
     if (best_state == -1) {
         way.spans.push_back({from.node, from.forward, from.offset, target_offset, 0.0});
         way.arrival = {target_node, target_offset, from.forward};
@@ -317,6 +383,8 @@ TrainRoute build_route(const TrackNetwork& network, const PathPlan& plan) {
     for (std::size_t i = 0; i < plan.points.size(); ++i) {
         const auto& point = plan.points[i];
         const auto way = find_way(network, at, point.node, point.offset, point);
+        route.places += point.places.size();
+        if (way) route.missed += way->missed;
         if (!way) {
             route.error = "no way to point " + std::to_string(i + 1) + " (node " + std::to_string(point.node) + ")";
             return route;
@@ -387,22 +455,24 @@ std::optional<PathPlan> plan_from_path(const TrackNetwork& network, const format
         bool junction = false;
         std::uint32_t node{};
         double offset{};
+        TrackPoint place;
         const formats::PathNode* source = nullptr;
     };
     std::vector<Resolved> points;
+    // Why the path as it is written does not fit the track.
+    std::string misfit;
     for (const auto index : order) {
         const auto& source = path.nodes[index];
         const auto& pdp = path.points[source.point];
-        const auto where = track_point(pdp.position);
-        Resolved resolved{.source = &source};
+        Resolved resolved{.place = track_point(pdp.position), .source = &source};
         if (pdp.junction()) {
-            auto junction = junction_near(network, where, 3.0);
-            if (!junction) junction = junction_near(network, where, 8.0);
-            if (!junction) return fail("no junction at path point " + std::to_string(index));
+            auto junction = junction_near(network, resolved.place, 3.0);
+            if (!junction) junction = junction_near(network, resolved.place, 8.0);
+            if (!junction && misfit.empty()) misfit = "no junction at path point " + std::to_string(index);
             resolved.junction = true;
-            resolved.node = *junction;
+            resolved.node = junction.value_or(0);
         } else {
-            const auto location = network.locate(where, 10.0);
+            const auto location = network.locate(resolved.place, 10.0);
             if (!location) return fail("no track at path point " + std::to_string(index));
             resolved.node = location->node;
             resolved.offset = location->offset;
@@ -413,59 +483,130 @@ std::optional<PathPlan> plan_from_path(const TrackNetwork& network, const format
     if (points.front().junction) return fail("the path starts at a junction");
     if (points.back().junction) return fail("the path ends at a junction");
 
+    const auto mark = [&](PlanPoint& to, const std::size_t i) {
+        to.node = points[i].node;
+        to.offset = points[i].offset;
+        if (i + 1 == points.size()) {
+            to.kind = PlanPointKind::end;
+        } else if (points[i].source->reverse()) {
+            to.kind = PlanPointKind::reverse;
+        } else if (points[i].source->wait()) {
+            to.kind = PlanPointKind::wait;
+            to.wait = static_cast<float>(points[i].source->wait_seconds());
+        }
+    };
     PathPlan plan;
     plan.name = path.name.empty() ? (path.id.empty() ? path.file : path.id) : path.name;
     plan.start = {points.front().node, points.front().offset, true};
-    std::vector<std::uint32_t> through;
+    // The start direction: the one that reaches the first point, the shorter
+    // way of the two (over places: the cheaper).
+    const auto turn_out = [&](PathPlan& to, std::size_t* furthest) {
+        std::optional<double> cost[2];
+        for (const bool forward : {true, false}) {
+            TrackLocation from = to.start;
+            from.forward = forward;
+            const auto& first = to.points.front();
+            if (const auto way = find_way(network, from, first.node, first.offset, first, furthest))
+                cost[forward] = first.places.empty() ? way->length : way->cost;
+        }
+        to.start.forward = cost[1] && (!cost[0] || *cost[1] <= *cost[0]);
+        return cost[0] || cost[1];
+    };
+
+    // The branch towards the next point, as RTS picks it: the last branch
+    // whose track reaches that point (0x4886EC keeps looking after a match,
+    // so the highest index wins).
+    const auto branch_to_next = [&](const std::size_t i) {
+        std::optional<std::uint32_t> branch;
+        const auto* junction = network.node(points[i].node);
+        const auto& next = points[i + 1];
+        for (std::uint32_t b = 0; junction && b + 1 < junction->pins.size(); ++b) {
+            const auto* track = network.node(junction->pins[1 + b].node);
+            if (!track || track->kind != formats::TrackNodeKind::vector) continue;
+            bool reaches = !next.junction && track->index == next.node;
+            if (next.junction) {
+                for (const auto& far : track->pins) reaches = reaches || far.node == next.node;
+            }
+            if (reaches) branch = b;
+        }
+        return branch;
+    };
+
+    // As written: the junctions it lists, one after another.
+    if (misfit.empty()) {
+        std::vector<std::uint32_t> through;
+        std::map<std::uint32_t, std::uint32_t> branches;
+        for (std::size_t i = 1; i < points.size(); ++i) {
+            const auto& point = points[i];
+            if (point.junction) {
+                through.push_back(point.node);
+                if (const auto branch = branch_to_next(i)) branches[point.node] = *branch;
+                continue;
+            }
+            PlanPoint plan_point;
+            mark(plan_point, i);
+            plan_point.through = std::move(through);
+            plan_point.branches = std::move(branches);
+            through.clear();
+            branches.clear();
+            plan.points.push_back(std::move(plan_point));
+        }
+        std::size_t furthest = 0;
+        if (!turn_out(plan, &furthest)) {
+            // The junctions of the first leg are the path's points from 1 on.
+            misfit = "the path's first leg does not connect after its point " + std::to_string(furthest) + " of "
+                   + std::to_string(plan.points.front().through.size() + 1);
+        } else if (const auto route = build_route(network, plan); !route.ok()) {
+            misfit = route.error;
+        } else {
+            return plan;
+        }
+    }
+
+    // Made for another version of the route: junctions put in, moved or taken
+    // out since, and one that does not fit loses the whole path. The places
+    // of its points still lie on the line, so it is laid over those.
+    plan.points.clear();
+    std::vector<std::vector<std::uint32_t>> places;
     std::map<std::uint32_t, std::uint32_t> branches;
+    std::size_t junctions = 0, lost = 0;
+    double straight = 0.0;
     for (std::size_t i = 1; i < points.size(); ++i) {
         const auto& point = points[i];
-        if (point.junction) {
-            through.push_back(point.node);
-            // The branch towards the next point, as RTS picks it: the last
-            // branch whose track reaches that point (0x4886EC keeps looking
-            // after a match, so the highest index wins).
-            const auto* junction = network.node(point.node);
-            const auto& next = points[i + 1];
-            for (std::uint32_t b = 0; junction && b + 1 < junction->pins.size(); ++b) {
-                const auto* track = network.node(junction->pins[1 + b].node);
-                if (!track || track->kind != formats::TrackNodeKind::vector) continue;
-                bool reaches = !next.junction && track->index == next.node;
-                if (next.junction) {
-                    for (const auto& far : track->pins) reaches = reaches || far.node == next.node;
-                }
-                if (reaches) branches[point.node] = b;
+        straight += distance(points[i - 1].place, point.place);
+        const bool via = !point.junction && i + 1 < points.size() && !point.source->reverse() && !point.source->wait();
+        if (point.junction || via) {
+            std::vector<std::uint32_t> on;
+            for (const auto& track : network.locate_all(point.place, place_tolerance)) on.push_back(track.node);
+            if (point.junction && point.node != 0) {
+                on.push_back(point.node);
+                if (points[i + 1].node != 0)
+                    if (const auto branch = branch_to_next(i)) branches[point.node] = *branch;
+            }
+            ++junctions;
+            if (on.empty()) {
+                ++lost;
+            } else {
+                places.push_back(std::move(on));
             }
             continue;
         }
         PlanPoint plan_point;
-        plan_point.node = point.node;
-        plan_point.offset = point.offset;
-        plan_point.through = std::move(through);
+        mark(plan_point, i);
+        plan_point.places = std::move(places);
         plan_point.branches = std::move(branches);
-        through.clear();
+        places.clear();
         branches.clear();
-        if (i + 1 == points.size()) {
-            plan_point.kind = PlanPointKind::end;
-        } else if (point.source->reverse()) {
-            plan_point.kind = PlanPointKind::reverse;
-        } else if (point.source->wait()) {
-            plan_point.kind = PlanPointKind::wait;
-            plan_point.wait = static_cast<float>(point.source->wait_seconds());
-        }
         plan.points.push_back(std::move(plan_point));
     }
-    // The start direction: the one that reaches the first point.
-    std::optional<double> forward_length, backward_length;
-    for (const bool forward : {true, false}) {
-        TrackLocation from = plan.start;
-        from.forward = forward;
-        if (const auto way = find_way(network, from, plan.points.front().node, plan.points.front().offset, plan.points.front())) {
-            (forward ? forward_length : backward_length) = way->length;
-        }
-    }
-    if (!forward_length && !backward_length) return fail("the path's first leg does not connect");
-    plan.start.forward = forward_length && (!backward_length || *forward_length <= *backward_length);
+    if (!turn_out(plan, nullptr)) return fail(misfit);
+    const auto route = build_route(network, plan);
+    if (!route.ok()) return fail(misfit);
+    double length = 0.0;
+    for (const auto& leg : route.legs) length += leg.length();
+    if ((lost + route.missed) * 4 > junctions || length > straight * 2.0 + 500.0)
+        return fail(misfit + " (" + std::to_string(lost + route.missed) + " of its " + std::to_string(junctions)
+                    + " places are off the way over the track there is)");
     return plan;
 }
 

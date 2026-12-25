@@ -1763,6 +1763,7 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
                             auto& point = plan_.points[j.point];
                             point.branches[n] = static_cast<std::uint32_t>((j.branch + 1) % (std::max<std::size_t>)(node->branch_count(), 1));
                             point.through.clear();
+                            point.places.clear();
                             apply_plan(trains);
                         }
                     }

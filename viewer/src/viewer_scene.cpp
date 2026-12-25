@@ -289,6 +289,12 @@ public:
     void modify_velocity(const ActivityTrainId train, const float speed, const float acceleration, const float deceleration) override {
         trains_.activity_modify_velocity({train.service, train.train}, speed, acceleration, deceleration);
     }
+    void ignore_signals(const ActivityTrainId train, const bool on) override {
+        trains_.activity_ignore({train.service, train.train}, on, std::nullopt);
+    }
+    void ignore_speed_limits(const ActivityTrainId train, const bool on) override {
+        trains_.activity_ignore({train.service, train.train}, std::nullopt, on);
+    }
     void wait_here(const ActivityTrainId train, const double time) override {
         trains_.activity_wait_here({train.service, train.train}, time);
     }
@@ -649,7 +655,7 @@ public:
             // Signals beyond a routed train's reserved way stay at danger.
             if (signals_) {
                 signals_->set_authority([dispatcher = &train_->dispatcher()](const simulation::Train& train) {
-                    return dispatcher->authority_ahead(train.id());
+                    return dispatcher->reserved_way(train.id());
                 });
                 // The keyboard-driven train is the player's (RTS type 1).
                 signals_->set_player([trains = train_.get()](const simulation::Train& train) { return trains->is_player(train.id()); });

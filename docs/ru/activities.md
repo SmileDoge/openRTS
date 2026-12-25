@@ -113,7 +113,7 @@
 | `PlayerBoardsTrain ( Area )` | игрок в кабине поезда (`CABIN`, `INTERIOR`, `SALON`; `EXTERIOR` пока нет) |
 | `ReachLocation ( Location Radius ReachWith SpeedNotAbove SpeedNotBelow )` | `ReachWith` (activity.pdf; читается и `Reach`): `WAGON_ANY` (по умолчанию), `WAGON_ALL`, `WAGON_FRONT`, `WAGON_BACK`, `WAGON_PLAYER` / `PLAYER_POSITION` (вагон игрока); вагон в радиусе, если в нём любая его часть, от сцепки до сцепки (точки у светофоров — место светофора на пути: кабина, заехавшая за него свесом, его проехала); скорости в м/с |
 | `CoupleCars ( ConjTrainID )` | поезд события и этот сцепились |
-| `ReachReversePoint ( PointID )` | поезд дошёл до точки реверса `PointID` своего пути (с 0; путь от `AssignService` считается заново): встал в конце отрезка и перешёл на следующий |
+| `ReachReversePoint ( PointID )` | поезд дошёл до точки реверса `PointID` своего пути (с 0; путь от `AssignService` считается заново): весь поезд стоит на том пути, где лежит точка, в любом его месте, как берёт точки реверса игрока RTS (`paths.md`, «Бронирование»; до 2026-12-25 — в 30 м от точки), и переходит на следующий отрезок |
 | `WagonState` | см. ниже |
 | `OnActivationLevel ( WhenAbove ( a ) WhenBelow ( b ) )` | при смене его уровня (`SetActivationLevel`, `IncreaseActivationLevel`) выше `a` или ниже `b` (провалы экзаменов: событие с уровнем 0, которому ставят 1) |
 | `ReachVelocity ( SpeedNotAbove ( v1 ) SpeedNotBelow ( v2 ) )` | скорость поезда не выше `v1` (0 — стоит; допуск 0,01 м/с) или выше `v2` |
@@ -183,7 +183,10 @@ STATIC )`; часть с `MainWagon` сохраняет номер поезда,
 `SERIAL` выпускает их по их времени), `SetSpeedLimit ( v )` (м/с до
 следующего, неположительное — снять: DLL ведомого поезда и панель
 скорости берут его под ограничением пути, трафик держится под ним;
-переходит с поездом при `AssignService`), `SuccessfullyCompleteActivity`,
+переходит с поездом при `AssignService`), `StartIgnoringSignals ( NORMAL )` /
+`StopIgnoringSignals` и `StartIgnoringSpeedLimits` /
+`StopIgnoringSpeedLimits` (трафик, 2026-12-25; `docs/ru/traffic.md`),
+`SuccessfullyCompleteActivity`,
 `ActivityFailed`. `TrainID` исхода называет его поезд (по умолчанию поезд
 события).
 

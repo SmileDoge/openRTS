@@ -81,7 +81,7 @@ public:
     [[nodiscard]] simulation::SignalSystem* system() noexcept { return system_.get(); }
     // Movement authority of the trains (their reserved way); passed on to
     // the signal system once it is loaded.
-    void set_authority(std::function<std::optional<double>(const simulation::Train&)> authority);
+    void set_authority(std::function<std::optional<simulation::ReservedWay>(const simulation::Train&)> authority);
     // The player's train: signals ahead of both its ends (SignalSystem::set_player).
     void set_player(std::function<bool(const simulation::Train&)> is_player);
     // Signal names from the route database (RTS Ctrl+F7): within 150 m of
@@ -153,7 +153,7 @@ private:
     std::size_t passes_ = 0, passes_at_danger_ = 0;
     std::string last_pass_;
     std::string status_ = "loading signals...";
-    std::function<std::optional<double>(const simulation::Train&)> authority_;
+    std::function<std::optional<simulation::ReservedWay>(const simulation::Train&)> authority_;
     std::function<bool(const simulation::Train&)> player_;
     struct Name {
         formats::RoutePosition position;

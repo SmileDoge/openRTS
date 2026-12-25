@@ -110,6 +110,10 @@ public:
     // ModifyVelocity: the train's maximum speed (m/s) and its rates (m/s^2);
     // not positive leaves one as it is.
     virtual void modify_velocity(ActivityTrainId /*train*/, float /*speed*/, float /*acceleration*/, float /*deceleration*/) {}
+    // Start / StopIgnoringSignals ( NORMAL ), Start / StopIgnoringSpeedLimits:
+    // what a traffic train keeps to from now on.
+    virtual void ignore_signals(ActivityTrainId /*train*/, bool /*on*/) {}
+    virtual void ignore_speed_limits(ActivityTrainId /*train*/, bool /*on*/) {}
     // WaitHere: a traffic train stands for `time` s (not positive: till told otherwise).
     virtual void wait_here(ActivityTrainId /*train*/, double /*time*/) {}
 };

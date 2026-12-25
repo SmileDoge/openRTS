@@ -159,7 +159,7 @@ std::string SignalView::head_name(const std::uint32_t head) const {
     return it == item_names_.end() ? std::string{} : it->second;
 }
 
-void SignalView::set_authority(std::function<std::optional<double>(const simulation::Train&)> authority) {
+void SignalView::set_authority(std::function<std::optional<simulation::ReservedWay>(const simulation::Train&)> authority) {
     authority_ = std::move(authority);
     if (system_) system_->set_authority(authority_);
 }

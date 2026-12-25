@@ -15,6 +15,7 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/signal_script.hpp>
 #include <openrts/simulation/track_network.hpp>
+#include <openrts/simulation/train_route.hpp>
 
 // The signals of a route as RTS runs them (docs/reverse/signals.md, plan in
 // docs/signals.md): compiled scripts on a register VM, block_state and
@@ -250,11 +251,13 @@ public:
     [[nodiscard]] std::vector<SignalPass> take_passes();
     [[nodiscard]] const SignalStats& stats() const noexcept { return stats_; }
     [[nodiscard]] const std::vector<std::string>& messages() const noexcept { return messages_; }
-    // Movement authority: metres ahead of a train's leading end reserved for
-    // it (its path's reserved junctions, simulation::Dispatcher). Heads
-    // beyond it run with `enabled` 0 (RTS 0x508520: beyond the train's path
-    // or reservation end). No value: unlimited (a train without a path).
-    void set_authority(std::function<std::optional<double>(const Train&)> authority);
+    // Movement authority: the way reserved for a train on its path (its
+    // reserved junctions, simulation::Dispatcher). Heads beyond it, and
+    // those ahead of the end the path does not lead by, run with `enabled` 0
+    // (RTS 0x508520: beyond the train's path or reservation end). A train
+    // that does not run against its path looks along it, whichever end it
+    // last moved by. No value: unlimited (a train without a path).
+    void set_authority(std::function<std::optional<ReservedWay>(const Train&)> authority);
     // The player's train (RTS train types 1 and 4). RTS runs the signals
     // ahead of both its ends every step, whichever way it moves or when it
     // stands (0x508520: the front pass and the rear pass). Other trains: the
