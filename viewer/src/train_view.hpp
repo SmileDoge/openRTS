@@ -83,6 +83,7 @@
 #include "legacy_cab.hpp"
 #include "particle_effects.hpp"
 #include "profile_strip.hpp"
+#include "saved_traffic.hpp"
 #include "savpe_maker.hpp"
 #include "savpe_voice.hpp"
 #include <openrts/simulation/savpe_panel.hpp>
@@ -1468,10 +1469,8 @@ private:
         std::string path;   // a route path's file it followed (else its service's)
         std::size_t leg{}, mark{};
         bool has_route = false;
-        bool scenario_traffic = false, remove_at_end = true, force_removal = false;
-        std::optional<std::int32_t> remove_time;
-        double wait_here = 0.0;
-        float wait_left = -1.0f;
+        ScenarioTraffic scenario;
+        std::optional<std::string> speeds; // the scenario's as they stood (saved_traffic.hpp)
         // Cargo loaded at pickups, by car (cargo_view.hpp).
         std::vector<std::pair<std::size_t, simulation::CarLoad>> cargo;
         std::vector<std::pair<std::size_t, std::string>> destinations; // by car: CarWorks::line
@@ -1619,6 +1618,7 @@ private:
     [[nodiscard]] std::vector<simulation::RouteBlock> activity_blocks(const formats::ActivityService& service, ActivityId train,
                                                                       const simulation::TrainRoute& route) const;
     void start_traffic(TrafficPlan& plan);
+    [[nodiscard]] simulation::TrafficSettings scenario_traffic_settings(const formats::ActivityTrain& train) const;
     // Once a frame: traffic due starts, block points release by their
     // times and trains, traffic at its end (or remove time) goes.
     void update_traffic();

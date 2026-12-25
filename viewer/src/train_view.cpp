@@ -4900,9 +4900,7 @@ std::string TrainView::save_situation(const std::string& name) const {
         if (!front) continue;
         output << "\n[train]\nname=" << unit.name << "\nrole=" << role_key(unit.role) << "\nfront=" << front->node() << ' '
                << std::setprecision(17) << front->offset() << ' ' << (front->forward() ? 1 : 0) << '\n';
-        if (!unit.tuning.empty())
-            output << "traffic=" << unit.tuning.max_speed << ' ' << unit.tuning.acceleration << ' ' << unit.tuning.deceleration << ' '
-                << (unit.tuning.stop_at_platforms ? 1 : 0) << ' ' << unit.tuning.platform_wait << ' ' << (unit.tuning.couple ? 1 : 0) << '\n';
+        if (!unit.tuning.empty()) output << "traffic=" << tuning_line(unit.tuning) << '\n';
         const auto& states = unit.train->cars();
         for (std::size_t k = 0; k < unit.cars.size(); ++k) {
             const auto& car = unit.cars[k];
@@ -4983,9 +4981,7 @@ std::string TrainView::save_game() const {
         if (!front) continue;
         out << "[train]\nname=" << unit.name << "\nrole=" << role_key(unit.role) << "\nfront=" << front->node() << ' ' << front->offset()
             << ' ' << (front->forward() ? 1 : 0) << '\n';
-        if (!unit.tuning.empty())
-            out << "traffic=" << unit.tuning.max_speed << ' ' << unit.tuning.acceleration << ' ' << unit.tuning.deceleration << ' '
-                << (unit.tuning.stop_at_platforms ? 1 : 0) << ' ' << unit.tuning.platform_wait << ' ' << (unit.tuning.couple ? 1 : 0) << '\n';
+        if (!unit.tuning.empty()) out << "traffic=" << tuning_line(unit.tuning) << '\n';
         const auto& states = unit.train->cars();
         for (std::size_t k = 0; k < unit.cars.size(); ++k) {
             const auto& car = unit.cars[k];
@@ -5010,9 +5006,11 @@ std::string TrainView::save_game() const {
         for (std::size_t k = 0; k < unit.cars.size(); ++k)
             if (const auto line = car_works_.line(unit.cars[k].key); !line.empty()) out << "destination=" << k << ' ' << line << '\n';
         if (unit.activity_id) out << "service=" << unit.activity_id->first << ' ' << unit.activity_id->second << '\n';
-        out << "traffic=" << (unit.scenario_traffic ? 1 : 0) << ' ' << (unit.remove_at_end ? 1 : 0) << ' ' << (unit.force_removal ? 1 : 0)
-            << ' ' << (unit.remove_time ? std::to_string(*unit.remove_time) : std::string("-")) << ' ' << unit.wait_here << ' '
-            << unit.wait_left << '\n';
+        out << "scenario="
+            << scenario_line({.traffic = unit.scenario_traffic, .remove_at_end = unit.remove_at_end, .force_removal = unit.force_removal,
+                              .remove_time = unit.remove_time, .wait_here = unit.wait_here, .wait_left = unit.wait_left})
+            << '\n';
+        if (unit.traffic_settings) out << "speeds=" << speeds_line(*unit.traffic_settings) << '\n';
         const auto id = unit.train->id();
         if (const auto* progress = dispatcher_->progress(id); progress && dispatcher_->route(id)) {
             const auto path = route_path_of_.find(id);
@@ -5049,6 +5047,8 @@ std::string TrainView::save_game() const {
         for (std::size_t i = 0; i < traffic_plans_.size(); ++i)
             out << "plan=" << i << ' ' << (traffic_plans_[i].started ? 1 : 0) << ' ' << (traffic_plans_[i].waiting ? 1 : 0) << '\n';
         for (const auto service : services_held_) out << "held=" << service << '\n';
+        for (const auto& [train, limit] : activity_speed_limits_)
+            out << "limit=" << train.first << ' ' << train.second << ' ' << limit << '\n';
         for (std::size_t i = 0; i < activity_block_list_.size(); ++i) {
             const auto& block = activity_block_list_[i];
             const auto key = block_key(block.service, block.point->id);
@@ -5063,6 +5063,7 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
     std::vector<SavedTrain> extras;
     std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> dlls;
     std::set<std::uint32_t> held;
+    std::map<ActivityId, float> limits;
     bool in_cab = false;
     std::optional<std::pair<std::size_t, Engineer::Spot>> engineer_spot;
     std::optional<std::uint32_t> savpe_train;
@@ -5120,6 +5121,10 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
             } else if (key == "held") {
                 std::uint32_t service{};
                 if (fields >> service) held.insert(service);
+            } else if (key == "limit") {
+                std::uint32_t service{}, number{};
+                float limit{};
+                if (fields >> service >> number >> limit) limits[{service, number}] = limit;
             } else if (key == "block") {
                 std::size_t i{};
                 int released = 0, enabled = 1;
@@ -5138,16 +5143,8 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
             train.name = value;
         } else if (key == "role") {
             train.role = value == "driven" ? Role::driven : value == "ai" ? Role::ai : Role::standing;
-        } else if (key == "traffic") {
-            std::istringstream fields(value);
-            fields >> train.tuning.max_speed >> train.tuning.acceleration >> train.tuning.deceleration;
-            int stops = 0;
-            if (fields >> stops) {
-                train.tuning.stop_at_platforms = stops != 0;
-                fields >> train.tuning.platform_wait;
-                int couples = 0;
-                if (fields >> couples) train.tuning.couple = couples != 0;
-            }
+        } else if (read_traffic(key, value, !train.cars.empty(), train.tuning, extra.scenario, extra.speeds)) {
+            continue;
         } else if (key == "front") {
             std::istringstream fields(value);
             simulation::TrackLocation where;
@@ -5199,15 +5196,6 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
             std::istringstream fields(value);
             std::uint32_t service{}, number{};
             if (fields >> service >> number) train.activity_id = std::pair{service, number};
-        } else if (key == "traffic") {
-            std::istringstream fields(value);
-            int scenario = 0, remove = 1, force = 0;
-            std::string remove_time;
-            fields >> scenario >> remove >> force >> remove_time >> extra.wait_here >> extra.wait_left;
-            extra.scenario_traffic = scenario != 0;
-            extra.remove_at_end = remove != 0;
-            extra.force_removal = force != 0;
-            if (!remove_time.empty() && remove_time != "-") extra.remove_time = std::atoi(remove_time.c_str());
         } else if (key == "route") {
             std::istringstream fields(value);
             if (fields >> extra.leg >> extra.mark) extra.has_route = true;
@@ -5247,7 +5235,10 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
     pending_dll_tries_ = 0;
     pending_engineer_in_cab_ = in_cab;
     pending_engineer_spot_ = in_cab ? engineer_spot : std::nullopt;
-    if (activity_) services_held_ = std::move(held);
+    if (activity_) {
+        services_held_ = std::move(held);
+        activity_speed_limits_ = std::move(limits);
+    }
     request_trains(std::move(trains), tr("saved game"));
     // The САВПЭ's train as saved: its timetable from the user's folder (none
     // saved: none taken, as the game it came from).
@@ -5839,12 +5830,26 @@ void TrainView::apply_saved_game() {
         const auto it = std::find_if(pending_game_.begin(), pending_game_.end(), [&](const SavedTrain& s) { return s.first_key == key; });
         if (it == pending_game_.end()) continue;
         const auto& saved = *it;
-        unit.scenario_traffic = saved.scenario_traffic;
-        unit.remove_at_end = saved.remove_at_end;
-        unit.force_removal = saved.force_removal;
-        unit.remove_time = saved.remove_time;
-        unit.wait_here = saved.wait_here;
-        unit.wait_left = saved.wait_left;
+        unit.scenario_traffic = saved.scenario.traffic;
+        unit.remove_at_end = saved.scenario.remove_at_end;
+        unit.force_removal = saved.scenario.force_removal;
+        unit.remove_time = saved.scenario.remove_time;
+        unit.wait_here = saved.scenario.wait_here;
+        unit.wait_left = saved.scenario.wait_left;
+        // Its speeds: the scenario's, over them what its events made of them.
+        if (unit.role == Role::ai) {
+            std::optional<simulation::TrafficSettings> settings;
+            const auto* service = saved.scenario.traffic && unit.activity_id && activity_ ? activity_->service(unit.activity_id->first) : nullptr;
+            if (const auto* train = service ? service->train(unit.activity_id->second) : nullptr) settings = scenario_traffic_settings(*train);
+            if (saved.speeds) {
+                if (!settings) settings = simulation::default_traffic_settings(*unit.train, limits_->route_limit());
+                (void)read_speeds(*saved.speeds, *settings);
+            }
+            if (settings) {
+                unit.traffic_settings = std::move(settings);
+                attach_role(unit);
+            }
+        }
         const auto id = unit.train->id();
         if (saved.has_route) {
             std::string error;
@@ -5918,15 +5923,7 @@ std::string TrainView::load_situation(const std::filesystem::path& file) {
         } else if (key == "role") {
             train.role = value == "driven" ? Role::driven : value == "ai" ? Role::ai : Role::standing;
         } else if (key == "traffic") {
-            std::istringstream fields(value);
-            fields >> train.tuning.max_speed >> train.tuning.acceleration >> train.tuning.deceleration;
-            int stops = 0;
-            if (fields >> stops) {
-                train.tuning.stop_at_platforms = stops != 0;
-                fields >> train.tuning.platform_wait;
-                int couples = 0;
-                if (fields >> couples) train.tuning.couple = couples != 0;
-            }
+            read_tuning(value, train.tuning);
         } else if (key == "front") {
             std::istringstream fields(value);
             simulation::TrackLocation where;
@@ -6985,6 +6982,23 @@ bool TrainView::traffic_place_taken(const simulation::Train& train) const {
     return false;
 }
 
+simulation::TrafficSettings TrainView::scenario_traffic_settings(const formats::ActivityTrain& train) const {
+    simulation::TrafficSettings settings;
+    settings.max_speed = train.max_speed.value_or(0.0f);
+    settings.acceleration = train.acceleration.value_or(0.0f);
+    settings.deceleration = train.deceleration.value_or(0.0f);
+    settings.efficiency = train.efficiency;
+    settings.finish_speed = train.finish_speed;
+    settings.route_limit = limits_->route_limit();
+    settings.ignore_signals = train.flag("IGNORE_SIGNALS");
+    settings.ignore_speed_limits = train.flag("IGNORE_SPEED_LIMITS");
+    if (activity_ && activity_->traffic_limits) {
+        settings.curve_limits.clear();
+        for (const auto& limit : *activity_->traffic_limits) settings.curve_limits.push_back({.radius = limit.radius, .speed = limit.speed});
+    }
+    return settings;
+}
+
 // RTS 0x4EF740 for a scenario's traffic train: its consist at its path's
 // start (TrainStartOffset further on), its speeds and rates from the
 // scenario (without a positive maximum speed and acceleration RTS does not
@@ -6997,19 +7011,7 @@ void TrainView::start_traffic(TrafficPlan& plan) {
     const auto fail = [&](const std::string& why) {
         std::cout << trf("activity: traffic %s (%s): %s", service->name.c_str(), train->consist.c_str(), why.c_str()) << std::endl;
     };
-    simulation::TrafficSettings settings;
-    settings.max_speed = train->max_speed.value_or(0.0f);
-    settings.acceleration = train->acceleration.value_or(0.0f);
-    settings.deceleration = train->deceleration.value_or(0.0f);
-    settings.efficiency = train->efficiency;
-    settings.finish_speed = train->finish_speed;
-    settings.route_limit = limits_->route_limit();
-    settings.ignore_signals = train->flag("IGNORE_SIGNALS");
-    settings.ignore_speed_limits = train->flag("IGNORE_SPEED_LIMITS");
-    if (activity_->traffic_limits) {
-        settings.curve_limits.clear();
-        for (const auto& limit : *activity_->traffic_limits) settings.curve_limits.push_back({.radius = limit.radius, .speed = limit.speed});
-    }
+    const auto settings = scenario_traffic_settings(*train);
     if (const auto problem = settings.problem(); !problem.empty()) return fail(problem);
     const auto* path = find_activity_path(service->path);
     if (!path) return fail(trf("no path %s", service->path.c_str()));

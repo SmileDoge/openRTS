@@ -32,6 +32,7 @@ add_library(openrts_viewer_core STATIC
     src/savpe_maker.cpp
     src/savpe_voice.cpp
     src/train_view.cpp
+    src/saved_traffic.cpp
     src/shell_open.cpp
     src/train_extra_sounds.cpp
     src/pantograph_arcs.cpp

@@ -37,7 +37,8 @@ and starts it again from there, as RTS's save and Load did (RTS saves on F2,
     and the air flowing between the cars; the controllers' handles, valves
     and compressor governors;
   - its path and place on it (the leg and the next mark), a scenario
-    train's service, its remove and waiting times;
+    train's service, its remove and waiting times (`scenario=`) and its
+    speeds as the scenario's events left them (`speeds=`; 2026-12-25);
   - its cars' cargo and where they go to be loaded or unloaded
     (`cargo.md`);
   - the DLLs' state by car key (`LegacyConsist::save_state`, RTS's
@@ -49,6 +50,7 @@ and starts it again from there, as RTS's save and Load did (RTS saves on F2,
   (enabled, level, timers, the wagon states last seen), the scripts
   waiting, the services in play, the cars tracked, the journal, the
   messages open; the traffic started or given up, the services held, the
+  scenario's speed limits of single trains (`limit=`), the
   block points (TrainView's `[scenario]` part).
 
 ## How it is put back
