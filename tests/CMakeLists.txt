@@ -1157,6 +1157,12 @@ openrts_configure_target(openrts_power_throttling_test)
 target_link_libraries(openrts_power_throttling_test PRIVATE openrts_platform)
 add_test(NAME openrts.power_throttling COMMAND openrts_power_throttling_test)
 
+# The frames going on while Windows holds a window (platform/src/event_pump.cpp).
+add_executable(openrts_event_pump_test event_pump_test.cpp)
+openrts_configure_target(openrts_event_pump_test)
+target_link_libraries(openrts_event_pump_test PRIVATE openrts_platform)
+add_test(NAME openrts.event_pump COMMAND openrts_event_pump_test)
+
 # The gamepad as the keyboard and the mouse (viewer/src/gamepad.cpp).
 add_executable(openrts_gamepad_test gamepad_test.cpp)
 openrts_configure_target(openrts_gamepad_test)

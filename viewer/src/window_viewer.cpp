@@ -120,6 +120,7 @@
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/formats/png_file.hpp>
+#include <openrts/platform/event_pump.hpp>
 
 namespace openrts::viewer {
 namespace {
@@ -4601,6 +4602,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     }
     const Window window(placement.width, placement.height, options.title.c_str());
     if (!window.get()) return exit_code::window_failed;
+    // The window's messages: dragged or sized, it does not stop the frames.
+    platform::EventPump events(glfwGetWin32Window(window.get()));
     if (capture) glfwSetWindowPos(window.get(), -20000, -20000);
     std::optional<PlacementKeeper> placement_keeper;
     if (!capture) placement_keeper.emplace(placement_key, placement);
@@ -4701,7 +4704,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     const std::string startup_picture = scene.loading().picture;
     const auto startup_frame = [&](const char* stage) {
         hang_watch.beat(stage, 120);
-        glfwPollEvents();
+        events.poll(glfwPollEvents);
         int width = 0, height = 0;
         glfwGetFramebufferSize(window.get(), &width, &height);
         if (width <= 0 || height <= 0) return;
@@ -5548,7 +5551,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         update_cursor_capture(window.get(), input);
         center_locked_cursor(window.get(), input);
         panel.mouse_locked = input.locked;
-        glfwPollEvents();
+        events.poll(glfwPollEvents);
         input.skip_motion = false;
         const double now = glfwGetTime();
         pad_frame(window.get(), game_pad, input, now);
