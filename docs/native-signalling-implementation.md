@@ -1085,7 +1085,7 @@ numbers if a big line asks for it.
 | 74 | `sig_trains` | s→c | a real route's line: its trains, whose they are and where; then what each is made of (length, mass, vehicles, axles, locomotive: for the train's card) |
 | 75 | `sig_train_number` | c→s | a ДНЦ's console: a train's number |
 | 76 | `sig_mark` | s→c | a mark of the train graph: new, changed or taken off |
-| 77 | `sig_mark_ask` | c→s | a text mark to put (id 0), or a mark to take off |
+| 77 | `sig_mark_ask` | c→s | a mark to put (id 0), to end now (its id) or to take off (its id, `removed`) |
 
 A console of an older build leaves the messages it does not know (76
 here), a server of an older build leaves 77 with a line in its journal.
@@ -1101,8 +1101,14 @@ level 1. Level 1: the first nine aspects and the reasons up to
 `stretch_one_way`. Level 2 (rules 7): the yellow flashing, the aspects
 with the lunar white, the reason `invitation_wrong_track`. Level 3
 (rules 8): the reason `invitation_no_block`. Level 4 (rules 11): a
-route instance's `source`, who asked a route that waits in the queue;
-the state's words are all of level 4 (`state_level`), so a console of
+route instance's `source`, who asked a route that waits in the queue.
+Level 5: the graph's marks of the ДНЦ (possessions, warnings) and a
+train's marks by hand; a console of an older level is not sent them and
+its graph is without them, the journal's lines about them come to it as
+any other. The server says its own level in `sig_seated` (`level`; a
+server that does not say it is of level 4), and a console offers its
+dispatcher nothing an older server has no words for.
+The state's words are all of level 4 (`state_level`), so a console of
 level 2 or 3 gets the state as it is but for those words: the routes
 without their source. To a console
 of an older level the server writes the nearest of what that console
@@ -2024,6 +2030,78 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     as it runs; the dispatchers' words are not in a recording nor in a
     snapshot (they live as long as the server's line does). The legend
     has the three signs.
+
+    **Possessions («окна») and warnings** (built 2026-12-25; the same
+    `GraphMark`, kinds `possession` and `warning`; who may and what is
+    refused: `signalling/graph_marks.hpp`; the form, the list and the
+    cards: `dispatch/src/graph_forms.cpp`). A ДНЦ puts them for his part
+    of the line, the ДСП see them:
+    - **a possession** is on a track of a stretch or on a station's tracks
+      (one, several, none named: the whole station), from a time to a
+      time, with his words. It is drawn as the dispatcher among the
+      testers settled it (sheet 25, above): a dashed parallelogram on a
+      stretch, «\» for the odd track and «/» for the even one (the
+      parity is its name's, I, III and II, IV; of another name, the way it
+      runs), a rectangle over the works' tracks of an opened station
+      (tracks side by side under one), a bar along a folded one's axis;
+    - **a warning** of a speed restriction («предупреждение») is on the
+      same places: from a kilometre and picket to another, the speed, from
+      a time to a time or until it is ended («до отмены»), the reason. On
+      the graph it is an amber band over its kilometres and its time, with
+      a plate of its track and speed («I · 40») where it begins on the
+      screen; on a station, along the axis or over the tracks it names. (No
+      sheet has it: the look is ours, and open.) The kilometres are the
+      line's own, counted along it from its first station, as the
+      station's plate says them: not a route's kilometre posts;
+    - **putting one.** «„Окна“, предупреждения» in the tools' row opens
+      their list, those that go on and are to come first, each with its
+      state («идёт, ещё 25 мин»); there a ДНЦ has «Новое „окно“…» and
+      «Новое предупреждение…», and «Закончить» and «Снять» in each row.
+      With «Правка мышью» on a click on the graph offers them at that
+      point beside the words of a mark: the form opens with the place, the
+      track and the time filled in. The form takes a time as it is typed
+      («12:40», «1240»), the nearest such moment to «сейчас», an end past
+      midnight as the next day's; it says what is missing and puts nothing
+      the server would refuse. Two tracks of a stretch ticked are two marks;
+    - **the card** (a click on it): the place, the time and the state, the
+      words, who put it and when. A ДНЦ ends one that goes on
+      («Закончить сейчас»: it ends at this moment, the card keeps the end
+      it had) or takes it off the graph;
+    - **a train's card** says the warnings on its way: those of the
+      stretch it is on that its tail has not passed, then those of the
+      stations and of the tracks that run its way now, as far as its
+      plan goes. The nearest is a line over the card's tabs, all of them
+      are in the tab «Предупреждения: N»; in the «Объект» panel each has a
+      row. Nothing is sent to the driver in the game (messages 41 and 42
+      are their own stage);
+    - **who may**: a ДНЦ at a station of his sections and on a stretch one
+      end of which is his (as his consents on a stretch); the same ДНЦ
+      ends them and takes them off. A ДСП's ask is refused with a line in
+      his messages. Each goes into the journal of every console: put,
+      ended, taken off, by whom;
+    - **they are the graph's alone**: a possession closes no track for
+      routes and a warning changes nothing in the interlocking; no
+      recording and no snapshot has them, a recording replays the same.
+
+    **A train's marks by hand** (built 2026-12-25; kind `hand`). Where the
+    automaton did not mark a train's arrival, departure or passing at a
+    station (a train the trackers lost, one that stood there before the
+    server began), the station's ДСП or the ДНЦ marks it: «Отметка
+    поезда…» in the tools' row, or a click with «Правка мышью» on. The
+    form asks for the train, what it was, the station, the track (it may
+    be left out) and the time, not later than «сейчас». The server refuses
+    where the automatic mark of the same visit is there already, an
+    arrival after the departure, a shunting unit, another's station. The
+    train's thread goes through the mark, a ring stands on it (a train
+    lost on a stretch goes on from there to the mark); its card
+    says who put it and when. In the train's card the last operation's
+    source is «автомат» or «вручную (ДСП станции Берёзово (Иванов), 12:44)»; its
+    schedule has a column «Отметка» with the source of each station's times
+    («автомат», «вручную»), and the note says who and when. **Put again, the last one stands**
+    («Изменить…» in its card), both edits are in the journal with who made
+    them. When the automatic mark of that visit comes after all, it takes
+    the place of the one by hand and the journal says so. Nothing in the
+    interlocking knows of these marks: a recording has none of them.
 
     **Late consoles.** The server keeps what the trains did (up to 60 000
     events) and the marks that stand: a console that takes its seat later,
@@ -5227,7 +5305,9 @@ forecast alarms with proposals (28); (e) notices to drivers with "accepted"
 a ДСП as to the ДНЦ, the whole line (open choice 15). The executed graph
 marks itself; a mark by hand, by any ДСП or ДНЦ, only as an exception where
 the automatic one did not come; each mark keeps its source, «автомат» or
-«вручную» (who and when), shown in the train card (29) and the journal.
+«вручную» (who and when), shown in the train card (29) and the journal
+(the marks by hand, the possessions and the warnings are built, see the
+ГИД above; a ДСП marks at his own station).
 
 **Files.** New: `signalling/src/automation/*.cpp`, `server/src/train_plans.cpp`,
 `dispatch/src/train_graph_window.cpp`, `automation_window.cpp`.

@@ -117,14 +117,14 @@ constexpr const Names<5>& names_of(Role) { return role_names; }
 constexpr Names<5> outcome_names{"done", "queued", "waiting", "refused", "needs_confirmation"};
 constexpr Names<6> journal_names{"event", "command", "refusal", "alarm", "responsible", "bell"};
 constexpr Names<5> graph_names{"appeared", "arrived", "departed", "passed", "left"};
-constexpr Names<3> graph_mark_names{"text", "held", "overtime"};
+constexpr Names<6> graph_mark_names{"text", "held", "overtime", "possession", "warning", "hand"};
 constexpr Names<3> call_names{"none", "ringing", "talking"};
 constexpr Names<3> document_names{"sent", "delivered", "confirmed"};
 constexpr Names<9> voice_names{"join_channel", "leave_channel", "call", "call_all", "cancel", "answer", "decline", "hang_up", "talk"};
 constexpr const Names<5>& names_of(Outcome) { return outcome_names; }
 constexpr const Names<6>& names_of(JournalKind) { return journal_names; }
 constexpr const Names<5>& names_of(GraphEvent::Kind) { return graph_names; }
-constexpr const Names<3>& names_of(GraphMark::Kind) { return graph_mark_names; }
+constexpr const Names<6>& names_of(GraphMark::Kind) { return graph_mark_names; }
 constexpr const Names<3>& names_of(CallState) { return call_names; }
 constexpr const Names<3>& names_of(DocumentStatus) { return document_names; }
 constexpr const Names<9>& names_of(VoiceAction::Kind) { return voice_names; }
@@ -1000,6 +1000,12 @@ template <class Ar> void fields(Ar& ar, GraphMark& m) {
     ar("author", m.author);
     ar("written", m.written);
     ar("removed", m.removed);
+    ar("where", m.where);
+    ar("tracks", m.tracks);
+    ar("planned", m.planned);
+    ar("to_mm", m.to_mm);
+    ar("speed_kmh", m.speed_kmh);
+    ar("event", m.event, GraphEvent::Kind::passed);
 }
 template <class Ar> void fields(Ar& ar, VoiceParty& p) {
     ar("station", p.station);
@@ -1560,6 +1566,7 @@ std::string seated_text(const Seated& s, const Infrastructure& infra) {
         canon::put(v, "start_s", canon::number(static_cast<double>(s.start_s)));
         canon::put(v, "simulator", canon::boolean(s.simulator));
         canon::put(v, "voice", canon::boolean(s.voice));
+        canon::put(v, "level", canon::number(static_cast<double>(s.level)));
     }
     return core::json5::write(v);
 }
@@ -1580,6 +1587,8 @@ std::string seated_from(const std::string_view text, const Infrastructure& infra
     out.start_s = canon::integer(v.find("start_s"));
     out.simulator = canon::flag(v.find("simulator"));
     out.voice = canon::flag(v.find("voice"));
+    // A server that does not say it is of the builds before level 5.
+    out.level = static_cast<int>(std::clamp<std::int64_t>(canon::integer(v.find("level"), 4), 1, 1000));
     return c.error;
 }
 

@@ -18,6 +18,7 @@
 #include "graph_watch.hpp"
 
 #include <openrts/signalling/canonical.hpp>
+#include <openrts/signalling/graph_marks.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -361,6 +362,7 @@ struct Simulator::Impl {
     std::vector<GraphMark> mark_log;
     std::vector<GraphMark> marks;
     std::uint64_t next_mark = 1;
+    std::vector<JournalEntry> mark_notes; // the journal's lines about the marks, for the next step
 
     // The receiving tracks, by the way their trains run (bit 0: dir +1, bit 1: dir -1): where a
     // train route of reception ends, a track with a train signal at its far end. A timetable's
@@ -1840,7 +1842,8 @@ struct Simulator::Impl {
 
     void step() {
         out = {};
-        notes.clear();
+        notes = std::move(mark_notes);
+        mark_notes.clear();
         leaving.clear();
         const auto now = world.state().tick;
         std::uint32_t n = 0;
@@ -1933,67 +1936,26 @@ struct Simulator::Impl {
             graph_dropped += gone;
         }
         for (const auto& m : out.marks) keep(m);
+        // An automatic event that came after all: the mark by hand in its place goes.
+        if (!out.graph.empty() && std::any_of(marks.begin(), marks.end(), [](const GraphMark& m) { return m.kind == GraphMark::Kind::hand; }))
+            (void)written(automatic_came(book(), out.graph));
     }
 
-    [[nodiscard]] std::string mark(GraphMark m, const Actor& from, std::string author, const StationId seat) {
-        const auto& stations = in.stations;
-        // The station a mark is at or the nearest to it: whose ДНЦ may take it off.
-        const auto home = [&](const GraphMark& of) {
-            if (of.station != StationId::none) return of.station;
-            StationId best = StationId::none;
-            for (std::size_t i = 0; i < stations.size(); ++i)
-                if (best == StationId::none || std::abs(stations[i].at_mm - of.at_mm) < std::abs(stations[ix(best)].at_mm - of.at_mm))
-                    best = static_cast<StationId>(i);
-            return best;
-        };
-        if (m.removed) {
-            const auto it = std::find_if(marks.begin(), marks.end(), [&](const GraphMark& other) { return other.id == m.id; });
-            if (it == marks.end()) return {}; // taken off already
-            const bool author_s = it->kind == GraphMark::Kind::text && it->from.user == from.user && it->from.role == from.role;
-            const bool by_dnc = from.role == Role::dnc && from.answers_for(home(*it));
-            if (!author_s && !by_dnc && from.role != Role::admin && from.role != Role::server)
-                return tr("a mark on the graph is taken off by the one who wrote it or by the DNC");
-            GraphMark gone = *it;
-            gone.removed = true;
-            keep(gone);
-            return {};
+    // What a dispatcher asks of the graph (graph_marks.hpp): done at once, its line of the journal goes
+    // with the next step's.
+    [[nodiscard]] std::string mark(const GraphMark& m, const Actor& from, const std::string& author, const StationId seat) {
+        return written(ask_mark(book(), m, from, author, seat));
+    }
+
+    [[nodiscard]] GraphBook book() const { return {in, world.state(), marks, graph_log, start_s}; }
+
+    std::string written(MarkAnswer answer) {
+        for (auto& m : answer.written) {
+            if (m.id == 0) m.id = next_mark++;
+            keep(m);
         }
-        if (m.station != StationId::none && ix(m.station) >= stations.size()) return tr("a mark on the graph: no such station");
-        // The words: one line, no control characters, cut at a whole character.
-        std::string text;
-        for (const char c : m.text) text += static_cast<unsigned char>(c) < 0x20 || c == 0x7f ? ' ' : c;
-        while (!text.empty() && text.back() == ' ') text.pop_back();
-        text.erase(0, text.find_first_not_of(' ') == std::string::npos ? text.size() : text.find_first_not_of(' '));
-        {
-            std::size_t characters = 0, cut = 0;
-            while (cut < text.size() && characters < graph_mark_text_limit) {
-                ++cut;
-                while (cut < text.size() && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) ++cut;
-                ++characters;
-            }
-            text.resize(cut);
-        }
-        if (text.empty()) return tr("a mark on the graph has no text");
-        const auto texts = static_cast<std::size_t>(std::count_if(marks.begin(), marks.end(), [](const GraphMark& other) { return other.kind == GraphMark::Kind::text; }));
-        if (texts >= Simulator::text_marks_limit)
-            return trf("the graph has %d text marks already: take off those that are not needed", static_cast<int>(Simulator::text_marks_limit));
-        GraphMark made;
-        made.id = next_mark++;
-        made.kind = GraphMark::Kind::text;
-        made.tick = m.tick;
-        made.train = m.train;
-        made.number = m.number.substr(0, 16);
-        made.station = m.station;
-        made.track = m.station != StationId::none ? m.track.substr(0, 16) : std::string();
-        made.at_mm = m.station != StationId::none ? stations[ix(m.station)].at_mm : m.at_mm;
-        made.text = std::move(text);
-        made.from = from;
-        made.from.districts.clear(); // of a ДСП: his station, for «ДСП Берёзово» beside the mark
-        if (from.role == Role::dsp && seat != StationId::none) made.from.districts.push_back(seat);
-        made.author = std::move(author);
-        made.written = world.state().tick;
-        keep(made);
-        return {};
+        for (auto& e : answer.journal) mark_notes.push_back(std::move(e));
+        return std::move(answer.refused);
     }
 
     // --- The canonical form
@@ -2453,8 +2415,8 @@ const std::vector<GraphEvent>& Simulator::graph_log() const { return impl_->grap
 std::uint64_t Simulator::graph_dropped() const { return impl_->graph_dropped; }
 const std::vector<GraphMark>& Simulator::mark_log() const { return impl_->mark_log; }
 const std::vector<GraphMark>& Simulator::marks() const { return impl_->marks; }
-std::string Simulator::mark(GraphMark mark, const Actor& from, std::string author, const StationId seat) {
-    return impl_->mark(std::move(mark), from, std::move(author), seat);
+std::string Simulator::mark(const GraphMark& mark, const Actor& from, const std::string& author, const StationId seat) {
+    return impl_->mark(mark, from, author, seat);
 }
 
 void Simulator::set_outside() {

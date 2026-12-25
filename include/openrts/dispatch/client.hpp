@@ -98,6 +98,12 @@ struct Client {
     [[nodiscard]] const TrainFacts* facts_of(const std::string& number) const;
     // The trains told of now; what was told of the others is kept as their last.
     void tell(std::vector<TrainFacts> now);
+    // What the trains did, with the marks put by hand among it (graph_marks.hpp, with_hand_marks).
+    [[nodiscard]] const std::vector<signalling::GraphEvent>& events() const;
+
+private:
+    mutable std::vector<signalling::GraphEvent> merged_; // when there are such marks
+    mutable bool merged_stale_ = true;
 };
 
 // A train's card, the same wherever a console shows one (beside the pointer
@@ -117,6 +123,7 @@ struct TrainCard {
     std::string title;
     std::vector<std::pair<std::string, std::string>> rows;
     std::vector<ScheduleCells> schedule;
+    std::vector<std::string> sources; // a word a row of `schedule`: its times are the automaton's or put by hand
 };
 // `with_schedule`: false where the caller fills the block itself (train_schedule).
 [[nodiscard]] TrainCard train_card(const Client& client, const std::string& number, int kind_hint = -1, bool with_schedule = true);
@@ -127,13 +134,16 @@ struct TrainSheet {
     int kind = -1;     // as TrainMark::kind; -1: not known
     bool here = false; // on the line now
     std::string operation, station, time, track; // its latest operation at a station
+    std::string by_hand;                         // who put that operation by hand and when; empty: the automatic one
     std::string plan_time;                       // the normative graph's time of that operation
+    std::vector<std::array<std::string, 5>> warnings; // those on its way, the nearest first: the place, the pickets, the speed, the time, the reason
     std::optional<int> late_min;                 // its deviation from it, minutes
     std::string from, now, to;                   // the plan's first station, where it is, the plan's last
     std::string stretch_track;                   // on a stretch: its track
     bool told = false;                           // the server has told what the train is
     TrainFacts facts;
     std::vector<ScheduleCells> schedule;
+    std::vector<std::string> sources; // TrainCard::sources
 };
 [[nodiscard]] TrainSheet train_sheet(const Client& client, const std::string& number);
 [[nodiscard]] std::array<const char*, 9> schedule_titles();

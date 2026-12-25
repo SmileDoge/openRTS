@@ -210,12 +210,12 @@ public:
     [[nodiscard]] std::uint64_t graph_dropped() const;
     [[nodiscard]] const std::vector<GraphMark>& mark_log() const;
     [[nodiscard]] const std::vector<GraphMark>& marks() const;
-    static constexpr std::size_t text_marks_limit = 500;
-    // A console's text mark (id 0), or a mark taken off (its id, `removed`):
-    // done at once, whether the time runs or stands. A mark is taken off by
-    // its author, by a ДНЦ whose stations it is at, by the server. `seat`: a
-    // ДСП's station, written with the mark. The answer is why not (empty: done).
-    [[nodiscard]] std::string mark(GraphMark mark, const Actor& from, std::string author, StationId seat = StationId::none);
+    // A console's mark (id 0), one ended now (its id) or taken off (its id,
+    // `removed`): done at once, whether the time runs or stands; who may is
+    // graph_marks.hpp's. Its line of the journal comes with the next step.
+    // `seat`: a ДСП's station, written with the mark. The answer is why not
+    // (empty: done).
+    [[nodiscard]] std::string mark(const GraphMark& mark, const Actor& from, const std::string& author, StationId seat = StationId::none);
     // A real route's line (Line::route): the trains are not the simulator's.
     // From then on a step takes the field given (the extents, the switches'
     // faults and throws), moves no train of its own, keeps no input (there is

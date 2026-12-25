@@ -74,6 +74,7 @@ class GraphDesk {
 public:
     explicit GraphDesk(Client& client);
     void draw(const Fonts& fonts, double time);
+    [[nodiscard]] const GraphView& view() const { return view_; } // as it was drawn last
     std::string selected_train; // chosen on the graph
     // The mark last clicked: its card in full (the words, who wrote them and when), and a number that
     // grows with each click: the host shows the card in the «Объект» panel, where it stays. Or a
@@ -94,6 +95,17 @@ public:
     //   graph.height:<scale>                           «Высота»: 1 every station in the window, 1.5-6 scrolled
     //   graph.scroll:<0..1>                            where the stations are scrolled to
     //   graph.select:station:<name>                    a station's plate beside the graph clicked: its card
+    //   graph.open:<station>, graph.fold:<station>     a station opened into its tracks and folded back
+    // and of the possessions (a place is a station's name or a stretch's; its tracks by commas):
+    //   graph.window.put:<HH:MM>|<HH:MM>|<place>|<tracks>|<words>   a possession put
+    //   graph.window.ask:<HH:MM>|<place>|<track>       its form, that point clicked
+    //   graph.warning.put:<HH:MM>|<HH:MM>|<place>|<tracks>|<km>.<pk>|<km>.<pk>|<speed>|<words>
+    //                                                  a warning (no second time: until it is ended)
+    //   graph.warning.ask:<HH:MM>|<place>|<track>      its form
+    //   graph.hand.put:<HH:MM>|<station>|<track>|<train>|<arrived, departed or passed>   a train's mark by hand
+    //   graph.hand.ask:<the same>                      its form
+    //   graph.mark.end:<n>                             the n-th mark is ended now
+    //   graph.works                                    the list of the possessions and the warnings
     void perform(const std::string& action);
 
 private:
@@ -104,7 +116,59 @@ private:
     void show_station(const std::string& name);
     void draw_sheet(const Fonts& fonts);
     [[nodiscard]] std::string mark_card(const signalling::GraphMark& mark) const;
+    [[nodiscard]] std::string mark_who(const signalling::GraphMark& mark) const;
     [[nodiscard]] bool may_take(const signalling::GraphMark& mark) const;
+    void open_mark(std::uint64_t id);
+
+    // graph_forms.cpp: the possessions, their form and their list.
+    struct Place { // a place of the line as the form offers it: a station, or a stretch between two
+        std::string name;
+        signalling::StationId station = signalling::StationId::none;
+        signalling::ObjectRef where;
+        std::vector<std::string> tracks;
+    };
+    struct Form {
+        signalling::GraphMark::Kind kind = signalling::GraphMark::Kind::possession;
+        bool open = false;
+        bool appearing = false;
+        std::vector<Place> places;
+        int place = 0;
+        std::vector<char> tracks; // of the place: ticked
+        std::array<char, 8> from{};
+        std::array<char, 8> to{};
+        std::array<char, 801> words{};
+        // A warning's.
+        bool ends = false; // it has an end (none: until it is ended)
+        int speed = 40;
+        std::array<int, 2> km_from{1, 1}; // the kilometre and its picket
+        std::array<int, 2> km_to{1, 1};
+        // A train's mark by hand.
+        std::string train; // its number
+        signalling::GraphEvent::Kind event = signalling::GraphEvent::Kind::arrived;
+    };
+    [[nodiscard]] double session_start() const; // the graph's minutes at tick 0
+    [[nodiscard]] signalling::Tick tick_of(double minutes) const;
+    [[nodiscard]] std::vector<Place> places_for(signalling::GraphMark::Kind kind) const;
+    [[nodiscard]] bool may_put_works() const;
+    void build_works();
+    void form_place(int place);
+    void open_form(signalling::GraphMark::Kind kind, const GraphPick* at);
+    void draw_form();
+    void draw_hand_form();
+    [[nodiscard]] std::optional<signalling::GraphMark> hand_mark(std::string& problem) const;
+    [[nodiscard]] signalling::TrainId train_of(const std::string& number) const;
+    void draw_works();
+    // The marks the form asks for; none, and why not, while something is missing.
+    [[nodiscard]] std::vector<signalling::GraphMark> form_marks(std::string& problem) const;
+    [[nodiscard]] std::string works_card(const signalling::GraphMark& mark) const;
+    [[nodiscard]] std::string works_state(const signalling::GraphMark& mark) const;
+    void end_mark(std::uint64_t id);
+    bool perform_works(const std::string& action);
+
+    Form form_;
+    bool works_open_ = false;
+    std::vector<std::uint64_t> window_marks_; // GraphView::windows' marks
+    std::vector<std::uint64_t> limit_marks_;  // and GraphView::limits'
     Client& client_;
     GraphView view_;
     GraphMini mini_;

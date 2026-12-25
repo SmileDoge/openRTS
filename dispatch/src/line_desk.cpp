@@ -2,6 +2,7 @@
 
 #include <openrts/dispatch/line_desk.hpp>
 
+#include <openrts/signalling/graph_marks.hpp>
 #include <openrts/signalling/reasons.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
@@ -680,9 +681,10 @@ void GraphDesk::build() {
     std::vector<sg::TrainId> train_of;
     std::map<std::uint64_t, std::size_t> index;
     std::map<std::uint64_t, std::size_t> latest;
-    for (std::size_t k = 0; k < client_.graph.size(); ++k) latest[static_cast<std::uint64_t>(client_.graph[k].train)] = k;
-    for (std::size_t k = 0; k < client_.graph.size(); ++k) {
-        const auto& e = client_.graph[k];
+    const auto& events = client_.events();
+    for (std::size_t k = 0; k < events.size(); ++k) latest[static_cast<std::uint64_t>(events[k].train)] = k;
+    for (std::size_t k = 0; k < events.size(); ++k) {
+        const auto& e = events[k];
         const auto key = static_cast<std::uint64_t>(e.train);
         auto at = index.find(key);
         if (at == index.end()) {
@@ -816,6 +818,7 @@ void GraphDesk::build() {
     // The marks.
     view_.signs.clear();
     for (const auto& mark : client_.marks) {
+        if (mark.kind == sg::GraphMark::Kind::possession || mark.kind == sg::GraphMark::Kind::warning) continue; // build_works
         GraphSign sign;
         sign.id = std::to_string(mark.id);
         sign.at.time = minutes(mark.tick);
@@ -843,17 +846,21 @@ void GraphDesk::build() {
             sign.kind = "overtime";
             sign.text = trf("+%d min", whole_minutes(static_cast<double>(mark.seconds) - static_cast<double>(mark.norm)));
             break;
+        case sg::GraphMark::Kind::hand: sign.kind = "hand"; break;
+        default: continue;
         }
         sign.card = mark_card(mark);
         view_.signs.push_back(std::move(sign));
     }
+    build_works();
     view_.hint = view_.edit ? tr("Edit by mouse: click the graph to put a mark, click a mark to read it or take it off") : "";
     view_.hint_tone = Tone::callout;
 
     view_.now = now;
     view_.day_begin = std::floor(start / 60.0) * 60.0;
     view_.day_end = std::max(view_.day_begin + 180.0, std::ceil((now + 30.0) / 60.0) * 60.0);
-    // The plan ahead can be looked at: to its end, a day at most.
+    // The plan ahead and the possessions can be looked at: to their end, a day at most.
+    for (const auto& window : view_.windows) plan_end = std::max(plan_end, window.end);
     if (plan_end > 0.0) view_.day_end = std::max(view_.day_end, std::min(std::ceil(plan_end / 60.0) * 60.0, view_.day_begin + 24.0 * 60.0));
     if (follow_) {
         view_.end = now + span_ * 0.25;
@@ -887,6 +894,10 @@ void GraphDesk::build() {
         }
     }
     view_.selected = card_ != 0 ? "mark:" + std::to_string(card_) : selected_train.empty() ? std::string() : "train:" + selected_train;
+    for (std::size_t i = 0; card_ != 0 && i < window_marks_.size(); ++i)
+        if (window_marks_[i] == card_) view_.selected = "window:" + std::to_string(i);
+    for (std::size_t i = 0; card_ != 0 && i < limit_marks_.size(); ++i)
+        if (limit_marks_[i] == card_) view_.selected = "limit:" + std::to_string(i);
     mini_.selected = selected_train;
 }
 
@@ -934,19 +945,24 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
             view_.pick.reset();
             ask_open_ = false;
         } else if (action.starts_with("graph.mark:")) {
-            card_ = std::strtoull(action.c_str() + 11, nullptr, 10);
-            card_open_ = false;
-            for (const auto& mark : client_.marks)
-                if (mark.id == card_) {
-                    note_title = tr("A mark on the graph");
-                    note = mark_card(mark);
-                    ++note_serial;
-                }
+            open_mark(std::strtoull(action.c_str() + 11, nullptr, 10));
+        } else if (action.starts_with("graph.select:window:")) {
+            const auto n = std::strtoull(action.c_str() + 20, nullptr, 10);
+            if (n < window_marks_.size()) open_mark(window_marks_[n]);
+        } else if (action.starts_with("graph.select:limit:")) {
+            const auto n = std::strtoull(action.c_str() + 19, nullptr, 10);
+            if (n < limit_marks_.size()) open_mark(limit_marks_[n]);
+        } else if (action == "graph.works") {
+            works_open_ = !works_open_;
+        } else if (action == "graph.hand") {
+            open_form(sg::GraphMark::Kind::hand, nullptr);
         }
     }
     mark_windows();
     ImGui::End();
     draw_sheet(fonts);
+    draw_works();
+    draw_form();
     // The dispatcher has moved the time himself: it stays where he put it until «К „сейчас“».
     if (view_.begin != begin || view_.end != end) {
         span_ = std::clamp(view_.end - view_.begin, 10.0, 24.0 * 60.0);
@@ -1014,6 +1030,8 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
             if (part.empty() || (!source.empty() && source.ends_with(part))) continue;
             source += (source.empty() ? "" : " \xE2\x86\x92 ") + part;
         }
+        // How the latest operation is known: by the automaton, or who put it by hand and when.
+        if (!s.operation.empty()) source = (s.by_hand.empty() ? std::string(tr("automatic (a mark's source)")) : trf("by hand (%s)", s.by_hand.c_str())) + (source.empty() ? "" : ": " + source);
         columns("##norm", {{tr("Normative graph"), s.plan_time, green},
                            {tr("Deviation (a train card's column)"), late, s.late_min && *s.late_min > 0 ? red : green},
                            {tr("Source (a train card's column)"), source, green}});
@@ -1050,6 +1068,13 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
                            {tr("Driver (a train card's column)"), driver, plain},
                            {tr("Speed, km/h (a train card's column)"), s.told && s.here && f.speed_kmh >= 0 ? std::to_string(f.speed_kmh) : std::string(), green},
                            {tr("Stretch's track (a train card's column)"), s.stretch_track, plain}});
+        if (!s.warnings.empty()) {
+            // The nearest one in words over the tabs, all of them in their own.
+            ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::warn));
+            const auto& w = s.warnings.front();
+            ui::wrapped_text(trf("Warning on its way: %s, %s, not over %s km/h", w[0].c_str(), w[1].c_str(), w[2].c_str()).c_str());
+            ImGui::PopStyleColor();
+        }
         ImGui::Separator();
         const auto rows = [&](const char* id, const std::vector<std::pair<const char*, std::string>>& list) {
             if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
@@ -1066,21 +1091,48 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
             if (ImGui::BeginTabItem(tr("Schedule (a train card's tab)"))) {
                 const auto titles = schedule_titles();
                 // Each column as wide as its title and cells, the table scrolled sideways.
-                if (ImGui::BeginTable("##sheet_schedule", 9, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                if (ImGui::BeginTable("##sheet_schedule", 10, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
                                                                 ImGuiTableFlags_SizingFixedFit)) {
                     ImGui::TableSetupScrollFreeze(1, 1);
-                    for (const auto* t : titles) ImGui::TableSetupColumn(t);
+                    // The source of its times goes before the notes.
+                    for (std::size_t i = 0; i < titles.size(); ++i) {
+                        if (i == 8) ImGui::TableSetupColumn(tr("Mark (a schedule's column)"));
+                        ImGui::TableSetupColumn(titles[i]);
+                    }
                     ImGui::TableHeadersRow();
-                    for (const auto& r : s.schedule) {
+                    for (std::size_t n = 0; n < s.schedule.size(); ++n) {
+                        const auto& r = s.schedule[n];
                         ImGui::TableNextRow();
                         for (std::size_t i = 0; i < r.size(); ++i) {
                             ImGui::TableNextColumn();
+                            if (i == 8) {
+                                ImGui::TextUnformatted(dash(n < s.sources.size() ? s.sources[n] : std::string()).c_str());
+                                ImGui::TableNextColumn();
+                            }
                             ImGui::TextUnformatted(i == 8 ? r[i].c_str() : dash(r[i]).c_str());
                         }
                     }
                     ImGui::EndTable();
                 }
                 if (s.schedule.empty()) ImGui::TextDisabled("\xE2\x80\x94");
+                ImGui::EndTabItem();
+            }
+            if (!s.warnings.empty() && ImGui::BeginTabItem((trf("Warnings: %d", static_cast<int>(s.warnings.size())) + "###sheet_warnings").c_str())) {
+                if (ImGui::BeginTable("##sheet_warnings_table", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                                                                       ImGuiTableFlags_SizingFixedFit)) {
+                    ImGui::TableSetupScrollFreeze(0, 1);
+                    for (const auto* t : {tr("Place (a form)"), tr("km, pk (a form)"), tr("Speed, km/h (a train card's column)"), tr("Time (a form)"), tr("Reason (of a warning)")})
+                        ImGui::TableSetupColumn(t);
+                    ImGui::TableHeadersRow();
+                    for (const auto& w : s.warnings) {
+                        ImGui::TableNextRow();
+                        for (const auto& cell : w) {
+                            ImGui::TableNextColumn();
+                            ImGui::TextUnformatted(dash(cell).c_str());
+                        }
+                    }
+                    ImGui::EndTable();
+                }
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(tr("Locomotive (a train card's tab)"))) {
@@ -1138,9 +1190,24 @@ void GraphDesk::show_station(const std::string& name) {
     }
 }
 
+// A mark's card opened: over the graph, and its words in the «Объект» panel.
+void GraphDesk::open_mark(const std::uint64_t id) {
+    card_ = id;
+    card_open_ = false;
+    for (const auto& mark : client_.marks)
+        if (mark.id == id) {
+            note_title = tr("A mark on the graph");
+            note = mark_card(mark);
+            ++note_serial;
+        }
+}
+
 // Who wrote a mark, as the graph says it: «вы», «ДСП Берёзово (Иван)», «ДНЦ (Пётр)».
+std::string GraphDesk::mark_who(const sg::GraphMark& mark) const {
+    return client_.mine(mark.from) ? std::string(tr("you")) : sg::mark_author(mark, client_.infra());
+}
+
 std::string GraphDesk::mark_card(const sg::GraphMark& mark) const {
-    const auto& in = client_.infra();
     const double start = static_cast<double>(client_.hello().start_s) / 60.0;
     const auto clock = [&](const sg::Tick tick) { return graph_time_text(start + static_cast<double>(tick) / (60.0 * sg::ticks_per_second)); };
     const auto whole_minutes = [](const double seconds) { return static_cast<int>(std::max(1.0, std::floor(seconds / 60.0))); };
@@ -1156,31 +1223,23 @@ std::string GraphDesk::mark_card(const sg::GraphMark& mark) const {
         return trf("Train %s, stretch %s: %d min against the norm of %d min (+%d min).", mark.number.c_str(), mark.text.c_str(),
                    static_cast<int>(std::lround(mark.seconds / 60.0)), static_cast<int>(std::lround(mark.norm / 60.0)),
                    whole_minutes(static_cast<double>(mark.seconds) - static_cast<double>(mark.norm)));
-    case sg::GraphMark::Kind::text: break;
+    case sg::GraphMark::Kind::possession:
+    case sg::GraphMark::Kind::warning: return works_card(mark);
+    case sg::GraphMark::Kind::hand:
+        return trf("Mark by hand: %s of train %s", sg::event_name(mark.event), mark.number.c_str()) + '\n' + sg::mark_place(mark, client_.infra()) + ", " + clock(mark.tick) + '\n' +
+               trf("Put by: %s, at %s.", mark_who(mark).c_str(), clock(mark.written).c_str());
+    default: break;
     }
-    std::string who;
-    if (client_.mine(mark.from)) {
-        who = tr("you");
-    } else {
-        if (mark.from.role == sg::Role::dnc) who = tr("DNC");
-        else if (mark.from.role == sg::Role::dsp)
-            who = !mark.from.districts.empty() && ix(mark.from.districts.front()) < in.stations.size()
-                      ? trf("DSP of %s", in.at(mark.from.districts.front()).name.c_str())
-                      : std::string(tr("DSP"));
-        else who = tr("the server");
-        if (!mark.author.empty()) who += " (" + mark.author + ")";
-    }
+    const std::string who = mark_who(mark);
     std::string text = mark.number.empty() ? mark.text : trf("Train %s: %s", mark.number.c_str(), mark.text.c_str());
     text += '\n';
     text += trf("Written by: %s, at %s.", who.c_str(), clock(mark.written).c_str());
     return text;
 }
 
-// A text mark is taken off by its author or by the ДНЦ; one written by itself, by the ДНЦ (the server checks the same).
+// As the server will say (graph_marks.hpp).
 bool GraphDesk::may_take(const sg::GraphMark& mark) const {
-    const auto& you = client_.hello().you;
-    if (you.role == sg::Role::dnc || you.role == sg::Role::admin) return true;
-    return mark.kind == sg::GraphMark::Kind::text && client_.mine(mark.from);
+    return sg::may_take(mark, client_.infra(), client_.hello().you, client_.hello().station);
 }
 
 void GraphDesk::put_mark(const GraphPick& pick, const std::string& words) {
@@ -1242,6 +1301,25 @@ void GraphDesk::mark_windows() {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
         ImGui::TextDisabled("%s", tr("Every console of the line sees it, with who wrote it and when."));
         ImGui::PopTextWrapPos();
+        const bool hand = asking_ && !places_for(sg::GraphMark::Kind::hand).empty() && client_.hello().knows(5);
+        if (asking_ && (may_put_works() || hand)) ImGui::Separator();
+        if (hand) {
+            if (ImGui::Button(tr("A train's mark by hand..."))) {
+                open_form(sg::GraphMark::Kind::hand, &*asking_);
+                close = true;
+            }
+        }
+        if (asking_ && may_put_works()) {
+            if (ImGui::Button(tr("Possession here..."))) {
+                open_form(sg::GraphMark::Kind::possession, &*asking_);
+                close = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(tr("Warning here..."))) {
+                open_form(sg::GraphMark::Kind::warning, &*asking_);
+                close = true;
+            }
+        }
         if (close) {
             asking_.reset();
             ask_open_ = false;
@@ -1266,11 +1344,35 @@ void GraphDesk::mark_windows() {
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
             ImGui::TextUnformatted(mark_card(mark).c_str());
             const bool may = may_take(mark);
+            const bool works = mark.kind == sg::GraphMark::Kind::possession || mark.kind == sg::GraphMark::Kind::warning;
+            const bool hand = mark.kind == sg::GraphMark::Kind::hand;
             if (!may)
-                ImGui::TextDisabled("%s", mark.kind == sg::GraphMark::Kind::text ? tr("Its author or the DNC takes it off.") : tr("Written by itself; the DNC takes it off."));
+                ImGui::TextDisabled("%s", works ? tr("The DNC ends it and takes it off.") : hand ? tr("The station's DSP or the DNC takes it off.")
+                                          : mark.kind == sg::GraphMark::Kind::text ? tr("Its author or the DNC takes it off.") : tr("Written by itself; the DNC takes it off."));
             ImGui::PopTextWrapPos();
             if (may) {
-                if (ImGui::Button(tr("Take the mark off"))) {
+                if (works && mark.tick <= client_.clock.tick && !sg::mark_over(mark, client_.clock.tick)) {
+                    if (ImGui::Button(tr("End it now"))) {
+                        end_mark(mark.id);
+                        close = true;
+                    }
+                    ImGui::SameLine();
+                }
+                if (hand) {
+                    if (ImGui::Button(tr("Change..."))) {
+                        // The same mark in its form: put again, the last stands.
+                        GraphPick pick;
+                        pick.at.time = session_start() + static_cast<double>(mark.tick) / (60.0 * sg::ticks_per_second);
+                        pick.at.station = client_.infra().at(mark.station).name;
+                        pick.at.track = mark.track;
+                        pick.number = mark.number;
+                        open_form(sg::GraphMark::Kind::hand, &pick);
+                        form_.event = mark.event;
+                        close = true;
+                    }
+                    ImGui::SameLine();
+                }
+                if (ImGui::Button(works ? tr("Take it off the graph") : tr("Take the mark off"))) {
                     take_mark(mark.id);
                     close = true;
                 }
@@ -1281,7 +1383,7 @@ void GraphDesk::mark_windows() {
         if (close) {
             card_ = 0;
             card_open_ = false;
-            if (view_.selected.starts_with("mark:")) view_.selected.clear();
+            if (view_.selected.starts_with("mark:") || view_.selected.starts_with("window:") || view_.selected.starts_with("limit:")) view_.selected.clear();
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -1316,8 +1418,13 @@ void GraphDesk::perform(const std::string& action) {
         const auto index = static_cast<std::size_t>(std::max(1, std::atoi(n.c_str()))) - 1;
         return index < client_.marks.size() ? &client_.marks[index] : nullptr;
     };
-    if (action == "graph.edit:on" || action == "graph.edit:off") {
+    if (perform_works(action)) {
+        // graph_forms.cpp
+    } else if (action == "graph.edit:on" || action == "graph.edit:off") {
         view_.edit = action == "graph.edit:on";
+    } else if (action.starts_with("graph.open:") || action.starts_with("graph.fold:")) {
+        for (auto& station : view_.stations)
+            if (station.name == action.substr(11)) station.opened = action.starts_with("graph.open:");
     } else if (action.starts_with("graph.mark.put:")) {
         const auto parts = parts_of(action.substr(15));
         if (parts.size() >= 4) put_mark(pick_of(parts), parts[3]);
@@ -1325,20 +1432,15 @@ void GraphDesk::perform(const std::string& action) {
         asking_ = pick_of(parts_of(action.substr(15)));
         ask_open_ = false;
     } else if (action.starts_with("graph.mark.open:")) {
-        if (const auto* mark = nth(action.substr(16))) {
-            card_ = mark->id;
-            card_open_ = false;
-            view_.selected = "mark:" + std::to_string(mark->id);
-            note_title = tr("A mark on the graph");
-            note = mark_card(*mark);
-            ++note_serial;
-        }
+        if (const auto* mark = nth(action.substr(16))) open_mark(mark->id);
     } else if (action.starts_with("graph.select:station:")) {
         // As a click on its plate beside the graph.
         mini_.selected_station = action.substr(21);
         show_station(mini_.selected_station);
     } else if (action.starts_with("graph.mark.take:")) {
         if (const auto* mark = nth(action.substr(16))) take_mark(mark->id);
+    } else if (action.starts_with("graph.mark.end:")) {
+        if (const auto* mark = nth(action.substr(15))) end_mark(mark->id);
     } else if (action.starts_with("graph.hover:")) {
         view_.hover = action.substr(12);
     } else if (action.starts_with("graph.select:train:")) {

@@ -56,11 +56,15 @@ void for_level(const int level, Changes& changes) {
 }
 
 void for_level(const int level, std::vector<Reason>& reasons) {
-    if (level >= console_level) return;
+    if (level >= 3) return;
     // "This is not possible here": the nearest an older console can say.
     for (auto& r : reasons)
         if ((level < 2 && r.code == ReasonCode::invitation_wrong_track) || (level < 3 && r.code == ReasonCode::invitation_no_block))
             r = Reason{ReasonCode::not_built, {}, {}, -1, false};
+}
+
+bool for_level(const int level, const GraphMark& mark) noexcept {
+    return level >= 5 || mark.kind <= GraphMark::Kind::overtime;
 }
 
 void Mirror::apply(const Snapshot& snapshot) {

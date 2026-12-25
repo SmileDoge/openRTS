@@ -2,6 +2,7 @@
 
 #include <openrts/dispatch/client.hpp>
 
+#include <openrts/signalling/graph_marks.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -88,6 +89,11 @@ std::vector<ScheduleCells> schedule_cells(const Client& client, const std::vecto
                 note = trf("stretch %s: +%d min over the norm", mark.text.c_str(), std::max(1, (static_cast<int>(mark.seconds) - static_cast<int>(mark.norm)) / 60));
                 break;
             case sg::GraphMark::Kind::text: note = mark.text; break;
+            case sg::GraphMark::Kind::hand:
+                note = trf("%s by hand: %s, at %s", sg::event_name(mark.event), sg::mark_author(mark, in).c_str(),
+                           clock(static_cast<std::int64_t>(mark.written / sg::ticks_per_second)).c_str());
+                break;
+            default: break;
             }
             if (note.empty()) continue;
             if (!c[8].empty()) c[8] += "; ";
@@ -98,6 +104,24 @@ std::vector<ScheduleCells> schedule_cells(const Client& client, const std::vecto
     return cells;
 }
 
+// «автомат», «вручную», «вручную, автомат» (the arrival by hand, the departure not); empty: nothing done there yet.
+std::vector<std::string> schedule_sources(const Client& client, const std::vector<sg::ScheduleRow>& rows) {
+    std::vector<std::string> words;
+    for (const auto& row : rows) {
+        bool arrival = false, departure = false; // by hand
+        for (const auto index : row.marks) {
+            const auto& mark = client.marks[index];
+            if (mark.kind == sg::GraphMark::Kind::hand) (mark.event == sg::GraphEvent::Kind::arrived ? arrival : departure) = true;
+        }
+        const auto source = [](const bool by_hand) { return by_hand ? tr("by hand (a mark's source)") : tr("automatic (a mark's source)"); };
+        std::string word;
+        if (row.arrival_s >= 0) word = source(arrival);
+        if (row.departure_s >= 0 && (word.empty() || arrival != departure)) word += (word.empty() ? "" : ", ") + std::string(source(departure));
+        words.push_back(std::move(word));
+    }
+    return words;
+}
+
 std::span<const sg::PlannedStop> plan_of(const Client& client, const std::string& number) {
     const TrainFacts* facts = client.facts_of(number);
     if (facts && !facts->plan.empty()) return std::span<const sg::PlannedStop>(facts->plan);
@@ -105,6 +129,21 @@ std::span<const sg::PlannedStop> plan_of(const Client& client, const std::string
     for (const auto& t : client.timetable)
         if (t.number == number) return std::span<const sg::PlannedStop>(t.plan);
     return {};
+}
+
+// The warnings on its way to its plan's last station: the place, the pickets, the speed, the time, the reason.
+std::vector<std::array<std::string, 5>> warnings_of(const Client& client, const sg::TrainMark& train) {
+    const auto plan = plan_of(client, train.number);
+    const auto last = plan.empty() ? sg::StationId::none : plan.back().station;
+    const auto clock = [&](const sg::Tick tick) { return sg::clock_text(tick, client.hello().start_s).substr(0, 5); };
+    std::vector<std::array<std::string, 5>> out;
+    if (train.kind == 3) return out;
+    for (const auto i : sg::warnings_ahead(client.infra(), client.state(), train, client.marks, last)) {
+        const auto& m = client.marks[i];
+        out.push_back({sg::mark_place(m, client.infra()), sg::warning_span_text(m), std::to_string(m.speed_kmh),
+                       m.until == 0 ? trf("from %s until it is ended", clock(m.tick).c_str()) : clock(m.tick) + "–" + clock(m.until), m.text});
+    }
+    return out;
 }
 
 } // namespace
@@ -135,11 +174,14 @@ TrainCard train_card(const Client& client, const std::string& number, const int 
     if (with_schedule && kind != 3 && client.mirror.infra) {
         // The train's events: the mark's train, or the last one that had the number.
         auto id = mark ? mark->id : sg::TrainId::none;
-        for (auto e = client.graph.rbegin(); id == sg::TrainId::none && e != client.graph.rend(); ++e)
+        for (auto e = client.events().rbegin(); id == sg::TrainId::none && e != client.events().rend(); ++e)
             if (e->number == number) id = e->train;
-        if (id != sg::TrainId::none)
-            card.schedule = schedule_cells(client, sg::schedule_rows(client.infra(), std::span<const sg::GraphEvent>(client.graph), client.marks, id,
-                                                                    plan_of(client, number), client.hello().start_s));
+        if (id != sg::TrainId::none) {
+            const auto rows = sg::schedule_rows(client.infra(), std::span<const sg::GraphEvent>(client.events()), client.marks, id, plan_of(client, number),
+                                                client.hello().start_s);
+            card.schedule = schedule_cells(client, rows);
+            card.sources = schedule_sources(client, rows);
+        }
     }
     if (facts) {
         // A conventional car is 14 m: what the tracks' lengths are counted in.
@@ -182,6 +224,8 @@ TrainCard train_card(const Client& client, const std::string& number, const int 
             }
             row(tr("Where"), std::move(where));
         }
+        if (client.mirror.infra)
+            for (const auto& w : warnings_of(client, *mark)) row(tr("Warning (its card)"), w[0] + ", " + w[1] + ": " + trf("not over %s km/h", w[2].c_str()));
     } else {
         row(tr("Now"), tr("off the line's track"));
     }
@@ -203,8 +247,11 @@ TrainSheet train_sheet(const Client& client, const std::string& number) {
     s.kind = mark ? mark->kind : -1;
     for (const auto& t : client.timetable)
         if (s.kind < 0 && t.number == number) s.kind = t.kind;
-    s.schedule = train_card(client, number, s.kind, true).schedule;
+    auto card = train_card(client, number, s.kind, true);
+    s.schedule = std::move(card.schedule);
+    s.sources = std::move(card.sources);
     if (!client.mirror.infra) return s;
+    if (mark) s.warnings = warnings_of(client, *mark);
     const auto& in = client.infra();
     const std::int64_t start = client.hello().start_s;
     const auto clock = [&](const std::int64_t seconds) -> std::string {
@@ -219,11 +266,11 @@ TrainSheet train_sheet(const Client& client, const std::string& number) {
     };
     // Its events: the mark's train, or the last one that had the number.
     auto id = mark ? mark->id : sg::TrainId::none;
-    for (auto e = client.graph.rbegin(); id == sg::TrainId::none && e != client.graph.rend(); ++e)
+    for (auto e = client.events().rbegin(); id == sg::TrainId::none && e != client.events().rend(); ++e)
         if (e->number == number) id = e->train;
     const sg::GraphEvent* first = nullptr;
     const sg::GraphEvent* last = nullptr;
-    for (const auto& e : client.graph) {
+    for (const auto& e : client.events()) {
         if (id != sg::TrainId::none ? e.train != id : e.number != number) continue;
         if (name(e.station).empty()) continue;
         if (!first) first = &e;
@@ -238,6 +285,9 @@ TrainSheet train_sheet(const Client& client, const std::string& number) {
         const auto at = static_cast<std::int64_t>(last->tick / sg::ticks_per_second);
         s.time = clock(at);
         s.track = last->track;
+        for (const auto& m : client.marks)
+            if (last->hand != 0 && m.id == last->hand)
+                s.by_hand = sg::mark_author(m, in) + ", " + clock(static_cast<std::int64_t>(m.written / sg::ticks_per_second));
         // The normative graph's time of the same operation there.
         for (const auto& stop : plan) {
             if (stop.station != last->station) continue;

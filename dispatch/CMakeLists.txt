@@ -12,6 +12,7 @@ add_library(openrts_dispatch STATIC
     src/frame.cpp
     src/legend_window.cpp
     src/line_desk.cpp
+    src/graph_forms.cpp
     src/sounds.cpp
     src/train_card.cpp
     src/object_window.cpp

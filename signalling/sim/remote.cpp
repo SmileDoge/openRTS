@@ -62,6 +62,7 @@ public:
         hello_.simulator = seated.simulator;
         hello_.voice = seated.voice;
         hello_.people = true;
+        hello_.level = seated.level;
         up_ = link.wire->up();
     }
 

@@ -15,6 +15,7 @@ add_library(openrts_signalling STATIC
     src/canonical.cpp
     src/infra_text.cpp
     src/session.cpp
+    src/graph_marks.cpp
     src/schedule.cpp
     src/profile.cpp)
 openrts_configure_target(openrts_signalling)

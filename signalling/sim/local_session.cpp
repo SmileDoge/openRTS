@@ -159,18 +159,20 @@ void LocalSession::tell_graph() {
     if (!graph_told_) {
         graph_told_ = true;
         graph_seen_ = dropped;
-        for (const auto& m : sim_.marks()) queue_.push_back(m);
+        for (const auto& m : sim_.marks())
+            if (for_level(level_, m)) queue_.push_back(m);
         marks_seen_ = log.size();
     }
     for (auto i = static_cast<std::size_t>(std::max(graph_seen_, dropped) - dropped); i < events.size(); ++i) queue_.push_back(events[i]);
     graph_seen_ = dropped + events.size();
-    for (; marks_seen_ < log.size(); ++marks_seen_) queue_.push_back(log[marks_seen_]);
+    for (; marks_seen_ < log.size(); ++marks_seen_)
+        if (for_level(level_, log[marks_seen_])) queue_.push_back(log[marks_seen_]);
 }
 
 void LocalSession::mark(GraphMark mark) {
     if (!up_) return;
     const std::string name = people_ != nullptr ? hello_.your_name : std::string();
-    if (auto why = sim_.mark(std::move(mark), hello_.you, name, hello_.station); !why.empty()) {
+    if (auto why = sim_.mark(mark, hello_.you, name, hello_.station); !why.empty()) {
         JournalEntry e;
         e.tick = sim_.tick();
         e.kind = JournalKind::refusal;

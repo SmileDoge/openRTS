@@ -661,6 +661,7 @@ if(TARGET openrts_dispatch)
     add_executable(openrts_dispatch_graph_layout_test dispatch_graph_layout_test.cpp)
     openrts_configure_target(openrts_dispatch_graph_layout_test)
     target_link_libraries(openrts_dispatch_graph_layout_test PRIVATE openrts_dispatch openrts_text)
+    target_compile_definitions(openrts_dispatch_graph_layout_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.dispatch_graph_layout COMMAND openrts_dispatch_graph_layout_test)
 endif()
 

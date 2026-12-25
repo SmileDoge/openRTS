@@ -6,8 +6,18 @@
 // scroll with them, never over one another, its block sections are drawn
 // only in the room between two plates, the trains' badges never lie on
 // each other or on a plate; a line of four stations still has them all.
+// And the ГИД in work (dispatch/line_desk.hpp, GraphDesk) over the
+// trainer's line: a possession put by the ДНЦ is drawn where it is (a
+// parallelogram leaning by its track's parity, a rectangle over an opened
+// station's tracks, a bar on a folded one's axis), a click on it opens its
+// card; a warning is a band over its kilometres with a plate of its speed;
+// the times a dispatcher types.
 
 #include <openrts/dispatch/graph.hpp>
+#include <openrts/dispatch/line_desk.hpp>
+#include <openrts/signalling/graph_marks.hpp>
+#include <openrts/signalling/sim/local_session.hpp>
+#include <openrts/signalling/sim/simulator.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -15,6 +25,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -166,6 +178,262 @@ void check_mini(const GraphView& view, const GraphMini& mini, const GraphMiniLay
     }
 }
 
+namespace sg = openrts::signalling;
+namespace sim = openrts::signalling::sim;
+
+void test_typed_times() {
+    check(typed_clock("12:42") == 762 && typed_clock("9:05") == 545 && typed_clock(" 09.05 ") == 545 && typed_clock("1242") == 762 && typed_clock("905") == 545 && typed_clock("0:00") == 0,
+          "times as they are typed");
+    for (const char* bad : {"", "12", "12:", ":30", "25:10", "12:60", "12:5", "abc", "12:42x", "12:42:30"})
+        check(!typed_clock(bad), std::string("«") + bad + "» is no time");
+    check(clock_near(12 * 60, 725.0) == 720.0 && clock_near(5, 1435.0) == 1445.0 && clock_near(1435, 1445.0) == 1435.0, "the nearest such moment, over midnight too");
+    check(clock_after(13 * 60, 720.0) == 780.0 && clock_after(10, 1430.0) == 1450.0 && clock_after(720, 720.0) == 2160.0, "the first such moment after");
+    check(odd_track("I", -1) && !odd_track("II", +1) && odd_track("III", -1) && odd_track("1", 0) && !odd_track("4", 0) && !odd_track("главный", -1), "a track's parity by its name, then by its way");
+}
+
+// A console's ГИД alone in its window, over a session of the trainer's line.
+struct Console {
+    sim::LocalSession session;
+    Client client;
+    GraphDesk desk;
+    Console(sim::Simulator& simulator, const sg::Role role, const sg::StationId station) : session(simulator, role, station), client(session), desk(client) {}
+    void draw(const int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            client.pump();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos({0.0f, 0.0f});
+            ImGui::SetNextWindowSize({1500.0f, 800.0f});
+            desk.draw(Fonts{}, 0.0);
+            ImGui::Render();
+        }
+    }
+    void click(const ImVec2 at) {
+        auto& io = ImGui::GetIO();
+        io.AddMousePosEvent(at.x, at.y);
+        draw(2);
+        io.AddMouseButtonEvent(0, true);
+        draw();
+        io.AddMouseButtonEvent(0, false);
+        draw(2);
+    }
+};
+
+// Words typed where the keyboard is, and Enter.
+void type(Console& console, const char* text) {
+    auto& io = ImGui::GetIO();
+    if (text[0] != '\0') io.AddInputCharactersUTF8(text);
+    console.draw(2);
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    console.draw();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    console.draw(2);
+}
+
+ImVec2 middle(const GraphShape& s) {
+    return {(s.quad[0].x + s.quad[2].x) / 2, (s.quad[0].y + s.quad[2].y) / 2};
+}
+
+bool popup_open() {
+    return ImGui::GetCurrentContext()->OpenPopupStack.Size > 0;
+}
+
+void test_desk() {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5");
+    check(loaded.ok(), "the trainer's line reads: " + loaded.error);
+    if (!loaded.ok()) return;
+    // A line with nobody's train on the graph: what is clicked is the possession.
+    auto scenario = loaded.line->scenario;
+    scenario.trains.clear();
+    sim::Simulator simulator(loaded.line, scenario);
+    const auto& in = simulator.infra();
+    Console dnc(simulator, sg::Role::dnc, sg::StationId::none);
+    Console dsp(simulator, sg::Role::dsp, in.station("Берёзово"));
+    dnc.draw(2);
+    const auto clock = [&](const int minutes) { return graph_time_text(static_cast<double>(simulator.start_s()) / 60.0 + minutes); };
+    const auto put = [&](Console& who, const std::string& place, const std::string& tracks, const int from, const int to) {
+        who.desk.perform("graph.window.put:" + clock(from) + "|" + clock(to) + "|" + place + "|" + tracks + "|работы");
+        dnc.draw(2);
+        dsp.draw(2);
+    };
+    put(dnc, "Берёзово — Липовая", "I", 0, 12);
+    put(dnc, "Берёзово — Липовая", "II", 0, 12);
+    put(dnc, "Берёзово", "3", 0, 10);
+    put(dsp, "Берёзово", "5", 0, 10);
+    for (auto* console : {&dnc, &dsp}) {
+        const std::string who = console == &dnc ? "ДНЦ" : "ДСП";
+        console->desk.perform("graph.span:30");
+        console->draw(2);
+        const auto& view = console->desk.view();
+        check(view.windows.size() == 3 && view.shapes.size() == 3, who + ": three possessions on the graph, the ДСП's own is refused: " + std::to_string(view.windows.size()));
+        if (view.shapes.size() != 3) return;
+        const auto& odd = view.shapes[0].quad;
+        const auto& even = view.shapes[1].quad;
+        check(odd[0].x < odd[3].x && odd[1].x < odd[2].x, who + ": the odd track's leans like «\\»");
+        check(even[0].x > even[3].x && even[1].x > even[2].x, who + ": the even track's leans like «/»");
+        const auto& axis = view.shapes[2].quad;
+        check(axis[2].y - axis[1].y < 20.0f && std::abs((axis[1].y + axis[2].y) / 2 - view.rows.first[1]) < 1.0f, who + ": a bar on the folded station's axis");
+        console->desk.perform("graph.open:Берёзово");
+        console->draw(2);
+        const auto& opened = console->desk.view();
+        const auto& box = opened.shapes[2].quad;
+        std::size_t third = 0;
+        for (std::size_t i = 0; i < opened.stations[1].tracks.size(); ++i)
+            if (opened.stations[1].tracks[i] == "3") third = i;
+        const float line = opened.rows.first[1] + static_cast<float>(third) * opened.track_step;
+        check(opened.stations[1].opened && box[0].y < line && line < box[2].y && box[2].y - box[0].y < opened.track_step + 1.0f, who + ": a rectangle over track 3 of the opened station");
+        // A click on the parallelogram: its card. The ДНЦ ends it, the ДСП does not.
+        const auto serial = console->desk.note_serial;
+        console->click(middle(opened.shapes[1]));
+        check(console->desk.note_serial == serial + 1 && console->desk.note.find("II") != std::string::npos && console->desk.note.find("работы") != std::string::npos,
+              who + ": a click opens the possession's card: " + console->desk.note);
+        check(console->desk.view().selected == "window:1" && popup_open(), who + ": and it is the chosen one, its card over the graph");
+        console->click({5.0f, 795.0f}); // beside: the card closes
+        check(!popup_open(), who + ": a click beside closes it");
+        console->desk.perform("graph.fold:Берёзово");
+    }
+    // Several tracks of a station: a rectangle over each run of them; the whole station: one over all.
+    dnc.desk.perform("graph.open:Берёзово");
+    const auto tracks = dnc.desk.view().stations[1].tracks;
+    check(tracks.size() >= 4, "Берёзово has its tracks");
+    put(dnc, "Берёзово", tracks[0] + "," + tracks[1] + "," + tracks[3], 0, 8);
+    put(dnc, "Берёзово", "", 0, 9);
+    const auto count = [&](const std::size_t window) {
+        int n = 0;
+        for (const auto& s : dnc.desk.view().shapes) n += s.index == window ? 1 : 0;
+        return n;
+    };
+    check(dnc.desk.view().windows.size() == 5 && count(3) == 2 && count(4) == 1, "tracks side by side are under one rectangle, the others under their own");
+    // Ended early: the shape is shorter, and both see it.
+    for (int i = 0; i < 5 * 60 * sg::ticks_per_second; ++i) {
+        dnc.session.on_step(simulator.step());
+        dsp.session.on_step(simulator.last());
+    }
+    dnc.draw(2);
+    const auto before = dnc.desk.view().windows[0].end;
+    dnc.desk.perform("graph.mark.end:1");
+    dnc.draw(2);
+    dsp.draw(2);
+    check(dnc.desk.view().windows[0].end < before - 6.0 && std::abs(dnc.desk.view().windows[0].end - *dnc.desk.view().now) < 0.1 && dsp.desk.view().windows[0].end == dnc.desk.view().windows[0].end,
+          "ended early: it ends at «сейчас» on both graphs");
+    dsp.desk.perform("graph.mark.take:1");
+    dnc.draw(2);
+    check(dnc.desk.view().windows.size() == 5, "the ДСП takes none off");
+    dnc.desk.perform("graph.mark.take:1");
+    dnc.draw(2);
+    dsp.draw(2);
+    check(dnc.desk.view().windows.size() == 4 && dsp.desk.view().windows.size() == 4, "the ДНЦ does, from both graphs");
+    // A warning: a band over its kilometres, never thinner than can be seen; its plate opens its card.
+    dnc.desk.perform("graph.warning.put:" + clock(2) + "||Берёзово — Липовая|I|12.3|12.6|40|просадка пути");
+    dnc.desk.perform("graph.warning.put:" + clock(2) + "|" + clock(20) + "|Берёзово|3|8.4|8.5|25|");
+    dsp.desk.perform("graph.warning.put:" + clock(2) + "||Берёзово — Липовая|II|12.3|12.6|40|");
+    dnc.draw(2);
+    dsp.draw(2);
+    for (auto* console : {&dnc, &dsp}) {
+        const auto& view = console->desk.view();
+        check(view.limits.size() == 2 && view.limit_plates.size() == 2 && !view.limits[0].end && view.limits[1].end, "two warnings on the graph, the ДСП's own is refused");
+        if (view.limits.size() != 2 || view.limit_plates.size() != 2) return;
+        const ImRect band = view.limit_bands[0].second;
+        const auto y = [&](const double km) {
+            const float top = view.rows.last[1], bottom = view.rows.first[2];
+            return top + static_cast<float>((km - 7.4) / (16.5 - 7.4)) * (bottom - top);
+        };
+        check(std::abs((band.Min.y + band.Max.y) / 2 - y(11.4)) < 1.5f && band.GetHeight() >= 5.0f, "the band is over its kilometres: " + std::to_string(band.Min.y) + " " + std::to_string(y(11.4)));
+        check(view.limits[0].text == "I · 40" && view.limits[1].text == "3 · 25", "its plate says the track and the speed");
+        const auto serial = console->desk.note_serial;
+        const ImVec2 plate = view.limit_plates[0].second.GetCenter();
+        console->click(plate);
+        check(console->desk.note_serial == serial + 1 && console->desk.note.find("40") != std::string::npos && console->desk.view().selected == "limit:0", "a click on it opens its card: " + console->desk.note);
+        console->click({5.0f, 795.0f});
+    }
+    // The form and the list are drawn for both seats; the ДСП has no form.
+    dnc.desk.perform("graph.works");
+    dsp.desk.perform("graph.works");
+    dnc.desk.perform("graph.window.ask:" + clock(30) + "|Берёзово — Липовая|I");
+    dsp.desk.perform("graph.window.ask:" + clock(30) + "|Берёзово|3");
+    const auto window = [](const char* id) {
+        for (const auto* w : ImGui::GetCurrentContext()->Windows)
+            if (w->Active && std::string(w->Name).find(id) != std::string::npos) return true;
+        return false;
+    };
+    dnc.draw(3);
+    check(window("###graph_form") && window("###graph_works"), "the ДНЦ has the form and the list");
+    const auto windows = dnc.desk.view().windows.size();
+    type(dnc, "смена стрелки");
+    check(!window("###graph_form") && dnc.desk.view().windows.size() == windows + 1 && dnc.client.marks.back().text == "смена стрелки" &&
+              dnc.client.marks.back().until - dnc.client.marks.back().tick == 60u * 60u * static_cast<sg::Tick>(sg::ticks_per_second),
+          "its Enter puts the possession for the hour it offers, with the words typed");
+    dnc.desk.perform("graph.warning.ask:" + clock(30) + "|Берёзово — Липовая|I");
+    dnc.draw(3);
+    check(window("###graph_form"), "and a warning's");
+    type(dnc, "просадка");
+    check(dnc.desk.view().limits.size() == 3 && dnc.client.marks.back().until == 0 && dnc.client.marks.back().speed_kmh == 40 && dnc.client.marks.back().text == "просадка",
+          "a warning is put until it is ended");
+    dsp.draw(3);
+    check(!window("###graph_form") && window("###graph_works"), "the ДСП has the list alone");
+}
+
+// A train's mark by hand on the graph: its ring, its thread, the train's card and its schedule.
+void test_desk_hand() {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5");
+    if (!loaded.ok()) return;
+    auto scenario = loaded.line->scenario;
+    // It stands at Берёзово from the start: nothing has marked its arrival.
+    std::erase_if(scenario.trains, [](const sim::TrainPlan& t) { return t.where.empty(); });
+    check(scenario.trains.size() == 1, "the trainer's line has one unit that stands from the start");
+    if (scenario.trains.size() != 1) return;
+    auto& train = scenario.trains.front();
+    train.number = "2501";
+    train.kind = 1;
+    train.where = "Берёзово:3П";
+    train.stops = {{"Берёзово", 100'000}};
+    sim::Simulator simulator(loaded.line, scenario);
+    const auto& in = simulator.infra();
+    Console dsp(simulator, sg::Role::dsp, in.station("Берёзово"));
+    Console far(simulator, sg::Role::dsp, in.station("Липовая"));
+    for (int i = 0; i < 10 * 60 * sg::ticks_per_second; ++i) {
+        dsp.session.on_step(simulator.step());
+        far.session.on_step(simulator.last());
+    }
+    dsp.draw(2);
+    far.draw(2);
+    const auto clock = [&](const int minutes) { return graph_time_text(static_cast<double>(simulator.start_s()) / 60.0 + minutes); };
+    const auto hands = [](const Console& c) {
+        int n = 0;
+        for (const auto& s : c.desk.view().signs) n += s.kind == "hand" ? 1 : 0;
+        return n;
+    };
+    check(train_sheet(dsp.client, "2501").by_hand.empty(), "no operation by hand yet");
+    far.desk.perform("graph.hand.put:" + clock(3) + "|Берёзово|3|2501|arrived");
+    dsp.draw(2);
+    check(hands(dsp) == 0, "another station's ДСП puts none here");
+    dsp.desk.perform("graph.hand.put:" + clock(3) + "|Берёзово|3|2501|arrived");
+    dsp.draw(2);
+    far.draw(2);
+    check(hands(dsp) == 1 && hands(far) == 1, "the station's own does, every console has its ring: " + std::to_string(hands(dsp)) + " " + std::to_string(hands(far)));
+    const auto sheet = train_sheet(far.client, "2501");
+    check(sheet.by_hand.find("ДСП станции Берёзово") != std::string::npos, "the train's card says who put it: " + sheet.by_hand);
+    bool noted = false;
+    for (const auto& row : sheet.schedule) noted = noted || row.back().find("вручную") != std::string::npos;
+    check(noted, "and so does its schedule's note");
+    bool by_hand = false;
+    for (const auto& word : sheet.sources) by_hand = by_hand || word == "вручную";
+    check(sheet.sources.size() == sheet.schedule.size() && by_hand, "and the source of the station's times");
+    // Put again: the same mark, the last stands.
+    dsp.desk.perform("graph.hand.put:" + clock(4) + "|Берёзово|3|2501|arrived");
+    dsp.draw(2);
+    check(hands(dsp) == 1, "put again it is the same mark");
+    for (const auto& s : dsp.desk.view().signs)
+        if (s.kind == "hand") check(std::abs(s.at.time - (static_cast<double>(simulator.start_s()) / 60.0 + 4)) < 0.01, "at its new time");
+    // The form: what the server would refuse is said, not put.
+    dsp.desk.perform("graph.hand.ask:" + clock(5) + "|Берёзово|3|2501|departed");
+    dsp.draw(3);
+    bool form = false;
+    for (const auto* w : ImGui::GetCurrentContext()->Windows) form = form || (w->Active && std::string(w->Name).find("###graph_form") != std::string::npos);
+    check(form, "the ДСП has the form of a train's mark");
+    type(dsp, "");
+    check(hands(dsp) == 2 && dsp.client.marks.back().event == sg::GraphEvent::Kind::departed, "its Enter puts the departure after the arrival");
+}
+
 } // namespace
 
 int main() {
@@ -276,6 +544,10 @@ int main() {
         check(lay.plates.size() == 4, "on its own: four plates");
         for (std::size_t i = 0; i + 1 < lay.plates.size(); ++i) check(lay.plates[i].Max.y <= lay.plates[i + 1].Min.y, "on its own: plates apart");
     }
+
+    test_typed_times();
+    test_desk();
+    test_desk_hand();
 
     ImGui::DestroyContext();
     if (failures) {

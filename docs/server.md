@@ -1606,7 +1606,13 @@ the server changes. It cannot be given together with `--signalling-line`
   too: the threads of the players' and the server's trains (arrival,
   departure, passing, found from the track sections each train
   occupies), the dispatchers' own marks («Правка мышью» in the graph's
-  tools) and the mark of a train held before a closed entry signal. The
+  tools), the mark of a train held before a closed entry signal, the
+  ДНЦ's possessions («окна») and speed restriction warnings, and a
+  train's arrival, departure or passing put by hand where the automatic
+  mark did not come (possessions and warnings: the ДНЦ of that section
+  only; a mark by hand: the station's ДСП or the ДНЦ; native-signalling-
+  implementation.md). They close no track and change nothing in the
+  interlocking; a console of v0.78.0 or older does not get them. The
   server keeps the events and the marks while it runs and gives them to
   a console that takes its seat later; a restart begins the graph anew.
   A running time over its norm is marked where the line's file gives the

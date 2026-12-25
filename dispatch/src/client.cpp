@@ -2,6 +2,8 @@
 
 #include <openrts/dispatch/client.hpp>
 
+#include <openrts/signalling/graph_marks.hpp>
+
 #include <algorithm>
 #include <variant>
 
@@ -57,8 +59,12 @@ void Client::pump() {
                        [&](sg::Clock& m) { clock = m; },
                        [&](sg::Link& m) { link = m.up; },
                        [&](sg::PreviewAnswer& m) { previews.push_back(std::move(m)); },
-                       [&](sg::GraphEvent& m) { graph.push_back(std::move(m)); },
+                       [&](sg::GraphEvent& m) {
+                           graph.push_back(std::move(m));
+                           merged_stale_ = true;
+                       },
                        [&](sg::GraphMark& m) {
+                           merged_stale_ = true;
                            const auto it = std::find_if(marks.begin(), marks.end(), [&](const sg::GraphMark& other) { return other.id == m.id; });
                            if (m.removed) {
                                if (it != marks.end()) marks.erase(it);
@@ -85,6 +91,15 @@ void Client::pump() {
         ++resyncs;
         session.resync();
     }
+}
+
+const std::vector<sg::GraphEvent>& Client::events() const {
+    if (std::none_of(marks.begin(), marks.end(), [](const sg::GraphMark& m) { return m.kind == sg::GraphMark::Kind::hand; })) return graph;
+    if (merged_stale_) {
+        merged_ = sg::with_hand_marks(graph, marks);
+        merged_stale_ = false;
+    }
+    return merged_;
 }
 
 std::string Client::time_text(const sg::Tick tick) const { return sg::clock_text(tick, session.hello().start_s); }
