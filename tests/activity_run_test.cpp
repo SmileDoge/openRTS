@@ -225,6 +225,25 @@ void test_timers() {
     check(journal_count(view, "reversed") == 1, "ReachReversePoint ( PointID ( 1 ) ): at the second");
 }
 
+// The game's time faster (Ctrl++): Suspend goes by it, ten times as fast here.
+void test_faster_time() {
+    auto activity = std::make_shared<const formats::Activity>(formats::parse_activity(sample));
+    for (const float pace : {1.0f, 10.0f}) {
+        ActivityView view(activity);
+        FakeWorld world;
+        double clock = 9 * 3600 + 20 * 60;
+        view.start(clock, world);
+        view.close_message();
+        int frames = 0; // of 0.02 s; Suspend ( 1.0 ), then "second"
+        for (; frames < 200 && journal_count(view, "second") == 0; ++frames) {
+            clock += 0.02 * pace;
+            view.update(0.02f, clock, world, 0.02f * pace);
+        }
+        const int wanted = pace > 1.0f ? 5 : 50;
+        check(std::abs(frames - wanted) <= 2, "Suspend ( 1.0 ) at x" + std::to_string(static_cast<int>(pace)) + ": " + std::to_string(frames) + " frames");
+    }
+}
+
 // The Pavlovsk exam's engine: failures by OnActivationLevel, the stop
 // (ReachVelocity), the cut (SetDefaultUncouple, UncoupleCars), a WagonState
 // on each car, SetSpeedLimit, ChangeServiceStartupType.
@@ -582,6 +601,7 @@ int main(int argc, char* argv[]) {
     test_main_menu(nullptr);
     test_semantics();
     test_timers();
+    test_faster_time();
     test_exam();
     if (argc > 1) {
         const std::filesystem::path root(std::u8string(reinterpret_cast<const char8_t*>(argv[1])));

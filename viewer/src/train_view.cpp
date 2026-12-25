@@ -8476,6 +8476,9 @@ std::optional<glm::vec3> TrainView::eye_in_cab(const glm::vec3& eye) const {
 void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, const float elapsed,
                        renderer::ModelLibrary& library, audio::AudioEngine* sound) {
     OPENRTS_ZONE("trains: update");
+    // Seconds of the game's time a frame: the frame's, and what the last one ran ahead.
+    float game_elapsed = elapsed + static_cast<float>(std::exchange(time_ahead_, 0.0));
+    ran_ = false;
     camera_eye_ = camera.eye();
     // While the car menu is open its window has the arrows and Enter.
     SceneInput menu_input;
@@ -9162,7 +9165,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     if (keys_live && !keyboard_captured()) apply_default_systems(input);
     // A coupling being fixed (0x424488 counts the 120 s down).
     if (repair_) {
-        repair_->left -= elapsed;
+        repair_->left -= game_elapsed;
         if (repair_->left <= 0.0f) {
             if (auto* unit = find_unit(repair_->train); unit && repair_->car < unit->train->cars().size()) {
                 unit->train->set_car_flags(repair_->car, simulation::Train::CarFlags::coupler_open,
@@ -9172,13 +9175,27 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             repair_.reset();
         }
     }
-    step_end_cock_tests(elapsed);
+    step_end_cock_tests(game_elapsed);
 
     // The trains put down by now known to the signals before any steps
     // (set_signal_intake): also while time stands (the loading screen).
     if (signal_intake_) signal_intake_(trains());
-    accumulator_ += (std::min)(elapsed, 0.25f);
+    // A faster game (Ctrl++) runs so many times the frame's steps, while they
+    // fit into the budget: the rest is dropped, the clock goes by what was run.
+    constexpr auto pace_budget = std::chrono::milliseconds(25);
+    const double given = (std::min)(elapsed, 0.25f);
+    const auto steps_began = std::chrono::steady_clock::now();
+    double kept = given * pace_, run = 0.0;
+    accumulator_ += kept;
+    ran_ = true;
     while (accumulator_ >= simulation::train_step) {
+        if (pace_ > 1 && run >= given && std::chrono::steady_clock::now() - steps_began > pace_budget) {
+            const double left = std::fmod(accumulator_, simulation::train_step);
+            kept -= accumulator_ - left;
+            accumulator_ = left;
+            break;
+        }
+        run += simulation::train_step;
         accumulator_ -= simulation::train_step;
         ++steps_;
         // The cab as it stands before the step, to draw between (CabView::Blend).
@@ -9303,7 +9320,9 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         update_tape();
         report_accelerators();
     }
-    update_timetable(input, elapsed);
+    time_ahead_ = (std::max)(kept - given, 0.0);
+    game_elapsed = elapsed + static_cast<float>(time_ahead_);
+    update_timetable(input, game_elapsed);
 
     const Unit* followed = follow_id_ != 0 ? find_unit(follow_id_) : nullptr;
     if (!followed) followed = &units_.front();
@@ -9355,11 +9374,11 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         native_output_.cab_aspect = signal_aspect(units_.front());
     }
     if (auto* cab = engineer_cab()) cab->step_displays(elapsed);
-    update_pantographs(elapsed);
+    update_pantographs(game_elapsed);
     // Other computers' derailed cars fall on here (about 0.9 rad/s).
     for (auto& unit : units_)
         if (unit.remote && unit.train) unit.train->ease_shown_derail(elapsed, 0.9f);
-    update_exterior_doors(elapsed);
+    update_exterior_doors(game_elapsed);
     spin_slipping_wheels(elapsed);
     // A flat on the player's train: told once it is 1 mm deep.
     if (!units_.empty() && units_.front().role == Role::driven) {
@@ -9380,7 +9399,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     update_lights(elapsed, input.light_eye.value_or(camera.eye()));
     update_listener(camera);
     post_cab_sounds();
-    update_savpe(elapsed, sound);
+    update_savpe(game_elapsed, sound);
     if (sound) {
         update_sound(elapsed, camera, *sound);
     } else {

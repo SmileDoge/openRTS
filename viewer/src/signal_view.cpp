@@ -250,7 +250,7 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
             light_texture_widths_[name] = image.width;
         }
     }
-    accumulator_ += (std::min)(elapsed, 0.25f);
+    accumulator_ += (std::min)(elapsed, 0.25f * game_pace_limit); // a hitch is cut by the caller
     const auto placed = placed_trains(trains);
     while (accumulator_ >= simulation::train_step) {
         accumulator_ -= simulation::train_step;

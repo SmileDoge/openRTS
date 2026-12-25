@@ -361,7 +361,7 @@ void ActivityView::close_message(const std::string_view button) {
     windows_.erase(windows_.begin());
 }
 
-void ActivityView::update(const float elapsed, const double time_of_day, ActivityWorld& world) {
+void ActivityView::update(const float elapsed, const double time_of_day, ActivityWorld& world, const std::optional<float> game) {
     if (!started_) return;
     now_ = time_of_day;
     hint_left_ = (std::max)(hint_left_ - elapsed, 0.0f);
@@ -378,7 +378,7 @@ void ActivityView::update(const float elapsed, const double time_of_day, Activit
         std::cout << trf("activity: traffic train %u %u started at %s", started.service, started.train, clock_text(now_).c_str()) << std::endl;
         start_service(started.service);
     }
-    for (auto& script : scripts_) script.wait -= elapsed;
+    for (auto& script : scripts_) script.wait -= game.value_or(elapsed);
     // The messages closed (OnCloseMessageBox) and the menu items picked (OnMenuSelect).
     for (const auto& [id, button] : std::exchange(closed_, {})) {
         for (auto& state : events_) {

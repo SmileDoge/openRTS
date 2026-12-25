@@ -1192,6 +1192,11 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
 struct ClockControls {
     double time_of_day = 12.0 * 3600.0;
     float speed = 1.0f;
+    // The whole game so many times as fast, its trains too (`speed` is the
+    // day's alone): RTS's Ctrl+= and Ctrl+-; and as fast as it has gone
+    // lately, slower than asked where the PC has no time for the steps.
+    int pace = 1;
+    double reached = 1.0;
     int season = static_cast<int>(renderer::rts::Season::summer);
     // The RTS weather's order, then 3: a thunderstorm (rain with lightning).
     int weather = static_cast<int>(renderer::rts::Weather::clear);
@@ -1204,11 +1209,19 @@ struct ClockControls {
             .time_of_day = static_cast<std::int32_t>(time_of_day),
             .time_of_day_exact = time_of_day,
             .elapsed = elapsed,
-            .time_speed = speed,
+            .time_speed = speed * static_cast<float>(pace),
+            .pace = pace,
             .season = static_cast<renderer::rts::Season>(season),
             .weather = weather == 3 ? renderer::rts::Weather::rain : static_cast<renderer::rts::Weather>(weather),
             .storm = weather == 3,
         };
+    }
+
+    // What the trains ran beyond a frame of `elapsed` s.
+    void run_ahead(const double ahead, const float elapsed) {
+        time_of_day = std::fmod(time_of_day + ahead * speed, static_cast<double>(renderer::rts::seconds_per_day));
+        if (pace == 1) reached = 1.0;
+        else if (elapsed > 0.0f) reached += (1.0 + ahead / elapsed - reached) * (1.0 - std::exp(-2.0 * elapsed));
     }
 };
 
@@ -2849,11 +2862,15 @@ private:
     // top right corner, white, with " x60" while time runs faster, which
     // shows it as well; below the FPS counter when that is on.
     static void draw_world_clock(const PanelState& panel, const ClockControls& clock) {
-        if (!panel.show_clock && clock.speed <= 1.0f) return;
+        const float faster = clock.speed * static_cast<float>(clock.pace);
+        if (!panel.show_clock && faster <= 1.0f) return;
         const auto seconds = static_cast<long long>(clock.time_of_day) % 86400;
         char text[48];
         int length = std::snprintf(text, sizeof text, "%lld:%02lld:%02lld", seconds / 3600, seconds % 3600 / 60, seconds % 60);
-        if (clock.speed > 1.0f && length > 0) std::snprintf(text + length, sizeof text - static_cast<std::size_t>(length), " x%.0f", clock.speed);
+        if (faster > 1.0f && length > 0) length += std::snprintf(text + length, sizeof text - static_cast<std::size_t>(length), " x%.0f", faster);
+        // The PC has no time for so many steps: as fast as it goes.
+        if (clock.pace > 1 && clock.reached < 0.9 * clock.pace && length > 0)
+            std::snprintf(text + length, sizeof text - static_cast<std::size_t>(length), " (x%.0f)", clock.reached * clock.speed);
         auto* list = ui::game_foreground();
         const auto size = ImGui::CalcTextSize(text);
         const auto view = ui::game_view();
@@ -2896,6 +2913,7 @@ private:
             const auto label = speed == 0.0f ? std::string(tr("pause")) : "x" + std::to_string(static_cast<int>(speed));
             if (ImGui::RadioButton(label.c_str(), clock.speed == speed)) clock.speed = speed;
         }
+        ImGui::SliderInt(tr("The whole game faster, times (Ctrl+ +/-)"), &clock.pace, 1, game_pace_limit, "x%d", ImGuiSliderFlags_AlwaysClamp);
 
         const char* seasons[] = {tr("Spring"), tr("Summer"), tr("Autumn"), tr("Winter")};
         ImGui::Combo(tr("Season"), &clock.season, seasons, 4);
@@ -3458,6 +3476,26 @@ struct FovKeys {
     return false;
 }
 
+// RTS's faster time (rts1.exe 0x4038A1, WM_KEYDOWN; not in a network game):
+// Ctrl and + a step faster, Ctrl and - a step slower, on the press and on the
+// key's repeats. The top row's as there, and the keypad's. In openRTS's keys
+// Ctrl+= is a scenario's boarding: + is with Shift there, as it is written.
+[[nodiscard]] int pace_steps(GLFWwindow* window, FovKeys& state, const float seconds, const bool rts_keys) {
+    const auto down = [window](const int key) { return key_down(window, key); };
+    const bool ctrl = down(GLFW_KEY_LEFT_CONTROL) || down(GLFW_KEY_RIGHT_CONTROL);
+    const bool alt = down(GLFW_KEY_LEFT_ALT) || down(GLFW_KEY_RIGHT_ALT);
+    const bool shift = down(GLFW_KEY_LEFT_SHIFT) || down(GLFW_KEY_RIGHT_SHIFT);
+    int key = 0;
+    if (ctrl && !alt) key = down(GLFW_KEY_KP_ADD) || (down(GLFW_KEY_EQUAL) && (rts_keys || shift)) ? 1 : down(GLFW_KEY_KP_SUBTRACT) || down(GLFW_KEY_MINUS) ? -1 : 0;
+    if (key == 0 || key != state.key) {
+        state = {.key = key, .next = 0.5};
+        return key;
+    }
+    int steps = 0;
+    for (state.held += seconds; state.held >= state.next && steps < 8; state.next += 1.0 / 15.0) ++steps;
+    return steps * key;
+}
+
 // Polled keyboard handling: WASD/QE move the free camera.
 // The keyboard is ImGui's while one of its text boxes takes it (the console's
 // message, a filter): the keys polled here stay out of the game then, as the
@@ -3606,8 +3644,8 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
     const bool rts_keys = key_layout() == KeyLayout::rts && !keypad_klub;
     // - alone the window, Shift+- the clock (RTS: Num0 and Num4).
     const bool minus = pressed(rts_keys ? GLFW_KEY_KP_0 : GLFW_KEY_MINUS, input.kp0_down);
-    const bool kp0 = minus && (rts_keys || !shift);
-    const bool kp4 = rts_keys ? pressed(GLFW_KEY_KP_4, input.kp4_down) : minus && shift;
+    const bool kp0 = minus && (rts_keys || (!shift && !ctrl)); // Ctrl+-: slower time
+    const bool kp4 = rts_keys ? pressed(GLFW_KEY_KP_4, input.kp4_down) : minus && shift && !ctrl;
     // Ctrl+= is the boarding's in openRTS's layout, not the head out.
     const bool equal = pressed(rts_keys ? GLFW_KEY_KP_1 : GLFW_KEY_EQUAL, input.kp1_down);
     const bool kp1 = equal && (rts_keys || (!ctrl && !shift));
@@ -3628,7 +3666,7 @@ void update_camera_from_keyboard(GLFWwindow* window, CameraInput& input, const f
     const bool use = use_now && !input.use_key_down;
     input.use_key_down = use_now;
     // The boarding at a scenario's stop (RTS: Ctrl+Num7, 0x403208).
-    const bool board = rts_keys ? pressed(GLFW_KEY_KP_7, input.kp7_down) && ctrl : equal && ctrl;
+    const bool board = rts_keys ? pressed(GLFW_KEY_KP_7, input.kp7_down) && ctrl : equal && ctrl && !shift;
     // The objects' bounds and the pickups' loading zones, as RTS's Ctrl+Num*
     // (testers 2026-12-13), in either layout; not while the keypad is the
     // КЛУБ's (Num* its П). Num* alone is the field of view's reset.
@@ -4428,6 +4466,7 @@ void report_reshade_depth(const renderer::WgpuDeviceContext& context, const Fram
         {"session", mcp::boolean_value(session)},
         {"time_of_day", mcp::string_value(time)},
         {"time_speed", mcp::number_value(clock.speed)},
+        {"game_pace", mcp::number_value(clock.pace)},
         {"fps", mcp::number_value(std::round(panel.stats.fps()))},
     });
     return json5::write(state, {.strict = true});
@@ -5263,7 +5302,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         for (const auto* name : update_part_names) *frame_log << ",upd_" << name << "_ms";
         *frame_log << ",upd_window_ms,grass_ms,grass_rebuilds,lamps\n";
     }
-    FovKeys fov_keys;
+    FovKeys fov_keys, pace_keys;
     double last_time = glfwGetTime();
     // Every 10 s the frame's breakdown goes to the console (openrts.log when
     // the menu runs the game): what a frame waits on, without the panel.
@@ -6267,6 +6306,18 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
 #endif
         auto frame_input = scene_input(window.get(), input);
         if (frame_input.clock) panel.show_clock = !panel.show_clock;
+        if (const int faster = pace_steps(window.get(), pace_keys, elapsed, key_layout() == KeyLayout::rts); faster != 0 && fov_keyboard_free)
+            clock.pace = std::clamp(clock.pace + faster, 1, game_pace_limit);
+        // OPENRTS_TEST_PACE=<n>[@<s>] (automated runs): so many times as fast, from then on.
+        if (static const char* test = std::getenv("OPENRTS_TEST_PACE"); test && loading.done) {
+            static double since = 0.0;
+            int asked = 1;
+            double at = 0.0;
+            if (std::sscanf(test, "%d@%lf", &asked, &at) >= 1 && since >= at) clock.pace = std::clamp(asked, 1, game_pace_limit);
+            since += elapsed;
+        }
+        // A network game's time is the server's; the editor's session goes as it is.
+        if (scene.networked() || !loading.done) clock.pace = 1;
         if (!loading.done) {
             // The keys were read (their edges stay right) and are dropped;
             // the camera stays where the scene put it.
@@ -6588,6 +6639,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (const auto saved = scene.take_saved_clock()) {
             // A loaded game's clock, season and weather.
             clock.time_of_day = saved->time_of_day;
+            clock.pace = 1;
             clock.season = std::clamp(saved->season, 0, 3);
             clock.weather = saved->storm ? 3 : std::clamp(saved->weather, 0, 2);
         }
@@ -6698,6 +6750,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         update_parts().clear();
         update_parts().start();
         scene.update(renderer, camera, scene_clock, frame_input);
+        clock.run_ahead(scene.time_ahead(), scene_clock.elapsed);
 #ifdef OPENRTS_HAS_IMGUI
         // The Play tab shown: the Edit tab's camera kept, moved with the
         // scene's origin (in Edit the scene moves the Play tab's itself).

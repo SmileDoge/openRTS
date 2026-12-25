@@ -388,6 +388,14 @@ public:
     void set_displays(TrainDisplays* displays) noexcept { displays_ = displays; }
     void set_display_clock(const double time_of_day) noexcept { display_clock_ = time_of_day; }
 
+    // The game's time so many times as fast (Ctrl++, RTS's 0x550DF4): that
+    // many times the frame's steps are run in each update, as many as fit
+    // into pace_budget. time_ahead(): the seconds run in the last update
+    // beyond the frame's; ran(): there was a train to run.
+    void set_pace(const int pace) noexcept { pace_ = (std::max)(pace, 1); }
+    [[nodiscard]] double time_ahead() const noexcept { return time_ahead_; }
+    [[nodiscard]] bool ran() const noexcept { return ran_; }
+
     // Track control (docs/paths.md): every train, paths, roles.
     [[nodiscard]] std::vector<Summary> summaries() const;
     // By car of train `id`: a locomotive (the map marks them); empty: no such train.
@@ -2163,6 +2171,9 @@ private:
     // On a car's outside (Engineer::Mode::on_car): that car, by its key.
     std::optional<std::uint32_t> outside_car_;
     double accumulator_{};
+    int pace_ = 1;
+    double time_ahead_ = 0.0;
+    bool ran_ = false;
     std::uint64_t steps_{}; // steps taken (step_time)
     bool follow_ = true;
     bool free_after_look_ = false; // look_once_then_free

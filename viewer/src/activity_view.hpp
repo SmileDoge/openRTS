@@ -136,8 +136,10 @@ public:
     // The start's events, once (`time_of_day`: s into the day).
     void start(double time_of_day, ActivityWorld& world);
     [[nodiscard]] bool started() const noexcept { return started_; }
-    // One frame of `elapsed` s of game time.
-    void update(float elapsed, double time_of_day, ActivityWorld& world);
+    // One frame of `elapsed` s; `game`: s of the game's time in it, when
+    // that runs faster (SceneClock::pace). The scripts wait by the game's
+    // time, a hint and a message stay on the screen by the frame's.
+    void update(float elapsed, double time_of_day, ActivityWorld& world, std::optional<float> game = std::nullopt);
     void toggle_journal() noexcept { journal_open_ = !journal_open_; }
     // F8: the scenario's menu (SetMainMenu's) open or shut.
     // ShowActivityMenu's menu is shown once: F8 opens the main one again.

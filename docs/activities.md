@@ -268,6 +268,35 @@ that way: Novokuznetsk's "Скорый поезд 77" after the shunting, Kuban'
   - `--capture-boarding` presses the key at 0.4 of `--capture-at` and
     prints the timetable when the capture ends.
 
+## Faster time (2026-12-25)
+
+As in RTS: Ctrl and + makes the whole game a step faster, Ctrl and - a step
+slower, from x1 to x48 (held: on and on). Any single player game, not only a
+scenario; in a network game the server's clock is everyone's.
+
+- **Keys:** Ctrl+Num+ and Ctrl+Num-; Ctrl+= and Ctrl+- on the top row, with
+  openRTS's key layout Ctrl+Shift+= (Ctrl+= is the boarding there).
+- **What goes faster:** the trains with their DLLs and brakes, the traffic,
+  the signals, a stop's boarding, a pickup's loading, a scenario's `Suspend`,
+  the clock with the day and the weather. Each is worked out in the same
+  steps as at x1, only more of them a frame, so a train brakes and couples
+  the same.
+- **What does not:** the engineer's walk, the sounds, a message and a hint on
+  the screen.
+- **On the screen:** the clock in the corner with "x10", shown while time
+  runs faster. The steps get 25 ms of a frame at most; a PC with no time for
+  all of them goes slower than asked, and the clock says how fast:
+  "x48 (x20)". The clock and the trains stay together.
+- A saved game starts at x1.
+- Automated runs: `OPENRTS_TEST_PACE=<n>[@<s>]`.
+
+In RTS (`rts1.exe`, CONFIRMED): the factor is `0x61D608`, 1..48 by 1, the keys
+Ctrl+= and Ctrl+- (`0x4038A1`, `0x4038F8`), not in a network game. The main
+loop runs the trains' step (`0x424488`) that many times with the frame's `dt`
+and moves the clock by `dt` each time (`0x550DF4`), and turns the clock on the
+screen on (`0x61D55C`). The scenario's tick (`0x530D4C`) comes once a frame
+with the frame's `dt`; openRTS counts `Suspend` by the game's time instead.
+
 ## Not yet
 
 - Traffic's rest (`docs/traffic.md`, "Not yet"): `SERIAL` starts,

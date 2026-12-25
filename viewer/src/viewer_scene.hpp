@@ -77,12 +77,16 @@ struct SceneGpu {
     audio::AudioEngine* audio = nullptr;
 };
 
+// RTS's (rts1.exe 0x403B0C): the game's time at most so many times as fast.
+inline constexpr int game_pace_limit = 48;
+
 // World clock driven by the viewer.
 struct SceneClock {
     std::int32_t time_of_day = 12 * 3600; // seconds
     double time_of_day_exact = 12 * 3600.0; // the same with its fraction (the sky)
     float elapsed = 0.0f;                  // frame time in seconds
     float time_speed = 1.0f;               // the clock's speed (0: time stopped; elapsed still runs)
+    int pace = 1;                          // the whole game so many times as fast (Ctrl++, game_pace_limit at most)
     renderer::rts::Season season = renderer::rts::Season::summer;
     renderer::rts::Weather weather = renderer::rts::Weather::clear;
     // A thunderstorm (openRTS's own, with the weather rain): lightning
@@ -154,6 +158,7 @@ struct SceneInput {
     bool walk_collision = false; // Num/ / Shift+=: on foot, collide with the world's objects or not (edge)
     bool object_bounds = false;  // Ctrl+Num* (RTS's): the objects' bounds and the pickups' loading zones shown or not (edge)
     bool flashlight = false;     // Num2 / Shift+`: RTS's flashlight on or off (edge)
+    int faster = 0;              // Ctrl++ / Ctrl+-: the game's time so many steps faster, or slower (the viewer's)
     bool clock = false;          // Num4 / Shift+-: the world's time on the screen or not (edge; the viewer's)
     bool tape = false;           // Ctrl+Num5 / Ctrl+`: the tape on or off (edge)
     bool tape_which = false;     // Num5: which locomotive the tape records (edge)
@@ -409,6 +414,9 @@ public:
     [[nodiscard]] virtual std::string world_report() const { return {}; }
     // A time of day the scene sets (an RTS server's clock), taken once.
     [[nodiscard]] virtual std::optional<double> take_time_of_day() { return std::nullopt; }
+    // Seconds the trains ran in the last update beyond its frame's
+    // (SceneClock::pace): the clock goes on by them too.
+    [[nodiscard]] virtual double time_ahead() const { return 0.0; }
     // Saved games (docs/saves.md): `name` written into saves_folder() (an
     // error, or empty); a file put back over this game (the same route and
     // scenario); the names there. Empty folder: this scene has no saves.

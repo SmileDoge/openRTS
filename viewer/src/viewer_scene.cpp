@@ -1046,6 +1046,7 @@ public:
         SceneClock clock = given;
         apply_dynamic_weather(clock);
         last_clock_ = clock;
+        time_ahead_ = 0.0;
         OPENRTS_ZONE("scene: update");
         if (input.toggle_labels) labels_ = !labels_;
         rebase_near(camera, input.game_camera);
@@ -1253,7 +1254,10 @@ public:
             if (train_->selecting() && input.click && input.pointer && !train_->walking())
                 train_->select_at(last_eye_, last_view_projection_, {input.pointer_x, input.pointer_y}, input.click_ctrl, input.click_shift);
             train_->set_display_clock(clock.time_of_day_exact);
+            train_->set_pace(clock.pace);
             train_->update(input, train_camera, clock.elapsed, *library_, audio_);
+            // With no train to run the time goes as fast as asked.
+            time_ahead_ = train_->ran() ? train_->time_ahead() : static_cast<double>(clock.elapsed) * (clock.pace - 1);
             // --load: the saved game once the world stands (a scenario's
             // trains placed, its start not run: the save has its state).
             if (!content_.load_game().empty() && !start_game_loaded_ && loading_.done
@@ -1267,14 +1271,14 @@ public:
                 // screen is gone; then the events every frame.
                 SceneActivityWorld world(*train_, signals_ ? signals_->system() : nullptr);
                 if (!activity_->started() && train_->activity_started() && loading_.done) activity_->start(clock.time_of_day_exact, world);
-                activity_->update(clock.elapsed, clock.time_of_day_exact, world);
+                activity_->update(clock.elapsed, clock.time_of_day_exact, world, clock.elapsed + static_cast<float>(time_ahead_));
             }
         }
         parts.mark(UpdatePart::train);
         if (signals_) {
             const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};
             OPENRTS_ZONE("signals");
-            signals_->update(clock.elapsed, train_ ? train_->train() : nullptr, trains, camera.eye());
+            signals_->update((std::min)(clock.elapsed, 0.25f) + static_cast<float>(time_ahead_), train_ ? train_->train() : nullptr, trains, camera.eye());
             // OPENRTS_TEST_HELD_SIGNALS (automated runs): every 5 s the heads
             // a scenario holds (SignalOverride), as they show.
             if (static const bool trace = std::getenv("OPENRTS_TEST_HELD_SIGNALS") != nullptr; trace && signals_->system()) {
@@ -1546,7 +1550,7 @@ public:
             coupler_sounds_->update(clock.elapsed, jerks, camera.eye(), audio_, outside_gain);
         }
         if (roads_ && effects_.traffic) roads_->update(clock.elapsed, streamer_->visible_instances(), scene_lists_.spawners(), crossings_.get(), *library_);
-        if (cargo_ && train_) cargo_->update(clock.elapsed, streamer_->visible_instances(), scene_lists_.pickups(), *library_, *train_, camera.eye(), audio_, outside_gain);
+        if (cargo_ && train_) cargo_->update(clock.elapsed + static_cast<float>(time_ahead_), streamer_->visible_instances(), scene_lists_.pickups(), *library_, *train_, camera.eye(), audio_, outside_gain);
         parts.mark(UpdatePart::world);
         refresh_wind();
         if (precipitation_ || smoke_) {
@@ -2493,6 +2497,7 @@ public:
     [[nodiscard]] bool engineer_on_foot() const override { return train_ && train_->engineer_on_foot(); }
     [[nodiscard]] bool engineer_action_at_hand() const override { return train_ && train_->engineer_action_at_hand(); }
     [[nodiscard]] bool takes_scroll() const override { return train_ && train_->viewing_inside(); }
+    [[nodiscard]] double time_ahead() const override { return time_ahead_; }
     [[nodiscard]] std::optional<double> take_time_of_day() override {
         return net_ ? net_->take_time_of_day() : std::nullopt;
     }
@@ -4964,6 +4969,7 @@ private:
     std::unique_ptr<NetSession> net_; // --mp-connect: the server's game
     std::unique_ptr<GameModWorld> mod_world_; // the script mods' (mod_world)
     const TrainView* car_overrides_given_ = nullptr; // this train_ knows where to ask what is set for a car
+    double time_ahead_ = 0.0;              // the last update's (time_ahead())
     SceneClock last_clock_;                // the last update's (a save takes it)
     bool start_game_loaded_ = false;        // --load's save put back
     std::optional<SavedClock> saved_clock_; // a loaded game's, for the window's clock
