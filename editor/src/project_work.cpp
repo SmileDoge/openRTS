@@ -3,6 +3,7 @@
 #include <openrts/project/move.hpp>
 
 #include <openrts/route_convert/route_convert.hpp>
+#include <openrts/core/cp1251.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/ui/text.hpp>
@@ -61,17 +62,20 @@ std::vector<std::string> gltf_uris(const fs::path& file) {
         for (const auto& item : items->items) {
             const auto* uri = item.find("uri");
             if (!uri || !uri->is_string() || uri->string.rfind("data:", 0) == 0) continue;
-            // %20 and the like.
+            // %20 and the like; a % that starts no byte ("100%.png") is one.
+            const auto digit = [](const char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
             std::string decoded;
             for (std::size_t i = 0; i < uri->string.size(); ++i) {
-                if (uri->string[i] == '%' && i + 2 < uri->string.size()) {
-                    decoded += static_cast<char>(std::stoi(uri->string.substr(i + 1, 2), nullptr, 16));
+                const bool byte = uri->string[i] == '%' && i + 2 < uri->string.size();
+                const int high = byte ? digit(uri->string[i + 1]) : -1, low = byte ? digit(uri->string[i + 2]) : -1;
+                if (high >= 0 && low >= 0) {
+                    decoded += static_cast<char>(high * 16 + low);
                     i += 2;
                 } else {
                     decoded += uri->string[i];
                 }
             }
-            uris.push_back(decoded);
+            uris.push_back(core::valid_utf8(decoded) ? decoded : core::cp1251_to_utf8(decoded));
         }
     }
     return uris;
@@ -98,14 +102,16 @@ std::vector<std::pair<fs::path, fs::path>> companions(const fs::path& file, std:
         }
     } else if (extension == ".gltf") {
         for (const auto& uri : gltf_uris(file)) {
-            const auto relative = from_utf8(uri).lexically_normal();
-            const auto source = file.parent_path() / relative;
-            if (relative.empty() || *relative.begin() == "..") {
-                missing.push_back(utf8(file.filename()) + ": " + uri);
-                continue;
-            }
-            if (fs::exists(source, ec)) out.emplace_back(source, relative);
-            else missing.push_back(utf8(file.filename()) + ": " + uri);
+            bool found = false;
+            try {
+                const auto relative = from_utf8(uri).lexically_normal();
+                // A disk's path or another machine's is not looked for at all.
+                if (!relative.empty() && !relative.has_root_path() && *relative.begin() != "..") {
+                    found = fs::is_regular_file(file.parent_path() / relative, ec);
+                    if (found) out.emplace_back(file.parent_path() / relative, relative);
+                }
+            } catch (const std::exception&) {} // not a name Windows takes
+            if (!found) missing.push_back(utf8(file.filename()) + ": " + uri);
         }
     }
     return out;

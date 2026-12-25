@@ -3,12 +3,16 @@
 // to MSTS's, the winding reversed, a distance level by its node's name, the
 // metallic-roughness material as the model's PBR layer, a double-sided one's
 // back, an embedded JPEG, a rotation animation; the model through the .orc
-// container and back with its PBR layer.
+// container and back with its PBR layer; files that are cut short, spoilt or
+// say more than they hold: an error, never a fall.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -123,9 +127,100 @@ std::string make_gltf() {
     return json;
 }
 
+std::string with(std::string text, const std::string& from, const std::string& to) {
+    const auto at = text.find(from);
+    check(at != std::string::npos, "the test's own glTF has " + from);
+    return at == std::string::npos ? text : text.replace(at, from.size(), to);
+}
+
+// A whole model: what it draws is there.
+bool whole(const assets::Model& m) {
+    if (!m.ok()) return true;
+    for (const auto index : m.indices)
+        if (index >= m.vertices.size()) return false;
+    for (const auto& draw : m.draws)
+        if (std::size_t{draw.first_index} + draw.index_count > m.indices.size() || draw.material >= m.materials.size() || draw.node < 0
+            || static_cast<std::size_t>(draw.node) >= m.nodes.size())
+            return false;
+    return m.parents.size() == m.nodes.size();
+}
+
+void broken_checks() {
+    const auto json = make_gltf();
+    const auto bin = make_bin();
+    const auto take = [](const std::string& text, const std::string& buffer) {
+        return assets::import_gltf(text, "model.gltf", [&](std::string_view) { return std::optional<std::string>(buffer); });
+    };
+    check(take(json, bin).model.ok() && take(json, bin + "more").model.ok(), "a buffer as long as said, or longer");
+    // A .bin older and shorter than its .gltf.
+    check(!take(json, bin.substr(0, 60)).model.ok(), "a buffer cut short");
+    check(!take(with(with(json, R"("byteLength": 132)", R"("byteLength": 4800000)"), R"("byteLength": 48)", R"("byteLength": 4800000)"), bin).model.ok(), "a buffer much shorter than said");
+    // More points, triangles or keys than there are bytes for.
+    for (const std::string count : {"5", "3000000", "4294967295", "1000000000000000"}) {
+        check(!take(with(json, R"("count": 4, "type": "VEC3")", R"("count": )" + count + R"(, "type": "VEC3")"), bin).model.ok(), count + " points over four");
+        check(!take(with(json, R"("count": 6, "type": "SCALAR")", R"("count": )" + count + "0" + R"(, "type": "SCALAR")"), bin).model.ok(), count + "0 indices over six");
+        const auto still = take(with(json, R"("count": 2, "type": "SCALAR")", R"("count": )" + count + R"(, "type": "SCALAR")"), bin);
+        check(still.model.ok() && still.model.animations.empty(), count + " keys over two: no animation");
+        const auto plain = take(with(json, R"("count": 4, "type": "VEC2")", R"("count": )" + (count == "5" ? std::string("3") : count) + R"(, "type": "VEC2")"), bin);
+        check(plain.model.ok() && plain.model.vertices.size() == 8, count + " uv over four: left out");
+    }
+    const auto nothing = [&](const std::string& count) {
+        return take(R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"accessors":[{"componentType":5126,"type":"VEC3","count":)"
+                        + count + "}]}", {});
+    };
+    check(nothing("16000000").model.draws.empty() && nothing("1000000000000000").model.draws.empty(), "points with nothing behind them");
+    // Colours of sixteen numbers each.
+    check(take(with(with(json, R"("TEXCOORD_0": 1})", R"("COLOR_0": 5})"), R"({"bufferView": 4, "componentType": 5126, "count": 2, "type": "VEC4"})",
+                    R"({"bufferView": 4, "componentType": 5126, "count": 2, "type": "VEC4"}, {"bufferView": 0, "componentType": 5121, "count": 3, "type": "MAT4"})"), bin).model.ok(), "colours that are none");
+    // An image past its buffer; a buffer on another machine is not asked for.
+    check(!take(with(json, R"({"uri": "paint%20one.png"})", R"({"bufferView": 5, "mimeType": "image/png"})"), bin).model.ok(), "an image of no view");
+    const auto far_away = with(json, R"({"buffer": 0, "byteOffset": 100, "byteLength": 32})", R"({"buffer": 0, "byteOffset": 100, "byteLength": 32}, {"buffer": 0, "byteOffset": 120, "byteLength": 5000000})");
+    check(take(with(far_away, R"({"uri": "paint%20one.png"})", R"({"bufferView": 5, "mimeType": "image/png"})"), bin).model.ok(), "an image past its buffer: left out");
+    for (const char* uri : {"//server/share/a.bin", "%5C%5Cserver%5Cshare%5Ca.bin", "C:/a.bin", "C:a.bin", "/a.bin", "file:///C:/a.bin"}) {
+        bool asked = false;
+        const auto import = assets::import_gltf(with(json, "\"model.bin\"", "\"" + std::string(uri) + "\""), "model.gltf", [&](std::string_view) {
+            asked = true;
+            return std::optional<std::string>(bin);
+        });
+        check(!import.model.ok() && !asked, std::string("not looked for: ") + uri);
+    }
+    // Sixty thousand nodes one in another.
+    std::string deep = R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[)";
+    for (int i = 0; i < 60000; ++i) deep += (i ? "," : "") + (i < 59999 ? R"({"children":[)" + std::to_string(i + 1) + "]}" : std::string("{}"));
+    check(take(deep + "]}", {}).model.nodes.size() == 60000, "a deep chain of nodes");
+    // Bytes and digits spoilt at random, the buffer cut anywhere.
+    std::mt19937 random(20261225);
+    int read = 0;
+    for (int i = 0; i < 20000; ++i) {
+        auto text = json;
+        auto buffer = bin;
+        for (int k = 0, n = 1 + static_cast<int>(random() % 3); k < n; ++k) {
+            auto at = random() % text.size();
+            if (random() % 4) { // a number of the file's another one
+                at = text.find_first_of("0123456789", at);
+                if (at == std::string::npos) continue;
+                text[at] = static_cast<char>('0' + random() % 10);
+                if (random() % 3 == 0) text.insert(at, std::to_string(random()));
+            } else {
+                text[at] = static_cast<char>(random());
+            }
+        }
+        if (random() % 8 == 0) buffer.resize(random() % buffer.size());
+        if (random() % 4 == 0) buffer.resize((std::max)(buffer.size(), std::size_t{1})), buffer[random() % buffer.size()] = static_cast<char>(random());
+        const auto import = take(text, buffer);
+        if (import.model.ok()) ++read;
+        if (!whole(import.model)) {
+            check(false, "a spoilt glTF gives a model that draws what is not there: " + std::to_string(i));
+            break;
+        }
+    }
+    check(read > 1000, "some of the spoilt ones are still read: " + std::to_string(read));
+}
+
 } // namespace
 
 int main() {
+    broken_checks();
     const auto json = make_gltf();
     const std::string bin = make_bin();
     std::vector<std::string> asked;

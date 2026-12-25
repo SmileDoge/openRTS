@@ -682,7 +682,9 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             if (model_kind == ".gltf")
                 for (const auto& used : read_references(job.source, *bytes).references) {
                     if (!used.what.starts_with("buffers")) continue;
-                    const auto file = job.file.parent_path() / from_utf8(used.text);
+                    const auto named = from_utf8(used.text);
+                    if (named.has_root_path()) continue; // a disk's or another machine's: not looked for
+                    const auto file = job.file.parent_path() / named;
                     if (const auto bin = read_file(file)) key.add(core::hash128(*bin));
                     gltf_files.push_back(lower(utf8(file.lexically_relative(content))));
                 }

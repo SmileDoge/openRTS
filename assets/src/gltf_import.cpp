@@ -25,6 +25,11 @@ namespace {
 
 constexpr float frames_per_second = 30.0f;
 
+// Past these a file is taken for a damaged one: its vertices and indices, its
+// parts to draw, the numbers of an accessor with no bytes behind it.
+constexpr std::size_t most_vertices = 30'000'000, most_indices = 60'000'000, most_draws = 500'000;
+constexpr cgltf_size most_elements = cgltf_size{1} << 27, most_zeros = cgltf_size{1} << 21;
+
 std::string lower(std::string_view text) {
     std::string out(text);
     std::transform(out.begin(), out.end(), out.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -35,8 +40,14 @@ std::string lower(std::string_view text) {
 cgltf_result read_file(const cgltf_memory_options*, const cgltf_file_options* file, const char* path, cgltf_size* size, void** data) {
     const auto* reader = static_cast<const GltfFileReader*>(file->user_data);
     if (!reader || !*reader) return cgltf_result_file_not_found;
+    // A disk's path or another machine's is not looked for: the files are
+    // beside the model.
+    const std::string_view beside = path;
+    if (beside.starts_with('/') || beside.starts_with('\\') || beside.find(':') != std::string_view::npos) return cgltf_result_file_not_found;
     const auto bytes = (*reader)(path);
     if (!bytes) return cgltf_result_file_not_found;
+    // `*size`: what the glTF says it holds, and what is read of it.
+    if (bytes->size() < *size) return cgltf_result_data_too_short;
     void* copy = std::malloc(bytes->empty() ? 1 : bytes->size());
     if (!copy) return cgltf_result_out_of_memory;
     if (!bytes->empty()) std::memcpy(copy, bytes->data(), bytes->size());
@@ -120,6 +131,27 @@ std::uint8_t srgb_byte(const float linear) {
     return static_cast<std::uint8_t>(std::lround(s * 255.0f));
 }
 
+// `count` elements lie in the view, each `stride` after the last: cgltf
+// reads without looking.
+bool fits(const cgltf_buffer_view* view, const cgltf_size offset, const cgltf_size stride, const cgltf_size element, const cgltf_size count) {
+    if (count == 0) return true;
+    if (!view || !view->buffer || !view->buffer->data || view->offset > view->buffer->size || view->size > view->buffer->size - view->offset) return false;
+    if (element == 0 || offset > view->size || element > view->size - offset) return false;
+    return count == 1 || (stride > 0 && count - 1 <= (view->size - offset - element) / stride);
+}
+
+// Whether an accessor's bytes, its sparse ones too, lie in their buffers.
+bool sound(const cgltf_accessor& a) {
+    const auto element = cgltf_calc_size(a.type, a.component_type);
+    if (element == 0 || a.count > most_elements) return false;
+    if (a.buffer_view ? !fits(a.buffer_view, a.offset, a.stride, element, a.count) : a.count > most_zeros) return false;
+    if (!a.is_sparse) return true;
+    const auto& s = a.sparse;
+    const auto index = cgltf_component_size(s.indices_component_type);
+    return s.count <= a.count && fits(s.indices_buffer_view, s.indices_byte_offset, index, index, s.count)
+        && fits(s.values_buffer_view, s.values_byte_offset, element, element, s.count);
+}
+
 std::uint32_t pack_colour(const float (&c)[4]) {
     const auto byte = [](const float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     return byte(c[3]) << 24 | byte(c[0]) << 16 | byte(c[1]) << 8 | byte(c[2]);
@@ -153,10 +185,13 @@ GltfImport import_gltf(const std::string_view bytes, const std::string_view name
     }
     const std::string file_name(name);
     if (const auto result = cgltf_load_buffers(&parse_options, data.get(), file_name.c_str()); result != cgltf_result_success) {
-        m.error = "its buffers cannot be read (a .bin missing?)";
+        m.error = result == cgltf_result_data_too_short ? "its buffer is shorter than the glTF says (a .bin cut short, or an older one?)"
+                                                        : "its buffers cannot be read (a .bin missing?)";
         return out;
     }
-    if (cgltf_validate(data.get()) != cgltf_result_success) out.warnings.push_back("the file does not validate; read as far as it goes");
+    // cgltf counts through the indices itself: only when they are all there.
+    if (!std::all_of(data->accessors, data->accessors + data->accessors_count, sound) || cgltf_validate(data.get()) != cgltf_result_success)
+        out.warnings.push_back("the file does not validate; read as far as it goes");
 
     const float scale = options.scale;
     const bool mirror = options.mirror_z;
@@ -176,19 +211,21 @@ GltfImport import_gltf(const std::string_view bytes, const std::string_view name
     const cgltf_scene* scene = data->scene ? data->scene : (data->scenes_count ? &data->scenes[0] : nullptr);
     std::vector<const cgltf_node*> order;
     std::map<const cgltf_node*, std::int32_t> index_of;
-    const auto visit = [&](const auto& self, const cgltf_node* node, const std::int32_t parent) -> void {
-        if (index_of.contains(node) || order.size() > 65535) return;
+    std::vector<std::pair<const cgltf_node*, std::int32_t>> waiting; // the last first
+    if (scene) {
+        for (cgltf_size i = scene->nodes_count; i-- > 0;) waiting.emplace_back(scene->nodes[i], -1);
+    } else {
+        for (cgltf_size i = data->nodes_count; i-- > 0;)
+            if (!data->nodes[i].parent) waiting.emplace_back(&data->nodes[i], -1);
+    }
+    while (!waiting.empty() && order.size() <= 65535) {
+        const auto [node, parent] = waiting.back();
+        waiting.pop_back();
         const auto index = static_cast<std::int32_t>(order.size());
-        index_of[node] = index;
+        if (!node || !index_of.emplace(node, index).second) continue;
         order.push_back(node);
         m.parents.push_back(parent);
-        for (cgltf_size c = 0; c < node->children_count; ++c) self(self, node->children[c], index);
-    };
-    if (scene) {
-        for (cgltf_size i = 0; i < scene->nodes_count; ++i) visit(visit, scene->nodes[i], -1);
-    } else {
-        for (cgltf_size i = 0; i < data->nodes_count; ++i)
-            if (!data->nodes[i].parent) visit(visit, &data->nodes[i], -1);
+        for (cgltf_size c = node->children_count; c-- > 0;) waiting.emplace_back(node->children[c], index);
     }
     std::vector<Matrix> world(order.size());
     std::vector<int> level(order.size(), 0);
@@ -244,8 +281,8 @@ GltfImport import_gltf(const std::string_view bytes, const std::string_view name
                     if (auto decoded = base64(std::string_view(uri).substr(comma + 1))) bytes_of = std::move(*decoded);
                 }
             } else if (image->buffer_view) {
-                if (const auto* start = cgltf_buffer_view_data(image->buffer_view))
-                    bytes_of.assign(reinterpret_cast<const char*>(start), image->buffer_view->size);
+                if (const auto* view = image->buffer_view; view->size > 0 && fits(view, 0, 1, 1, view->size))
+                    bytes_of.assign(reinterpret_cast<const char*>(cgltf_buffer_view_data(view)), view->size);
             }
             if (bytes_of.empty()) {
                 out.warnings.push_back("an image could not be read");
@@ -382,7 +419,9 @@ GltfImport import_gltf(const std::string_view bytes, const std::string_view name
         std::uint32_t back_first = 0, back_count = 0; // a double-sided one's back
     };
     std::map<const cgltf_primitive*, Range> ranges;
-    bool warned_type = false, warned_targets = false, warned_uv1 = false;
+    bool too_big = false; // more than a model has: no memory is asked for it
+    bool damaged = false; // points or indices past their buffer: that mesh left out
+    bool warned_type = false, warned_targets = false, warned_uv1 = false, warned_short = false;
     const auto primitive_range = [&](const cgltf_primitive& primitive) -> std::optional<Range> {
         if (const auto it = ranges.find(&primitive); it != ranges.end()) return it->second;
         if (primitive.type != cgltf_primitive_type_triangles) {
@@ -406,11 +445,32 @@ GltfImport import_gltf(const std::string_view bytes, const std::string_view name
                 warned_uv1 = true;
             } else if (attribute.type == cgltf_attribute_type_color && attribute.index == 0) colour = attribute.data;
         }
-        if (!position || position->count == 0) return std::nullopt;
+        // Nothing behind them: no points to draw.
+        if (!position || position->count == 0 || (!position->buffer_view && !position->is_sparse)) return std::nullopt;
+        if (!sound(*position) || (primitive.indices && !sound(*primitive.indices))) {
+            damaged = true;
+            return std::nullopt;
+        }
+        const auto count = position->count;
+        // A set of another number than the points, or of numbers that are not
+        // such ones, is left out.
+        for (auto* set : {&normal, &uv, &uv2, &colour}) {
+            if (!*set) continue;
+            const auto each = cgltf_num_components((*set)->type);
+            const bool right = set == &normal ? each == 3 : set == &colour ? each == 3 || each == 4 : each == 2;
+            if (right && (*set)->count >= count && sound(**set)) continue;
+            *set = nullptr;
+            if (!warned_short) out.warnings.push_back("a mesh's normals, uv or colours that do not go with its points are left out");
+            warned_short = true;
+        }
         if (uv2) m.second_uv = true;
         const auto base = static_cast<std::uint32_t>(m.vertices.size());
-        const auto count = position->count;
-        if (count > (1u << 24)) return std::nullopt;
+        const std::size_t sides = primitive.material && primitive.material->double_sided ? 2 : 1;
+        if (count > (1u << 24) || m.vertices.size() + count * sides > most_vertices
+            || m.indices.size() + (primitive.indices ? primitive.indices->count : count) * sides > most_indices) {
+            too_big = true;
+            return std::nullopt;
+        }
         m.vertices.resize(base + count);
         for (cgltf_size v = 0; v < count; ++v) {
             auto& vertex = m.vertices[base + v];
@@ -512,13 +572,15 @@ GltfImport import_gltf(const std::string_view bytes, const std::string_view name
 
     std::array<float, 3> low{1e30f, 1e30f, 1e30f}, high{-1e30f, -1e30f, -1e30f};
     std::uint8_t top_level = 0;
-    for (std::size_t i = 0; i < order.size(); ++i) {
+    for (std::size_t i = 0; i < order.size() && !too_big; ++i) {
         const auto* node = order[i];
         if (!node->mesh) continue;
         const auto node_index = static_cast<std::int32_t>(i);
         for (cgltf_size p = 0; p < node->mesh->primitives_count; ++p) {
             const auto& primitive = node->mesh->primitives[p];
             const auto range = primitive_range(primitive);
+            too_big = too_big || m.draws.size() > most_draws;
+            if (too_big) break;
             if (!range || range->count == 0) continue;
             const auto material_index = material(primitive.material, node_index);
             const auto lod = static_cast<std::uint8_t>(level[i]);
@@ -536,10 +598,18 @@ GltfImport import_gltf(const std::string_view bytes, const std::string_view name
             }
         }
     }
+    if (too_big) {
+        m = {};
+        m.error = "it is too big: more vertices, triangles or parts than openRTS takes in one model";
+        return out;
+    }
     if (m.draws.empty()) {
         low = {0.0f, 0.0f, 0.0f};
         high = {0.0f, 0.0f, 0.0f};
-        out.warnings.push_back("no triangles to draw");
+        if (damaged) m.error = "it is damaged: its points or indices lie past its buffers";
+        else out.warnings.push_back("no triangles to draw");
+    } else if (damaged) {
+        out.warnings.push_back("a mesh whose points or indices lie past its buffers is left out");
     }
     m.bounds_low = low;
     m.bounds_high = high;
@@ -573,19 +643,22 @@ GltfImport import_gltf(const std::string_view bytes, const std::string_view name
                 continue;
             }
             if (channel.target_path != cgltf_animation_path_type_translation && channel.target_path != cgltf_animation_path_type_rotation) continue;
+            const auto* input = channel.sampler->input;
+            const auto* output = channel.sampler->output;
+            const bool cubic = channel.sampler->interpolation == cgltf_interpolation_type_cubic_spline;
+            const cgltf_size per_key = cubic ? 3 : 1;
+            // Its keys are in the file, as many values as they need.
+            if (!input || !output || !input->buffer_view || !sound(*input) || !sound(*output) || output->count / per_key < input->count) continue;
             const auto node = found->second;
             auto [entry, fresh] = node_entry.emplace(node, animation.nodes.size());
             if (fresh) {
                 animation.nodes.push_back({.name = m.nodes[static_cast<std::size_t>(node)].name, .matrix_index = node});
             }
             auto& target = animation.nodes[entry->second];
-            const auto* input = channel.sampler->input;
-            const auto* output = channel.sampler->output;
-            const bool cubic = channel.sampler->interpolation == cgltf_interpolation_type_cubic_spline;
-            const cgltf_size per_key = cubic ? 3 : 1;
             for (cgltf_size k = 0; k < input->count; ++k) {
                 float time = 0.0f;
                 cgltf_accessor_read_float(input, k, &time, 1);
+                if (!(time < 86400.0f)) break; // past a day, or no number
                 const auto frame = static_cast<std::uint32_t>(std::lround((std::max)(time, 0.0f) * frames_per_second));
                 last_frame = (std::max)(last_frame, frame);
                 const cgltf_size value_index = k * per_key + (cubic ? 1 : 0);
