@@ -37,7 +37,7 @@ struct TerrainTile;
 namespace openrts::editor {
 
 enum class Tab : std::uint8_t { edit, play };
-enum class Tool : std::uint8_t { select, move, rotate, scale, terrain, track, track_objects };
+enum class Tool : std::uint8_t { select, move, rotate, scale, terrain, track, track_objects, fill };
 enum class Space : std::uint8_t { local, world };
 enum class PivotMode : std::uint8_t { pivot, centre };
 enum class SurfaceSnap : std::uint8_t { none, ground, ground_normal, track };

@@ -1941,6 +1941,7 @@ void TrackTools::draw_window() {
     mode_button(tr("Drawing (alignments)"), TrackMode::alignment);
     ui::same_line_for(tr("Formulas (the section generator)"));
     mode_button(tr("Formulas (the section generator)"), TrackMode::formula);
+    if (more_ui) more_ui();
     ImGui::Separator();
     ui::wrapped_checkbox(magnet.on ? tr("Magnet: on (Ctrl held turns it off)") : tr("Magnet: off"), &magnet.on);
     if (magnet.on) {

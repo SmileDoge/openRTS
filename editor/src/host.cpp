@@ -6,9 +6,11 @@
 #include "objects.hpp"
 #include "overlay_tools.hpp"
 #include "consist_window.hpp"
+#include "fill_tools.hpp"
 #include "terrain_tools.hpp"
 #include "track_object_tools.hpp"
 #include "track_tools.hpp"
+#include "track_aids.hpp"
 #include "project_work.hpp"
 
 #include <openrts/assets/route_content.hpp>
@@ -87,12 +89,12 @@ constexpr PreviewMode modes[] = {
 };
 
 // The tools: their labels (English, for tr()), their names for MCP, their keys.
-constexpr const char* tool_names[] = {"Selection", "Moving", "Turning", "Scaling", "Ground", "Track laying", "Track objects"};
-constexpr const char* tool_ids[] = {"select", "move", "rotate", "scale", "terrain", "track", "track_objects"};
-constexpr const char* tool_keys[] = {"Q", "W", "E", "R", "T", "Y", "U"};
+constexpr const char* tool_names[] = {"Selection", "Moving", "Turning", "Scaling", "Ground", "Track laying", "Track objects", "Fill"};
+constexpr const char* tool_ids[] = {"select", "move", "rotate", "scale", "terrain", "track", "track_objects", "fill"};
+constexpr const char* tool_keys[] = {"Q", "W", "E", "R", "T", "Y", "U", "I"};
 // The tools built so far: Select .. Scale, Ground (3.3), Track laying
-// (stage 4, part 2), Track objects (stage 5, part 2).
-constexpr int ready_tools = 7;
+// (stage 4, part 2), Track objects (stage 5, part 2), Fill (stage 8).
+constexpr int ready_tools = 8;
 
 [[nodiscard]] std::string random_token() {
     std::random_device device;
@@ -279,8 +281,12 @@ struct Host::Impl {
     TerrainTools terrain;
     // Track laying (stage 4): its steps on the objects' undo.
     TrackTools track;
+    // Its aids: the ruler, a track beside, a curve between straights.
+    TrackAids track_aids{track};
     // Objects on the track (stage 5): signals.
     TrackObjectTools track_objects{track};
+    // Filling the map (stage 8): the scatter brush, rows of objects.
+    FillTools fill;
     OverlayTools overlays;
     // The consist editor (docs/consist-editor.md): its steps on the objects' undo.
     ConsistWindow consist;
@@ -299,7 +305,9 @@ struct Host::Impl {
                 tool = static_cast<Tool>(std::clamp(static_cast<int>(number_of(v.find("tool"), 0)), 0, ready_tools - 1));
                 if (const auto* t = v.find("terrain")) terrain.load_settings(*t);
                 if (const auto* t = v.find("track")) track.load_settings(*t);
+                if (const auto* t = v.find("track_aids")) track_aids.load_settings(*t);
                 if (const auto* t = v.find("track_objects")) track_objects.load_settings(*t);
+                if (const auto* t = v.find("fill")) fill.load_settings(*t);
                 if (const auto* s = v.find("show"); s && s->is_object()) {
                     show.grid = bool_of(s->find("grid"), show.grid);
                     show.tile_borders = bool_of(s->find("tile_borders"), show.tile_borders);
@@ -368,7 +376,9 @@ struct Host::Impl {
             << "  mcp_open: " << (mcp_open ? "true" : "false") << ",\n"
             << "  terrain: " << json5::write(terrain.settings_json(), {.strict = false}) << ",\n"
             << "  track: " << json5::write(track.settings_json(), {.strict = false}) << ",\n"
+            << "  track_aids: " << json5::write(track_aids.settings_json(), {.strict = false}) << ",\n"
             << "  track_objects: " << json5::write(track_objects.settings_json(), {.strict = false}) << ",\n"
+            << "  fill: " << json5::write(fill.settings_json(), {.strict = false}) << ",\n"
             << "  recent_projects: [" << [&] {
                    std::string list;
                    for (std::size_t i = 0; i < project.recent.size(); ++i) list += (i ? ", " : "") + json5::quote(project.recent[i]);
@@ -687,8 +697,9 @@ struct Host::Impl {
             .description = "Brings a docked window to the front of its tabs (a snapshot of the whole editor window then shows it): "
                            "log (the Log, its kinds' ticks), assets (opened if closed), hierarchy, inspector, overlays (the map "
                            "overlays' window, opened if closed), track (the Track window, opened if closed), problems (the "
-                           "track's Problems list, opened if closed), track_map (the Track map, opened if closed).",
-            .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector", "overlays", "track", "problems", "track_map", "consist"},
+                           "track's Problems list, opened if closed), track_map (the Track map, opened if closed), fill (the Fill "
+                           "tool's window, opened if closed).",
+            .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector", "overlays", "track", "problems", "track_map", "consist", "fill"},
                                                                   "Which window.")}},
                                           {"window"}),
             .changes = false,
@@ -705,7 +716,8 @@ struct Host::Impl {
                     else if (name == "problems") wanted_window = "###editor_track_issues", track.open_problems();
                     else if (name == "track_map") wanted_window = "###editor_track_map", track.open_track_map();
                     else if (name == "consist") wanted_window = "###editor_consist", consist.open_window();
-                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map or consist", true));
+                    else if (name == "fill") wanted_window = "###editor_fill", fill.open_window();
+                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map, consist or fill", true));
                     reply(mcp::text_result("window: " + name + " (in front with the next frame)"));
                 },
         });
@@ -807,11 +819,12 @@ struct Host::Impl {
                            "move, stage 3), scale, terrain (the ground's brushes in the picture; terrain_stroke works without it), "
                            "track (laying pieces and drawing track in the picture; track_lay_piece and track_draw work without it), "
                            "track_objects (signals placed and dragged along the track in the picture; track_place_signal and "
-                           "track_object_attach work without it). terrain_mode (with terrain): the Ground window's mode, brushes, "
+                           "track_object_attach work without it), fill (the scatter brush and rows of objects in the picture; "
+                           "scatter_stroke and row_place work without it). terrain_mode (with terrain): the Ground window's mode, brushes, "
                            "add_tiles (a grid of the empty squares in the picture, a click makes ground), remove_tiles (a click "
                            "removes the tile under it) or geodata (a click loads the tile's relief from elevation data); "
                            "terrain_add_tiles, terrain_remove_tile and terrain_geodata work without it.",
-            .input_schema = object_schema({{"tool", enum_schema({"select", "move", "rotate", "scale", "terrain", "track", "track_objects"}, "The tool.")},
+            .input_schema = object_schema({{"tool", enum_schema({"select", "move", "rotate", "scale", "terrain", "track", "track_objects", "fill"}, "The tool.")},
                                            {"terrain_mode", enum_schema({"brushes", "add_tiles", "remove_tiles", "geodata"}, "The Ground window's mode.")}},
                                           {"tool"}),
             .changes = true,
@@ -829,7 +842,7 @@ struct Host::Impl {
                                 tool = static_cast<Tool>(i);
                                 return reply(mcp::text_result("tool: " + which->string));
                             }
-                    reply(mcp::text_result("tool: select, move, rotate, scale, terrain, track or track_objects", true));
+                    reply(mcp::text_result("tool: select, move, rotate, scale, terrain, track, track_objects or fill", true));
                 },
         });
         objects.add_tools(*endpoint);
@@ -881,7 +894,9 @@ struct Host::Impl {
         });
         terrain.add_tools(*endpoint);
         track.add_tools(*endpoint);
+        track_aids.add_tools(*endpoint);
         track_objects.add_tools(*endpoint);
+        fill.add_tools(*endpoint);
         overlays.add_tools(*endpoint);
         consist.add_tools(*endpoint);
         endpoint->add_resource({
@@ -1186,7 +1201,7 @@ struct Host::Impl {
                 const std::string redo_label = undo.can_redo() ? trf("Redo: %s", undo.redo_name().c_str()) : std::string(tr("Redo"));
                 if (ImGui::MenuItem(undo_label.c_str(), "Ctrl+Z", false, undo.can_undo() && !world.stepping())) undo.undo();
                 if (ImGui::MenuItem(redo_label.c_str(), "Ctrl+Y", false, undo.can_redo() && !world.stepping())) undo.redo();
-                const auto unsaved = world.unsaved().size() + world.unsaved_models().size() + terrain.unsaved();
+                const auto unsaved = world.unsaved().size() + world.unsaved_models().size() + terrain.unsaved() + fill.unsaved();
                 if (ImGui::MenuItem(unsaved ? trf("Save the scenes (%zu changed)", unsaved).c_str() : tr("Save the scenes"), "Ctrl+S", false, unsaved > 0)) {
                     std::string error;
                     objects.save(error);
@@ -1221,7 +1236,7 @@ struct Host::Impl {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("Tools"))) {
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < static_cast<int>(std::size(tool_names)); ++i) {
                 const bool ready = i < ready_tools;
                 const std::string name = std::string(tr(tool_names[i])) + (ready ? "" : tr(" (a later stage)"));
                 if (ImGui::MenuItem(name.c_str(), tool_keys[i], tool == static_cast<Tool>(i), ready)) tool = static_cast<Tool>(i);
@@ -1316,6 +1331,7 @@ struct Host::Impl {
                 else if (const auto ground_line = terrain.status(); !ground_line.empty()) ImGui::TextUnformatted(ground_line.c_str());
                 else if (const auto track_line = track.status(); !track_line.empty()) ImGui::TextUnformatted(track_line.c_str());
                 else if (const auto on_track_line = track_objects.status(); !on_track_line.empty()) ImGui::TextUnformatted(on_track_line.c_str());
+                else if (const auto fill_line = fill.status(); !fill_line.empty()) ImGui::TextUnformatted(fill_line.c_str());
                 else ImGui::TextUnformatted(frame.selection.empty() ? tr("nothing chosen") : trf("chosen: %s", frame.selection.c_str()).c_str());
                 ImGui::TextDisabled("|");
                 ImGui::TextUnformatted(project.status().c_str());
@@ -1369,7 +1385,7 @@ struct Host::Impl {
             }
         };
 
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < static_cast<int>(std::size(tool_names)); ++i) {
             const bool ready = i < ready_tools;
             const std::string label = std::string(tr(tool_names[i])) + " " + tool_keys[i] + "##tool" + std::to_string(i);
             flow(button_width(label.c_str()));
@@ -1580,8 +1596,10 @@ struct Host::Impl {
             consist.draw_in_picture(at, size, game_hovered, tool == Tool::select);
             objects.draw_in_picture(at, size, game_hovered && !consist.has_mouse());
             terrain.draw_in_picture(at, size, game_hovered);
-            track.draw_in_picture(at, size, game_hovered);
+            track.draw_in_picture(at, size, game_hovered && !track_aids.armed());
+            track_aids.draw_in_picture(at, size, game_hovered);
             track_objects.draw_in_picture(at, size, game_hovered);
+            fill.draw_in_picture(at, size, game_hovered);
             overlays.draw_in_picture(at, size);
         }
     }
@@ -1765,6 +1783,7 @@ struct Host::Impl {
         if (const auto scenes = objects.world().unsaved().size() + objects.world().unsaved_models().size(); scenes > 0)
             ImGui::BulletText("%s", trf("the world's objects: files %zu", scenes).c_str());
         if (const auto tiles = terrain.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the ground: tiles %zu", tiles).c_str());
+        if (const auto tiles = fill.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the trees: tiles %zu", tiles).c_str());
         if (consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
         if (!close_error.empty()) {
             ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
@@ -1800,19 +1819,21 @@ struct Host::Impl {
         // Esc in Edit: the choice dropped, whichever of its windows has the
         // keys (an open menu or popup takes it first, to close).
         const bool escape = tab == Tab::edit && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-        if (escape && (terrain.escape() || track.escape() || track_objects.escape())) {
+        if (escape && (terrain.escape() || track_aids.escape() || track.escape() || track_objects.escape() || fill.escape())) {
         } else if (escape && objects.active()) objects.escape();
         else if (escape && !frame.selection.empty()) commands.deselect = true;
         objects.shortcuts(game_focused || game_hovered);
         terrain.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
         track.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
+        track_aids.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
+        fill.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
         // The Track objects tool's Tab and F (F turns a chosen object on the
         // track round instead of showing it).
         const bool f_taken = track_objects.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
         // The tools and F: in Edit, over the picture, the view not being
         // turned (then W A S D Q E fly it).
         if (tab != Tab::edit || !game_focused || ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyCtrl || io.KeyAlt) return;
-        static constexpr ImGuiKey keys[] = {ImGuiKey_Q, ImGuiKey_W, ImGuiKey_E, ImGuiKey_R, ImGuiKey_T, ImGuiKey_Y, ImGuiKey_U};
+        static constexpr ImGuiKey keys[] = {ImGuiKey_Q, ImGuiKey_W, ImGuiKey_E, ImGuiKey_R, ImGuiKey_T, ImGuiKey_Y, ImGuiKey_U, ImGuiKey_I};
         for (int i = 0; i < ready_tools; ++i)
             if (ImGui::IsKeyPressed(keys[i], false)) tool = static_cast<Tool>(i);
         if (!f_taken && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
@@ -1900,8 +1921,8 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->dock_class = ImHashStr("openrts_editor");
     // Saved scenes built (a build under way: once it ends).
     // Ctrl+S, the menu's Save, MCP's save: the ground's tiles with the scenes.
-    impl_->objects.set_also_save([impl = impl_.get()](std::string& error) { return impl->terrain.save(error); },
-                                 [impl = impl_.get()] { return impl->terrain.unsaved(); });
+    impl_->objects.set_also_save([impl = impl_.get()](std::string& error) { return impl->terrain.save(error) && impl->fill.save(error); },
+                                 [impl = impl_.get()] { return impl->terrain.unsaved() + impl->fill.unsaved(); });
     impl_->objects.set_saved_callback([impl = impl_.get()] {
         if (!impl->project.project()) return;
         if (impl->project.building()) impl->build_after_save = true;
@@ -1969,6 +1990,9 @@ void Host::begin_frame(const FrameState& state) {
                              }
                              impl.open_after_build = true;
                              return true;
+                         },
+                         .planted = [&impl](const std::int32_t tile_x, const std::int32_t tile_z) {
+                             return impl.fill.field().standing(tile_x, tile_z);
                          }});
     impl.track.update({.frame = &impl.frame,
                        .bridge = &impl.bridge,
@@ -1981,6 +2005,7 @@ void Host::begin_frame(const FrameState& state) {
                        },
                        .installation = impl.project.installation(),
                        .output = impl.project.project() ? impl.project.output() : std::filesystem::path()});
+    impl.track_aids.update({.frame = &impl.frame, .bridge = &impl.bridge, .world = &impl.objects.world(), .tab = impl.tab, .tool = impl.tool, .terrain = &impl.terrain});
     impl.track_objects.update({.frame = &impl.frame,
                                .bridge = &impl.bridge,
                                .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -1992,6 +2017,13 @@ void Host::begin_frame(const FrameState& state) {
                                },
                                .installation = impl.project.installation(),
                                .output = impl.project.project() ? impl.project.output() : std::filesystem::path()});
+    impl.fill.update({.frame = &impl.frame,
+                      .bridge = &impl.bridge,
+                      .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                      .world = &impl.objects.world(),
+                      .tab = impl.tab,
+                      .tool = impl.tool,
+                      .terrain = &impl.terrain});
     impl.overlays.update({.frame = &impl.frame,
                           .bridge = &impl.bridge,
                           .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -2073,6 +2105,11 @@ void Host::end_frame(const core::Vfs* vfs) {
         if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockId && impl.tool == Tool::track_objects)
             ImGui::DockBuilderDockWindow("###editor_track_objects", inspector->DockId);
     impl.track_objects.draw_window();
+    // The Fill window beside the Inspector the first time it shows.
+    if (!ImGui::FindWindowByName("###editor_fill") && !ImGui::FindWindowSettingsByID(ImHashStr("###editor_fill")))
+        if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockId && impl.tool == Tool::fill)
+            ImGui::DockBuilderDockWindow("###editor_fill", inspector->DockId);
+    impl.fill.draw_window();
     impl.overlays.draw_window();
     // The consist editor: the game's files, the objects' undo.
     {
@@ -2221,11 +2258,15 @@ std::vector<ObjectMark> Host::object_marks() const {
 }
 
 bool Host::objects_have_mouse() const noexcept {
-    return impl_->consist.has_mouse() || impl_->objects.has_mouse() || impl_->terrain.has_mouse() || impl_->track.has_mouse() || impl_->track_objects.has_mouse();
+    return impl_->consist.has_mouse() || impl_->objects.has_mouse() || impl_->terrain.has_mouse() || impl_->track.has_mouse() || impl_->track_objects.has_mouse()
+           || impl_->fill.has_mouse() || impl_->track_aids.has_mouse();
 }
 
 std::vector<TerrainUpdate> Host::take_terrain_updates() {
-    return impl_->terrain.take_updates();
+    auto updates = impl_->terrain.take_updates();
+    // What the scatter brush planted there follows the ground.
+    impl_->fill.ground_changed(updates);
+    return updates;
 }
 
 std::vector<TerrainUpdate> Host::edited_terrain_updates() {
@@ -2233,7 +2274,8 @@ std::vector<TerrainUpdate> Host::edited_terrain_updates() {
 }
 
 BrushMark Host::brush_mark() const {
-    return impl_->terrain.mark();
+    const auto mark = impl_->terrain.mark();
+    return mark.shown ? mark : impl_->fill.mark();
 }
 
 std::vector<std::shared_ptr<const OverlayPicture>> Host::overlay_pictures() const {
@@ -2241,7 +2283,8 @@ std::vector<std::shared_ptr<const OverlayPicture>> Host::overlay_pictures() cons
 }
 
 bool Host::unsaved_objects() const {
-    return !impl_->objects.world().unsaved().empty() || !impl_->objects.world().unsaved_models().empty() || impl_->terrain.unsaved() > 0;
+    return !impl_->objects.world().unsaved().empty() || !impl_->objects.world().unsaved_models().empty() || impl_->terrain.unsaved() > 0
+           || impl_->fill.unsaved() > 0;
 }
 
 bool Host::may_close() {

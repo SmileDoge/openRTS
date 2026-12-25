@@ -406,6 +406,11 @@ bool TerrainTiles::save(const fs::path& folder, std::string& error, const fs::pa
     for (auto& [key, entry] : tiles_) {
         if (!entry.changed) continue;
         const auto name = key_name(key);
+        if (kept_.contains(key)) {
+            error = "Terrain/" + name + ".terrain.json5: there and not read, not written over";
+            ok = false;
+            continue;
+        }
         std::error_code ec;
         // Its sources there now.
         const auto sources_there = [&] {
@@ -491,11 +496,14 @@ bool TerrainTiles::save(const fs::path& folder, std::string& error, const fs::pa
 void TerrainTiles::clear() {
     tiles_.clear();
     trashed_.clear();
+    kept_.clear();
 }
 
 void TerrainTiles::forget(const std::int32_t tile_x, const std::int32_t tile_z) {
     const auto it = tiles_.find({tile_x, tile_z});
-    if (it != tiles_.end() && !it->second.changed) tiles_.erase(it);
+    if (it != tiles_.end() && it->second.changed) return;
+    if (it != tiles_.end()) tiles_.erase(it);
+    kept_.erase({tile_x, tile_z});
 }
 
 std::optional<double> TerrainTiles::sample(const std::int64_t column, const std::int64_t row) {
@@ -1689,7 +1697,7 @@ bool TerrainEdit::heightmap(const HeightmapSettings& settings, const HeightmapIm
         return false;
     }
     for (const auto& key : keys) {
-        if (tiles_.shared(key.first, key.second) || !make) continue;
+        if (tiles_.shared(key.first, key.second) || !make || tiles_.files_kept(key.first, key.second)) continue;
         auto tile = make(key.first, key.second);
         if (!tile || tile->heights.size() != static_cast<std::size_t>(samples * samples)) continue;
         tile->tile_x = key.first;
@@ -2317,7 +2325,7 @@ bool TerrainEdit::add_tiles(const std::span<const TerrainKey> keys, const double
     std::vector<TerrainKey> make;
     for (const auto& key : keys) {
         if (std::find(make.begin(), make.end(), key) != make.end() || work_.contains(key)) continue;
-        if (tiles_.shared(key.first, key.second)) continue;
+        if (tiles_.shared(key.first, key.second) || tiles_.files_kept(key.first, key.second)) continue;
         make.push_back(key);
     }
     if (make.empty()) {

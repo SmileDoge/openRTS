@@ -54,6 +54,8 @@ struct TerrainFrame {
     // The project saved, built and its route opened again (the editor
     // starts again): the first ground made too far from the view.
     std::function<bool(std::string&)> save_build_open;
+    // What the Fill tool planted on a tile (it is in no scene).
+    std::function<std::size_t(std::int32_t tile_x, std::int32_t tile_z)> planted;
 };
 
 // The Ground window's modes: the brushes; "Add ground" (tiles made where
@@ -67,6 +69,7 @@ struct TileContents {
     bool ground = false;
     std::size_t objects = 0; // its scene's objects, and the track scene's others (signals, posts) standing on it
     bool track = false;      // track runs over it (the track scene's, else the built route's database)
+    std::size_t planted = 0; // the Fill tool's trees on it
 };
 
 // A stroke's or an import's end: how many objects followed the ground,

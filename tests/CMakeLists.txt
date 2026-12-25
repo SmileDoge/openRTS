@@ -1267,6 +1267,18 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_dem_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_scene openrts_platform openrts_core ZLIB::ZLIB)
     target_include_directories(openrts_editor_dem_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_dem COMMAND openrts_editor_dem_test)
+    # Its Fill tool (docs/editor.md stage 8): the scatter brush, its files, the undo, the build.
+    add_executable(openrts_editor_fill_test editor_fill_test.cpp)
+    openrts_configure_target(openrts_editor_fill_test)
+    target_link_libraries(openrts_editor_fill_test PRIVATE openrts_editor openrts_track openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_fill_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_fill COMMAND openrts_editor_fill_test)
+    # The Track tool's aids (docs/editor.md, "Track tools"): the ruler, a track beside, a curve between straights.
+    add_executable(openrts_editor_track_aids_test editor_track_aids_test.cpp)
+    openrts_configure_target(openrts_editor_track_aids_test)
+    target_link_libraries(openrts_editor_track_aids_test PRIVATE openrts_editor openrts_track openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_track_aids_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_track_aids COMMAND openrts_editor_track_aids_test)
 endif()
 
 add_executable(openrts_moving_cars_test moving_cars_test.cpp)

@@ -280,7 +280,7 @@ add_subdirectory(scene)
 add_subdirectory(mcp)
 # The interface's text in its languages (tr, trf: ui/src/text*.cpp) without
 # ImGui: the server's messages and log use it too, with or without its window.
-add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_editor.cpp ui/src/text_consist.cpp ui/src/text_server.cpp ui/src/text_console.cpp ui/src/text_log_train.cpp
+add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_editor.cpp ui/src/text_consist.cpp ui/src/text_fill.cpp ui/src/text_server.cpp ui/src/text_console.cpp ui/src/text_log_train.cpp
     ui/src/text_log_net.cpp ui/src/text_log_window.cpp ui/src/text_log_scene.cpp ui/src/text_fields.cpp ui/src/text_air.cpp
     ui/src/text_dispatch.cpp ui/src/text_dispatch_dsp.cpp ui/src/text_dispatch_queue.cpp ui/src/text_dispatch_auto.cpp
     ui/src/text_dispatch_author.cpp ui/src/text_dispatch_line.cpp ui/src/text_dispatch_graph.cpp ui/src/text_benchmark.cpp

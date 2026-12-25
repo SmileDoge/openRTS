@@ -19,6 +19,10 @@
 // tile read (track/placements.hpp, the same places the editor and the
 // built TDB give them), the tile's own copies of the world objects they
 // stand for left out. Its TDB and tsection.dat are the build's.
+//
+// A built route's scattered instances (Scatter/<x>_<z>.scatter.json5.orc,
+// scatter.hpp: what the editor's scatter brush planted) are added to their
+// tiles' placements as static objects; a tile with nothing else is listed.
 
 #include <openrts/core/hash.hpp>
 #include <openrts/core/vfs.hpp>

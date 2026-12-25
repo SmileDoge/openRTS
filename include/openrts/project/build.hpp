@@ -7,8 +7,10 @@
 //   .ace .png .bmp .tga    -> <file>.orc, a texture
 //   <file>.import.json5    -> read as <file>'s import settings, not carried
 //   anything else          -> carried over as it is
-// Scenes/**/*.scene.json5 and Terrain/<x>_<z>.terrain.json5 (its images
-// beside it: assets/terrain_tile.hpp) are built under the same folders.
+// Scenes/**/*.scene.json5, Terrain/<x>_<z>.terrain.json5 (its images
+// beside it: assets/terrain_tile.hpp) and Scatter/<x>_<z>.scatter.json5 (a
+// tile's scattered instances: assets/scatter.hpp) are built under the same
+// folders.
 // A file's key is its bytes, its import settings, the rule and its version
 // and the bytes of what it depends on (a .s: its .sd); a file whose key and
 // outputs are as the last build left them (Library/build.db) is skipped.
@@ -51,6 +53,7 @@ inline constexpr std::uint32_t copy_rule_version = 1;
 // 2: the editor's own components (EditorState) left out.
 inline constexpr std::uint32_t scene_rule_version = 2;
 inline constexpr std::uint32_t terrain_rule_version = 1;
+inline constexpr std::uint32_t scatter_rule_version = 1;
 // The track built of the track scene (stage 4, part 6).
 inline constexpr std::uint32_t track_rule_version = 1;
 inline constexpr std::uint32_t manifest_version = 1;
@@ -59,7 +62,9 @@ inline constexpr std::uint32_t manifest_version = 1;
 // scene is what the game reads for its WORLD tile, assets/world_scene.hpp).
 // terrain: Terrain/<x>_<z>.terrain.json5, built into the route's Terrain/
 // (assets/terrain_tile.hpp); its images are part of its key.
-enum class Rule : std::uint8_t { model, texture, copy, settings, scene, terrain };
+// scatter: Scatter/<x>_<z>.scatter.json5, built into the route's Scatter/
+// (assets/scatter.hpp).
+enum class Rule : std::uint8_t { model, texture, copy, settings, scene, terrain, scatter };
 // The images a terrain tile's source reads beside it, by their suffix after
 // "<x>_<z>".
 inline constexpr const char* terrain_image_suffixes[] = {".height.png", ".splat0.png", ".splat1.png", ".holes.png", ".water.png"};

@@ -251,6 +251,16 @@ public:
     // Once a frame: the changed tiles' placements to the game.
     void flush();
     [[nodiscard]] std::vector<PlacementChange> take_changes();
+    // Placements another tool keeps in a tile besides its scene's objects
+    // (the scatter brush's instances, assets/scatter.hpp: their UiDs from
+    // assets::scatter_uid_base up): asked for when a tile is made for the
+    // game, which reads it when the tile comes near again. The World does
+    // not compare them: their tool tells the game of each change itself
+    // (push_changes) and names the tile to be made again (touch_tile).
+    using TileExtras = std::function<void(std::int32_t tile_x, std::int32_t tile_z, std::vector<formats::WorldObjectPlacement>& out)>;
+    void set_tile_extras(TileExtras extras);
+    void push_changes(std::vector<PlacementChange> changes);
+    void touch_tile(std::int32_t tile_x, std::int32_t tile_z);
     // Grows with every change (the windows' caches).
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
     // Grows with every change of the track scene (or of the library's

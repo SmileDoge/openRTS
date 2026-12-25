@@ -88,6 +88,17 @@ PlanPose path_pose(const PiecePath& path, const double s) {
     return at;
 }
 
+double path_curvature(const PiecePath& path, const double s) {
+    double left = (std::max)(0.0, s), curvature = 0.0;
+    for (const auto& piece : path.elements) {
+        const auto e = piece.element();
+        curvature = e.curvature((std::min)(left, e.length));
+        if (left <= e.length) break;
+        left -= e.length;
+    }
+    return curvature;
+}
+
 TrackPieceDefinition piece_from_msts(const formats::TrackShapeDefinition& shape, const formats::TrackSectionLibrary& sections,
                                      std::string& error) {
     TrackPieceDefinition piece;

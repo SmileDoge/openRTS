@@ -3506,15 +3506,253 @@ Still planned:
   (OSM's geometry is too rough for it).
 - **Test:** an OSM guide lies on the ground where the overlay shows it.
 
-## Stage 8: filling the route (plan, 2026-12-20)
+## Stage 8: filling the route (plan, 2026-12-20; the brush, rows and the track's aids built 2026-12-25)
 
-- Forest and grass brushes (on `vegetation.md`).
+- Forest and grass brushes (on `vegetation.md`). Built: the scatter brush
+  (part 1). Grass, and a renderer of the forest's own, wait.
 - Objects along the track and along a free spline: a step, an offset,
   one side or both; random turn and scale within set ranges, a seed.
+  Built: rows along the track and along a line of straight legs (part
+  2); the random turn and scale are the brush's, a row has none yet.
 - Generators: catenary from the track's data; platforms; fences; roads
   as splines.
 - Snapping to vertices and to other objects (now: the ground, grid
   steps, the track).
+
+**Built 2026-12-25, part 1 (the scatter brush):**
+
+- **The tool:** "Fill" on the Edit toolbar (I), its window docked with
+  the Inspector: the brush, or a row of objects (part 2). The brush has
+  a mix of models (dragged from the Assets window, or the chosen
+  object's; each with its picture and its share), "Plant" or "Erase"
+  (Ctrl in the picture: the other), the radius ([ and ]) and the
+  density (instances on 100 m² where it is thickest). Under "More"
+  (open as it was left): random turn, size from and to, leaning with
+  the slope, the steepest slope, heights from and to, the clearance
+  from the track, clearings, the seed.
+- **In the picture:** the brush's circle on the ground (green planting,
+  red erasing) and a dot for every instance a press there would plant,
+  in its model's colour. A press and a drag is a stroke: it plants along
+  its path as the mouse goes, and the trees stand at once. One stroke is
+  one step of the undo (Ctrl+Z, Ctrl+Y); Esc during a stroke drops it.
+- **Where an instance goes** is a matter of the place and the seed, not
+  of the stroke. The route is cut into squares, their side
+  10 / sqrt(density) metres; each square has one place for an instance
+  (anywhere in the middle 60 % of it), a model by the shares, a turn and
+  a size, all made of the seed and the square's number. A stroke plants
+  the squares within the radius of its path, each once. So the same seed
+  over the same ground gives the same forest however it was painted,
+  and painting over it again adds nothing. Low noise of the same seed
+  thins it into thickets and clearings ("Clearings": 0 even, 1 wide
+  clearings); the outer quarter of the circle is thinned to a soft edge.
+  Another density is another grid: a new instance keeps 0.4 of its
+  square's side from every instance already there.
+- **Kept clear:** the track (the clearance from each track's axis, 6 m
+  unless set; 12 m at least along a platform), ground steeper than the
+  limit (30° unless set), ground outside the heights given, places with
+  no ground or over a hole. The track is the track scene's; a route's
+  track kept only as its database is not seen.
+- **The eraser** takes away the instances of the mix's models inside
+  the circle (of any model when the mix is empty); other models' stay.
+- **Stored** per tile, as `vegetation.md` part 4 has it:
+  `Scatter/<x>_<z>.scatter.json5` in the project, a list of instances
+  (its number, model, place to a centimetre, turn in whole degrees,
+  size, lean), not objects of the tile's scene: twenty thousand trees
+  are a 0.8 MB file (40 bytes an instance) and no rows in the Hierarchy.
+  The build writes `Scatter/<x>_<z>.scatter.json5.orc` (a blob
+  container, section `SCAT`) and `RouteContent` adds a tile's instances
+  to its placements; a tile that has nothing but instances is listed
+  too. Ctrl+S saves the changed tiles with the scenes (the status bar
+  counts them with the ground's: "N tiles unsaved"); a tile emptied has
+  its file removed. A file that is there but cannot be read (another
+  program holds it) is told of and never written over, here as in the
+  scenes, the ground and the track's numbers.
+- **Drawn** as any placement of the tile: static objects of the route
+  streamer, UiDs from 0x80000000 (the scenes' objects from 1, the track
+  scene's from 0x40000000). No renderer of their own yet: the levels of
+  detail and far impostors of `vegetation.md` wait, as does grass kept
+  out of trunks. They are not chosen by a click and have no Inspector.
+- **The ground under them:** a Ground brush's stroke (and its undo)
+  moves the instances standing there to the new height once the stroke
+  rests (10 frames).
+- **Limits:** a stroke plants 100,000 at most (the window and MCP say
+  so); a radius of 1–500 m; a density of 0.01–400.
+- **Not yet with the assets' references** ("Asset references", "Moving
+  assets" above): the `Scatter` files are not read for what they name,
+  so a model's "Where it is used" does not list them, and a model moved
+  or renamed keeps its old name in them (its instances are not drawn
+  till the move is undone). Wanted: their kind in
+  `project/src/references.cpp` and their names in memory in
+  `editor/src/asset_move.cpp`.
+- **The streamer** (`renderer/src/route_streamer.cpp`): many changes of
+  one tile at once (64 and more) are applied in one pass over its
+  objects (a stroke of 20,000 was a pass per instance); changes that
+  come while a tile is being read are kept and applied when it has
+  loaded (they were lost).
+- **MCP:** `scatter_stroke` (a stroke along route places with the
+  settings given, those left out the window's; one step, "MCP: ..."),
+  `scatter_preview` (what a press at a place would plant, by model; the
+  circle and the dots shown there for a few seconds, for a snapshot),
+  `scatter_state` (how many, the tiles, how many unsaved, a tile's
+  models and counts); `set_tool` "fill", `show_window` "fill".
+- **Files:** `include/openrts/assets/scatter.hpp`,
+  `assets/src/scatter.cpp` (the format), `assets/src/route_content.cpp`
+  (built tiles), `project/src/build.cpp` (the build's rule),
+  `editor/src/scatter.*` (the brush on the processor),
+  `editor/src/fill_tools.*` (the window, the picture, MCP),
+  `editor/src/world.cpp` (`set_tile_extras`, `touch_tile`),
+  `ui/src/text_fill.cpp` (Russian).
+- **Checks:** `openrts.editor_fill` (`tests/editor_fill_test.cpp`): the
+  source and the built file read back the same; a stroke, its undo and
+  redo; one stroke and two give the same forest, another seed another;
+  the shares of a mix; the eraser by model; the track's clearance and a
+  platform's; slopes, heights, a tile's border; the preview equals what
+  is planted; saving, building, opening again; MCP. Its timing on
+  22,564 trees (no window): the stroke 26 ms, handing them to the game
+  3 ms, undo 25 ms, redo 16 ms, saving 53 ms (902 KiB), reading 179 ms,
+  building 220 ms (275 KiB built), the game's tile 186 ms; 100,000 in
+  one stroke 224 ms. Live (2026-12-25, a project made from nothing,
+  models of 108–160 triangles, the experimental path, a picture of
+  1394 × 730, other builds running on the PC): a stroke of 20,325 trees
+  0.07 s through MCP, undo 0.03 s (0.13 s with as many more left
+  standing; a stroke of 52,535 is 0.16 s, its undo 0.33 s), saving
+  0.04 s; the frame's processor work 3.3 ms and the video card's 5.9 ms
+  against 1.6 and 1.6 with no trees; the editor ready 16.5 s after its
+  start against 14 s. With 87,600 instances: strokes 0.06–0.2 s each,
+  saving 0.1 s (3.9 MB), the frame 15 ms and 9 ms. The built route
+  opened by the game with no editor shows them (87,998 placements in
+  three tiles).
+
+**Built 2026-12-25, part 2 (a row of objects):**
+
+- **The Fill window's "Row":** one model (dragged in, or the chosen
+  object's) repeated every "Step" metres along the track or along a line
+  drawn on the ground: poles, fences, masts. "Offset" from the track's
+  axis or the line, the side (left, right, both); under "More": turned
+  along the run (on by default; those on the left are turned round, so
+  both sides face the run) and a turn more in degrees (without "turned
+  along the run" all look that way, 0 north).
+- **Along the track:** a click on the track is the row's start, a
+  second click its end (later clicks move the end; Backspace takes the
+  end, then the start away). The row follows the track between them
+  across the joints, through switches the straighter way, for 30 km at
+  most each way from the start.
+- **Along a line:** clicks put its corners; a row aside of the line
+  keeps its distance round the corners (mitred; a sharp corner's mitre
+  is cut at 4 offsets).
+- **Before it is placed** every object is shown in the picture where it
+  would stand: a post with a tick the way it looks, the run as a line,
+  the count and the run's length in the window. "Place" (Enter in the
+  picture) makes them, "Start over" (Esc) drops the row.
+- **Placed,** they are plain objects of their tiles' scenes with the
+  model, each on the ground under it (at the track's height where there
+  is no ground), all of them one step of the undo and chosen. They are
+  not a generator: each can be moved or deleted afterwards. A row has
+  5,000 objects at most.
+- **MCP:** `row_place` (points, model, along, step, offset, side,
+  follow, turn; `preview: true` shows the row in the picture and places
+  nothing).
+- **Files:** `editor/src/fill_row.*` (the track's run, the rows, placing
+  them), the row's part of `editor/src/fill_tools.*`.
+- **Checks:** `openrts.editor_fill`: a row every 10 m of 100; both
+  sides and their turns; a corner inside and outside; all one way; the
+  limit; the track's run across a joint and round a curve; `row_place`
+  previewed, placed (one step, chosen), undone, redone; refusals. Live:
+  33 masts each side of 1.9 km of double track round a curve (their
+  brackets over the tracks), 200 spans of a fence, a fenced yard along
+  a closed line.
+
+**Built 2026-12-25, part 3 (the Track tool's aids: a ruler, a track
+beside, a curve between straights; players' suggestion, 2026-12-22):**
+
+- **Where:** three buttons in the Track window under its modes:
+  "Ruler", "Track beside", "Curve between straights". One is taken up at
+  a time (a second press, another mode or Esc puts it down; Esc first
+  drops what was begun). While one is, the clicks in the Edit picture
+  are its own and the laying waits. They work with the Track tool
+  chosen.
+- **The ruler:** two clicks. It tells the distance in plan, the metres
+  along the track when both points are on one run of it (across the
+  joints, through switches the straighter way), the rise and the grade
+  (per mille). A point lands on the track's nearest mark within 12
+  pixels: a track's end or a joint, a curve's start or end (every
+  boundary of an alignment's elements), an alignment's corner (where its
+  tangents cross), else the track's axis, else the ground; Ctrl held:
+  the place itself. The marks round the cursor are drawn. A third click
+  starts over. Nothing in the scene changes.
+- **A track beside:** a click on a laid track is its start, a second
+  its end (later clicks move the end); the spacing between the axes
+  (4.1 m unless set, 1–100 m) and the side, left or right of the way
+  from the first click to the second. The new track is an alignment of
+  its own at the laid track's heights. Where the run is straights and
+  plain curves between them (a transition in, an arc, a transition out;
+  either transition may be none), each curve stays a curve: an arc
+  about the laid one's centre, its radius less or more by the spacing,
+  its transitions shorter or longer by the square root of the radii's
+  ratio (their shift, L²/24R, then stays the same, which is what keeps
+  the arcs about one centre). Along a transition the spacing is then
+  off by millimetres (0.5 mm beside R 600 with transitions of 80 m);
+  were it off by more than 8 mm, and for other track (a run that starts
+  or ends on a curve, a compound curve, formulas' transitions, a kink
+  at a joint), the offset is fitted with arcs within half a millimetre
+  (`track::fit_alignment`, the lines' way). Laid of an installation's
+  pieces a track turns a little at every joint, and is a millimetre or so
+  aside: fitted as closely as that, the line beside ran in a zigzag of
+  5–40 m radii. Where the laid track turns at a point, the turn is spread
+  over metres, the line within 3 cm of its offset (400 stretches on each
+  of four routes: half of them within 5 mm, their sharpest radius 0.93 to
+  0.98 of the laid track's own). A step aside at a joint that would turn
+  the line sharper than 80 m is refused: end the stretch before it. A
+  spacing the curve has no
+  room for on its inside is refused. Before it is laid the run and the
+  new line are shown with the new track's length and sharpest radius;
+  "Place" (Enter) lays it: one step of the undo, its ends joined to the
+  free ends they meet (1 cm, 0.5°).
+- **A curve between two straights:** a click on each. Each straight is
+  followed from its click to its free end on the corner's side; the
+  corner is where the ends' lines cross. The curve is an arc of the
+  radius given with transitions of the length given (the same
+  `plan_alignment` as drawing). A straight that ends short of the curve
+  is reached by the new track's own straight; one that runs past the
+  curve's start is shortened to it: a drawn one only (an alignment, not
+  a line of several tracks, a library piece or a formula), within its
+  last straight, only when nothing stands on the part that goes, and at
+  its start only when nothing stands on the track at all (objects, speed
+  posts and crossings are kept by their metres from the start). The new track is one alignment from the one end to the other,
+  joined to both; its heights run from the first's end to the second's,
+  their grades kept at the ends (vertical curves of the Track window's
+  radius, less where there is little room); its cant is 0. Refused with
+  the reason in the window: parallel straights, a place on a curve, one
+  straight twice, a radius or transitions too long for the turn or for
+  the straights, an end that is joined already. Shown before it is laid
+  (the curve, its tangents to the corner, the turn, its length, how
+  much each straight grows or shrinks); "Place" (Enter) lays it, one
+  step of the undo with the straights' shortening in it.
+- **MCP:** `track_measure` (from, to, snap; `show`: the ruler taken up
+  with the two points), `track_beside` (from, to, gap, side, preview),
+  `track_curve_between` (first, second, radius, transition,
+  transition_out, preview). A preview lays nothing; with the Track tool
+  chosen it is shown in the picture as after the clicks (Enter there
+  lays it).
+- **Files:** `editor/src/track_aids.*`; `TrackTools::more_ui` (what the
+  Track window draws under its modes); the track's run with its poses
+  in `editor/src/fill_row.*`.
+- **Checks:** `openrts.editor_track_aids`
+  (`tests/editor_track_aids_test.cpp`): the ruler's numbers, the marks
+  it lands on (a joint once, curves' ends, corners), a corner to its
+  curve's start equal to the tangent, 450 m along the track across a
+  joint; a track beside on the inside and the outside of a curve with
+  transitions (its radius, its length shorter or longer by the turn's
+  share of the spacing, the spacing all along) and of one without, from
+  the middle of an arc (fitted), a curve with no room refused; beside 18
+  pieces with kinks and steps at their joints (no zigzag, 3 cm at most, the
+  radius near theirs), a step of 9 cm refused; a curve
+  between two straights short of it and between two that cross (one
+  shortened at its end, one at its start, its grade kept), undone and
+  redone, what is refused; the MCP tools and their previews. Live: 25°
+  at R 600 with transitions of 80 m between two straights 77 m and 127 m
+  short of it (joined to both), then 1.94 km of second track 4.1 m
+  beside (R 595.9, three points, 0.5 mm off).
 
 ## The acceptance test: a whole route (plan, 2026-12-20)
 
@@ -3702,7 +3940,11 @@ by stage 3 (when the tools edit):
   `track_platform`, `track_level_crossing_models`,
   `track_place_level_crossing`, `track_level_crossing` (part 4);
   `track_turnout` (part 5). The placing tools take `track` (2026-12-25):
-  the track object the thing goes on, between tracks side by side.
+  the track object the thing goes on, between tracks side by side;
+- stage 8: a brush's stroke, a row of objects, the track's aids. Built
+  (2026-12-25): `scatter_state`, `scatter_stroke`, `scatter_preview`
+  (part 1); `row_place` (part 2); `track_measure`, `track_beside`,
+  `track_curve_between` (part 3).
 
 **Resources:** the editor's documents, a tile's scene, the log. Built
 (2026-12-09): `openrts://editor/state`, `openrts://editor/log`,
@@ -3753,16 +3995,21 @@ splines.
 - **Track tools** (players' suggestion, 2026-12-22). Built already: drawing
   through clicked corners, each with its radius and transitions, the legs
   trimmed to the curve; heights from the ends with vertical curves; lines
-  of 2-4 tracks on one axis at a given spacing (`TrackBundle`). Wanted:
-  - laid track edited by its points: its ends moved, its length changed,
-    a point added mid-track (cut there, for a turnout), a point's height
-    (the profile);
+  of 2-4 tracks on one axis at a given spacing (`TrackBundle`). Built
+  2026-12-25 (stage 8, part 3):
   - a ruler: the distance between two points (a curve's corner to its
     start, say);
   - a curve between two laid straights: transitions and arc from a radius
-    and lengths given, the straights shortened or lengthened to it;
+    and lengths given, the straights shortened or lengthened to it (a
+    straight is shortened only when it was drawn; the transitions' two
+    lengths differ only through MCP);
   - a track beside a laid one at a given spacing, left or right of its
     axis.
+
+  Wanted still:
+  - laid track edited by its points: its ends moved, its length changed,
+    a point added mid-track (cut there, for a turnout), a point's height
+    (the profile).
 - **Editing together** (players' suggestion, 2026-12-11): several
   people on one map over a local network or the internet. The hard part
   is keeping copies in sync and settling conflicting edits (who holds a
@@ -3811,6 +4058,11 @@ splines.
   level crossings). `track/src/turnout.cpp` and
   `editor/src/track_turnouts.cpp`: turnouts by their parameters (stage
   5, part 5).
+- `assets/src/scatter.cpp`, `editor/src/scatter.cpp`,
+  `editor/src/fill_row.cpp`, `editor/src/fill_tools.cpp`: the scatter
+  brush and the rows of objects (stage 8, parts 1 and 2);
+  `editor/src/track_aids.cpp`: the ruler, a track beside, a curve
+  between straights (stage 8, part 3).
 - New modules: `scene/`, `editor/`, `mcp/`, `track/`,
   `tools/route-convert/`, `tools/build/`. `assets/` grows: the container,
   the model, the importers, `RouteContent`.

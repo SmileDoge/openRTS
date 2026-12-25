@@ -9,6 +9,7 @@
 #include <deque>
 #include <exception>
 #include <future>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -50,6 +51,9 @@ struct RouteStreamer::Impl {
         bool loaded{};
         std::future<TileLoadResult> task;
         std::vector<StreamedInstance> instances;
+        // The editor's changes that came while the tile was being read
+        // (apply): put on top of what was read when it is in.
+        std::vector<StreamedChange> late;
     };
 
     std::shared_ptr<const core::Vfs> vfs;
@@ -181,6 +185,8 @@ struct RouteStreamer::Impl {
 
     // Generated models of changed objects, to build again.
     std::vector<core::VirtualPath> rebuilt;
+    // The changes of tiles just read that came while they were being read (poll).
+    std::vector<StreamedChange> late;
     std::uint64_t indexed_revision = 0;
 
     // The instance's translation relative to the current origin.
@@ -237,6 +243,10 @@ struct RouteStreamer::Impl {
 
             const auto result = state.task.get();
             state.loaded = true;
+            if (!state.late.empty()) {
+                late.insert(late.end(), std::make_move_iterator(state.late.begin()), std::make_move_iterator(state.late.end()));
+                state.late.clear();
+            }
             if (!result.error.empty()) continue;
 
             state.instances = result.instances;
@@ -411,13 +421,45 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
         return kind == formats::WorldObjectKind::transfer || kind == formats::WorldObjectKind::forest
                || kind == formats::WorldObjectKind::dynamic_track;
     };
+    // Many changes at once (the editor's scatter brush: a stroke undone is
+    // thousands of a tile's instances): each tile's instances found by their
+    // UiDs, those gone taken out together at the end, the visible list made
+    // again. A few changes: as they come.
+    struct Batch {
+        std::vector<StreamedInstance>* instances = nullptr;
+        std::unordered_map<std::uint32_t, std::size_t> at;
+        std::vector<char> gone;
+        bool any_gone = false;
+    };
+    std::map<TileKey, Batch> batches;
+    const bool many = changes.size() >= 64;
     for (const auto& change : changes) {
         const TileKey key{change.tile_x, change.tile_z};
         const auto state = impl.tiles.find(key);
-        // Not read yet (or being read): it reads the live content.
-        if (state == impl.tiles.end() || !state->second.loaded) continue;
+        // Not read yet: it reads the live content.
+        if (state == impl.tiles.end()) continue;
+        // Being read: what it reads may be older than this change.
+        if (!state->second.loaded) {
+            state->second.late.push_back(change);
+            continue;
+        }
         auto& instances = state->second.instances;
-        const auto had = std::find_if(instances.begin(), instances.end(), [&](const StreamedInstance& i) { return i.uid == change.uid; });
+        Batch* batch = nullptr;
+        if (many) {
+            batch = &batches[key];
+            if (!batch->instances) {
+                batch->instances = &instances;
+                batch->at.reserve(instances.size());
+                for (std::size_t i = 0; i < instances.size(); ++i) batch->at.emplace(instances[i].uid, i);
+                batch->gone.assign(instances.size(), 0);
+            }
+        }
+        auto had = instances.end();
+        if (batch) {
+            if (const auto found = batch->at.find(change.uid); found != batch->at.end()) had = instances.begin() + static_cast<std::ptrdiff_t>(found->second);
+        } else {
+            had = std::find_if(instances.begin(), instances.end(), [&](const StreamedInstance& i) { return i.uid == change.uid; });
+        }
         const auto file = impl.world_files.find(key);
         std::optional<StreamedInstance> made;
         if (change.placement && file != impl.world_files.end()) made = impl.instance_of(file->second, key.first, key.second, *change.placement);
@@ -427,18 +469,42 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
             && had->static_flags == made->static_flags && had->collide_flags == made->collide_flags) {
             // Moved (or turned): where it stands, in the visible list too.
             *had = *made;
+            if (batch) impl.visible_stale = true;
             if (!impl.visible_stale)
                 for (auto& v : impl.visible)
                     if (v.uid == change.uid && v.world_tile_x == key.first && v.world_tile_z == key.second) v = *made;
             ++impl.visible_revision;
             continue;
         }
-        if (had != instances.end()) instances.erase(had);
+        if (had != instances.end()) {
+            if (batch) {
+                batch->gone[static_cast<std::size_t>(had - instances.begin())] = 1;
+                batch->any_gone = true;
+                batch->at.erase(change.uid);
+            } else {
+                instances.erase(had);
+            }
+        }
         if (made) {
             impl.request_model(made->source_path, 0); // the editor's change: shown at once
+            if (batch) {
+                batch->at[change.uid] = instances.size();
+                batch->gone.push_back(0);
+            }
             instances.push_back(std::move(*made));
         }
         impl.visible_stale = true;
+    }
+    for (auto& [_, batch] : batches) {
+        if (!batch.any_gone) continue;
+        auto& instances = *batch.instances;
+        std::size_t kept = 0;
+        for (std::size_t i = 0; i < instances.size(); ++i) {
+            if (batch.gone[i]) continue;
+            if (kept != i) instances[kept] = std::move(instances[i]);
+            ++kept;
+        }
+        instances.erase(instances.begin() + static_cast<std::ptrdiff_t>(kept), instances.end());
     }
 }
 
@@ -448,6 +514,10 @@ std::vector<core::VirtualPath> RouteStreamer::take_rebuilt_models() {
 
 void RouteStreamer::poll() {
     impl_->collect_loaded_tiles();
+    if (!impl_->late.empty()) {
+        const auto late = std::exchange(impl_->late, {});
+        apply(late);
+    }
     impl_->collect_loaded_models();
     if (impl_->prune_models) {
         impl_->drop_unwanted_models();

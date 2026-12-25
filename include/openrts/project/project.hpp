@@ -9,6 +9,7 @@
 //     Scenes/         route.scene.json5, tiles/<x>_<z>.scene.json5
 //     Content/        what ROUTES/<id>/ holds (SHAPES, TEXTURES, ...)
 //     Terrain/ Overlays/
+//     Scatter/        <x>_<z>.scatter.json5: what the scatter brush planted
 //     Library/        the build's cache: build.db (may be deleted)
 //     Trash/          removed tiles' files, to be put back (not built)
 
@@ -82,6 +83,8 @@ struct Project {
     [[nodiscard]] std::filesystem::path scenes() const { return root / "Scenes"; }
     // Its own terrain tiles' sources (assets/terrain_tile.hpp).
     [[nodiscard]] std::filesystem::path terrain() const { return root / "Terrain"; }
+    // Its tiles' scattered instances' sources (assets/scatter.hpp).
+    [[nodiscard]] std::filesystem::path scatter() const { return root / "Scatter"; }
     [[nodiscard]] std::filesystem::path library() const { return root / "Library"; }
     // Tiles the Ground window's "Remove a tile" took away, their files kept
     // till deleted for good there (docs/editor.md, "The trash"); neither

@@ -10,6 +10,7 @@
 #include <openrts/formats/msts_geo.hpp>
 #include <openrts/formats/terrain.hpp>
 #include <openrts/formats/track_database.hpp>
+#include <openrts/project/files.hpp>
 #include <openrts/project/project.hpp>
 #include <openrts/scene/scene.hpp>
 #include <openrts/track/attach.hpp>
@@ -207,6 +208,7 @@ void TerrainTools::attach() {
         // The same project, the route read again (built): the tiles not
         // changed read again when next asked.
         for (const auto& [x, z] : tiles_.keys()) tiles_.forget(x, z);
+        for (const auto& [x, z] : tiles_.all_kept()) tiles_.forget(x, z);
     }
     attached_ = key;
     attached_route_ = route;
@@ -246,15 +248,23 @@ std::shared_ptr<assets::TerrainTile> TerrainTools::load_tile(const std::int32_t 
     if (!frame_.project) return nullptr;
     const auto name = std::to_string(tile_x) + "_" + std::to_string(tile_z) + ".terrain.json5";
     const auto folder = frame_.project->terrain();
-    const auto read = [](const fs::path& file) -> std::optional<std::string> {
-        std::ifstream in(file, std::ios::binary);
-        if (!in) return std::nullopt;
-        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    };
-    if (const auto text = read(folder / core::utf8_path(name))) {
-        auto imported = assets::import_terrain_tile(*text, name, [&](const std::string_view file) { return read(folder / core::utf8_path(file)); });
+    const auto description = project::read_file_text(folder / core::utf8_path(name));
+    if (description.unreadable()) {
+        // Never the MSTS ground in its place: an edit of that would be saved over it.
+        std::fprintf(stderr, "%s\n",
+                     trf("%s is there but cannot be read: does another program hold it? Nothing is written over it. Open the project again.",
+                         ("Terrain/" + name).c_str())
+                         .c_str());
+        tiles_.keep_files(tile_x, tile_z);
+        return nullptr;
+    }
+    if (description.text) {
+        auto imported = assets::import_terrain_tile(*description.text, name, [&](const std::string_view file) {
+            return project::read_file_text(folder / core::utf8_path(file)).text;
+        });
         if (!imported.ok()) {
             std::fprintf(stderr, "%s\n", trf("Terrain/%s: %s", name.c_str(), imported.error.c_str()).c_str());
+            tiles_.keep_files(tile_x, tile_z);
             return nullptr;
         }
         return std::make_shared<assets::TerrainTile>(std::move(imported.tile));
@@ -689,6 +699,7 @@ constexpr ImU32 colour_kept = IM_COL32(255, 80, 70, 240);
 } // namespace
 
 bool TerrainTools::has_ground(const std::int32_t tile_x, const std::int32_t tile_z) {
+    if (tiles_.files_kept(tile_x, tile_z)) return true; // there, not read
     if (const auto held = tiles_.held(tile_x, tile_z)) return *held;
     const TerrainKey key{tile_x, tile_z};
     if (const auto it = files_ground_.find(key); it != files_ground_.end()) return it->second;
@@ -808,6 +819,7 @@ TileContents TerrainTools::tile_contents(const std::int32_t tile_x, const std::i
     out.ground = has_ground(tile_x, tile_z);
     auto* world = frame_.world;
     if (!world || !world->active()) return out;
+    if (frame_.planted) out.planted = frame_.planted(tile_x, tile_z);
     const auto scenes = world->scenes();
     const auto listed = [&](const SceneKey& key) { return std::find(scenes.begin(), scenes.end(), key) != scenes.end(); };
     // Its scene's objects (track among them: track).
@@ -832,7 +844,8 @@ TileContents TerrainTools::tile_contents(const std::int32_t tile_x, const std::i
 
 const TileContents& TerrainTools::hovered_contents(const TerrainKey& key) {
     const auto revision = frame_.world ? frame_.world->revision() : 0;
-    if (!contents_seen_ || contents_seen_->key != key || contents_seen_->revision != revision)
+    if (!contents_seen_ || contents_seen_->key != key || contents_seen_->revision != revision
+        || (frame_.planted && contents_seen_->contents.planted != frame_.planted(key.first, key.second)))
         contents_seen_ = ContentsSeen{key, revision, tile_contents(key.first, key.second)};
     return contents_seen_->contents;
 }
@@ -843,6 +856,7 @@ std::string TerrainTools::why_kept(const std::int32_t tile_x, const std::int32_t
         return trf("Tile %d, %d stays: %zu objects and track are on it. Take them away first.", tile_x, tile_z, contents.objects);
     if (contents.objects > 0) return trf("Tile %d, %d stays: %zu objects are on it. Take them away first.", tile_x, tile_z, contents.objects);
     if (contents.track) return trf("Tile %d, %d stays: track runs over it. Take the track away first.", tile_x, tile_z);
+    if (contents.planted > 0) return trf("Tile %d, %d stays: the Fill tool's trees are on it (%zu). Erase them first.", tile_x, tile_z, contents.planted);
     return {};
 }
 
@@ -856,6 +870,11 @@ StrokeResult TerrainTools::add_tiles(const std::span<const TerrainKey> keys, con
     for (const auto& key : keys)
         if (std::find(make.begin(), make.end(), key) == make.end() && !has_ground(key.first, key.second)) make.push_back(key);
     if (make.empty()) {
+        for (const auto& [x, z] : keys)
+            if (tiles_.files_kept(x, z)) {
+                result.error = trf("Tile %d, %d is left alone: its file is there and was not read.", x, z);
+                return result;
+            }
         result.error = tr("There is ground on every square chosen already.");
         return result;
     }
@@ -887,6 +906,10 @@ StrokeResult TerrainTools::remove_tile(const std::int32_t tile_x, const std::int
     StrokeResult result;
     if (edit_ || import_ || (frame_.world && frame_.world->stepping())) {
         result.error = tr("Something else is being changed (a stroke, a heightmap shown): finish it first.");
+        return result;
+    }
+    if (tiles_.shared(tile_x, tile_z) == nullptr && tiles_.files_kept(tile_x, tile_z)) {
+        result.error = trf("Tile %d, %d is left alone: its file is there and was not read.", tile_x, tile_z);
         return result;
     }
     if (const auto why = why_kept(tile_x, tile_z, tile_contents(tile_x, tile_z)); !why.empty()) {
@@ -2101,6 +2124,7 @@ void TerrainTools::add_tools(mcp::Endpoint& endpoint) {
                                                                        {"ground", mcp::boolean_value(contents.ground)},
                                                                        {"objects", mcp::number_value(static_cast<double>(contents.objects))},
                                                                        {"track", mcp::boolean_value(contents.track)},
+                                                                       {"planted", mcp::number_value(static_cast<double>(contents.planted))},
                                                                        {"why", mcp::string_value(why)},
                                                                        {"unsaved_tiles", mcp::number_value(static_cast<double>(unsaved()))},
                                                                        {"undo_next", mcp::string_value(frame_.world->undo().undo_name())}}),

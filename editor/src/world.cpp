@@ -1,11 +1,13 @@
 #include <openrts/editor/world.hpp>
 
 #include <openrts/assets/route_content.hpp>
+#include <openrts/assets/scatter.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/shape_override.hpp>
 #include <openrts/project/build.hpp>
+#include <openrts/project/files.hpp>
 #include <openrts/scene/components.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/track/attach.hpp>
@@ -105,6 +107,7 @@ struct World::Impl {
     // by UiD (the live tiles').
     std::map<std::pair<std::int32_t, std::int32_t>, std::map<std::uint32_t, formats::WorldObjectPlacement>> emitted;
     std::vector<PlacementChange> changes;
+    World::TileExtras tile_extras; // another tool's placements in a tile (set_tile_extras)
     std::map<SceneKey, std::uint32_t> next_uid;
 
     // The track scene's objects as the game shows them (docs/editor.md
@@ -333,6 +336,7 @@ void World::detach() {
         for (const auto& [uid, p] : placements)
             if (!now.contains(uid)) impl.changes.push_back({tile.first, tile.second, uid, std::nullopt});
         for (const auto& [uid, p] : now) {
+            if (uid >= assets::scatter_uid_base) continue; // their tool's (set_tile_extras)
             const auto had = placements.find(uid);
             if (had == placements.end() || !assets::same_placement(had->second, *p)) impl.changes.push_back({tile.first, tile.second, uid, *p});
         }
@@ -398,14 +402,20 @@ scene::Scene* World::scene(const SceneKey& key) {
     if (const auto it = impl.scenes.find(key); it != impl.scenes.end()) return it->second.scene.get();
     auto& loaded = impl.scenes[key];
     const auto file = file_of(key);
-    std::ifstream input(file, std::ios::binary);
-    if (!input) {
+    const auto read = project::read_file_text(file);
+    if (read.unreadable()) {
+        // Never an empty scene in its place: that would be saved over it.
+        loaded.error = trf("%s is there but cannot be read: does another program hold it? Nothing is written over it. Open the project again.",
+                           utf8(file.filename()).c_str());
+        std::fprintf(stderr, "%s\n", loaded.error.c_str());
+        return nullptr;
+    }
+    if (!read.text) {
         // No file: an empty scene (a tile the editor is the first to fill).
         loaded.scene = std::make_unique<scene::Scene>();
         return loaded.scene.get();
     }
-    const std::string text((std::istreambuf_iterator<char>(input)), {});
-    auto result = scene::load_scene(text, impl.registry());
+    auto result = scene::load_scene(*read.text, impl.registry());
     if (!result.ok()) {
         loaded.error = utf8(file.filename()) + ": " + result.error;
         return nullptr;
@@ -1579,7 +1589,8 @@ void World::flush() {
         if (emitted == impl.emitted.end()) {
             emitted = impl.emitted.emplace(tile, std::map<std::uint32_t, formats::WorldObjectPlacement>{}).first;
             if (const auto built = impl.content->world_tile(key.tile_x, key.tile_z))
-                for (const auto& p : built->objects) emitted->second.emplace(p.uid, p);
+                for (const auto& p : built->objects)
+                    if (p.uid < assets::scatter_uid_base) emitted->second.emplace(p.uid, p);
         }
         auto live = std::make_shared<formats::WorldTile>(impl.live_tile(*s, key));
         std::map<std::uint32_t, const formats::WorldObjectPlacement*> now;
@@ -1599,8 +1610,25 @@ void World::flush() {
             impl.changes.push_back({key.tile_x, key.tile_z, uid, *p});
             had.insert_or_assign(uid, *p);
         }
+        // Another tool's placements there: in the tile the game reads, not
+        // compared here.
+        if (impl.tile_extras) impl.tile_extras(key.tile_x, key.tile_z, live->objects);
         impl.content->set_live_tile(key.tile_x, key.tile_z, std::move(live));
     }
+}
+
+void World::set_tile_extras(TileExtras extras) {
+    impl_->tile_extras = std::move(extras);
+}
+
+void World::push_changes(std::vector<PlacementChange> changes) {
+    auto& all = impl_->changes;
+    if (all.empty()) all = std::move(changes);
+    else all.insert(all.end(), std::make_move_iterator(changes.begin()), std::make_move_iterator(changes.end()));
+}
+
+void World::touch_tile(const std::int32_t tile_x, const std::int32_t tile_z) {
+    if (impl_->content) impl_->pending.insert(SceneKey::tile(tile_x, tile_z));
 }
 
 std::vector<PlacementChange> World::take_changes() {
@@ -1638,8 +1666,14 @@ bool World::save(std::string& error) {
         const auto relative = entry.source->shape.substr(("ROUTES/" + impl.project->id + "/").size()) + ".openrts";
         const auto file = impl.project->content() / fs::path(std::u8string(relative.begin(), relative.end()));
         formats::ShapeOverride over;
-        if (std::ifstream input(file, std::ios::binary); input)
-            over = formats::parse_shape_override(std::string((std::istreambuf_iterator<char>(input)), {}));
+        const auto read = project::read_file_text(file);
+        if (read.unreadable()) {
+            // What else it holds would be lost.
+            error = trf("%s: cannot be read", utf8(file).c_str());
+            ok = false;
+            continue;
+        }
+        if (read.text) over = formats::parse_shape_override(*read.text);
         over.lights = entry.lights;
         std::error_code ec;
         fs::create_directories(file.parent_path(), ec);

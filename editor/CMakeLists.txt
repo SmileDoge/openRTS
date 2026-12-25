@@ -29,7 +29,11 @@ add_library(openrts_editor STATIC
     src/track_built.cpp
     src/track_map_window.cpp
     src/overlays.cpp
-    src/overlay_tools.cpp)
+    src/overlay_tools.cpp
+    src/scatter.cpp
+    src/fill_row.cpp
+    src/track_aids.cpp
+    src/fill_tools.cpp)
 openrts_configure_target(openrts_editor)
 target_link_libraries(openrts_editor PUBLIC openrts_ui openrts_mcp openrts_project openrts_route_convert openrts_track openrts_trackmap openrts_simulation openrts_assets openrts_scene openrts_platform openrts_core)
 # Relief from geodata (src/dem.cpp): gzipped HGT and Deflate GeoTIFF.

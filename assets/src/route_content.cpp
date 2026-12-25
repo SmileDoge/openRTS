@@ -2,6 +2,7 @@
 #include <openrts/core/guarded_job.hpp>
 
 #include <openrts/assets/container.hpp>
+#include <openrts/assets/scatter.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/core/json5.hpp>
@@ -95,6 +96,15 @@ formats::WorldTile load_tile_scene(const core::Vfs& vfs, const core::VirtualPath
     return scene_to_world_tile(*loaded.scene, key.first, key.second);
 }
 
+// A built tile's scattered instances (scatter.hpp) added to its placements;
+// a file that does not read adds none.
+void add_scatter(const core::Vfs& vfs, const core::VirtualPath& file, formats::WorldTile& tile) {
+    const auto bytes = vfs.read(file);
+    if (!bytes) return;
+    const auto scatter = read_built_scatter_tile(*bytes);
+    if (scatter.ok()) add_scatter_placements(scatter, tile.objects);
+}
+
 } // namespace
 
 std::string world_file_name(const std::int32_t tile_x, const std::int32_t tile_z) {
@@ -151,11 +161,15 @@ struct RouteContent::Impl {
     // A built route's tiles as built scenes (Scenes/tiles/<x>_<z>.scene.json5.orc):
     // `files` then names WORLD/w-...w for the readers, none of which is there.
     mutable std::map<TileKey, core::VirtualPath> scenes;
+    // A built route's scattered instances (Scatter/<x>_<z>.scatter.json5.orc,
+    // scatter.hpp): added to their tiles' placements.
+    mutable std::map<TileKey, core::VirtualPath> scatter;
 
     struct Kept {
         std::shared_ptr<const formats::WorldTile> tile;
         FileStamp stamp;
         std::list<TileKey>::iterator use;
+        FileStamp scatter; // its scatter file's
     };
     mutable std::map<TileKey, Kept> tiles;
     mutable std::list<TileKey> uses; // the latest first
@@ -245,6 +259,7 @@ struct RouteContent::Impl {
         scanned_generation = generation;
         files.clear();
         scenes.clear();
+        scatter.clear();
         const auto world = route.resolve(std::string_view("WORLD"));
         if (const auto tile_scenes = route.resolve(std::string_view("Scenes/tiles"))) {
             for (const auto& entry : vfs->list(*tile_scenes)) {
@@ -271,6 +286,16 @@ struct RouteContent::Impl {
             uses.clear();
         }
         for (const auto& [key, _] : track.tiles)
+            if (!files.contains(key) && world_name)
+                if (const auto name = world_name->resolve(world_file_name(key.first, key.second))) files.emplace(key, *name);
+        // The scattered instances' tiles (a tile with nothing but them).
+        if (const auto folder = route.resolve(std::string_view("Scatter"))) {
+            for (const auto& entry : vfs->list(*folder)) {
+                if (entry.directory || !std::string_view(entry.path.filename()).ends_with(".orc")) continue;
+                if (const auto key = parse_scatter_tile_name(entry.path.filename())) scatter.emplace(*key, entry.path);
+            }
+        }
+        for (const auto& [key, _] : scatter)
             if (!files.contains(key) && world_name)
                 if (const auto name = world_name->resolve(world_file_name(key.first, key.second))) files.emplace(key, *name);
         list_live();
@@ -432,12 +457,15 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
     std::optional<core::VirtualPath> scene_file;
     if (const auto it = impl.scenes.find(key); it != impl.scenes.end()) scene_file = it->second;
     const auto& source = scene_file ? *scene_file : file;
+    std::optional<core::VirtualPath> scatter_file;
+    if (const auto it = impl.scatter.find(key); it != impl.scatter.end()) scatter_file = it->second;
     for (;;) {
         // Another thread reading it: its result.
         impl.loaded.wait(lock, [&] { return !impl.reading.contains(key); });
         const auto now = stamp(*impl.vfs, source);
+        const auto scatter_now = scatter_file ? stamp(*impl.vfs, *scatter_file) : FileStamp{};
         if (const auto it = impl.tiles.find(key); it != impl.tiles.end()) {
-            if (it->second.stamp == now) {
+            if (it->second.stamp == now && it->second.scatter == scatter_now) {
                 impl.touch(key, it->second);
                 ++impl.stats.cached;
                 return it->second.tile;
@@ -445,8 +473,8 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
             impl.uses.erase(it->second.use);
             impl.tiles.erase(it);
         }
-        // A tile with nothing but track: no file.
-        const bool track_only = !scene_file && impl.track.tiles.contains(key) && !impl.vfs->exists(file);
+        // A tile with nothing but track or scattered instances: no file.
+        const bool track_only = !scene_file && (impl.track.tiles.contains(key) || scatter_file) && !impl.vfs->exists(file);
         impl.reading.insert(key);
         lock.unlock();
         std::shared_ptr<formats::WorldTile> tile;
@@ -459,6 +487,7 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
                 tile = std::make_shared<formats::WorldTile>(scene_file ? load_tile_scene(*impl.vfs, *scene_file, key)
                                                                        : formats::load_world_tile(*impl.vfs, file));
             }
+            if (scatter_file) add_scatter(*impl.vfs, *scatter_file, *tile);
         } catch (...) {
             lock.lock();
             impl.reading.erase(key);
@@ -469,7 +498,7 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
         impl.reading.erase(key);
         impl.with_track(*tile);
         impl.uses.push_front(key);
-        impl.tiles[key] = {tile, now, impl.uses.begin()};
+        impl.tiles[key] = {tile, now, impl.uses.begin(), scatter_now};
         ++impl.stats.read;
         while (impl.tiles.size() > tiles_kept) {
             impl.tiles.erase(impl.uses.back());
@@ -483,7 +512,7 @@ std::shared_ptr<const formats::WorldTile> RouteContent::world_tile(const core::V
 formats::WorldTile RouteContent::read_world_tile(const core::VirtualPath& file) const {
     auto& impl = *impl_;
     const auto key = formats::parse_world_tile_name(file.filename());
-    std::optional<core::VirtualPath> scene_file;
+    std::optional<core::VirtualPath> scene_file, scatter_file;
     if (key) {
         const std::lock_guard lock(impl.mutex);
         impl.scan();
@@ -491,11 +520,12 @@ formats::WorldTile RouteContent::read_world_tile(const core::VirtualPath& file) 
         if (impl.live)
             if (const auto it = impl.live_tiles.find(*key); it != impl.live_tiles.end()) return *it->second;
         if (const auto it = impl.scenes.find(*key); it != impl.scenes.end()) scene_file = it->second;
+        if (const auto it = impl.scatter.find(*key); it != impl.scatter.end()) scatter_file = it->second;
     }
     bool track_only = false;
     if (key && !scene_file) {
         const std::lock_guard lock(impl.mutex);
-        track_only = impl.track.tiles.contains(*key) && !impl.vfs->exists(file);
+        track_only = (impl.track.tiles.contains(*key) || scatter_file) && !impl.vfs->exists(file);
     }
     formats::WorldTile tile;
     if (scene_file) {
@@ -506,6 +536,7 @@ formats::WorldTile RouteContent::read_world_tile(const core::VirtualPath& file) 
     } else {
         tile = formats::load_world_tile(*impl.vfs, file);
     }
+    if (scatter_file) add_scatter(*impl.vfs, *scatter_file, tile);
     if (key) {
         const std::lock_guard lock(impl.mutex);
         impl.with_track(tile);

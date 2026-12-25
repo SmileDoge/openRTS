@@ -88,6 +88,9 @@ struct TrackPieceDefinition {
 // length; its end.
 [[nodiscard]] double path_length(const PiecePath& path);
 [[nodiscard]] PlanPose path_pose(const PiecePath& path, double s);
+// Its curvature there, 1/m, positive to the right (at an element's end the
+// element's own).
+[[nodiscard]] double path_curvature(const PiecePath& path, double s);
 
 // A TrackShape as a piece: its paths, the connectors at their ends (ends
 // within 1 cm and 1 degree one connector: a turnout's toe), the main route,

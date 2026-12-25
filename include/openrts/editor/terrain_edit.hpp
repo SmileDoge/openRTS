@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -143,6 +144,12 @@ public:
     // The files there a removed tile's (to the trash at the next save),
     // ground in memory there or not.
     [[nodiscard]] bool files_removed(std::int32_t tile_x, std::int32_t tile_z) const;
+    // Its files are there and were not read (held by another program,
+    // broken): left as they are, never written over nor deleted, and no
+    // tile made in its place, till it is forgotten.
+    void keep_files(std::int32_t tile_x, std::int32_t tile_z) { kept_.insert({tile_x, tile_z}); }
+    [[nodiscard]] bool files_kept(std::int32_t tile_x, std::int32_t tile_z) const { return kept_.contains({tile_x, tile_z}); }
+    [[nodiscard]] std::set<TerrainKey> all_kept() const { return kept_; }
     // In memory already: whether it has ground (nullopt: not asked yet).
     [[nodiscard]] std::optional<bool> held(std::int32_t tile_x, std::int32_t tile_z) const;
     void mark_changed(std::int32_t tile_x, std::int32_t tile_z, bool changed = true);
@@ -184,6 +191,7 @@ private:
     };
     std::map<TerrainKey, Entry> tiles_;
     std::map<TerrainKey, std::filesystem::path> trashed_; // the trash's item a save made for each
+    std::set<TerrainKey> kept_;                           // files there, not read
     Source source_;
 };
 

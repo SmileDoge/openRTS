@@ -172,7 +172,7 @@ std::string ObjectsEditor::status() const {
     std::string text = world_.choice().empty() ? std::string(tr("objects: nothing chosen")) : trf("objects: %zu chosen", world_.choice().size());
     if (unsaved > 0) text += "  " + trf("(%zu scenes unsaved, Ctrl+S)", unsaved);
     if (const auto lamps = world_.unsaved_models().size(); lamps > 0) text += "  " + trf("(the lamps of %zu models unsaved, Ctrl+S)", lamps);
-    if (const auto tiles = also_unsaved_ ? also_unsaved_() : 0; tiles > 0) text += "  " + trf("(%zu ground tiles unsaved, Ctrl+S)", tiles);
+    if (const auto tiles = also_unsaved_ ? also_unsaved_() : 0; tiles > 0) text += "  " + trf("(%zu tiles unsaved, Ctrl+S)", tiles);
     return text;
 }
 
@@ -306,8 +306,9 @@ void ObjectsEditor::draw_in_picture(const ImVec2 pos, const ImVec2 size, const b
     // (The Ground tool's clicks are its brushes'.)
     // (The Track tool's are its pieces' and points'.)
     // (The Track objects tool's place and drag signals.)
+    // (The Fill tool's are its brush's strokes and its rows' points.)
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt && !gizmo_mouse && !ghost_ && frame_.tool != Tool::terrain
-        && frame_.tool != Tool::track && frame_.tool != Tool::track_objects)
+        && frame_.tool != Tool::track && frame_.tool != Tool::track_objects && frame_.tool != Tool::fill)
         press_ = io.MousePos;
     if (press_) {
         const ImVec2 d{io.MousePos.x - press_->x, io.MousePos.y - press_->y};

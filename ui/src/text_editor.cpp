@@ -497,7 +497,7 @@ constexpr TextPair texts[] = {
     {"%zu tiles not painted: each has 8 other layers", "Не закрашено тайлов: %zu — в каждом уже 8 других слоёв"},
     {"%zu objects followed the ground, %zu fixed ones (the track's) stayed",
      "За землёй сдвинулось объектов: %zu; закреплённые (пути) остались на месте: %zu"},
-    {"(%zu ground tiles unsaved, Ctrl+S)", "(не сохранено тайлов земли: %zu, Ctrl+S)"},
+    {"(%zu tiles unsaved, Ctrl+S)", "(не сохранено тайлов: %zu, Ctrl+S)"},
     {"ground: %zu tiles not saved", "земля: не сохранено тайлов: %zu"},
     {"ground: a heightmap shown, not applied", "земля: карта высот показана, не применена"},
     {"Choose the Ground tool (T) to use the brushes in the picture.", "Выберите инструмент «Земля» (T), чтобы рисовать кистями в картинке."},

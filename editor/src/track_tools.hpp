@@ -118,6 +118,8 @@ public:
     [[nodiscard]] bool has_mouse() const noexcept { return has_mouse_; }
     // For the status bar ("" nothing to say).
     [[nodiscard]] std::string status() const;
+    // More of the window, under its modes' buttons (the aids: track_aids.hpp).
+    std::function<void()> more_ui;
 
     // The settings kept between runs (the editor's settings file).
     [[nodiscard]] core::json5::Value settings_json() const;

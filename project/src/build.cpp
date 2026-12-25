@@ -1,4 +1,5 @@
 #include <openrts/project/build.hpp>
+#include <openrts/project/files.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include <openrts/assets/container.hpp>
 #include <openrts/assets/gltf_import.hpp>
 #include <openrts/assets/msts_shape_import.hpp>
+#include <openrts/assets/scatter.hpp>
 #include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/json5.hpp>
@@ -266,6 +268,7 @@ Rule rule_for(const fs::path& file) {
     if (ends_with(name, settings_suffix)) return Rule::settings;
     if (ends_with(name, ".scene.json5")) return Rule::scene;
     if (ends_with(name, ".terrain.json5")) return Rule::terrain;
+    if (ends_with(name, ".scatter.json5")) return Rule::scatter;
     const auto extension = lower(utf8(file.extension()));
     if (extension == ".s" || extension == ".gltf" || extension == ".glb") return Rule::model;
     if (extension == ".ace" || extension == ".png" || extension == ".bmp" || extension == ".tga" || extension == ".jpg" || extension == ".jpeg")
@@ -471,9 +474,15 @@ TrackInputs read_track_inputs(const Project& project, const fs::path& installati
         in.pieces = std::make_shared<const track::OwnPieces>(track::own_pieces(files));
     }
     // The numbers of the last build.
-    if (const auto bytes = read_file(project.scenes() / track::track_ids_file_name)) {
+    const auto numbers = read_file_text(project.scenes() / track::track_ids_file_name);
+    if (numbers.unreadable()) {
+        // Numbers given anew would be saved over them.
+        in.error = std::string("Scenes/") + track::track_ids_file_name + " cannot be read: does another program hold it?";
+        return in;
+    }
+    if (numbers.text) {
         std::string error;
-        auto ids = track::load_track_ids(*bytes, error);
+        auto ids = track::load_track_ids(*numbers.text, error);
         if (!ids) {
             in.error = std::string("Scenes/") + track::track_ids_file_name + ": " + error;
             return in;
@@ -543,9 +552,10 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     std::set<std::string> present;
     // Content/ as the route's folder; Scenes/ under Scenes/ (scenes only),
     // Terrain/ under Terrain/ (its tiles' descriptions: their images are
-    // read with them).
+    // read with them), Scatter/ under Scatter/ (its tiles' instances).
     for (const auto& [root, prefix] : {std::pair{content, std::string()}, std::pair{project.scenes(), std::string("Scenes/")},
-                                       std::pair{project.terrain(), std::string("Terrain/")}})
+                                       std::pair{project.terrain(), std::string("Terrain/")},
+                                       std::pair{project.scatter(), std::string("Scatter/")}})
     for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
          fs::exists(root) && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
@@ -554,8 +564,10 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         auto rule = rule_for(it->path());
         if (prefix == "Scenes/" && rule != Rule::scene) continue;
         if (prefix == "Terrain/" && rule != Rule::terrain) continue;
-        // A ".terrain.json5" elsewhere is a file like any other.
+        if (prefix == "Scatter/" && rule != Rule::scatter) continue;
+        // A ".terrain.json5" or ".scatter.json5" elsewhere is a file like any other.
         if (prefix != "Terrain/" && rule == Rule::terrain) rule = Rule::copy;
+        if (prefix != "Scatter/" && rule == Rule::scatter) rule = Rule::copy;
         if (rule == Rule::settings) {
             if (auto text = read_file(it->path())) {
                 const auto target = lower(relative.substr(0, relative.size() - std::string(settings_suffix).size()));
@@ -673,6 +685,10 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 if (const auto image_bytes = fs::exists(image, ec) ? read_file(image) : std::nullopt) key.add(core::hash128(*image_bytes));
                 else key.add(std::uint64_t{0});
             }
+        } else if (job.rule == Rule::scatter) {
+            key.add(std::uint64_t{scatter_rule_version})
+                .add(std::uint64_t{assets::scatter_version})
+                .add(std::uint64_t{assets::scatter_container_version});
         } else {
             key.add(std::uint64_t{copy_rule_version});
         }
@@ -877,6 +893,16 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             container.key = r.key;
             written = assets::write_container(container);
             if (!imported.warnings.empty()) r.state.message = imported.warnings.front();
+        } else if (job.rule == Rule::scatter) {
+            const auto tile = assets::parse_scatter_tile(*bytes, utf8(job.file.filename()));
+            if (!tile.ok()) {
+                r.state.state = SourceState::State::failed;
+                r.state.message = tile.error;
+                return r;
+            }
+            auto container = assets::scatter_tile_container(tile);
+            container.key = r.key;
+            written = assets::write_container(container);
         } else {
             written = *bytes;
         }
