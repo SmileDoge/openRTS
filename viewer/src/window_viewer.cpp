@@ -1197,6 +1197,7 @@ struct ClockControls {
     // lately, slower than asked where the PC has no time for the steps.
     int pace = 1;
     double reached = 1.0;
+    int reached_for = 1; // the pace `reached` was counted at
     int season = static_cast<int>(renderer::rts::Season::summer);
     // The RTS weather's order, then 3: a thunderstorm (rain with lightning).
     int weather = static_cast<int>(renderer::rts::Weather::clear);
@@ -1220,8 +1221,9 @@ struct ClockControls {
     // What the trains ran beyond a frame of `elapsed` s.
     void run_ahead(const double ahead, const float elapsed) {
         time_of_day = std::fmod(time_of_day + ahead * speed, static_cast<double>(renderer::rts::seconds_per_day));
-        if (pace == 1) reached = 1.0;
-        else if (elapsed > 0.0f) reached += (1.0 + ahead / elapsed - reached) * (1.0 - std::exp(-2.0 * elapsed));
+        // Just asked for, or the game waits (a scenario's message): not slow.
+        if (pace == 1 || elapsed <= 0.0f || std::exchange(reached_for, pace) != pace) reached = pace;
+        else reached += (1.0 + ahead / elapsed - reached) * (1.0 - std::exp(-2.0 * elapsed));
     }
 };
 

@@ -998,6 +998,8 @@ void ActivityView::draw() {
             if (pressed.empty() && ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter, false)) pressed = window.buttons.front();
         }
         ImGui::End();
+        // OPENRTS_TEST_CLOSE_MESSAGES (automated runs): each closed by its first button.
+        if (static const bool test = std::getenv("OPENRTS_TEST_CLOSE_MESSAGES") != nullptr; test && pressed.empty()) pressed = window.buttons.front();
         if (!pressed.empty()) close_message(pressed);
     }
     if (hint_left_ > 0.0f && !hint_.empty()) {
