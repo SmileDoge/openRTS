@@ -7095,7 +7095,9 @@ std::string TrainView::start_activity(const formats::Activity& activity, const c
             for (const auto& train : service.trains) {
                 const bool points = train.start && train.heading;
                 if (!points && !path) {
-                    if (!train.consist.empty())
+                    if (!service.path.empty()) // named, and its file is not there
+                        std::cout << trf("activity: %s: no path %s", service.name.c_str(), service.path.c_str()) << '\n';
+                    else if (!train.consist.empty())
                         std::cout << trf("activity: %s (%s): the scenario gives it no place", service.name.c_str(), train.consist.c_str()) << '\n';
                     ++unplaced;
                     continue;
