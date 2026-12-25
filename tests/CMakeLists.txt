@@ -757,6 +757,10 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.dll_ed9m_rear COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_ED9M-0062 mdd_ED9M-0062_G mdd_ED9M-0062_M mdd_ED9M-0062_P mdd_ED9M-0062_GR
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/ed9m_rear.script" --seconds 11)
+    # A ВЛ80С of three sections driven from the rear cab: the sections ahead of the master pull too.
+    add_test(NAME openrts.content.dll_vl80s_rear_cab COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_VL80s-261 vl80s-261a vl80s-261b vl80s-309a --start on
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/vl80s_rear_cab.script" --seconds 68)
     # A turned cab's doors: the ED4M's rear head car (Flip in the consist)
     # and an ЭР9П placed the other way open the driver's left.
     add_test(NAME openrts.content.dll_ed4m_rear_doors COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"

@@ -476,6 +476,22 @@ int main(int argc, char** argv) {
         s.cars = r.inputs;
         check(host->step(s, reply), "step after the coupling");
         check(reply.cars.size() == 4 && reply.cars[0].engine.throttle == throttle, "the master drives the new slave");
+        // Each car's outputs are taken as its own Run returns (RTS 0x424488):
+        // the new slave stands ahead of its master, whose Run after it clears
+        // its forces (testers: the ВЛ80С's rear cab driven, only its section
+        // pulled). It hears the master of the step before.
+        s.cars[0].velocity = s.cars[1].velocity = 1.5f;
+        check(host->step(s, reply), "step for the slave ahead of its master");
+        if (reply.cars.size() == 4) {
+            const float pull = 1000.0f * static_cast<float>(throttle);
+            check(throttle != 0 && reply.cars[1].engine.force == pull, "the master pulls");
+            check(reply.cars[0].engine.force == pull, "the slave ahead of its master pulls too");
+            check(reply.cars[0].engine.engine_force_count == 4 && reply.cars[0].engine.engine_forces[0] == pull, "its motor's force with it");
+            check(reply.cars[0].engine.brake_force == s.cars[0].velocity && reply.cars[1].engine.brake_force == s.cars[1].velocity,
+                  "and its brake force is its own");
+        } else {
+            check(false, "four cars with the slave ahead of its master");
+        }
         check(reply.cars.size() == 4 && reply.cars[0].engine.train_pipe_rate == 30.75f && reply.cars[1].engine.train_pipe_rate == 10.75f
                   && reply.cars[2].engine.train_pipe_rate == 20.75f,
               "by name after the coupling: the new engine's own, the others' as they were");

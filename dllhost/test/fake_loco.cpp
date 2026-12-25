@@ -132,10 +132,21 @@ void __cdecl Switched(const Locomotive* loco, Engine* eng, unsigned id, unsigned
 
 void __cdecl Run(ElectricEngine* eng, ElectricLocomotive* loco, unsigned state, float time, float) {
     eng->var[2] += time;
+    // A master clears what its slaves gave the game last, as real ones do:
+    // each slave works its own out in its Run.
+    if (loco->loco_flags & 1) {
+        for (u32 i = 0; i < loco->num_slaves; ++i) {
+            auto* slave = static_cast<Locomotive*>(g_loco_object(g_dll, loco, ot_slave_loco, static_cast<int>(i), 0));
+            if (!slave || !slave->loco_a) continue;
+            slave->loco_a->force = slave->loco_a->brake_force = 0.0f;
+            if (slave->loco_a->engine_force) slave->loco_a->engine_force[0] = 0.0f;
+        }
+    }
     eng->power = static_cast<float>(g_integer(loco, 6, 0)); // RTS_TRAINDIR
     // Force along the loco's own front: throttle x 1 kN x reverser; the
     // velocity it sees is already in its own direction.
     eng->force = 1000.0f * static_cast<float>(eng->throttle_position) * static_cast<float>(eng->reverse);
+    if (eng->engine_force) eng->engine_force[0] = eng->force; // its first motor
     eng->brake_force = loco->velocity; // echo for the test
     eng->flags = loco->flags & 1u;     // the turn it is shown (Flags bit 0)
     // At 61 m/s: the cab doors' CanBeOpened (flag 4) turned round.

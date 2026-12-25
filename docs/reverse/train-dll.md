@@ -327,7 +327,17 @@ wrote in the previous frame.
 
 ### Reading the outputs
 
-**CONFIRMED (`0x424488`, right after the dispatch):**
+**CONFIRMED (`0x424488`, right after the dispatch, in the same pass over the
+cars):** what is listed here is read for a car before the next car's `Run`.
+What a master's `Run` writes into the outputs of a slave ahead of it counts
+only if that slave's next `Run` leaves it. DLLs rely on this: a master may
+clear its slaves' forces, each slave working its own out in its own `Run`.
+Until 2026-12-25 openRTS read every car after the last `Run`: with such a
+DLL, driven from the rear cab, the sections ahead of the master pulled
+nothing (testers: a three-section ВЛ80С after the change of cab). The host
+now keeps a car's forces, brake demands, air and fuel rates and sanding as
+its `Run` returns (`dllhost/src/host.cpp`, `read_run`). Tests:
+`openrts.dllhost`, `openrts.content.dll_vl80s_rear_cab`.
 - **Sanding** (`Engine::Sanding`): `LocoFlags |= 0x100`, adhesion × the ENG's
   sanding factor; `SandLeft` counts down; after sanding stops the effect lasts
   over the locomotive's length of travel (`LastSanding`).
@@ -556,7 +566,8 @@ types 1, 2 and 4).** For each locomotive with a bound DLL (`LocoFlags &
 - The same call sequence: bind and `Init` on entering (with the `State` bits
   above), grouping by cables with `CanWorkWith`, `ChangeLoco` / `LostMaster`
   on regrouping, per step the pre-call resets, `Run` in car order with the
-  flip, the auxiliary ordering, then the output reading above;
+  flip and the auxiliary ordering, each car's outputs read right after its
+  own `Run` (above);
   `SpeedLimit` / `ALSN` from the signal pass; `CanSwitch` on input,
   `Switched` when a switch arrives.
 - **Step (openRTS choice):** openRTS runs everything on a fixed 0.05 s step
