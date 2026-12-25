@@ -128,6 +128,9 @@ namespace openrts::signalling {
 // is refused with the reason invitation_no_light (rules 1 to 15: its route
 // was locked and the light counted as lit, though the mast had none to
 // light). A recording with an invitation at such a signal ends differently.
+// Also of rules 16 (2026-12-26): a shunting move that turned back at a signal
+// facing it on its route and has left by that signal lets the rest of the
+// route go (rules 1 to 15: it stayed locked until released artificially).
 inline constexpr int format_version = 3;
 inline constexpr int rules_version = 16;
 

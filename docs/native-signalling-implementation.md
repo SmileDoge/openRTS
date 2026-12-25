@@ -585,7 +585,16 @@ A route's life, each step a function with its test:
    passes; a shunting signal as the tail passes (research A §2.5).
 7. **Sectional release**, two-stage: a section frees once the train has
    occupied it **and** the next one, and then left it; in the route's order;
-   a flickering section does not free early.
+   a flickering section does not free early. **A shunting move that turns
+   back on its way** (rules 16; testers, 2026-12-26: from М24 past М6,
+   which faces it, and back by М6) never comes to the rest of its route:
+   the rest is released by itself once every section the move came to is
+   free again and it has left by a route from a signal of those sections
+   that faces the other way, its whole length past that signal; the
+   protocol says so. Gone back with no such route (by a hand signal), or
+   with cars left standing there, the route stays locked as before, for
+   the artificial release. Where a shunting route ends is not changed by
+   this: at the next signal facing the move, on a track or at a buffer.
 8. **Ended** when the last section frees. Under auto working the route locks
    again at once as a **new instance** of the same series; the old
    instance's id is never reused.

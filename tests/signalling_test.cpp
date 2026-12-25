@@ -1899,6 +1899,93 @@ void test_shunting_end(const std::shared_ptr<const sim::Line>& line) {
     }
 }
 
+// --- A shunting move turned back on its way (rules 16)
+
+// The testers (2026-12-26): a move sent past a signal facing it goes back by that signal, and what is left of
+// its route stayed locked until released artificially. The demo station with such a signal in the throat, М8 at
+// the joint of 9СП and 11СП: М5 runs from 5П by Ч5 → за М3 past М8, stands on 9СП and goes back by М8 → 3П.
+void test_turned_back(const std::shared_ptr<const sim::Line>& line) {
+    using K = sim::SimAction::Kind;
+    auto files = *line->files;
+    bool put = false;
+    for (auto& [name, text] : files.texts) {
+        if (name != "berezovo.layout.json5") continue;
+        const auto at = text.find("{name: \"М3\"");
+        if (at == std::string::npos) continue;
+        text.insert(at, "{name: \"М8\", at: [12, -1], dir: +1, kind: \"shunt\"},\n    ");
+        put = true;
+    }
+    const auto with = sim::load_line(std::move(files));
+    check(put && with.ok(), "the line with М8 in the throat is built: " + with.error);
+    if (!with.ok()) return;
+    const auto lock_of = [](const Rig& rig, const char* name) { return rig.st().sections[ix(rig.section(name))].locked_by; };
+    const auto occupied = [](const Rig& rig, const char* name) { return rig.st().sections[ix(rig.section(name))].occupancy != Occupancy::free; };
+    // М5 past М8, held there and turned round; the route it came by.
+    const auto past = [&](Rig& rig) {
+        rig.run(5);
+        SetRoute out;
+        out.start = rig.signal("Ч5");
+        out.end.signal = rig.signal("М3");
+        out.kind = RouteKind::shunting;
+        const auto set = rig.command(out);
+        check(set.outcome == Outcome::done, "Ч5 → за М3 past М8 is set: " + rig.why(set));
+        const auto in_throat = [&] { return occupied(rig, "9СП") && !occupied(rig, "11СП"); };
+        for (int i = 0; i < 12000 && !in_throat(); ++i) rig.run(1);
+        rig.sim->act({K::hold_train, "", true, LampFault::none, {}, "М5"});
+        for (int i = 0; i < 3000 && rig.sim->trains().front().speed_mm_s != 0; ++i) rig.run(1);
+        rig.run(100); // the release behind it
+        check(in_throat() && occupied(rig, "9СП") && !occupied(rig, "1СП"), "М5 stands on 9СП, its tail past М8");
+        check(lock_of(rig, "11СП") == RouteInstanceId::none && lock_of(rig, "9СП") == set.instance && lock_of(rig, "1СП") == set.instance &&
+                  lock_of(rig, "НП") == set.instance,
+              "its route is released behind it and stands under it and before it");
+        rig.sim->act({K::reverse_train, "", true, LampFault::none, {}, "М5"});
+        rig.sim->act({K::hold_train, "", false, LampFault::none, {}, "М5"});
+        rig.run(50);
+        check(rig.st().instance(set.instance) != nullptr && lock_of(rig, "1СП") == set.instance, "turned round it still holds its route");
+        return set.instance;
+    };
+    {
+        Rig rig(with.line, [] {
+            sim::Scenario s;
+            s.trains = {{"М5", 3, -1, 0, "Берёзово:5П", 40, 15, {}, false}};
+            return s;
+        }());
+        const auto came = past(rig);
+        const auto back = rig.command(rig.route("М8", "3П", RouteKind::shunting));
+        check(back.outcome == Outcome::done, "М8 → 3П is set for the way back: " + rig.why(back));
+        bool early = false;
+        for (int i = 0; i < 6000 && occupied(rig, "9СП"); ++i) {
+            rig.run(1);
+            early = early || (occupied(rig, "9СП") && lock_of(rig, "1СП") != came);
+        }
+        check(!early, "nothing is released while the move is still before М8");
+        rig.run(3);
+        check(rig.st().instance(came) == nullptr && lock_of(rig, "9СП") == RouteInstanceId::none && lock_of(rig, "1СП") == RouteInstanceId::none &&
+                  lock_of(rig, "НП") == RouteInstanceId::none,
+              "gone by М8, the move lets the rest of Ч5 → за М3 go: 9СП, 1СП and НП");
+        check(rig.said("ушёл обратно по светофору М8"), "and the journal says so");
+        check(rig.st().instance(back.instance) != nullptr && lock_of(rig, "11СП") == back.instance, "the route it goes by is its own as before");
+        const auto next = rig.command(rig.route("М3", "IП", RouteKind::shunting));
+        check(next.outcome == Outcome::done, "and the throat is free for another route at once: " + rig.why(next));
+    }
+    {
+        // Cars left standing past the signal (here a false occupancy): the route waits for them.
+        Rig rig(with.line, [] {
+            sim::Scenario s;
+            s.trains = {{"М5", 3, -1, 0, "Берёзово:5П", 40, 15, {}, false}};
+            return s;
+        }());
+        const auto came = past(rig);
+        rig.sim->act({K::false_occupancy, "Берёзово:9СП", true});
+        const auto back = rig.command(rig.route("М8", "3П", RouteKind::shunting));
+        check(back.outcome == Outcome::done, "М8 → 3П is set: " + rig.why(back));
+        for (int i = 0; i < 9000 && !(occupied(rig, "3П") && !occupied(rig, "11СП")); ++i) rig.run(1);
+        check(occupied(rig, "3П") && !occupied(rig, "11СП"), "М5 is on track 3");
+        check(rig.st().instance(came) != nullptr && lock_of(rig, "9СП") == came && lock_of(rig, "1СП") == came,
+              "with 9СП occupied the route stays locked");
+    }
+}
+
 // --- Two moves behind one signal, and the driver's order there (rules 15)
 
 // The testers (2026-12-24, Краснодар-1): an engine sent behind М3 stood right behind the signal (rules 7), a
@@ -4125,6 +4212,7 @@ int main(int argc, char** argv) {
     test_ask_back_for_a_train(loaded.line);
     test_single_track_turns(single_track_line());
     test_shunting_end(loaded.line);
+    test_turned_back(loaded.line);
     test_room_behind(loaded.line);
     test_dead_end(loaded.line);
     test_reception_rule(loaded.line);

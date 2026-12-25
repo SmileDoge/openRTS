@@ -135,6 +135,8 @@ std::span<const TextPair> signalling_texts() {
         {"Route %s is cancelled", "Маршрут %s отменён"},
         {"Route %s is used and released", "Маршрут %s использован и разомкнут"},
         {"Route %s is released", "Маршрут %s разомкнут"},
+        {"Route %s: the move has gone back by signal %s, the rest of the route is released",
+         "Маршрут %s: состав ушёл обратно по светофору %s, остаток маршрута разомкнут"},
         {"Section %s is released artificially", "Секция %s разомкнута искусственно"},
         {"Stretch %s, track %s: the direction is changed, trains run to %s", "Перегон %s, путь %s: направление сменено, движение в сторону: %s"},
         {"the line's end", "граница участка"},

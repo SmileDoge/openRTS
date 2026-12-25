@@ -441,7 +441,9 @@ of rules 15, hash for hash, and were not written again: the seven of the
 program keep `rules: 14`, the testers' hour its 11. The rule's own check is in
 `tests/signalling_test.cpp` (the trainer's НД with its lenses changed to
 yellow, red, yellow), the wire's in `test_invitation_light` of
-`tests/signalling_net_test.cpp`.
+`tests/signalling_net_test.cpp`. The other rule of 16, the rest of a
+shunting route released once its move has turned back and gone, changes
+none of them either: no move of theirs turns back on its way.
 
 ## Pictures of a moment
 

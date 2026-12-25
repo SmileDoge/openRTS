@@ -334,6 +334,33 @@ void World::Impl::unlock_all(RouteInstance& instance) {
         if (instance.progress[i] < 2) release(instance, i);
 }
 
+// A shunting move that goes on past a signal facing it, stands and comes back by that signal
+// ("угловой заезд"; testers 2026-12-26) never comes to the rest of its route. The interlocking lets the
+// rest go once the move has gone: every section it came to is free again, and it left by a route set from
+// a signal of those sections facing the other way, its tail past that signal. Gone any other way (by a
+// hand signal), or with cars left standing there, the route waits as before.
+SignalId World::Impl::turned_back_by(const RouteInstance& inst) const {
+    const auto& r = in.at(inst.route);
+    if (r.kind != RouteKind::shunting || r.beyond_entry || inst.phase != Phase::closed_by_train) return SignalId::none;
+    std::vector<SectionId> came;
+    for (std::size_t i = 0; i < r.sections.size(); ++i) {
+        if (inst.progress[i] != 1) continue;
+        if (st.sections[ix(r.sections[i])].occupancy != Occupancy::free) return SignalId::none;
+        came.push_back(r.sections[i]);
+    }
+    if (came.empty()) return SignalId::none;
+    const auto dir = in.at(r.start).dir;
+    for (const auto& other : st.routes) {
+        if (other.phase != Phase::closed_by_train || other.invitation || other.id == inst.id) continue;
+        const auto& back = in.at(other.route);
+        const auto& signal = in.at(back.start);
+        if (signal.dir == dir || !contains(came, signal.behind) || other.progress.empty()) continue;
+        if (other.progress.front() != 1 && other.progress.front() != 2) continue;
+        return back.start;
+    }
+    return SignalId::none;
+}
+
 // 0: it lives; 1: used and to be set again (auto working); 2: over.
 static int ended_how(const RouteInstance& instance) {
     return instance.auto_working ? 1 : 2;
@@ -421,6 +448,13 @@ bool World::Impl::step_instance(RouteInstance& inst) {
         if (!go) break;
         release(inst, i);
         changed = true;
+    }
+    if (const auto back = turned_back_by(inst); back != SignalId::none) {
+        unlock_all(inst);
+        say(JournalKind::event, r.station,
+            trf("Route %s: the move has gone back by signal %s, the rest of the route is released", r.name.c_str(), in.at(back).name.c_str()));
+        inst.auto_working = false;
+        return true;
     }
     if (n > 0 && r.beyond_entry && std::all_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p >= 2; })) {
         // «Выезд за входной»: the move is out, its way is free behind it; the permission stands.

@@ -64,6 +64,9 @@ struct World::Impl {
     bool step_instance(RouteInstance& instance); // true: it has ended
     void release(RouteInstance& instance, std::size_t index);
     void unlock_all(RouteInstance& instance);
+    // The signal by which the move of a shunting route has turned back and left it, wholly past that
+    // signal (rules 16); none: it has not.
+    [[nodiscard]] SignalId turned_back_by(const RouteInstance& instance) const;
     void start_throw(SwitchId id, bool minus);
     [[nodiscard]] bool permits(SignalId id) const;
     [[nodiscard]] bool reduced(SignalId id) const;
