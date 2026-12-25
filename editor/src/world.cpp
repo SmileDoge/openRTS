@@ -166,6 +166,29 @@ struct World::Impl {
     std::set<std::tuple<std::int32_t, std::int32_t, std::uint32_t>> stood_for, replaced;
     bool track_placed = false; // the first placing: against the built route's
     bool track_tried = false;
+    // The objects a change is of when the step's own list does not say (an
+    // undo's, a redo's): train paths alone, or others too.
+    std::optional<bool> paths_alone;
+    // An object of the track scene that is no track: a train path, or one
+    // just made with nothing on it yet.
+    [[nodiscard]] static bool no_track(const scene::Object& object) {
+        return track::is_train_path_object(object)
+            || std::all_of(object.components().begin(), object.components().end(), [](const auto& c) { return c->type_name() == "Transform"; });
+    }
+    // Whether the step changed nothing in the track scene but train paths
+    // (the game is given a path itself: its track stays as it was loaded).
+    [[nodiscard]] bool only_train_paths() const {
+        if (paths_alone) return *paths_alone;
+        bool any = false;
+        for (const auto& [key, state] : before) {
+            if (!key.scene.track) continue;
+            any = true;
+            const auto it = scenes.find(key.scene);
+            const auto* object = it != scenes.end() && it->second.scene ? it->second.scene->find(key.id) : nullptr;
+            if (object ? !no_track(*object) : state.find("TrackTrainPath") == std::string::npos) return false;
+        }
+        return any;
+    }
     track::TrackPlacer placer;
     track::PieceSource pieces;
 
@@ -1074,7 +1097,7 @@ void World::changed(const SceneKey& scene_key) {
     if (scene_key.is_tile() && !impl.before.empty()) impl.partly.try_emplace(scene_key);
     else impl.pending.insert(scene_key);
     if (scene_key.track) {
-        track_changed_ = true;
+        if (!impl.only_train_paths()) track_changed_ = true;
         ++track_revision_;
     }
     if (auto it = impl.scenes.find(scene_key); it != impl.scenes.end()) {
@@ -1257,7 +1280,9 @@ void World::apply_states(const std::vector<std::pair<ObjectKey, std::string>>& s
                 if (later) continue;
             }
             scene::object_from_json5(*s, state, impl.registry());
+            if (const auto* object = s->find(key.id)) impl.paths_alone = Impl::no_track(*object);
             changed(key.scene);
+            impl.paths_alone.reset();
             done[i] = true;
             progress = true;
         }
@@ -1266,8 +1291,10 @@ void World::apply_states(const std::vector<std::pair<ObjectKey, std::string>>& s
         auto* s = scene(it->scene);
         if (!s) continue;
         if (auto* object = s->find(it->id)) {
+            impl.paths_alone = Impl::no_track(*object);
             s->destroy(*object);
             changed(it->scene);
+            impl.paths_alone.reset();
         }
     }
     // Copies made again, and every copy of a prefab whose own scene changed.

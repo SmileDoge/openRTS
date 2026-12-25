@@ -13,6 +13,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -127,7 +128,7 @@ struct TrainPathFound {
 
 // The scene's paths as the build writes them: a path with no way is not
 // written (its problem told); `taken`: the .pat names the project's own
-// files have (lower case, no extension), which stay theirs.
+// files have (core::fold_case, no extension), which stay theirs.
 struct TrainPathFiles {
     struct File {
         std::string name; // with .pat
@@ -136,6 +137,11 @@ struct TrainPathFiles {
     std::vector<File> files;
     std::vector<std::string> notes; // "<path's name>: <why>"
 };
+// Why a train path's file cannot be called that (without .pat); "": it can.
+[[nodiscard]] std::string why_not_train_path_file(const std::string& file);
+// A file's name made of a path's (track::train_path_file_stem), one that
+// Windows does not keep for itself (Con: con_path).
+[[nodiscard]] std::string train_path_file_named(std::string_view name);
 [[nodiscard]] TrainPathFiles train_path_files(const scene::Scene& scene, const TrackInputs& inputs, const track::BuiltTrack& built,
                                               const std::set<std::string>& taken);
 

@@ -1,8 +1,11 @@
 #include <openrts/project/train_paths.hpp>
 
+#include <openrts/core/virtual_path.hpp>
 #include <openrts/project/build.hpp>
+#include <openrts/project/move.hpp>
 #include <openrts/track/attach.hpp>
 #include <openrts/track/library.hpp>
+#include <openrts/ui/text.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -25,12 +28,6 @@ constexpr double from_node_ends = 2.0;
 
 glm::dvec3 metres(const simulation::TrackPoint& p) {
     return {p.tile_x * simulation::tile_size + p.x, p.y, p.tile_z * simulation::tile_size + p.z};
-}
-
-std::string lower(std::string s) {
-    for (auto& c : s)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return s;
 }
 
 std::string metres_text(const double value) {
@@ -457,6 +454,16 @@ std::shared_ptr<simulation::TrackNetwork> built_track_network(const TrackInputs&
     return std::make_shared<simulation::TrackNetwork>(built.database, std::move(sections));
 }
 
+std::string why_not_train_path_file(const std::string& file) {
+    if (!track::valid_train_path_file(file)) return ui::tr("A file cannot have that name.");
+    return why_not_name("PATHS/" + file + ".pat");
+}
+
+std::string train_path_file_named(const std::string_view name) {
+    auto stem = track::train_path_file_stem(name);
+    return why_not_train_path_file(stem).empty() ? stem : stem + "_path";
+}
+
 TrainPathFiles train_path_files(const scene::Scene& scene, const TrackInputs& inputs, const track::BuiltTrack& built, const std::set<std::string>& taken) {
     TrainPathFiles out;
     const auto network = built_track_network(inputs, built);
@@ -470,10 +477,10 @@ TrainPathFiles train_path_files(const scene::Scene& scene, const TrackInputs& in
             continue;
         }
         const auto& path = *scene.find(found.object)->get<track::TrackTrainPath>();
-        const auto wanted = track::valid_train_path_file(path.file) ? path.file : track::train_path_file_stem(found.name);
+        const auto wanted = why_not_train_path_file(path.file).empty() ? path.file : train_path_file_named(found.name);
         auto stem = wanted;
-        for (unsigned n = 2; have.contains(lower(stem)); ++n) stem = wanted + "_" + std::to_string(n);
-        have.insert(lower(stem));
+        for (unsigned n = 2; have.contains(core::fold_case(stem)); ++n) stem = wanted + "_" + std::to_string(n);
+        have.insert(core::fold_case(stem));
         if (stem != wanted) out.notes.push_back(found.name + ": " + wanted + ".pat is another path's, written as " + stem + ".pat");
         auto file = finder.file(found.way, path, found.name);
         file.file = file.id = stem;

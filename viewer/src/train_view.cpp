@@ -711,7 +711,7 @@ struct TrainView::Unit : simulation::TrainRun {
 
 TrainView::TrainView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath route, const formats::RoutePosition origin,
                      simulation::TrackNetwork& network)
-    : vfs_(std::move(vfs)), route_(std::move(route)), origin_(origin), network_(&network) {
+    : vfs_(std::move(vfs)), route_(std::move(route)), origin_(origin), route_start_(origin), network_(&network) {
     paths_ = formats::load_train_paths(*vfs_, route_);
     std::erase_if(paths_, [](const formats::TrainPath& path) { return !path.ok(); });
     load_user_paths();
@@ -1742,6 +1742,56 @@ std::vector<const simulation::Train*> TrainView::trains() const {
 void TrainView::select_path(const formats::TrainPath& path) {
     path_choice_ = static_cast<int>(&path - paths_.data());
     pending_path_ = true;
+    start_at_.reset();
+}
+
+std::string TrainView::place_near(const formats::RoutePosition& place, const std::optional<double> heading) {
+    if (!loaded()) return "no consist loaded";
+    const auto found = network_->locate(
+        simulation::TrackPoint{.tile_x = place.tile_x, .tile_z = place.tile_z, .x = place.x, .y = place.y, .z = place.z}, 1.0e7);
+    if (!found) return tr("the route has no track");
+    const double length = driven().length();
+    // Its front that way along the rails; moved on where they end behind it.
+    const auto standing = [&](const bool forward) -> std::optional<simulation::TrackTraveller> {
+        simulation::TrackTraveller front(*network_, found->node, found->offset, forward);
+        auto rear = front;
+        const auto behind = rear.move(-length);
+        if (behind.ok()) return front;
+        if (!front.move(length - std::abs(behind.moved) + 1.0).ok()) return std::nullopt;
+        rear = front;
+        return rear.move(-length).ok() ? std::optional(front) : std::nullopt;
+    };
+    bool forward = true;
+    if (heading) {
+        const auto along = simulation::TrackTraveller(*network_, found->node, found->offset, true).pose().heading;
+        forward = std::cos(along - *heading) >= 0.0;
+    } else {
+        const auto free = [&](const bool way) {
+            simulation::TrackTraveller probe(*network_, found->node, found->offset, way);
+            return std::abs(probe.move(20000.0).moved);
+        };
+        forward = free(true) >= free(false);
+    }
+    auto front = standing(forward);
+    if (!front) front = standing(!forward);
+    if (!front) return tr("no room for the train on the track there");
+    if (auto error = this->place(front->node(), front->offset(), front->forward()); !error.empty()) return error;
+    placed_path_.clear();
+    placed_route_.reset();
+    placed_train_ = units_.front().train->id();
+    savpe_.reset();
+    return {};
+}
+
+void TrainView::request_start(StartAt at) {
+    start_at_ = std::move(at);
+    pending_path_ = true;
+}
+
+void TrainView::request_start() {
+    path_choice_ = 0;
+    if (paths_.empty()) return request_start({.path = {}, .place = route_start_, .heading = {}});
+    select_path(paths_.front());
 }
 
 void TrainView::request_models(renderer::ModelLibrary& library) {
@@ -9198,7 +9248,11 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         const auto name = std::exchange(pending_load_, {});
         const auto error = load(name);
         message_ = error.empty() ? "loaded " + consist_ : error;
-        if (error.empty()) pending_path_ = true;
+        if (error.empty()) {
+            pending_path_ = true;
+            // The last one chosen: the start menu's, the map editor's Play's.
+            remember("launcher_consist", name.substr(name.find_last_of("/\\") + 1));
+        }
     }
     if (!pending_situation_.empty()) {
         if (sound) stop_sound(*sound);
@@ -9320,21 +9374,27 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             pending_dlls_.clear();
         }
     }
-    if (pending_path_) {
+    if (pending_path_ && loaded()) {
         // Bogies of every car first: they set the car spacing on the track.
         const bool shapes_ready = std::all_of(units_.front().cars.begin(), units_.front().cars.end(), [this](const Car& car) {
             return car.fitted || car.shape.empty() || (car.requested && !shape_loads_.contains(car.shape.key()));
         });
         if (shapes_ready) {
             pending_path_ = false;
-            if (paths_.empty()) {
-                message_ = tr("the route has no paths: put the train with Track control (Ctrl+Alt+F7)");
+            std::string error;
+            if (start_at_) {
+                const auto at = *start_at_;
+                error = at.path ? place_on_path(*at.path) : place_near(at.place, at.heading);
+            } else if (paths_.empty()) {
+                // A route with no paths (one of the map editor's): by its start.
+                error = place_near(route_start_, std::nullopt);
             } else {
                 const auto index = static_cast<std::size_t>(std::clamp(path_choice_, 0, static_cast<int>(paths_.size()) - 1));
-                if (const auto error = place_on_path(paths_[index]); !error.empty()) {
-                    message_ = error;
-                    std::cout << trf("train: %s", error.c_str()) << std::endl;
-                }
+                error = place_on_path(paths_[index]);
+            }
+            if (!error.empty()) {
+                message_ = error;
+                std::cout << trf("train: %s", error.c_str()) << std::endl;
             }
         }
     }
@@ -16829,11 +16889,17 @@ void TrainView::draw_panel() {
             };
             if (ImGui::BeginCombo(tr("Path"), label(paths_[static_cast<std::size_t>(path_choice_)]).c_str())) {
                 for (int i = 0; i < static_cast<int>(paths_.size()); ++i) {
-                    if (ImGui::Selectable(label(paths_[static_cast<std::size_t>(i)]).c_str(), i == path_choice_)) path_choice_ = i;
+                    if (ImGui::Selectable(label(paths_[static_cast<std::size_t>(i)]).c_str(), i == path_choice_)) {
+                        path_choice_ = i;
+                        start_at_.reset();
+                    }
                 }
                 ImGui::EndCombo();
             }
-            if (loaded() && ImGui::Button(tr("Put on the path start"))) pending_path_ = true;
+            if (loaded() && ImGui::Button(tr("Put on the path start"))) {
+                pending_path_ = true;
+                start_at_.reset();
+            }
         } else {
             ImGui::TextDisabled(tr("The route has no paths (PATHS/*.pat)."));
         }

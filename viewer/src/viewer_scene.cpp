@@ -976,6 +976,8 @@ public:
                     std::cout << trf("train: %s", error.c_str()) << '\n';
                 } else if (const auto* path = train_->find_path(content_.path())) {
                     train_->select_path(*path);
+                } else if (content_.path().empty()) {
+                    train_->request_start(); // a route with no paths: by its start
                 } else {
                     std::cout << trf("train: no path '%s' on the route", content_.path().c_str()) << '\n';
                 }
@@ -4006,6 +4008,41 @@ private:
         else if (place + 1 < cars.size() && cars[place + 1].transform) ahead = centre - glm::vec3{(*cars[place + 1].transform)[3]};
         return std::pair{place, glm::dot(front, ahead) >= 0.0f ? 1.0f - from_back : from_back};
     }
+
+    [[nodiscard]] bool editor_has_track() const override {
+        if (!track_) return false;
+        const auto& network = const_cast<TrackView&>(*track_).network();
+        for (std::uint32_t i = 0; i < network.node_count(); ++i)
+            if (const auto* node = network.node(i); node && node->kind == formats::TrackNodeKind::vector && !node->sections.empty()) return true;
+        return false;
+    }
+
+#ifdef OPENRTS_HAS_IMGUI
+    [[nodiscard]] std::string editor_play(const editor::PlayStart& start) override {
+        using Kind = editor::PlayStart::Kind;
+        if (net_) return {}; // the server's trains
+        if (!train_ || !editor_has_track()) return tr("the route has no track: lay it (Track, Y) and build the route");
+        // A scenario has its own trains.
+        if (start.kind == Kind::as_is && (activity_ || (train_->loaded() && train_->placed()))) return {};
+        std::string why;
+        if (!train_->loaded()) {
+            const auto consist = remembered("launcher_consist").value_or("");
+            if (consist.empty()) why = tr("no consist chosen yet: Shift+Esc, Train, Consist");
+            else if (const auto error = train_->load(consist); !error.empty()) why = trf("consist %s: %s", consist.c_str(), error.c_str());
+        }
+        // (One chosen later stands there too.)
+        switch (start.kind) {
+        case Kind::as_is:
+            if (start.path.nodes.empty()) train_->request_start();
+            else train_->request_start({.path = start.path, .place = {}, .heading = {}});
+            break;
+        case Kind::path: train_->request_start({.path = start.path, .place = {}, .heading = {}}); break;
+        case Kind::place: train_->request_start({.path = {}, .place = start.place, .heading = start.heading}); break;
+        }
+        train_->set_start_view(TrainView::StartView::cab);
+        return why;
+    }
+#endif
 
     [[nodiscard]] std::optional<std::pair<std::string, std::vector<formats::ShapeLight>>> editor_model_lamps(const std::string& model) const override {
         const auto vfs = content_.vfs();

@@ -563,6 +563,11 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.watch_displays = true;
             continue;
         }
+        if (flags[i] == "--editor-play" && has_value) {
+            // The map editor opened again on its new track goes on into Play.
+            options.editor_play = std::string(flags[++i]);
+            continue;
+        }
         if (flags[i] == "--view" && has_value) {
             ++i;
         } else if (flags[i] == "--root" && has_value) {
@@ -1380,7 +1385,7 @@ void start_editor_again(const openrts::viewer::EditorRestart& again, const std::
 #ifdef _WIN32
     std::vector<std::string> args{"--editor", "--route", again.route};
     for (std::size_t i = 0; i < flags.size(); ++i) {
-        if ((flags[i] == "--project" || flags[i] == "--route") && i + 1 < flags.size()) {
+        if ((flags[i] == "--project" || flags[i] == "--route" || flags[i] == "--editor-play") && i + 1 < flags.size()) {
             ++i;
             continue;
         }
@@ -1388,6 +1393,7 @@ void start_editor_again(const openrts::viewer::EditorRestart& again, const std::
         args.emplace_back(flags[i]);
     }
     args.insert(args.end(), {"--project", again.project});
+    if (!again.play.empty()) args.insert(args.end(), {"--editor-play", again.play});
     std::wstring exe(32768, L'\0');
     exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
     std::wstring line = command_argument(exe);

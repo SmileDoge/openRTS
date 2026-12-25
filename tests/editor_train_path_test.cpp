@@ -5,13 +5,15 @@
 // each a step undone and redone; rails gone from under it told by the
 // Problems list and back with the undo; saved and read again; the build's
 // .pat read back runs over the same rails; the project's own .pat files
-// left as they are; the MCP tools.
+// left as they are; the MCP tools. Where the editor's Play puts the train
+// (play_start.hpp).
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -19,6 +21,7 @@
 #include <openrts/assets/route_content.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/core/virtual_path.hpp>
 #include <openrts/editor/host.hpp>
 #include <openrts/editor/world.hpp>
 #include <openrts/formats/track_database.hpp>
@@ -36,6 +39,9 @@
 #include <openrts/track/train_paths.hpp>
 #include <openrts/ui/text.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "play_start.hpp"
 #include "track_object_tools.hpp"
 #include "track_tools.hpp"
 
@@ -465,6 +471,33 @@ int main() {
                   && files.notes[0].find("it has no end yet") != std::string::npos,
               "the damaged one told, not written: " + std::to_string(files.files.size()) + " " + (files.notes.empty() ? std::string() : files.notes[0]));
         check(std::any_of(files.files.begin(), files.files.end(), [](const auto& f) { return f.name == "yard_north_2.pat"; }), "a name the project's own file has: with a number");
+
+        // Names in Cyrillic that differ in their letters' case: one file for
+        // Windows, so the second has a number; a device's name is no file's.
+        const std::string capital = "\xd0\x9f\xd1\x83\xd1\x82\xd1\x8c 2", small = "\xd0\xbf\xd1\x83\xd1\x82\xd1\x8c 2"; // Put', put' 2
+        std::vector<track::TrackTrainPath*> made_paths;
+        if (copy.scene)
+            for (auto* object : copy.scene->ordered())
+                if (auto* path = object->get<track::TrackTrainPath>(); path && object->id() != main_id) made_paths.push_back(path);
+        check(made_paths.size() == 3, "three sound paths: " + std::to_string(made_paths.size()));
+        if (made_paths.size() == 3) {
+            made_paths[0]->file = capital;
+            made_paths[1]->file = small;
+            made_paths[2]->file = "con";
+            check(track::free_train_path_file(*copy.scene, small) == small + "_2", "taken by one in capital letters");
+            const auto written = project::train_path_files(*copy.scene, inputs, built_again, {});
+            std::set<std::string> folded;
+            std::string all;
+            for (const auto& f : written.files) {
+                folded.insert(core::fold_case(f.name));
+                all += " " + f.name;
+            }
+            check(folded.size() == 3 && !folded.contains("con.pat"), "three files, none over another, none a device's:" + all);
+        }
+        check(project::why_not_train_path_file(capital).empty() && project::why_not_train_path_file("com10").empty(), "names a file can have");
+        for (const char* name : {"con", "NUL", "aux.1", "com1", "LPT9", "a/b", "", "a."})
+            check(!project::why_not_train_path_file(name).empty(), std::string("no file's name: ") + name);
+        check(project::train_path_file_named("Con") == "con_path", "a name made of a device's: " + project::train_path_file_named("Con"));
     }
 
     // The project's own file renamed in Assets to the name of a path of the
@@ -477,6 +510,110 @@ int main() {
               "it keeps the name it was given: " + again.error);
         const auto other = formats::parse_train_path(read(out / "PATHS" / "yard_north_2.pat"));
         check(other.ok() && other.start == "Yard" && fs::exists(out / "PATHS" / "north_yard.pat"), "the scene's path beside it, with a number: " + other.error);
+    }
+
+    // Play (editor/src/play_start.cpp): where its train goes.
+    {
+        FrameState frame;
+        frame.route_content = content;
+        // Looking north and down at the rails 250 m on, from 3 m beside them (the siding's are on the other side).
+        frame.edit_camera = {.valid = true,
+                             .view = glm::lookAt(glm::vec3(-3.0f, 130.0f, 200.0f), glm::vec3(-3.0f, 100.0f, 250.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+                             .eye = {-3.0f, 130.0f, 200.0f}};
+        Bridge bridge;
+        bridge.ground_under = [](float, float) {
+            SurfaceHit hit;
+            hit.place = {.tile_x = 0, .tile_z = 0, .x = -3.0, .y = 99.0, .z = 250.0};
+            return std::optional(hit);
+        };
+        TrackTools tools;
+        tools.set_sections(std::make_shared<formats::TrackSectionLibrary>(formats::parse_track_sections(sections_text)));
+        TrackObjectTools objects(tools);
+        const TrackFrame tf{.frame = &frame, .bridge = &bridge, .project = &*made, .world = &world, .tab = Tab::edit, .tool = Tool::track_objects,
+                            .installation = installation, .output = out};
+        tools.update(tf);
+        objects.update(tf);
+        int opened = 0;
+        PlayStarter starter;
+        const PlayFrame play{.frame = &frame, .bridge = &bridge, .world = &world, .track_objects = &objects, .save_build_open = [&](std::string&) {
+                                 ++opened;
+                                 return true;
+                             }};
+        const auto asked = [&](const bool here) {
+            Commands commands;
+            commands.play = true;
+            commands.play_here = here;
+            starter.prepare(play, commands);
+            return commands;
+        };
+        using Kind = PlayStart::Kind;
+        const ObjectKey main{SceneKey::track_scene(), main_id};
+        world.choose_none();
+        auto commands = asked(false);
+        check(commands.play && commands.play_start.kind == Kind::as_is && commands.play_start.path.file == "north_yard" && opened == 0,
+              "Play with nothing chosen: as the trains stand, none: on the scene's first path");
+        world.choose(std::span(&main, 1));
+        commands = asked(false);
+        check(commands.play && commands.play_start.kind == Kind::path && commands.play_start.path.file == "north_yard" && !commands.play_start.path.nodes.empty(),
+              "a train path chosen: on it");
+        commands = asked(true);
+        const auto& place = commands.play_start.place;
+        check(commands.play && commands.play_start.kind == Kind::place && std::abs(place.x) < 0.1 && std::abs(place.z - 250.0) < 0.5 && std::abs(place.y - 100.0) < 0.1
+                  && std::abs(commands.play_start.heading) < 0.01,
+              "Play from here: the rails the view looks at, the way it looks: " + play_place_text(commands.play_start));
+        const auto again = play_place(play_place_text(commands.play_start));
+        check(again && again->kind == Kind::place && std::abs(again->place.z - place.z) < 1e-5 && std::abs(again->heading - commands.play_start.heading) < 1e-5
+                  && !play_place("path 12") && !play_place("as_is"),
+              "a place as the editor's flag and back");
+        // No rails near what it looks at: by the camera itself; none within 2 km: said.
+        bridge.ground_under = [](float, float) { return std::optional<SurfaceHit>{}; };
+        check(asked(true).play_start.kind == Kind::place, "no ground in view: the rails by the camera");
+        frame.edit_camera.origin.tile_x = 5;
+        commands = asked(true);
+        check(!commands.play && starter.message().find("No track within 2000 m") != std::string::npos, "none near: no Play, said why: " + starter.message());
+        frame.edit_camera.origin.tile_x = 0;
+
+        // A train path drawn is not the game's track; a piece laid is.
+        const auto at = [&](const double x, const double z) {
+            const auto found = objects.track_place({x, 100.0, z}, 5.0);
+            return found ? track::train_path_point(*found) : TrainPathPoint{};
+        };
+        const auto drawn = objects.train_paths().draw({at(0.0, 10.0), at(0.0, 180.0)}, {.name = "Short"}, "Draw", error);
+        world.undo().undo();
+        world.undo().redo();
+        check(drawn && !world.track_changed(), "a path drawn, undone and drawn again: the track as it was loaded");
+        commands = asked(false);
+        check(commands.play && opened == 0, "Play at once");
+        world.undo().undo();
+        check(!world.track_changed(), "undone: still");
+        const auto laid = tools.lay_piece(*tools.library_piece(1), track::piece_at({200.0, 100.0, 0.0}, 0.0), "Lay");
+        check(laid.object && world.track_changed(), "a piece laid: the track changed");
+        world.choose(std::span(&main, 1));
+        commands = asked(false);
+        check(!commands.play && opened == 1 && starter.take_restart() == "path " + std::to_string(main_id) && starter.take_restart().empty(),
+              "on the new track: saved, built and opened again first, then on the same path");
+        world.choose_none();
+        check(asked(false).play && opened == 1, "nothing chosen: the track loaded will do");
+        frame.track = false;
+        check(!asked(false).play && opened == 2, "a route loaded with no track: the new one built first");
+        starter.build_failed();
+        check(starter.take_restart().empty() && starter.message().find("did not build") != std::string::npos, "not built: no Play, said");
+        // Opened again: the Play wanted starts by itself, once, and is not built again.
+        frame.track = true;
+        PlayStarter opened_again;
+        opened_again.want("path " + std::to_string(main_id));
+        frame.loading = true;
+        Commands first;
+        opened_again.update(play, first);
+        check(!first.play, "not while the route loads");
+        frame.loading = false;
+        opened_again.update(play, first);
+        check(first.play, "then by itself");
+        opened_again.prepare(play, first);
+        check(first.play && first.play_start.kind == Kind::path && first.play_start.path.file == "north_yard" && opened == 2, "on its path, not built again");
+        first = {};
+        opened_again.update(play, first);
+        check(!first.play, "once");
     }
 
     if (failures == 0) std::cout << "editor train paths: all checks passed\n";

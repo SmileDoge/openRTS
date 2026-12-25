@@ -57,7 +57,7 @@ public:
     // Another tool, kind or project: what was being drawn is dropped.
     void leave();
     [[nodiscard]] bool has_mouse() const noexcept { return has_mouse_; }
-    [[nodiscard]] const std::string& status() const noexcept { return line_.empty() ? result_ : line_; }
+    [[nodiscard]] std::string status() const;
     void add_tools(mcp::Endpoint& endpoint);
 
     // The work itself (the picture, MCP, the tests).
@@ -77,9 +77,13 @@ public:
     std::string turn_round(const ObjectKey& key, const std::string& step);
     std::optional<ObjectKey> way_back(const ObjectKey& key, std::string name, std::string& error);
     // The scene's path chosen last.
-    [[nodiscard]] std::optional<ObjectKey> chosen();
+    [[nodiscard]] std::optional<ObjectKey> chosen() const;
     // Its way on the track now (null: no such path, or the track not built).
     [[nodiscard]] const project::TrainPathWay* way(const ObjectKey& key);
+    // The path as the build writes it (its way must be there): Play's.
+    [[nodiscard]] formats::TrainPath file(const ObjectKey& key);
+    // The first of the scene's paths with a way, by their files' names.
+    [[nodiscard]] std::optional<ObjectKey> first();
     // The station, or the siding, whose platform a route place lies by ("" none near).
     [[nodiscard]] std::string name_near(const glm::dvec3& place);
     // The project's own .pat files (Content/PATHS), without their extension.

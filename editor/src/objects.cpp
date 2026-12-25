@@ -92,6 +92,7 @@ constexpr std::pair<std::string_view, look::Icon> component_icons[] = {
     {"TrackSignal", look::Icon::signal},
     {"MstsSignal", look::Icon::signal},
     {"TrackSpeedPost", look::Icon::speed_post},
+    {"TrackTrainPath", look::Icon::train},
     {"MstsSpeedPost", look::Icon::speed_post},
     {"TrackLevelCrossing", look::Icon::crossing},
     {"MstsLevelCrossing", look::Icon::crossing},

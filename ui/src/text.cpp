@@ -2407,7 +2407,6 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"back", "назад"},
         {"neutral", "нейтраль"},
         {"backward", "назад"},
-        {"the route has no paths: put the train with Track control (Ctrl+Alt+F7)", "у маршрута нет путей: поставьте поезд в «Трек-контроле» (Ctrl+Alt+F7)"},
         {"stop the train to uncouple", "остановите поезд, чтобы расцепить"},
         {"Uncoupling: it is done by the game that runs this train.", "Расцепка: её выполнит игра, которая ведёт этот поезд."},
         {"%.0f km/h in %.0f m", "%.0f км/ч через %.0f м"},

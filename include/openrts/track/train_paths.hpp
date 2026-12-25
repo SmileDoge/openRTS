@@ -84,7 +84,7 @@ struct TrainPathSpot {
 bool follow_train_path(scene::Object& object, const PieceSource& pieces);
 
 // A file name (without .pat) no other path of the scene has, nor `taken`
-// (in lower case): `wanted`, else `wanted`_2, _3 ... `except`: this object's
+// (core::fold_case: one file for Windows): `wanted`, else `wanted`_2, _3 ... `except`: this object's
 // own does not count.
 [[nodiscard]] std::string free_train_path_file(const scene::Scene& scene, const std::string& wanted, const std::set<std::string>& taken = {},
                                                scene::ObjectId except = 0);

@@ -1,5 +1,7 @@
 #include <openrts/track/train_paths.hpp>
 
+#include <openrts/core/virtual_path.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -10,12 +12,6 @@ namespace {
 // To the millimetre: what a scene's file needs of it.
 glm::dvec3 rounded(const glm::dvec3& p) {
     return {std::round(p.x * 1000.0) / 1000.0, std::round(p.y * 1000.0) / 1000.0, std::round(p.z * 1000.0) / 1000.0};
-}
-
-std::string folded(std::string text) {
-    for (auto& c : text)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return text;
 }
 
 // A Cyrillic letter (small, U+0430..U+0491) in Latin ones.
@@ -112,10 +108,10 @@ bool follow_train_path(scene::Object& object, const PieceSource& pieces) {
 std::string free_train_path_file(const scene::Scene& scene, const std::string& wanted, const std::set<std::string>& taken, const scene::ObjectId except) {
     std::set<std::string> have = taken;
     for (const auto* object : scene.ordered())
-        if (const auto* path = object->get<TrackTrainPath>(); path && object->id() != except) have.insert(folded(path->file));
-    if (!have.contains(folded(wanted))) return wanted;
+        if (const auto* path = object->get<TrackTrainPath>(); path && object->id() != except) have.insert(core::fold_case(path->file));
+    if (!have.contains(core::fold_case(wanted))) return wanted;
     for (unsigned n = 2;; ++n)
-        if (auto other = wanted + "_" + std::to_string(n); !have.contains(folded(other))) return other;
+        if (auto other = wanted + "_" + std::to_string(n); !have.contains(core::fold_case(other))) return other;
 }
 
 std::string train_path_file_stem(const std::string_view name) {

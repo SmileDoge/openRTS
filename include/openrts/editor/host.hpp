@@ -11,6 +11,7 @@
 
 #include <openrts/editor/world.hpp>
 #include <openrts/formats/route_world.hpp>
+#include <openrts/formats/train_path.hpp>
 #include <openrts/mcp/endpoint.hpp>
 
 #include <imgui.h>
@@ -184,11 +185,26 @@ struct FrameState {
     // The route the game shows (null: none yet): the live world works on it
     // when it is the open project's built route.
     std::shared_ptr<assets::RouteContent> route_content;
+    bool track = true;         // the route as loaded has track for trains
+};
+
+// Where Play puts the train.
+struct PlayStart {
+    enum class Kind : std::uint8_t {
+        as_is, // the trains as they stand; none: on `path`, else the route's first one, or by its start
+        path,  // on `path`, its rear at the path's start
+        place, // on the rails nearest `place`, its front there, running the way `heading` looks
+    } kind = Kind::as_is;
+    formats::TrainPath path;
+    formats::RoutePosition place;
+    double heading = 0.0; // radians from north towards east
 };
 
 // What the editor asks of the viewer, taken once a frame.
 struct Commands {
     bool play = false;
+    bool play_here = false; // with play: by the Edit camera, not the chosen train path or as the trains stand
+    PlayStart play_start;   // with play, as taken
     bool pause = false; // pause or go on
     bool stop = false;
     bool focus = false;          // F: the view to the chosen object
@@ -202,6 +218,7 @@ struct Commands {
     // The interface's scale changed (View > Interface scale): the editor's
     // fonts and style made again at it (ui/look.hpp, install). 0: as it is.
     float ui_scale = 0.0f;
+    std::string restart_play; // and Play from there (Options::play)
 };
 
 // The viewer's side of MCP's tools (called on the main thread).
@@ -371,6 +388,9 @@ struct Options {
     // The system's scale of the editor's window (1: 96 dpi): the
     // interface's scale until the user chooses one.
     float system_scale = 1.0f;
+    // Play once the route is loaded (--editor-play): "path <id>" (a train
+    // path of the track scene), "place ..." (play_start.hpp) or "as_is".
+    std::string play;
 };
 
 class Host {

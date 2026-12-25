@@ -8,11 +8,13 @@
 #include <openrts/scene/scene.hpp>
 #include <openrts/track/items.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <numbers>
 #include <set>
 
@@ -21,6 +23,7 @@
 namespace openrts::editor {
 
 namespace json5 = core::json5;
+namespace look = ui::look;
 using ui::tr;
 using ui::trf;
 using namespace objects_common;
@@ -215,17 +218,22 @@ std::string between(const std::string& start, const std::string& end) {
     return start.empty() || end.empty() || start == end ? std::string() : start + " — " + end;
 }
 
-// A text field that gives its text when left or Enter is pressed.
+// A form's row with a text field that gives its text when left or Enter is pressed.
 bool text_row(const char* label, const char* id, std::string& value) {
-    ui::wrapped_text(label);
+    look::form_row(label);
     char buffer[256];
     std::snprintf(buffer, sizeof buffer, "%s", value.c_str());
-    ImGui::SetNextItemWidth(-FLT_MIN);
     bool given = ImGui::InputText(id, buffer, sizeof buffer, ImGuiInputTextFlags_EnterReturnsTrue);
     given = given || ImGui::IsItemDeactivatedAfterEdit();
     if (!given || value == buffer) return false;
     value = buffer;
     return true;
+}
+
+// A button beside the last one, a row lower where it has no room.
+bool button_beside(const look::Icon icon, const char* label, const bool first = false) {
+    if (!first) ui::same_line_if_fits(look::button_width(icon, label));
+    return look::button(icon, label);
 }
 
 const char* kind_key(const TrainPathPointKind kind) {
@@ -339,7 +347,26 @@ const project::TrainPathWay* TrainPathTools::way(const ObjectKey& key) {
     return nullptr;
 }
 
-std::optional<ObjectKey> TrainPathTools::chosen() {
+formats::TrainPath TrainPathTools::file(const ObjectKey& key) {
+    const auto* found = way(key);
+    const auto finder = track_.built().path_finder(objects_.frame_);
+    const auto* object = objects_.frame_.world ? objects_.frame_.world->find(key) : nullptr;
+    const auto* path = object ? object->get<track::TrackTrainPath>() : nullptr;
+    return found && found->ok() && finder && path ? finder->file(*found, *path, object->name) : formats::TrainPath{};
+}
+
+std::optional<ObjectKey> TrainPathTools::first() {
+    auto* s = objects_.track_scene();
+    if (!s) return std::nullopt;
+    std::map<std::string, ObjectKey> by_file;
+    for (const auto* object : s->ordered())
+        if (const auto* path = object->get<track::TrackTrainPath>()) by_file.emplace(core::fold_case(path->file), ObjectKey{SceneKey::track_scene(), object->id()});
+    for (const auto& [file, key] : by_file)
+        if (const auto* found = way(key); found && found->ok()) return key;
+    return std::nullopt;
+}
+
+std::optional<ObjectKey> TrainPathTools::chosen() const {
     auto* world = objects_.frame_.world;
     if (!world) return std::nullopt;
     const auto& choice = world->choice();
@@ -419,7 +446,7 @@ std::optional<ObjectKey> TrainPathTools::draw(std::vector<TrainPathPoint> points
         if (const auto name = between(words.start, words.end) + " " + std::to_string(n); !names.contains(name)) words.name = name;
     for (std::size_t n = names.size() + 1; words.name.empty(); ++n)
         if (const auto name = trf("Train path %zu", n); !names.contains(name)) words.name = name;
-    for (const auto& file : own_files()) files.insert(lower(file));
+    for (const auto& file : own_files()) files.insert(core::fold_case(file));
     const auto before = world->track_revision();
     const auto key = world->make_object(SceneKey::track_scene(), words.name);
     auto* object = key ? world->find(*key) : nullptr;
@@ -432,7 +459,7 @@ std::optional<ObjectKey> TrainPathTools::draw(std::vector<TrainPathPoint> points
     path.points = std::move(points);
     path.start_name = words.start;
     path.end_name = words.end;
-    path.file = track::free_train_path_file(*s, track::train_path_file_stem(words.name), files, key->id);
+    path.file = track::free_train_path_file(*s, project::train_path_file_named(words.name), files, key->id);
     track::follow_train_path(*object, objects_.pieces());
     world->changed(SceneKey::track_scene());
     world->commit(step);
@@ -478,9 +505,9 @@ std::string TrainPathTools::set_words(const ObjectKey& key, const TrainPathWords
 std::string TrainPathTools::set_file(const ObjectKey& key, const std::string& file, const std::string& step) {
     auto* s = objects_.track_scene();
     if (!s) return tr("Not a train path.");
-    if (!track::valid_train_path_file(file)) return tr("A file cannot have that name.");
+    if (auto why = project::why_not_train_path_file(file); !why.empty()) return why;
     std::set<std::string> files;
-    for (const auto& own : own_files()) files.insert(lower(own));
+    for (const auto& own : own_files()) files.insert(core::fold_case(own));
     if (track::free_train_path_file(*s, file, files, key.id) != file) return trf("%s.pat is another path's.", file.c_str());
     return edit(key, [&](scene::Object&, track::TrackTrainPath& path) { path.file = file; }, step);
 }
@@ -518,6 +545,12 @@ std::optional<ObjectKey> TrainPathTools::way_back(const ObjectKey& key, std::str
 }
 
 // The picture
+
+std::string TrainPathTools::status() const {
+    if (!line_.empty() || !result_.empty()) return line_.empty() ? result_ : line_;
+    if (draft_.empty() && chosen()) return tr("Drag the path or its points onto another track; F turns it round");
+    return tr("Click the track where the path starts, then where it ends.");
+}
 
 void TrainPathTools::leave() {
     draft_.clear();
@@ -857,9 +890,11 @@ void TrainPathTools::chosen_ui(const ObjectKey& key, scene::Object& object, cons
     } pop;
     ImGui::SeparatorText(tr("The chosen path"));
     TrainPathWords words{object.name, path.start_name, path.end_name};
+    look::begin_form("##path_words", 0.26f);
     bool changed = text_row(tr("Name"), "##path_name", words.name);
     changed = text_row(tr("The start"), "##path_start", words.start) || changed;
     changed = text_row(tr("The end"), "##path_end", words.end) || changed;
+    look::end_form();
     if (changed) {
         result_ = set_words(key, words, tr("Change a train path's names"));
         return;
@@ -868,24 +903,20 @@ void TrainPathTools::chosen_ui(const ObjectKey& key, scene::Object& object, cons
     if (found && found->ok()) {
         ui::wrapped_text(train_path_way_text(*found).c_str());
     } else if (found) {
-        ImGui::PushStyleColor(ImGuiCol_Text, text_bad);
-        ui::wrapped_text(trf("No way: %s", train_path_problem_text(*found->problem).c_str()).c_str());
-        ImGui::PopStyleColor();
-        if (ImGui::Button(tr("Show the place"))) camera_over(objects_.frame_, found->problem->position);
+        look::note(look::Icon::error, trf("No way: %s", train_path_problem_text(*found->problem).c_str()).c_str(), look::Tone::bad);
+        if (look::button(look::Icon::pin, tr("Show the place"))) camera_over(objects_.frame_, found->problem->position);
     }
-    if (ImGui::Button(tr("Turn round (F)"))) {
+    if (button_beside(look::Icon::refresh, tr("Turn round (F)"), true)) {
         result_ = turn_round(key, tr("Turn a train path round"));
         return;
     }
-    ui::same_line_for(tr("The way back too"));
-    if (ImGui::Button(tr("The way back too"))) {
+    if (button_beside(look::Icon::copy, tr("The way back too"))) {
         std::string error;
         result_.clear();
         if (!way_back(key, {}, error)) result_ = error;
         return;
     }
-    ui::same_line_for(tr("Delete"));
-    if (ImGui::Button(tr("Delete"))) {
+    if (button_beside(look::Icon::trash, tr("Delete"))) {
         world->destroy(std::span(&key, 1));
         return;
     }
@@ -929,7 +960,10 @@ void TrainPathTools::chosen_ui(const ObjectKey& key, scene::Object& object, cons
         }
     }
     auto file = path.file;
-    if (text_row(tr("Its file in PATHS"), "##path_file", file)) {
+    look::begin_form("##path_file_form", 0.40f);
+    const bool named = text_row(tr("Its file in PATHS"), "##path_file", file);
+    look::end_form();
+    if (named) {
         result_ = set_file(key, file, tr("Change a train path's file"));
         return;
     }

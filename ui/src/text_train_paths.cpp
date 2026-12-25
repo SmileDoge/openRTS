@@ -45,6 +45,7 @@ constexpr TextPair texts[] = {
     {"The path's end", "Конец пути"},
     {"A point on the way", "Точка по дороге"},
     {"Drag it along the track.", "Тяните по рельсам."},
+    {"Drag the path or its points onto another track; F turns it round", "Тяните путь или его точки на другие рельсы; F разворачивает"},
     {"Drag the path onto another track.", "Тяните путь на другие рельсы."},
     // Names made for it, the steps' names.
     {"Train path %zu", "Путь поезда %zu"},
@@ -75,6 +76,18 @@ constexpr TextPair texts[] = {
     {"no way back from its point %s: the way on goes ahead", "назад от точки %s дороги нет: она идёт вперёд"},
     {"no way: the train has to turn back more than once", "дороги нет: поезду пришлось бы разворачиваться не один раз"},
     {"the track is not built: %s", "путь не собран: %s"},
+    // Play (play_start.cpp, the viewer's side).
+    {"Play from here", "Играть отсюда"},
+    {"No track within %.0f m of the view.", "Ближе %.0f м от вида рельсов нет."},
+    {"the track is not built", "путь не собран"},
+    {"The new track: built now, then the route opens again and plays", "Новый путь: сейчас соберётся, маршрут откроется заново и начнётся игра"},
+    {"The route did not build: no Play (the Log says why)", "Маршрут не собрался, игра не начата: почему — в «Журнале»"},
+    {"Playing with no train: %s", "Игра без поезда: %s"},
+    {"this scene has no track", "здесь нет рельсов"},
+    {"the route has no track: lay it (Track, Y) and build the route", "у маршрута нет рельсов: уложите путь (Y) и соберите маршрут"},
+    {"no consist chosen yet: Shift+Esc, Train, Consist", "состав ещё не выбран: Shift+Esc, «Поезд», «Состав»"},
+    {"the route has no track", "у маршрута нет рельсов"},
+    {"no room for the train on the track there", "поезд на рельсы там не поместился"},
     // The components' fields.
     {"Where it was last (the route's metres)", "Где была в последний раз (метры маршрута)"},
     {"What the train does there", "Что там делает поезд"},

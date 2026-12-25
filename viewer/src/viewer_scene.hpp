@@ -39,6 +39,7 @@
 namespace openrts::editor {
 class UndoStack;
 struct TerrainUpdate;
+struct PlayStart;
 }
 
 namespace openrts::assets {
@@ -541,6 +542,13 @@ public:
         return std::nullopt;
     }
     virtual void editor_mark_consist(const std::vector<std::size_t>& /*cars*/) {}
+    // The map editor's Play (docs/editor.md stage 5, part 6): the driven
+    // train put where `start` says once its shapes are loaded, the player
+    // in its cab; the consist loaded here, else the one chosen last in the
+    // start menu. "" done or left as it stands, else why there is no train.
+    [[nodiscard]] virtual std::string editor_play(const editor::PlayStart& /*start*/) { return "this scene has no track"; }
+    // The route was loaded with track for trains.
+    [[nodiscard]] virtual bool editor_has_track() const { return false; }
     // A model's lamps as the game has them (the editor's model lamps,
     // docs/editor.md 3.1): its file as found (VFS) and its lamps; and the
     // lamps the editor gave a model, shown at once.

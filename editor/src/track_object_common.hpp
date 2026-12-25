@@ -89,7 +89,11 @@ inline constexpr ImU32 colour_not_way = IM_COL32(240, 90, 80, 240);
 inline void label_at(ImDrawList* list, const ImVec2 at, const std::string& text) {
     if (text.empty()) return;
     const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-    const ImVec2 a{at.x + 16.0f, at.y + 16.0f};
+    ImVec2 a{at.x + 16.0f, at.y + 16.0f};
+    // Whole at the picture's edge: moved in beside it.
+    const ImVec2 least = list->GetClipRectMin(), most = list->GetClipRectMax();
+    a.x = (std::max)((std::min)(a.x, most.x - size.x - 8.0f), least.x + 8.0f);
+    a.y = (std::max)((std::min)(a.y, most.y - size.y - 6.0f), least.y + 6.0f);
     list->AddRectFilled({a.x - 4.0f, a.y - 2.0f}, {a.x + size.x + 4.0f, a.y + size.y + 2.0f}, IM_COL32(0, 0, 0, 170), 3.0f);
     list->AddText(a, IM_COL32(255, 255, 255, 255), text.c_str());
 }

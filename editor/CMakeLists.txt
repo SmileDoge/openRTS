@@ -9,6 +9,7 @@ add_library(openrts_editor STATIC
     src/asset_tiles.cpp
     src/assets_window.cpp
     src/project_work.cpp
+    src/play_start.cpp
     src/start_screen.cpp
     src/undo.cpp
     src/consist.cpp

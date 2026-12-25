@@ -138,6 +138,22 @@ public:
     [[nodiscard]] const formats::TrainPath* find_path(std::string_view name) const;
     // Puts the train on this path as soon as its shapes are loaded.
     void select_path(const formats::TrainPath& path);
+    // Puts the loaded train on the rails nearest `place`: its front there,
+    // moved on where its cars have no room behind it; running the way
+    // `heading` looks (radians from north towards east), none: the way with
+    // more track ahead.
+    [[nodiscard]] std::string place_near(const formats::RoutePosition& place, std::optional<double> heading);
+    // Where the train stands once its shapes are loaded: on a path that is
+    // none of the route's (the map editor's Play), else by a place.
+    struct StartAt {
+        std::optional<formats::TrainPath> path;
+        formats::RoutePosition place;
+        std::optional<double> heading;
+    };
+    // (No consist loaded: as soon as one is.)
+    void request_start(StartAt at);
+    // The same on the route's first path; a route with none: by its start.
+    void request_start();
     [[nodiscard]] bool loaded() const noexcept;
     [[nodiscard]] bool placed() const noexcept;
     // For the start's loading screen: `settled` once the train is on the
@@ -1655,6 +1671,7 @@ private:
     std::shared_ptr<const core::Vfs> vfs_;
     core::VirtualPath route_;
     formats::RoutePosition origin_;
+    formats::RoutePosition route_start_; // the .trk's: the first origin
     // The ground under a point (ground_height), made on its first use; the
     // map editor's tiles over the route's.
     mutable std::unique_ptr<assets::HeightField> ground_;
@@ -2435,6 +2452,7 @@ private:
     int consist_choice_ = -1;
     std::string pending_load_;
     bool pending_path_ = false;
+    std::optional<StartAt> start_at_; // with pending_path_: there, not on the chosen path (till one is chosen)
     std::optional<std::size_t> pending_uncouple_; // uncouple the driven train before this car
     std::optional<bool> pending_couple_;          // couple the driven train at its front (true) or rear
     // The open car menu: a coupling (the joint at a car's end) or a bogie.

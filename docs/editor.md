@@ -3356,6 +3356,39 @@ track, the heads' ways):**
   over the same rails; the project's own `.pat` untouched; a path with no
   end not written), `path` and `project_build`.
 
+**Built 2026-12-25, part 7 (Play puts the train, "Play from here"):**
+- **Play** (Ctrl+P) puts the train on the chosen train path. With none
+  chosen the trains stay as they stand, and where there are none the
+  train goes on the route's first path; on a route with no paths, by its
+  start (the rails nearest it, the way with more track ahead).
+- **"Play from here"** (the Game menu, Ctrl+Shift+P): on the rails the
+  Edit tab looks at, within 100 m of the middle of the picture, else the
+  nearest to the camera (up to 2 km). The train stands with its front
+  there and runs the way the view looks; where the rails behind it are
+  too short for its cars it is moved on.
+- **The consist** is the last one chosen: the one loaded now, else the
+  start menu's; one chosen in the game itself is remembered too. While
+  none is chosen, a message over the picture says where to do it, and
+  one chosen then stands at the same place.
+- **New track.** The game drives the track the route was opened with.
+  When the rails have changed since and Play is asked on a chosen path or
+  "from here" (or the route was opened with no rails at all), the route
+  is saved, built, opened again, and the game starts by itself
+  (`--editor-play`). A plain Play with changed rails runs on the opened
+  track, as before. A train path does not change the rails: Play takes it
+  at once.
+- **With no train** (no rails, no consist) the game's camera stays where
+  the Edit tab looked, not under the ground at the route's start; a
+  message over the picture says why.
+- **In the game itself** a route with no `.pat` puts the chosen consist by
+  its start too; nothing changed for routes that have paths.
+- **MCP:** `play_control` takes `path` (a train path's id) and
+  `from: "view"`; `play_note` of `editor_state` says why the game did not
+  start or runs with no train.
+- Tests: `editor_train_path` (nothing chosen, a path chosen, "from here",
+  no rails near, the rails changed, a route with no rails, after opening
+  again: once and not built a second time).
+
 ## Before stage 6: a small acceptance run (plan, 2026-12-20)
 
 Stages 1–5 were built in two weeks and checked by tests and captures; no
@@ -3425,8 +3458,9 @@ under power: that needs the keyboard, which the run did not use.
    paths"), Play in the editor has no train either; only Track control
    by mouse works. A two-point `.pat` written by hand in
    `Content/PATHS` does work (the dispatcher finds the way between the
-   points). Built 2026-12-25: train paths in the editor (stage 5, part
-   6).
+   points). Built 2026-12-25: train paths in the editor, Play on a path
+   and "from here", a game with no paths by the route's start (stage 5,
+   parts 6 and 7).
 2. *Signals.* A new route has no `sigcfg.dat`/`sigscr.dat`, and writing
    them is not an author's work: the run's own files drive the logic,
    but their lights' places were guessed for the model, and close by
@@ -3443,7 +3477,9 @@ under power: that needs the keyboard, which the run did not use.
 6. *Station tracks.* A loop's 200 m curves are reported against the
    main line's limits; a track cannot be marked as a station track.
 7. *Play before the first build of the track* starts under the ground
-   with no train; opening the route again after the build helps.
+   with no train; opening the route again after the build helps. Built
+   2026-12-25: the route is built and opened again by itself (stage 5,
+   part 7).
 8. *Small things.* `object_set` does not take list fields (plates,
    text sizes); after undoing a heightmap `unsaved_tiles` keeps its
    count; the archive is zstd inside ZIP, which Windows' own unpacker
@@ -4397,7 +4433,8 @@ by stage 3 (when the tools edit):
   `track_turnout` (part 5). The placing tools take `track` (2026-12-25):
   the track object the thing goes on, between tracks side by side;
   `train_paths`, `train_path_draw`, `train_path_edit`,
-  `train_path_reverse` (part 6).
+  `train_path_reverse` (part 6); `play_control` with `path` and
+  `from: "view"` (part 7).
 - stage 6: assets. Built (2026-12-25): `prefab`, `asset_used_by`,
   `asset_needs`, `asset_move`, `assets_moved_outside`, `assets_view`.
 - stage 8: a brush's stroke, a row of objects, the track's aids. Built
@@ -4517,7 +4554,8 @@ splines.
   level crossings). `track/src/turnout.cpp` and
   `editor/src/track_turnouts.cpp`: turnouts by their parameters (stage
   5, part 5). `track/src/train_paths.cpp`, `project/src/train_paths.cpp`
-  and `editor/src/train_path_tools.cpp`: the train paths (part 6).
+  and `editor/src/train_path_tools.cpp`: the train paths (part 6);
+  `editor/src/play_start.cpp`: where Play puts the train (part 7).
 - `assets/src/scatter.cpp`, `editor/src/scatter.cpp`,
   `editor/src/fill_row.cpp`, `editor/src/fill_tools.cpp`: the scatter
   brush and the rows of objects (stage 8, parts 1 and 2);

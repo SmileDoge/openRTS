@@ -5397,6 +5397,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 glfwGetWindowContentScale(window.get(), &x, &y);
                 return x;
             }(),
+            .play = options.editor_play,
         });
         overlay.set_look_scale(editor->ui_scale());
         // Files dropped from Explorer go into the project.
@@ -6240,6 +6241,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                     : std::string{},
                 .edit_camera = edit_camera_seen,
                 .route_content = loading.done ? scene.editor_route_content() : nullptr,
+                .track = !loading.done || scene.editor_has_track(),
             };
             overlay.build(scene, camera, renderer, clock, time_of_day_applies, panel, editor.get(), &game);
             // The consist editor's pictures asked for by its windows: drawn
@@ -6252,7 +6254,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // The open project's built route: the editor closes and starts
             // again on it (main.cpp, once everything here is let go).
             if (!commands.restart_route.empty()) {
-                editor_restart_wanted = EditorRestart{commands.restart_route, commands.restart_project};
+                editor_restart_wanted = EditorRestart{commands.restart_route, commands.restart_project, commands.restart_play};
                 glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
             }
             if (commands.play && loading.done) {
@@ -6264,6 +6266,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                  : trf("Playing: Stop cannot put the game back (%s)", error.c_str());
                     session = true;
                     std::cout << tr("editor: the play session started") << std::endl;
+                    // Its train where it was asked for, or where the game
+                    // puts one; none: on from the Edit tab's view.
+                    if (const auto why = scene.editor_play(commands.play_start); !why.empty()) {
+                        session_note = trf("Playing with no train: %s", why.c_str());
+                        std::cout << "editor: " << session_note << std::endl;
+                        if (edit_camera_made) (cameras_swapped ? other_camera : camera) = cameras_swapped ? camera : other_camera;
+                    }
                 }
                 panel.paused = false;
                 editor->show_tab(editor::Tab::play);

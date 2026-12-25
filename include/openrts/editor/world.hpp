@@ -345,7 +345,8 @@ public:
     // The library's pieces changed (own pieces read again): the track
     // scene placed again, nothing to save.
     void track_pieces_changed();
-    // The track scene changed since the route was opened: the game's
+    // The track scene changed since the route was opened (its train paths
+    // apart: Play gives the game the chosen one itself): the game's
     // network (Play) is the one loaded with the route (stage 4, part 6).
     [[nodiscard]] bool track_changed() const noexcept { return track_changed_; }
 

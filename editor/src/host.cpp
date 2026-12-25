@@ -5,6 +5,7 @@
 #include "asset_move.hpp"
 #include "objects.hpp"
 #include "overlay_tools.hpp"
+#include "play_start.hpp"
 #include "consist_window.hpp"
 #include "fill_tools.hpp"
 #include "terrain_tools.hpp"
@@ -180,6 +181,11 @@ struct Host::Impl {
     std::string layout_text; // ImGui's ini file name (UTF-8)
     Tab tab = Tab::edit;
     std::optional<Tab> wanted_tab;
+    // The tab the viewer asked for (Play begins, it stopped): asked again
+    // for some frames while it is not shown. Windows just made (the editor
+    // started again into Play) take the focus after it.
+    std::optional<Tab> asked_tab;
+    int asked_frames = 0;
     bool wanted_map = false; // the Map tab (the viewer's window "###editor_map") to the front
     bool ask_close = false, close_confirmed = false; // Host::may_close
     std::string close_error;
@@ -201,6 +207,28 @@ struct Host::Impl {
     bool game_focused = false;
     // "Play the new track": the route opened again once its build ends.
     bool open_after_build = false;
+    // Where Play puts the train.
+    PlayStarter play;
+    [[nodiscard]] PlayFrame play_frame() {
+        return {.frame = &frame, .bridge = &bridge, .world = &objects.world(), .track_objects = &track_objects,
+                .save_build_open = [this](std::string& error) { return save_build_open(error); }};
+    }
+    // The scenes saved, the project built, its route opened again after it.
+    bool save_build_open(std::string& error) {
+        if (!project.project()) {
+            error = tr("No project is open.");
+            return false;
+        }
+        if (!objects.save(error)) {
+            if (!error.empty()) return false;
+            // No scene open: the ground saved alone, then built.
+            if (!terrain.save(error)) return false;
+            if (project.building()) build_after_save = true;
+            else project.build();
+        }
+        open_after_build = true;
+        return true;
+    }
     Commands commands;
     FrameState frame;
     ImGuiID dock_id = 0;
@@ -240,6 +268,7 @@ struct Host::Impl {
     // end, a play session's start, the camera's speed set by the wheel.
     bool was_building = false;
     std::string session_note_told;
+    int play_said = 0;
     bool speed_changed = false;
 
     // MCP.
@@ -703,8 +732,15 @@ struct Host::Impl {
             .title = "Play, pause, stop",
             .description = "play: starts the play session (the trains, the clock, the scenario) from where it was saved at the last "
                            "play and shows the Play tab; pause: pauses or resumes it; stop: ends it, puts the trains and the clock back "
-                           "as they were at play, shows the Edit tab.",
-            .input_schema = object_schema({{"action", enum_schema({"play", "pause", "stop"}, "What to do.")}}, {"action"}),
+                           "as they were at play, shows the Edit tab. play puts the train on the train path chosen in the editor (or `path`), "
+                           "from view on the rails the Edit camera looks at, else leaves the trains as they stand (none: on the route's first "
+                           "path, or by its start); the consist is the one loaded, else the last one chosen in the start menu. Where the track "
+                           "changed since the route was loaded, it is saved, built and opened again first: the editor starts again (its MCP "
+                           "server with it) and plays by itself (editor_state's play_note says so).",
+            .input_schema = object_schema({{"action", enum_schema({"play", "pause", "stop"}, "What to do.")},
+                                           {"path", typed_schema("integer", "play: on this train path (train_paths' id), chosen for it.")},
+                                           {"from", enum_schema({"start", "view"}, "play: start (default) or view, by the Edit camera.")}},
+                                          {"action"}),
             .changes = true,
             .call =
                 [this](const json5::Value& args, const mcp::Reply& reply) {
@@ -713,6 +749,13 @@ struct Host::Impl {
                     // Not while the route loads: Play would be dropped.
                     if (frame.loading && what != "stop")
                         return reply(mcp::text_result("the route is still loading: try again once editor_state says loaded", true));
+                    if (const auto* path = args.find("path"); what == "play" && path && path->is_number()) {
+                        const ObjectKey key{SceneKey::track_scene(), static_cast<scene::ObjectId>(path->number)};
+                        const auto* object = objects.active() ? objects.world().find(key) : nullptr;
+                        if (!object || !track::is_train_path_object(*object)) return reply(mcp::text_result("no train path of that id", true));
+                        objects.world().choose(std::span(&key, 1));
+                    }
+                    if (const auto* from = args.find("from"); what == "play" && from && from->is_string() && from->string == "view") commands.play_here = true;
                     if (what == "play") commands.play = true;
                     else if (what == "pause") commands.pause = true;
                     else if (what == "stop") commands.stop = true;
@@ -1120,6 +1163,7 @@ struct Host::Impl {
             {"loading", mcp::boolean_value(frame.loading)},
             {"maximized", mcp::boolean_value(maximized)},
             {"start_screen", mcp::boolean_value(start_visible())},
+            {"play_note", mcp::string_value(play.message().empty() ? frame.session_note : play.message())},
             {"view_size", mcp::array_value({number(target_width), number(target_height)})},
             {"camera_speed", number(camera_speed)},
         });
@@ -1328,6 +1372,7 @@ struct Host::Impl {
         }
         if (ImGui::BeginMenu(tr("Game"))) {
             if (ImGui::MenuItem(frame.session ? tr("Stop") : tr("Play"), "Ctrl+P")) (frame.session ? commands.stop : commands.play) = true;
+            if (ImGui::MenuItem(tr("Play from here"), "Ctrl+Shift+P", false, !frame.session)) commands.play = commands.play_here = true;
             if (ImGui::MenuItem(frame.paused ? tr("Go on") : tr("Pause"), nullptr, false, frame.session)) commands.pause = true;
             ImGui::EndMenu();
         }
@@ -1535,6 +1580,7 @@ struct Host::Impl {
         if (open_after_build && !project.building()) {
             open_after_build = false;
             if (const auto report = project.last_report(); report && report->ok()) open_project_route();
+            else play.build_failed();
         }
     }
 
@@ -1718,6 +1764,7 @@ struct Host::Impl {
         if (!project.project() || !project_route_built() || project.building()) return;
         commands.restart_route = project.project()->id;
         commands.restart_project = utf8_path(project.project()->root);
+        commands.restart_play = play.take_restart();
     }
 
     // Why the objects are not edited here, in plain words, with the way to
@@ -2017,6 +2064,10 @@ struct Host::Impl {
             session_note_told = frame.session_note;
             if (!session_note_told.empty()) look::toast(look::Icon::play, session_note_told, look::Tone::neutral, 5.0f, "session");
         }
+        // Why Play waits, or did not start.
+        if (std::exchange(play_said, play.said()) != play.said() && !play.message().empty())
+            look::toast(play.waits() ? look::Icon::refresh : look::Icon::warning, play.message(), play.waits() ? look::Tone::accent : look::Tone::warn,
+                        7.0f, "session");
         if (std::exchange(speed_changed, false))
             look::toast(look::Icon::camera, trf("Camera speed x%.2f", static_cast<double>(camera_speed)), look::Tone::neutral, 1.6f, "camera_speed");
     }
@@ -2273,6 +2324,8 @@ struct Host::Impl {
         const auto& io = ImGui::GetIO();
         if (io.WantTextInput) return;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal)) (frame.session ? commands.stop : commands.play) = true;
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal) && !frame.session)
+            commands.play = commands.play_here = true;
         if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal)) maximized = !maximized;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && project.project()) project.build();
         // Esc in Edit: the choice dropped, whichever of its windows has the
@@ -2360,7 +2413,7 @@ struct Host::Impl {
             "Edit: the wheel sets the camera's speed; Alt and the left button orbit; the middle button moves the view sideways",
             "Edit: a click in the world chooses an object (the hierarchy and the inspector show it); F flies to it",
             "Edit: Q W E R choose the tool (select, move, rotate, scale: objects move from stage 3)",
-            "Ctrl+P: play / stop; Shift+Space: the game over the whole window",
+            "Ctrl+P: play / stop; Ctrl+Shift+P: play from here; Shift+Space: the game over the whole window",
             "Play: the game's own keys while its panel has the keyboard (click the picture)",
             "Stop puts the trains, the clock and the scenario back as they were at Play",
         };
@@ -2382,6 +2435,7 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->project.set_installation(impl_->options.installation);
     impl_->project.set_version(impl_->options.version);
     if (!impl_->options.project.empty()) impl_->open_project(Impl::utf8_path(impl_->options.project));
+    impl_->play.want(impl_->options.play);
     impl_->dock_class = ImHashStr("openrts_editor");
     // Saved scenes built (a build under way: once it ends).
     // Ctrl+S, the menu's Save, MCP's save: the ground's tiles with the scenes.
@@ -2457,21 +2511,7 @@ void Host::begin_frame(const FrameState& state) {
                              return impl.project.set_start_tile(tile_x, tile_z, error);
                          },
                          // Saved (the save builds it), opened again once built.
-                         .save_build_open = [&impl](std::string& error) {
-                             if (!impl.project.project()) {
-                                 error = tr("No project is open.");
-                                 return false;
-                             }
-                             if (!impl.objects.save(error)) {
-                                 if (!error.empty()) return false;
-                                 // No scene open: the ground saved alone, then built.
-                                 if (!impl.terrain.save(error)) return false;
-                                 if (impl.project.building()) impl.build_after_save = true;
-                                 else impl.project.build();
-                             }
-                             impl.open_after_build = true;
-                             return true;
-                         },
+                         .save_build_open = [&impl](std::string& error) { return impl.save_build_open(error); },
                          .planted = [&impl](const std::int32_t tile_x, const std::int32_t tile_z) {
                              return impl.fill.field().standing(tile_x, tile_z);
                          }});
@@ -2509,6 +2549,7 @@ void Host::begin_frame(const FrameState& state) {
                           .bridge = &impl.bridge,
                           .project = impl.project.project() ? &*impl.project.project() : nullptr,
                           .shown = impl.show.overlays});
+    impl.play.update(impl.play_frame(), impl.commands);
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     impl.menu_bar();
     impl.toolbar(viewport);
@@ -2523,6 +2564,8 @@ void Host::begin_frame(const FrameState& state) {
     window_class.DockingAllowUnclassed = false;
     ImGui::DockSpaceOverViewport(impl.dock_id, viewport, impl.maximized ? ImGuiDockNodeFlags_KeepAliveOnly : 0, &window_class);
     impl.game_hovered = false;
+    if (impl.asked_tab && (impl.wanted_tab || impl.maximized || impl.asked_frames-- <= 0)) impl.asked_tab.reset();
+    if (impl.asked_tab && !impl.visible_[static_cast<int>(*impl.asked_tab)]) impl.wanted_tab = impl.asked_tab;
     if (impl.maximized) {
         impl.maximized_panel(viewport);
     } else {
@@ -2661,7 +2704,10 @@ Tab Host::tab() const noexcept {
 }
 
 void Host::show_tab(const Tab tab) {
-    impl_->wanted_tab = tab;
+    impl_->wanted_tab.reset();
+    impl_->asked_tab = tab;
+    impl_->asked_frames = 30;
+    impl_->visible_[static_cast<int>(tab)] = false; // asked for once at least
     impl_->tab = tab;
 }
 
@@ -2734,6 +2780,7 @@ Commands Host::take_commands() {
     // Play: the consist editor's train leaves the track first (the session
     // saves and puts back the game's own trains only).
     if (impl_->commands.play && impl_->consist.on_track()) (void)impl_->consist.show_on_track(false);
+    if (impl_->commands.play && !impl_->frame.session) impl_->play.prepare(impl_->play_frame(), impl_->commands);
     return std::exchange(impl_->commands, {});
 }
 

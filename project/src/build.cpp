@@ -812,7 +812,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     std::set<std::string> own_paths;
     std::string paths_folder = "PATHS";
     for (const auto& job : jobs)
-        if (const auto name = lower(job.source.path); job.source.root == Root::content && name.starts_with("paths/") && ends_with(name, ".pat")) {
+        if (const auto name = core::fold_case(job.source.path); job.source.root == Root::content && name.starts_with("paths/") && ends_with(name, ".pat")) {
             own_paths.insert(name.substr(6, name.size() - 10));
             paths_folder = job.source.path.substr(0, 5);
         }
