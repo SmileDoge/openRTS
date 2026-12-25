@@ -4450,7 +4450,7 @@ private:
         const auto decoded = assets::load_texture_image(*content_.vfs(), path);
         if (decoded.ok()) {
             const auto& image = *decoded.image;
-            id = train_glows_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips});
+            id = train_glows_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips}, true);
         }
         train_glow_textures_.emplace(path.key(), id);
         return id;

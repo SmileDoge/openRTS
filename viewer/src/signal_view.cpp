@@ -246,7 +246,7 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
         textures_uploaded_ = true;
         for (const auto& [name, image] : loaded_->light_images) {
             light_textures_[name] =
-                glows_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips});
+                glows_->add_texture({.width = image.width, .height = image.height, .pixels = &image.pixels, .mips = &image.mips}, true);
             light_texture_widths_[name] = image.width;
         }
     }

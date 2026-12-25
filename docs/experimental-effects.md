@@ -47,7 +47,7 @@ frame has one encoding throughout and the path can be switched at any frame.
 | Terrain (both shaders), the openRTS water | as the models | as before |
 | openRTS's sky, the frame's slot | its light as it is, over the moon by what the clouds let through | gamma 2.2; the water's probe faces always gamma |
 | RTS's sky dome and satellites | per draw (the draw uniform's `padding`, slot 0): decoded | as RTS; the probe faces gamma |
-| Light sprites (signals, headlights, rain, smoke) | added: `(texel x colour x alpha)^2.2`; laid over: `(texel x colour)^2.2 x alpha`, premultiplied | as before |
+| Light sprites (signals, headlights, rain, smoke) | added: `(texel x colour x alpha)^2.2`; laid over: `(texel x colour)^2.2 x alpha`, premultiplied (also a light whose texture gives none: a route board's black letters, reverse/signals.md) | as before |
 | Track and signal lines, helper lines | the colour decoded (the line uniform; the wide lines on the CPU) | as before |
 | Cab screens (straight and supersampled) | the display colour decoded | as before |
 | Lightning | decoded | as before |
@@ -1081,7 +1081,8 @@ frame on the experimental path (`renderer::BloomRenderer`). What it takes:
   depth-tested against the camera's depth pre-pass: a lamp behind a house
   does not bloom; the cab's glass is blended, not in the pre-pass, so the
   lights outside bloom through it. The pre-pass is drawn for the bloom
-  without the ambient occlusion too.
+  without the ambient occlusion too. A light whose texture gives none (a
+  route board's black letters) is left out.
 - **The scene over 1** before the exposure (scene-linear, a soft threshold
   from 0.5): the sun, the sky's brightest, lights laid over lit surfaces.
 - **At night, the textures' brightest** («Ночью и от самых ярких мест

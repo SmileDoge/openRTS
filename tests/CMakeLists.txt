@@ -348,6 +348,13 @@ if(OPENRTS_ENABLE_WGPU)
     target_link_libraries(openrts_plain_shader_test PRIVATE openrts_renderer)
     openrts_copy_wgpu_runtime(openrts_plain_shader_test)
     add_test(NAME openrts.plain_shader COMMAND openrts_plain_shader_test)
+
+    # Lights whose texture gives none (a route board's black letters) laid over, lamps added.
+    add_executable(openrts_glow_paint_test glow_paint_test.cpp)
+    openrts_configure_target(openrts_glow_paint_test)
+    target_link_libraries(openrts_glow_paint_test PRIVATE openrts_renderer)
+    openrts_copy_wgpu_runtime(openrts_glow_paint_test)
+    add_test(NAME openrts.glow_paint COMMAND openrts_glow_paint_test)
 endif()
 
 add_executable(openrts_electrification_test electrification_test.cpp)
