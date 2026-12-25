@@ -1,5 +1,6 @@
 #include "fill_row.hpp"
 
+#include <openrts/scene/prefab.hpp>
 #include <openrts/track/chainage.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -271,6 +272,7 @@ std::vector<ObjectKey> place_row(World& world, const RowPlan& plan, const RowSet
     // Named as an object dropped from the Assets window: by its model's file.
     const auto slash = settings.model.find_last_of("/\\");
     const std::string label = slash == std::string::npos ? settings.model : settings.model.substr(slash + 1);
+    const bool prefab = scene::prefab_file(settings.model);
     for (const auto& spot : plan.spots) {
         const auto place = route_position(spot.at, spot.y);
         RoutePose pose;
@@ -278,7 +280,7 @@ std::vector<ObjectKey> place_row(World& world, const RowPlan& plan, const RowSet
         pose.tile_z = place.tile_z;
         pose.position = {place.x, place.y, place.z};
         pose.rotation = glm::angleAxis(static_cast<float>(spot.yaw), glm::vec3{0.0f, 1.0f, 0.0f});
-        const auto key = world.create_model(settings.model, pose, label, error, false);
+        const auto key = prefab ? world.create_prefab_copy(settings.model, pose, {}, error, false) : world.create_model(settings.model, pose, label, error, false);
         if (!key) {
             world.cancel();
             made.clear();
@@ -287,6 +289,10 @@ std::vector<ObjectKey> place_row(World& world, const RowPlan& plan, const RowSet
         made.push_back(*key);
     }
     world.commit(name);
+    if (error = world.take_refusal(); !error.empty()) {
+        made.clear();
+        return made;
+    }
     // Those that went to another scene when the step ended.
     for (auto& key : made)
         if (const auto it = world.moved().find(key); it != world.moved().end()) key = it->second;

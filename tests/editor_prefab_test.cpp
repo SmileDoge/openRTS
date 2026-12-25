@@ -968,6 +968,27 @@ int main() {
         check(file_text.find("position: [0, 0, -2]") != std::string::npos && file_text.find("position: [0, 2, 2], rotation: [0, 0, 0, 1]") != std::string::npos,
               "round numbers in the file, its Z as the last chosen looks: " + file_text);
         check(world.scene(tile)->size() == 3, "the tile: a copy and its two parts");
+        {
+            // A row of its copies: one step, each a copy with its parts.
+            const auto before = world.undo().size();
+            const std::vector<glm::dvec3> line{{100.0, 0.0, 0.0}, {100.0, 0.0, 40.0}};
+            editor::RowSettings row;
+            row.model = "Prefabs/pair.prefab.json5";
+            row.along = editor::RowAlong::line;
+            row.step = 10.0;
+            const auto plan = row_along_line(line, row, {});
+            const auto copies = place_row(world, plan, row, "Row", error);
+            check(copies.size() == 5 && error.empty() && world.undo().size() == before + 1, "a row of five copies, one step: " + error);
+            const auto* first = copies.empty() ? nullptr : world.find(copies.front());
+            check(first && first->get<scene::Prefab>() && first->children().size() == 2, "a copy with its parts");
+            check(world.scene(tile)->size() == 18, "the tile: six copies and their parts: " + std::to_string(world.scene(tile)->size()));
+            world.undo().undo();
+            check(world.scene(tile)->size() == 3, "the row undone");
+            row.model = "Prefabs/none.prefab.json5";
+            check(place_row(world, plan, row, "Row", error).empty() && !error.empty() && !world.stepping(), "no such prefab: nothing placed, told why");
+            error.clear();
+            world.choose(std::span(&*copy, 1));
+        }
         const auto had = game.objects.size();
         game.take(world);
         check(game.objects.size() == had && game.has("SHAPES/a.s", {10.0, 1.0, 20.0}) && game.has("SHAPES/b.s", {14.0, 3.0, 20.0}),

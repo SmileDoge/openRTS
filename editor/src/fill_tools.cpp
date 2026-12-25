@@ -9,9 +9,11 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/scene/components.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -83,8 +85,9 @@ bool float_row(const char* label, const char* id, double& value, const float low
     return colours[index % std::size(colours)];
 }
 
-// A file's name without its folders.
+// A file's name without its folders; a prefab's as the Hierarchy tells it.
 [[nodiscard]] std::string short_name(const std::string& file) {
+    if (scene::prefab_file(file)) return scene::prefab_name(file);
     const auto slash = file.find_last_of("/\\");
     return slash == std::string::npos ? file : file.substr(slash + 1);
 }
@@ -486,6 +489,12 @@ void FillTools::model_picture_at(const std::string& file, const float size, cons
     else ImGui::Dummy({size, size});
     auto* list = ImGui::GetWindowDrawList();
     if (!ready) list->AddRectFilled(at, {at.x + size, at.y + size}, IM_COL32(60, 64, 70, 255), 3.0f);
+    if (!ready && scene::prefab_file(file)) {
+        const char* icon = ui::look::glyph(ui::look::Icon::prefab);
+        const float high = size * 0.5f;
+        const auto wide = ImGui::GetFont()->CalcTextSizeA(high, FLT_MAX, 0.0f, icon);
+        list->AddText(ImGui::GetFont(), high, {at.x + (size - wide.x) * 0.5f, at.y + (size - wide.y) * 0.5f}, ImGui::GetColorU32(ImGuiCol_Text), icon);
+    }
     if (strip != 0) list->AddRectFilled({at.x, at.y + size - 5.0f}, {at.x + size, at.y + size}, strip);
 }
 
@@ -496,6 +505,15 @@ std::optional<std::string> FillTools::chosen_model() const {
     const auto* model = object ? object->get<scene::Model>() : nullptr;
     if (!model || model->file.path.empty()) return std::nullopt;
     return model->file.path;
+}
+
+std::optional<std::string> FillTools::chosen_prefab() const {
+    if (!frame_.world || !frame_.world->active()) return std::nullopt;
+    const auto chosen = frame_.world->active_choice();
+    const auto* object = chosen ? frame_.world->find(*chosen) : nullptr;
+    const auto* copy = object ? object->get<scene::Prefab>() : nullptr;
+    if (!copy || copy->file.path.empty()) return std::nullopt;
+    return copy->file.path;
 }
 
 void FillTools::models_ui() {
@@ -538,6 +556,7 @@ void FillTools::models_ui() {
             const auto low = core::fold_case(file);
             if (low.ends_with(".s") || low.ends_with(".gltf") || low.ends_with(".glb")) add_model(file);
         }
+        if (ImGui::AcceptDragDropPayload("OPENRTS_PREFAB")) last_result_ = tr("The brush plants models. A prefab goes into a row.");
         ImGui::EndDragDropTarget();
     }
     if (removed) brush_.models.erase(brush_.models.begin() + static_cast<std::ptrdiff_t>(*removed));
@@ -709,7 +728,7 @@ void FillTools::row_ui() {
     const float picture = ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.y;
     if (ImGui::BeginChild("##row_model", {0.0f, picture + ImGui::GetStyle().WindowPadding.y * 2.0f}, ImGuiChildFlags_Borders)) {
         if (row_.model.empty()) {
-            ui::wrapped_hint(tr("Drag a model here from the Assets window: a pole, a fence, a mast."));
+            ui::wrapped_hint(tr("Drag a model or a prefab here from the Assets window."));
         } else {
             model_picture_at(row_.model, picture, 0);
             ImGui::SameLine();
@@ -726,10 +745,14 @@ void FillTools::row_ui() {
             const auto low = core::fold_case(file);
             if (low.ends_with(".s") || low.ends_with(".gltf") || low.ends_with(".glb")) row_.model = file;
         }
+        if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_PREFAB"))
+            row_.model.assign(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize));
         ImGui::EndDragDropTarget();
     }
     if (const auto model = chosen_model(); model && core::fold_case(*model) != core::fold_case(row_.model))
         if (ui::wrapped_button(tr("Take the chosen object's model"))) row_.model = *model;
+    if (const auto prefab = chosen_prefab(); prefab && scene::prefab_key(*prefab) != scene::prefab_key(row_.model))
+        if (ui::wrapped_button(tr("Take the chosen copy's prefab"))) row_.model = *prefab;
     ImGui::Spacing();
 
     // Along the track or a line drawn; a change begins the row again.
@@ -831,6 +854,7 @@ void FillTools::brush_ui() {
 void FillTools::draw_window() {
     const bool tool_on = frame_.tool == Tool::fill;
     const bool chosen = tool_on && last_tool_ != Tool::fill;
+    if (!tool_on && last_tool_ == Tool::fill) window_open_ = false; // its tab goes with the tool
     last_tool_ = frame_.tool;
     if (chosen) window_open_ = true;
     if (!window_open_) return;
@@ -886,7 +910,7 @@ void FillTools::rename_files(
     for (auto& model : brush_.models) models.push_back(&model.file);
     models.push_back(&row_.model);
     std::vector<project::Reference> references;
-    for (std::uint32_t i = 0; i < models.size(); ++i) references.push_back({.text = *models[i], .look = project::LookIn::shapes, .what = "fill", .nth = i});
+    for (std::uint32_t i = 0; i < models.size(); ++i) references.push_back({.text = *models[i], .look = scene::prefab_file(*models[i]) ? project::LookIn::content : project::LookIn::shapes, .what = "fill", .nth = i});
     const auto now = names(nullptr, references);
     for (std::size_t i = 0; i < models.size() && i < now.size(); ++i)
         if (now[i]) *models[i] = *now[i];
@@ -1082,7 +1106,7 @@ void FillTools::add_tools(mcp::Endpoint& endpoint) {
                        "says what it would place. Settings left out: the Fill window's. A row has 5000 objects at most (full: true). "
                        "The objects placed are plain objects of their tiles' scenes, chosen when placed.",
         .input_schema = object_schema({{"points", typed_schema("array", "Route places, each {tile_x, tile_z, x, z} (y: its height where there is no ground).")},
-                                       {"model", typed_schema("string", "The model, as a scene's Model names it.")},
+                                       {"model", typed_schema("string", "The model, as a scene's Model names it, or a prefab's file (Prefabs/....prefab.json5).")},
                                        {"along", mcp::enum_schema({"track", "line"}, "Along the track or a line through the points.")},
                                        {"step", typed_schema("number", "Metres between the objects.")},
                                        {"offset", typed_schema("number", "Metres aside of the track's axis or the line.")},

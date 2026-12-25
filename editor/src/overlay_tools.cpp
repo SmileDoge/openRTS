@@ -1,5 +1,7 @@
 #include "overlay_tools.hpp"
 
+#include "field_ui.hpp"
+
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/user_data.hpp>
@@ -390,7 +392,10 @@ void OverlayTools::add_ui() {
     ImGui::RadioButton(tr("One's own image (PNG or JPG)"), &a.kind, 0);
     ImGui::RadioButton(tr("Map tiles (XYZ; OpenStreetMap's by default)"), &a.kind, 1);
     if (a.kind == 0) {
-        (void)input_text(tr("Image file: in the project or a full path"), "##overlay_image", a.image);
+        label_line(tr("Image file: in the project or a full path"));
+        char image[1024];
+        std::snprintf(image, sizeof image, "%s", a.image.c_str());
+        if (file_field(frame_.bridge, "##overlay_image", image, sizeof image, tr("Images"), "*.png;*.jpg;*.jpeg")) a.image = image;
         ImGui::RadioButton(tr("Tied by its corners' latitude and longitude"), &a.tie, 0);
         ImGui::RadioButton(tr("Tied by 2 or 3 pins (an image pixel on a route place)"), &a.tie, 1);
         if (a.tie == 0) {

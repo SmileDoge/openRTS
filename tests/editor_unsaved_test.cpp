@@ -55,6 +55,7 @@ struct Editor {
     editor::Bridge bridge;
     std::unique_ptr<editor::Host> host;
     std::uint16_t port = 0;
+    std::int32_t camera_tile = 0;
     editor::Commands asked; // the last ones with something in them
 
     void step(const int frames = 1) {
@@ -66,6 +67,9 @@ struct Editor {
             editor::FrameState state;
             state.route_content = content;
             state.route = "a route";
+            state.edit_camera.valid = true;
+            state.edit_camera.origin.tile_x = camera_tile;
+            state.edit_camera.eye = {12.0f, 30.0f, -7.0f};
             host->begin_frame(state);
             host->poll();
             host->end_frame(&vfs);
@@ -105,13 +109,14 @@ struct Editor {
         step(3);
     }
     // File > a menu's entry, and what is in it.
-    void file_menu(const char* entry, const std::string& in = {}) {
+    void file_menu(const char* entry, const std::string& in = {}) { menu("File", entry, in); }
+    void menu(const char* top, const char* entry, const std::string& in = {}) {
         const auto* bar = ImGui::FindWindowByName("##MainMenuBar");
         check(bar != nullptr, "the menu bar");
         if (!bar) return;
-        press(ImHashStr(ui::tr("File"), 0, ImHashStr("##MenuBar", 0, bar->ID)));
+        press(ImHashStr(ui::tr(top), 0, ImHashStr("##MenuBar", 0, bar->ID)));
         const auto* menu = ImGui::FindWindowByName("###Menu_00");
-        check(menu && menu->WasActive, "File opens");
+        check(menu && menu->WasActive, std::string(top) + " opens");
         if (!menu) return;
         press(ImHashStr(entry, 0, menu->ID));
         if (in.empty()) return;
@@ -279,6 +284,33 @@ int main() {
         e.button("###close_editor", "Save");
         check(e.open_id().empty() && !fs::is_empty(a / "Terrain", ec), "Save: the ground is in its files, closed");
 
+        // A tool's window comes and goes with it; chosen by hand where there
+        // is no ground, the Ground tool starts with adding some.
+        recent(a);
+        e.settle();
+        const auto shown = [](const char* name) { return Editor::dialog(name) != nullptr; };
+        e.camera_tile = 40;
+        e.menu("Tools", ui::tr("Ground"));
+        check(shown("###editor_terrain") && e.state().find("mode:add_tiles") != std::string::npos, "no ground in sight: adding it");
+        e.menu("Tools", ui::tr("Fill"));
+        check(shown("###editor_fill") && !shown("###editor_terrain"), "another tool: its window for the last one's");
+        e.made("set_tool", R"({"tool":"terrain","terrain_mode":"brushes"})");
+        e.step(3);
+        check(shown("###editor_terrain") && e.state().find("mode:brushes") != std::string::npos, "a mode given stays");
+        e.menu("Tools", ui::tr("Selection"));
+        check(!shown("###editor_terrain") && !shown("###editor_fill"), "Selection: no tool's window");
+        e.camera_tile = 0;
+        e.menu("Tools", ui::tr("Ground"));
+        check(e.state().find("mode:brushes") != std::string::npos, "ground in sight: the brushes");
+        e.menu("Tools", ui::tr("Selection"));
+        // The ground alone not saved: the Hierarchy's button is Save, not "Saved".
+        e.made("terrain_add_tiles", R"({"tiles":[{"tile_x":1,"tile_z":0}]})");
+        e.step(2);
+        check(e.host->unsaved_objects(), "another tile is not saved");
+        if (const auto* tree = Editor::dialog("###inspector_tree")) e.press(ImHashStr(ui::tr("Save (Ctrl+S)"), 0, tree->ID));
+        e.step(3);
+        check(!e.host->unsaved_objects(), "the Hierarchy's Save writes the ground");
+
         // A new project: Make asks, the answer goes on to make it. The
         // consist, which is no project's, is not asked about and stays.
         recent(a);
@@ -311,6 +343,16 @@ int main() {
         e.settle(false);
         check(e.open_id() == "Unsaved_c" && fs::exists(projects / "Unsaved_c" / "project.json5"), "then the new one is made and open");
         check(scenes(a).find("Before_new") != std::string::npos, "and a's is saved");
+        // Its empty route is built and asked for with nothing pressed (the
+        // consist, not saved, is asked about first: it stays).
+        for (int i = 0; i < 1000 && !e.asks() && e.asked.restart_route.empty(); ++i) {
+            e.step();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        check(e.asks() || e.asked.restart_route == "Unsaved_c", "the new route is built and opened by itself");
+        check(fs::exists(game / "ROUTES_OPENRTS" / "Unsaved_c", ec), "it is built");
+        if (e.asks()) e.key(ImGuiKey_Escape);
+        e.asked = {};
 
         // Nothing of the project: no question, the consist stays unsaved.
         recent(b);
@@ -337,6 +379,32 @@ int main() {
         check(e.asks() && !e.asked.quit, "and asks");
         e.button("###close_editor", "Close without saving");
         check(e.asked.quit && e.host->may_close(), "Close without saving: it closes");
+    }
+    // The next editor on the route: its camera goes where it was.
+    for (const std::string& play : {std::string(), std::string("as_is")}) {
+        Editor e;
+        e.vfs.mount_directory(game / "ROUTES_OPENRTS" / "Unsaved_a", {.mount_point = *core::VirtualPath::parse("ROUTES/Unsaved_a")});
+        e.vfs.build_index();
+        e.content = assets::RouteContent::open(e.vfs, *core::VirtualPath::parse("ROUTES/Unsaved_a"));
+        std::vector<core::json5::Value> went;
+        e.bridge.set_camera = [&](const core::json5::Value& place) {
+            went.push_back(place);
+            return std::string();
+        };
+        e.host = std::make_unique<editor::Host>(editor::Options{.layout_file = scratch / "layout.ini", .settings_file = scratch / "editor.json5", .version = "test", .play = play});
+        e.host->set_bridge(e.bridge);
+        e.step(5);
+        if (!play.empty()) {
+            check(went.empty(), "started to play: the camera is left alone");
+            continue;
+        }
+        check(went.size() == 1, "the camera is put back once: " + std::to_string(went.size()));
+        if (went.empty()) continue;
+        const auto number = [&](const char* name) {
+            const auto* value = went[0].find(name);
+            return value && value->is_number() ? value->number : -1.0;
+        };
+        check(number("x") == 12.0 && number("y") == 30.0 && number("z") == -7.0 && number("pitch") == 0.0, "where it was: " + core::json5::write(went[0], {.strict = true}));
     }
 
     ImGui::DestroyContext();

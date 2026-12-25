@@ -140,6 +140,10 @@ struct World::Impl {
     };
     std::vector<Extra> extras;
     std::set<ObjectKey> touched;
+    // The parent of each object touched in the open step (0: a root), and
+    // all that parent's in their order, before the step changed them.
+    std::map<ObjectKey, scene::ObjectId> parent_before;
+    std::map<std::pair<SceneKey, scene::ObjectId>, std::vector<scene::ObjectId>> siblings_before;
     // The objects on the track touched in the open step, as they were.
     std::map<ObjectKey, AttachedBefore> attached_before;
     std::set<SceneKey> pending; // changed since the last flush
@@ -477,6 +481,8 @@ void World::detach() {
     impl.listed.clear();
     impl.before.clear();
     impl.touched.clear();
+    impl.parent_before.clear();
+    impl.siblings_before.clear();
     impl.pending.clear();
     impl.partly.clear();
     impl.next_uid.clear();
@@ -1061,6 +1067,16 @@ void World::touch(const ObjectKey& key) {
     if (impl.before.empty())
         for (const auto& [tile, _] : impl.partly) impl.pending.insert(tile);
     impl.before.emplace_back(key, state_of(object));
+    if (object) {
+        const auto* parent = object->parent();
+        const auto parent_id = parent ? parent->id() : scene::ObjectId{0};
+        impl.parent_before.emplace(key, parent_id);
+        if (const auto [order, first] = impl.siblings_before.try_emplace({key.scene, parent_id}); first) {
+            const std::span<scene::Object* const> siblings = parent ? parent->children() : object->scene().roots();
+            order->second.reserve(siblings.size());
+            for (const auto* sibling : siblings) order->second.push_back(sibling->id());
+        }
+    }
     if (const auto* a = object && key.scene.track ? object->get<track::TrackAttachment>() : nullptr)
         impl.attached_before.emplace(key,
                                      AttachedBefore{object->transform().position, object->transform().rotation, attachment_text(*a), track::spot_of(*a)});
@@ -1151,9 +1167,12 @@ bool World::commit(const std::string& name) {
         scene::Object* one[]{object};
         fix_links(key.scene, one);
     }
+    auto places = places_before();
     std::vector<std::pair<ObjectKey, std::string>> before = std::move(impl.before), after;
     impl.before.clear();
     impl.touched.clear();
+    impl.parent_before.clear();
+    impl.siblings_before.clear();
     impl.step_prefabs.clear();
     bool any = false;
     std::size_t bytes = 0;
@@ -1174,7 +1193,7 @@ bool World::commit(const std::string& name) {
         if (now != state && key.scene.prefab) prefabs.insert(key.scene.prefab);
         copies.push_back(moved_.contains(key) ? moved_.at(key) : key);
         any = any || now != state;
-        bytes += state.size() + now.size() + 64;
+        bytes += state.size() + now.size() + 128;
         after.emplace_back(key, std::move(now));
     }
     refresh_copies(prefabs);
@@ -1194,23 +1213,25 @@ bool World::commit(const std::string& name) {
     auto shared_ties = std::make_shared<const std::set<std::set<SceneKey>>>(std::move(together));
     for (const auto& [model, was, now] : lamp_steps) bytes += (was.size() + now.size()) * sizeof(formats::ShapeLight) + 64;
     for (const auto& extra : *extras) bytes += extra.bytes;
+    auto were = std::make_shared<const Places>(std::move(places));
+    auto are = std::make_shared<const Places>(places_now(after));
     auto shared_before = std::make_shared<const std::vector<std::pair<ObjectKey, std::string>>>(std::move(before));
     auto shared_after = std::make_shared<const std::vector<std::pair<ObjectKey, std::string>>>(std::move(after));
     auto shared_lamps = std::make_shared<const std::vector<std::tuple<std::string, Lights, Lights>>>(std::move(lamp_steps));
     impl.undo.push({.name = step_prefix_ + name,
                     .undo =
-                        [this, shared_before, shared_lamps, shared_ties, extras] {
-                            apply_states(*shared_before);
+                        [this, shared_before, were, shared_lamps, shared_ties, extras] {
+                            apply_states(*shared_before, *were);
                             tie(*shared_ties);
                             for (const auto& [model, was, now] : *shared_lamps) set_model_lights(model, was);
                             for (auto it = extras->rbegin(); it != extras->rend(); ++it)
                                 if (it->undo) it->undo();
                         },
                     .redo =
-                        [this, shared_after, shared_lamps, shared_ties, extras] {
+                        [this, shared_after, are, shared_lamps, shared_ties, extras] {
                             for (const auto& extra : *extras)
                                 if (extra.redo) extra.redo();
-                            apply_states(*shared_after);
+                            apply_states(*shared_after, *are);
                             tie(*shared_ties);
                             for (const auto& [model, was, now] : *shared_lamps) set_model_lights(model, now);
                         },
@@ -1230,21 +1251,60 @@ void World::cancel() {
     impl.extras.clear();
     for (auto it = extras.rbegin(); it != extras.rend(); ++it)
         if (it->undo) it->undo();
+    const auto places = places_before();
     auto before = std::move(impl.before);
     impl.before.clear();
     impl.touched.clear();
+    impl.parent_before.clear();
+    impl.siblings_before.clear();
     impl.step_prefabs.clear();
     impl.attached_before.clear();
     // The parts changed: made again as their copies' overrides have them.
     for (const auto& key : std::exchange(impl.parts_touched, {}))
         if (auto* object = find(key))
             if (auto* part = object->get<scene::PrefabPart>()) part->made = 0;
-    apply_states(before);
+    apply_states(before, places);
+}
+
+World::Places World::places_before() const {
+    const auto& impl = *impl_;
+    // One made in the step was nowhere before it; one brought here by it
+    // was elsewhere.
+    std::set<ObjectKey> made;
+    for (const auto& [key, state] : impl.before)
+        if (state.empty()) made.insert(key);
+    Places places;
+    for (const auto& [at, siblings] : impl.siblings_before) {
+        std::size_t index = 0;
+        for (const auto id : siblings) {
+            const ObjectKey key{at.first, id};
+            const auto touched = impl.parent_before.find(key);
+            if (made.contains(key) || (touched != impl.parent_before.end() && touched->second != at.second)) continue;
+            if (touched != impl.parent_before.end()) places[at].emplace_back(index, id);
+            ++index;
+        }
+    }
+    return places;
+}
+
+World::Places World::places_now(const std::vector<std::pair<ObjectKey, std::string>>& states) {
+    std::map<std::pair<SceneKey, scene::ObjectId>, std::set<scene::ObjectId>> ids;
+    for (const auto& [key, state] : states)
+        if (const auto* object = state.empty() ? nullptr : find(key)) ids[{key.scene, object->parent() ? object->parent()->id() : 0}].insert(key.id);
+    Places places;
+    for (const auto& [at, those] : ids) {
+        const auto* first = find({at.first, *those.begin()});
+        const std::span<scene::Object* const> siblings = first->parent() ? first->parent()->children() : first->scene().roots();
+        for (std::size_t i = 0; i < siblings.size(); ++i)
+            if (those.contains(siblings[i]->id())) places[at].emplace_back(i, siblings[i]->id());
+    }
+    return places;
 }
 
 // Each object as its state says: those there made or changed (a parent
-// before its children), then those without one deleted.
-void World::apply_states(const std::vector<std::pair<ObjectKey, std::string>>& states) {
+// before its children), then those without one deleted, then each where it
+// was among its parent's.
+void World::apply_states(const std::vector<std::pair<ObjectKey, std::string>>& states, const Places& places) {
     auto& impl = *impl_;
     std::vector<std::pair<ObjectKey, json5::Value>> present;
     std::vector<ObjectKey> absent;
@@ -1309,6 +1369,15 @@ void World::apply_states(const std::vector<std::pair<ObjectKey, std::string>>& s
     // Objects made again: their models' lamps.
     for (const auto& [key, state] : present)
         if (auto* object = find(key)) make_lamps(key.scene, *object);
+    for (const auto& [at, order] : places) {
+        auto* s = scene(at.first);
+        auto* parent = s && at.second ? s->find(at.second) : nullptr;
+        if (!s || (at.second && !parent)) continue;
+        std::vector<std::pair<std::size_t, scene::Object*>> put;
+        for (const auto& [index, id] : order)
+            if (auto* object = s->find(id); object && object->parent() == parent) put.emplace_back(index, object);
+        if (s->arrange(parent, put)) changed(at.first);
+    }
     // The choice keeps what is there.
     std::erase_if(choice_, [&](const ObjectKey& key) { return !find(key); });
     // Whole objects back where they were: their tiles' links as they were.

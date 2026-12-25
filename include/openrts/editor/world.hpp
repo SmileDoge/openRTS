@@ -374,7 +374,13 @@ private:
     std::string step_prefix_;
     std::string refusal_;
 
-    void apply_states(const std::vector<std::pair<ObjectKey, std::string>>& states);
+    // Where a step's objects are among their parent's: the indices and the
+    // ids in their order, by the scene and the parent (0: the roots).
+    using Places = std::map<std::pair<SceneKey, scene::ObjectId>, std::vector<std::pair<std::size_t, scene::ObjectId>>>;
+    void apply_states(const std::vector<std::pair<ObjectKey, std::string>>& states, const Places& places);
+    // The open step's objects as they were before it, and as they are now.
+    [[nodiscard]] Places places_before() const;
+    [[nodiscard]] Places places_now(const std::vector<std::pair<ObjectKey, std::string>>& states);
     // An object's model's lamps as its children: made, refreshed (`keep`
     // left as they are), those no longer the model's deleted.
     void make_lamps(const SceneKey& scene, scene::Object& object, std::span<const scene::Object* const> keep = {});

@@ -843,6 +843,7 @@ void TrackObjectTools::chosen_ui() {
 void TrackObjectTools::draw_window() {
     const bool tool_on = frame_.tool == Tool::track_objects;
     const bool chosen = tool_on && last_tool_ != Tool::track_objects;
+    if (!tool_on && last_tool_ == Tool::track_objects) window_open_ = false; // its tab goes with the tool
     last_tool_ = frame_.tool;
     if (chosen) window_open_ = true;
     if (!window_open_) return;

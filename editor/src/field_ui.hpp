@@ -6,6 +6,7 @@
 // once: a value that differs among them shows "—", an edit sets it on
 // every one.
 
+#include <cstddef>
 #include <functional>
 #include <span>
 
@@ -15,6 +16,14 @@
 #include <openrts/ui/look.hpp>
 
 namespace openrts::editor {
+
+struct Bridge;
+
+// A file's path as wide as the window, and the system's dialog behind
+// "Browse..." beside it where the viewer has one (Bridge::open_files:
+// `files` says what they are, `pattern` as "*.png;*.raw"). True as
+// ImGui::InputText with `flags`, and when a file is taken there.
+bool file_field(const Bridge* bridge, const char* id, char* text, std::size_t size, const char* files, const char* pattern, ImGuiInputTextFlags flags = 0);
 
 // What comes of a prefab, and what a copy has otherwise.
 inline constexpr ImVec4 prefab_colour = ui::look::colour::accent_text;

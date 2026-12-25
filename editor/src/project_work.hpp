@@ -89,6 +89,14 @@ public:
     // Starts a build (none while one runs): every source, or `only`'s.
     void build(std::vector<project::Source> only = {}, bool rebuild = false);
     [[nodiscard]] bool building() const noexcept { return running_.load(); }
+    // Route > Pack the built route: <output>.zip in the background (a build
+    // waits for it: building() meanwhile). take_packed(): how it ended, once.
+    void pack();
+    struct Packed {
+        std::filesystem::path archive;
+        std::string error;
+    };
+    [[nodiscard]] std::optional<Packed> take_packed() { return std::exchange(packed_told_, std::nullopt); }
     // Each frame: a finished build taken in, a partial one started when
     // sources changed and settled (auto build).
     void update();
@@ -108,6 +116,9 @@ public:
     [[nodiscard]] std::optional<project::BuildReport> last_report() const;
     // What the last build says of the project's Trains/ (nothing without one).
     [[nodiscard]] project::BuiltTrains built_trains() const;
+    // A build ended and poll() has not taken its report yet: last_report()
+    // is the one before it.
+    [[nodiscard]] bool report_waits() const;
     // Grows with every build that ended; the files the last one knows to
     // have been moved outside the editor.
     [[nodiscard]] std::uint64_t builds() const noexcept { return builds_; }
@@ -168,6 +179,8 @@ private:
         std::size_t track_crossings = 0, track_crossing_items = 0, track_crossing_items_kept = 0;
     };
     std::optional<Converted> converted_;
+    std::optional<Packed> packed_, packed_told_;
+    std::atomic<bool> packing_{false};
     std::optional<std::filesystem::path> converted_now_;
     std::atomic<std::size_t> done_{0}, total_{0};
     std::atomic<std::uint64_t> files_version_{1};

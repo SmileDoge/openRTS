@@ -600,6 +600,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         model_drag_source(source);
         material_row(browser, source);
         if (!ImGui::BeginPopupContextItem()) return;
+        browser.chosen_source = source; // the menu's file is the one lit
         if (scene::prefab_file(source) && ImGui::MenuItem(tr("Open the prefab")) && browser.open_prefab) browser.open_prefab(source);
         if (browser.open_material && shared_material(source) && ImGui::MenuItem(tr("Open the material"))) browser.open_material(source);
         if (browser.open_import && foreign_model(content_path(content, source)) && ImGui::MenuItem(tr("Unit and axes..."))) browser.open_import(source);
@@ -831,6 +832,7 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
             if (ImGui::MenuItem(tr("Open the car"))) (void)browser.open_car(row.entry.path.str());
             ImGui::Separator();
         }
+        browser.chosen = static_cast<int>(&row - browser.rows.data()); // the menu's file is the one lit
         if (ImGui::MenuItem(tr("Copy the path"))) ImGui::SetClipboardText(row.entry.path.str().c_str());
         // A file on disk (not in a pack): its place shown.
         const auto origin = row.entry.directory ? std::nullopt : vfs->origin(row.entry.path);

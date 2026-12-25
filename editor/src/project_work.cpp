@@ -381,6 +381,25 @@ void ProjectWork::build(std::vector<project::Source> only, const bool rebuild) {
     });
 }
 
+void ProjectWork::pack() {
+    if (!project_ || running_) return;
+    if (thread_.joinable()) thread_.join();
+    packing_ = true;
+    running_ = true;
+    thread_ = std::jthread([this, built = output()] {
+        Packed packed{.archive = built};
+        packed.archive += ".zip";
+        try {
+            if (!project::pack_built_route(built, packed.error) && packed.error.empty()) packed.error = utf8(built);
+        } catch (const std::exception& e) {
+            packed.error = e.what();
+        }
+        const std::lock_guard lock(mutex_);
+        packed_ = std::move(packed);
+        running_ = false;
+    });
+}
+
 void ProjectWork::convert(const std::string& route, const fs::path& folder, const std::string& id, const bool with_mods,
                           const bool native_terrain) {
     if (running_ || converting_) return;
@@ -495,9 +514,23 @@ void ProjectWork::update() {
             converted_now_ = converted->folder;
         }
     }
-    std::optional<project::BuildReport> finished;
-    std::vector<project::Source> next;
+    std::vector<project::Source> next; // asked to be built while the thread was busy
     bool next_all = false;
+    std::optional<Packed> packed;
+    {
+        const std::lock_guard lock(mutex_);
+        packed = std::exchange(packed_, std::nullopt);
+    }
+    if (packed) {
+        if (thread_.joinable()) thread_.join();
+        packing_ = false;
+        say(packed->error.empty() ? trf("packed: %s", utf8(packed->archive).c_str()) : trf("packing: %s", packed->error.c_str()));
+        packed_told_ = std::move(packed);
+        const std::lock_guard lock(mutex_);
+        next = std::exchange(pending_, {});
+        next_all = std::exchange(all_pending_, false);
+    }
+    std::optional<project::BuildReport> finished;
     {
         const std::lock_guard lock(mutex_);
         finished = std::exchange(finished_, std::nullopt);
@@ -583,6 +616,7 @@ std::string ProjectWork::status() const {
         return trf("converting the route %zu / %zu", done_.load(), total);
     }
     if (!project_) return tr("build: no project");
+    if (packing_) return trf("%s: packing", project_->id.c_str());
     if (running_) {
         const auto total = total_.load();
         if (total == 0) return trf("%s: building", project_->id.c_str());
@@ -620,6 +654,11 @@ ProjectWork::SourceView ProjectWork::source(const std::string& relative) const {
 std::optional<project::BuildReport> ProjectWork::last_report() const {
     const std::lock_guard lock(mutex_);
     return report_;
+}
+
+bool ProjectWork::report_waits() const {
+    const std::lock_guard lock(mutex_);
+    return finished_.has_value();
 }
 
 std::vector<project::MovedOutside> ProjectWork::moved_outside() const {

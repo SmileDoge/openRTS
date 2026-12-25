@@ -638,10 +638,11 @@ void window_checks(const fs::path& work) {
     if (!window) return;
     const auto button = window->GetID("Move the files");
     const auto over = [&] { return ImGui::GetCurrentContext()->HoveredId == button; };
-    for (float y = window->InnerRect.Max.y - 4.0f; y > window->InnerRect.Max.y - 60.0f && !over(); y -= 4.0f) {
-        io.AddMousePosEvent(window->InnerRect.Min.x + 30.0f, y);
-        frame(2);
-    }
+    for (float y = window->InnerRect.Max.y - 4.0f; y > window->InnerRect.Max.y - 60.0f && !over(); y -= 4.0f)
+        for (float x = window->InnerRect.Max.x - 30.0f; x > window->InnerRect.Min.x && !over(); x -= 40.0f) {
+            io.AddMousePosEvent(x, y);
+            frame(2);
+        }
     check(over(), "the button is found");
     io.AddMouseButtonEvent(0, true);
     frame(2);
@@ -655,6 +656,27 @@ void window_checks(const fs::path& work) {
     check(!fs::exists(old_file) && fs::exists(new_file) && read(made->scenes() / "tiles" / "one.scene.json5").find("Old/barn.s") != std::string::npos, "moved");
     frame(2);
     check(text.empty(), "the window closed: " + text);
+    e.settle();
+    // From the keyboard alone: a name and Enter.
+    const auto key = [&](const ImGuiKey k, const bool ctrl = false) {
+        if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        io.AddKeyEvent(k, true);
+        frame(2);
+        io.AddKeyEvent(k, false);
+        if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        frame(2);
+    };
+    e.moves.ask("SHAPES/Old/barn.s", false);
+    frame(4);
+    key(ImGuiKey_A, true);
+    io.AddInputCharactersUTF8("SHAPES/Old/shed.s");
+    for (int i = 0; i < 1000 && !shows("Files that go: 1"); ++i) {
+        frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    key(ImGuiKey_Enter);
+    frame(6);
+    check(!fs::exists(new_file) && fs::exists(new_file.parent_path() / "shed.s") && text.empty(), "Enter moves it: " + text);
     e.settle();
     e.work.close();
 }

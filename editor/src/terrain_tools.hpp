@@ -98,6 +98,7 @@ public:
     void draw_in_picture(ImVec2 pos, ImVec2 size, bool hovered);
     // The Ground window (shown with the tool, or opened).
     void draw_window();
+    void open_window() { window_open_ = true; }
     // [ and ]: the radius; `picture`: the Edit picture has the keys.
     void shortcuts(bool picture);
     // Esc: a stroke dropped, a preview cancelled (true: it took the key).
@@ -183,6 +184,10 @@ public:
     // The window's mode (the brushes, adding ground, removing a tile).
     [[nodiscard]] TerrainMode mode() const noexcept { return mode_; }
     void set_mode(TerrainMode mode);
+    // The tool's line in the picture, by the mode ("": the brushes').
+    [[nodiscard]] std::string tool_line() const;
+    // Neither the camera's tile nor any beside it has ground.
+    [[nodiscard]] bool no_ground_near();
     // Whether a tile has ground: the editor's tiles as they are, else the
     // project's Terrain sources and the route's MSTS tiles.
     [[nodiscard]] bool has_ground(std::int32_t tile_x, std::int32_t tile_z);

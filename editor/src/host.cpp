@@ -380,7 +380,8 @@ struct Host::Impl {
     const void* work_window = nullptr; // the window with the keys, last frame
     ClaimedWindows claimed;            // Host::claim_windows
     bool build_after_save = false; // Ctrl+S during a build: built again after it
-    bool model_tab_seen = false;   // the viewer's Model window docked beside the Inspector
+    int model_tab_frames = 3;      // the viewer's Model window just come: the tab before it kept in front
+    ImGuiID model_tab_before = 0;
 
     void load_settings() {
         std::ifstream in(options.settings_file, std::ios::binary);
@@ -391,6 +392,7 @@ struct Host::Impl {
             if (parsed.ok() && parsed.value->is_object()) {
                 const auto& v = *parsed.value;
                 camera_speed = std::clamp(static_cast<float>(number_of(v.find("camera_speed"), 1.0)), 0.05f, 50.0f);
+                if (const auto* w = v.find("views"); w && w->is_object()) views = *w;
                 if (const double saved = number_of(v.find("ui_scale"), 0.0); saved > 0.0) ui_scale = snapped_scale(static_cast<float>(saved));
                 tool = static_cast<Tool>(std::clamp(static_cast<int>(number_of(v.find("tool"), 0)), 0, ready_tools - 1));
                 if (const auto* t = v.find("terrain")) terrain.load_settings(*t);
@@ -446,6 +448,40 @@ struct Host::Impl {
         port_text = mcp.port;
     }
 
+    // Where the Edit camera was on each route lately open: it goes there
+    // again when the route is opened next (a new track built starts the
+    // editor again).
+    json5::Value views = mcp::object_value({}); // by the route: as set_camera takes it; the last open last
+    std::string view_route;                     // the route `view_camera` was seen on ("": not yet)
+    EditCamera view_camera;
+    void keep_view() {
+        if (frame.loading || !frame.route_content || !frame.edit_camera.valid) return;
+        const std::string route(frame.route_content->route().filename());
+        if (view_route.empty() && bridge.set_camera && options.play.empty())
+            if (const auto* was = views.find(route); was && was->is_object()) (void)bridge.set_camera(*was);
+        view_route = route;
+        view_camera = frame.edit_camera;
+    }
+    [[nodiscard]] json5::Value views_now() const {
+        if (view_route.empty()) return views;
+        const auto forward = glm::normalize(-glm::vec3(glm::inverse(view_camera.view)[2]));
+        const auto& origin = view_camera.origin;
+        auto now = views;
+        std::erase_if(now.members, [&](const auto& member) { return member.first == view_route; });
+        constexpr std::size_t most = 16;
+        if (now.members.size() >= most) now.members.erase(now.members.begin(), now.members.end() - (most - 1));
+        now.members.emplace_back(view_route, mcp::object_value({
+                                                 {"tile_x", mcp::number_value(origin.tile_x)},
+                                                 {"tile_z", mcp::number_value(origin.tile_z)},
+                                                 {"x", mcp::number_value(origin.x + view_camera.eye.x)},
+                                                 {"y", mcp::number_value(origin.y + view_camera.eye.y)},
+                                                 {"z", mcp::number_value(origin.z + view_camera.eye.z)},
+                                                 {"yaw", mcp::number_value(glm::degrees(std::atan2(forward.x, forward.z)))},
+                                                 {"pitch", mcp::number_value(-glm::degrees(std::asin(std::clamp(forward.y, -1.0f, 1.0f))))},
+                                             }));
+        return now;
+    }
+
     void save_settings() const {
         std::ofstream out(options.settings_file, std::ios::binary);
         if (!out) return;
@@ -453,6 +489,7 @@ struct Host::Impl {
         out << "// The map editor's settings (openRTS, docs/editor.md). The MCP token is a password: keep it to yourself.\n"
             << "{\n"
             << "  camera_speed: " << json5::number(camera_speed, true) << ",\n"
+            << "  views: " << json5::write(views_now(), {.strict = false}) << ",\n"
             << "  ui_scale: " << json5::number(ui_scale, true) << ",\n"
             << "  tool: " << static_cast<int>(tool) << ",\n"
             << "  show: {grid: " << (show.grid ? "true" : "false") << ", tile_borders: " << (show.tile_borders ? "true" : "false")
@@ -585,11 +622,11 @@ struct Host::Impl {
                     if (project.building()) return reply(mcp::text_result("a build runs: pack once project.building is false", true));
                     std::string error;
                     if (!project::pack_built_route(project.output(), error)) {
-                        project.log.push_back(trf("packing: %s", error.c_str()));
+                        project.say(trf("packing: %s", error.c_str()));
                         return reply(mcp::text_result("not packed: " + error, true));
                     }
                     const auto archive = utf8_path(project.output()) + ".zip";
-                    project.log.push_back(trf("packed: %s.zip", utf8_path(project.output()).c_str()));
+                    project.say(trf("packed: %s", archive.c_str()));
                     reply(mcp::text_result(json5::write(mcp::object_value({{"archive", mcp::string_value(archive)}}), {.strict = true})));
                 },
         });
@@ -1503,7 +1540,7 @@ struct Host::Impl {
                 const bool ready = i < ready_tools;
                 const std::string name = std::string(tr(tool_names[i])) + (ready ? "" : tr(" (a later stage)"));
                 if (ImGui::MenuItem(name.c_str(), tool_keys[i], tool == static_cast<Tool>(i), ready)) {
-                    tool = static_cast<Tool>(i);
+                    choose_tool(static_cast<Tool>(i));
                     if (work != Work::map) go_to(Work::map); // it is the map's
                 }
             }
@@ -1514,7 +1551,7 @@ struct Host::Impl {
         if (ImGui::BeginMenu(tr("Route"))) {
             if (ImGui::MenuItem(tr("Build"), "Ctrl+B", false, project.project() && !project.building())) project.build();
             if (ImGui::MenuItem(tr("Build everything again"), nullptr, false, project.project() && !project.building())) project.build({}, true);
-            if (ImGui::MenuItem(tr("Pack the built route (.zip)"), nullptr, false, project.project() && !project.building())) pack();
+            if (ImGui::MenuItem(tr("Pack the built route (.zip)"), nullptr, false, project.project() && !project.building())) project.pack();
             ImGui::MenuItem(tr("Build when a file changes"), nullptr, &project.auto_build, project.project().has_value());
             ImGui::EndMenu();
         }
@@ -1587,7 +1624,7 @@ struct Host::Impl {
         // The track changed since the route was loaded: Play drives the
         // track loaded with it (docs/editor.md stage 4, part 6); the new
         // one once the route is built and opened again.
-        if (objects.world().track_changed() || open_after_build) {
+        if (objects.world().track_changed() || (open_after_build && objects.active())) {
             const look::ButtonLook how{.quiet = true,
                                        .enabled = !frame.session && !open_after_build && project.project().has_value(),
                                        .tone = look::Tone::warn};
@@ -1612,7 +1649,7 @@ struct Host::Impl {
                                        .key = keys ? tool_keys[i] : nullptr};
             const look::Icon icon = i < static_cast<int>(std::size(tool_icons)) ? tool_icons[i] : look::Icon::object;
             if (item(icon, label.c_str(), how, group_tools)) {
-                tool = static_cast<Tool>(i);
+                choose_tool(static_cast<Tool>(i));
                 if (tab != Tab::edit) wanted_tab = Tab::edit;
             }
         }
@@ -1733,7 +1770,7 @@ struct Host::Impl {
         }
         ImGui::End();
         ImGui::PopStyleVar();
-        if (open_after_build && !project.building()) {
+        if (open_after_build && !project.building() && !project.report_waits()) {
             open_after_build = false;
             if (const auto report = project.last_report(); report && report->ok()) open_project_route();
             else play.build_failed();
@@ -2215,6 +2252,7 @@ struct Host::Impl {
         std::string words;
         if (tool == Tool::track) words = track.status();
         else if (tool == Tool::track_objects) words = track_objects.status();
+        else if (tool == Tool::terrain) words = terrain.tool_line();
         if (words.empty() && index < std::size(tool_hints)) words = tr(tool_hints[index]);
         const float margin = look::px(10.0f);
         return look::picture_line(ImGui::GetWindowDrawList(), {at.x + margin, at.y + size.y - margin}, size.x - margin * 2.0f,
@@ -2240,7 +2278,12 @@ struct Host::Impl {
     // ended, a play session began, the wheel set the camera's speed.
     void tell_changes() {
         const bool building = project.building();
-        if (was_building && !building && project.project()) {
+        if (const auto packed = project.take_packed()) {
+            const bool ok = packed->error.empty();
+            look::toast(ok ? look::Icon::check : look::Icon::error,
+                        ok ? trf("packed: %s", utf8_path(packed->archive).c_str()) : trf("packing: %s", packed->error.c_str()),
+                        ok ? look::Tone::good : look::Tone::bad, 8.0f, "build");
+        } else if (was_building && !building && project.project()) {
             const auto report = project.last_report();
             const bool ok = report && report->ok();
             // Built, but some consist lacks a car: said, and longer.
@@ -2272,6 +2315,20 @@ struct Host::Impl {
         ImGui::PopStyleVar(2);
         picture(ImGui::IsWindowFocused(), tab);
         ImGui::End();
+    }
+
+    // A tool chosen by its button, its key or the menu. The one in use
+    // chosen again: its window to the front (opened when it was closed).
+    void choose_tool(const Tool chosen) {
+        if (chosen == tool) {
+            if (tool == Tool::terrain) wanted_window = "###editor_terrain", terrain.open_window();
+            else if (tool == Tool::track) wanted_window = "###editor_track", track.open_window();
+            else if (tool == Tool::track_objects) wanted_window = "###editor_track_objects", track_objects.open_window();
+            else if (tool == Tool::fill) wanted_window = "###editor_fill", fill.open_window();
+        } else if (chosen == Tool::terrain && terrain.mode() == TerrainMode::brushes && terrain.no_ground_near()) {
+            terrain.set_mode(TerrainMode::add_tiles); // nothing in sight to brush (a new project's route)
+        }
+        tool = chosen;
     }
 
     // --- What is not saved, before it would be lost
@@ -2320,8 +2377,14 @@ struct Host::Impl {
             }))
             return;
         std::string error;
-        if (project.create(folder, name, id, error)) save_settings();
-        else project_error = error;
+        if (!project.create(folder, name, id, error)) {
+            project_error = error;
+            return;
+        }
+        save_settings();
+        // Its empty route shown at once, to work on.
+        project.build();
+        open_after_build = true;
     }
 
     // A route just converted: its project opened and built, its route offered.
@@ -2356,12 +2419,6 @@ struct Host::Impl {
         } else {
             project_error = error;
         }
-    }
-
-    void pack() {
-        std::string error;
-        if (project::pack_built_route(project.output(), error)) project.log.push_back(trf("packed: %s.zip", utf8_path(project.output()).c_str()));
-        else project.log.push_back(trf("packing: %s", error.c_str()));
     }
 
     static std::string utf8_path(const std::filesystem::path& path) {
@@ -2700,7 +2757,7 @@ struct Host::Impl {
         if (tab != Tab::edit || !game_focused || ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyCtrl || io.KeyAlt) return;
         static constexpr ImGuiKey keys[] = {ImGuiKey_Q, ImGuiKey_W, ImGuiKey_E, ImGuiKey_R, ImGuiKey_T, ImGuiKey_Y, ImGuiKey_U, ImGuiKey_I};
         for (int i = 0; i < ready_tools; ++i)
-            if (ImGui::IsKeyPressed(keys[i], false)) tool = static_cast<Tool>(i), work = Work::map;
+            if (ImGui::IsKeyPressed(keys[i], false)) choose_tool(static_cast<Tool>(i)), work = Work::map;
         if (!f_taken && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
             if (objects.active()) objects.focus();
             else if (!frame.selection.empty()) commands.focus = true;
@@ -2846,6 +2903,7 @@ void Host::begin_frame(const FrameState& state) {
     // again for the game's windows drawn after (ui/look.hpp).
     const look::Scope editor_look;
     impl.frame = state;
+    impl.keep_view();
     impl.objects.update({.frame = &impl.frame,
                          .bridge = &impl.bridge,
                          .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -3068,12 +3126,19 @@ void Host::end_frame(const core::Vfs* vfs) {
     if (impl.objects.active() && !ImGui::FindWindowByName("###inspector_model") && !ImGui::FindWindowSettingsByID(ImHashStr("###inspector_model")))
         if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockId)
             ImGui::DockBuilderDockWindow("###inspector_model", inspector->DockId);
-    // Its tab, new in the Inspector's tab bar, took the front: the
-    // Inspector's put back there, once.
-    if (auto* model = ImGui::FindWindowByName("###inspector_model"); !impl.model_tab_seen && model && model->DockNode && model->DockNode->TabBar) {
-        impl.model_tab_seen = true;
-        if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockNode == model->DockNode)
-            model->DockNode->TabBar->NextSelectedTabId = inspector->TabId;
+    // Its tab, each time it comes (a project opened), would take the front of
+    // the tab bar it is in: the tab that was there is put back.
+    if (auto* model = ImGui::FindWindowByName("###inspector_model"); !model || !model->WasActive) {
+        impl.model_tab_frames = 3;
+        if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockNode && inspector->DockNode->TabBar)
+            impl.model_tab_before = inspector->DockNode->TabBar->SelectedTabId;
+    } else if (impl.model_tab_frames > 0 && model->DockNode && model->DockNode->TabBar) {
+        --impl.model_tab_frames;
+        auto& bar = *model->DockNode->TabBar;
+        if (const auto* before = ImGui::TabBarFindTabByID(&bar, impl.model_tab_before); before && before->Window && before->Window != model) {
+            bar.NextSelectedTabId = before->ID;
+            if (ImGui::GetCurrentContext()->NavWindow == model) ImGui::FocusWindow(before->Window);
+        }
     }
     if (impl.assets_open) {
         ui::dockable_next_window();

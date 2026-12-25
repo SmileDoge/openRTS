@@ -1,5 +1,7 @@
 #include "consist_window.hpp"
 
+#include "field_ui.hpp"
+
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/editor/car_data.hpp>
@@ -672,8 +674,9 @@ void ConsistWindow::dialogs() {
         new_open_ = false;
     }
     if (look::begin_dialog((std::string(tr("New consist")) + "###consist_new").c_str(), 448.0f)) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool enter = text_field(tr("The consist's name"), "##new_name", new_name_, sizeof new_name_, ImGuiInputTextFlags_EnterReturnsTrue);
-        const auto choice = look::dialog_buttons(tr("Create"), tr("Cancel"), new_name_[0] != '\0', false);
+        const auto choice = look::dialog_buttons(tr("Create"), tr("Cancel"), new_name_[0] != '\0');
         const bool create = choice == Choice::ok || (enter && new_name_[0] != '\0');
         const bool cancel = choice == Choice::cancel;
         if (create || cancel) ImGui::CloseCurrentPopup();
@@ -693,11 +696,12 @@ void ConsistWindow::dialogs() {
         if (inserting_) ui::wrapped_text(tr("Its cars go behind the chosen one."));
         open_game = consists_list(ImGui::GetFrameHeightWithSpacing() * 3.0f + ImGui::GetTextLineHeightWithSpacing() * 1.5f,
                                   inserting_ ? tr("Insert the chosen consist") : tr("Open the chosen consist"));
-        const bool enter = text_field(tr("Or a .con file on the disk (its full path)"), "##open_path", open_path_, sizeof open_path_, ImGuiInputTextFlags_EnterReturnsTrue);
+        ui::wrapped_text(tr("Or a .con file on the disk (its full path)"));
+        const bool enter = file_field(frame_.bridge, "##open_path", open_path_, sizeof open_path_, tr("Consists"), "*.con", ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::BeginDisabled(open_path_[0] == '\0');
         if (look::button(look::Icon::none, inserting_ ? tr("Insert the file") : tr("Open the file")) || (enter && open_path_[0] != '\0')) open_file = open_path_;
         ImGui::EndDisabled();
-        const bool cancel = row_button(look::Icon::none, tr("Cancel"));
+        const bool cancel = row_button(look::Icon::none, tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         if (cancel || !open_game.empty() || !open_file.empty()) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         const auto behind = model_.selection().empty() ? model_.cars().size() : model_.selection().back() + 1;
@@ -716,10 +720,11 @@ void ConsistWindow::dialogs() {
         save_open_ = false;
     }
     if (look::begin_dialog((std::string(tr("Save the consist as")) + "###consist_save").c_str(), 704.0f)) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool enter = text_field(tr("The file (its full path)"), "##save_path", save_path_, sizeof save_path_, ImGuiInputTextFlags_EnterReturnsTrue);
         ui::wrapped_hint(tr("Never inside the game's folder: its files are only read."));
         if (message_error_ && !message_.empty()) look::note(look::Icon::error, message_.c_str(), look::Tone::bad);
-        const auto choice = look::dialog_buttons(tr("Save the consist"), tr("Cancel"), save_path_[0] != '\0', false);
+        const auto choice = look::dialog_buttons(tr("Save the consist"), tr("Cancel"), save_path_[0] != '\0');
         const bool save = choice == Choice::ok || (enter && save_path_[0] != '\0');
         const bool cancel = choice == Choice::cancel;
         const bool saved = save && save_to(core::utf8_path(save_path_)).empty();
@@ -738,7 +743,7 @@ void ConsistWindow::dialogs() {
     }
     if (look::begin_dialog((std::string(tr("Unsaved changes")) + "###consist_confirm").c_str(), 640.0f)) {
         ui::wrapped_text(tr("The consist has changes that are not saved. Save them first?"));
-        const auto choice = look::dialog_buttons(tr("Save and go on"), tr("Back to the consist"), true, false, tr("Go on without saving"));
+        const auto choice = look::dialog_buttons(tr("Save and go on"), tr("Back to the consist"), true, true, tr("Go on without saving"));
         const bool save = choice == Choice::ok, go = choice == Choice::other, cancel = choice == Choice::cancel;
         if (save || go || cancel) ImGui::CloseCurrentPopup();
         look::end_dialog();

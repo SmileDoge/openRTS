@@ -227,6 +227,45 @@ int main() {
     world.undo().undo();
     check(world.find(*a) && world.find(*a)->get<scene::Model>(), "undone: back with its model");
 
+    // The order among the parent's too: a group made of some, some
+    // deleted, one moved in the hierarchy, undone and done again.
+    {
+        std::vector<editor::ObjectKey> row;
+        for (int i = 0; i < 6; ++i)
+            if (const auto made_one = world.create_model("SHAPES/a.s", {.tile_x = 5, .tile_z = 5, .position = {10.0 * i, 0.0, 0.0}}, std::to_string(i), error))
+                row.push_back(*made_one);
+        check(row.size() == 6, "a row of six: " + error);
+        const auto order = [&] {
+            std::string names;
+            for (const auto& key : row)
+                if (const auto* any = world.find(key)) {
+                    for (const auto* root : any->scene().roots()) names += root->name + (root->children().empty() ? "" : "(" + std::to_string(root->children().size()) + ")") + " ";
+                    break;
+                }
+            return names;
+        };
+        const auto both_ways = [&](const std::string& what) {
+            const auto done = order();
+            world.undo().undo();
+            check(order() == "0 1 2 3 4 5 ", what + ", undone: " + order());
+            world.undo().redo();
+            check(order() == done, what + ", done again: " + order() + "for " + done);
+            world.undo().undo();
+            check(order() == "0 1 2 3 4 5 ", what + ", undone again: " + order());
+        };
+        check(order() == "0 1 2 3 4 5 ", "in the order they were made: " + order());
+        check(world.group(std::vector{row[0], row[1], row[3]}, "G").has_value(), "three of them a group");
+        both_ways("a group");
+        world.destroy(std::vector{row[4], row[1], row[2]});
+        both_ways("three deleted");
+        check(world.set_parent(row[4], std::nullopt, 1), "one put second");
+        both_ways("one moved up");
+        check(world.set_parent(row[0], row[5], 0), "one under another");
+        both_ways("one under another");
+        for (std::size_t i = 0; i < row.size(); ++i) world.undo().undo();
+        (void)world.take_changes();
+    }
+
     // Saved: the changed scenes written, read back by the next World.
     check(!world.unsaved().empty(), "unsaved scenes");
     check(world.save(error), "saved: " + error);

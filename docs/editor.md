@@ -392,6 +392,10 @@ took one click takes two; the keys, the commands and MCP's names stay.
   the editor's end asks about them. A material changed and not saved is
   kept while another model is chosen. A recent project that is not there
   any more: the Open dialog says so.
+- **A tool and its window go together:** choosing Terrain, Track
+  objects or Fill opens its window, another tool closes it (Terrain's
+  stays while a height map is set up there; the Track window stays). The
+  chosen tool pressed again brings its window to the front.
 - **Over the Edit picture**: a compass in the top right corner (its top
   is where the camera looks, the red mark on its rim is north, the
   number is the course from north); the
@@ -639,6 +643,8 @@ there are now (`ModelLibrary::notify_changes`, the material maps).
 - A build writes `<installation>/ROUTES_OPENRTS/<id>/`, which
   `core::mount_installation` mounts as `ROUTES/<id>`.
 - "Pack" makes `<id>.zip` with `openrts-pack`; it is mounted as well.
+  In the editor it runs beside the work; a message over the picture
+  tells the archive, or why there is none.
 - Mods override such a route as they do any other.
 - The id must not be the name of a folder in `ROUTES/`.
 
@@ -1064,7 +1070,8 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
 - **Undo**, `editor::UndoStack` (`editor/undo.*`): a step is its two ways
   and its size; the limit is 256 MB, the oldest steps go first. The
   world's steps keep each object's JSON5 before and after (`touch`,
-  `changed`, `commit`), so making, changing and deleting undo alike; edits
+  `changed`, `commit`), so making, changing and deleting undo alike, the
+  objects' order in their scene too: the file is the same again; edits
   merge while an ImGui item is active. In the editor the F12 inspector's
   lamp editor puts its steps on the same stack ("Change the lamps"; its
   Undo/Redo buttons name the shared stack's steps).
@@ -1254,7 +1261,8 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
       before this, or its route scene deleted), and drops it once a source
       does.
 
-    The empty route opens, and its objects can be edited.
+    The empty route opens, and its objects can be edited. "New project"
+    builds it and opens it by itself: nothing else to press.
   - The Log sorts its lines into kinds by their first words: other
     messages, content loading, graphics, project and building, network,
     performance (`perf`). Each has a tick with its count; performance is
@@ -2724,7 +2732,8 @@ scene):**
 - **The session:** Play drives the track network the route was opened
   with. When the track scene changed, the toolbar shows "Play drives the
   track loaded; the new one: save, build, open again": a click saves,
-  builds and opens the route again (the editor starts again on it, its
+  builds and opens the route again (the editor starts again on it, the
+  camera where it was on that route, its
   windows kept). Building the network again inside a running session is
   left (every track view holds the network).
 - **Problems:** a new kind "The build's notes" (warnings): the track
@@ -4301,8 +4310,8 @@ Still planned:
 
 **Built 2026-12-25, part 2 (a row of objects):**
 
-- **The Fill window's "Row":** one model (dragged in, or the chosen
-  object's) repeated every "Step" metres along the track or along a line
+- **The Fill window's "Row":** one model or prefab (dragged in, or the
+  chosen object's) repeated every "Step" metres along the track or along a line
   drawn on the ground: poles, fences, masts. "Offset" from the track's
   axis or the line, the side (left, right, both); under "More": turned
   along the run (on by default; those on the left are turned round, so
@@ -4321,7 +4330,7 @@ Still planned:
   the count and the run's length in the window. "Place" (Enter in the
   picture) makes them, "Start over" (Esc) drops the row.
 - **Placed,** they are plain objects of their tiles' scenes with the
-  model, each on the ground under it (at the track's height where there
+  model (a prefab's row: its copies), each on the ground under it (at the track's height where there
   is no ground), all of them one step of the undo and chosen. They are
   not a generator: each can be moved or deleted afterwards. A row has
   5,000 objects at most.

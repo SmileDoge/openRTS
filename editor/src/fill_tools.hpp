@@ -104,6 +104,7 @@ private:
     [[nodiscard]] std::optional<double> ground(const RoutePoint& point) const;
     // The chosen object's model when the mix (or the row) has none of it.
     [[nodiscard]] std::optional<std::string> chosen_model() const;
+    [[nodiscard]] std::optional<std::string> chosen_prefab() const; // the file of the chosen copy's
     void model_picture_at(const std::string& file, float size, ImU32 strip);
     void add_model(const std::string& file);
     [[nodiscard]] std::string model_picture(const std::string& file) const;

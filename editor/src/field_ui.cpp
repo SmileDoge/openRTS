@@ -1,5 +1,6 @@
 #include "field_ui.hpp"
 
+#include <openrts/editor/host.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -363,6 +365,26 @@ bool edit_members(const reflect::TypeInfo& type, const std::span<void* const> ob
     ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
     const bool changed = edit_structure(type, objects, options, 0);
     ImGui::EndTable();
+    return changed;
+}
+
+bool file_field(const Bridge* bridge, const char* id, char* text, const std::size_t size, const char* files, const char* pattern, const ImGuiInputTextFlags flags) {
+    const bool can_browse = bridge && bridge->open_files;
+    const char* browse = tr("Browse...");
+    const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float button = can_browse ? look::button_width(look::Icon::folder, browse) + gap : 0.0f;
+    ImGui::SetNextItemWidth((std::max)(ImGui::GetContentRegionAvail().x - button, look::px(80.0f)));
+    bool changed = ImGui::InputText(id, text, size, flags);
+    if (!can_browse) return changed;
+    ImGui::SameLine(0.0f, gap);
+    ImGui::PushID(id);
+    if (look::button(look::Icon::folder, browse))
+        if (const auto chosen = bridge->open_files(files, pattern); !chosen.empty()) {
+            const auto path = chosen.front().u8string();
+            std::snprintf(text, size, "%s", reinterpret_cast<const char*>(path.c_str()));
+            changed = true;
+        }
+    ImGui::PopID();
     return changed;
 }
 

@@ -1,4 +1,6 @@
 #include "terrain_tools.hpp"
+
+#include "field_ui.hpp"
 #include "terrain_geodata.hpp"
 
 #include <openrts/assets/height_field.hpp>
@@ -736,6 +738,26 @@ bool TerrainTools::has_ground(const std::int32_t tile_x, const std::int32_t tile
     }
     files_ground_[key] = ground;
     return ground;
+}
+
+bool TerrainTools::no_ground_near() {
+    if (!frame_.world || !frame_.world->active() || !frame_.frame || !frame_.frame->edit_camera.valid) return false;
+    const auto& camera = frame_.frame->edit_camera;
+    const glm::dvec3 eye = glm::dvec3{camera.origin.tile_x * tile_size + camera.origin.x, 0.0, camera.origin.tile_z * tile_size + camera.origin.z}
+                           + glm::dvec3(glm::vec3(glm::inverse(camera.view)[3]));
+    const auto [x, z] = tile_of(eye.x, eye.z);
+    for (int dx = -1; dx <= 1; ++dx)
+        for (int dz = -1; dz <= 1; ++dz)
+            if (has_ground(x + dx, z + dz)) return false;
+    return true;
+}
+
+std::string TerrainTools::tool_line() const {
+    if (!frame_.world || !frame_.world->active()) return {};
+    if (mode_ == TerrainMode::add_tiles) return tr("A click on an empty square makes ground there, a drag on several");
+    if (mode_ == TerrainMode::remove_tiles) return tr("A click removes a tile with nothing on it");
+    if (mode_ == TerrainMode::geodata) return tr("A click or a drag marks the tiles the relief is for");
+    return {};
 }
 
 void TerrainTools::set_mode(const TerrainMode mode) {
@@ -1663,7 +1685,7 @@ void TerrainTools::import_ui() {
     auto& u = *ui_;
     auto& s = u.settings;
     row_label(tr("File (a path, or in the project)"));
-    ImGui::InputText("##terrain_import_file", u.file, sizeof u.file);
+    (void)file_field(frame_.bridge, "##terrain_import_file", u.file, sizeof u.file, tr("Height map"), "*.png;*.raw;*.r16");
     {
         const std::string name(u.file);
         auto lower = name;
@@ -1724,7 +1746,7 @@ void TerrainTools::import_ui() {
     }
     if (s.blend == HeightmapBlend::mask) {
         row_label(tr("Mask (a grey PNG lying as the image: white taken, black kept)"));
-        ImGui::InputText("##terrain_import_mask", u.mask, sizeof u.mask);
+        (void)file_field(frame_.bridge, "##terrain_import_mask", u.mask, sizeof u.mask, tr("Mask"), "*.png");
     }
     double_row(tr("Fading in from its edges over, m"), "##terrain_import_feather", s.feather, 1.0, "%.1f");
     s.feather = (std::max)(s.feather, 0.0);
@@ -1777,8 +1799,11 @@ std::string TerrainTools::import_cost() const {
 void TerrainTools::draw_window() {
     const bool tool_on = frame_.tool == Tool::terrain;
     const bool chosen = tool_on && last_tool_ != Tool::terrain;
+    const bool left = !tool_on && last_tool_ == Tool::terrain;
     last_tool_ = frame_.tool;
     if (chosen) window_open_ = true;
+    // Its tab goes with the tool (a heightmap's preview is applied there).
+    if (left && !import_) window_open_ = false;
     draw_geodata_map();
     if (!window_open_) return;
     ui::dockable_next_window();

@@ -111,8 +111,8 @@ using RowGround = std::function<std::optional<double>(const RoutePoint&)>;
 // is no ground), its corners mitred where the row runs aside of it.
 [[nodiscard]] RowPlan row_along_line(std::span<const glm::dvec3> points, const RowSettings& settings, const RowGround& ground);
 
-// The plan's objects made (World::create_model each) and chosen: one step
-// named `name`. None made: why in `error`.
+// The plan's objects made (World::create_model each, a prefab's file:
+// create_prefab_copy) and chosen: one step named `name`. None made: why in `error`.
 std::vector<ObjectKey> place_row(World& world, const RowPlan& plan, const RowSettings& settings, const std::string& name, std::string& error);
 
 } // namespace openrts::editor

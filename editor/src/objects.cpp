@@ -785,17 +785,20 @@ void ObjectsEditor::draw_windows(const bool tree, const bool properties) {
         auto& undo = world_.undo();
         const auto unsaved = world_.unsaved().size();
         const auto lamps = world_.unsaved_models().size();
-        const std::string save_label = unsaved && lamps ? trf("Save %zu scenes and the lamps of %zu models (Ctrl+S)", unsaved, lamps)
+        const auto tiles = also_unsaved_ ? also_unsaved_() : 0; // the ground, the trees
+        const bool any = unsaved + lamps + tiles > 0;
+        const std::string save_label = any && tiles     ? std::string(tr("Save (Ctrl+S)"))
+                                     : unsaved && lamps ? trf("Save %zu scenes and the lamps of %zu models (Ctrl+S)", unsaved, lamps)
                                      : unsaved          ? trf("Save %zu scenes (Ctrl+S)", unsaved)
                                      : lamps            ? trf("Save the lamps of %zu models (Ctrl+S)", lamps)
                                                         : std::string(tr("Saved"));
         // Save at the left (lit while something is not saved), Undo and
         // Redo at the right; a row lower when the window is narrow. The
         // steps' names are in the Edit menu.
-        const look::ButtonLook save_look{.primary = unsaved + lamps > 0, .quiet = unsaved + lamps == 0, .enabled = unsaved + lamps > 0};
+        const look::ButtonLook save_look{.primary = any, .quiet = !any, .enabled = any};
         const look::ButtonLook undo_look{.quiet = true, .enabled = undo.can_undo() && !world_.stepping()};
         const look::ButtonLook redo_look{.quiet = true, .enabled = undo.can_redo() && !world_.stepping()};
-        const look::Icon save_icon = unsaved + lamps > 0 ? look::Icon::save : look::Icon::check;
+        const look::Icon save_icon = any ? look::Icon::save : look::Icon::check;
         static look::Flow bar; // the windows are drawn on one thread
         const auto bar_items = [&] {
             if (bar.item(look::button_width(save_icon, save_label.c_str(), save_look), 0) && look::button(save_icon, save_label.c_str(), save_look)) {

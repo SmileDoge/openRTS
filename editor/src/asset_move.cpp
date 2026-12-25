@@ -424,7 +424,8 @@ struct FootNote {
     std::optional<ImVec4> colour; // none: a quiet one
     [[nodiscard]] float room() const {
         const float wrap = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-        return ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap).y + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
+        // The buttons under it are ui::look::dialog_buttons' (a little gap first).
+        return ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap).y + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 4.0f;
     }
     void draw() const {
         ImGui::PushStyleColor(ImGuiCol_Text, colour ? *colour : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -535,16 +536,14 @@ void AssetMoves::draw() {
     ImGui::EndChild();
     note.draw();
     const bool ready = current && d.preview->plan.ok() && busy.empty();
-    ImGui::BeginDisabled(!ready || d.moving > 0);
-    if (ui::look::button(ui::look::Icon::none, tr("Move the files"), {.primary = true})) d.moving = frames_told;
+    const auto choice = ui::look::dialog_buttons(tr("Move the files"), tr("Cancel"), ready && d.moving == 0);
+    if (choice == ui::look::DialogChoice::ok) d.moving = frames_told;
     else if (d.moving > 0 && --d.moving == 0 && ready) {
         std::optional<project::MovePlan> now;
         if (apply(d.request, d.preview->plan, d.error, &now)) d.open = false;
         else if (now) d.preview = with_unsaved(std::move(*now));
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ui::look::button(ui::look::Icon::none, tr("Cancel"))) d.open = false;
+    if (choice == ui::look::DialogChoice::cancel) d.open = false;
     if (!d.open) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
@@ -613,24 +612,20 @@ void AssetMoves::draw_offers() {
     ImGui::EndChild();
     note.draw();
     const bool ready = offers_preview_ && offers_preview_->plan.ok() && busy.empty();
-    ImGui::BeginDisabled(!ready || offers_moving_ > 0);
-    if (ui::look::button(ui::look::Icon::none, tr("Fix the references"), {.primary = true})) offers_moving_ = frames_told;
+    const auto choice = ui::look::dialog_buttons(tr("Fix the references"), tr("Close"), ready && offers_moving_ == 0, true,
+                                                 busy.empty() ? tr("Do not offer these again") : nullptr);
+    if (choice == ui::look::DialogChoice::ok) offers_moving_ = frames_told;
     else if (offers_moving_ > 0 && --offers_moving_ == 0 && ready) {
         std::optional<project::MovePlan> now;
         if (apply(offers_request_, offers_preview_->plan, offers_error_, &now)) offers_open_ = false;
         else if (now) offers_preview_ = with_unsaved(std::move(*now));
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!busy.empty());
-    if (ui::look::button(ui::look::Icon::none, tr("Do not offer these again"))) {
+    if (choice == ui::look::DialogChoice::other) {
         std::vector<std::string> files;
         for (const auto& o : offers_) files.push_back(o.from);
         if (frame_.work->forget_moved(files)) offers_open_ = false;
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ui::look::button(ui::look::Icon::none, tr("Close"))) offers_open_ = false;
+    if (choice == ui::look::DialogChoice::cancel) offers_open_ = false;
     if (!offers_open_) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
