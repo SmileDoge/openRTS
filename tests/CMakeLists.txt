@@ -342,6 +342,13 @@ if(OPENRTS_ENABLE_WGPU)
     openrts_copy_wgpu_runtime(openrts_sky_light_round_test)
     add_test(NAME openrts.sky_light_round COMMAND openrts_sky_light_round_test)
 
+    # A lamp's cone test (rts_light_shapes.hpp): no point the light's shape lights is left out.
+    add_executable(openrts_light_cone_test light_cone_test.cpp)
+    openrts_configure_target(openrts_light_cone_test)
+    target_link_libraries(openrts_light_cone_test PRIVATE openrts_renderer)
+    openrts_copy_wgpu_runtime(openrts_light_cone_test)
+    add_test(NAME openrts.light_cone COMMAND openrts_light_cone_test)
+
     # Every scene shader builds into its pipelines (models, terrain, tone pass).
     add_executable(openrts_shader_compile_test shader_compile_test.cpp)
     openrts_configure_target(openrts_shader_compile_test)

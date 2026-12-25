@@ -557,6 +557,23 @@ with eight trains (56 lights) the main pass went from 5.8 to 3.6 ms
 (RTX 4070 Ti SUPER, 1440p, MSAA 4x), 110 to 159 fps; Novokuznetsk's works
 at night 7.9 to 4.9 ms. The pictures are the same (at most 1/255 apart).
 
+Of the lamps a cluster keeps most still miss a given point: at night at
+Novokuznetsk a pixel tried 16 lamps and 3 lit it. Since 2026-12-25 a lamp
+whose cone misses the point is left out before the rest of its record (192
+bytes) is read (`light_misses`, common/light_shapes.wgsl): the point's place
+along the lamp's axis and off it against the cone's opening and reach, two
+numbers `light_cone_test` (renderer/src/rts_light_shapes.hpp) puts into the
+record's padding. It is a little wider than the cone, so no lit point is
+lost (the test `openrts.light_cone` tries points all round lamps of every
+shape). A lamp the two numbers do not tell of (a sphere, a box, a row of
+lamps, a cone starting as a disc, a scaled one, one 8 km from the scene's
+origin) goes without the test. The main pass (RTX 4070 Ti
+SUPER, MSAA 4x; both ways in turn, a second each, 13 to 23 turns a run):
+at night at Novokuznetsk 3.6 to 2.6 ms (1440p, high) and 1.3 to 1.1 ms
+(1080p, low), at Kievskij_hod's Москва-Пасс. 4.1 to 3.3 ms (1440p, high),
+at noon the same. The pictures are the same (at night at most 2/255 apart,
+as two frames of one run are).
+
 «Фонарей на точку, самые яркие» (`lamps_per_cluster`, 4..64; `--effects
 ...,lamps<n>`): the lights a cluster keeps (2026-12-04). Until then it kept
 the 64 nearest to the eye, and Kievskij_hod's Москва-Пасс., lit by 125

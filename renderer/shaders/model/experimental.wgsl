@@ -570,6 +570,8 @@ fn shade_model(input: VertexOut) -> vec4<f32> {
             let first = cluster * effects.clusters.w;
             for (var i = 0u; i < count; i = i + 1u) {
                 let index = cluster_lights[first + i];
+                if (light_misses(scene_lights[index].position, scene_lights[index].opening, scene_lights[index].direction,
+                                 scene_lights[index].ahead, input.world.xyz)) { continue; }
                 // Outside the room the eye is in and shadowless: not in it.
                 if (in_room && lamp_outside_room(scene_lights[index]) && !effects_lamp_has_shadow(index, input.clip)) { continue; }
                 let light = lamp_light(scene_lights[index], input.world, n, physical);
