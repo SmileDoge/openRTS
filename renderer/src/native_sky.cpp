@@ -246,6 +246,7 @@ glm::vec3 atmosphere_radiance(const float altitude, const glm::vec3& view_direct
 #ifdef OPENRTS_HAS_WGPU
 #include <openrts/renderer/depth.hpp>
 #include "shader_code.hpp"
+#include "shader_loops.hpp"
 
 namespace openrts::renderer {
 namespace {
@@ -773,7 +774,7 @@ NativeSky::NativeSky(const WGPUDevice device, const WGPUTextureFormat target_for
 
     const WGPUShaderSourceWGSL source{.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = wgsl_name(detail::shader_code("sky/native_sky"))};
     const WGPUShaderModuleDescriptor module_descriptor{.nextInChain = &source.chain};
-    const auto shader = wgpuDeviceCreateShaderModule(device, &module_descriptor);
+    const auto shader = detail::create_own_shader_module(device, &module_descriptor);
 
     // The table: one triangle over it, no depth, single sample. For the
     // Earth's air and for another (fine_air: the player's Atmosphere).

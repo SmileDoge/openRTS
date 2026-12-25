@@ -335,6 +335,14 @@ if(OPENRTS_ENABLE_WGPU)
     openrts_copy_wgpu_runtime(openrts_auto_exposure_test)
     add_test(NAME openrts.auto_exposure COMMAND openrts_auto_exposure_test)
 
+    # Every loop of the shaders has a constant over it (their modules go without wgpu's count).
+    add_executable(openrts_shader_loops_test shader_loops_test.cpp)
+    openrts_configure_target(openrts_shader_loops_test)
+    target_compile_definitions(openrts_shader_loops_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    target_link_libraries(openrts_shader_loops_test PRIVATE openrts_renderer)
+    openrts_copy_wgpu_runtime(openrts_shader_loops_test)
+    add_test(NAME openrts.shader_loops COMMAND openrts_shader_loops_test)
+
     # The sky's light over its round of six frames: what a whole one makes.
     add_executable(openrts_sky_light_round_test sky_light_round_test.cpp)
     openrts_configure_target(openrts_sky_light_round_test)

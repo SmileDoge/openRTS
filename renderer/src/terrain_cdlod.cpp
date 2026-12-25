@@ -267,6 +267,7 @@ glm::vec3 cdlod_vertex(const CdlodHeights& heights, const CdlodArea& area, const
 #include <openrts/ui/text.hpp>
 
 #include "shader_code.hpp"
+#include "shader_loops.hpp"
 
 namespace openrts::renderer::detail {
 
@@ -960,7 +961,7 @@ namespace {
 [[nodiscard]] WGPUShaderModule make_module(const WGPUDevice device, const std::string& code, const char* label) {
     const WGPUShaderSourceWGSL source{.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = {.data = code.data(), .length = code.size()}};
     const WGPUShaderModuleDescriptor descriptor{.nextInChain = &source.chain, .label = name_of(label)};
-    return wgpuDeviceCreateShaderModule(device, &descriptor);
+    return detail::create_own_shader_module(device, &descriptor);
 }
 
 constexpr WGPUVertexAttribute grid_attribute{.format = WGPUVertexFormat_Float32x2, .offset = 0, .shaderLocation = 0};

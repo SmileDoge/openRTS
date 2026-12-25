@@ -96,6 +96,7 @@ glm::vec2 split_sum_brdf(const float n_dot_v_in, const float roughness_in, const
 #include <openrts/renderer/depth.hpp>
 #include <openrts/renderer/gpu_pass_timer.hpp>
 #include "shader_code.hpp"
+#include "shader_loops.hpp"
 
 namespace openrts::renderer {
 namespace {
@@ -356,7 +357,7 @@ SkyLight::SkyLight(const WGPUDevice device) : impl_(std::make_unique<Impl>()) {
     if (!experimental_path_possible()) return;
     const WGPUShaderSourceWGSL source{.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = text(detail::shader_code("sky/sky_light"))};
     const WGPUShaderModuleDescriptor shader{.nextInChain = &source.chain};
-    impl.shader = wgpuDeviceCreateShaderModule(device, &shader);
+    impl.shader = detail::create_own_shader_module(device, &shader);
     impl.sh_layout = make_layout(device, {uniform_entry(), cube_entry(1), sampler_entry(), light_entry()});
     impl.source_layout = make_layout(device, {uniform_entry(), cube_entry(1), sampler_entry(), light_entry(), target_entry()});
     impl.down_layout = make_layout(device, {target_entry(), source_mip_entry()});

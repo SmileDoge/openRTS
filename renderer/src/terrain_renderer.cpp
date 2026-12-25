@@ -478,6 +478,7 @@ std::optional<core::VirtualPath> resolve_terrain_texture(const core::Vfs& vfs,
 
 #include "rts_light_shapes.hpp"
 #include "shader_code.hpp"
+#include "shader_loops.hpp"
 #include "terrain_cdlod.hpp"
 #include "terrain_grass.hpp"
 
@@ -1820,7 +1821,7 @@ TerrainRenderer::TerrainRenderer(const WGPUDevice device,
         .code = {.data = shader_code.data(), .length = shader_code.size()},
     };
     const WGPUShaderModuleDescriptor shader_descriptor{.nextInChain = &source.chain};
-    const auto shader = wgpuDeviceCreateShaderModule(device, &shader_descriptor);
+    const auto shader = detail::create_own_shader_module(device, &shader_descriptor);
     impl_->effects_layout = create_scene_effects_layout(device);
     const std::array<WGPUBindGroupLayout, 3> layouts{impl_->material_layout, impl_->frame_layout, impl_->effects_layout};
     const WGPUPipelineLayoutDescriptor layout_descriptor{
@@ -1851,7 +1852,7 @@ TerrainRenderer::TerrainRenderer(const WGPUDevice device,
             .code = {.data = water_code.data(), .length = water_code.size()},
         };
         const WGPUShaderModuleDescriptor water_descriptor{.nextInChain = &water_source.chain};
-        const auto water_shader = wgpuDeviceCreateShaderModule(device, &water_descriptor);
+        const auto water_shader = detail::create_own_shader_module(device, &water_descriptor);
         impl_->surface_layout = create_water_surface_layout(device);
         const std::array<WGPUBindGroupLayout, 3> water_layouts{impl_->surface_layout, impl_->frame_layout, impl_->effects_layout};
         const WGPUPipelineLayoutDescriptor water_layout_descriptor{

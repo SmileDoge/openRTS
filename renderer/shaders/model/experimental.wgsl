@@ -566,7 +566,7 @@ fn shade_model(input: VertexOut) -> vec4<f32> {
         if (effects.flags.x != 0u) {
             // Every lamp of the fragment's cluster (SceneEffects).
             let cluster = effects_cluster(input.clip, input.world.xyz);
-            let count = min(cluster_counts[cluster], effects.clusters.w);
+            let count = min(min(cluster_counts[cluster], effects.clusters.w), 64u);
             let first = cluster * effects.clusters.w;
             for (var i = 0u; i < count; i = i + 1u) {
                 let index = cluster_lights[first + i];

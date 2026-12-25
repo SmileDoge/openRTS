@@ -48,7 +48,8 @@ add_library(openrts_renderer STATIC
     src/terrain_renderer.cpp
     src/terrain_grass.cpp
     src/thin_wires.cpp
-    src/shader_code.cpp)
+    src/shader_code.cpp
+    src/shader_loops.cpp)
 openrts_configure_target(openrts_renderer)
 
 # The WGSL under shaders/ built into the program (src/shader_code.hpp):

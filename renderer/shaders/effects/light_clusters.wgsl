@@ -70,7 +70,7 @@ fn assign(@builtin(global_invocation_id) id: vec3<u32>) {
     var count = 0u;
     let cap = min(grid.w, 64u);
     let base = cluster * grid.w;
-    for (var i = 0u; i < effects.flags.w; i = i + 1u) {
+    for (var i = 0u; i < min(effects.flags.w, 512u); i = i + 1u) {
         let s = spheres[4u * i];
         let closest = clamp(s.xyz, lo, hi);
         let d = closest - s.xyz;
@@ -91,7 +91,7 @@ fn assign(@builtin(global_invocation_id) id: vec3<u32>) {
         if (count == cap && weight <= kept_weight[cap - 1u]) { continue; }
         // In by its weight; full, the dimmest gives way.
         var k = select(count, cap - 1u, count == cap);
-        loop {
+        for (var moved = 0u; moved < 64u; moved = moved + 1u) {
             if (k == 0u || kept_weight[k - 1u] >= weight) { break; }
             kept_light[k] = kept_light[k - 1u];
             kept_weight[k] = kept_weight[k - 1u];
@@ -101,6 +101,6 @@ fn assign(@builtin(global_invocation_id) id: vec3<u32>) {
         kept_weight[k] = weight;
         if (count < cap) { count = count + 1u; }
     }
-    for (var k = 0u; k < count; k = k + 1u) { indices[base + k] = kept_light[k]; }
+    for (var k = 0u; k < min(count, 64u); k = k + 1u) { indices[base + k] = kept_light[k]; }
     counts[cluster] = count;
 }

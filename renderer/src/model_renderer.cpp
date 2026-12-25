@@ -67,6 +67,7 @@
 #include "rts_light_shapes.hpp"
 #include <webgpu/wgpu.h>
 #include "shader_code.hpp"
+#include "shader_loops.hpp"
 
 namespace openrts::renderer {
 namespace {
@@ -493,7 +494,7 @@ void fill_fog_ring(Uniform& uniform, const FogRing& ring, const glm::vec3& eye) 
         .code = {.data = code.data(), .length = code.size()},
     };
     const WGPUShaderModuleDescriptor descriptor{.nextInChain = &source.chain};
-    return wgpuDeviceCreateShaderModule(device, &descriptor);
+    return detail::create_own_shader_module(device, &descriptor);
 }
 
 // The depth passes' uniform: the view-projection and the portals (DepthFrame).

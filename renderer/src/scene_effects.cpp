@@ -34,6 +34,7 @@
 
 #include "rts_light_shapes.hpp"
 #include "shader_code.hpp"
+#include "shader_loops.hpp"
 
 namespace openrts::renderer {
 namespace {
@@ -201,7 +202,7 @@ constexpr float min_penumbra = 0.004f;
 [[nodiscard]] WGPUShaderModule make_shader(const WGPUDevice device, const std::string& code) {
     const WGPUShaderSourceWGSL source{.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = {.data = code.data(), .length = code.size()}};
     const WGPUShaderModuleDescriptor descriptor{.nextInChain = &source.chain};
-    return wgpuDeviceCreateShaderModule(device, &descriptor);
+    return detail::create_own_shader_module(device, &descriptor);
 }
 
 [[nodiscard]] WGPUComputePipeline make_compute(const WGPUDevice device, const WGPUBindGroupLayout layout, const std::string& code,

@@ -54,6 +54,42 @@ the sky and nothing else.
 Not yet: picking an edit up while the program runs (the pipelines made
 again).
 
+## Every loop has an end (2026-12-25)
+
+wgpu puts a count of 2^64 turns into every loop of a shader, so that the
+driver's compiler never meets a loop without an end: that is undefined
+behaviour, and the compiler may drop other checks on the strength of it. The
+count does not save the card from a hang (2^64 turns are one), and it costs
+time in every turn.
+
+The program's own modules go without it (`create_own_shader_module`,
+`renderer/src/shader_loops.hpp`), one by one, each only where the text shows
+that every loop in it ends. `shader_loops` reads the WGSL: a loop is proven
+when it is a `for` that counts its own variable up by a constant, to a limit
+with a constant over it (a number, a `const`, `min(…, 8u)`, `clamp(…, 24.0)`),
+and its body leaves the variable alone. So a limit that comes from a buffer is
+written `min(u32(effects.shadow.x), 4u)`, with the number the program itself
+keeps to. A limit that may go round past the ends of its type is none:
+`min(count, 8u) - 1u` is 4294967295 for a count of nought
+(`max(min(count, 8u), 1u) - 1u` is proven).
+
+The count stays in:
+
+- a module with a loop not proven: `while`, `loop`, a limit from a buffer or an
+  `override` as it is. Every module that asks the card for a ray is such
+  (`while (rayQueryProceed(…))`); a ray effect's blur may well not be;
+- every shader read from a folder (`--shader-dir`);
+- the mods' shaders, which never go this way;
+- everything, with `OPENRTS_LOOP_GUARD=1` in the environment (to compare, or
+  when a card's driver is in doubt), and with a wgpu-native that cannot leave it
+  out (`WGPU_OPENRTS_SHADER_MODULE_CHECKS` in its `wgpu.h`).
+
+The checks of buffer and array bounds stay everywhere.
+
+`openrts.shader_loops` fails on a loop not proven anywhere but in the ray
+effects' files (`effects/ray_*`, `effects/radiance_*`), whose modules then keep
+the count; `openrts_shader_loops_test --table` prints every loop with its limit.
+
 ## The move (2026-11-23)
 
 The 39 strings were moved out word for word (a script), each with the
