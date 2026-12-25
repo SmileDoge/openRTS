@@ -171,8 +171,8 @@ consist open it lists the game's consists. Every control has its caption; nothin
 by a tooltip; long text wraps, the tables scroll.
 
 - **The bar:** "New", "Open…", "Save", "Save as…", "Show on the track",
-  "Take off the track"; the consist's name; a mark when it has unsaved
-  changes.
+  "Take off the track", "Try it" ("Stop" while it plays); the consist's
+  name; a mark when it has unsaved changes.
 - **Left, "Cars":** the catalogue ("The catalogue" below): a search
   field (what it looks in is said in it); the sections, one of them on;
   the cars as cards (a picture from the side, the file's name, the name
@@ -237,8 +237,20 @@ by a tooltip; long text wraps, the tables scroll.
   the Edit camera moves to its side, far enough to see it whole, the head
   to the left as in the window's side view. After each change it is put
   down again in the same place; the camera moves again only when its
-  length changed. "Take off the track" removes it; so do closing the
-  window and Play.
+  length changed. "Take off the track" removes it; so does closing the
+  window. While Play runs it is off, and after Stop it stands there again.
+- **"Try it"** (2026-12-25): Play with this consist as it is now, saved or
+  not, and with the cars' changed data. The train stands where the consist is
+  shown on the track, else on the rails the Edit tab looks at (as "Play from
+  here", `editor.md`, part 7), the player in its cab. The trains that were on
+  the track give way to it; "Stop" (the same button) puts the trains, the
+  clock and the consist on the track back as they were. The consist chosen
+  for the game stays the one it was. Where the rails changed since the route
+  was opened, the route is built and opened again first, as "Play from here"
+  does; an unsaved consist would be lost then, so the editor asks to save it
+  first. With a car the game does not have, or whose file cannot be read,
+  the game does not start: the line beside the buttons names the car. MCP:
+  `play_control` with `consist: true`.
 - It is the game's renderer as it is: the cars' real models, bogies,
   loads (`FreightAnim`), the weather and the light of the route.
 - **Stage 2:** a click on a car in the Edit picture (the Select tool)
@@ -490,7 +502,7 @@ folder for it.
 - The full list of checks above, each with "Show" (the car chosen, the 3D
   view turned to it).
 - "Try it": Play with this consist on the track where it stands, Stop
-  puts the editor back.
+  puts the editor back. Built 2026-12-25 ("The 3D view" above).
 - The same checks as a command-line tool (`openrts-consist-check
   <file.con>`), for packs' authors and CI.
 

@@ -8,11 +8,12 @@
 // (consist_settings.cpp); opening, a new one, another inserted, saving;
 // "Show on the track" (the game puts the consist down beside the Edit
 // camera: Bridge::show_consist), its cars chosen by a click there and cars
-// dropped onto it. consist.hpp holds what is worked out; the host
-// (host.cpp) runs it.
+// dropped onto it; "Try it" (Play with it, play_start.hpp). consist.hpp
+// holds what is worked out; the host (host.cpp) runs it.
 
 #include "consist_catalog_view.hpp"
 #include "consist_views.hpp"
+#include "play_start.hpp"
 
 #include <openrts/editor/consist.hpp>
 #include <openrts/editor/host.hpp>
@@ -53,6 +54,9 @@ struct ConsistFrame {
     CarDataModel* cars = nullptr; // the project's data of cars (car_data.hpp)
     std::function<void(const StockItem&)> open_car; // into the car editor (null: none)
     bool studio_taken = false; // the Studio window shows the car editor's car
+    bool loading = false;      // the route comes in: nothing to try on yet
+    bool session = false;      // Play runs
+    std::function<void()> stop; // ends it
 };
 
 class ConsistWindow {
@@ -86,6 +90,14 @@ public:
     // The consist as it is now put on the track (or taken off); "" done.
     std::string show_on_track(bool show);
     [[nodiscard]] bool on_track() const noexcept { return on_track_; }
+    // Play asked for with the consist as it is now, saved or not; "" asked:
+    // the host takes it (take_try).
+    std::string try_it();
+    [[nodiscard]] std::optional<PlayTry> take_try() { return std::exchange(try_, std::nullopt); }
+    // A consist by PlayTry::opened opened and tried; false: said why not.
+    bool try_again(const std::string& opened);
+    // Off the track while Play runs, back in its place after it.
+    void leave_for_play();
     // Changes not saved (a new consist with no cars yet has none).
     // Into its own file; one with none yet: "Save as" is opened, false.
     bool save();
@@ -127,6 +139,9 @@ private:
     void shortcuts();
     void mark_on_track();
     [[nodiscard]] std::string cars_text() const;
+    // The consist as it is now in the file the game reads it from; "" done.
+    [[nodiscard]] std::filesystem::path preview_file() const { return frame_.user_data / "consist_preview" / "preview.con"; }
+    [[nodiscard]] std::string write_preview() const;
     // The car of the consist on the track under a point of the Edit picture
     // (0..1): its place in the consist, how far along it from its end towards
     // the head (0..1); `through`: whatever stands before it.
@@ -190,6 +205,8 @@ private:
     float stock_buttons_ = 0.0f, stock_words_ = 0.0f;
     // On the track.
     bool on_track_ = false;
+    bool back_on_track_ = false; // taken off for Play
+    std::optional<PlayTry> try_;
     bool has_mouse_ = false;
     std::uint64_t shown_revision_ = ~std::uint64_t{0}, shown_data_ = 0;
     std::string shown_cars_;

@@ -5516,6 +5516,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     }
                     return error;
                 },
+            .hide_consist = [&] { scene.editor_hide_consist(); },
+            .consist_place = [&]() -> std::optional<editor::PlayStart> {
+                editor::PlayStart start;
+                return scene.editor_consist_place(start) ? std::optional(start) : std::nullopt;
+            },
             .consist_car_at = [&](const float x, const float y, const bool through) { return scene.editor_consist_car_at(x, y, through); },
             .mark_consist = [&](const std::vector<std::size_t>& cars) { scene.editor_mark_consist(cars); },
             .consist_view =

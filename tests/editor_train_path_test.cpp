@@ -565,6 +565,30 @@ int main() {
         check(again && again->kind == Kind::place && std::abs(again->place.z - place.z) < 1e-5 && std::abs(again->heading - commands.play_start.heading) < 1e-5
                   && !play_place("path 12") && !play_place("as_is"),
               "a place as the editor's flag and back");
+        // The consist editor's "Try it": where its consist stands, else by the view.
+        PlayTry wanted{.consist = "preview.con", .stands = std::nullopt, .opened = "E:/con sists/one.con"};
+        auto trying = play;
+        trying.trying = &wanted;
+        const auto tried = [&] {
+            Commands commands;
+            commands.play = true;
+            starter.prepare(trying, commands);
+            return commands;
+        };
+        auto with = tried();
+        check(with.play && with.play_start.kind == Kind::place && with.play_start.consist == "preview.con" && std::abs(with.play_start.place.z - 250.0) < 0.5
+                  && std::abs(with.play_start.heading) < 0.01,
+              "a consist tried, not shown on the track: the rails the view looks at");
+        wanted.stands = PlayStart{.kind = Kind::place, .path = {}, .place = {.tile_x = 0, .tile_z = 0, .x = 0.0, .y = 100.0, .z = 120.0}, .heading = 3.0};
+        with = tried();
+        check(with.play && with.play_start.place.z == 120.0 && with.play_start.heading == 3.0 && with.play_start.consist == "preview.con", "where it stands on the track");
+        {
+            auto start = with.play_start;
+            start.consist = "E:/con sists/one.con";
+            const auto back = play_place(play_place_text(start));
+            check(back && back->place.z == 120.0 && back->consist == "E:/con sists/one.con", "its consist in the editor's flag and back: " + play_place_text(start));
+        }
+        check(asked(true).play_start.consist.empty(), "and Play itself has none");
         // No rails near what it looks at: by the camera itself; none within 2 km: said.
         bridge.ground_under = [](float, float) { return std::optional<SurfaceHit>{}; };
         check(asked(true).play_start.kind == Kind::place, "no ground in view: the rails by the camera");
@@ -592,6 +616,16 @@ int main() {
         commands = asked(false);
         check(!commands.play && opened == 1 && starter.take_restart() == "path " + std::to_string(main_id) && starter.take_restart().empty(),
               "on the new track: saved, built and opened again first, then on the same path");
+        // A consist tried on the new track: built first too, unless it would be lost.
+        const auto text = [&] {
+            auto start = *wanted.stands;
+            start.consist = wanted.opened;
+            return play_place_text(start);
+        }();
+        check(!tried().play && opened == 2 && starter.take_restart() == text, "a consist tried on the new track: built and opened again, then tried");
+        wanted.opened.clear();
+        check(!tried().play && opened == 2 && !starter.waits() && starter.message().find("save the consist") != std::string::npos, "one not saved: said, nothing built");
+        opened = 1;
         world.choose_none();
         check(asked(false).play && opened == 1, "nothing chosen: the track loaded will do");
         frame.track = false;
@@ -614,6 +648,20 @@ int main() {
         first = {};
         opened_again.update(play, first);
         check(!first.play, "once");
+        // The same with a consist to try: opened first.
+        std::string asked_for;
+        auto trying_again = play;
+        trying_again.try_consist = [&](const std::string& consist) {
+            asked_for = consist;
+            return true;
+        };
+        opened_again.want(text);
+        opened_again.update(trying_again, first);
+        check(!first.play && asked_for == "E:/con sists/one.con", "its consist opened again: " + asked_for);
+        trying_again.trying = &wanted;
+        first.play = true;
+        opened_again.prepare(trying_again, first);
+        check(first.play && first.play_start.place.z == 120.0 && first.play_start.consist == "preview.con" && opened == 2, "then tried where it was, not built again");
     }
 
     if (failures == 0) std::cout << "editor train paths: all checks passed\n";

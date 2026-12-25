@@ -538,6 +538,10 @@ public:
                                                           std::optional<std::pair<glm::vec3, glm::vec3>>& /*look*/) {
         return "this scene has no track";
     }
+    // Taken off, its place kept for the next editor_show_consist; where it
+    // stands, as Play's start.
+    virtual void editor_hide_consist() {}
+    [[nodiscard]] virtual bool editor_consist_place(editor::PlayStart& /*start*/) { return false; }
     // That train's car under a point of the picture (0..1 from its top
     // left): its place in the train, how far along it from its front end
     // (0..1); `through`: whatever stands before it. And those outlined, the

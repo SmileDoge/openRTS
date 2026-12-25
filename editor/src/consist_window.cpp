@@ -124,6 +124,13 @@ void ConsistWindow::update(const ConsistFrame& frame) {
     model_.set_vfs(frame.vfs);
     model_.set_installation(frame.installation);
     model_.set_car_data(frame.cars);
+    // Play is over (or did not start): the consist where it stood.
+    if (back_on_track_ && !frame.session && !frame.loading) {
+        back_on_track_ = false;
+        const auto error = show_on_track(true);
+        if (!error.empty()) say(trf("Not shown on the track: %s", error.c_str()), true);
+        else if (message_.empty()) say(tr("The consist stands on the track beside the Edit camera."));
+    }
     if (!frame.vfs) return;
     if (!window_open_ && listed_vfs_ == nullptr) return; // listed when first wanted (the window, a tool)
     const auto generation = frame.vfs->generation();
@@ -209,24 +216,64 @@ std::string ConsistWindow::show_on_track(const bool show) {
         on_track_ = false;
         return was ? frame_.bridge->show_consist({}) : std::string();
     }
+    if (frame_.session) return tr("the game runs: stop it first");
     if (!model_.open() || model_.cars().empty()) {
         if (on_track_) (void)frame_.bridge->show_consist({});
         on_track_ = false;
         return tr("the consist is empty: nothing to show");
     }
-    const auto file = frame_.user_data / "consist_preview" / "preview.con";
-    std::error_code made;
-    std::filesystem::create_directories(file.parent_path(), made);
     shown_revision_ = model_.revision();
     shown_data_ = frame_.cars ? frame_.cars->revision() : 0;
     shown_cars_ = cars_text();
-    if (!project::write_file_atomically(file, model_.document().bytes())) {
+    if (const auto error = write_preview(); !error.empty()) {
         on_track_ = false;
-        return trf("%s cannot be written", core::path_text(file).c_str());
+        return error;
     }
-    const auto error = frame_.bridge->show_consist(file);
+    const auto error = frame_.bridge->show_consist(preview_file());
     on_track_ = error.empty();
     return error;
+}
+
+std::string ConsistWindow::write_preview() const {
+    const auto file = preview_file();
+    std::error_code made;
+    std::filesystem::create_directories(file.parent_path(), made);
+    return project::write_file_atomically(file, model_.document().bytes()) ? std::string() : trf("%s cannot be written", core::path_text(file).c_str());
+}
+
+std::string ConsistWindow::try_it() {
+    if (!model_.open() || model_.cars().empty()) return tr("the consist is empty: nothing to try");
+    if (frame_.loading) return tr("the route is not loaded yet");
+    // A car the game cannot make: it would play with no train.
+    for (const auto& issue : model_.issues())
+        if (issue.kind == ConsistIssueKind::unnamed || issue.kind == ConsistIssueKind::no_file || issue.kind == ConsistIssueKind::unreadable)
+            return consist_issue_text(issue);
+    if (const auto error = write_preview(); !error.empty()) return error;
+    PlayTry wanted{.consist = preview_file()};
+    if (on_track_ && frame_.bridge && frame_.bridge->consist_place) wanted.stands = frame_.bridge->consist_place();
+    if (!model_.unsaved()) wanted.opened = model_.own_file() ? core::path_text(model_.file()) : model_.from();
+    try_ = std::move(wanted);
+    return {};
+}
+
+bool ConsistWindow::try_again(const std::string& opened) {
+    window_open_ = true;
+    auto error = core::fold_case(opened).starts_with("trains/") ? model_.open_game(opened) : model_.open_file(core::utf8_path(opened));
+    if (error.empty()) error = try_it();
+    if (!error.empty()) say(error, true);
+    return error.empty();
+}
+
+void ConsistWindow::leave_for_play() {
+    if (!on_track_ || !frame_.bridge) return;
+    on_track_ = false;
+    if (!message_error_) message_.clear(); // (where it stood)
+    if (frame_.bridge->hide_consist) {
+        frame_.bridge->hide_consist();
+        back_on_track_ = true;
+    } else if (frame_.bridge->show_consist) {
+        (void)frame_.bridge->show_consist({});
+    }
 }
 
 void ConsistWindow::open_from_game(const std::string& path) {
@@ -316,7 +363,7 @@ void ConsistWindow::toolbar() {
     if (row_button(look::Icon::save, tr("Save the consist"))) (void)save();
     if (row_button(look::Icon::download, tr("Save as..."))) save_open_ = true;
     ImGui::EndDisabled();
-    const bool can_show = frame_.bridge && frame_.bridge->show_consist && model_.open() && !model_.cars().empty();
+    const bool can_show = frame_.bridge && frame_.bridge->show_consist && model_.open() && !model_.cars().empty() && !frame_.session;
     ImGui::BeginDisabled(!can_show && !on_track_);
     const char* label = on_track_ ? tr("Take off the track") : tr("Show on the track");
     // On the track: the button lit.
@@ -324,6 +371,13 @@ void ConsistWindow::toolbar() {
         const auto error = show_on_track(!on_track_);
         if (!error.empty()) say(trf("Not shown on the track: %s", error.c_str()), true);
         else say(on_track_ ? tr("The consist stands on the track beside the Edit camera.") : tr("The consist is taken off the track."));
+    }
+    ImGui::EndDisabled();
+    // Play with it, and out of Play again: one button.
+    ImGui::BeginDisabled(frame_.session ? !frame_.stop : !can_show || frame_.loading);
+    if (row_button(frame_.session ? look::Icon::stop : look::Icon::play, frame_.session ? tr("Stop") : tr("Try it"))) {
+        if (frame_.session) frame_.stop();
+        else if (const auto error = try_it(); !error.empty()) say(error, true);
     }
     ImGui::EndDisabled();
 }
@@ -757,7 +811,10 @@ void ConsistWindow::dialogs() {
 void ConsistWindow::draw_window() {
     if (!window_open_) {
         finish_editing();
-        if (on_track_) (void)show_on_track(false);
+        if (on_track_ || std::exchange(back_on_track_, false)) {
+            on_track_ = true; // (its place let go too)
+            (void)show_on_track(false);
+        }
         mark_on_track();
         views_.end_frame(frame_.bridge, true);
         catalog_.end_frame();

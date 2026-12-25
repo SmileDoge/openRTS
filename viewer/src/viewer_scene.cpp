@@ -3974,6 +3974,22 @@ private:
         return {};
     }
 
+    void editor_hide_consist() override {
+        if (!train_ || editor_consist_id_ == 0) return;
+        (void)train_->remove_train(editor_consist_id_);
+        editor_consist_id_ = 0;
+    }
+
+    [[nodiscard]] bool editor_consist_place(editor::PlayStart& start) override {
+        if (!track_ || editor_consist_id_ == 0 || !editor_consist_where_) return false;
+        const auto& where = *editor_consist_where_;
+        const auto at = simulation::TrackTraveller(track_->network(), where.node, where.offset, where.forward).pose();
+        start.kind = editor::PlayStart::Kind::place;
+        start.place = {.tile_x = at.tile_x, .tile_z = at.tile_z, .x = at.x, .y = at.y, .z = at.z};
+        start.heading = at.heading;
+        return true;
+    }
+
     void editor_mark_consist(const std::vector<std::size_t>& cars) override { editor_consist_marks_ = cars; }
 
     void editor_car_companions(const std::map<std::string, std::string>& companions) override {
@@ -4039,6 +4055,13 @@ private:
         using Kind = editor::PlayStart::Kind;
         if (net_) return {}; // the server's trains
         if (!train_ || !editor_has_track()) return tr("the route has no track: lay it (Track, Y) and build the route");
+        if (!start.consist.empty()) {
+            // The consist editor's, in place of the trains there are: Stop
+            // puts them back.
+            if (activity_) return tr("the scenario has its own trains");
+            if (audio_) train_->stop_sound(*audio_);
+            if (const auto error = train_->load(core::path_text(start.consist)); !error.empty()) return error;
+        }
         // A scenario has its own trains.
         if (start.kind == Kind::as_is && (activity_ || (train_->loaded() && train_->placed()))) return {};
         std::string why;

@@ -458,6 +458,44 @@ int main(int argc, char** argv) {
             check(names(model) == "vl b c gon_e a", "dropped on the second row: before that car: " + names(model));
         }
 
+        // "Try it": the consist as it is, where it stands; off the track
+        // while Play runs, back after it.
+        {
+            int hidden = 0;
+            ui.bridge.hide_consist = [&] { ++hidden; };
+            ui.bridge.consist_place = [&]() -> std::optional<editor::PlayStart> {
+                return editor::PlayStart{.kind = editor::PlayStart::Kind::place, .path = {}, .place = {.tile_x = 0, .tile_z = 0, .x = 1.0, .y = 2.0, .z = 3.0}, .heading = 1.0};
+            };
+            check(ui.window.try_it().empty(), "tried");
+            auto wanted = ui.window.take_try();
+            check(wanted && !wanted->stands && !ui.window.take_try(), "not on the track: by the view; asked once");
+            {
+                std::ifstream in(wanted ? wanted->consist : std::filesystem::path(), std::ios::binary);
+                check(std::string(std::istreambuf_iterator<char>(in), {}) == model.document().bytes(), "the file the game reads: the consist as it is now");
+            }
+            check(wanted && wanted->opened.empty() == model.unsaved(), "changes not saved: nothing to open again");
+            check(ui.window.show_on_track(true).empty() && ui.window.try_it().empty(), "on the track, tried");
+            wanted = ui.window.take_try();
+            check(wanted && wanted->stands && wanted->stands->place.z == 3.0, "where it stands");
+            const int before = ui.shown;
+            ui.window.leave_for_play();
+            check(hidden == 1 && !ui.window.on_track(), "Play: off the track");
+            ui.frame.session = true;
+            ui.step(3);
+            check(ui.shown == before && !ui.window.on_track(), "off it while it runs");
+            check(!ui.window.show_on_track(true).empty() && ui.shown == before, "not put there while it runs");
+            ui.frame.session = false;
+            ui.step(2);
+            check(ui.shown == before + 1 && ui.window.on_track(), "Stop: back on it");
+            (void)ui.window.show_on_track(false);
+            // A car the game does not have: no game without its train.
+            const auto cars = names(model);
+            const auto chosen_car = model.chosen();
+            check(model.add(0, {.folder = "Wag", .name = "nowhere", .engine = false}).empty(), "a car with no file");
+            check(!ui.window.try_it().empty() && !ui.window.take_try(), "a car with no file: not tried");
+            check(model.remove(0).empty() && names(model) == cars, "taken out again");
+            model.choose(chosen_car);
+        }
         // On the track: the chosen outlined, a click there, a drop there.
         check(ui.window.show_on_track(true).empty(), "put on the track");
         ui.step(2);

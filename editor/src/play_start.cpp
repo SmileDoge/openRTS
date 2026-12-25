@@ -3,6 +3,7 @@
 #include "track_object_common.hpp"
 #include "track_object_tools.hpp"
 
+#include <openrts/core/core.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <cmath>
@@ -39,6 +40,7 @@ std::string play_place_text(const PlayStart& start) {
     out.imbue(std::locale::classic());
     out << std::setprecision(10) << "place " << start.place.tile_x << ' ' << start.place.tile_z << ' ' << start.place.x << ' ' << start.place.y << ' '
         << start.place.z << ' ' << start.heading;
+    if (!start.consist.empty()) out << " consist " << core::path_text(start.consist);
     return out.str();
 }
 
@@ -49,6 +51,11 @@ std::optional<PlayStart> play_place(const std::string& text) {
     PlayStart start{.kind = PlayStart::Kind::place};
     if (!(in >> word >> start.place.tile_x >> start.place.tile_z >> start.place.x >> start.place.y >> start.place.z >> start.heading) || word != "place")
         return std::nullopt;
+    if (in >> word && word == "consist") {
+        std::string consist;
+        std::getline(in >> std::ws, consist);
+        start.consist = core::utf8_path(consist);
+    }
     return start;
 }
 
@@ -97,6 +104,12 @@ void PlayStarter::update(const PlayFrame& f, Commands& commands) {
         if (f.world->find(key)) f.world->choose(std::span(&key, 1));
     }
     opened_again_ = true;
+    if (given_ && !given_->consist.empty()) {
+        // The consist editor's: its consist opened again, then tried there.
+        const auto consist = core::path_text(std::exchange(given_->consist, {}));
+        if (!f.try_consist || !f.try_consist(consist)) given_.reset(), opened_again_ = false;
+        return;
+    }
     commands.play = true;
 }
 
@@ -109,7 +122,17 @@ void PlayStarter::prepare(const PlayFrame& f, Commands& commands) {
     if (!f.frame) return;
     const bool live = f.world && f.world->active();
     std::string text = "as_is";
-    if (given) {
+    if (f.trying) {
+        const auto at = given ? given : f.trying->stands ? f.trying->stands : by_the_view(f);
+        if (!at) {
+            commands.play = false;
+            return say(trf("No track within %.0f m of the view.", by_the_camera));
+        }
+        commands.play_start = *at;
+        commands.play_start.consist = core::utf8_path(f.trying->opened);
+        text = play_place_text(commands.play_start);
+        commands.play_start.consist = f.trying->consist;
+    } else if (given) {
         commands.play_start = *given;
         text = play_place_text(*given);
     } else if (here) {
@@ -141,6 +164,7 @@ void PlayStarter::prepare(const PlayFrame& f, Commands& commands) {
     // on the new one once it is built and loaded.
     if (!live || built_now || !f.world->track_changed() || (commands.play_start.kind == PlayStart::Kind::as_is && f.frame->track)) return;
     commands.play = false;
+    if (f.trying && f.trying->opened.empty()) return say(tr("The new track is built first and the route opens again: save the consist, then try it"));
     std::string error;
     if (!f.save_build_open(error)) return say(error);
     restart_ = text;

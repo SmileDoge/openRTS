@@ -201,6 +201,10 @@ struct PlayStart {
     formats::TrainPath path;
     formats::RoutePosition place;
     double heading = 0.0; // radians from north towards east
+    // The .con of its train, the trains there are giving way to it until Stop
+    // (the consist editor's "Try it"); "": the trains there are, else the
+    // consist chosen last.
+    std::filesystem::path consist;
 };
 
 // What the editor asks of the viewer, taken once a frame.
@@ -383,6 +387,10 @@ struct Bridge {
     // in the same place when it is shown already. An empty path: taken off.
     // "" done, else why not.
     std::function<std::string(const std::filesystem::path& file)> show_consist;
+    // Taken off for a play session, its place kept: show_consist puts it
+    // there again. Where it stands (Kind::place; none: not on the track).
+    std::function<void()> hide_consist;
+    std::function<std::optional<PlayStart>()> consist_place;
     // That train's cars in the Edit picture: the one under a point (0..1 from
     // its top left), its place in the train and how far along it from its
     // front end (0..1), the ground and the objects before it hiding it

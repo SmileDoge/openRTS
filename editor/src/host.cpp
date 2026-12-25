@@ -221,7 +221,8 @@ struct Host::Impl {
     PlayStarter play;
     [[nodiscard]] PlayFrame play_frame() {
         return {.frame = &frame, .bridge = &bridge, .world = &objects.world(), .track_objects = &track_objects,
-                .save_build_open = [this](std::string& error) { return save_build_open(error); }};
+                .save_build_open = [this](std::string& error) { return save_build_open(error); },
+                .try_consist = [this](const std::string& opened) { return consist.try_again(opened); }};
     }
     // The scenes saved, the project built, its route opened again after it.
     bool save_build_open(std::string& error) {
@@ -844,12 +845,15 @@ struct Host::Impl {
                            "play and shows the Play tab; pause: pauses or resumes it; stop: ends it, puts the trains and the clock back "
                            "as they were at play, shows the Edit tab. play puts the train on the train path chosen in the editor (or `path`), "
                            "from view on the rails the Edit camera looks at, else leaves the trains as they stand (none: on the route's first "
-                           "path, or by its start); the consist is the one loaded, else the last one chosen in the start menu. Where the track "
+                           "path, or by its start); the consist is the one loaded, else the last one chosen in the start menu; with consist true "
+                           "the one open in the consist editor as it is now, saved or not, with the cars' changed data (its Try it button): where "
+                           "it stands on the track (consist_show), else from the view. Where the track "
                            "changed since the route was loaded, it is saved, built and opened again first: the editor starts again (its MCP "
                            "server with it) and plays by itself (editor_state's play_note says so).",
             .input_schema = object_schema({{"action", enum_schema({"play", "pause", "stop"}, "What to do.")},
                                            {"path", typed_schema("integer", "play: on this train path (train_paths' id), chosen for it.")},
-                                           {"from", enum_schema({"start", "view"}, "play: start (default) or view, by the Edit camera.")}},
+                                           {"from", enum_schema({"start", "view"}, "play: start (default) or view, by the Edit camera.")},
+                                           {"consist", typed_schema("boolean", "play: with the consist open in the consist editor.")}},
                                           {"action"}),
             .changes = true,
             .call =
@@ -864,6 +868,11 @@ struct Host::Impl {
                         const auto* object = objects.active() ? objects.world().find(key) : nullptr;
                         if (!object || !track::is_train_path_object(*object)) return reply(mcp::text_result("no train path of that id", true));
                         objects.world().choose(std::span(&key, 1));
+                    }
+                    if (const auto* own = args.find("consist"); what == "play" && own && own->is_boolean() && own->boolean) {
+                        if (frame.session) return reply(mcp::text_result("a session runs already: stop it first", true));
+                        const auto error = consist.try_it();
+                        return reply(error.empty() ? mcp::text_result("asked: play with the open consist (done with the next frame)") : mcp::text_result(error, true));
                     }
                     if (const auto* from = args.find("from"); what == "play" && from && from->is_string() && from->string == "view") commands.play_here = true;
                     if (what == "play") commands.play = true;
@@ -2986,7 +2995,6 @@ void Host::begin_frame(const FrameState& state) {
                           .bridge = &impl.bridge,
                           .project = impl.project.project() ? &*impl.project.project() : nullptr,
                           .shown = impl.show.overlays});
-    impl.play.update(impl.play_frame(), impl.commands);
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     impl.menu_bar();
     impl.toolbar(viewport);
@@ -3067,6 +3075,23 @@ void Host::end_frame(const core::Vfs* vfs) {
     if (impl.consist.take_studio_asked()) impl.car_studio = false, impl.work = Impl::Work::consist;
     if (!impl.cars.view().item() && std::exchange(impl.car_studio, false) && !impl.consist.studio_open()) impl.wanted_tab = Tab::edit; // closed: the World in its place
     if (impl.work == Impl::Work::car && !impl.car_studio) impl.work = impl.consist.window_open() && impl.consist.model().open() ? Impl::Work::consist : Impl::Work::map;
+    // The consist editor: the game's files, the objects' undo.
+    impl.consist.update({.vfs = held ? held.get() : vfs,
+                         .held = held,
+                         .bridge = &impl.bridge,
+                         .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                         .installation = impl.project.installation(),
+                         .user_data = impl.options.settings_file.parent_path(),
+                         .undo = &impl.objects.world().undo(),
+                         .cars = &impl.cars.data(),
+                         .open_car = [&impl](const StockItem& item) { impl.open_car(item); },
+                         .studio_taken = impl.car_studio,
+                         .loading = impl.frame.loading,
+                         .session = impl.frame.session,
+                         .stop = [&impl] { impl.commands.stop = true; }});
+    // After it: its consist may be the one to play with (a route opened
+    // again for "Try it").
+    impl.play.update(impl.play_frame(), impl.commands);
     if (impl.maximized) return;
     impl.objects.draw_windows(!impl.claimed.tree, !impl.claimed.properties);
     if (impl.claimed.tree) impl.cars.view().draw_tree();
@@ -3100,17 +3125,6 @@ void Host::end_frame(const core::Vfs* vfs) {
             ImGui::DockBuilderDockWindow("###editor_fill", inspector->DockId);
     impl.fill.draw_window();
     impl.overlays.draw_window();
-    // The consist editor: the game's files, the objects' undo.
-    impl.consist.update({.vfs = held ? held.get() : vfs,
-                         .held = held,
-                         .bridge = &impl.bridge,
-                         .project = impl.project.project() ? &*impl.project.project() : nullptr,
-                         .installation = impl.project.installation(),
-                         .user_data = impl.options.settings_file.parent_path(),
-                         .undo = &impl.objects.world().undo(),
-                         .cars = &impl.cars.data(),
-                         .open_car = [&impl](const StockItem& item) { impl.open_car(item); },
-                         .studio_taken = impl.car_studio});
     impl.place_consist();
     impl.room_for_car();
     impl.consist.draw_window();
@@ -3259,10 +3273,17 @@ float Host::ui_scale() const noexcept {
 }
 
 Commands Host::take_commands() {
-    // Play: the consist editor's train leaves the track first (the session
-    // saves and puts back the game's own trains only).
-    if (impl_->commands.play && impl_->consist.on_track()) (void)impl_->consist.show_on_track(false);
-    if (impl_->commands.play && !impl_->frame.session) impl_->play.prepare(impl_->play_frame(), impl_->commands);
+    // The consist editor's "Try it": Play with its consist.
+    const auto trying = impl_->consist.take_try();
+    if (trying && !impl_->frame.session) impl_->commands.play = true;
+    if (impl_->commands.play && !impl_->frame.session) {
+        auto frame = impl_->play_frame();
+        if (trying) frame.trying = &*trying;
+        impl_->play.prepare(frame, impl_->commands);
+    }
+    // Play: its train leaves the track (the session saves and puts back the
+    // game's own trains only), and comes back after Stop.
+    if (impl_->commands.play) impl_->consist.leave_for_play();
     return std::exchange(impl_->commands, {});
 }
 

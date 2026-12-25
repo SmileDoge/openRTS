@@ -3526,8 +3526,12 @@ track, the heads' ways):**
   message over the picture says why.
 - **In the game itself** a route with no `.pat` puts the chosen consist by
   its start too; nothing changed for routes that have paths.
-- **MCP:** `play_control` takes `path` (a train path's id) and
-  `from: "view"`; `play_note` of `editor_state` says why the game did not
+- **"Try it"** in the "Consist" window: Play with the consist open there, on
+  the track where it is shown, else from here (`consist-editor.md`, "The 3D
+  view").
+- **MCP:** `play_control` takes `path` (a train path's id), `from: "view"`
+  and `consist: true` (the consist editor's consist);
+  `play_note` of `editor_state` says why the game did not
   start or runs with no train.
 - Tests: `editor_train_path` (nothing chosen, a path chosen, "from here",
   no rails near, the rails changed, a route with no rails, after opening
