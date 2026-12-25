@@ -61,6 +61,8 @@ add_library(openrts_viewer_core STATIC
     src/desk_controls.cpp
     src/desks.cpp
     src/desk_window.cpp
+    src/cab_api.cpp
+    src/line_port.cpp
     src/file_dialog.cpp
     src/viewer_state.cpp
     src/legacy_cab.cpp

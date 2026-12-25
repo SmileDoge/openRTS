@@ -499,6 +499,7 @@ joysticks" ([more](docs/control-desk.md)).
 | `openrts-dllhost32 --probe <folder>` | versions and layouts of every locomotive DLL |
 | `openrts_asset_dump` | resolve assets the way RTS looks them up; `--lights <route\|all>` counts the placed shapes' lamps by kind |
 | `openrts-net-dump` | an RTS server's snapshot package by package; `--root`/`--route` check it against the route |
+| `tools/cab-api/cab_client.py` | an example of your own program to the cab (Python): gauges, lamps, the controls worked ([protocol](docs/controls-api.md)) |
 | `tools/render-check/render_check.py` | render check (Python): ten scenes in several variants (the frame's encoding, PBR, the sky's light, RTS's dome, the RTS path), captures as PNG, the HDR frame's light by region, GPU time, bindings, video memory (`docs/experimental-effects.md`, "The frame's encoding", "Physically based light", "The sky's light") |
 
 ## Layout

@@ -130,6 +130,9 @@ every position is assigned with "A button for each position". More in
 If you plug the desk in on the move and a handle stands elsewhere than in
 the cab, the control waits; the screen says where to move the handle.
 
+Real gauges and lamps can be driven by a program of your own:
+[The cab for your own programs](../controls-api.md).
+
 ## How the controls differ from RTS
 
 - **A layout for laptops** without a numeric keypad.

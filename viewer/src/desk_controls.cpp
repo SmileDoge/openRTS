@@ -629,18 +629,6 @@ namespace {
 
 } // namespace
 
-std::string DeskControls::obstacle(const CabHands& hands, const CabControl& control) const {
-    const auto off_neutral = [&](const CabRole role) {
-        const int index = hands.with_role(role);
-        if (index < 0) return false;
-        const auto s = hands.state(static_cast<std::size_t>(index));
-        return s.known && s.asked != key_out && s.asked != hands.controls()[static_cast<std::size_t>(index)].neutral;
-    };
-    if (control.role == CabRole::reverser && off_neutral(CabRole::throttle)) return tr("the controller is not at 0");
-    if (control.role == CabRole::throttle && hands.with_role(CabRole::reverser) >= 0 && !off_neutral(CabRole::reverser)) return tr("the reverser is at 0");
-    return tr("the cab does not let it");
-}
-
 void DeskControls::work(Track& track, CabHands& hands, const Moment& moment) {
     const auto& c = hands.controls()[track.control];
     const auto now = hands.state(track.control);
@@ -819,7 +807,7 @@ void DeskControls::go(Track& track, CabHands& hands, const Wish& w, const CabCon
     if (track.refused_since < 0.0) track.refused_since = clock_;
     const double refused = clock_ - track.refused_since;
     track.next_at = clock_ + (refused > 3.0 ? 1.0 : 0.3);
-    track.status = {.state = State::refused, .text = obstacle(hands, c)};
+    track.status = {.state = State::refused, .text = cab_obstacle(hands, c)};
     if (!track.refused_said && refused > 0.5) {
         track.refused_said = true;
         notes_.push_back(trf("Control desk, %s: %s", c.label.c_str(), track.status.text.c_str()));

@@ -596,6 +596,20 @@ void Desks::draw_devices() {
         wrapped(amber, trf("%s: not connected", device_name(controls_.devices(), known_, b.device)));
     }
     if (!problem_.empty()) wrapped(amber, problem_);
+    draw_api();
+}
+
+void Desks::draw_api() {
+    bool on = port_.running();
+    if (ImGui::Checkbox(tr("Other programs on this computer may read and work the cab"), &on)) set_api(on);
+    if (port_.running()) {
+        wrapped(dim, trf("127.0.0.1, port %d; programs: %zu", static_cast<int>(port_.port()), api_.clients()));
+    } else if (!api_problem_.empty()) {
+        wrapped(amber, api_problem_);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        ImGui::InputInt(tr("port##cab"), &api_port_, 0);
+        api_port_ = std::clamp(api_port_, 1024, 65535);
+    }
 }
 
 void Desks::draw(const CabHands* hands) {

@@ -3348,7 +3348,7 @@ void TrainView::refresh_hands(const bool live, const std::optional<glm::vec3>& e
             now = {.kind = helping_ ? Kind::helper : Kind::dll, .serial = cab->serial(), .of = cab->description(), .car = cab->player(), .own_brakes = cab->own_brakes()};
     }
     if (hands_ && (now != hands_of_ || !hands_alive())) {
-        if (hands_alive()) desks_->controls().leave(*hands_);
+        if (hands_alive()) desks_->leave(*hands_);
         hands_.reset();
         hands_owner_.reset();
         hands_of_ = {};
@@ -3371,6 +3371,65 @@ void TrainView::refresh_hands(const bool live, const std::optional<glm::vec3>& e
         hands_of_ = now;
     }
     if (hands_) hands_->set_eye(eye);
+}
+
+std::size_t TrainView::cab_car_or_driven() const {
+    return !units_.empty() && hands_of_.car < units_.front().cars.size() ? hands_of_.car : driven_car();
+}
+
+CabPanel TrainView::cab_panel() const {
+    return {.list =
+                [this] {
+                    if (!hands_ || units_.empty()) return CabInstruments{};
+                    const auto& cars = units_.front().cars;
+                    const formats::CabDescription* cab = nullptr;
+                    if (hands_of_.kind == HandsOf::Kind::dll) cab = legacy_->description();
+                    else if (hands_of_.kind == HandsOf::Kind::helper) cab = helper_cab_->description();
+                    else if (hands_of_.kind == HandsOf::Kind::plugin && cab_) cab = &cab_->description();
+                    const auto car = cab_car_or_driven();
+                    const auto* definition = car < cars.size() ? cars[car].definition : nullptr;
+                    return cab_instruments(cab, !definition ? units_.front().name : definition->display_name.empty() ? definition->name : definition->display_name);
+                },
+            .read = [this](CabReadout& out) { read_cab(out); }};
+}
+
+void TrainView::read_cab(CabReadout& out) const {
+    if (!hands_ || units_.empty() || !units_.front().train) return;
+    const auto& unit = units_.front();
+    const auto car = cab_car_or_driven();
+    const auto air = air_gauges(unit, car);
+    const auto* state = hands_of_.kind == HandsOf::Kind::keys ? nullptr : cab_state(car);
+    const formats::CabDescription* cab = nullptr;
+    if (hands_of_.kind == HandsOf::Kind::dll) cab = legacy_->description();
+    else if (hands_of_.kind == HandsOf::Kind::helper) cab = helper_cab_->description();
+    else if (hands_of_.kind == HandsOf::Kind::plugin && cab_) cab = &cab_->description();
+    if (cab) {
+        for (const auto& d : cab->displays) {
+            const auto* now = state && d.id < state->displays.size() ? &state->displays[d.id] : nullptr;
+            if (d.type == formats::CabDisplayType::arrow) out.gauges.push_back(CabView::gauge_value(d, now ? now->value : not_known, air ? &*air : nullptr));
+            else if (d.type == formats::CabDisplayType::lamp) out.lamps.push_back((now ? now->state : d.initial_state) != 0 ? 1 : 0);
+        }
+    }
+    out.speed = static_cast<float>(std::abs(unit.train->speed()) * 3.6);
+    if (const auto& cars = unit.train->cars(); car < cars.size()) {
+        const auto& c = cars[car];
+        out.brake_pipe = c.pipe;
+        out.main_reservoir = c.main_reservoir;
+        out.brake_cylinder = (std::max)(c.cylinder, c.independent);
+        if (const auto* asked = unit.train->demands_of(car)) {
+            const float held = asked->cab_brakes ? asked->cab_brakes->gauge_equalising : asked->equalising_kept >= 0.0f ? asked->equalising_kept : asked->equalising;
+            if (held >= 0.0f) out.equalising = held;
+        }
+        if (c.line_voltage >= 0.0f) {
+            out.line_voltage = c.line_voltage;
+            out.line_current = c.line_current;
+        }
+    }
+    // Cabin::Signal.Aspect[0]: 0 К, 1 КЖ, 2 Б, 3 .. 5 Ж, 6 .. 7 З; the ALSN off: out.
+    if (state && state->has_engine) {
+        const auto a = state->cab_aspect;
+        out.signal = state->engine.alsn_on == 0 || a >= 8 ? "out" : a == 0 ? "red" : a == 1 ? "red_yellow" : a == 2 ? "white" : a <= 5 ? "yellow" : "green";
+    }
 }
 
 void TrainView::step_desk(const float dt, const bool live, const std::optional<glm::vec3>& eye) {

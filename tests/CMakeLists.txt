@@ -1254,6 +1254,14 @@ openrts_copy_wgpu_runtime(openrts_desk_controls_test)
 target_link_libraries(openrts_desk_controls_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.desk_controls COMMAND openrts_desk_controls_test)
 
+# The cab for other programs (viewer/src/cab_api.cpp): the protocol on a made-up
+# cab, and its port on 127.0.0.1 with a page of a browser turned away.
+add_executable(openrts_cab_api_test cab_api_test.cpp)
+openrts_configure_target(openrts_cab_api_test)
+openrts_copy_wgpu_runtime(openrts_cab_api_test)
+target_link_libraries(openrts_cab_api_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.cab_api COMMAND openrts_cab_api_test)
+
 add_executable(openrts_savpe_test savpe_test.cpp)
 openrts_configure_target(openrts_savpe_test)
 target_link_libraries(openrts_savpe_test PRIVATE openrts_simulation openrts_trainplugin openrts_formats)

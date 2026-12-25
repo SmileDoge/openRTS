@@ -288,6 +288,18 @@ void CabHands::set_eye(const std::optional<glm::vec3>& eye) {
 
 // ---------------------------------------------------------------------------
 
+std::string cab_obstacle(const CabHands& hands, const CabControl& control) {
+    const auto off_neutral = [&](const CabRole role) {
+        const int index = hands.with_role(role);
+        if (index < 0) return false;
+        const auto s = hands.state(static_cast<std::size_t>(index));
+        return s.known && s.asked != key_out && s.asked != hands.controls()[static_cast<std::size_t>(index)].neutral;
+    };
+    if (control.role == CabRole::reverser && off_neutral(CabRole::throttle)) return tr("the controller is not at 0");
+    if (control.role == CabRole::throttle && hands.with_role(CabRole::reverser) >= 0 && !off_neutral(CabRole::reverser)) return tr("the reverser is at 0");
+    return tr("the cab does not let it");
+}
+
 LegacyHands::LegacyHands(LegacyCab& legacy, const formats::CabDescription& cab, std::string cab_file) : legacy_(legacy) {
     cab_ = std::move(cab_file);
     take(cab_controls(cab, legacy.driver() != nullptr && legacy.own_brakes()), &cab);

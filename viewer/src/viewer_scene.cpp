@@ -1285,6 +1285,7 @@ public:
                 activity_->update(clock.elapsed, clock.time_of_day_exact, world, clock.elapsed + static_cast<float>(time_ahead_));
             }
         }
+        desks_.answer(train_ ? train_->cab_hands() : nullptr, train_ ? train_->cab_panel() : CabPanel{}, clock.elapsed);
         parts.mark(UpdatePart::train);
         if (signals_) {
             const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};

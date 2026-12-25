@@ -5,6 +5,9 @@
 // kept in (control_desks.json5 in user_data_directory()) and the window it
 // is assigned in (Esc, "Controls", "Desks and joysticks"; desk_window.cpp).
 // Nothing is read and no thread runs without assignments or the window open.
+//
+// The cab for other programs (cab_api.hpp) is switched on in the same window
+// and works beside: its port on 127.0.0.1 is open only while it is on.
 
 #include <array>
 #include <filesystem>
@@ -13,8 +16,10 @@
 #include <string>
 #include <vector>
 
+#include "cab_api.hpp"
 #include "desk_controls.hpp"
 #include "desk_devices.hpp"
+#include "line_port.hpp"
 
 namespace openrts::viewer {
 
@@ -26,11 +31,18 @@ public:
     Desks& operator=(const Desks&) = delete;
 
     [[nodiscard]] DeskControls& controls() noexcept { return controls_; }
-    // The cab's controls are wanted: assignments at work, or the window open.
-    [[nodiscard]] bool active() const noexcept { return open_ || controls_.wanted(); }
-    // Each frame: the devices' states taken. `in_cab`: the player has a cab
-    // to work (a test desk's script goes on only then).
+    // The cab's controls are wanted: assignments at work, the window open,
+    // another program listening.
+    [[nodiscard]] bool active() const noexcept { return reading() || api_.clients() != 0; }
+    // Each frame: the devices' states taken, what the programs said.
+    // `in_cab`: the player has a cab to work (a test desk's script goes on
+    // only then).
     void read(double dt, bool in_cab);
+    // Each frame, once the cab is worked: the programs' commands and what
+    // they are told. `hands` the cab he is at (null: none).
+    void answer(CabHands* hands, const CabPanel& panel, double dt);
+    // Before `hands` goes: everything held there let go.
+    void leave(CabHands& hands);
 
     void open() noexcept { open_ = true; }
     [[nodiscard]] bool is_open() const noexcept { return open_; }
@@ -38,6 +50,11 @@ public:
     void draw(const CabHands* hands);
 
 private:
+    [[nodiscard]] bool reading() const noexcept { return open_ || controls_.wanted(); }
+    void read_devices(double dt, bool in_cab);
+    void set_api(bool on); // and remembered
+    void open_port();
+    void draw_api();
     void save();
     void changed(); // an assignment: at work at once, and kept
     // The window's parts.
@@ -60,6 +77,12 @@ private:
     std::vector<DeskRegistry::Known> known_;
     std::filesystem::path file_;
     std::string problem_; // the file not read or not written
+
+    LinePort port_;
+    CabApi api_;
+    int api_port_ = cab_api_port;
+    std::string api_problem_;
+    std::vector<LinePort::Event> said_;
 
     bool open_ = false;
     std::uint32_t cab_ = 0; // the cab the choice below is of (CabHands::serial)

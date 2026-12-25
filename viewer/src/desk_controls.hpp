@@ -209,7 +209,6 @@ private:
     void work(Track& track, CabHands& hands, const Moment& moment);
     void go(Track& track, CabHands& hands, const Wish& wish, const CabControlState& now, bool helping);
     void let_go(Track& track, CabHands& hands);
-    [[nodiscard]] std::string obstacle(const CabHands& hands, const CabControl& control) const;
     [[nodiscard]] const DeskDevice* device(std::string_view id) const noexcept;
 
     std::vector<DeskBinding> bindings_;

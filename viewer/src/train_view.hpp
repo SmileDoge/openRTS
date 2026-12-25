@@ -72,6 +72,7 @@
 #include "air_inspector.hpp"
 #include "brake_settings_ui.hpp"
 #include "camera.hpp"
+#include "cab_api.hpp"
 #include "cab_hands.hpp"
 #include "cab_view.hpp"
 #include "car_works.hpp"
@@ -373,7 +374,9 @@ public:
     // handles stand, each update, while there is something to do; null: none.
     void set_desks(Desks* desks) noexcept { desks_ = desks; }
     // The cab the desk works now, as the last update left it (null: none).
-    [[nodiscard]] const CabHands* cab_hands() const noexcept { return hands_.get(); }
+    [[nodiscard]] CabHands* cab_hands() const noexcept { return hands_.get(); }
+    // That cab's instruments, for the player's other programs (cab_api.hpp).
+    [[nodiscard]] CabPanel cab_panel() const;
     // Car `car` of the driven train: shape space to world (no body sway).
     [[nodiscard]] std::optional<glm::mat4> car_transform(std::size_t car) const;
     // The car the player rides in (in its cab or salon, seated or standing,
@@ -2508,6 +2511,9 @@ private:
     // The cab now, made again when it is another (its driving car, its DLLs, its plugin).
     void refresh_hands(bool live, const std::optional<glm::vec3>& eye);
     [[nodiscard]] bool hands_alive() const;
+    void read_cab(CabReadout& out) const;
+    // The car of those hands; of a locomotive without a cab, the driven one.
+    [[nodiscard]] std::size_t cab_car_or_driven() const;
     // Forward in the reverser's terms: +1, or -1 in a cab that faces the train's rear.
     [[nodiscard]] int cab_forward() const;
     Desks* desks_ = nullptr;

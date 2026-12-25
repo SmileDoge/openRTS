@@ -1,5 +1,6 @@
 #include "desks.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -32,6 +33,14 @@ Desks::Desks() : file_(user_data_directory() / "control_desks.json5") {
         open_ = true;
         selected_ = test;
     }
+    if (const auto port = remembered("cab_api_port")) api_port_ = std::clamp(std::atoi(port->c_str()), 1024, 65535);
+    // OPENRTS_TEST_CAB_API=<port> (automated runs): on for this run.
+    if (const char* test = std::getenv("OPENRTS_TEST_CAB_API")) {
+        api_port_ = std::atoi(test);
+        open_port();
+    } else if (remembered("cab_api").value_or("0") == "1") {
+        open_port();
+    }
 }
 
 Desks::~Desks() = default;
@@ -58,8 +67,54 @@ void Desks::changed() {
     save();
 }
 
+void Desks::open_port() {
+    api_problem_.clear();
+    if (!port_.start(static_cast<std::uint16_t>(api_port_), api_problem_)) {
+        std::cerr << trf("the cab for other programs: %s", api_problem_.c_str()) << std::endl;
+        return;
+    }
+    std::cout << trf("the cab for other programs: 127.0.0.1:%d", static_cast<int>(port_.port())) << std::endl;
+}
+
+void Desks::set_api(const bool on) {
+    remember("cab_api", on ? "1" : "0");
+    remember("cab_api_port", std::to_string(api_port_));
+    api_problem_.clear();
+    if (on) open_port();
+    else port_.stop(); // its clients are let go in answer()
+}
+
+void Desks::leave(CabHands& hands) {
+    controls_.leave(hands);
+    api_.leave(hands);
+}
+
+void Desks::answer(CabHands* hands, const CabPanel& panel, const double dt) {
+    if (!port_.running()) {
+        if (api_.clients() == 0) return;
+        api_.left_all(hands); // switched off
+        return;
+    }
+    for (const auto& e : said_) {
+        switch (e.kind) {
+        case LinePort::Event::Kind::joined: api_.joined(e.client); break;
+        case LinePort::Event::Kind::line: api_.said(e.client, e.line); break;
+        case LinePort::Event::Kind::left: api_.left(e.client, hands); break;
+        }
+    }
+    said_.clear();
+    api_.update(hands, panel, dt);
+    for (const auto& [client, line] : api_.take_lines()) port_.send(client, line);
+}
+
 void Desks::read(const double dt, const bool in_cab) {
-    if (!active()) {
+    if (port_.running()) port_.poll(said_);
+    else said_.clear();
+    read_devices(dt, in_cab);
+}
+
+void Desks::read_devices(const double dt, const bool in_cab) {
+    if (!reading()) {
         if (source_) { // the last assignment taken off, the window shut
             source_.reset();
             script_ = nullptr;

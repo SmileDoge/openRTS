@@ -1196,6 +1196,21 @@ std::optional<glm::vec3> CabView::display_point(const std::size_t display_index)
     return geometry_->origins[static_cast<std::size_t>(it->second)];
 }
 
+float CabView::gauge_value(const formats::CabDisplay& display, const float value, const AirGauges* air) {
+    if (!air) return value;
+    const auto named = [&](const char* name) {
+        if (display.name.size() != std::strlen(name)) return false;
+        for (std::size_t c = 0; c < display.name.size(); ++c)
+            if (std::toupper(static_cast<unsigned char>(display.name[c])) != name[c]) return false;
+        return true;
+    };
+    if (named("DTM")) return air->pipe;
+    if (named("DTC1") || named("DTC2")) return air->cylinder;
+    if (named("DGR")) return air->main_reservoir;
+    if (named("DURA") && air->equalising >= 0.0f) return air->equalising;
+    return value;
+}
+
 void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer::NodeAdjustment>& out,
                           const std::uint32_t aspect, const Blend* blend, const AirGauges* air) const {
     const auto between = [&](const std::vector<float>* before, const std::uint32_t id, const float now) {
@@ -1262,19 +1277,7 @@ void CabView::adjustments(const dllhost::CarOutput* state, std::vector<renderer:
             if (d.type == formats::CabDisplayType::arrow) value = between(blend ? blend->display_values : nullptr, d.id, value);
             lit = state->displays[d.id].state;
         }
-        // The air gauges by their names (AirGauges), the model's air.
-        if (air && d.type == formats::CabDisplayType::arrow) {
-            const auto named = [&](const char* name) {
-                if (d.name.size() != std::strlen(name)) return false;
-                for (std::size_t c = 0; c < d.name.size(); ++c)
-                    if (std::toupper(static_cast<unsigned char>(d.name[c])) != name[c]) return false;
-                return true;
-            };
-            if (named("DTM")) value = air->pipe;
-            else if (named("DTC1") || named("DTC2")) value = air->cylinder;
-            else if (named("DGR")) value = air->main_reservoir;
-            else if (named("DURA") && air->equalising >= 0.0f) value = air->equalising;
-        }
+        if (d.type == formats::CabDisplayType::arrow) value = gauge_value(d, value, air);
         // RTS 0x525DB0: with a blink the display is hidden for the second
         // half of each 2 x blink period.
         const bool blinked_off = d.blink > 0.0f && i < state_->blink_clock.size() && state_->blink_clock[i] > d.blink;

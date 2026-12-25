@@ -145,6 +145,10 @@ private:
     int roles_[cab_role_count];
 };
 
+// Why the cab may not let `control` go, to the player: the controller not at
+// 0, the reverser at 0, else that it does not.
+[[nodiscard]] std::string cab_obstacle(const CabHands& hands, const CabControl& control);
+
 // RTS's DLLs (or the engineer's, a helper's hands).
 class LegacyHands final : public CabHands {
 public:

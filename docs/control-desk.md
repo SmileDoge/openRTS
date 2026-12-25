@@ -5,6 +5,9 @@ potentiometers, encoders and switches works the controls of the cab. Several
 devices work at once. Built 2026-12-25; the
 [gamepad](players/controls.md#gamepad) is apart from it and works as before.
 
+A board Windows does not see as a joystick, real gauges and lamps go through
+a program of your own: [The cab for your own programs](controls-api.md).
+
 ## Assigning
 
 Esc → "Controls" → "Desks and joysticks", or the same window from the cab.

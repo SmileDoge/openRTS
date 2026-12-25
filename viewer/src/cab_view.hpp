@@ -173,6 +173,9 @@ public:
         float main_reservoir = 0.0f;
         float equalising = -1.0f; // < 0: no valve of the model here (the DLL's needle)
     };
+    // What the needle of `display` shows: `value` of its DLL, or for the air
+    // gauges by their names the model's air (null: none).
+    [[nodiscard]] static float gauge_value(const formats::CabDisplay& display, float value, const AirGauges* air);
     void adjustments(const dllhost::CarOutput* state, std::vector<renderer::NodeAdjustment>& out,
                      std::uint32_t aspect = 0, const Blend* blend = nullptr, const AirGauges* air = nullptr) const;
     // The displays' blinking (DisplayFade's second value) over `elapsed` s.
