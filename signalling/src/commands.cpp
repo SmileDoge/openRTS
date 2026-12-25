@@ -8,6 +8,7 @@
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <map>
 
 namespace openrts::signalling {
 
@@ -132,11 +133,18 @@ std::string describe(const CommandBody& body, const Infrastructure& in, const St
     return std::visit(
         overloaded{
             [&](const SetRoute& c) {
+                if (c.compound && !c.chain.empty() && std::all_of(c.chain.begin(), c.chain.end(), [&](RouteId id) { return ix(id) < in.routes.size(); }))
+                    return trf("Route %s", chain_name(in, c.chain).c_str());
                 const bool own = c.route != RouteId::none && ix(c.route) < in.routes.size();
                 const auto name = own ? in.at(c.route).name : route_name(c.start, c.end, c.kind);
                 return c.kind == RouteKind::shunting ? trf("Shunting route %s", name.c_str()) : trf("Route %s", name.c_str());
             },
-            [&](const CancelRoute& c) { return trf("Cancel of route %s", instance_name(c.instance).c_str()); },
+            [&](const CancelRoute& c) {
+                // Of a compound route: the ones after it go with it (World::Impl::execute).
+                RouteChain chain;
+                for (const auto id : st.cancelled_with(c.instance)) chain.push_back(st.instance(id)->route);
+                return trf("Cancel of route %s", chain.size() > 1 ? chain_name(in, chain).c_str() : instance_name(c.instance).c_str());
+            },
             [&](const ArtificialRelease& c) { return trf("Artificial release of %s", names(c.sections, in).c_str()); },
             [&](const ThrowSwitch& c) {
                 const auto number = known(c.sw, in.switches) ? in.at(c.sw).number : std::string("?");
@@ -202,6 +210,55 @@ const Route* World::Impl::find_route(const SetRoute& c) const {
     if (ix(c.route) >= in.table_routes()) return nullptr;
     const auto& r = in.at(c.route);
     return r.start == c.start && r.kind == c.kind ? &r : nullptr;
+}
+
+void World::Impl::check_chain(const std::span<const RouteId> chain, const std::span<const RouteInstanceId> selves,
+                              std::vector<Reason>& reasons) const {
+    for (std::size_t i = 0; i < chain.size(); ++i) {
+        const auto from = reasons.size();
+        check(in.at(chain[i]), false, i < selves.size() ? selves[i] : RouteInstanceId::none, reasons);
+        for (auto k = from; k < reasons.size(); ++k) reasons[k].route = chain[i];
+    }
+}
+
+RouteChain World::Impl::find_chain(const SetRoute& c, std::vector<Reason>& reasons) const {
+    if (c.kind != RouteKind::train || c.auto_working) {
+        reasons.push_back(reason(ReasonCode::not_built));
+        return {};
+    }
+    const auto station = known(c.start, in.signals) ? in.at(c.start).station : StationId::none;
+    if (station != StationId::none && !st.stations[ix(station)].compound) {
+        reasons.push_back(reason(ReasonCode::compound_off, ref(station)));
+        return {};
+    }
+    if (!c.chain.empty()) {
+        if (is_chain(in, c.chain, c.start, c.end.signal, c.end.section)) {
+            check_chain(c.chain, {}, reasons);
+            return c.chain;
+        }
+    } else {
+        // The best way with nothing against any of its routes; where there is none, the best way of all and why not.
+        std::map<RouteId, bool> known_free;
+        const auto usable = [&](const RouteId id) {
+            const auto [at, first] = known_free.try_emplace(id, false);
+            if (first) {
+                std::vector<Reason> against;
+                check(in.at(id), false, RouteInstanceId::none, against);
+                at->second = against.empty();
+            }
+            return at->second;
+        };
+        if (auto ways = find_chains(in, c.start, c.end.signal, c.end.section, 1, usable); !ways.empty()) return std::move(ways.front());
+        if (auto ways = find_chains(in, c.start, c.end.signal, c.end.section, 1); !ways.empty()) {
+            check_chain(ways.front(), {}, reasons);
+            return std::move(ways.front());
+        }
+    }
+    reasons.push_back(reason(ReasonCode::no_path, known(c.start, in.signals) ? ref(c.start) : ObjectRef{},
+                             known(c.end.signal, in.signals)    ? ref(c.end.signal)
+                             : known(c.end.section, in.sections) ? ref(c.end.section)
+                                                                 : ObjectRef{}));
+    return {};
 }
 
 void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const {
@@ -487,10 +544,34 @@ void World::Impl::lock(RouteInstance& inst) {
 void World::Impl::retry_waiting() {
     for (std::size_t i = 0; i < st.routes.size(); ++i) {
         if (st.routes[i].phase != Phase::waiting || st.routes[i].consent_wanted) continue;
+        // A compound route waits whole: it is tried at its first route.
+        if (st.before(st.routes[i].id)) continue;
+        if (st.routes[i].next != RouteInstanceId::none) {
+            retry_chain(st.routes[i].id);
+            continue;
+        }
         std::vector<Reason> reasons;
         const auto& r = in.at(st.routes[i].route);
         check(r, false, st.routes[i].id, reasons);
         auto& inst = st.routes[i];
+        if (reasons.empty()) {
+            lock(inst);
+        } else if (!(inst.why == reasons.front())) {
+            inst.why = reasons.front();
+            touch(inst);
+        }
+    }
+}
+
+void World::Impl::retry_chain(const RouteInstanceId first) {
+    const auto ids = st.chain(first);
+    RouteChain chain;
+    for (const auto id : ids) chain.push_back(st.instance(id)->route);
+    std::vector<Reason> reasons;
+    check_chain(chain, ids, reasons);
+    // From the far one, as they were made (World::Impl::execute).
+    for (auto id = ids.rbegin(); id != ids.rend(); ++id) {
+        auto& inst = *st.instance(*id);
         if (reasons.empty()) {
             lock(inst);
         } else if (!(inst.why == reasons.front())) {
@@ -610,6 +691,15 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
     std::visit(
         overloaded{
             [&](const SetRoute& c) {
+                if (c.compound) {
+                    const auto chain = find_chain(c, reasons);
+                    for (const auto& other : st.routes)
+                        if (other.phase == Phase::waiting && std::find(chain.begin(), chain.end(), other.route) != chain.end()) {
+                            reasons.push_back(reason(ReasonCode::route_already_queued, ref(other.route)));
+                            return;
+                        }
+                    return;
+                }
                 const auto* r = find_route(c);
                 if (!r) {
                     reasons.push_back(reason(ReasonCode::no_path, c.start == SignalId::none ? ObjectRef{} : ref(c.start),
@@ -860,6 +950,30 @@ void World::Impl::execute(const Command& command, Reply& reply) {
     std::visit(
         overloaded{
             [&](const SetRoute& c) {
+                if (c.compound) {
+                    std::vector<Reason> found; // the conditions' own, known already
+                    auto whole = c;
+                    whole.chain = find_chain(c, found);
+                    const bool waits = !reply.reasons.empty();
+                    if (waits) reply.outcome = Outcome::queued;
+                    const auto station = in.at(whole.chain.front()).station;
+                    if (waits)
+                        say(JournalKind::command, station,
+                            trf("%s is in the queue: %s", describe(CommandBody{whole}, in, st).c_str(), describe(reply.reasons, in, &st).c_str()), by);
+                    else say(JournalKind::command, station, trf("%s: the routes are set together", describe(CommandBody{whole}, in, st).c_str()), by);
+                    // From the far one to the near one: each is made knowing the one after it, and the journal
+                    // tells them in the order their signals open.
+                    for (auto route = whole.chain.rbegin(); route != whole.chain.rend(); ++route) {
+                        const auto id = create(*route, command.actor, command.id, RouteInstanceId::none, Phase::waiting);
+                        auto& inst = *st.instance(id);
+                        inst.next = reply.instance;
+                        if (!by_hand(command.actor)) inst.source = c.source;
+                        reply.instance = id;
+                        if (waits) inst.why = reply.reasons.front();
+                        else lock(inst);
+                    }
+                    return;
+                }
                 const auto* r = find_route(c);
                 const auto route = static_cast<RouteId>(r - in.routes.data());
                 const bool waits = !reply.reasons.empty();
@@ -878,7 +992,10 @@ void World::Impl::execute(const Command& command, Reply& reply) {
                 }
             },
             [&](const CancelRoute& c) {
-                cancel(*st.instance(c.instance), by);
+                // Of a compound route, the ones after it go with it, each with its own time delay. Collected
+                // first: a cancel may take an instance out of the list.
+                const auto together = st.cancelled_with(c.instance);
+                for (const auto id : together) cancel(*st.instance(id), by);
             },
             [&](const ArtificialRelease& c) {
                 std::uint32_t longest = 0;
@@ -1167,6 +1284,7 @@ void World::Impl::cancel(RouteInstance& inst, const Actor* by) {
     if (inst.phase == Phase::waiting) {
         say(JournalKind::command, r.station, trf("Route %s is taken out of the queue", r.name.c_str()), by);
         const auto id = inst.id;
+        unlink(id, inst.next);
         std::erase_if(st.routes, [&](const RouteInstance& x) { return x.id == id; });
         log.routes.push_back(id);
         return;

@@ -9,6 +9,7 @@
 #include <openrts/net/v2/signalling.hpp>
 #include <openrts/server/game_server.hpp>
 #include <openrts/signalling/canonical.hpp>
+#include <openrts/signalling/chain.hpp>
 #include <openrts/signalling/occupancy.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/sim/room.hpp>
@@ -204,6 +205,14 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     void say(const sg::StationId station, const std::string& text) {
         if (station != sg::StationId::none) game.log_line(trf("signalling, %s: %s", infra().at(station).name.c_str(), text.c_str()));
         else game.log_line(trf("signalling: %s", text.c_str()));
+    }
+
+    // What a cancel of a route takes, by name: of a compound route those after it too.
+    std::string cancelled(const sg::RouteInstanceId id) const {
+        const auto& state = world().state();
+        sg::RouteChain routes;
+        for (const auto one : state.cancelled_with(id)) routes.push_back(state.instance(one)->route);
+        return sg::chain_name(infra(), routes);
     }
 
     std::uint64_t submit(sg::CommandBody body, std::string what = {}) {
@@ -892,7 +901,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
             return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] | cancel <station> "
-                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | snapshot]: "
+                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
         if (word.empty()) return status();
@@ -921,6 +930,24 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             return on ? trf("station %s: the automation sets its routes while nobody holds it", in.at(id).name.c_str())
                       : trf("station %s: the automation sets no routes", in.at(id).name.c_str());
         }
+        if (word == "far" && words.size() >= 4) {
+            const auto to = core::fold_case(words[3]);
+            if (to != "on" && to != "off") return help();
+            const bool all = core::fold_case(words[2]) == "all";
+            const auto id = all ? sg::StationId::none : station_of(words[2]);
+            if (!all && id == sg::StationId::none) return trf("no station «%s» on the line (signalling stations lists them)", words[2].c_str());
+            sim::SimAction action;
+            action.kind = sim::SimAction::Kind::compound;
+            action.on = to == "on";
+            for (std::size_t i = 0; i < in.stations.size(); ++i) {
+                if ((!all && static_cast<sg::StationId>(i) != id) || st.stations[i].compound == action.on) continue;
+                action.object = in.stations[i].name;
+                room->simulator().act(action);
+            }
+            if (all) return action.on ? std::string(tr("routes to a far signal are on at every station")) : std::string(tr("routes to a far signal are off"));
+            return action.on ? trf("station %s: routes to a far signal are on", in.at(id).name.c_str())
+                             : trf("station %s: routes to a far signal are off", in.at(id).name.c_str());
+        }
         if (word == "stations") {
             std::string answer;
             for (std::size_t i = 0; i < in.stations.size(); ++i) {
@@ -935,6 +962,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 answer += trf("%zu. %s: %zu switches, %zu signals, %zu routes (set %zu); %s", i + 1, s.name.c_str(), s.switches.size(), s.signals.size(), routes,
                               set, control == sg::Control::dsp ? tr("a DSP holds it") : control == sg::Control::dc ? tr("the DNC holds it") : tr("nobody holds it"));
                 if (room->simulator().automation(static_cast<sg::StationId>(i))) answer += tr(", the automation sets its routes");
+                if (st.stations[i].compound) answer += tr(", routes to a far signal");
             }
             return answer;
         }
@@ -999,13 +1027,19 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             else if (end_section != sg::SectionId::none) ask.end.section = end_section;
             else if (end_signal != sg::SignalId::none) ask.end.signal = end_signal;
             else return trf("station %s has neither a signal nor a section «%s»", name.c_str(), words[4].c_str());
-            const auto preview = world().preview(ask);
+            auto preview = world().preview(ask);
+            if (preview.route == sg::RouteId::none && ask.kind == sg::RouteKind::train && st.stations[ix(station)].compound) {
+                // Past the first train signal: the routes to it and on from it, together.
+                ask.compound = true;
+                preview = world().preview(ask);
+                ask.chain = preview.chain;
+            }
             if (preview.route == sg::RouteId::none) return trf("%s: %s", name.c_str(), sg::describe(preview.reasons, in, &st).c_str());
-            const auto& r = in.at(preview.route);
+            const auto route = ask.compound ? sg::chain_name(in, preview.chain) : in.at(preview.route).name;
             ask.source = tr("the server's console");
-            (void)submit(ask, trf("%s, route %s", name.c_str(), r.name.c_str()));
-            if (preview.reasons.empty()) return trf("%s, route %s: asked, nothing stands against it", name.c_str(), r.name.c_str());
-            return trf("%s, route %s: asked; now against it: %s", name.c_str(), r.name.c_str(), sg::describe(preview.reasons, in, &st).c_str());
+            (void)submit(ask, trf("%s, route %s", name.c_str(), route.c_str()));
+            if (preview.reasons.empty()) return trf("%s, route %s: asked, nothing stands against it", name.c_str(), route.c_str());
+            return trf("%s, route %s: asked; now against it: %s", name.c_str(), route.c_str(), sg::describe(preview.reasons, in, &st).c_str());
         }
         if (word == "cancel" && words.size() >= 4) {
             const auto start = signal_of(words[3]);
@@ -1015,9 +1049,9 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 for (const auto& r : st.routes)
                     if (in.at(r.route).start == start) found = &r;
             if (!found) return trf("%s: no route is set from signal %s", name.c_str(), words[3].c_str());
-            const auto& r = in.at(found->route);
-            (void)submit(sg::CancelRoute{found->id}, trf("%s, the cancel of route %s", name.c_str(), r.name.c_str()));
-            return trf("%s, the cancel of route %s: asked", name.c_str(), r.name.c_str());
+            const auto route = cancelled(found->id);
+            (void)submit(sg::CancelRoute{found->id}, trf("%s, the cancel of route %s", name.c_str(), route.c_str()));
+            return trf("%s, the cancel of route %s: asked", name.c_str(), route.c_str());
         }
         if (word == "switch" && words.size() >= 5) {
             const auto sw = in.sw(name + ":" + words[3]);
@@ -1090,9 +1124,9 @@ std::string SignallingRouteHost::map_cancel(const std::uint32_t item) {
             if (in.at(r.route).start == it->second) found = &r;
     const auto& station = in.at(in.at(it->second).station).name;
     if (!found) return trf("%s: no route is set from signal %s", station.c_str(), in.at(it->second).name.c_str());
-    const auto& r = in.at(found->route);
-    (void)impl_->submit(sg::CancelRoute{found->id}, trf("%s, the cancel of route %s", station.c_str(), r.name.c_str()));
-    return trf("%s, the cancel of route %s: asked", station.c_str(), r.name.c_str());
+    const auto route = impl_->cancelled(found->id);
+    (void)impl_->submit(sg::CancelRoute{found->id}, trf("%s, the cancel of route %s", station.c_str(), route.c_str()));
+    return trf("%s, the cancel of route %s: asked", station.c_str(), route.c_str());
 }
 
 std::optional<SignallingRouteHost::MapSwitch> SignallingRouteHost::map_switch(const std::uint32_t node) const {

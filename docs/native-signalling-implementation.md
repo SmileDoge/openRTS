@@ -72,7 +72,8 @@ The words the code, the interface and `tr()` use, one meaning each:
   order if needed), then the end (the dispatcher among the testers,
   2026-12-14, an МПЦ console's photo: «В4 — это кнопка вариантного
   маршрута», «начало — вариант — вариант (если надо несколько) — конец»).
-  **Compound route** (составной): a chain of routes set as one.
+  **Compound route** (составной): a chain of routes set as one
+  ("Compound routes" below).
 - **Train plan** (план поезда): stops, tracks, times, order and holds; drawn
   as a train's line on the graph.
 
@@ -461,7 +462,8 @@ struct Actor { std::uint32_t user; std::uint64_t session; Role role;
 enum class Role : std::uint8_t { dsp, dnc, admin, automation, server };
 
 struct SetRoute    { SignalId start; RouteEnd end; std::vector<VariantPointId> via;
-                     RouteKind kind; bool queue_if_waiting = true; };
+                     RouteKind kind; bool queue_if_waiting = true;
+                     bool compound = false; std::vector<RouteId> chain; }; // "Compound routes" below
 struct CancelRoute { RouteInstanceId instance; };
 struct ArtificialRelease { std::vector<SectionId> sections; };      // responsible
 struct ThrowSwitch { SwitchId sw; bool minus; bool auxiliary = false; }; // aux: responsible
@@ -605,6 +607,68 @@ its time delay ends, its signal closed at once; the sections of an
 artificial release flash until they are released. A route that a train has
 used and whose track is released so is no longer hostile to a route onto
 that track from the other end (rules 15, below).
+
+### Compound routes (2026-12-25)
+
+`include/openrts/signalling/chain.hpp`. A train route from a signal past
+the station's own train signals to a far one is set by one command: the
+table's routes one after another, each ending where the next one's signal
+stands (entry → route signal → track → exit signal → stretch). It is a
+station's setting, off by default (`StationState::compound`); off,
+nothing asks for one and nothing below happens.
+
+**The way.** `find_chains` gives the ways by two routes or more (eight at
+most), the best first: the fewest switches on the minus, then the
+shortest, then the routes' order in the table, the same on every machine.
+Routes that cannot stand together (a section of both, a switch both ways,
+the two ways over a diamond crossing) make no way. The interlocking takes
+the best way with nothing against any of its routes; where there is none,
+the best way of all, and says what stands against it. An end one route
+leads to is set by that route, as before. Krasnodar-1 of Kuban
+(`openrts.content.signalling_route`): the far ends of every one of its 56
+train signals with such ends are those a plain walk through the table
+finds, and each of its 134 far tracks is set and taken off.
+
+**All or nothing.** `SetRoute` with `compound` is one command: every route
+of the way is checked, and all are locked in one tick or none is. A
+refusal names the route it is about: «маршрут НМ1 → IАП: секция IАП
+занята» (`Reason::route`). `SetRoute::chain` is the way the console
+showed; the interlocking sets that way or refuses, and never another one.
+Without it, it chooses. In the state the pieces are ordinary routes, each
+with the next one's number (`RouteInstance::next`); they are used by the
+train and released behind it one by one, as routes set one by one are.
+
+**The order of opening.** The aspects of a tick are worked out after every
+signal of that tick has opened, each from the signal ahead of it, so the
+start signal shows the right aspect at once if the signal ahead opens no
+later than in the same tick. The routes are locked from the far one to
+the near one in one tick, but their switches may come over in different
+ticks: a signal therefore waits while a later route of its way still has
+a switch moving. A switch that has lost control is not waited for: the
+near signal opens then, and warns of the closed one, as with routes set
+one by one.
+
+**Cancel.** A cancel of a route of the way cancels it and those after it
+which no train has come onto; the ones before it stay. Each has the time
+delay its own approach calls for, as when cancelled alone: with a train
+before the start signal the first route lets go after the long delay and
+the rest after the short one. With half of the way run through, a cancel
+of the route ahead of the train takes the rest.
+
+**The queue.** A route the server asked waits whole (all its pieces are
+`waiting`, with the same reason) and is locked whole. A console's is
+refused, not queued, as any other (rules 11).
+
+**What it does not do.** Shunting routes, auto working, the invitation
+and the reception from the wrong track are as they were; auto working or
+shunting asked together with `compound` is refused. There is no choice of
+another way at the console: a way other than the interlocking's is set
+piece by piece. The setting lives while the server or the trainer runs,
+as `signalling auto` does, and is off again after a restart; a trainer's
+scenario may have it on (`compound: ["Берёзово"]`).
+
+The rules' version is 16 as before: a command without `compound` does
+what it did.
 
 ### Occupancy
 
@@ -1116,13 +1180,18 @@ Level 5: the graph's marks of the ДНЦ (possessions, warnings) and a
 train's marks by hand; a console of an older level is not sent them and
 its graph is without them, the journal's lines about them come to it as
 any other. Level 6 (rules 16): the reasons `invitation_no_light` and
-`sends_already` (an older console gets `not_your_station` for it). The
+`sends_already` (an older console gets `not_your_station` for it), and
+the compound routes: a station's `compound`, a route instance's `next`,
+a reason's `route` and the reason `compound_off`. An older console has
+the pieces of a compound route each by itself and cancels them as it
+always did. The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
-The state's words are all of level 4 (`state_level`), so a console of
-level 2 or 3 gets the state as it is but for those words: the routes
-without their source. To a console
+The state's words are of level 6 at most (`state_level`), so a console
+of an older level gets the state as it is but for the words above its
+level: the routes without their source (2, 3), the stations and routes
+without the compound routes' words (2 to 5). To a console
 of an older level the server writes the nearest of what that console
 knows (`for_level`): one yellow and the lunar white as one yellow, the
 green and the lunar white as the green, two yellows and the white as two
@@ -1591,6 +1660,13 @@ because retrofitting it means finding every place that assumed one screen:
    («ДНЦ: …»). Nothing pops up at the signal. The filter and the search
    above it are openRTS's.
 
+   **A route to a far signal** (2026-12-25, "Compound routes"): with
+   «Набор маршрута до дальнего светофора» on for the station (the window
+   «Моё место»; on a real line the server's console sets it) the ends past
+   the first train signal are lit as the near ones are. A click on one
+   asks the interlocking for the way; the whole of it is shown through
+   every signal on it, and one ПКМ sets it. A near end works as before.
+
 ![03](images/signalling/03-dsp-route-variant.png)
 3. **A variant route** (03): as on an МПЦ (the dispatcher among the
    testers, 2026-12-14): left click the start, then the variant button
@@ -1756,7 +1832,8 @@ UDP when the connection has it, a leveller at the listener.
     comes with the «Игровые» rules (open choice 13). Since rules 11
     (2026-12-19) a console's route is never queued: the list shows the
     routes that are set and the ones the server, the automation and auto
-    working wait with, and who put each there.
+    working wait with, and who put each there. A compound route is one row,
+    «Н → 3П через НМ1», until a train or a cancel makes its pieces differ.
 
 ![14](images/signalling/14-queue-why.png)
 14. **Why it waits** (14): the route's conditions as a tree with ✓/✗ and

@@ -36,6 +36,28 @@ RouteInstance* State::instance(RouteInstanceId id) {
     return nullptr;
 }
 
+std::vector<RouteInstanceId> State::chain(RouteInstanceId from) const {
+    std::vector<RouteInstanceId> found;
+    for (const auto* inst = instance(from); inst && std::find(found.begin(), found.end(), inst->id) == found.end(); inst = instance(inst->next))
+        found.push_back(inst->id);
+    return found;
+}
+
+std::vector<RouteInstanceId> State::cancelled_with(RouteInstanceId id) const {
+    auto found = chain(id);
+    std::erase_if(found, [&](const RouteInstanceId other) {
+        const auto& inst = *instance(other);
+        return other != id && (inst.phase == Phase::cancelling || inst.phase == Phase::closed_by_train || inst.entered());
+    });
+    return found;
+}
+
+const RouteInstance* State::before(RouteInstanceId id) const {
+    for (const auto& r : routes)
+        if (id != RouteInstanceId::none && r.next == id) return &r;
+    return nullptr;
+}
+
 const RouteInstance* State::from_signal(const Infrastructure& infra, SignalId signal) const {
     for (const auto& r : routes)
         if (r.phase != Phase::waiting && r.phase != Phase::beyond && infra.at(r.route).start == signal) return &r;
@@ -494,6 +516,7 @@ void World::Impl::progress() {
         if (ended_how(inst) == 1) again.push_back(Again{inst.route, inst.by, inst.series});
     }
     for (const auto id : ended) {
+        unlink(id, st.instance(id)->next);
         std::erase_if(st.routes, [&](const RouteInstance& r) { return r.id == id; });
         log.routes.push_back(id);
     }
@@ -574,6 +597,26 @@ bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
         }
     }
     return true;
+}
+
+bool World::Impl::waits_for_next(const RouteInstance& inst) const {
+    if (inst.next == RouteInstanceId::none) return false;
+    for (const auto id : st.chain(inst.next)) {
+        const auto& next = *st.instance(id);
+        if (next.phase != Phase::throwing) continue;
+        // Points that have lost their control are not waited for: the signal opens as the next one closed lets it.
+        for (const auto& w : in.at(next.route).switches)
+            if (st.switches[ix(w.sw)].position == Position::moving) return true;
+    }
+    return false;
+}
+
+void World::Impl::unlink(const RouteInstanceId id, const RouteInstanceId next) {
+    for (auto& inst : st.routes)
+        if (inst.next == id) {
+            inst.next = next;
+            touch(inst);
+        }
 }
 
 bool World::Impl::permits(SignalId id) const {
@@ -752,7 +795,7 @@ void World::Impl::signals() {
         Reason why;
         const bool can = may_open(inst, why);
         if (can && (!inst.needs_reopen || inst.auto_working)) {
-            if (!inst.signal_open) {
+            if (!inst.signal_open && !waits_for_next(inst)) {
                 inst.signal_open = true;
                 inst.opened = true;
                 inst.needs_reopen = false;
@@ -834,6 +877,11 @@ void World::tick(const Field& field, TickOutput& out) {
 
 World::Preview World::preview(const SetRoute& request) const {
     Preview p;
+    if (request.compound) {
+        p.chain = impl_->find_chain(request, p.reasons);
+        if (!p.chain.empty()) p.route = p.chain.front();
+        return p;
+    }
     const auto* route = impl_->find_route(request);
     if (!route) {
         // A request that names nothing (off a wire) gets a reason about no object.
@@ -893,6 +941,13 @@ void World::set_control(StationId station, Control control, std::uint32_t user) 
     if (s.control == control && s.user == user) return;
     s.control = control;
     s.user = user;
+    impl_->touch(station);
+}
+
+void World::set_compound(const StationId station, const bool on) {
+    auto& s = impl_->st.stations[ix(station)];
+    if (s.compound == on) return;
+    s.compound = on;
     impl_->touch(station);
 }
 

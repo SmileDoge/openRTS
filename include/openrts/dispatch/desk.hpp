@@ -20,6 +20,7 @@
 
 #include <openrts/dispatch/client.hpp>
 #include <openrts/dispatch/console.hpp>
+#include <openrts/signalling/chain.hpp>
 
 #include <cstdint>
 #include <map>
@@ -104,6 +105,7 @@ private:
         std::vector<signalling::SectionId> sections;             // an artificial release's
         std::optional<signalling::CommandBody> command;          // complete: the right button sends it
         signalling::RouteId route = signalling::RouteId::none;   // the route it would set
+        signalling::RouteChain chain; // ... or a compound one's routes, once the interlocking has found the way
         std::uint64_t preview = 0;                               // the preview asked for it
         bool previewed = false;
         std::vector<signalling::Reason> reasons; // what would stand against it now
@@ -175,6 +177,10 @@ private:
     [[nodiscard]] std::string key(std::string_view name) const;
     [[nodiscard]] const signalling::RouteInstance* instance_from(signalling::SignalId signal, bool waiting_too) const;
     [[nodiscard]] std::optional<diagram::Pick> pick_of(const signalling::ObjectRef& object) const;
+    // A train route may be set past the first signal here (the station's setting, StationState::compound).
+    [[nodiscard]] bool compound() const;
+    // The routes of a compound one from the signal picked to an end: the best way free now, or the best one; empty: none.
+    [[nodiscard]] signalling::RouteChain far_way(const signalling::RouteEnd& end);
 
     Client& client_;
     signalling::StationId station_;
@@ -205,6 +211,15 @@ private:
     std::optional<diagram::Pick> menu_for_;
     bool menu_open_ = false;
     std::uint64_t previews_ = 0;
+    // What a compound route can lead to from the signal picked: found once for it, not each frame.
+    struct Far {
+        signalling::SignalId start = signalling::SignalId::none;
+        std::vector<signalling::RouteId> ends; // the last routes of its ways
+        signalling::SignalId to_start = signalling::SignalId::none;
+        signalling::RouteEnd to; // the end the mouse is on, and the ways there
+        std::vector<signalling::RouteChain> ways;
+    };
+    Far far_;
     signalling::RouteInstanceId queue_selected_ = signalling::RouteInstanceId::none;
     std::vector<signalling::RouteInstanceId> queue_ids_;
     double time_ = 0.0;

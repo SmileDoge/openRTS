@@ -91,6 +91,7 @@ struct PreviewAnswer {
     std::uint64_t id = 0;
     RouteId route = RouteId::none;
     std::vector<Reason> reasons;
+    std::vector<RouteId> chain; // a compound route's: its routes in the train's order, `route` the first of them
 };
 
 // --- The train graph (ГИД): what a train did, as it happened
@@ -311,7 +312,10 @@ public:
 //   4  rules 11: a route instance's `source` (who asked a route of the queue);
 //   5  the graph's marks of the ДНЦ and by hand (GraphMark: possession,
 //      warning, hand). Not sent to an older console: its graph is without them;
-//   6  rules 16: the reason invitation_no_light.
+//   6  rules 16: the reason invitation_no_light; compound routes: the station's
+//      setting (StationState::compound), a route's `next`, the route a reason is
+//      about, the reason compound_off. An older console has the routes of a
+//      compound one each by itself, and asks for none.
 // To a console of an older level the server writes the nearest of what that
 // console knows, in the state, in its changes and in the hash it checks its
 // copy against: such a console works as it did, without the new words. (A
@@ -321,9 +325,9 @@ public:
 // asks nothing it has no words for.
 inline constexpr int console_level = 6;
 // The level the state's words are all known from (the aspects of level 2, a
-// route's source of level 4): a console of it or above gets the state, its
-// changes and its hash as they are.
-inline constexpr int state_level = 4;
+// route's source of level 4, the compound routes of level 6): a console of it
+// or above gets the state, its changes and its hash as they are.
+inline constexpr int state_level = 6;
 [[nodiscard]] Aspect for_level(int level, Aspect aspect) noexcept;
 void for_level(int level, State& state);
 void for_level(int level, Changes& changes);

@@ -99,6 +99,7 @@ struct Scenario {
         std::uint32_t user = 0;
     };
     std::vector<Hold> controls; // the rest: nobody (the automation)
+    std::vector<std::string> compound; // the stations where a route may be set to a far signal at once (StationState::compound)
     std::vector<TrainPlan> trains;
     std::vector<Task> tasks;
 };

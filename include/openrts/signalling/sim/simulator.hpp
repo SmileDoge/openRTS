@@ -54,6 +54,7 @@ struct SimAction {
         couple_train,    // number; on: it runs up to the cars standing before it and couples to them
         order_train,     // number; cars: it runs so many cars' lengths on its way and stands held (0: the order
                          // is called off)
+        compound,        // object: a station; on: its routes may be set to a far signal at once (StationState::compound)
     };
     Kind kind = Kind::false_occupancy;
     std::string object;

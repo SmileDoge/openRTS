@@ -126,6 +126,7 @@ struct StationState {
     std::uint32_t directive_user = 0; // the ДСП it gives the station to, or takes it from
     bool directive_by_server = false; // no ДНЦ for the station: the server gave it
     bool dnc = true;                  // a ДНЦ answers for the station (else the server gives the directives itself)
+    bool compound = false;            // the station's setting: a route may be set to a far signal at once (SetRoute::compound)
     friend bool operator==(const StationState&, const StationState&) = default;
 };
 
@@ -171,6 +172,7 @@ struct RouteInstance {
     bool consent_wanted = false; // «Выезд за входной»: it waits for a consent
     std::uint8_t consent_missing = 0; // ... whose: 1 the ДНЦ's, 2 the neighbouring station's ДСП's
     Tick permitted_at = 0;       // ... and when it was permitted
+    RouteInstanceId next = RouteInstanceId::none; // of a compound route: the route after it, while that one lives
     friend bool operator==(const RouteInstance&, const RouteInstance&) = default;
 };
 
@@ -203,6 +205,13 @@ struct State {
 
     [[nodiscard]] const RouteInstance* instance(RouteInstanceId id) const;
     [[nodiscard]] RouteInstance* instance(RouteInstanceId id);
+    // A compound route from one of its routes on, that one first; a route set alone: itself.
+    [[nodiscard]] std::vector<RouteInstanceId> chain(RouteInstanceId from) const;
+    // The routes a cancel of one takes: itself and, of a compound route, those after it that no train has
+    // come to and that are not being cancelled already.
+    [[nodiscard]] std::vector<RouteInstanceId> cancelled_with(RouteInstanceId id) const;
+    // The route before one in a compound route; null: it is the first, or set alone.
+    [[nodiscard]] const RouteInstance* before(RouteInstanceId id) const;
     // The locked instance set from a signal (not one waiting); null when none.
     [[nodiscard]] const RouteInstance* from_signal(const Infrastructure& infra, SignalId signal) const;
     [[nodiscard]] const TrainMark* train_in(SectionId section) const;

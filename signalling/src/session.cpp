@@ -41,11 +41,19 @@ Aspect for_level(const int level, const Aspect aspect) noexcept {
     }
 }
 
+// A route of a compound one as a console below level 6 has it: a route by itself.
+static void unchained(RouteInstance& r) {
+    r.next = RouteInstanceId::none;
+    r.why.route = RouteId::none;
+}
+
 void for_level(const int level, State& state) {
     if (level >= state_level) return;
     for (auto& s : state.signals) s.shown = for_level(level, s.shown);
     if (level < 4)
         for (auto& r : state.routes) r.source.clear();
+    for (auto& s : state.stations) s.compound = false;
+    for (auto& r : state.routes) unchained(r);
 }
 
 void for_level(const int level, Changes& changes) {
@@ -53,6 +61,8 @@ void for_level(const int level, Changes& changes) {
     for (auto& [id, s] : changes.signals) s.shown = for_level(level, s.shown);
     if (level < 4)
         for (auto& r : changes.routes) r.source.clear();
+    for (auto& [id, s] : changes.stations) s.compound = false;
+    for (auto& r : changes.routes) unchained(r);
 }
 
 void for_level(const int level, std::vector<Reason>& reasons) {
@@ -61,8 +71,9 @@ void for_level(const int level, std::vector<Reason>& reasons) {
     for (auto& r : reasons) {
         // What was said before there was a word for it: not your station (the other one's command).
         if (r.code == ReasonCode::sends_already) r = Reason{ReasonCode::not_your_station, r.by, r.by, -1, false};
+        r.route = RouteId::none;
         if ((level < 2 && r.code == ReasonCode::invitation_wrong_track) || (level < 3 && r.code == ReasonCode::invitation_no_block) ||
-            (level < 6 && r.code == ReasonCode::invitation_no_light))
+            (level < 6 && (r.code == ReasonCode::invitation_no_light || r.code == ReasonCode::compound_off)))
             r = Reason{ReasonCode::not_built, {}, {}, -1, false};
     }
 }

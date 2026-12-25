@@ -153,6 +153,8 @@ struct Route {
     [[nodiscard]] bool locks_destination() const {
         return kind == RouteKind::shunting && destination != SectionId::none && !track_end && !beyond_entry;
     }
+    // Is a signal or a section (the other none) its end, as a dispatcher picks it?
+    [[nodiscard]] bool ends_at(SignalId signal, SectionId section) const;
     // ... and that section's edges past the route's own, in the move's order, for the route's band on
     // a diagram: to the track's far end, the buffer of a dead end. Found by finish(), not written
     // and not in the hash.

@@ -1595,8 +1595,12 @@ the server changes. It cannot be given together with `--signalling-line`
   stations`, `trains`, `routes <station> [<signal>]`, `route <station>
   <signal> <end> [shunt]`, `cancel <station> <signal>`, `switch <station>
   <number> plus|minus`, `seats`, `free <name>`, `auto <station>|all
-  on|off`, `snapshot` (into `<data>/signalling/`). A station by its name,
-  its beginning or its number in `signalling stations`.
+  on|off`, `far <station>|all on|off`, `snapshot` (into
+  `<data>/signalling/`). A station by its name, its beginning or its
+  number in `signalling stations`. `far` lets a route be set at the
+  station past its first train signal to a far one at once, from a
+  dispatcher's console or by `signalling route` (off by default and after
+  a restart; native-signalling-implementation.md, "Compound routes").
 - **The journal** has «централизация: …» lines: every route, switch,
   signal and alarm of the interlocking.
 - **The dispatchers' consoles** (`openrts-arm --connect`, or the game

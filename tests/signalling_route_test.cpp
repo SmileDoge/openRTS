@@ -24,6 +24,7 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/signalling/canonical.hpp>
+#include <openrts/signalling/chain.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
 #include <openrts/signalling/occupancy.hpp>
 #include <openrts/signalling/route_line.hpp>
@@ -42,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -1768,6 +1770,164 @@ void timetable_on_route(const Loaded& loaded, const std::shared_ptr<const sg::si
 void block_posts(const std::filesystem::path& root);
 void no_stretch_to_itself(const std::filesystem::path& root);
 
+// Compound routes on a real station (chain.hpp): every far end of every train signal is found, by a way that
+// holds together, and is set by one command and taken off by one cancel.
+void compound_on_route(const sg::RouteLine& line, const std::string& name) {
+    const auto& in = *line.infra;
+    const auto station = in.station(name);
+    if (station == sg::StationId::none) return;
+    // What one route after another leads to, walked plainly: the search must find the same ends.
+    const auto walked = [&](const sg::SignalId start) {
+        std::set<sg::RouteId> last;
+        sg::RouteChain chain;
+        std::size_t steps = 0;
+        const std::function<void(sg::SignalId)> go = [&](const sg::SignalId from) {
+            if (++steps > 200000) return;
+            for (const auto id : in.routes_from(from)) {
+                const auto& r = in.at(id);
+                if (r.kind != sg::RouteKind::train) continue;
+                chain.push_back(id);
+                const bool holds = chain.size() == 1 || sg::is_chain(in, chain, start, sg::SignalId::none, r.sections.back());
+                if (holds && chain.size() > 1) last.insert(id);
+                if (holds && chain.size() < sg::chain_limit && r.track_end && r.next_signal != sg::SignalId::none && in.at(r.next_signal).station == station)
+                    go(r.next_signal);
+                chain.pop_back();
+            }
+        };
+        go(start);
+        check(steps <= 200000, name + ": the plain walk from " + in.at(start).name + " comes to its end");
+        return last;
+    };
+    sg::World world(line.infra, sg::game_settings(), 1);
+    for (std::size_t i = 0; i < in.stations.size(); ++i) world.set_control(static_cast<sg::StationId>(i), sg::Control::dsp, 1);
+    world.set_compound(station, true);
+    sg::Field field;
+    sg::TickOutput out;
+    world.tick(field, out);
+    std::uint64_t command_id = 1;
+    const auto give = [&](sg::CommandBody body) {
+        sg::Command c;
+        c.id = command_id++;
+        c.actor = sg::Actor{1, 1, sg::Role::dsp};
+        c.body = std::move(body);
+        world.submit(std::move(c));
+        world.tick(field, out);
+        return out.replies.empty() ? sg::Reply{} : out.replies.front();
+    };
+    struct Pairs {
+        std::size_t all = 0, set = 0, direction = 0;
+    };
+    Pairs tracks, departures;
+    std::size_t starts = 0, most_ways = 0, longest = 0;
+    double worst_find = 0.0, worst_far = 0.0, worst_preview = 0.0;
+    std::map<std::string, std::size_t> refusals;
+    for (const auto start : in.at(station).signals) {
+        auto t0 = std::chrono::steady_clock::now();
+        const auto far = sg::far_routes(in, start);
+        worst_far = std::max(worst_far, since(t0));
+        const auto plain = walked(start);
+        check(std::set<sg::RouteId>(far.begin(), far.end()) == plain,
+              name + ": the far ends from " + in.at(start).name + ": " + std::to_string(far.size()) + ", walked " + std::to_string(plain.size()));
+        if (far.empty()) continue;
+        ++starts;
+        std::set<std::pair<sg::SignalId, sg::SectionId>> ends;
+        for (const auto id : far) {
+            const auto& r = in.at(id);
+            // The end as a console clicks it: the track, or the first block of the stretch.
+            const auto section = r.destination != sg::SectionId::none ? r.destination : r.beyond;
+            if (section == sg::SectionId::none || !ends.insert({sg::SignalId::none, section}).second) continue;
+            // An end one route leads to as well is set by it, as before.
+            if (in.find_route(start, sg::SignalId::none, section, sg::RouteKind::train)) continue;
+            auto& pairs = r.cls == sg::RouteClass::departure ? departures : tracks;
+            ++pairs.all;
+            t0 = std::chrono::steady_clock::now();
+            const auto ways = sg::find_chains(in, start, sg::SignalId::none, section);
+            worst_find = std::max(worst_find, since(t0));
+            most_ways = std::max(most_ways, ways.size());
+            const std::string what = in.at(start).name + " → " + in.at(section).name;
+            check(!ways.empty(), name + ": " + what + " has a way");
+            for (const auto& way : ways) {
+                check(sg::is_chain(in, way, start, sg::SignalId::none, section), name + ": a way of " + what + " holds together");
+                longest = std::max(longest, way.size());
+            }
+            sg::SetRoute ask{start, sg::RouteEnd{sg::SignalId::none, section}, sg::RouteKind::train, true, false};
+            ask.compound = true;
+            t0 = std::chrono::steady_clock::now();
+            const auto preview = world.preview(ask);
+            worst_preview = std::max(worst_preview, since(t0));
+            if (!preview.reasons.empty()) {
+                // The station is empty: only a stretch running the other way stands against a departure.
+                const bool direction = std::all_of(preview.reasons.begin(), preview.reasons.end(), [](const sg::Reason& why) { return why.code == sg::ReasonCode::stretch_direction; });
+                if (direction) ++pairs.direction;
+                else ++refusals[sg::describe(preview.reasons, in, &world.state())];
+                continue;
+            }
+            ask.chain = preview.chain;
+            const auto reply = give(ask);
+            const auto ids = world.state().chain(reply.instance);
+            check(reply.outcome == sg::Outcome::done && ids.size() == preview.chain.size(), name + ": " + what + " is set whole: " + sg::describe(reply.reasons, in, &world.state()));
+            sg::Aspect first = sg::Aspect::red;
+            for (int i = 0; i < 40; ++i) {
+                world.tick(field, out);
+                const auto shown = world.state().signals[ix(start)].shown;
+                if (first == sg::Aspect::red) first = shown;
+            }
+            bool open = true;
+            for (const auto id : ids) open = open && world.state().instance(id) && world.state().instance(id)->signal_open;
+            check(open && first != sg::Aspect::red && first == world.state().signals[ix(start)].shown, name + ": " + what + ": its signals are open, the first aspect of the start is the right one");
+            (void)give(sg::CancelRoute{reply.instance});
+            for (int i = 0; i < 45; ++i) world.tick(field, out);
+            check(world.state().routes.empty(), name + ": " + what + " is taken off by one cancel");
+            if (open) ++pairs.set;
+        }
+    }
+    // A section of the best way occupied: the interlocking takes the best of the ways round it, however many
+    // ways there are, and refuses only where there is none.
+    std::size_t round = 0, shut = 0, whole_ways = 0;
+    double worst_round = 0.0;
+    for (const auto start : in.at(station).signals) {
+        for (const auto id : sg::far_routes(in, start)) {
+            const auto section = in.at(id).destination;
+            if (section == sg::SectionId::none || in.find_route(start, sg::SignalId::none, section, sg::RouteKind::train)) continue;
+            const auto ways = sg::find_chains(in, start, sg::SignalId::none, section, 1000000);
+            whole_ways = std::max(whole_ways, ways.size());
+            if (ways.empty()) continue;
+            // The track between the first route and the second.
+            const auto taken = in.at(ways.front().front()).sections.back();
+            sg::TrainExtent stands;
+            for (std::size_t e = 0; e < in.edges.size(); ++e)
+                if (in.edges[e].section == taken) stands.edges.push_back(static_cast<std::uint32_t>(e));
+            field.extents = {stands};
+            world.tick(field, out);
+            check(world.state().sections[ix(taken)].occupancy == sg::Occupancy::occupied, name + ": " + in.at(taken).name + " is occupied");
+            const auto free = std::find_if(ways.begin(), ways.end(), [&](const sg::RouteChain& way) {
+                return std::none_of(way.begin(), way.end(), [&](const sg::RouteId piece) {
+                    const auto& s = in.at(piece).sections;
+                    return std::find(s.begin(), s.end(), taken) != s.end();
+                });
+            });
+            sg::SetRoute ask{start, sg::RouteEnd{sg::SignalId::none, section}, sg::RouteKind::train, true, false};
+            ask.compound = true;
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto preview = world.preview(ask);
+            worst_round = std::max(worst_round, since(t0));
+            const std::string what = name + ": " + in.at(start).name + " → " + in.at(section).name + ", " + in.at(taken).name + " occupied: ";
+            if (free != ways.end()) check(preview.reasons.empty() && preview.chain == *free, what + "the best way round it");
+            else check(!preview.reasons.empty() && preview.chain == ways.front(), what + "no way");
+            ++(free != ways.end() ? round : shut);
+        }
+    }
+    field.extents.clear();
+    world.tick(field, out);
+    std::printf("  %s, the first track of the best way occupied: %zu ends by another way, %zu by none; up to %zu ways to an end; a preview in %.2f ms at most\n",
+                name.c_str(), round, shut, whole_ways, worst_round);
+    std::printf("  %s, compound routes: %zu start signals; far tracks %zu (set and cancelled %zu), far stretches %zu (set %zu, the stretch runs the other way %zu); "
+                "up to %zu ways to an end, up to %zu routes in one; the far ends in %.2f ms, the ways in %.2f ms, a preview in %.2f ms at most\n",
+                name.c_str(), starts, tracks.all, tracks.set, departures.all, departures.set, departures.direction, most_ways, longest, worst_far, worst_find, worst_preview);
+    for (const auto& [why, count] : refusals) std::printf("    %zu: %s\n", count, why.c_str());
+    check(tracks.all > 0 && tracks.set == tracks.all, name + ": every far track is set on an empty station");
+}
+
 void content(const std::filesystem::path& root) {
     const auto loaded = load(root, "Kuban_RTS");
     check(loaded.line != nullptr, "Kuban builds: " + loaded.error);
@@ -1799,6 +1959,7 @@ void content(const std::filesystem::path& root) {
         check(in.at(k1).switches.size() >= 140, "Краснодар-1 has its switches (" + std::to_string(in.at(k1).switches.size()) + ")");
         check(in.at(k1).routes.size() < 6000, "Краснодар-1's table stays within 6000 routes (" + std::to_string(in.at(k1).routes.size()) + ")");
     }
+    compound_on_route(line, "Краснодар-1");
     const auto timing = time_world(line);
     check(timing.tick_busy_us < 2000.0, "a tick of the World takes under 2 ms (" + std::to_string(timing.tick_busy_us) + " us)");
     check(timing.routes_set > 0, "receptions lock on the real stations (" + std::to_string(timing.routes_set) + " of " + std::to_string(timing.routes_asked) + ")");

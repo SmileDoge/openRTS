@@ -381,6 +381,7 @@ template <class Ar> void fields(Ar& ar, Reason& r) {
     ar("by", r.by);
     ar("eta", r.eta_ticks, std::int64_t{-1});
     ar("waits", r.waits);
+    ar("route", r.route, RouteId::none);
 }
 template <class Ar> void fields(Ar& ar, SectionState& s) {
     ar("rev", s.rev);
@@ -422,6 +423,7 @@ template <class Ar> void fields(Ar& ar, StationState& s) {
     ar("directive_user", s.directive_user);
     ar("by_server", s.directive_by_server);
     ar("dnc", s.dnc, true);
+    ar("compound", s.compound);
 }
 template <class Ar> void fields(Ar& ar, RouteInstance& r) {
     ar("id", r.id);
@@ -446,6 +448,7 @@ template <class Ar> void fields(Ar& ar, RouteInstance& r) {
     ar("consent_wanted", r.consent_wanted);
     ar("consent_missing", r.consent_missing);
     ar("permitted_at", r.permitted_at);
+    ar("next", r.next);
 }
 template <class Ar> void fields(Ar& ar, TrainMark& t) {
     ar("id", t.id);
@@ -682,6 +685,8 @@ Value command_value(const Command& command, const Infrastructure& in) {
             if (b.auto_working) canon::put(v, "auto", canon::boolean(true));
             if (b.route != RouteId::none) canon::put(v, "route", enc(c, b.route));
             if (!b.source.empty()) canon::put(v, "source", canon::text(b.source));
+            if (b.compound) canon::put(v, "compound", canon::boolean(true));
+            if (!b.chain.empty()) canon::put(v, "chain", enc(c, b.chain));
         }
         void operator()(const CancelRoute& b) const {
             canon::put(v, "cmd", canon::text("cancel_route"));
@@ -799,6 +804,8 @@ std::string command_from(const Value& v, const Infrastructure& in, Command& comm
         b.auto_working = canon::flag(v.find("auto"));
         get("route", b.route);
         b.source = canon::string(v.find("source"));
+        b.compound = canon::flag(v.find("compound"));
+        get("chain", b.chain);
         command.body = b;
     } else if (cmd == "cancel_route") {
         CancelRoute b;
@@ -1304,6 +1311,7 @@ bool encode(const Message& message, const Infrastructure& infra, Type& type, std
             canon::put(v, "id", canon::number(static_cast<double>(m.id)));
             canon::put(v, "route", enc(c, m.route));
             if (!m.reasons.empty()) canon::put(v, "reasons", enc(c, m.reasons));
+            if (!m.chain.empty()) canon::put(v, "chain", enc(c, m.chain));
             return true;
         }
         bool operator()(const GraphEvent& m) const {
@@ -1386,6 +1394,7 @@ std::string decode(const Type type, const std::string_view text, const Infrastru
         m.id = static_cast<std::uint64_t>(canon::integer(v.find("id")));
         if (const Value* r = v.find("route")) dec(c, *r, m.route);
         if (const Value* r = v.find("reasons")) dec(c, *r, m.reasons);
+        if (const Value* r = v.find("chain")) dec(c, *r, m.chain);
         out = std::move(m);
         break;
     }

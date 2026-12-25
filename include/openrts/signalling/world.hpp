@@ -111,6 +111,7 @@ public:
     struct Preview {
         RouteId route = RouteId::none;
         std::vector<Reason> reasons;
+        std::vector<RouteId> chain; // a compound route's: its routes, `route` the first of them
     };
     [[nodiscard]] Preview preview(const SetRoute& request) const;
     // The routes from a signal of a kind (what the console lights as possible ends).
@@ -123,6 +124,8 @@ public:
     void set_dnc_present(bool present);
     void set_dnc(StationId station, bool present);
     void set_control(StationId station, Control control, std::uint32_t user);
+    // The station's setting: may a route be set to a far signal at once (SetRoute::compound)?
+    void set_compound(StationId station, bool on);
     // Where a switch's points lie when the world starts on a track that has
     // them already (the game's): no throw, no journal.
     void set_switch(SwitchId sw, bool minus);

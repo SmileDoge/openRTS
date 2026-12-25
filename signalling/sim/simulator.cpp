@@ -78,6 +78,7 @@ constexpr ActionName action_names[] = {
     {SimAction::Kind::bot_request, "bot_request"},         {SimAction::Kind::set_control, "set_control"},
     {SimAction::Kind::rules, "rules"},                     {SimAction::Kind::uncouple_train, "uncouple"},
     {SimAction::Kind::couple_train, "couple"},             {SimAction::Kind::order_train, "order"},
+    {SimAction::Kind::compound, "compound"},
 };
 
 const char* lamp_name(LampFault f) {
@@ -143,6 +144,10 @@ Value action_value(const SimAction& a) {
     case K::order_train:
         canon::put(v, "number", canon::text(a.number));
         canon::put(v, "cars", canon::number(a.cars));
+        break;
+    case K::compound:
+        canon::put(v, "station", canon::text(a.object));
+        canon::put(v, "on", canon::boolean(a.on));
         break;
     }
     return v;
@@ -225,6 +230,10 @@ std::string action_from(const Value& v, SimAction& a) {
         a.number = canon::string(v.find("number"));
         a.cars = static_cast<std::int32_t>(std::clamp<std::int64_t>(canon::integer(v.find("cars")), 0, 200));
         break;
+    case K::compound:
+        a.object = canon::string(v.find("station"));
+        a.on = canon::flag(v.find("on"), true);
+        break;
     }
     return {};
 }
@@ -285,6 +294,8 @@ std::string describe(const SimAction& a) {
     case K::order_train:
         return a.cars > 0 ? trf("train %s: run %d car(s) on and stand", a.number.c_str(), static_cast<int>(a.cars))
                           : trf("train %s: the order is called off", a.number.c_str());
+    case K::compound:
+        return a.on ? trf("station %s: routes to a far signal are on", name.c_str()) : trf("station %s: routes to a far signal are off", name.c_str());
     }
     return {};
 }
@@ -1376,6 +1387,13 @@ struct Simulator::Impl {
             break;
         }
         case K::rules: world.set_rules(a.on); break;
+        case K::compound: {
+            const auto id = in.station(a.object);
+            if (id == StationId::none) return missing();
+            station = id;
+            world.set_compound(id, a.on);
+            break;
+        }
         }
         // A real line: a station nobody holds keeps what was set, the automation is the server's to switch on.
         if (outside && a.kind == K::set_control && a.control == Control::nobody)
@@ -2296,6 +2314,8 @@ Simulator::Simulator(std::shared_ptr<const Line> line, const Scenario& scenario)
         const auto station = m.in.station(hold.station);
         if (station != StationId::none) m.world.set_control(station, hold.control, hold.control == Control::dsp ? hold.user : 0);
     }
+    for (const auto& name : scenario.compound)
+        if (const auto station = m.in.station(name); station != StationId::none) m.world.set_compound(station, true);
     m.waiting = scenario.trains;
     m.plans = scenario.trains;
     m.tasks = scenario.tasks;

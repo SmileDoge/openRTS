@@ -1259,8 +1259,13 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
         check(sends[0].code == ReasonCode::not_your_station && sends[0].subject == ref(StationId{2}), "and «not your station» for a direction asked by the station that sends");
         for_level(console_level, today);
         check(today[0].code == ReasonCode::invitation_no_light && console_level == 6, "this program's console gets it as it is");
-        check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 4,
-              "a console says its level; the state's words are whole from level 4");
+        check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 6,
+              "a console says its level; the state's words are whole from level 6");
+        // Level 5 has no compound routes: neither the reason nor the route a reason is about.
+        std::vector<Reason> compound{Reason{ReasonCode::compound_off, ref(StationId{0}), {}, -1, false}, Reason{ReasonCode::section_occupied, ref(SectionId{1}), {}, -1, true, RouteId{3}}};
+        for_level(5, compound);
+        check(compound[0].code == ReasonCode::not_built && compound[1].code == ReasonCode::section_occupied && compound[1].route == RouteId::none,
+              "a console of level 5 gets a compound route's reasons as those of a route");
     }
 
     Rig rig(line);

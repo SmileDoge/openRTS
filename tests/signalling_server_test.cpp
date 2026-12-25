@@ -26,6 +26,7 @@
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/signalling_route_host.hpp>
 #include <openrts/server/transport.hpp>
+#include <openrts/signalling/chain.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/sim/remote.hpp>
 #include <openrts/signalling/sim/room.hpp>
@@ -866,6 +867,58 @@ void run(const std::filesystem::path& root) {
         rig.run(1.0);
         check(host->world().state().tick == paused, "the game paused: the interlocking's time stands");
         game.set_paused(false);
+    }
+    {
+        // A route past the first train signal (chain.hpp), at the server's console: only where the station's
+        // setting is on; its pieces are set together and taken off together.
+        const auto& st = host->world().state();
+        const sg::Route* last = nullptr;
+        std::string station, start, end;
+        for (const auto& s : in.stations) {
+            for (const auto from : s.signals) {
+                for (const auto id : last ? std::vector<sg::RouteId>{} : sg::far_routes(in, from)) {
+                    const auto& r = in.at(id);
+                    if (r.destination == sg::SectionId::none || in.find_route(from, sg::SignalId::none, r.destination, sg::RouteKind::train)) continue;
+                    const auto ways = sg::find_chains(in, from, sg::SignalId::none, r.destination);
+                    const bool free = !ways.empty() && std::all_of(ways.front().begin(), ways.front().end(), [&](const sg::RouteId piece) {
+                        return std::all_of(in.at(piece).sections.begin(), in.at(piece).sections.end(), [&](const sg::SectionId section) {
+                            return st.sections[ix(section)].occupancy == sg::Occupancy::free && st.sections[ix(section)].locked_by == sg::RouteInstanceId::none;
+                        });
+                    });
+                    if (!free) continue;
+                    last = &r;
+                    station = s.name;
+                    start = in.at(from).name;
+                    end = in.at(r.destination).name;
+                    break;
+                }
+            }
+        }
+        check(last != nullptr, "a station with a track past a train signal is found");
+        if (last) {
+            const auto held = st.routes.size();
+            const auto off = host->command({"signalling", "route", station, start, end});
+            rig.run(1.0);
+            check(st.routes.size() == held, "the setting is off: no route is set: " + off);
+            std::cout << "signalling server: " << off << '\n' << "signalling server: " << host->command({"signalling", "far", station, "on"}) << '\n';
+            rig.run(1.0);
+            check(host->command({"signalling", "stations"}).find(openrts::ui::tr(", routes to a far signal")) != std::string::npos, "the list of stations says it is on");
+            std::cout << "signalling server: " << host->command({"signalling", "route", station, start, end}) << '\n';
+            rig.run(12.0);
+            const auto first = std::find_if(st.routes.begin(), st.routes.end(), [&](const sg::RouteInstance& r) { return in.at(r.route).start == in.signal(station + ":" + start); });
+            check(first != st.routes.end() && st.chain(first->id).size() >= 2, "its pieces are set together");
+            if (first != st.routes.end()) {
+                bool open = true;
+                for (const auto id : st.chain(first->id)) open = open && st.instance(id)->signal_open;
+                check(open, "their signals are open");
+            }
+            std::cout << "signalling server: " << host->command({"signalling", "cancel", station, start}) << '\n';
+            rig.run(6.0);
+            check(st.routes.size() == held, "one cancel takes all of them off");
+            std::cout << "signalling server: " << host->command({"signalling", "far", station, "off"}) << '\n';
+            rig.run(1.0);
+            check(!st.stations[ix(in.station(station))].compound, "and the setting is off again");
+        }
     }
     std::cout << "signalling server: " << host->command({"signalling"}) << '\n';
     const auto snapshot = host->command({"signalling", "snapshot"});

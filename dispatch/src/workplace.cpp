@@ -1106,7 +1106,7 @@ struct Workplace::Impl {
 
     // A capture's step on the simulator's own window: dnc:bot|none,
     // control:<station>:nobody|bot|dc|you, request:<station>, ring:dnc|<station>,
-    // save:recording|snapshot, seat:dnc|<station>.
+    // save:recording|snapshot, seat:dnc|<station>, far:on|off[:<station>] (routes to a far signal).
     void scripted(const std::string& step) {
         const auto colon = step.find(':');
         if (colon == std::string::npos) return;
@@ -1134,6 +1134,16 @@ struct Workplace::Impl {
             a.kind = sim::SimAction::Kind::bot_request;
             a.object = rest;
             act(std::move(a));
+        } else if (what == "far") {
+            const auto of = rest.find(':');
+            for (const auto& s : in.stations) {
+                if (of != std::string::npos && s.name != rest.substr(of + 1)) continue;
+                sim::SimAction a;
+                a.kind = sim::SimAction::Kind::compound;
+                a.object = s.name;
+                a.on = rest.substr(0, of) == "on";
+                act(std::move(a));
+            }
         } else if (what == "line") {
             // line:<a file's name>: «Файл» → «Учебная линия».
             for (const auto& choice : lines)
@@ -1721,6 +1731,47 @@ struct Workplace::Impl {
         if (ImGui::RadioButton(tr("«Игровые» (a switch is thrown in 1 s)"), !st.professional) && st.professional) rules(false);
         if (ImGui::RadioButton(tr("«Профессиональные» (a switch is thrown in 3 s)"), st.professional) && !st.professional) rules(true);
         ImGui::EndDisabled();
+        }
+        // Routes past the first train signal: each station's setting. An older server has none.
+        if (client && client->hello().knows(6)) {
+            const auto set = [&](const std::size_t i, const bool on) {
+                sim::SimAction a;
+                a.kind = sim::SimAction::Kind::compound;
+                a.object = in.stations[i].name;
+                a.on = on;
+                act(std::move(a));
+            };
+            std::string where;
+            std::size_t on = 0;
+            for (std::size_t i = 0; i < in.stations.size(); ++i)
+                if (st.stations[i].compound) {
+                    ++on;
+                    where += (where.empty() ? "" : ", ") + in.stations[i].name;
+                }
+            if (on == 0) where = tr("off (a setting)");
+            else if (on == in.stations.size()) where = tr("every station");
+            if (real_line()) {
+                ui::wrapped_text((std::string(tr("Routes to a far signal:")) + " " + where + " · " + tr("the server's setting")).c_str());
+            } else {
+                ui::wrapped_text(tr("Routes to a far signal:"));
+                ImGui::BeginDisabled(!open_menu);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##far", where.c_str())) {
+                    bool every = on == in.stations.size();
+                    if (ImGui::Checkbox(tr("every station"), &every))
+                        for (std::size_t i = 0; i < in.stations.size(); ++i)
+                            if (st.stations[i].compound != every) set(i, every);
+                    ImGui::Separator();
+                    for (std::size_t i = 0; i < in.stations.size(); ++i) {
+                        bool station_on = st.stations[i].compound;
+                        ImGui::PushID(static_cast<int>(i));
+                        if (ImGui::Checkbox(in.stations[i].name.c_str(), &station_on)) set(i, station_on);
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::EndDisabled();
+            }
         }
         // Who holds each station.
         if (ImGui::BeginTable("##holders", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {

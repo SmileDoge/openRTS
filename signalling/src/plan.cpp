@@ -437,19 +437,21 @@ std::vector<SignalId> Infrastructure::beyond_starts(SignalId entry) const {
     return starts;
 }
 
+bool Route::ends_at(const SignalId signal, const SectionId section) const {
+    const bool by_signal = signal != SignalId::none && (end_signal == signal || next_signal == signal);
+    // A move toward a stretch ends behind a shunting signal and is named by it: the section before the
+    // entry signal is no route's end (rules 5).
+    const bool by_section = section != SectionId::none &&
+                            ((!behind_signal && (destination == section || beyond == section)) || (!sections.empty() && sections.back() == section));
+    return by_signal || by_section;
+}
+
 const Route* Infrastructure::find_route(SignalId start, SignalId end_signal, SectionId end_section, RouteKind kind) const {
     const Route* found = nullptr;
     int found_minus = 0;
     for (const auto id : routes_from(start)) {
         const auto& r = routes[ix(id)];
-        if (r.kind != kind) continue;
-        const bool by_signal = end_signal != SignalId::none && (r.end_signal == end_signal || r.next_signal == end_signal);
-        // A move toward a stretch ends behind a shunting signal and is named by it: the section before the
-        // entry signal is no route's end (rules 5).
-        const bool by_section = end_section != SectionId::none &&
-                                ((!r.behind_signal && (r.destination == end_section || r.beyond == end_section)) ||
-                                 (!r.sections.empty() && r.sections.back() == end_section));
-        if (!by_signal && !by_section) continue;
+        if (r.kind != kind || !r.ends_at(end_signal, end_section)) continue;
         // Several paths between the two: the main one, with the fewest switches on the minus.
         const int minus = static_cast<int>(std::count_if(r.switches.begin(), r.switches.end(), [](const SwitchSetting& w) { return w.minus && !w.flank; }));
         if (!found || minus < found_minus) {

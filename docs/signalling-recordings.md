@@ -59,7 +59,13 @@ to `arm-records/recording-<date>-<time>.json5` beside the program:
   `number`, how many `cars` and from which `side`, +1 the right end on a
   diagram, −1 the left one — `couple`, a train's `number` and `on`, and
   `order`, a train's `number` and how many `cars` it runs on before it
-  stands, 0 to call the order off).
+  stands, 0 to call the order off; since 2026-12-25 `compound`, a
+  `station` and `on`: the station's setting «Набор маршрута до дальнего
+  светофора»). A `set_route` of such a route has `compound: true` and
+  `chain`, the keys of its routes in the train's order; a scenario may
+  name the stations that start with the setting on, `compound: [...]`.
+  All of it is left out where it is not used, so the format's number
+  stayed 3; a program older than this refuses such an action with a line.
 - `end` is the tick the recording stops at, the hash of the state there
   and the state itself (to show what differs when it does).
 

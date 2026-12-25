@@ -4,10 +4,12 @@
 // the steps of its tick (world.cpp: the field, progress, signals;
 // commands.cpp: the commands; canonical.cpp: saving and loading).
 
+#include <openrts/signalling/chain.hpp>
 #include <openrts/signalling/world.hpp>
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -70,11 +72,20 @@ struct World::Impl {
     [[nodiscard]] bool invitation_out(const Route& r) const; // an exit signal's invitation is given onto its stretch
     [[nodiscard]] Aspect aspect(SignalId id) const;
     [[nodiscard]] bool may_open(const RouteInstance& instance, Reason& why) const;
+    // The signals of a compound route open from the far one to the near one: the switches of a route after this one still go.
+    [[nodiscard]] bool waits_for_next(const RouteInstance& instance) const;
+    // An instance leaves the list: of a compound route, the one before it is linked to the one after it.
+    void unlink(RouteInstanceId id, RouteInstanceId next);
 
     // commands.cpp
     void check(const Route& route, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const;
     [[nodiscard]] const Route* find_route(SignalId start, const RouteEnd& end, RouteKind kind) const;
     [[nodiscard]] const Route* find_route(const SetRoute& request) const; // by its way's own number when it names one
+    // The routes of a compound one: those it names, else the best way with nothing against it (or the best
+    // one, when each has something); `reasons`: what is against it, each with its route. Empty: there is none.
+    [[nodiscard]] RouteChain find_chain(const SetRoute& request, std::vector<Reason>& reasons) const;
+    void check_chain(std::span<const RouteId> chain, std::span<const RouteInstanceId> selves, std::vector<Reason>& reasons) const;
+    void retry_chain(RouteInstanceId first);
     RouteInstanceId create(RouteId route, const Actor& by, std::uint64_t command, RouteInstanceId series, Phase phase);
     void lock(RouteInstance& instance);
     void retry_waiting();

@@ -110,6 +110,8 @@ enum class ReasonCode : std::uint8_t {
     invitation_no_light, // signal %s has no invitation light
     // The direction asked by the station that sends already (testers 2026-12-25: «не ваша станция» said nothing).
     sends_already, // you send on this track already: station %s changes its direction
+    // Compound routes (commands.hpp, SetRoute::compound).
+    compound_off, // station %s: routes to a far signal are off
 };
 
 struct Reason {
@@ -118,6 +120,7 @@ struct Reason {
     ObjectRef by;
     std::int64_t eta_ticks = -1; // when it may clear, if known
     bool waits = false;          // it will clear by itself: the route may wait for it
+    RouteId route = RouteId::none; // of a compound route: which of its routes it is about
     friend bool operator==(const Reason&, const Reason&) = default;
 };
 

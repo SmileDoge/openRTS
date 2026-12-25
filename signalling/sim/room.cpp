@@ -663,6 +663,9 @@ struct Room::Impl {
             else a.user = 0;
             break;
         }
+        case K::compound:
+            if (in().station(a.object) == StationId::none) return tr("no such station on the line");
+            break;
         default: break;
         }
         return {};

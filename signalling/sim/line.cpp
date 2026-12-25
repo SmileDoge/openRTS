@@ -263,6 +263,11 @@ Value scenario_value(const Scenario& s) {
         else canon::put(controls, h.station, canon::number(h.user));
     }
     canon::put(v, "controls", std::move(controls));
+    if (!s.compound.empty()) {
+        Value stations = canon::array();
+        for (const auto& station : s.compound) stations.items.push_back(canon::text(station));
+        canon::put(v, "compound", std::move(stations));
+    }
     Value trains = canon::array();
     for (const auto& t : s.trains) trains.items.push_back(train_plan_value(t));
     canon::put(v, "trains", std::move(trains));
@@ -305,6 +310,8 @@ std::string scenario_from(const Value& v, Scenario& s) {
             }
             s.controls.push_back(std::move(h));
         }
+    if (const Value* stations = v.find("compound"); stations && stations->is_array())
+        for (const auto& station : stations->items) s.compound.push_back(canon::string(&station));
     if (const Value* trains = v.find("trains"); trains && trains->is_array())
         for (const auto& item : trains->items) {
             TrainPlan t;

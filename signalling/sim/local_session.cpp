@@ -62,8 +62,8 @@ std::uint64_t LocalSession::send(CommandBody body, std::string reason, std::uint
 
 void LocalSession::preview(std::uint64_t id, const SetRoute& request) {
     if (!up_) return;
-    const auto p = sim_.world().preview(request);
-    queue_.push_back(PreviewAnswer{id, p.route, p.reasons});
+    auto p = sim_.world().preview(request);
+    queue_.push_back(PreviewAnswer{id, p.route, std::move(p.reasons), std::move(p.chain)});
 }
 
 void LocalSession::resync() {

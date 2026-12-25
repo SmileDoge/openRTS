@@ -11,6 +11,7 @@ add_library(openrts_signalling STATIC
     src/way.cpp
     src/world.cpp
     src/commands.cpp
+    src/chain.cpp
     src/reasons.cpp
     src/canonical.cpp
     src/infra_text.cpp
