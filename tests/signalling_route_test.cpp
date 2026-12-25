@@ -477,6 +477,119 @@ void test_park_on_stretch() {
     check(in.at(in.station("А")).right == ab && in.at(sb).left == ab, "the park on the stretch: it is А's right and Б's left");
 }
 
+// One station under two spellings (docs "One station under two names": the platforms' «Водный»,
+// the route database's «рзд. Водный» on Novokuznetsk; «Каспийск - Курорт» and «Каспийск-Курорт» on
+// Chernyshevsk were two consoles each). Two places of the name, each with its own entries:
+//
+//   ─Н──<a1>─[Водный I = рзд. Водный 1]─<a2>──Ч─────1────2─────Н──<b1>─[ст. Водный I]─<b2>──Ч──
+//        \──────[рзд. Водный 3]────────/                            \──[ст. Водный 3]──/
+void test_two_spellings() {
+    const auto core = [](const char* a, const char* b, const bool same) {
+        check((sg::station_name_core(a) == sg::station_name_core(b)) == same,
+              std::string("the names «") + a + "» and «" + b + "»: " + (same ? "one" : "two") + " («" + sg::station_name_core(a) + "», «" +
+                  sg::station_name_core(b) + "»)");
+    };
+    core("Каспийск - Курорт", "Каспийск-Курорт", true);
+    core("Каспийск – Курорт", "КАСПИЙСК -Курорт", true);
+    core("Водный", "рзд. Водный", true);
+    core("Водный", "рзд.Водный", true);
+    core("Водный", "Разъезд Водный", true);
+    core("ст.Стрий", "Станція Стрий", true);
+    core("о.п. Лесная", "ст. Лесная", true);
+    core("Рзд. 1412Км", "Рзд. 1412 км", true);
+    core("Б/п 1466км", "Б/п 1466 км", true);
+    core("\x43ибирь", "Сибирь", true); // a Latin C
+    core("\x43\x41\x42", "САВ", false); // a word all in Latin
+    // Other places: a number, a hyphen or a space in the name, a word that only begins as a kind.
+    core("Успенская", "Успенская-II", false);
+    core("Успенская II", "Успенская-II", false);
+    core("Краснодар-1", "Краснодар-2", false);
+    core("Нижневолжск", "Нижневолжск ЭЧ", false);
+    core("Степная", "епная", false);
+    core("Опорная", "орная", false);
+    core("Рзд. 17 км", "Рзд. 35 км", false);
+    core("Б/п 1466 км", "1466 км", false);
+    check(!sg::station_name_core("Станция").empty(), "a kind alone is a name");
+
+    Maker m;
+    using F = sg::SignalFunction;
+    const auto w = m.end(0, 0);
+    const auto a1 = m.sw(1200, 0);
+    const auto a2 = m.sw(1800, 0);
+    const auto b1 = m.sw(9200, 0);
+    const auto b2 = m.sw(9800, 0);
+    const auto e = m.end(11000, 0);
+    const auto p_w = m.piece(w, 0, a1, 0);
+    const auto p_ai = m.piece(a1, 1, a2, 1);
+    const auto p_a3 = m.piece(a1, 2, a2, 2, 610);
+    const auto p_line = m.piece(a2, 0, b1, 0);
+    const auto p_bi = m.piece(b1, 1, b2, 1);
+    const auto p_b3 = m.piece(b1, 2, b2, 2, 610);
+    const auto p_e = m.piece(b2, 0, e, 0);
+    m.signal(p_w, 900, +1, "Н", F::entry);
+    m.signal(p_line, 300, -1, "Ч", F::entry);
+    m.signal(p_line, 7100, +1, "Н", F::entry);
+    m.signal(p_e, 300, -1, "Ч", F::entry);
+    const auto mark = [&](const bool platform, const std::string& station, const std::string& text, const std::uint32_t piece, const double from,
+                          const double to) {
+        sg::RouteTrack::Mark made;
+        made.kind = platform ? sg::RouteTrack::Mark::Kind::platform : sg::RouteTrack::Mark::Kind::siding;
+        made.station = station;
+        made.text = text;
+        made.spans = {{piece, from, to}};
+        m.t.marks.push_back(made);
+    };
+    mark(true, "Водный", "Водный п.I", p_ai, 100, 500);
+    mark(true, "ст. Водный", "ст. Водный п.I", p_bi, 100, 500);
+    mark(true, "рзд.Водный", "рзд.Водный п.3", p_a3, 50, 560);
+    mark(false, "", "рзд.Водный п.1", p_ai, 50, 550);
+    mark(false, "", "разъезд Водный п.5", p_w, 1000, 1100); // of the label alone: no «разъезд» park
+    mark(false, "", "ст. Водный п.3", p_b3, 50, 560);
+    const simulation::TrackNetwork network(formats::TrackDatabase{}, formats::TrackSectionLibrary{});
+    const formats::RouteDatabase database;
+    const auto rs = sg::derive_stations(m.t, network, database);
+    std::string names;
+    for (const auto& s : rs.stations) names += " «" + s.name + "»";
+    check(rs.stations.size() == 2, "two spellings: the place under two is one station, the other place of the name stays:" + names);
+    const auto* here = rs.find("Водный");
+    const auto* there = rs.find("ст. Водный");
+    check(here != nullptr && here == rs.find("рзд.Водный"), "two spellings: either finds the station");
+    check(here != nullptr && there != nullptr && here != there, "two spellings: the same name past the entry signals is another station");
+    if (!here || !there || here == there) return;
+    check(here->name == "Водный", "two spellings: the platforms' name shown («" + here->name + "»)");
+    std::string numbers;
+    std::size_t platforms = 0;
+    for (const auto& tr : here->tracks) {
+        numbers += " " + tr.number;
+        platforms += tr.platform ? 1 : 0;
+    }
+    check(here->tracks.size() == 3 && platforms == 2, "two spellings: its tracks I (and 1, the same rails), 3 and 5:" + numbers);
+    check(here->parks.empty(), "two spellings: the place's kind is no park of it");
+    std::size_t open = 0;
+    for (const auto* s : {here, there})
+        for (const auto& c : s->cuts) open += c.signal < 0 ? 1 : 0;
+    check(here->cuts.size() == 2 && there->cuts.size() == 2 && open == 0, "two spellings: each area ends at its two entries");
+    bool said = false;
+    for (const auto& n : rs.notes) said = said || n.find("рзд.Водный") != std::string::npos;
+    check(said, "two spellings: a note says so");
+
+    // The platforms' halt on a station's main track (Malohitovka_V's «ОП. НОВОРОДНИКОВЫЙ»), the
+    // station named by its labels only: one station, by its own name.
+    m.t.marks.clear();
+    mark(true, "ОП. ЛЕСНАЯ", "ОП. ЛЕСНАЯ п.I", p_ai, 100, 500);
+    mark(false, "", "Лесная п.3", p_a3, 50, 560);
+    mark(true, "Водный", "Водный п.I", p_bi, 100, 500);
+    const auto halted = sg::derive_stations(m.t, network, database);
+    const auto* station = halted.find("Лесная");
+    check(halted.stations.size() == 2 && station != nullptr && station == halted.find("ОП. ЛЕСНАЯ"), "a station and its halt: one");
+    check(station && station->name == "Лесная" && station->key == sg::station_key("Лесная"),
+          "a station and its halt: the station's name («" + (station ? station->name : std::string()) + "»)");
+    check(station && station->tracks.size() == 2, "a station and its halt: the tracks of both");
+    said = false;
+    for (const auto& n : halted.notes) said = said || (n.find("«Лесная»") != std::string::npos && n.find("«ОП. ЛЕСНАЯ»") != std::string::npos);
+    check(said, "a station and its halt: the note names both");
+}
+
 void test_rules5() {
     auto l = double_track(true);
     const auto built = sg::build_route(l.m.t, l.m.rs);
@@ -1886,6 +1999,24 @@ void parks_by_name(const std::string& route, const sg::RouteLine& line) {
         for (const auto& sec : in.sections) section = section || (sec.station == id && sec.name.rfind("Порт ", 0) == 0 && sec.name.ends_with("П"));
         check(section, "a port track's section is «Порт NП»");
     }
+    // One station under two spellings (derive_stations' doubles): one console, either name finds it.
+    const auto one = [&](const std::string& a, const std::string& b) {
+        const auto* st = line.stations.find(a);
+        check(st != nullptr && st == line.stations.find(b), route + ": «" + a + "» and «" + b + "» are one station");
+        check((station(a) != sg::StationId::none) != (station(b) != sg::StationId::none), route + ": «" + a + "», «" + b + "»: one of the two names on the line");
+    };
+    if (route == "Chernyshevsk_RTS") {
+        one("Каспийск - Курорт", "Каспийск-Курорт");
+        one("Каспийск - Грузовой", "Каспийск-Грузовой");
+        one("Рзд. 1412Км", "Рзд. 1412 км");
+        apart("Каспийск - Курорт", "Каспийск - Грузовой");
+    }
+    if (route == "Novokuznetsk") {
+        one("Водный", "рзд. Водный");
+        one("Космический", "рзд. Космический");
+        one("Абагуровский", "рзд. Абагуровский");
+        one("Атамановский", "рзд. Атамановский");
+    }
     if (route == "Kuban_RTS") {
         apart("Краснодар-1", "Краснодар-2");
         // No departure round a track's exit signal over a park's tracks (testers 2026-12-22: НМIС to
@@ -2097,6 +2228,7 @@ int main(int argc, char** argv) {
     }
     test_station();
     test_park_on_stretch();
+    test_two_spellings();
     test_diamond();
     test_rules5();
     test_variants();

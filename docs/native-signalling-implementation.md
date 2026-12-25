@@ -3514,10 +3514,8 @@ every station of every installed route laid out at the console's spacing.
   and Успенская-II, Михаиловское-Депо, Сеченово-МВПС, Околицы-ПМС stay
   stations of their own; so does a place with main tracks of its own
   (Pavlovsk's «ИВЦЖТ МТБ» with II and III, Stepy's «Просяна Iм.Приклонського
-  В.В.» with I), and names that only differ in spelling («Каспийск -
-  Грузовой» and «Каспийск-Грузовой», «Абагуровский» and «рзд.
-  Абагуровский») are not joined by this rule. Of the 136 touching pairs
-  32 places joined:
+  В.В.» with I). Names that only differ in spelling are no park but one
+  station (below). Of the 136 touching pairs 32 places joined:
   - Chernyshevsk (66 → 52 places): Нижневолжск (Порт, ЭЧ, ППЖТ.2,
     ППЖТ1), Михаиловское (ППЖТ), Порт-Михаиловское (ПОРТ), Прибрежная and
     Береговая (Элеватор), Староволжский (Депо, Пивзавод), Покровка (ДРСУ),
@@ -3532,6 +3530,34 @@ every station of every installed route laid out at the console's spacing.
   A joined station's diagram is bigger: Нижневолжск 227×45 → 322×61
   grid with 40 extra crossings (15 before), Павловск-I 91×18 → 176×25;
   their parks' own views show each park.
+- *One station under two names* (`station_name_core`, 2026-12-25). A route
+  may write a station one way on its platforms and another in its database
+  or labels: «Водный» and «рзд. Водный», «Каспийск - Курорт» and
+  «Каспийск-Курорт». Each spelling made a place, so one station was two
+  consoles with half of the tracks each. Two names are one when they are
+  equal without the place's kind before the name («рзд.», «разъезд»,
+  «ст.», «станция», «о.п.»), without spaces round a hyphen and between a
+  number and «км», in any case of letters, a Latin letter in a Cyrillic
+  word read as the Cyrillic one («Cибирь»). And the places must be one on
+  the track: their areas meet with no entry signal between, or lie over
+  each other. The same name past an entry signal stays another station; so
+  does a place with no track of its own (Lviv's «ст.Стрий»). The stations
+  are then derived again with the spellings as one, so tracks, signals and
+  switch numbers come out as if all were written alike; the name shown is
+  the first one met (platforms, then the database, then labels), a halt's
+  («ОП. …») giving way to the station's; every spelling finds the station,
+  and a note names each pair. On the 11 routes of the test root and 12 of
+  another installation 9 pairs, no other station changed:
+  - Novokuznetsk (54 → 49 stations): Водный, Космический, Абагуровский,
+    Атамановский, each with «рзд. …», and Сибирь.
+  - Chernyshevsk (57 → 54): Каспийск - Курорт, Каспийск - Грузовой,
+    Рзд. 1412Км.
+  - Malohitovka_V (32 → 31): Новородниковый and its halt «ОП.
+    НОВОРОДНИКОВЫЙ» on its main tracks IА and IIА.
+  The routes' infrastructure hashes change, and the switch numbers of the
+  joined stations; a timetable or an edit saved with a joined station's
+  other spelling is to be made again. Сибирь's diagram has its track 20
+  back, with one overlap at switches 20 and 24.
 - *The 11 stations an earlier round made worse.* Against the layouts
   before the first round: ИВЦЖТ extra crossings 7 → 6 and overlaps 12 →
   2 (16 and 15 at this round's start); Сухиничи-Главные 59 → 17 and 43 →
@@ -4114,10 +4140,10 @@ numbers and the infrastructure hash stay as they were.
     stretches and 109 at places with no console (halts: «Матвеевская 1»,
     «Переделкино 2»); one, «Брянск-Восточный», lies 44–120 m outside the
     station's entry signal ЧБО, beyond its area, from the route's data.
-    Two places of one station (Chernyshevsk's «Каспийск - Курорт» and
-    «Каспийск-Курорт», Novokuznetsk's «Водный» and «рзд. Водный») both
-    draw the platforms in both their areas: 14 platform items on two
-    consoles, from the stations' derivation, not from this rule.
+    14 platform items were on two consoles, both of one station under two
+    names (Chernyshevsk's «Каспийск - Курорт» and «Каспийск-Курорт»,
+    Novokuznetsk's «Водный» and «рзд. Водный»); since these are one
+    station (above), none is.
   - *Narrow islands* (testers 2026-12-24: «слишком широкие платформы
     получились посередине, сделай их более узкими, это же схематичное
     изображение»; `rows.cpp`, `build.cpp`). An island's bar is one

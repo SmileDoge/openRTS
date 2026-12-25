@@ -186,6 +186,12 @@ struct RouteStations {
 // A station's name as files and commands compare it: case folded, Cyrillic
 // and Latin look-alikes as one, spaces collapsed.
 [[nodiscard]] std::string station_key(std::string_view name);
+// Its key without what only the spelling adds: the place's kind before the
+// name («рзд.», «разъезд», «ст.», «станция», «о.п.»), spaces round a hyphen
+// and between a number and «км», a Latin letter typed for the Cyrillic one in
+// a Cyrillic word. Two places of one core whose areas meet with no entry
+// signal between are one station (derive_stations).
+[[nodiscard]] std::string station_name_core(std::string_view name);
 
 // The route's track, from its network and route database.
 [[nodiscard]] RouteTrack route_track(const simulation::TrackNetwork& network, const formats::RouteDatabase& database);
