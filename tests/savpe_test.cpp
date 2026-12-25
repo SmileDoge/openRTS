@@ -112,6 +112,51 @@ void device_checks() {
     heard.clear();
     run(2990.0, 5990.0, 20.0f, 200.0f);
     check(heard.size() == 1 && heard[0].files == std::vector<std::string>{"c.wav", "konech.wav"}, "the last stop: its name, the terminus");
+    // Told of ahead (testers 2026-12-25), with a "перед конечной" of one's own.
+    {
+        auto phrases = savpe_line_phrases(line);
+        phrases.before_terminus = "pered.wav";
+        phrases.belongings = "veschi.wav";
+        using Files = std::vector<std::string>;
+        // Runs from `from` to 5 m short of the last at 20 m/s: what is said of the last stop, and where.
+        const auto ride = [&](const std::vector<double>& along, const double from, const SavpePhrases& with) {
+            SavpeDevice train(stops, along, with);
+            std::vector<std::pair<double, SavpeAnnouncement>> said;
+            for (double at = from; at < along.back() - 5.0; at += 2.0)
+                for (auto& a : train.update(at, 20.0f, 0.1f))
+                    if (a.stop == 2) said.emplace_back(at, std::move(a));
+            return said;
+        };
+        auto said = ride({1000.0, 3000.0, 6000.0}, 3300.0, phrases);
+        check(said.size() == 2 && said[0].second.kind == Kind::terminus && std::abs(said[0].first - 5000.0) < 3.0 &&
+                  said[0].second.files == Files{"pered.wav", "c.wav", "veschi.wav"},
+              "1000 m before the last: перед конечной, its name, вещи");
+        check(said.size() == 2 && said[1].second.kind == Kind::arrival && std::abs(said[1].first - 5800.0) < 3.0 &&
+                  said[1].second.files == Files{"c.wav", "konech.wav"},
+              "200 m before it: its name, конечная");
+        // The stop before 700 m from it, passed: its next stop first, then the last ahead.
+        said = ride({1000.0, 5300.0, 6000.0}, 5000.0, phrases);
+        check(said.size() == 3 && said[0].second.kind == Kind::departure && said[1].second.kind == Kind::terminus &&
+                  said[1].first > 5500.0 && said[2].second.files == Files{"c.wav", "konech.wav"},
+              "the stop before nearer than 1000 m: told of right past it");
+        check(!said.empty() && said[0].second.files == Files{"sled.wav", "c.wav", "konech.wav", "dver.wav"},
+              "leaving for the last: следующая, its name, конечная, the doors");
+        // Nearer still: all of it on arriving, in one.
+        said = ride({1000.0, 5500.0, 6000.0}, 5710.0, phrases);
+        check(said.size() == 1 && said[0].second.files == Files{"pered.wav", "c.wav", "konech.wav", "veschi.wav"},
+              "under 400 m to go: one announcement, all four (" + std::to_string(said.size()) + ")");
+        // No "перед конечной": as before.
+        auto without = phrases;
+        without.before_terminus.clear();
+        said = ride({1000.0, 3000.0, 6000.0}, 3300.0, without);
+        check(said.size() == 1 && said[0].second.files == Files{"c.wav", "konech.wav", "veschi.wav"}, "no перед конечной: one on arriving");
+        // The path changed on the way, the last stop the same: not told of twice.
+        SavpeDevice was(stops, {1000.0, 3000.0, 6000.0}, phrases), now(stops, {1000.0, 3000.0, 6000.0}, phrases);
+        check(was.update(5100.0, 20.0f, 0.1f).size() == 1, "in the last kilometre: told of");
+        now.carry_on(was);
+        check(now.update(5110.0, 20.0f, 0.1f).empty() && now.arrival_files(2) == Files{"c.wav", "konech.wav"}, "carried on: not again");
+        check(savpe_standing_text(30) == "0:30" && savpe_standing_text(750) == "12:30" && savpe_standing_text(3900) == "1:05:00", "a standing time in words");
+    }
     // A stop gone by without standing: the next one announced past it.
     SavpeDevice passing(stops, {1000.0, 3000.0, 6000.0}, &line);
     heard.clear();

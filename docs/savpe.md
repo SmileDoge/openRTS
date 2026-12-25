@@ -147,6 +147,10 @@ the train's route (each stop's far end from `savpe_stops`):
   закрываются" by its timer (below);
 - moving, within 200 m before a stop's far end: "А, следующая Б", or "А,
   конечная" at the last one;
+- moving, 1000 m before the last stop's far end (2026-12-25, testers):
+  "перед конечной", its name, "вещи", when there is a `перед конечной`
+  file (below). With the stop before nearer than that, right past it; with
+  less than 400 m to go, all of it on arriving, in one;
 - a stop passed beyond its zone without standing (200 m, nearer by the
   next stop): "следующая" for the one after it.
 
@@ -204,7 +208,8 @@ first ПУСК (run checked: ЭР2Т on Kievskij_hod_RTS, «Сеть» on at 8 s
 
 What is said (2026-12-17): leaving for a stop, its whole phrase when it
 has one (the line's, or an own `сл<stop>` file), else "следующая" + its
-name + "двери закрываются"; arriving, its name + "следующая" + the next
+name + "двери закрываются" (for the last stop "следующая" + its name +
+"конечная" + "двери закрываются", 2026-12-25, testers); arriving, its name + "следующая" + the next
 one's name (or "конечная"), else its whole phrase. "Следующая" and "двери
 закрываются" in the voice that says the name where its train has them
 (the Moscow line has two speakers). A stop without a voice says nothing
@@ -353,8 +358,11 @@ PCM 16 bits".
 - the last stop (2026-12-21, testers): `перед конечной.wav` before its
   name ("Уважаемые пассажиры, наш поезд прибывает на конечную станцию"),
   `вещи.wav` after it all ("При выходе из поезда не забывайте свои
-  вещи"), each optional: said `перед конечной` + the name + `конечная` +
-  `вещи`, what there is of them (without `конечная.wav`: the three); or
+  вещи"), each optional. Since 2026-12-25 (testers) these are two
+  announcements: 1000 m before, `перед конечной` + the name + `вещи`; on
+  arriving, the name + `конечная`. Without `перед конечной`, or with less
+  than 400 m to the last stop already, one on arriving: `перед конечной` +
+  the name + `конечная` + `вещи`, what there is of them; or
   `before_terminus`, `belongings`; or `перед кінцевою`, `речі`.
 
 "Со всеми остановками, кроме" (2026-12-20, testers): when the train's
@@ -648,8 +656,9 @@ can choose it again.
   Востряково, Переделкино, Мичуринец, Кокошкино, Победа, Дачная and others
   are halts now; Солнечная stays a station (it is one in the base: its
   tracks and signals).
-- **Standing**: 30 s at a halt and 60 s at a station by default, 0 to
-  10 min in steps of 30 s. A worked-out arrival on 30 s (2026-12-21,
+- **Standing**: 30 s at a halt and 60 s at a station by default, in steps
+  of 30 s, with no limit of 10 min (2026-12-25, testers; under a day); the
+  − and + buttons may be held. A worked-out arrival on 30 s (2026-12-21,
   testers): down when less than 5 s past one, else up (14:05:03 is
   14:05:00, 14:05:12 is 14:05:30); departure = arrival + standing; the
   last stop has no departure.

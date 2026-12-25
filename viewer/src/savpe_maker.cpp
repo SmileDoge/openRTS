@@ -287,17 +287,19 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
             if (s.km >= 0.0f) ImGui::Text("%.1f", s.km);
             ImGui::TableNextColumn();
             if (s.stops) {
+                ImGui::PushButtonRepeat(true); // held: on and on, a long standing has no other way in
                 if (ImGui::SmallButton("-") && s.standing > simulation::savpe_standing_step) {
                     s.standing -= simulation::savpe_standing_step;
                     dirty_ = true;
                 }
                 ImGui::SameLine();
-                ImGui::Text(tr("%d s"), s.standing);
+                ImGui::TextUnformatted(simulation::savpe_standing_text(s.standing).c_str());
                 ImGui::SameLine();
                 if (ImGui::SmallButton("+") && s.standing < simulation::savpe_standing_most) {
                     s.standing += simulation::savpe_standing_step;
                     dirty_ = true;
                 }
+                ImGui::PopButtonRepeat();
             }
             ImGui::TableNextColumn();
             if (s.arrival >= 0.0 && i < arrivals_.size()) {

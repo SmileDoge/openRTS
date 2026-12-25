@@ -148,7 +148,9 @@ inline constexpr SavpeDriving savpe_passenger_easy{savpe_passenger_acceleration_
 inline constexpr int savpe_standing_step = 30;   // s
 inline constexpr int savpe_halt_standing = 30;   // s at a halt (о.п.)
 inline constexpr int savpe_station_standing = 60; // s at a station
-inline constexpr int savpe_standing_most = 600;   // s
+inline constexpr int savpe_standing_most = 86370; // s: under a day, the clock's own round (testers 2026-12-25: no 10 min limit)
+// A standing time as the maker shows it: "0:30", "12:30", "1:05:00".
+[[nodiscard]] std::string savpe_standing_text(int seconds);
 
 // The permanent limits along the route: from `at` metres along it on, the
 // speed (m/s; the speed posts' without the routes' +3 km/h); `turns` the

@@ -510,4 +510,12 @@ std::vector<SavpeStop> savpe_left_out(const SavpeTimetable& timetable, const std
     return out;
 }
 
+std::string savpe_standing_text(const int seconds) {
+    const int s = (std::max)(seconds, 0);
+    char text[24];
+    if (s < 3600) std::snprintf(text, sizeof text, "%d:%02d", s / 60, s % 60);
+    else std::snprintf(text, sizeof text, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    return text;
+}
+
 } // namespace openrts::simulation

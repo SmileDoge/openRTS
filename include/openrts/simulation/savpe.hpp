@@ -312,6 +312,7 @@ struct SavpeAnnouncement {
         welcome,   // at the first stop: "добро пожаловать, поезд следует до" the last, "со всеми остановками"
         departure, // standing ~15 s at a stop (or past it): "следующая" B, "двери закрываются"
         arrival,   // ~200 m before a platform's far end: its name, "следующая" B, or "конечная"
+        terminus,  // ~1000 m before the last one's: "перед конечной", its name, "вещи"
     };
     Kind kind = Kind::arrival;
     std::size_t stop{};             // the stop named: the next one leaving, the one reached arriving, the last welcoming
@@ -322,6 +323,11 @@ class SavpeDevice {
 public:
     // When it speaks (docs/savpe.md, stage 2).
     static constexpr double arrival_before = 200.0;  // m before the platform's far end
+    // The last stop told of ahead (testers 2026-12-25): so far before its far
+    // end, or once the stop before is behind; with less than terminus_least
+    // to go it is said with the arrival, in one.
+    static constexpr double terminus_before = 1000.0;
+    static constexpr double terminus_least = 400.0;
     static constexpr float departure_after = 15.0f;  // s standing at a stop
     static constexpr double departure_lead = 15.0;   // s before the timetable's departure
     static constexpr float welcome_after = 3.0f;     // s standing at the first stop
@@ -418,9 +424,14 @@ public:
     // + "двери закрываются"; arriving: its name + "следующая" + the next
     // one's (or "конечная"), else its whole phrase. "Следующая" and "двери
     // закрываются" in the voice that says the name where it has them.
+    // Leaving for the last stop: "конечная" before the doors. The last stop
+    // ahead (terminus_files, own voices with "перед конечной" only): that,
+    // its name, "вещи"; its arrival is then the name and "конечная", and all
+    // four when it was not told of ahead.
     [[nodiscard]] std::vector<std::string> welcome_files() const;
     [[nodiscard]] std::vector<std::string> departure_files(std::size_t next) const;
     [[nodiscard]] std::vector<std::string> arrival_files(std::size_t stop) const;
+    [[nodiscard]] std::vector<std::string> terminus_files() const;
 
 private:
     std::vector<SavpeStop> stops_;
@@ -437,6 +448,7 @@ private:
     float standing_ = 0.0f;
     bool welcomed_ = false;
     bool moved_ = false; // gone on from a stop: no more welcome
+    bool foretold_ = false; // the last stop told of ahead
     bool powered_ = true;
     bool keyed_ = false;
     bool started_ = false; // keyed: the first ПУСК since the power came

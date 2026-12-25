@@ -1033,6 +1033,7 @@ std::vector<std::string> SavpeDevice::departure_files(const std::size_t next) co
     std::vector<std::string> out;
     if (const auto& n = stop.next.empty() ? phrases_.next : stop.next; !n.empty()) out.push_back(n);
     out.push_back(stop.voice);
+    if (next + 1 == stops_.size() && !phrases_.terminus.empty()) out.push_back(phrases_.terminus); // testers 2026-12-25
     if (const auto& d = stop.doors.empty() ? phrases_.doors : stop.doors; !d.empty()) out.push_back(d);
     return out;
 }
@@ -1042,8 +1043,13 @@ std::vector<std::string> SavpeDevice::arrival_files(const std::size_t i) const {
     const auto& stop = stops_[i];
     if (stop.voice.empty()) return stop.arrival;
     if (i + 1 == stops_.size()) {
-        // The last: "перед конечной", its name, "конечная", "вещи" (each but the name optional).
         std::vector<std::string> out;
+        if (foretold_) { // the rest was said ahead (terminus_files)
+            out.push_back(stop.voice);
+            if (!phrases_.terminus.empty()) out.push_back(phrases_.terminus);
+            return out;
+        }
+        // The last: "перед конечной", its name, "конечная", "вещи" (each but the name optional).
         for (const auto* f : {&phrases_.before_terminus, &stop.voice, &phrases_.terminus, &phrases_.belongings})
             if (!f->empty()) out.push_back(*f);
         return out;
@@ -1057,6 +1063,13 @@ std::vector<std::string> SavpeDevice::arrival_files(const std::size_t i) const {
             out.push_back(following.voice);
         }
     }
+    return out;
+}
+
+std::vector<std::string> SavpeDevice::terminus_files() const {
+    if (stops_.empty() || stops_.back().voice.empty() || phrases_.before_terminus.empty()) return {};
+    std::vector<std::string> out{phrases_.before_terminus, stops_.back().voice};
+    if (!phrases_.belongings.empty()) out.push_back(phrases_.belongings);
     return out;
 }
 
@@ -1183,6 +1196,7 @@ std::vector<int> SavpeDevice::carry_on(const SavpeDevice& before) {
             break;
         }
     }
+    if (!were.empty() && were.back() >= 0 && were.back() + 1 == static_cast<int>(before.stops_.size())) foretold_ = before.foretold_;
     return were;
 }
 
@@ -1311,6 +1325,16 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
         if (keyed_ && stood_[i]) continue;
         told_[i + 1] = 1;
         say(SavpeAnnouncement::Kind::departure, i + 1, departure_files(i + 1));
+    }
+    // The last stop told of ahead, the stop before it behind.
+    if (const std::size_t last = n - 1; !foretold_ && !arrived_[last] && v > standing_speed) {
+        const double from = (std::max)(along_[last] - terminus_before, last > 0 ? along_[last - 1] + beyond(last - 1) : 0.0);
+        if (at > from && at <= along_[last] - terminus_least) {
+            if (auto files = terminus_files(); !files.empty()) {
+                foretold_ = true;
+                say(SavpeAnnouncement::Kind::terminus, last, std::move(files));
+            }
+        }
     }
     return out;
 }
