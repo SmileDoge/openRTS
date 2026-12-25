@@ -60,6 +60,8 @@ struct AssetsBrowser {
     std::vector<project::UnreadFolder> unread_folders; // of Content: not all their files are in `sources`
     std::vector<SourceRow> source_rows;
     std::string source_rows_key; // what they were made for
+    // A prefab of the project opened (a double click, its menu).
+    std::function<void(const std::string& file)> open_prefab;
     // The chosen file's picture (3.1): the game's (Bridge::thumbnail).
     std::function<Thumbnail(const std::string& path)> thumbnail;
     // A .con of the game's files double-clicked: into the consist editor.
@@ -72,8 +74,8 @@ struct AssetsBrowser {
     // (asset_links.hpp's reading; null: none yet), asked for while they show.
     std::shared_ptr<const project::References> links;
     bool links_wanted = false;
-    // To a scene's object ("Scenes/tiles/...", its id); an MSTS world file's
-    // objects are not led to.
+    // To a scene's object ("Scenes/tiles/...", or a prefab's file; its id);
+    // an MSTS world file's objects are not led to.
     std::function<void(const project::Source& scene, std::uint64_t object)> show_object;
     struct LinkRow {
         std::string text;            // the file (a needed one that is missing: as written)

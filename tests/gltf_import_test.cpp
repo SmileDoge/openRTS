@@ -13,6 +13,7 @@
 #include <iostream>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -343,6 +344,37 @@ int main() {
             check(middle[3] == 255 && middle[0] > middle[1] && middle[0] > middle[2], "its middle the quad's red, lit");
             check(picture[3] == 0, "its corner clear");
         }
+        // Several together (a prefab's): one alone at the origin is the same
+        // picture; two stand apart, a lamp glows where it is.
+        const assets::ThumbnailModel one{.model = &m, .images = images};
+        check(assets::models_thumbnail(std::span(&one, 1), {}, 64) == picture, "one model of several is drawn as alone");
+        const std::vector<std::uint8_t> blue{30, 40, 200, 255, 30, 40, 200, 255, 30, 40, 200, 255, 30, 40, 200, 255};
+        const std::vector<assets::ThumbnailTexture> other(m.images.size(), assets::ThumbnailTexture{.width = 2, .height = 2, .pixels = blue.data()});
+        const std::vector<assets::ThumbnailModel> pair{one, {.model = &m, .images = other, .place = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6, 0}}};
+        const std::vector<assets::ThumbnailLamp> lamps{{.position = {0, 12, 0}, .colour = {1.0f, 0.8f, 0.2f}}};
+        const auto both = assets::models_thumbnail(pair, lamps, 64);
+        std::size_t reds = 0, blues = 0, glow = 0;
+        int lowest_blue = 0, highest_red = 64, lowest_glow = 0;
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) {
+                const auto* p = both.data() + (static_cast<std::size_t>(y) * 64 + static_cast<std::size_t>(x)) * 4;
+                if (p[3] < 40) continue;
+                if (p[0] > 2 * p[2] && p[0] > 2 * p[1]) {
+                    ++reds;
+                    highest_red = (std::min)(highest_red, y);
+                } else if (p[2] > 2 * p[0] && p[2] > 2 * p[1]) {
+                    ++blues;
+                    lowest_blue = (std::max)(lowest_blue, y);
+                } else if (p[0] > 150 && p[1] > 120) {
+                    ++glow;
+                    lowest_glow = (std::max)(lowest_glow, y);
+                }
+            }
+        check(reds > 4 && blues > 4 && glow > 4, "both models and the lamp are in the picture");
+        check(lowest_blue < highest_red && lowest_glow < lowest_blue, "the upper model over the lower, the lamp over both");
+        check(assets::models_thumbnail({}, lamps, 32)[(16u * 32u + 16u) * 4u + 3u] > 200, "a lamp alone glows in the middle");
+        const auto nothing = assets::models_thumbnail({}, {}, 16);
+        check(std::all_of(nothing.begin(), nothing.end(), [](const std::uint8_t v) { return v == 0; }), "nothing in it: a clear picture");
         const auto fitted = assets::image_thumbnail({.width = 2, .height = 1, .pixels = red.data()}, 32);
         check(fitted.size() == 32u * 32u * 4u && fitted[(16u * 32u + 16u) * 4u] == 200 && fitted[3] == 0, "an image fitted, its sides kept");
     }

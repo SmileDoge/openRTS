@@ -59,7 +59,8 @@ public:
     [[nodiscard]] static project::ContentFiles::InGame in_game(std::shared_ptr<const core::Vfs> vfs, std::filesystem::path root);
 
     // The scene of a source (Scenes/tiles/<x>_<z>.scene.json5), and the
-    // other way round; a ground tile's source, a planting tile's.
+    // other way round (a prefab's: its file in Content); a ground tile's
+    // source, a planting tile's.
     [[nodiscard]] static std::optional<SceneKey> scene_of(const project::Source& source);
     [[nodiscard]] static project::Source source_of(const World& world, const SceneKey& scene);
     [[nodiscard]] static project::Source source_of(std::int32_t tile_x, std::int32_t tile_z);

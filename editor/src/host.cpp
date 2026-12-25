@@ -18,6 +18,7 @@
 #include <openrts/core/installation.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/mcp/http_server.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/look.hpp>
@@ -265,10 +266,25 @@ struct Host::Impl {
     };
     std::vector<PictureWait> pictures_waiting;
 
+    // The project's prefab at a path of Content or of the built route ("" it
+    // is none).
+    [[nodiscard]] std::string prefab_source(const std::string& path) const {
+        if (!scene::prefab_file(path) || !project.project()) return {};
+        const auto built = "ROUTES/" + project.project()->id + "/";
+        return path.starts_with(built) ? path.substr(built.size()) : path;
+    }
+
+    // A file's picture for the Assets window: the game's, a prefab's of the
+    // project (it is no file of the game's) as its objects stand.
+    [[nodiscard]] Thumbnail picture_of(const std::string& path) {
+        if (const auto prefab = prefab_source(path); !prefab.empty()) return objects.prefab_picture(prefab);
+        return bridge.thumbnail ? bridge.thumbnail(path) : Thumbnail{.state = Thumbnail::State::failed};
+    }
+
     // Each frame: the pictures asked for (asked again, so they are made).
     void answer_pictures() {
         for (auto it = pictures_waiting.begin(); it != pictures_waiting.end();) {
-            const auto shown = bridge.thumbnail ? bridge.thumbnail(it->path) : Thumbnail{.state = Thumbnail::State::failed};
+            const auto shown = picture_of(it->path);
             if ((shown.state == Thumbnail::State::waiting || !shown.fresh) && ++it->frames < 1800) {
                 ++it;
                 continue;
@@ -711,8 +727,9 @@ struct Host::Impl {
                            "log (the Log, its kinds' ticks), assets (opened if closed), hierarchy, inspector, overlays (the map "
                            "overlays' window, opened if closed), track (the Track window, opened if closed), problems (the "
                            "track's Problems list, opened if closed), track_map (the Track map, opened if closed), fill (the Fill "
-                           "tool's window, opened if closed).",
-            .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector", "overlays", "track", "problems", "track_map", "consist", "fill"},
+                           "tool's window, opened if closed), make_prefab (\"Make a prefab\" of the chosen objects: the person names it).",
+            .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector", "overlays", "track", "problems", "track_map", "consist", "fill",
+                                                                   "make_prefab"},
                                                                   "Which window.")}},
                                           {"window"}),
             .changes = false,
@@ -730,7 +747,8 @@ struct Host::Impl {
                     else if (name == "track_map") wanted_window = "###editor_track_map", track.open_track_map();
                     else if (name == "consist") wanted_window = "###editor_consist", consist.open_window();
                     else if (name == "fill") wanted_window = "###editor_fill", fill.open_window();
-                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map, consist or fill", true));
+                    else if (name == "make_prefab") objects.ask_prefab();
+                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map, consist, fill or make_prefab", true));
                     reply(mcp::text_result("window: " + name + " (in front with the next frame)"));
                 },
         });
@@ -808,7 +826,8 @@ struct Host::Impl {
             .description = "A small picture (PNG, 256 px) of a model (.s, .gltf, .glb) or an image (.ace, .png, .jpg, .tga, .bmp, .dds) "
                            "as the game reads it: a model drawn from the front right and above, lit, its textures on. path is the "
                            "game's file path (VFS), e.g. ROUTES/<route>/SHAPES/x.s or a project's built Models/x.glb as "
-                           "ROUTES/<route id>/Models/x.glb. The Assets window shows the same file chosen.",
+                           "ROUTES/<route id>/Models/x.glb; or a prefab's file from the project's Content: all of it. The Assets "
+                           "window shows the same file chosen.",
             .input_schema = object_schema({{"path", typed_schema("string", "The file's VFS path.")}}, {"path"}),
             .call =
                 [this](const json5::Value& args, const mcp::Reply& reply) {
@@ -818,7 +837,8 @@ struct Host::Impl {
                     if (!parsed) return reply(mcp::text_result("not a path: " + path->string, true));
                     if (!bridge.thumbnail) return reply(mcp::text_result("no pictures here", true));
                     assets_open = true;
-                    assets.reveal = parsed->str();
+                    if (const auto prefab = prefab_source(parsed->str()); !prefab.empty()) assets.reveal_source = prefab;
+                    else assets.reveal = parsed->str();
                     pictures_waiting.push_back({parsed->str(), reply});
                 },
         });
@@ -1257,6 +1277,7 @@ struct Host::Impl {
                 if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D", false, any)) objects.world().duplicate(choice);
                 if (ImGui::MenuItem(tr("Delete"), "Delete", false, any)) objects.world().destroy(choice);
                 if (ImGui::MenuItem(tr("Group"), "Ctrl+G", false, any)) objects.world().group(choice, tr("Group"));
+                if (ImGui::MenuItem(tr("Make a prefab..."), nullptr, false, any)) objects.ask_prefab();
                 if (ImGui::MenuItem(tr("Choose the same models"), nullptr, false, any)) objects.world().choose_same_model();
                 if (ImGui::MenuItem(tr("Choose all in these scenes"), "Ctrl+A", false, any)) objects.world().choose_all();
                 if (ImGui::MenuItem(tr("Choose nothing"), "Esc", false, any)) objects.world().choose_none();
@@ -1883,6 +1904,7 @@ struct Host::Impl {
             track_objects.draw_in_picture(at, size, game_hovered);
             fill.draw_in_picture(at, size, game_hovered);
             overlays.draw_in_picture(at, size);
+            objects.prefab_bar(at, size);
         }
         // Over it: the compass and the chosen tool's line (Edit), the
         // messages that fade above that line.
@@ -2365,6 +2387,10 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     // Ctrl+S, the menu's Save, MCP's save: the ground's tiles with the scenes.
     impl_->objects.set_also_save([impl = impl_.get()](std::string& error) { return impl->terrain.save(error) && impl->fill.save(error); },
                                  [impl = impl_.get()] { return impl->terrain.unsaved() + impl->fill.unsaved(); });
+    impl_->assets.open_prefab = [impl = impl_.get()](const std::string& file) {
+        impl->objects.open_asked(file);
+        impl->wanted_tab = Tab::edit; // (why not is said over its picture)
+    };
     impl_->objects.set_saved_callback([impl = impl_.get()] {
         look::toast(look::Icon::check, tr("Saved"), look::Tone::good);
         if (!impl->project.project()) return;
@@ -2378,8 +2404,14 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->assets.move = [impl = impl_.get()](const std::string& path, const bool folder) { impl->moves.ask(path, folder); };
     // "Where it is used": to the object, chosen and in the view.
     impl_->assets.show_object = [impl = impl_.get()](const project::Source& scene, const std::uint64_t object) {
-        const auto key = AssetLinks::scene_of(scene);
         auto& world = impl->objects.world();
+        // A prefab's: it opened.
+        const bool prefab = scene.root == project::Root::content;
+        if (prefab && !impl->objects.open_asked(scene.path)) return;
+        const auto key = prefab ? world.open_prefab() : AssetLinks::scene_of(scene);
+        // (A prefab open shows its own objects alone.)
+        if (!prefab)
+            while (world.open_prefab()) world.close_prefab();
         if (!key || !world.active() || !world.find({*key, object})) {
             impl->project.log.push_back(tr("The object is not shown: open the project's route (the button over the Edit picture)."));
             return;
@@ -2594,7 +2626,7 @@ void Host::end_frame(const core::Vfs* vfs) {
     if (impl.assets_open) {
         ui::dockable_next_window();
         const std::string title = std::string(tr("Assets")) + assets_window;
-        impl.assets.thumbnail = impl.bridge.thumbnail;
+        impl.assets.thumbnail = [&impl](const std::string& path) { return impl.picture_of(path); };
         impl.assets.open_consist = [self = &impl](const std::string& path) {
             self->consist.open_from_game(path);
             self->wanted_window = "###editor_consist";

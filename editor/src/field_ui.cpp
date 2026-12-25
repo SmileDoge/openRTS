@@ -1,5 +1,6 @@
 #include "field_ui.hpp"
 
+#include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -49,19 +50,20 @@ void set_all(const reflect::ValueType& type, std::span<void* const> addresses, c
 // Where the line under the last row's label starts (the screen's pixels).
 ImVec2 under_label{};
 
-// A row of the table: the label (dim; a long one wraps), then the value's
-// widget the column wide. The unit is said once, in the label ("Place, m"):
-// the numbers stay short.
-void row_label(const std::string& label, const std::string& unit = {}) {
+// A row of the table: the label (dim; a long one wraps; a marked one's way
+// back beside it, or under it), then the value's widget the column wide. The
+// unit is said once, in the label ("Place, m"): the numbers stay short.
+void row_label(const std::string& label, const std::string& unit = {}, const FieldOptions& options = {}) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, look::colour::text_dim);
+    ImGui::PushStyleColor(ImGuiCol_Text, options.marked ? prefab_colour : look::colour::text_dim);
     ImGui::PushTextWrapPos(0.0f);
     if (unit.empty()) ImGui::TextUnformatted(label.c_str());
     else ImGui::TextUnformatted((label + ", " + unit).c_str());
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
+    if (options.marked && take_back_button()) options.take_back(*options.marked);
     under_label = ImGui::GetCursorScreenPos();
     ImGui::TableSetColumnIndex(1);
     ImGui::SetNextItemWidth(-FLT_MIN);
@@ -93,15 +95,24 @@ bool axes_row(double* values, const int count, const float speed, const char* fo
 // A row opening a subtree (a structure, a list): its node in the label
 // column, its note in the value's. A name longer than the label column runs
 // on over the value's, the note after it: nothing is cut off.
-bool row_node(const std::string& label, const std::string& note) {
+bool row_node(const std::string& label, const std::string& note, const FieldOptions& options) {
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
+    // (A marked one's way back lies on the row.)
+    const ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanFullWidth | (options.marked ? ImGuiTreeNodeFlags_AllowOverlap : 0);
+    const auto node = [&] {
+        if (options.marked) ImGui::PushStyleColor(ImGuiCol_Text, prefab_colour);
+        const bool open = ImGui::TreeNodeEx(label.c_str(), flags);
+        if (options.marked) ImGui::PopStyleColor();
+        return open;
+    };
     const ImGuiTable* table = ImGui::GetCurrentTable();
     const float need = ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(label.c_str(), nullptr, true).x;
     if (!table || table->ColumnsCount < 2 || need <= ImGui::GetContentRegionAvail().x) {
-        const bool open = ImGui::TreeNodeEx(label.c_str(), ImGuiTreeNodeFlags_SpanFullWidth);
+        const bool open = node();
         ImGui::TableSetColumnIndex(1);
         if (!note.empty()) ImGui::TextDisabled("%s", note.c_str());
+        if (options.marked && take_back_button(!note.empty())) options.take_back(*options.marked);
         return open;
     }
     // The label column's clip rectangle opened to the table's right edge.
@@ -109,12 +120,16 @@ bool row_node(const std::string& label, const std::string& note) {
     ImRect clip(at, {table->Columns[1].WorkMaxX, at.y + ImGui::GetFrameHeightWithSpacing()});
     clip.ClipWithFull(table->InnerClipRect);
     ImGui::PushClipRect(clip.Min, clip.Max, false);
-    const bool open = ImGui::TreeNodeEx(label.c_str(), ImGuiTreeNodeFlags_SpanFullWidth);
+    const bool open = node();
     if (!note.empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", note.c_str());
     }
     ImGui::PopClipRect();
+    if (options.marked) {
+        ImGui::TableSetColumnIndex(1);
+        if (take_back_button(false)) options.take_back(*options.marked);
+    }
     return open;
 }
 
@@ -145,6 +160,7 @@ bool edit_structure(const reflect::TypeInfo& info, std::span<void* const> object
         ImGui::PushID(member.name.c_str());
         FieldOptions own = options;
         own.read_only = options.read_only || member.read_only;
+        own.marked = depth == 0 && options.changed && options.take_back && options.changed(member) ? &member : nullptr;
         changed = edit_value(member.type, addresses, label_of(member), member.meta, own, depth) || changed;
         ImGui::PopID();
     }
@@ -157,7 +173,7 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
     if (addresses.empty()) return false;
     if (type.kind == Kind::structure) {
         if (!type.structure) return false;
-        if (!row_node(label, {})) return false;
+        if (!row_node(label, {}, options)) return false;
         const bool changed = edit_structure(*type.structure, addresses, options, depth + 1);
         ImGui::TreePop();
         return changed;
@@ -166,7 +182,9 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
         std::vector<std::size_t> sizes;
         for (auto* address : addresses) sizes.push_back(type.size(address));
         const bool same_size = std::all_of(sizes.begin(), sizes.end(), [&](const std::size_t s) { return s == sizes[0]; });
-        if (!row_node(label, ui::trf("%s items", same_size ? std::to_string(sizes[0]).c_str() : mixed))) return false;
+        if (!row_node(label, ui::trf("%s items", same_size ? std::to_string(sizes[0]).c_str() : mixed), options)) return false;
+        FieldOptions within = options;
+        within.marked = nullptr;
         bool changed = false;
         if (!same_size) {
             ImGui::TableNextRow();
@@ -177,7 +195,7 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
                 std::vector<void*> items;
                 for (auto* address : addresses) items.push_back(type.item(address, i));
                 ImGui::PushID(static_cast<int>(i));
-                changed = edit_value(*type.element, items, "[" + std::to_string(i) + "]", {}, options, depth + 1) || changed;
+                changed = edit_value(*type.element, items, "[" + std::to_string(i) + "]", {}, within, depth + 1) || changed;
                 ImGui::PopID();
             }
             if (!options.read_only && type.fixed == 0) {
@@ -211,7 +229,7 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
     // A number's unit in its label; a turn's degrees stay with its numbers.
     const bool numbers = type.kind == Kind::integer || type.kind == Kind::object || type.kind == Kind::real
                          || (type.kind == Kind::vector && !type.quaternion && !meta.colour);
-    row_label(label, numbers ? unit : std::string());
+    row_label(label, numbers ? unit : std::string(), options);
     ImGui::BeginDisabled(options.read_only);
     if (is_mixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     bool changed = false;
@@ -260,9 +278,10 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
                 changed = true;
             }
         }
-        // A file dropped from the Assets window.
+        // A file dropped from the Assets window (a prefab where one goes, and
+        // there alone).
         if (type.kind == Kind::asset && !options.read_only && ImGui::BeginDragDropTarget()) {
-            if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_ASSET")) {
+            if (const auto* payload = ImGui::AcceptDragDropPayload(meta.asset == "prefab" ? "OPENRTS_PREFAB" : "OPENRTS_ASSET")) {
                 const std::string path(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize));
                 set_all(type, addresses, reflect::Value{path}, options);
                 changed = true;
@@ -324,6 +343,15 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
 }
 
 } // namespace
+
+float take_back_width() {
+    return ImGui::CalcTextSize(look::label(look::Icon::undo, tr("Revert")).c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+}
+
+bool take_back_button(const bool beside) {
+    if (beside) ui::same_line_if_fits(take_back_width());
+    return ImGui::SmallButton(look::label(look::Icon::undo, tr("Revert")).c_str());
+}
 
 bool edit_members(const reflect::TypeInfo& type, const std::span<void* const> objects, const FieldOptions& options) {
     if (objects.empty()) return false;

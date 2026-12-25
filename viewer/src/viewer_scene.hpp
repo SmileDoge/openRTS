@@ -139,6 +139,10 @@ struct EditorMark {
     glm::quat rotation = glm::identity<glm::quat>();
     glm::vec3 scale{1.0f};
     bool active = false;
+    // editor::ObjectMark's: one box round the `within` ones after it.
+    bool whole = false;
+    bool within = false;
+    bool open = false;
 };
 
 struct SceneInput {

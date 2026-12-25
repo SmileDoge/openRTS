@@ -174,8 +174,17 @@ std::string save_scene(const Scene& scene, const SaveOptions& options) {
                 continue;
             }
             out += "        {\n";
+            const auto* type = component.find("type");
+            const bool copy = type && type->is_string() && type->string == "Prefab";
             for (std::size_t m = 0; m < component.members.size(); ++m) {
                 const auto& [name, value] = component.members[m];
+                if (copy && name == "overrides" && value.is_array()) {
+                    out += "          " + key(name) + "[\n";
+                    for (std::size_t n = 0; n < value.items.size(); ++n)
+                        out += "            " + json5::write(value.items[n], write) + comma(n, value.items.size()) + "\n";
+                    out += std::string("          ]") + comma(m, component.members.size()) + "\n";
+                    continue;
+                }
                 out += "          " + key(name) + json5::write(value, write) + comma(m, component.members.size()) + "\n";
             }
             out += std::string("        }") + comma(c, components->items.size()) + "\n";
@@ -269,8 +278,6 @@ json5::Value object_to_json5(const Object& object) {
 }
 
 Object* object_from_json5(Scene& scene, const json5::Value& state, const Registry& registry, std::vector<std::string>* warnings) {
-    std::vector<std::string> ignored;
-    auto& said = warnings ? *warnings : ignored;
     const auto* id_value = state.is_object() ? state.find("id") : nullptr;
     ObjectId id = 0;
     if (!id_value || !object_id(*id_value, id)) return nullptr;
@@ -288,22 +295,28 @@ Object* object_from_json5(Scene& scene, const json5::Value& state, const Registr
     } else if (object->parent() != parent || (index != static_cast<std::size_t>(-1) && object->index() != index)) {
         scene.set_parent(*object, parent, index);
     }
+    object_state_from_json5(*object, state, registry, warnings);
+    return object;
+}
+
+void object_state_from_json5(Object& object, const json5::Value& state, const Registry& registry, std::vector<std::string>* warnings) {
+    std::vector<std::string> ignored;
+    auto& said = warnings ? *warnings : ignored;
     const auto* name = state.find("name");
-    object->name = name && name->is_string() ? name->string : std::string();
+    object.name = name && name->is_string() ? name->string : std::string();
     const auto* active = state.find("active");
-    object->active = !(active && active->is_boolean() && !active->boolean);
+    object.active = !(active && active->is_boolean() && !active->boolean);
     // Its components as the state has them: the others off, the Transform
     // back to its defaults first (a member missing keeps what it has).
     std::vector<const Component*> gone;
-    for (const auto& component : object->components())
-        if (component.get() != &object->transform()) gone.push_back(component.get());
-    for (const auto* component : gone) object->remove(*component);
-    object->transform().position = glm::dvec3(0.0);
-    object->transform().rotation = glm::identity<glm::quat>();
-    object->transform().scale = glm::vec3(1.0f);
-    object->transform().unknown.clear();
-    if (const auto* components = state.find("components")) read_components(*object, *components, registry, said);
-    return object;
+    for (const auto& component : object.components())
+        if (component.get() != &object.transform()) gone.push_back(component.get());
+    for (const auto* component : gone) object.remove(*component);
+    object.transform().position = glm::dvec3(0.0);
+    object.transform().rotation = glm::identity<glm::quat>();
+    object.transform().scale = glm::vec3(1.0f);
+    object.transform().unknown.clear();
+    if (const auto* components = state.find("components")) read_components(object, *components, registry, said);
 }
 
 json5::Value objects_to_json5(const std::span<const Object* const> roots) {

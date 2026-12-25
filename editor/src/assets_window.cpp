@@ -2,6 +2,7 @@
 #include "consist_window.hpp"
 #include "project_work.hpp"
 
+#include <openrts/scene/prefab.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
@@ -102,16 +103,23 @@ std::string utf8(const std::filesystem::path& path) {
 // A model dragged into the Edit picture (the live world's "OPENRTS_ASSET",
 // docs/editor.md 3.1): a shape of a SHAPES folder by its bare name (the route's
 // SHAPES, then GLOBAL's, as the world files name them), another by its path.
+// A prefab ("OPENRTS_PREFAB": a model's place does not take it) by its path.
 void model_drag_source(std::string path) {
     std::replace(path.begin(), path.end(), '\\', '/');
     const auto low = lower(path);
-    if (!low.ends_with(".s") && !low.ends_with(".gltf") && !low.ends_with(".glb")) return;
+    const bool prefab = scene::prefab_file(path);
+    if (!low.ends_with(".s") && !low.ends_with(".gltf") && !low.ends_with(".glb") && !prefab) return;
     if (!ImGui::BeginDragDropSource()) return;
     std::string payload = path;
     if (const auto at = low.rfind("shapes/"); at != std::string::npos && low.ends_with(".s")) payload = path.substr(at + 7);
-    ImGui::SetDragDropPayload("OPENRTS_ASSET", payload.data(), payload.size());
+    ImGui::SetDragDropPayload(prefab ? "OPENRTS_PREFAB" : "OPENRTS_ASSET", payload.data(), payload.size());
     ImGui::TextUnformatted(trf("Place in the world: %s", payload.c_str()).c_str());
     ImGui::EndDragDropSource();
+}
+
+// The row just drawn, a prefab's: opened by a double click.
+void prefab_row(const AssetsBrowser& browser, const std::string& source) {
+    if (browser.open_prefab && scene::prefab_file(source) && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) browser.open_prefab(source);
 }
 
 // The list, a splitter, the chosen file's picture and name at the window's
@@ -128,6 +136,7 @@ constexpr float min_list = 200.0f;
     if (is(".ace") || is(".png") || is(".dds") || is(".jpg") || is(".jpeg") || is(".tga") || is(".bmp") || is(".ace.orc")) return look::Icon::image;
     if (is(".wav") || is(".ogg") || is(".sms")) return look::Icon::sound;
     if (is(".con")) return look::Icon::train;
+    if (is(scene::prefab_suffix)) return look::Icon::prefab;
     return look::Icon::file;
 }
 
@@ -239,7 +248,7 @@ void make_link_rows(AssetsBrowser& browser) {
         const auto& file = use.file->file;
         const auto [it, fresh] = rows.try_emplace(use.file, browser.used_rows.size());
         if (fresh) {
-            const bool scene = file.root == project::Root::scenes;
+            const bool scene = file.root == project::Root::scenes || (file.root == project::Root::content && scene::prefab_file(file.path));
             AssetsBrowser::LinkRow row{.text = project::shown_name(file)};
             if (scene) row.scene = file;
             if (file.root == project::Root::content && links.content().has(file.path)) row.source = file.path;
@@ -569,6 +578,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
     const auto source_menu = [&](const std::string& source) {
         model_drag_source(source);
         if (!ImGui::BeginPopupContextItem()) return;
+        if (scene::prefab_file(source) && ImGui::MenuItem(tr("Open the prefab")) && browser.open_prefab) browser.open_prefab(source);
         if (ImGui::MenuItem(tr("Rename or move..."), "F2") && browser.move) browser.move(source, false);
         if (ImGui::MenuItem(tr("Import again"), nullptr, false, !work.building())) work.build({{project::Root::content, source}}, true);
         if (ImGui::MenuItem(tr("Show in Explorer"))) show_in_explorer(content / std::filesystem::path(std::u8string(source.begin(), source.end())));
@@ -621,6 +631,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         if (events.clicked >= first && !row_at(events.clicked).folder) browser.chosen_source = source_at(events.clicked);
         if (events.opened >= first && row_at(events.opened).folder) enter = folder_of_row(row_at(events.opened));
         else if (events.opened == 0 && first == 1) enter = up();
+        else if (events.opened >= first && browser.open_prefab && scene::prefab_file(source_at(events.opened))) browser.open_prefab(source_at(events.opened));
     }
     if (!browser.tiles.on && ImGui::BeginTable("##sources_table", 2, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
                           {list_width, height})) {
@@ -666,6 +677,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
                     browser.chosen_source = source;
                 if (scroll_to_chosen && browser.chosen_source == source) ImGui::SetScrollHereY(0.5f);
                 if (route_shown) hover_preview(browser, built_path(project, source));
+                prefab_row(browser, source);
                 source_menu(source);
                 ImGui::TableNextColumn();
                 const auto status = browser.source_status[static_cast<std::size_t>(row.index)];

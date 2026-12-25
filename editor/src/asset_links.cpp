@@ -8,6 +8,7 @@
 #include <openrts/core/json5.hpp>
 #include <openrts/core/load_budget.hpp>
 #include <openrts/editor/terrain_edit.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -79,6 +80,7 @@ std::optional<SceneKey> AssetLinks::scene_of(const project::Source& source) {
 }
 
 project::Source AssetLinks::source_of(const World& world, const SceneKey& scene) {
+    if (scene.prefab) return {project::Root::content, world.prefab_path(scene)};
     return {project::Root::scenes, utf8(world.file_of(scene).lexically_relative(world.project()->scenes()))};
 }
 
@@ -241,7 +243,7 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
         .name = "asset_used_by",
         .title = "Where a file is used",
         .description = "Where a file is used in the open project (docs/editor.md, \"Asset references\"): every reference to it in "
-                       "openRTS's files (scenes, materials, terrain, scattered instances, track pieces, glTF, .openrts, .rml, project.json5) and in the MSTS "
+                       "openRTS's files (scenes, prefabs, materials, terrain, scattered instances, track pieces, glTF, .openrts, .rml, project.json5) and in the MSTS "
                        "files carried in Content (.s, .w, .t, .trk, .env, .sms, .dat: read_only, a move does not rewrite them). file: its "
                        "path in Content (\"SHAPES/box.s\"), a ROUTES/... or GLOBAL/... path, or its name alone. Answers files: each with "
                        "its uses (the field, the line, a scene's object with the key for object_read, planted: how many instances the "
@@ -267,6 +269,7 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
                     std::size_t shown = 0;
                     for (const auto* file : order) {
                         const auto scene = scene_of(file->file);
+                        const bool prefab = file->file.root == project::Root::content && scene::prefab_file(file->file.path);
                         std::vector<json5::Value> list;
                         for (const auto* r : by_file[file]) {
                             if (shown >= limit) break;
@@ -276,9 +279,10 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
                             if (r->line > 0) mcp::set_member(item, "line", count_value(static_cast<std::size_t>(r->line)));
                             mcp::set_member(item, "written", text_value(r->text));
                             if (r->planted > 0) mcp::set_member(item, "planted", count_value(r->planted));
-                            if (r->object != 0 && scene) {
+                            if (r->object != 0 && (scene || prefab)) {
                                 auto key = mcp::object_value({});
-                                if (scene->track) mcp::set_member(key, "track", mcp::boolean_value(true));
+                                if (prefab) mcp::set_member(key, "prefab", text_value(file->file.path));
+                                else if (scene->track) mcp::set_member(key, "track", mcp::boolean_value(true));
                                 else if (!scene->route) {
                                     mcp::set_member(key, "tile_x", mcp::number_value(scene->tile_x));
                                     mcp::set_member(key, "tile_z", mcp::number_value(scene->tile_z));

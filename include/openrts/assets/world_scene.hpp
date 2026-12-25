@@ -206,6 +206,15 @@ void register_world_components(scene::Registry& registry);
 // placement (no MstsObject, or it or a parent not active).
 [[nodiscard]] std::optional<formats::WorldObjectPlacement> placement_of(const scene::Object& object, std::int32_t tile_x,
                                                                          std::int32_t tile_z);
+// The parts of a tile's prefab copies (scene/prefab.hpp) that are
+// placements: each given its link, a UiD of its own from 0x20000000 up, made
+// of the part's id (the next free one on a clash), so the editor and the
+// built route have the same. Those with one of this tile keep it. (The
+// tile's own objects are numbered from 1, the track scene's from
+// 0x40000000: track/placements.hpp.)
+inline constexpr std::uint32_t prefab_uid_base = 0x20000000u;
+inline constexpr std::uint32_t prefab_uid_mask = 0x1FFFFFFFu;
+void link_prefab_parts(scene::Scene& scene, std::int32_t tile_x, std::int32_t tile_z);
 // A model's lamp on its child object (scene::ModelLamp, docs/editor.md
 // 3.1): its Transform the lamp's place in the model (at its position, aimed
 // along +Z at its PointsTo) and the rest of the lamp's fields; and back.

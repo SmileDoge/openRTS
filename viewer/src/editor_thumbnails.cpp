@@ -4,6 +4,7 @@
 #include <chrono>
 
 #include <openrts/core/load_budget.hpp>
+#include <openrts/assets/content_resolver.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/assets/thumbnail.hpp>
 #include <openrts/core/virtual_path.hpp>
@@ -40,6 +41,33 @@ const std::vector<std::uint8_t>* level0(const formats::AceRgbaImage& image, std:
     else if (!image.bc1.empty())
         decoded = formats::decode_blocks(formats::BlockFormat::bc1, image.width, image.height, image.bc1[0].data(), image.bc1[0].size());
     return decoded.empty() ? nullptr : &decoded;
+}
+
+// A model with its textures' texels: a route's from its TEXTURES, then
+// GLOBAL's (a car's: beside it).
+struct Drawn {
+    renderer::StreamedModelAsset asset;
+    std::vector<std::vector<std::uint8_t>> decoded;
+    std::vector<assets::ThumbnailTexture> images;
+};
+
+Drawn load_drawn(const core::Vfs& vfs, const core::VirtualPath& file, const std::string& route_folder) {
+    std::vector<core::VirtualPath> folders;
+    if (!route_folder.empty())
+        if (auto textures = core::VirtualPath::parse(route_folder + "/TEXTURES")) folders.push_back(std::move(*textures));
+    if (auto global = core::VirtualPath::parse("GLOBAL/TEXTURES")) folders.push_back(std::move(*global));
+    Drawn drawn;
+    drawn.asset = renderer::load_model_asset(vfs, file, folders);
+    if (!drawn.asset.ok()) return drawn;
+    drawn.decoded.resize(drawn.asset.model.images.size());
+    drawn.images.resize(drawn.asset.model.images.size());
+    for (std::size_t i = 0; i < drawn.images.size() && i < drawn.asset.textures.size(); ++i) {
+        const auto& texture = drawn.asset.textures[i];
+        if (!texture.image) continue;
+        if (const auto* pixels = level0(*texture.image, drawn.decoded[i]))
+            drawn.images[i] = {.width = texture.image->width, .height = texture.image->height, .pixels = pixels->data()};
+    }
+    return drawn;
 }
 
 } // namespace
@@ -79,6 +107,56 @@ editor::Thumbnail EditorThumbnails::get(const std::string& path) {
     return entry.shown;
 }
 
+editor::Thumbnail EditorThumbnails::get(const std::string& name, const std::function<editor::ThumbnailScene()>& scene) {
+    if (!scene && !entries_.contains(name)) return {};
+    auto& entry = entries_[name];
+    entry.asked = frame_;
+    entry.shown.fresh = entry.generation == generation_;
+    const bool wanted = entry.shown.state == editor::Thumbnail::State::waiting || !entry.shown.fresh;
+    if (!scene || !wanted || entry.queued || being_made(name)) return entry.shown;
+    if (!entry.scene) entry.scene = std::make_shared<const editor::ThumbnailScene>(scene());
+    entry.queued = !entry.scene->models.empty() || !entry.scene->lamps.empty();
+    if (!entry.queued) {
+        entry.generation = generation_;
+        entry.shown = {.state = editor::Thumbnail::State::failed, .error = tr("nothing in it is drawn")};
+    }
+    return entry.shown;
+}
+
+EditorThumbnails::Made EditorThumbnails::make(const std::shared_ptr<const core::Vfs>& vfs, const editor::ThumbnailScene& scene) {
+    Made made;
+    const assets::ContentResolver resolver(vfs);
+    // Each file read once, however many of it stand there.
+    std::map<std::string, Drawn> loaded;
+    std::vector<assets::ThumbnailModel> models;
+    std::string missing;
+    for (const auto& one : scene.models) {
+        auto it = loaded.find(core::fold_case(one.file));
+        if (it == loaded.end()) {
+            it = loaded.try_emplace(core::fold_case(one.file)).first;
+            const auto found = resolver.resolve(assets::AssetKind::shape, one.file, {.route_name = scene.route});
+            if (found.found()) it->second = load_drawn(*vfs, *found.resolved_path, "ROUTES/" + scene.route);
+            if (it->second.asset.model.draws.empty()) missing = one.file;
+        }
+        if (it->second.asset.model.draws.empty()) continue;
+        auto& put = models.emplace_back();
+        put.model = &it->second.asset.model;
+        put.images = it->second.images;
+        for (int row = 0; row < 4; ++row)
+            for (int column = 0; column < 3; ++column) put.place[static_cast<std::size_t>(row * 3 + column)] = one.place[row][column];
+    }
+    std::vector<assets::ThumbnailLamp> lamps;
+    for (const auto& lamp : scene.lamps)
+        lamps.push_back({.position = {lamp.position.x, lamp.position.y, lamp.position.z}, .colour = {lamp.colour.x, lamp.colour.y, lamp.colour.z}});
+    if (models.empty() && lamps.empty()) {
+        made.error = missing.empty() ? tr("nothing in it is drawn") : trf("no model %s", missing.c_str());
+        return made;
+    }
+    made.pixels = assets::models_thumbnail(models, lamps, size);
+    made.png = formats::encode_png(size, size, made.pixels);
+    return made;
+}
+
 EditorThumbnails::Made EditorThumbnails::make(const core::Vfs& vfs, const std::string& path) {
     Made made;
     const auto parsed = core::VirtualPath::parse(without_orc(path));
@@ -88,28 +166,16 @@ EditorThumbnails::Made EditorThumbnails::make(const core::Vfs& vfs, const std::s
     }
     const auto kind = core::fold_case(parsed->extension());
     if (is_model(kind)) {
-        // A route's model: its TEXTURES, then GLOBAL's (a car's: beside it).
-        std::vector<core::VirtualPath> folders;
         const auto& text = parsed->str();
-        if (core::fold_case(text.substr(0, 7)) == "routes/") {
-            if (const auto slash = text.find('/', 7); slash != std::string::npos)
-                if (auto textures = core::VirtualPath::parse(text.substr(0, slash) + "/TEXTURES")) folders.push_back(std::move(*textures));
-        }
-        if (auto global = core::VirtualPath::parse("GLOBAL/TEXTURES")) folders.push_back(std::move(*global));
-        const auto asset = renderer::load_model_asset(vfs, *parsed, folders);
-        if (!asset.ok()) {
-            made.error = asset.error.empty() ? asset.model.error : asset.error;
+        std::string route_folder;
+        if (core::fold_case(text.substr(0, 7)) == "routes/")
+            if (const auto slash = text.find('/', 7); slash != std::string::npos) route_folder = text.substr(0, slash);
+        const auto drawn = load_drawn(vfs, *parsed, route_folder);
+        if (!drawn.asset.ok()) {
+            made.error = drawn.asset.error.empty() ? drawn.asset.model.error : drawn.asset.error;
             return made;
         }
-        std::vector<std::vector<std::uint8_t>> decoded(asset.model.images.size());
-        std::vector<assets::ThumbnailTexture> images(asset.model.images.size());
-        for (std::size_t i = 0; i < images.size() && i < asset.textures.size(); ++i) {
-            const auto& texture = asset.textures[i];
-            if (!texture.image) continue;
-            if (const auto* pixels = level0(*texture.image, decoded[i]))
-                images[i] = {.width = texture.image->width, .height = texture.image->height, .pixels = pixels->data()};
-        }
-        made.pixels = assets::model_thumbnail(asset.model, images, size);
+        made.pixels = assets::model_thumbnail(drawn.asset.model, drawn.images, size);
         made.png = formats::encode_png(size, size, made.pixels);
         return made;
     }
@@ -217,10 +283,11 @@ void EditorThumbnails::poll(std::shared_ptr<const core::Vfs> vfs) {
             }
         }
         if (!next) break;
-        entries_[*next].queued = false;
-        jobs_.push_back({.path = *next, .vfs = vfs_, .generation = generation_, .made = std::async(std::launch::async, [vfs = vfs_, path = *next] {
+        auto& entry = entries_[*next];
+        entry.queued = false;
+        jobs_.push_back({.path = *next, .vfs = vfs_, .generation = generation_, .made = std::async(std::launch::async, [vfs = vfs_, path = *next, scene = entry.scene] {
                              const core::LoadSlot load_slot;
-                             return make(*vfs, path);
+                             return scene ? make(vfs, *scene) : make(*vfs, path);
                          })});
     }
     // At most `kept`: the longest not asked for go, never one in sight now

@@ -23,6 +23,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -32,6 +33,7 @@
 #include <openrts/formats/route_world.hpp>
 #include <openrts/project/project.hpp>
 #include <openrts/project/references.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene.hpp>
 
 namespace openrts::assets {
@@ -46,17 +48,20 @@ namespace openrts::editor {
 
 // A scene of the project: the route's (Scenes/route.scene.json5), the
 // track's (Scenes/track.scene.json5, docs/editor.md stage 4: in the route's
-// metres as the route's, `route` true too) or a tile's
-// (Scenes/tiles/<x>_<z>.scene.json5).
+// metres as the route's, `route` true too), a tile's
+// (Scenes/tiles/<x>_<z>.scene.json5) or a prefab's (Content's
+// *.prefab.json5, in metres of its own: World::prefab_scene).
 struct SceneKey {
     bool route = false;
     std::int32_t tile_x = 0;
     std::int32_t tile_z = 0;
     bool track = false;
+    std::uint32_t prefab = 0; // which prefab the World knows (0: no prefab's)
     auto operator<=>(const SceneKey&) const = default;
     [[nodiscard]] static SceneKey tile(const std::int32_t x, const std::int32_t z) { return {false, x, z}; }
     [[nodiscard]] static SceneKey route_scene() { return {true, 0, 0, false}; }
     [[nodiscard]] static SceneKey track_scene() { return {true, 0, 0, true}; }
+    [[nodiscard]] bool is_tile() const noexcept { return !route && prefab == 0; }
 };
 
 struct ObjectKey {
@@ -120,7 +125,7 @@ public:
     [[nodiscard]] assets::RouteContent* content() const noexcept;
 
     // The route's scene, the track scene (when it has a file or is loaded),
-    // then the tiles' (by x, then z).
+    // then the tiles' (by x, then z). The prefabs' are not among them.
     [[nodiscard]] std::vector<SceneKey> scenes() const;
     // Read when first asked for (null: none, or it did not load: load_error).
     [[nodiscard]] scene::Scene* scene(const SceneKey& key);
@@ -132,7 +137,8 @@ public:
     // And back: the game's object of an object (none: the game has none).
     [[nodiscard]] std::optional<GameRef> game_ref(const ObjectKey& key);
     [[nodiscard]] static ObjectKey key_of(const SceneKey& scene, const scene::Object& object) { return {scene, object.id()}; }
-    // Its name for the lists: its own, else its model's file name, else its id.
+    // Its name for the lists: its own, else its model's or prefab's file
+    // name, else its id.
     [[nodiscard]] static std::string label(const scene::Object& object);
 
     // Why it may not be moved, deleted or edited ("" it may): locked, or a
@@ -162,6 +168,68 @@ public:
     // them): its children as they say. Not while a step is open.
     void reread_lamps(const std::string& model_file);
 
+    // Prefabs (docs/scene.md, "Prefabs"). A copy's parts are child objects of
+    // it (scene::PrefabPart), made when its scene is read, never written into
+    // it; one moved or edited is kept in its copy's overrides at commit().
+    // A prefab's scene is edited as any other: at commit() every copy
+    // follows.
+    // The scene of a prefab's file in Content ("Prefabs/lamp.prefab.json5").
+    [[nodiscard]] SceneKey prefab_scene(const std::string& path);
+    // And back ("": not a prefab's).
+    [[nodiscard]] std::string prefab_path(const SceneKey& key) const;
+    // The copy an object is a part of, or itself when it is one.
+    [[nodiscard]] std::optional<ObjectKey> prefab_copy(const ObjectKey& key);
+    [[nodiscard]] bool prefab_part(const ObjectKey& key);
+    // Why a prefab's copies are not whole ("" they are), to be shown: itself,
+    // or a prefab inside it.
+    [[nodiscard]] std::string prefab_problem(const std::string& path);
+    // Why its own scene does not open ("" it does: what is wrong with a
+    // prefab inside is put right there).
+    [[nodiscard]] std::string prefab_unread(const std::string& path);
+    // What a copy of it is made of, with the edits not saved yet.
+    [[nodiscard]] std::shared_ptr<const scene::PrefabObjects> prefab_objects(const std::string& path);
+    // A copy placed (in the prefab open, when one is).
+    std::optional<ObjectKey> create_prefab_copy(const std::string& path, const RoutePose& at, const std::string& name, std::string& error,
+                                                bool commit_now = true);
+    // The objects made a prefab, its file written, and a copy of it put in
+    // their place: everything stays where it was. One object: the prefab's
+    // origin is its own; several: the middle of them, at the lowest's
+    // height, turned as the last of them.
+    std::optional<ObjectKey> make_prefab(std::span<const ObjectKey> keys, const std::string& path, std::string& error);
+    // What a copy has otherwise than its prefab (the editor's own marks
+    // aside), and the objects put under it by hand.
+    [[nodiscard]] std::vector<scene::PrefabOverride> prefab_changes(const ObjectKey& copy);
+    [[nodiscard]] std::vector<ObjectKey> prefab_additions(const ObjectKey& copy);
+    // They go into the prefab: every copy has them.
+    bool apply_to_prefab(const ObjectKey& copy, std::string& error);
+    // They go: the copy as its prefab is (what was put under it stays);
+    // some of them only.
+    bool revert_to_prefab(std::span<const ObjectKey> copies);
+    bool revert_to_prefab(const ObjectKey& copy, std::span<const scene::PrefabOverride> changes);
+    // Copies taken apart: what each is made of becomes objects of their own
+    // under it, it their group; the prefab stays as it is, and a copy inside
+    // it a copy.
+    bool take_apart(std::span<const ObjectKey> copies);
+    // A prefab open: its own objects chosen and edited where one copy of it
+    // stands (that copy shown as the prefab is, its overrides aside), so
+    // their route_pose() is there; new objects go into it. Without a copy it
+    // is shown at `at` till it is closed. One inside an open one may be
+    // opened too: the last opened is the one edited.
+    bool open_prefab(const std::string& path, const std::optional<ObjectKey>& copy, const std::optional<RoutePose>& at, std::string& error);
+    void close_prefab();
+    [[nodiscard]] std::optional<SceneKey> open_prefab() const;
+    // Those open, the first opened first; where the last one is shown.
+    [[nodiscard]] std::vector<SceneKey> open_prefabs() const;
+    [[nodiscard]] std::optional<RoutePose> open_prefab_place();
+    // The copy it shows on (a part, when it was opened inside another).
+    [[nodiscard]] std::optional<ObjectKey> open_prefab_copy() const;
+    // Of the copy a prefab is open at (it, or a part of it): not edited, for
+    // it is shown as the prefab is, without what it has of its own.
+    [[nodiscard]] bool prefab_open_at(const ObjectKey& key);
+    // Where the Edit camera is: the copies of a changed prefab there follow
+    // though their tiles' scenes were not read yet.
+    void set_view(std::int32_t tile_x, std::int32_t tile_z);
+
     // The track's library pieces (the Track tool's, track::PieceSource): a
     // line of tracks' crossovers placed by them; the track placed again.
     void set_track_pieces(std::function<std::shared_ptr<const track::TrackPieceDefinition>(const track::TrackPiece&)> pieces);
@@ -186,7 +254,11 @@ public:
     // its undo and redo run with the objects' (cancel() runs its undo).
     void add_to_step(std::function<void()> undo, std::function<void()> redo, std::size_t bytes);
     // The step ends: on the undo stack when anything changed (false: not).
+    // One that puts a prefab inside itself, or past the limits of
+    // scene/prefab.hpp, is undone instead: take_refusal().
     bool commit(const std::string& name);
+    // Why the last step was undone at its end, told once ("": it was not).
+    [[nodiscard]] std::string take_refusal() { return std::exchange(refusal_, {}); }
     // Put before each step's name ("MCP: " while a tool's call runs).
     void set_step_prefix(std::string prefix) { step_prefix_ = std::move(prefix); }
     // The step so far undone and dropped (Esc during a drag).
@@ -220,7 +292,8 @@ public:
 
     // An object's place on the route, and set (in a step: touch() first);
     // a root that left its tile goes into the tile's scene at commit(), its
-    // id kept (moved()). The track scene's: the tile its origin is in.
+    // id kept (moved()). The track scene's: the tile its origin is in; a
+    // prefab's: where it is open (none when it is not).
     [[nodiscard]] std::optional<RoutePose> route_pose(const ObjectKey& key);
     bool set_route_pose(const ObjectKey& key, const RoutePose& pose);
     // Objects that went to another scene in the last commit: old → new key.
@@ -248,7 +321,9 @@ public:
     // while the files moved are built: it would not find them yet.
     void hold(const bool held) noexcept { held_ = held; }
 
-    // Once a frame: the changed tiles' placements to the game.
+    // Once a frame: the changed tiles' placements to the game. While a step
+    // is open (something dragged) only those of the objects it touched, the
+    // tiles whole at its end: a tile of thousands does not slow the drag.
     void flush();
     [[nodiscard]] std::vector<PlacementChange> take_changes();
     // Placements another tool keeps in a tile besides its scene's objects
@@ -275,7 +350,11 @@ public:
     [[nodiscard]] bool track_changed() const noexcept { return track_changed_; }
 
     [[nodiscard]] std::vector<SceneKey> unsaved() const;
-    // The changed scenes written (atomically); false with `error`.
+    // The changed scenes written (atomically); false with `error`. What a
+    // step moved from one file to another (a copy's changes applied to its
+    // prefab, an object gone to the next tile) is written in both or in
+    // neither; the file of a prefab whose making was undone goes last, when
+    // all the others were written.
     bool save(std::string& error);
     // The scene's file in the project.
     [[nodiscard]] std::filesystem::path file_of(const SceneKey& key) const;
@@ -292,6 +371,7 @@ private:
     std::map<ObjectKey, ObjectKey> moved_;
     std::uint64_t revision_ = 0;
     std::string step_prefix_;
+    std::string refusal_;
 
     void apply_states(const std::vector<std::pair<ObjectKey, std::string>>& states);
     // An object's model's lamps as its children: made, refreshed (`keep`
@@ -304,7 +384,49 @@ private:
     void remove_model_lamps(std::span<const ObjectKey> lamps);
     std::vector<ObjectKey> duplicate_model_lamps(std::span<const ObjectKey> lamps);
     void rehome_roots();
+    // An object with all under it made in another scene too, by the same ids
+    // where they are free there: the objects made, it first.
+    std::vector<scene::Object*> copy_tree(const ObjectKey& key, const SceneKey& target);
     void follow_track_edits();
+    // The parts of a scene's copies as their prefabs and overrides say now
+    // (true: some were not).
+    bool make_parts(const SceneKey& key, std::span<scene::Object* const> copies);
+    void make_parts(std::span<const ObjectKey> copies);
+    // The step's parts edited by hand into their copies' overrides.
+    void keep_parts();
+    // The copies' prefabs named as their files are.
+    void spell_prefabs();
+    // Why the step may not be ("" it may): a prefab of it inside itself now,
+    // or past the limits.
+    [[nodiscard]] std::string prefab_refusal();
+    // The step put objects of prefabs under other parents: the places the
+    // copies in the scenes read have of their own for them made anew.
+    void keep_places();
+    // A step changed these scenes together: save() has them all or none.
+    void tie(const std::set<std::set<SceneKey>>& scenes);
+    // Prefabs changed: every copy of them in the scenes read (and near the
+    // camera).
+    void refresh_copies(const std::set<std::uint32_t>& prefabs);
+    // The parts of every copy of these prefabs made again.
+    void remake_copies(const std::function<bool(const std::string& prefab)>& of);
+    // Files of Content moved: the prefabs among them under their new names.
+    void follow_moved_prefabs(const std::function<std::string(const std::string& file)>& file);
+    void read_copies_near();
+    // The prefabs' scenes changed since the last frame (true: some were).
+    bool take_prefab_edits();
+    // The open step's objects in this tile told to the game; false: the
+    // tile is to be told whole.
+    bool flush_touched(const SceneKey& tile);
+    // The parts made (again) in a tile given their UiDs, where they have none.
+    void link_parts(const SceneKey& key, std::span<scene::Object* const> made);
+    // The open prefab's copy as the prefab is; one whose copy is gone closed.
+    void show_open_prefab();
+    // A copy of `prefab`, or of one it is in, among these objects and all
+    // under them.
+    [[nodiscard]] bool has_copy_of(std::span<const scene::Object* const> objects, const std::string& prefab);
+    [[nodiscard]] std::unique_ptr<scene::Scene> plain_objects(std::span<const scene::Object* const> objects);
+    [[nodiscard]] scene::Object* shown_part(const ObjectKey& in_prefab);
+    [[nodiscard]] std::optional<ObjectKey> open_object(const ObjectKey& in_tile);
     std::uint32_t new_uid(const SceneKey& tile);
     void fix_links(const SceneKey& scene, std::span<scene::Object* const> objects);
 };

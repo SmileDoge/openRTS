@@ -64,9 +64,10 @@ std::string kind_letters(const std::string_view name) {
     return out;
 }
 
+// Its picture has a ground of its own (a prefab's is of its models).
 bool is_model(const std::string& path) {
     const auto kind = kind_letters(path);
-    return kind == "S" || kind == "GLTF" || kind == "GLB";
+    return kind == "S" || kind == "GLTF" || kind == "GLB" || kind == "PREFAB";
 }
 
 // A file with no picture: a sheet with a turned corner, its kind on it.

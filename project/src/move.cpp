@@ -71,9 +71,9 @@ std::string extension_of(const std::string_view path) {
 }
 
 // What a file is by its name: its extension, openRTS's own texts by both of
-// theirs ("x.scene.json5").
+// theirs ("x.scene.json5", "lamp.prefab.json5").
 std::string kind_of_name(const std::string_view path) {
-    static constexpr std::array<std::string_view, 5> own{".scene.json5", ".material.json5", ".terrain.json5", ".trackpiece.json5", ".import.json5"};
+    static constexpr std::array<std::string_view, 6> own{".prefab.json5", ".scene.json5", ".material.json5", ".terrain.json5", ".trackpiece.json5", ".import.json5"};
     const auto name = core::fold_case(name_of(path));
     for (const auto ending : own)
         if (name.size() > ending.size() && name.ends_with(ending)) return std::string(ending);

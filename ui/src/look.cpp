@@ -206,6 +206,12 @@ void draw_text(ImDrawList* list, ImFont* font, const ImVec2 pos, const ImU32 col
     list->AddText(font, font->FontSize, {std::floor(pos.x), std::floor(pos.y)}, colour, text, end);
 }
 
+// A text drawn by hand into ImGui's log, as ImGui puts its own there (a
+// window copied as text, the tests).
+void log_text(const ImVec2& pos, const char* text, const char* end) {
+    if (ImGui::GetCurrentContext()->LogEnabled) ImGui::LogRenderedText(&pos, text, end);
+}
+
 [[nodiscard]] ImVec2 text_size(ImFont* font, const char* text, const char* end = nullptr) {
     return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, text, end);
 }
@@ -507,6 +513,7 @@ bool button(const Icon icon, const char* label, const ButtonLook& look) {
     }
     if (p.text_w > 0.0f) {
         window->DrawList->AddText(text_font, size, {x, y}, ImGui::GetColorU32(ink), label, p.label_end);
+        log_text({x, y}, label, p.label_end);
         x += p.text_w;
     }
     if (p.key_w > 0.0f) {
@@ -691,6 +698,7 @@ void section(const char* title, const Icon icon) {
     if (!ImGui::ItemAdd(bb, 0)) return;
     const float y = pos.y + height - size.y;
     window->DrawList->AddText({std::floor(pos.x), std::floor(y)}, ImGui::GetColorU32(colour::text_dim), text.c_str(), end);
+    log_text({pos.x, y}, text.c_str(), end);
     const float from = pos.x + size.x + px(8.0f);
     const float line = std::floor(y + size.y * 0.55f);
     if (right > from) window->DrawList->AddRectFilled({from, line}, {right, line + 1.0f}, ImGui::GetColorU32(colour::border_soft));
@@ -745,6 +753,7 @@ bool begin_card(const char* id, const char* title, const Icon icon, const bool o
         const ImVec4 clip(bb.Min.x, bb.Min.y, bb.Max.x - px(6.0f), bb.Max.y);
         window->DrawList->AddText(bold, bold->FontSize, {x, y}, ImGui::GetColorU32(ImGuiCol_Text), title, ImGui::FindRenderedTextEnd(title), 0.0f,
                                   &clip);
+        log_text({x, y}, title, ImGui::FindRenderedTextEnd(title));
     }
     card.hovered = hovered;
     card.open = open;

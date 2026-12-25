@@ -15,6 +15,8 @@
 #include <openrts/formats/terrain.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/reflect/reflect.hpp>
+#include <openrts/scene/components.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene.hpp>
 
 namespace openrts::project {
@@ -56,7 +58,7 @@ std::string joined(const std::string_view folder, const std::string_view name) {
 // What a file is, by its folder and its name.
 enum class Kind : std::uint8_t {
     none,
-    scene, material, terrain, scatter, piece, project, // JSON5 of openRTS's
+    scene, prefab, material, terrain, scatter, piece, project, // JSON5 of openRTS's
     gltf, glb,
     shape_override, // .openrts
     markup,         // .rml, .rcss
@@ -77,6 +79,7 @@ Kind kind_of(const Source& file) {
     if (file.root == Root::scenes) return ends_with(name, ".scene.json5") ? Kind::scene : Kind::none;
     if (file.root == Root::terrain) return ends_with(name, ".terrain.json5") ? Kind::terrain : Kind::none;
     if (file.root == Root::scatter) return ends_with(name, ".scatter.json5") ? Kind::scatter : Kind::none;
+    if (ends_with(name, scene::prefab_suffix)) return Kind::prefab;
     if (ends_with(name, material_suffix)) return Kind::material;
     if (ends_with(name, piece_suffix)) return Kind::piece;
     const auto extension = extension_of(name);
@@ -97,6 +100,7 @@ Kind kind_of(const Source& file) {
 bool own_kind(const Kind kind) {
     switch (kind) {
     case Kind::scene:
+    case Kind::prefab:
     case Kind::material:
     case Kind::terrain:
     case Kind::scatter:
@@ -370,6 +374,7 @@ constexpr std::array naming_list{
     NamingField{"TrackChainage", "digit_texture", LookIn::textures},
     NamingField{"TrackChainage", "picket_digit_texture", LookIn::textures},
     NamingField{"Route", "environments[].file", LookIn::environments},
+    NamingField{"Prefab", "prefab", LookIn::content}, // and in its overrides: each_override
 };
 constexpr std::array kept_list{
     KeptBlocks{"Route", "other", ".trk"},
@@ -405,19 +410,50 @@ FieldStep first_step(const std::string_view field) {
     return step;
 }
 
-// The field's values in a component as its file has it.
-template <class Take>
-void each_value(const json5::Value& in, const std::string_view field, Take&& take) {
-    const auto step = first_step(field);
-    const auto* value = in.is_object() ? in.find(step.name) : nullptr;
-    if (!value) return;
-    const auto one = [&](const json5::Value& v) {
+// The field's values in a component as its file has it; `under`: under the
+// value of its first step alone.
+template <class Value, class Take>
+void each_value(Value& in, std::string_view field, Take&& take);
+template <class Value, class Take>
+void each_under(Value& value, const FieldStep& step, Take&& take) {
+    const auto one = [&](Value& v) {
         if (step.rest.empty()) take(v);
         else each_value(v, step.rest, take);
     };
-    if (!step.list) one(*value);
-    else if (value->is_array())
-        for (const auto& item : value->items) one(item);
+    if (!step.list) one(value);
+    else if (value.is_array())
+        for (auto& item : value.items) one(item);
+}
+template <class Value>
+Value* member_of(Value& in, const std::string_view name) {
+    const auto it = std::find_if(in.members.rbegin(), in.members.rend(), [&](const auto& m) { return m.first == name; });
+    return in.is_object() && it != in.members.rend() ? &it->second : nullptr;
+}
+template <class Value, class Take>
+void each_value(Value& in, const std::string_view field, Take&& take) {
+    const auto step = first_step(field);
+    if (auto* value = member_of(in, step.name)) each_under(*value, step, take);
+}
+
+// What a prefab's copy has otherwise than its prefab (docs/scene.md,
+// "Prefabs"): { component, field, value } each, no field: the whole
+// component is the value. The names of files in it.
+template <class Value, class Take>
+void each_override(Value& overrides, Take&& take) {
+    for (auto& item : overrides.items) {
+        const auto* component = item.find("component");
+        const auto* of = item.find("field");
+        auto* value = member_of(item, "value");
+        if (!component || !value) continue;
+        for (const auto& field : naming_list) {
+            if (field.component != component->string) continue;
+            const auto names = [&](auto& v) {
+                if (v.is_string()) take(v, field);
+            };
+            if (!of) each_value(*value, field.field, names);
+            else if (const auto step = first_step(field.field); step.name == of->string) each_under(*value, step, names);
+        }
+    }
 }
 
 // The field's texts in a component in memory.
@@ -497,6 +533,8 @@ void read_scene(FileReferences& out, const json5::Value& root) {
             if (!type || !type->is_string()) continue;
             for (const auto& field : naming_list)
                 if (field.component == type->string) each_value(component, field.field, [&](const json5::Value& v) { c.string(&v, field.look, what_of(field)); });
+            if (const auto* overrides = type->string == "Prefab" ? component.find("overrides") : nullptr)
+                each_override(*overrides, [&](const json5::Value& v, const NamingField& field) { c.string(&v, field.look, what_of(field)); });
             for (const auto& blocks : kept_list) {
                 if (blocks.component != type->string) continue;
                 const auto* list = component.find(blocks.field);
@@ -685,11 +723,13 @@ FileReferences scene_references(Source file, const scene::Scene& scene) {
     };
     json5::Value objects{.kind = json5::Kind::array};
     for (const auto* object : scene.ordered()) {
+        if (scene::derived(*object)) continue;
         json5::Value components{.kind = json5::Kind::array};
         for (const auto& component : object->components()) {
             const auto name = component->type_name();
             if (!names_files(name)) continue;
             auto value = reflect::to_json5(component->type(), component->data());
+            if (name == "Prefab") value.members.insert(value.members.end(), component->unknown.begin(), component->unknown.end()); // its overrides
             value.members.emplace_back("type", json5::Value{.kind = json5::Kind::string, .string = std::string(name)});
             components.items.push_back(std::move(value));
         }
@@ -715,22 +755,25 @@ FileReferences scene_references(Source file, const scene::Scene& scene) {
 std::vector<std::uint64_t> rename_in_scene(scene::Scene& scene, const std::function<std::optional<std::string>(const Reference&)>& name) {
     std::vector<std::uint64_t> changed;
     for (auto* object : scene.ordered()) {
+        if (scene::derived(*object)) continue; // a copy's parts: made again of its prefab
         bool any = false;
         std::map<std::string, std::uint32_t> seen; // as count_fields
-        for (const auto& component : object->components())
-            for (const auto& field : naming_list) {
-                if (field.component != component->type_name()) continue;
-                Reference r{.look = field.look, .what = what_of(field), .object = object->id(), .object_name = object->name};
-                each_text(component->type(), component->data(), field.field, [&](std::string& text) {
-                    if (text.empty()) return;
-                    r.text = text;
-                    r.nth = seen[r.what]++;
-                    if (auto now = name(r); now && *now != text) {
-                        text = std::move(*now);
-                        any = true;
-                    }
-                });
+        const auto ask = [&](const NamingField& field, std::string& text) {
+            if (text.empty()) return;
+            Reference r{.text = text, .look = field.look, .what = what_of(field), .object = object->id(), .object_name = object->name};
+            r.nth = seen[r.what]++;
+            if (auto now = name(r); now && *now != text) {
+                text = std::move(*now);
+                any = true;
             }
+        };
+        for (const auto& component : object->components()) {
+            for (const auto& field : naming_list)
+                if (field.component == component->type_name()) each_text(component->type(), component->data(), field.field, [&](std::string& text) { ask(field, text); });
+            if (component->type_name() == "Prefab")
+                for (auto& [member, value] : component->unknown)
+                    if (member == "overrides") each_override(value, [&](json5::Value& v, const NamingField& field) { ask(field, v.string); });
+        }
         if (any) changed.push_back(object->id());
     }
     return changed;
@@ -799,7 +842,8 @@ FileReferences read_references(Source file, const std::string_view bytes, const 
     };
     switch (kind) {
     case Kind::none: break;
-    case Kind::scene: json(bytes, read_scene); break;
+    case Kind::scene:
+    case Kind::prefab: json(bytes, read_scene); break;
     case Kind::material: json(bytes, read_material); break;
     case Kind::terrain: json(bytes, read_terrain); break;
     case Kind::scatter: json(bytes, read_scatter); break;

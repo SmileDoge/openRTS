@@ -6,6 +6,7 @@
 // Only those asked for lately are made; at most `kept` stay.
 
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -33,6 +34,8 @@ public:
     // The picture of a VFS file (a model: .s, .gltf, .glb; an image: .ace,
     // .png, .jpg, .tga, .bmp, .dds), asked for again each frame it is shown.
     [[nodiscard]] editor::Thumbnail get(const std::string& path);
+    // Several models together (editor::Bridge::scene_thumbnail).
+    [[nodiscard]] editor::Thumbnail get(const std::string& name, const std::function<editor::ThumbnailScene()>& scene);
     // Once a frame, with the scene's files: the finished pictures onto the
     // card, the next ones started. Another VFS: all gone. The same one with
     // files changed: each is shown till it is made again.
@@ -60,6 +63,7 @@ private:
         std::uint64_t asked = 0; // the frame it was last asked for
         std::uint64_t generation = 0; // of the files it was made from
         bool queued = false;
+        std::shared_ptr<const editor::ThumbnailScene> scene; // of several models: what is in it
     };
     struct Job {
         std::string path;
@@ -71,6 +75,7 @@ private:
     [[nodiscard]] bool being_made(const std::string& path) const;
     void drop(Entry& entry);
     static Made make(const core::Vfs& vfs, const std::string& path);
+    static Made make(const std::shared_ptr<const core::Vfs>& vfs, const editor::ThumbnailScene& scene);
     struct Picture {
         renderer::WgpuTexture texture;
         WGPUTextureView view = nullptr;

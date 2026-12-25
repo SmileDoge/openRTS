@@ -6,7 +6,8 @@ of the common order in `roadmap.md` §9), 2.2–2.5 (2026-12-08); 3.1,
 objects (2026-12-08); 3.2, the terrain tile's format and the height
 sampler (2026-12-09) and its CDLOD renderer (2026-12-11); 3.3, the
 terrain tools, 3.4, the map overlays, and 3.5, the terrain converter
-(2026-12-18); stage 4, parts 1–7, and stage 5, parts 1–5 (2026-12-18); stages 6–8 and
+(2026-12-18); stage 4, parts 1–7, and stage 5, parts 1–5 (2026-12-18); stage 6's
+prefabs (2026-12-25); the rest of stages 6–8 and
 the acceptance test planned (2026-12-20). Each has "Built" under it. The order in which openRTS's
 map editor is built, on the design in `scene.md` (objects and components,
 scenes in JSON5) and `assets.md` (assets, importing, building). Each stage
@@ -340,7 +341,8 @@ took one click takes two; the keys, the commands and MCP's names stay.
   number is never cut off); a list's name longer than the label column
   runs on over the value's; the Inspector does not scroll sideways: its
   lines wrap. A row of the tree has its kind's icon, then the name, then
-  dim what else it is ("(tied to the track)", "(hidden)": the kind is
+  dim what else it is ("(tied to the track)", "(hidden)", "(off)" for
+  one that is not active, its name dim too: the kind is
   the icon's to say); a row longer than the window ends in "..." there,
   and the tree scrolls sideways; "Save" is lit while something is not
   saved; with nothing chosen the Inspector says what to click. The
@@ -3337,7 +3339,7 @@ F12 inspector's PBR material (`inspector.md`).
   - A file moved in Explorer: the build sees a source gone and a new one
     with the same content hash (xxh3, kept in `Library/build.db`) and
     offers to fix the references.
-- **Prefabs** (`scene.md`, "Later"): a scene used as an object in another
+- **Prefabs** (`scene.md`, "Prefabs"; built, below): a scene used as an object in another
   (`prefab: "path"`), nested, with overrides per instance by object id
   and field. The prefab changed, every instance follows but for its
   overrides. "Make a prefab of the chosen", "Open the prefab", "Apply the
@@ -3388,7 +3390,7 @@ for it, in any case and with either slash.
 
 | File | Its references | Looked for in |
 |---|---|---|
-| `.scene.json5` | the model; the track piece; a forest's texture; the posts' models and digits (the track scene's too); the route's environments | `SHAPES`, `GLOBAL/SHAPES`, then from `Content`; from `Content`; `TEXTURES`, `GLOBAL/TEXTURES`; `ENVFILES` |
+| `.scene.json5`, `.prefab.json5` | the model; the track piece and a copy's prefab; a forest's texture; the posts' models and digits (the track scene's too); the route's environments; the same in what a prefab's copy has otherwise | `SHAPES`, `GLOBAL/SHAPES`, then from `Content`; from `Content`; `TEXTURES`, `GLOBAL/TEXTURES`; `ENVFILES` |
 | `.material.json5` | the maps (`base_color`, `orm`, `normal`, ...) | beside the file |
 | a model's `.material.json5` | `match: { image }` too | among the model's own images, by the file name |
 | `.terrain.json5` | the layers' materials; the patches' textures | from `Content`; `TERRTEX` |
@@ -3588,6 +3590,106 @@ project's and the game's files. The view and the size are remembered
   are the table's.
 - Pictures are made for the tiles in sight alone, 288 at once at most; the
   project's files have theirs while its route is open.
+
+### Prefabs (built 2026-12-25)
+
+`editor/src/prefab_ui.cpp`, the "Prefabs" part of `editor/world.hpp`; the
+file and the build: `scene.md`.
+
+- **Making one:** objects chosen, "Make a prefab..." (the Edit menu, the
+  Hierarchy's menu), a name (the window shows a picture of what it will
+  be). They go into
+  `Content/Prefabs/<name>.prefab.json5` and a copy takes their place,
+  everything standing where it stood. One object: the prefab's origin is
+  its own; several: the middle of them, at the lowest's height.
+- **Placing:** dragged from "Assets" into the picture as a model is. A copy
+  moves, turns, is duplicated, copied and deleted as one object: a click
+  in the picture chooses it whole (one box round it all), the next click
+  its part, Esc the whole again.
+- **In the Hierarchy** a copy and its parts have the prefab's icon and
+  colour, a copy with changes of its own says "(changed)", one whose
+  prefab does not read says so in red.
+- **A copy's own changes:** a part moved or edited is changed in that copy
+  alone, one deleted is switched off in it. The Inspector marks the
+  changed fields, each with "Revert"; for the whole copy a card of its own
+  lists what is changed, with "Apply to the prefab" (every copy gets it,
+  what was put under this copy too) and "Revert to the prefab".
+- **"Take apart into objects"** (the Hierarchy's menu of a copy): its parts
+  become objects of their own under it, it their group; the prefab and its
+  other copies stay as they are, and a copy inside it stays a copy of its
+  own prefab.
+- **"Open the prefab"** (the Inspector, the Hierarchy's menu, a double
+  click in "Assets"): its own objects are edited where the copy stands; from
+  "Assets", at the copy nearest to where the camera looks, or there on the
+  ground when no copy is within 150 m. The Hierarchy shows them
+  alone, a line over the picture says the edits go to every copy, "Done"
+  or Esc closes it. What is placed meanwhile, a row of the Fill tool too,
+  goes into it. A prefab inside the open one opens the same way.
+  - One with a sick prefab inside opens too, and what is wrong is said:
+    the sick copy can be deleted or given another file there.
+  - The copy it is open at shows the prefab without this copy's own
+    changes, so that copy is not edited until it is closed.
+- **Its objects put under other parents** (grouped, taken out of a group):
+  a part some copy has a place of its own for stays where it stood in that
+  copy. This is done in the tiles read by then and those near the camera;
+  **in a tile not read yet** the copy keeps its old numbers, now counted
+  from the new parent, and the part stands elsewhere there: look those
+  copies over ("Where it is used"), or "Revert" the part's place.
+- **Refused, the step undone, with why** (next to the copy's file in the
+  Inspector, in the answer to an AI client): a prefab put inside itself,
+  whichever way it is tried, too many of them one inside another, too many
+  objects (`scene.md`).
+- **Undo:** each of these is one step. Undoing "Make a prefab" puts the
+  objects back and takes the file away.
+- **Saving:** the prefabs first, then the tiles, last the files of the
+  prefabs undone, those only when all the rest is written. What one step
+  changed in several files ("Apply to the prefab", a copy moved over a
+  tile's border) is written in all of them or in none: when another
+  program holds one, the others stay as they were and are saved next
+  time.
+- **Its picture** in "Assets" is all of it as it stands, its lamps
+  glowing, the edits not saved yet in it (`assets::models_thumbnail`,
+  `editor::Bridge::scene_thumbnail`).
+- **A file as the others** in "Assets": a tile with its picture, "Open the
+  prefab" in its menu, "Where it is used" (its copies, those inside other
+  prefabs too; a click leads to the copy, for an object of a prefab the
+  prefab opens), "Rename or move...": the copies follow, the open prefab
+  stays open, `.prefab.json5` stays at the end of the name. A model a
+  copy has otherwise than its prefab is a reference like any other.
+- **2000 copies of ten objects in one tile** (2026-12-25, an order of
+  magnitude: the machine was busy): the tile read in 0.05-0.1 s; one copy
+  dragged told to the game in 0.1 ms a move; an object of the prefab
+  changed, every copy follows in 0.05-0.15 s; the frame costs what the same
+  20,000 objects placed one by one do.
+- **MCP:** `prefab` (list, make, open, close, changes, apply, revert,
+  take_apart); `object_create`, `objects_tree` and the objects' keys take
+  `prefab`; `asset_picture` of a prefab's file; `show_window` takes
+  `make_prefab` (the dialog, the person gives the name).
+- **Tests:** `prefab` (the parts and their ids, overrides, nested ones, a
+  loop, the limits, one file by several names, a missing and a broken one,
+  applying, objects regrouped, the build: what is built again, the last
+  output kept) and `editor_prefab` (all of the above in the editor with
+  its undo, saved, built and read again, a save with a file held by
+  another program, the windows and the MCP tool), `gltf_import` (the
+  picture of several models);
+  `prefab_links`: who names a prefab and what it names, one renamed, a
+  model of one, their folder (the drop folder in it, a prefab edited and
+  not saved), in the files and in the editor's memory, undone and done
+  again.
+- **Not yet: a prefab with objects on the track** (a level crossing with
+  its signals); making one of them is refused, with why. How it is to be:
+  - such a copy stands in the track scene, with a `TrackAttachment` of its
+    own: where the prefab's origin is on the track;
+  - the prefab keeps each object's place along the track from there: the
+    metres along it, the track beside it, the side, the turn;
+  - the parts' attachments are worked out of the copy's by going along the
+    track through its joints: a signal 200 m before the crossing stands on
+    the curve, not beside it;
+  - what stands off the track (the crossing's cabin, lamps) goes with the
+    copy: the track's placer and build learn to place it;
+  - the copy is dragged along the track as a signal is.
+- **Not yet, smaller:** a prefab's file changed by another program is not
+  read again by an open editor (nor are the tiles' scenes).
 
 ## Stage 7: geodata (plan, 2026-12-20; relief from elevation data built 2026-12-21)
 
@@ -4147,6 +4249,8 @@ by stage 3 (when the tools edit):
   `track_place_level_crossing`, `track_level_crossing` (part 4);
   `track_turnout` (part 5). The placing tools take `track` (2026-12-25):
   the track object the thing goes on, between tracks side by side;
+- stage 6: assets. Built (2026-12-25): `prefab`, `asset_used_by`,
+  `asset_needs`, `asset_move`, `assets_moved_outside`, `assets_view`.
 - stage 8: a brush's stroke, a row of objects, the track's aids. Built
   (2026-12-25): `scatter_state`, `scatter_stroke`, `scatter_preview`
   (part 1); `row_place` (part 2); `track_measure`, `track_beside`,

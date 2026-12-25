@@ -5,11 +5,13 @@
 #include <cstdio>
 #include <cstring>
 #include <sstream>
+#include <unordered_set>
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/trigonometric.hpp>
 
+#include <openrts/scene/prefab.hpp>
 #include <openrts/track/components.hpp>
 
 namespace openrts::assets {
@@ -350,6 +352,30 @@ formats::WorldTile scene_to_world_tile(const scene::Scene& scene, const std::int
         if (auto p = placement_of(*object, tile_x, tile_z)) tile.objects.push_back(std::move(*p));
     }
     return tile;
+}
+
+void link_prefab_parts(scene::Scene& scene, const std::int32_t tile_x, const std::int32_t tile_z) {
+    std::vector<scene::Object*> fresh, linked;
+    std::unordered_set<std::uint32_t> taken;
+    for (auto* object : scene.ordered()) {
+        const auto* link = object->get<scene::MstsLink>();
+        const bool here = link && link->tile_x == tile_x && link->tile_z == tile_z;
+        if (!object->get<scene::PrefabPart>()) {
+            if (here) taken.insert(link->uid);
+        } else if (object->get<MstsObject>() || object->get<scene::Light>()) {
+            (here && link->uid >= prefab_uid_base && link->uid <= (prefab_uid_base | prefab_uid_mask) ? linked : fresh).push_back(object);
+        }
+    }
+    for (auto* object : linked)
+        if (!taken.insert(object->get<scene::MstsLink>()->uid).second) fresh.push_back(object);
+    for (auto* object : fresh) {
+        auto uid = prefab_uid_base | (static_cast<std::uint32_t>(object->id()) & prefab_uid_mask);
+        while (!taken.insert(uid).second) uid = prefab_uid_base | ((uid + 1) & prefab_uid_mask);
+        auto& link = object->add<scene::MstsLink>();
+        link.tile_x = tile_x;
+        link.tile_z = tile_z;
+        link.uid = uid;
+    }
 }
 
 bool tied_to_track(const WorldObjectKind kind) noexcept {

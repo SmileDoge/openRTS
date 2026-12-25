@@ -16,6 +16,7 @@ constexpr TextPair texts[] = {
     {"Rotation", "Поворот"},
     {"Scale", "Масштаб"},
     {"Model file", "Файл модели"},
+    {"Prefab file", "Файл префаба"},
     {"Colour", "Цвет"},
     {"Intensity", "Яркость"},
     {"Reach", "Дальность"},

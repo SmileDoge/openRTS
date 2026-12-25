@@ -21,6 +21,7 @@ add_library(openrts_editor STATIC
     src/world.cpp
     src/field_ui.cpp
     src/objects.cpp
+    src/prefab_ui.cpp
     src/terrain_edit.cpp
     src/terrain_tools.cpp
     src/terrain_geodata.cpp

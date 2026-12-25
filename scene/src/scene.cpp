@@ -1,4 +1,5 @@
 #include <openrts/scene/components.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene.hpp>
 
 #include <algorithm>
@@ -52,7 +53,7 @@ void describe(reflect::Type<ModelLamp>& type) {
 }
 
 bool derived(const Object& object) {
-    return object.get<ModelLamp>() != nullptr;
+    return object.get<ModelLamp>() || object.get<PrefabPart>();
 }
 
 void describe(reflect::Type<MstsLink>& type) {
@@ -91,6 +92,7 @@ void register_scene_components(Registry& registry) {
     registry.add<MstsLink>();
     registry.add<EditorState>();
     registry.add<ModelLamp>();
+    registry.add<Prefab>();
 }
 
 const reflect::TypeInfo& Unknown::type() const noexcept {

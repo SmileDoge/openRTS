@@ -245,15 +245,17 @@ void AssetMoves::carry(Step& step, const project::MovePlan* undone) {
         return out;
     };
     const auto names = [&](const project::Source& file, const std::vector<project::Reference>& references) {
-        auto* change = change_of(plan, file);
+        // (In the plan under the file's name after it: a prefab may go itself.)
+        const auto there = plan.names.moved(file);
+        auto* change = change_of(plan, there);
         if (!undone) {
             auto out = given(file, references);
             // Not what the file on the disk has: noted for the way back.
             auto held = project::name_places(references, out);
             if (change ? change->places == held : held.empty()) return out;
             if (!change) {
-                const auto bytes = project::read_whole(project::source_file(*frame_.work->project(), file)).value_or(std::string());
-                change = &plan.changes.emplace_back(project::FileChange{.file = file, .before = bytes, .after = bytes});
+                const auto bytes = project::read_whole(project::source_file(*frame_.work->project(), there)).value_or(std::string());
+                change = &plan.changes.emplace_back(project::FileChange{.file = there, .before = bytes, .after = bytes});
             }
             change->held = std::move(held);
             return out;

@@ -116,6 +116,11 @@ struct ObjectMark {
     std::uint32_t uid = 0; // 0: not a world object
     RoutePose pose;
     bool active = false;
+    // A prefab's copy: one box round what stands in it, the marks after it
+    // that are `within` (their tile and UiD only).
+    bool whole = false;
+    bool within = false;
+    bool open = false; // the copy the open prefab is edited at
 };
 
 // The ground the editor changed (docs/editor.md 3.3), for the game: a tile
@@ -261,6 +266,23 @@ struct ConsistViewShown {
     std::uint64_t redraws = 0;
 };
 
+// Several models as they stand together, for one picture (a prefab's:
+// Bridge::scene_thumbnail): their files as the route's scenes name them,
+// MSTS axes, metres.
+struct ThumbnailScene {
+    struct Model {
+        std::string file;
+        glm::mat4 place{1.0f};
+    };
+    struct Lamp {
+        glm::vec3 position{0.0f};
+        glm::vec3 colour{1.0f};
+    };
+    std::string route; // its folder's name
+    std::vector<Model> models;
+    std::vector<Lamp> lamps;
+};
+
 struct Bridge {
     std::function<std::string()> state; // the game's state, a JSON object
     std::function<std::string(int lines, int level, const std::string& filter)> log_tail;
@@ -288,6 +310,10 @@ struct Bridge {
     // The picture of a VFS file (a model or an image), made in the
     // background: asked for each frame it is shown.
     std::function<Thumbnail(const std::string& path)> thumbnail;
+    // The same of several models together, by a name of its own (what is in
+    // it changed: another name): `scene` is asked when it is not made yet;
+    // none given: only what is made already.
+    std::function<Thumbnail(const std::string& name, const std::function<ThumbnailScene()>& scene)> scene_thumbnail;
     // A picture the editor made (RGBA8, straight alpha, rows from the top)
     // put on the card for ImGui, kept by `key` while asked for each frame
     // (the geodata map's tiles, docs/editor.md stage 7): `rgba` empty only

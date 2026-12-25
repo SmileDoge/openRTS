@@ -19,9 +19,11 @@
 
 #ifdef OPENRTS_HAS_WGPU
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <thread>
 #include <iostream>
 #include <cstdio>
@@ -42,6 +44,7 @@
 #include <openrts/formats/terrain.hpp>
 #include <openrts/audio/world_sounds.hpp>
 #include <deque>
+#include <unordered_map>
 #include <unordered_set>
 #include <openrts/renderer/benchmark_overrides.hpp>
 #include <openrts/renderer/photometric.hpp>
@@ -3681,37 +3684,77 @@ private:
     // camera's foot and the 2048 m tiles' borders near it, laid over the
     // ground, seen through nothing (drawn with the scene's depth).
     // The live world's chosen objects (docs/editor.md 3.1): a world object's
-    // box by its model, the active one brighter; one without a model a cross.
+    // box by its model, the active one brighter; one without a model a cross;
+    // a prefab's copy one box round all that stands in it.
     void add_editor_marks() const {
-        if (!streamer_ || !library_) return;
-        const auto& visible = streamer_->visible_instances();
+        if (!streamer_ || !library_ || editor_marks_.empty()) return;
         constexpr double tile_size = formats::route_tile_size;
-        static constexpr int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        // They as they are drawn, by their tile and UiD: one look for all.
+        const auto key_of = [](const std::int32_t tile_x, const std::int32_t tile_z, const std::uint32_t uid) {
+            return std::uint64_t{uid} | std::uint64_t{static_cast<std::uint16_t>(tile_x)} << 32 | std::uint64_t{static_cast<std::uint16_t>(tile_z)} << 48;
+        };
+        std::unordered_map<std::uint64_t, const renderer::StreamedInstance*> drawn;
+        glm::ivec2 low_tile{(std::numeric_limits<int>::max)()}, high_tile{std::numeric_limits<int>::lowest()}; // the marks'
         for (const auto& mark : editor_marks_) {
-            const std::uint32_t colour = mark.active ? 0xff20e0ffu : 0xffffa040u;
-            const float width = mark.active ? 2.5f : 1.8f;
-            const renderer::StreamedInstance* instance = nullptr;
-            if (mark.uid != 0)
-                for (const auto& v : visible)
-                    if (v.uid == mark.uid && v.world_tile_x == mark.tile_x && v.world_tile_z == mark.tile_z) {
-                        instance = &v;
-                        break;
-                    }
-            auto* model = instance ? library_->find(instance->source_path) : nullptr;
-            if (model && model->bounds().radius > 0.0f) {
-                const auto bounds = model->bounds();
-                glm::vec3 corners[8];
-                for (int k = 0; k < 8; ++k) {
-                    const glm::vec3 local{(k & 1) ? bounds.max.x : bounds.min.x, (k & 2) ? bounds.max.y : bounds.min.y, (k & 4) ? bounds.max.z : bounds.min.z};
-                    corners[k] = glm::vec3{instance->transform * glm::vec4{local, 1.0f}};
-                }
-                for (const auto& edge : edges) pending_lines_.push_back({corners[edge[0]], corners[edge[1]], colour, width});
-                continue;
+            if (mark.uid == 0) continue;
+            drawn.emplace(key_of(mark.tile_x, mark.tile_z, mark.uid), nullptr);
+            low_tile = glm::min(low_tile, glm::ivec2{mark.tile_x, mark.tile_z});
+            high_tile = glm::max(high_tile, glm::ivec2{mark.tile_x, mark.tile_z});
+        }
+        if (!drawn.empty())
+            for (const auto& v : streamer_->visible_instances()) {
+                if (v.world_tile_x < low_tile.x || v.world_tile_x > high_tile.x || v.world_tile_z < low_tile.y || v.world_tile_z > high_tile.y) continue;
+                if (const auto it = drawn.find(key_of(v.world_tile_x, v.world_tile_z, v.uid)); it != drawn.end() && !it->second) it->second = &v;
             }
-            // A cross of its axes, a metre each way.
+        using Corners = std::array<glm::vec3, 8>;
+        const auto corners_between = [](const glm::vec3& low, const glm::vec3& high) {
+            Corners out;
+            for (std::size_t k = 0; k < out.size(); ++k) out[k] = {(k & 1) ? high.x : low.x, (k & 2) ? high.y : low.y, (k & 4) ? high.z : low.z};
+            return out;
+        };
+        // Its model's box in the scene (none: not drawn now).
+        const auto box_of = [&](const EditorMark& mark) -> std::optional<Corners> {
+            const auto it = mark.uid != 0 ? drawn.find(key_of(mark.tile_x, mark.tile_z, mark.uid)) : drawn.end();
+            const auto* instance = it != drawn.end() ? it->second : nullptr;
+            const auto* model = instance ? library_->find(instance->source_path) : nullptr;
+            if (!model || model->bounds().radius <= 0.0f) return std::nullopt;
+            auto corners = corners_between(model->bounds().min, model->bounds().max);
+            for (auto& corner : corners) corner = glm::vec3{instance->transform * glm::vec4{corner, 1.0f}};
+            return corners;
+        };
+        const auto add_box = [this](const Corners& corners, const std::uint32_t colour, const float width) {
+            static constexpr int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+            for (const auto& edge : edges) pending_lines_.push_back({corners[edge[0]], corners[edge[1]], colour, width});
+        };
+        for (std::size_t i = 0; i < editor_marks_.size(); ++i) {
+            const auto& mark = editor_marks_[i];
+            if (mark.within) continue; // in its copy's box
+            const std::uint32_t colour = mark.open ? 0xffffc785u : mark.active ? 0xff20e0ffu : 0xffffa040u;
+            const float width = mark.open ? 1.2f : mark.active ? 2.5f : 1.8f;
             const glm::vec3 at{static_cast<float>((mark.place.tile_x - origin_.tile_x) * tile_size + mark.place.x - origin_.x),
                                static_cast<float>(mark.place.y - origin_.y),
                                static_cast<float>((mark.place.tile_z - origin_.tile_z) * tile_size + mark.place.z - origin_.z)};
+            if (mark.whole) {
+                // Along the copy's own axes, a little air round it.
+                const auto turn = glm::mat3_cast(mark.rotation), back = glm::transpose(turn);
+                glm::vec3 low{(std::numeric_limits<float>::max)()}, high{std::numeric_limits<float>::lowest()};
+                for (std::size_t k = i + 1; k < editor_marks_.size() && editor_marks_[k].within; ++k)
+                    if (const auto box = box_of(editor_marks_[k]))
+                        for (const auto& corner : *box) {
+                            low = glm::min(low, back * (corner - at));
+                            high = glm::max(high, back * (corner - at));
+                        }
+                if (low.x <= high.x) {
+                    auto corners = corners_between(low - 0.1f, high + 0.1f);
+                    for (auto& corner : corners) corner = at + turn * corner;
+                    add_box(corners, colour, width);
+                    continue;
+                }
+            } else if (const auto box = box_of(mark)) {
+                add_box(*box, colour, width);
+                continue;
+            }
+            // A cross of its axes, a metre each way.
             for (int axis = 0; axis < 3; ++axis) {
                 glm::vec3 d{0.0f};
                 d[axis] = 1.0f;

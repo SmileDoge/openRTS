@@ -11,6 +11,9 @@
 // beside it: assets/terrain_tile.hpp) and Scatter/<x>_<z>.scatter.json5 (a
 // tile's scattered instances: assets/scatter.hpp) are built under the same
 // folders.
+// A prefab (Content's *.prefab.json5, scene/prefab.hpp) has no output of
+// its own: each scene using it is built with its objects in place of its
+// copies; the prefab's file is part of those scenes' keys.
 // A file's key is its bytes, its import settings, the rule and its version
 // and the bytes of what it depends on (a .s: its .sd); a file whose key and
 // outputs are as the last build left them (Library/build.db) is skipped.
@@ -55,6 +58,8 @@ inline constexpr std::uint32_t copy_rule_version = 1;
 inline constexpr std::uint32_t scene_rule_version = 2;
 inline constexpr std::uint32_t terrain_rule_version = 1;
 inline constexpr std::uint32_t scatter_rule_version = 1;
+// Of the scenes with prefabs' copies in them.
+inline constexpr std::uint32_t prefab_rule_version = 1;
 // The track built of the track scene (stage 4, part 6).
 inline constexpr std::uint32_t track_rule_version = 1;
 inline constexpr std::uint32_t manifest_version = 1;
@@ -65,7 +70,8 @@ inline constexpr std::uint32_t manifest_version = 1;
 // (assets/terrain_tile.hpp); its images are part of its key.
 // scatter: Scatter/<x>_<z>.scatter.json5, built into the route's Scatter/
 // (assets/scatter.hpp).
-enum class Rule : std::uint8_t { model, texture, copy, settings, scene, terrain, scatter };
+// prefab: Content's *.prefab.json5: read through, nothing written.
+enum class Rule : std::uint8_t { model, texture, copy, settings, scene, terrain, scatter, prefab };
 // The images a terrain tile's source reads beside it, by their suffix after
 // "<x>_<z>".
 inline constexpr const char* terrain_image_suffixes[] = {".height.png", ".splat0.png", ".splat1.png", ".holes.png", ".water.png"};

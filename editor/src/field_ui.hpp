@@ -9,16 +9,32 @@
 #include <functional>
 #include <span>
 
+#include <imgui.h>
+
 #include <openrts/reflect/reflect.hpp>
+#include <openrts/ui/look.hpp>
 
 namespace openrts::editor {
+
+// What comes of a prefab, and what a copy has otherwise.
+inline constexpr ImVec4 prefab_colour = ui::look::colour::accent_text;
 
 struct FieldOptions {
     bool read_only = false;
     // Called before a value is written (each time: World::touch keeps the
     // state before once a step).
     std::function<void()> before_change;
+    // The members otherwise than where the object comes from (a prefab's
+    // part): marked, each with a button that tells `take_back`.
+    std::function<bool(const reflect::Member& member)> changed;
+    std::function<void(const reflect::Member& member)> take_back;
+    const reflect::Member* marked = nullptr; // edit_members' own: the row's
 };
+
+// The button of such a value: beside the last item, a row lower with no
+// room there (`beside` false: where the cursor is); and how wide it is.
+[[nodiscard]] float take_back_width();
+bool take_back_button(bool beside = true);
 
 // True when a value changed this frame.
 bool edit_members(const reflect::TypeInfo& type, std::span<void* const> objects, const FieldOptions& options);

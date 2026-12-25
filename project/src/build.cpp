@@ -14,6 +14,7 @@
 
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/scene/components.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/assets/container.hpp>
 #include <openrts/assets/gltf_import.hpp>
@@ -266,6 +267,84 @@ struct Job {
     Rule rule = Rule::copy;
 };
 
+// The project's prefabs as its scenes are built with them: each file read
+// once, whichever thread is the first to need it.
+class Prefabs {
+public:
+    explicit Prefabs(fs::path content)
+        : content_(std::move(content)), library_(assets::world_registry(), [this](const std::string& path) { return read(path); }) {}
+
+    [[nodiscard]] std::shared_ptr<const scene::PrefabObjects> get(const std::string& path) {
+        const std::lock_guard lock(mutex_);
+        return library_.get(path);
+    }
+    // What the prefabs a file names add to its key: every one's bytes, those
+    // inside them too.
+    void add_to(core::HashBuilder& key, const std::set<std::string>& named) {
+        key.add(std::uint64_t{prefab_rule_version});
+        std::map<std::string, std::string> used; // by key: the path
+        for (const auto& path : named)
+            for (const auto& one : get(path)->uses) used.emplace(scene::prefab_key(one), one);
+        const std::lock_guard lock(mutex_);
+        for (const auto& [name, path] : used) key.add(std::string_view(name)).add(file(path).hash);
+    }
+
+private:
+    struct File {
+        std::unique_ptr<scene::Scene> scene;
+        bool missing = false;
+        std::string error;
+        core::Hash128 hash{};
+    };
+
+    const File& file(const std::string& path) {
+        const auto name = scene::prefab_key(path);
+        if (const auto it = files_.find(name); it != files_.end()) return it->second;
+        File out;
+        auto relative = path;
+        std::replace(relative.begin(), relative.end(), '\\', '/');
+        const auto read = scene::prefab_file(relative) ? read_file_text(content_ / from_utf8(relative)) : FileText{};
+        if (read.text) {
+            out.hash = core::hash128(*read.text);
+            auto loaded = scene::load_scene(*read.text, assets::world_registry());
+            if (loaded.ok()) out.scene = std::move(loaded.scene);
+            else out.error = loaded.error;
+        } else if (read.unreadable()) {
+            out.error = "cannot be read";
+        } else {
+            out.missing = true;
+        }
+        return files_.emplace(name, std::move(out)).first->second;
+    }
+    scene::PrefabLibrary::Source read(const std::string& path) {
+        const auto& f = file(path);
+        return {.scene = f.scene.get(), .missing = f.missing, .error = f.error};
+    }
+
+    fs::path content_;
+    std::mutex mutex_;
+    std::map<std::string, File> files_;
+    scene::PrefabLibrary library_;
+};
+
+// The prefabs a scene names (its copies'): none in most, and those not read
+// as JSON5 for it.
+std::set<std::string> prefabs_named(const json5::Value& scene) {
+    std::set<std::string> out;
+    const auto* objects = scene.is_object() ? scene.find("objects") : nullptr;
+    if (!objects || !objects->is_array()) return out;
+    for (const auto& object : objects->items) {
+        const auto* components = object.is_object() ? object.find("components") : nullptr;
+        if (!components || !components->is_array()) continue;
+        for (const auto& component : components->items) {
+            const auto* type = component.is_object() ? component.find("type") : nullptr;
+            const auto* path = type && type->is_string() && type->string == "Prefab" ? component.find("prefab") : nullptr;
+            if (path && path->is_string()) out.insert(path->string);
+        }
+    }
+    return out;
+}
+
 struct Result {
     SourceState state;
     core::Hash128 key{};
@@ -278,6 +357,7 @@ Rule rule_for(const fs::path& file) {
     const auto name = lower(utf8(file.filename()));
     if (ends_with(name, settings_suffix)) return Rule::settings;
     if (ends_with(name, ".scene.json5")) return Rule::scene;
+    if (scene::prefab_file(name)) return Rule::prefab;
     if (ends_with(name, ".terrain.json5")) return Rule::terrain;
     if (ends_with(name, ".scatter.json5")) return Rule::scatter;
     const auto extension = lower(utf8(file.extension()));
@@ -614,9 +694,17 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         if (job.source.root != Root::content) own_outputs.emplace(core::fold_case(output_name_of(job)), &job.source);
     // A partial build: these sources only (the others keep their entries).
     const std::set<Source> only(options.only.begin(), options.only.end());
+    // A prefab changed, or gone (a folder of them): the scenes and prefabs
+    // that may be made of it, which their keys tell.
+    const auto prefab_of = [](const Source& source) { return source.root == Root::content && scene::prefab_file(source.path); };
+    const bool prefab_changed = std::any_of(only.begin(), only.end(), [&](const Source& name) {
+        const auto in_it = [&](const Source& source) { return prefab_of(source) && name.root == Root::content && (name.path.empty() || source.path.starts_with(name.path + "/")); };
+        return prefab_of(name) || std::any_of(jobs.begin(), jobs.end(), [&](const Job& job) { return in_it(job.source); })
+               || std::any_of(db.entries.begin(), db.entries.end(), [&](const auto& entry) { return in_it(source_named(entry.first)); });
+    });
     std::vector<Job> wanted;
     for (const auto& job : jobs)
-        if (only.empty() || only.contains(job.source) || [&] {
+        if (only.empty() || only.contains(job.source) || (prefab_changed && (job.rule == Rule::scene || job.rule == Rule::prefab)) || [&] {
                 // A folder named (the watcher tells a folder whose files
                 // changed): everything in it.
                 for (auto folder = job.source; !folder.path.empty();) {
@@ -634,6 +722,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             }())
             wanted.push_back(job);
 
+    Prefabs prefabs(content);
     std::vector<Result> results(wanted.size());
     std::atomic<std::size_t> next{0}, done{0};
     std::mutex progress_mutex;
@@ -673,6 +762,9 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         // What it depends on: a shape's .sd; a glTF's buffers.
         fs::path description;
         const auto model_kind = lower(utf8(job.file.extension()));
+        // A scene's (a prefab's) prefabs, its text read for them already.
+        std::set<std::string> named;
+        json5::ParseResult tree;
         const bool gltf = job.rule == Rule::model && (model_kind == ".gltf" || model_kind == ".glb");
         std::vector<std::string> gltf_files; // its .bin files, relative to Content/
         if (gltf) {
@@ -707,6 +799,14 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             // world objects the track scene stands for.
             if (track_inputs && in_route == "scenes/track.scene.json5") key.add(track_inputs->key);
             else if (track_inputs && in_route.starts_with("scenes/tiles/") && !track_inputs->stood_for.empty()) key.add(track_inputs->key);
+            // What it has of prefabs (a word most scenes have nowhere).
+            if (bytes->find("Prefab") != std::string::npos) {
+                tree = json5::parse(*bytes);
+                if (tree.ok()) named = prefabs_named(*tree.value);
+                if (!named.empty()) prefabs.add_to(key, named);
+            }
+        } else if (job.rule == Rule::prefab) {
+            prefabs.add_to(key, {job.source.path});
         } else if (job.rule == Rule::terrain) {
             key.add(std::uint64_t{terrain_rule_version})
                 .add(std::uint64_t{assets::terrain_importer_version})
@@ -729,10 +829,18 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         key.add(std::uint64_t{assets::container_version});
         r.key = key.digest();
         const auto output = report.output / from_utf8(output_name);
-        if (const auto old = db.entries.find(shown_name(job.source));
-            !options.rebuild && old != db.entries.end() && old->second.key == r.key && old->second.error.empty() && fs::exists(output, ec)) {
+        if (const auto old = db.entries.find(shown_name(job.source)); !options.rebuild && old != db.entries.end() && old->second.key == r.key
+                                                                      && old->second.error.empty() && (job.rule == Rule::prefab || fs::exists(output, ec))) {
             r.state.state = SourceState::State::skipped;
             r.state.outputs = old->second.outputs;
+            return r;
+        }
+        // A prefab: whole, with those inside it; the scenes have it.
+        if (job.rule == Rule::prefab) {
+            if (const auto objects = prefabs.get(job.source.path); !objects->problems.empty()) {
+                r.state.state = SourceState::State::failed;
+                r.state.message = scene::prefab_problem_text(objects->problems.front());
+            }
             return r;
         }
         std::string written;
@@ -834,11 +942,24 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             texture.origin.key = r.key;
             written = assets::write_container(assets::texture_container(texture));
         } else if (job.rule == Rule::scene) {
-            const auto loaded = scene::load_scene(*bytes, assets::world_registry());
+            const auto loaded = tree.ok() ? scene::scene_from_json5(*tree.value, assets::world_registry())
+                                          : scene::load_scene(*bytes, assets::world_registry());
             if (!loaded.ok()) {
                 r.state.state = SourceState::State::failed;
                 r.state.message = loaded.error;
                 return r;
+            }
+            // The prefabs' copies: their parts plain objects, as if placed
+            // one by one.
+            if (!named.empty()) {
+                const auto expanded = scene::expand_prefabs(*loaded.scene, [&](const std::string& path) { return prefabs.get(path); }, assets::world_registry());
+                if (!expanded.problems.empty()) {
+                    r.state.state = SourceState::State::failed;
+                    r.state.message = scene::prefab_problem_text(expanded.problems.front());
+                    return r;
+                }
+                if (const auto tile = assets::parse_tile_scene_name(utf8(job.file.filename()))) assets::link_prefab_parts(*loaded.scene, tile->first, tile->second);
+                scene::bake_prefabs(*loaded.scene);
             }
             // What only the editor reads stays in the project.
             scene::strip_editor_only(*loaded.scene);

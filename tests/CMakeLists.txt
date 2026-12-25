@@ -1380,6 +1380,18 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_world_test PRIVATE openrts_editor openrts_project openrts_assets openrts_scene openrts_core)
     target_include_directories(openrts_editor_world_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_world COMMAND openrts_editor_world_test)
+    # Prefabs in it (docs/scene.md, "Prefabs"): copies, their changes, the prefab open, its windows.
+    add_executable(openrts_editor_prefab_test editor_prefab_test.cpp)
+    openrts_configure_target(openrts_editor_prefab_test)
+    target_link_libraries(openrts_editor_prefab_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_scene openrts_core)
+    target_include_directories(openrts_editor_prefab_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_prefab COMMAND openrts_editor_prefab_test)
+    # Prefabs in "Where it is used" and "Rename or move" (docs/editor.md, stage 6).
+    add_executable(openrts_prefab_links_test prefab_links_test.cpp)
+    openrts_configure_target(openrts_prefab_links_test)
+    target_link_libraries(openrts_prefab_links_test PRIVATE openrts_editor openrts_project openrts_assets openrts_scene openrts_text openrts_core)
+    target_include_directories(openrts_prefab_links_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.prefab_links COMMAND openrts_prefab_links_test)
     # Its terrain tools (docs/editor.md 3.3): brushes, undo, heightmaps.
     add_executable(openrts_editor_terrain_test editor_terrain_test.cpp)
     openrts_configure_target(openrts_editor_terrain_test)
@@ -1534,6 +1546,13 @@ add_test(NAME openrts.project_move COMMAND openrts_project_move_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.project_build COMMAND openrts_project_build_test "${OPENRTS_TEST_ROOT}")
 endif()
+
+# Prefabs: a scene used as an object of another, and built into the route
+# (docs/scene.md, "Prefabs").
+add_executable(openrts_prefab_test prefab_test.cpp)
+openrts_configure_target(openrts_prefab_test)
+target_link_libraries(openrts_prefab_test PRIVATE openrts_project)
+add_test(NAME openrts.prefab COMMAND openrts_prefab_test)
 
 # A world tile as a scene and back (docs/editor.md, 2.5).
 add_executable(openrts_world_scene_test world_scene_test.cpp)

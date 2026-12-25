@@ -5477,6 +5477,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 },
             .model_box = [&](const editor::PickedObject& object) { return scene.editor_model_box({object.tile_x, object.tile_z, object.uid}); },
             .thumbnail = [&](const std::string& path) { return editor_thumbnails->get(path); },
+            .scene_thumbnail = [&](const std::string& name, const std::function<editor::ThumbnailScene()>& scene) { return editor_thumbnails->get(name, scene); },
             .picture = [&](const std::string& key, const std::uint32_t width, const std::uint32_t height, const std::vector<std::uint8_t>& rgba) {
                 return editor_thumbnails->picture(key, width, height, rgba);
             },
@@ -6649,6 +6650,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     m.rotation = mark.pose.rotation;
                     m.scale = mark.pose.scale;
                     m.active = mark.active;
+                    m.whole = mark.whole;
+                    m.within = mark.within;
+                    m.open = mark.open;
                     if (m.active && m.uid != 0) frame_input.editor_active_object = std::tuple{m.tile_x, m.tile_z, m.uid};
                     frame_input.editor_marks.push_back(m);
                 }

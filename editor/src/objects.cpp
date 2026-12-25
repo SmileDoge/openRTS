@@ -7,8 +7,10 @@
 #include <openrts/core/json5.hpp>
 #include <openrts/project/project.hpp>
 #include <openrts/scene/components.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/ui/game_view.hpp>
+#include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -23,6 +25,7 @@
 #include <cmath>
 #include <cstring>
 #include <set>
+#include <utility>
 
 namespace openrts::editor {
 
@@ -50,6 +53,8 @@ RoutePose normalised(RoutePose pose) {
     return pose;
 }
 
+} // namespace
+
 // The component types' names as the Inspector shows them.
 std::string component_title(const std::string_view name) {
     static const std::pair<std::string_view, const char*> titles[] = {
@@ -58,6 +63,7 @@ std::string component_title(const std::string_view name) {
         {"Light", "Light"},
         {"MstsLink", "Its place in the MSTS original"},
         {"EditorState", "In the editor"},
+        {"Prefab", "Prefab"},
         {"MstsObject", "MSTS world object"},
         {"MstsTrackItems", "Its items of the track"},
         {"MstsSignal", "MSTS signal"},
@@ -76,9 +82,12 @@ std::string component_title(const std::string_view name) {
     return std::string(name);
 }
 
+namespace {
+
 // The component types' icons, the ones that say most of an object first:
 // a card's in the Inspector, an object's in the Hierarchy.
 constexpr std::pair<std::string_view, look::Icon> component_icons[] = {
+    {"Prefab", look::Icon::prefab},
     {"TrackSignal", look::Icon::signal},
     {"MstsSignal", look::Icon::signal},
     {"TrackSpeedPost", look::Icon::speed_post},
@@ -108,7 +117,7 @@ constexpr std::pair<std::string_view, look::Icon> component_icons[] = {
     {"Route", look::Icon::globe},
     {"MstsWorldFile", look::Icon::file},
 };
-constexpr std::size_t object_icons = 19; // the first ones: what an object is
+constexpr std::size_t object_icons = 20; // the first ones: what an object is
 
 look::Icon component_icon(const std::string_view name) {
     for (const auto& [key, icon] : component_icons)
@@ -129,7 +138,7 @@ look::Icon object_icon(const scene::Object& object) {
 }
 
 look::Icon scene_icon(const SceneKey& key) {
-    return key.track ? look::Icon::track : key.route ? look::Icon::globe : look::Icon::tile;
+    return key.prefab ? look::Icon::prefab : key.track ? look::Icon::track : key.route ? look::Icon::globe : look::Icon::tile;
 }
 
 bool model_file(const std::string& path) {
@@ -138,16 +147,20 @@ bool model_file(const std::string& path) {
     return lower.ends_with(".s") || lower.ends_with(".gltf") || lower.ends_with(".glb");
 }
 
-std::string tile_label(const SceneKey& key) {
+} // namespace
+
+std::string ObjectsEditor::tile_label(const SceneKey& key) const {
+    if (key.prefab) return trf("Prefab: %s", scene::prefab_name(world_.prefab_path(key)).c_str());
     if (key.track) return tr("The track scene");
     if (key.route) return tr("The route's scene");
     return trf("Tile %d, %d", key.tile_x, key.tile_z);
 }
 
 // The objects' keys as MCP gives and takes them.
-json5::Value key_value(const ObjectKey& key) {
+json5::Value ObjectsEditor::key_value(const ObjectKey& key) const {
     std::vector<std::pair<std::string, json5::Value>> members;
-    if (key.scene.track) members.emplace_back("track", mcp::boolean_value(true));
+    if (key.scene.prefab) members.emplace_back("prefab", mcp::string_value(world_.prefab_path(key.scene)));
+    else if (key.scene.track) members.emplace_back("track", mcp::boolean_value(true));
     else if (!key.scene.route) {
         members.emplace_back("tile_x", mcp::number_value(key.scene.tile_x));
         members.emplace_back("tile_z", mcp::number_value(key.scene.tile_z));
@@ -156,16 +169,19 @@ json5::Value key_value(const ObjectKey& key) {
     return mcp::object_value(std::move(members));
 }
 
-std::optional<ObjectKey> key_of(const json5::Value& args) {
+std::optional<ObjectKey> ObjectsEditor::key_of(const json5::Value& args) {
     const auto* id = args.find("id");
     if (!id || !id->is_number()) return std::nullopt;
     const auto* x = args.find("tile_x");
     const auto* z = args.find("tile_z");
     SceneKey scene{.route = true};
-    if (const auto* track = args.find("track"); track && track->is_boolean() && track->boolean) scene = SceneKey::track_scene();
+    if (const auto* prefab = args.find("prefab"); prefab && prefab->is_string() && scene::prefab_file(prefab->string)) scene = world_.prefab_scene(prefab->string);
+    else if (const auto* track = args.find("track"); track && track->is_boolean() && track->boolean) scene = SceneKey::track_scene();
     else if (x && z && x->is_number() && z->is_number()) scene = SceneKey::tile(static_cast<std::int32_t>(x->number), static_cast<std::int32_t>(z->number));
     return ObjectKey{scene, static_cast<scene::ObjectId>(id->number)};
 }
+
+namespace {
 
 double number_of(const json5::Value* value, const double fallback) {
     return value && value->is_number() ? value->number : fallback;
@@ -186,6 +202,7 @@ ObjectsEditor::~ObjectsEditor() = default;
 void ObjectsEditor::update(const ObjectsFrame& frame) {
     frame_ = frame;
     has_mouse_ = false;
+    prefab_reading_ = 0.0;
     // The models' lamps from the game, before a scene is read.
     if (!lamps_wired_ && frame.bridge && frame.bridge->model_lamps) {
         world_.set_lamps(frame.bridge->model_lamps, frame.bridge->set_model_lamps);
@@ -211,9 +228,17 @@ void ObjectsEditor::update(const ObjectsFrame& frame) {
     if (world_.active() && ImGui::GetFrameCount() % 15 == 0)
         if (const auto active = world_.active_choice())
             if (const auto* object = world_.find(*active)) {
-                const auto* holder = scene::derived(*object) ? object->parent() : object;
+                const auto* holder = object->get<scene::ModelLamp>() ? object->parent() : object;
                 if (const auto* model = holder ? holder->get<scene::Model>() : nullptr) world_.reread_lamps(model->file.path);
             }
+    // A prefab changed: its copies near the camera follow. Played: closed,
+    // the game has its copy as it is.
+    if (world_.active() && frame.frame->edit_camera.valid) {
+        const auto [x, z] = camera_tile();
+        world_.set_view(x, z);
+    }
+    if (frame.frame->session)
+        while (world_.open_prefab()) world_.close_prefab();
     // A dragged model gone from over the picture: its object too.
     if (ghost_ && ghost_frame_ < ImGui::GetFrameCount() - 1) {
         world_.cancel();
@@ -242,6 +267,12 @@ glm::vec3 ObjectsEditor::to_scene(const RoutePose& pose) const {
     return {static_cast<float>((pose.tile_x - origin.tile_x) * tile_size + pose.position.x - origin.x),
             static_cast<float>(pose.position.y - origin.y),
             static_cast<float>((pose.tile_z - origin.tile_z) * tile_size + pose.position.z - origin.z)};
+}
+
+std::pair<std::int32_t, std::int32_t> ObjectsEditor::camera_tile() const {
+    const auto& camera = frame_.frame->edit_camera;
+    const auto off = [](const double metres) { return static_cast<std::int32_t>(std::floor((metres + tile_size * 0.5) / tile_size)); };
+    return {camera.origin.tile_x + off(camera.origin.x + camera.eye.x), camera.origin.tile_z + off(camera.origin.z + camera.eye.z)};
 }
 
 std::optional<glm::mat4> ObjectsEditor::scene_matrix(const ObjectKey& key) {
@@ -319,12 +350,16 @@ std::vector<ObjectKey> ObjectsEditor::movable() {
 void ObjectsEditor::draw_in_picture(const ImVec2 pos, const ImVec2 size, const bool hovered) {
     if (!world_.active() || frame_.tab != Tab::edit || !frame_.frame || !frame_.frame->edit_camera.valid) return;
     const auto& io = ImGui::GetIO();
-    // A model dragged from the Assets window: its object follows the ground
-    // under the cursor, made with the first frame over the picture.
+    // A model or a prefab dragged from the Assets window: its object follows
+    // the ground under the cursor, made with the first frame over the picture.
     if (ImGui::BeginDragDropTarget()) {
-        if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_ASSET", ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect)) {
+        constexpr ImGuiDragDropFlags at_once = ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
+        const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_ASSET", at_once);
+        if (!payload) payload = ImGui::AcceptDragDropPayload("OPENRTS_PREFAB", at_once);
+        if (payload) {
             const std::string file(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize));
-            if (model_file(file)) {
+            const bool prefab = scene::prefab_file(file);
+            if (prefab || model_file(file)) {
                 ghost_frame_ = ImGui::GetFrameCount();
                 has_mouse_ = true;
                 if (const auto at = under_cursor()) {
@@ -335,15 +370,17 @@ void ObjectsEditor::draw_in_picture(const ImVec2 pos, const ImVec2 size, const b
                     if (!ghost_ && !world_.stepping()) {
                         std::string error;
                         const auto slash = file.find_last_of("/\\");
-                        ghost_ = world_.create_model(file, *at, slash == std::string::npos ? file : file.substr(slash + 1), error, false);
+                        ghost_ = prefab ? world_.create_prefab_copy(file, *at, {}, error, false)
+                                        : world_.create_model(file, *at, slash == std::string::npos ? file : file.substr(slash + 1), error, false);
                         ghost_file_ = file;
+                        if (!ghost_ && !error.empty()) ImGui::SetTooltip("%s", error.c_str());
                     } else if (ghost_) {
                         world_.set_route_pose(*ghost_, *at);
                     }
                 }
                 if (payload->IsDelivery() && ghost_) {
                     // Into the tile it stands in (commit), chosen.
-                    world_.commit(tr("Place a model"));
+                    world_.commit(prefab ? tr("Place a prefab") : tr("Place a model"));
                     auto made = *ghost_;
                     if (const auto it = world_.moved().find(made); it != world_.moved().end()) made = it->second;
                     world_.choose(std::span(&made, 1));
@@ -426,10 +463,12 @@ void ObjectsEditor::pick_and_choose(const float x0, const float y0, const float 
 void ObjectsEditor::choose_picked(const PickResult& result, const ChooseMode mode, const bool box) {
     if (!result.done || !world_.active()) return;
     std::vector<ObjectKey> keys;
-    for (const auto& picked : result.objects) {
-        const auto key = world_.by_uid(picked.tile_x, picked.tile_z, picked.uid);
+    std::set<ObjectKey> seen;
+    for (const auto& hit : result.objects) {
+        auto key = world_.by_uid(hit.tile_x, hit.tile_z, hit.uid);
+        if (key) key = picked(*key, box || mode != ChooseMode::replace);
         if (!key || world_.locked(*key)) continue; // a locked one is not chosen in the picture
-        keys.push_back(*key);
+        if (seen.insert(*key).second) keys.push_back(*key);
         if (!box) break;
     }
     if (keys.empty()) {
@@ -575,16 +614,26 @@ void ObjectsEditor::begin_rename(const ObjectKey& key) {
 void ObjectsEditor::object_menu(const SceneKey& scene_key, scene::Object* object) {
     const auto& choice = world_.choice();
     const bool any = !choice.empty();
+    // Done when the windows are drawn, on what is chosen now.
+    const auto later = [&](std::function<void(const std::vector<ObjectKey>&)> work) {
+        after_windows_ = [work = std::move(work), keys = std::vector<ObjectKey>(choice.begin(), choice.end())] { work(keys); };
+    };
     if (object) {
         const ObjectKey key{scene_key, object->id()};
         if (ImGui::MenuItem(tr("Rename"), "F2")) begin_rename(key);
         if (ImGui::MenuItem(tr("To it (F)"), "F")) focus();
     }
-    if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D", false, any)) world_.duplicate(world_.choice());
-    if (ImGui::MenuItem(tr("Delete"), "Delete", false, any)) world_.destroy(std::vector<ObjectKey>(choice.begin(), choice.end()));
+    if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D", false, any)) later([this](const auto& keys) { world_.duplicate(keys); });
+    if (ImGui::MenuItem(tr("Delete"), "Delete", false, any)) later([this](const auto& keys) { world_.destroy(keys); });
     if (ImGui::MenuItem(tr("Copy"), "Ctrl+C", false, any)) copy_choice();
-    if (ImGui::MenuItem(tr("Paste"), "Ctrl+V")) paste(false);
-    if (ImGui::MenuItem(tr("Group"), "Ctrl+G", false, any)) world_.group(std::vector<ObjectKey>(choice.begin(), choice.end()), tr("Group"));
+    if (ImGui::MenuItem(tr("Paste"), "Ctrl+V")) later([this](const auto&) { paste(false); });
+    if (ImGui::MenuItem(tr("Group"), "Ctrl+G", false, any)) later([this](const auto& keys) { world_.group(keys, tr("Group")); });
+    if (const auto of = object ? prefab_of({scene_key, object->id()}) : std::nullopt)
+        if (ImGui::MenuItem(tr("Open the prefab"))) later([this, of = *of](const auto&) { open_here(of.first, of.second); });
+    if (object && object->get<scene::Prefab>() && !object->get<scene::PrefabPart>())
+        if (ImGui::MenuItem(tr("Take apart into objects"))) later([this](const auto& keys) { world_.take_apart(keys); });
+    if (!object || !object->get<scene::PrefabPart>())
+        if (ImGui::MenuItem(tr("Make a prefab..."), nullptr, false, any)) ask_prefab();
     ImGui::Separator();
     bool all_hidden = any, all_locked = any;
     for (const auto& key : choice) {
@@ -592,9 +641,9 @@ void ObjectsEditor::object_menu(const SceneKey& scene_key, scene::Object* object
         all_locked = all_locked && world_.locked(key);
     }
     if (ImGui::MenuItem(all_hidden ? tr("Show in the editor") : tr("Hide in the editor"), "Ctrl+H", false, any))
-        world_.set_hidden(std::vector<ObjectKey>(choice.begin(), choice.end()), !all_hidden);
+        later([this, all_hidden](const auto& keys) { world_.set_hidden(keys, !all_hidden); });
     if (ImGui::MenuItem(all_locked ? tr("Unlock") : tr("Lock"), "Ctrl+L", false, any))
-        world_.set_locked(std::vector<ObjectKey>(choice.begin(), choice.end()), !all_locked);
+        later([this, all_locked](const auto& keys) { world_.set_locked(keys, !all_locked); });
     ImGui::Separator();
     if (ImGui::MenuItem(tr("Choose the same models"), nullptr, false, any)) world_.choose_same_model();
     if (ImGui::MenuItem(tr("Choose all in these scenes"), "Ctrl+A", false, any)) world_.choose_all();
@@ -602,31 +651,42 @@ void ObjectsEditor::object_menu(const SceneKey& scene_key, scene::Object* object
     // ground (in that tile).
     const auto new_place = [&] {
         if (const auto centre = view_centre()) return *centre;
+        if (const auto open = scene_key.prefab ? world_.open_prefab_place() : std::nullopt) return *open;
         return RoutePose{.tile_x = scene_key.tile_x, .tile_z = scene_key.tile_z};
     };
-    if (ImGui::MenuItem(tr("Make an empty object"))) {
-        std::optional<ObjectKey> parent;
-        if (object) parent = ObjectKey{scene_key, object->id()};
-        world_.create_empty(new_place(), tr("Object"), parent);
-    }
-    if (ImGui::MenuItem(tr("Make a light"))) {
-        std::optional<ObjectKey> parent;
-        if (object) parent = ObjectKey{scene_key, object->id()};
-        if (const auto made = world_.create_empty(new_place(), tr("Light"), parent)) {
-            if (auto* o = world_.find(*made)) {
+    std::optional<ObjectKey> parent;
+    if (object) parent = ObjectKey{scene_key, object->id()};
+    if (ImGui::MenuItem(tr("Make an empty object")))
+        later([this, parent, at = new_place()](const auto&) { world_.create_empty(at, tr("Object"), parent); });
+    if (ImGui::MenuItem(tr("Make a light")))
+        later([this, parent, at = new_place()](const auto&) {
+            const auto made = world_.create_empty(at, tr("Light"), parent);
+            if (auto* o = made ? world_.find(*made) : nullptr) {
                 world_.touch(*made);
                 o->add<scene::Light>();
                 if (parent) o->transform().position = {0.0, 2.0, 0.0};
                 world_.changed(made->scene);
                 world_.commit(tr("Make a light"));
             }
-        }
-    }
+        });
 }
 
 void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, const std::string& filter) {
     const ObjectKey key{scene_key, object.id()};
     const auto children = object.children();
+    ImGui::PushID(static_cast<int>(object.id() & 0x7fffffff));
+    const bool to_open = scroll_to_ && scroll_to_->scene == scene_key && std::find(scroll_way_.begin(), scroll_way_.end(), object.id()) != scroll_way_.end();
+    // Closed and out of sight: the room of its line alone (thousands of
+    // objects in a tile).
+    if (!to_open && !(scroll_to_ && *scroll_to_ == key) && !(rename_ && *rename_ == key) && !ImGui::GetStateStorage()->GetInt(ImGui::GetID("##node"), 0)) {
+        const float line = ImGui::GetTextLineHeight(), y = ImGui::GetCursorScreenPos().y;
+        const auto& sight = ImGui::GetCurrentWindowRead()->ClipRect;
+        if (y + line * 3.0f < sight.Min.y || y - line * 2.0f > sight.Max.y) {
+            ImGui::Dummy({0.0f, line});
+            ImGui::PopID();
+            return;
+        }
+    }
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (world_.chosen(key)) flags |= ImGuiTreeNodeFlags_Selected;
@@ -639,6 +699,7 @@ void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, 
         if (!tail.empty()) tail += ' ';
         tail += text;
     };
+    if (!object.active) add_tail(tr("(off)"));
     if (const auto* state = object.get<scene::EditorState>()) {
         if (state->hidden) add_tail(tr("(hidden)"));
         if (state->locked) add_tail(tr("(locked)"));
@@ -646,7 +707,10 @@ void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, 
     if (const auto* msts = object.get<assets::MstsObject>(); msts && assets::tied_to_track(msts->kind)) add_tail(tr("(tied to the track)"));
     if (object.get<scene::Light>()) add_tail(tr("(light)"));
     if (object.get<scene::ModelLamp>()) add_tail(tr("(the model's lamp: the same at each of its placements)"));
-    ImGui::PushID(static_cast<int>(object.id() & 0x7fffffff));
+    // A prefab's copy and its parts: in their colour.
+    const bool of_prefab = object.get<scene::Prefab>() || object.get<scene::PrefabPart>();
+    auto tail_tone = look::Tone::neutral;
+    if (const auto note = of_prefab ? prefab_note(key, object, tail_tone) : std::string(); !note.empty()) add_tail(note.c_str());
     if (scroll_to_ && *scroll_to_ == key) {
         ImGui::SetScrollHereY(0.4f);
         scroll_to_.reset();
@@ -670,6 +734,7 @@ void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, 
             open = true;
         }
     } else {
+        if (to_open) ImGui::SetNextItemOpen(true);
         // The node without its text: the text after it, ending in "..." at
         // the window's edge.
         open = ImGui::TreeNodeEx("##node", flags);
@@ -693,12 +758,16 @@ void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, 
             if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_OBJECT")) {
                 ObjectKey dragged;
                 std::memcpy(&dragged, payload->Data, sizeof dragged);
-                if (dragged.scene == scene_key && dragged != key) world_.set_parent(dragged, key);
+                if (dragged.scene == scene_key && dragged != key) after_windows_ = [this, dragged, key] { world_.set_parent(dragged, key); };
             }
             ImGui::EndDragDropTarget();
         }
+        auto colour = of_prefab ? prefab_colour : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        if (!object.active) colour.w *= 0.55f;
+        ImGui::PushStyleColor(ImGuiCol_Text, colour);
         look::row_text(label.c_str());
-        if (!tail.empty()) look::row_note(tail.c_str());
+        ImGui::PopStyleColor();
+        if (!tail.empty()) look::row_note(tail.c_str(), tail_tone);
     }
     if (open && !children.empty()) {
         for (auto* child : children) tree_node(scene_key, *child, filter);
@@ -751,15 +820,17 @@ void ObjectsEditor::draw_windows() {
         std::transform(filter.begin(), filter.end(), filter.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         // Long names (a shape's, its notes) scroll sideways.
         ImGui::BeginChild("##objects_tree", {0.0f, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
-        const auto& camera = frame_.frame->edit_camera;
-        auto scenes = world_.scenes();
+        // (While a prefab is open, its objects alone.)
+        const auto of_prefab = world_.open_prefab();
+        auto scenes = of_prefab ? std::vector<SceneKey>{*of_prefab} : world_.scenes();
+        // The one to scroll to may be under others.
+        scroll_way_.clear();
+        if (const auto* wanted = scroll_to_ ? world_.find(*scroll_to_) : nullptr)
+            for (const auto* up = wanted->parent(); up; up = up->parent()) scroll_way_.push_back(up->id());
+        else scroll_to_.reset();
         // The tile the camera is in, then by distance.
-        std::int32_t cx = camera.origin.tile_x, cz = camera.origin.tile_z;
-        {
-            const double ex = camera.origin.x + camera.eye.x, ez = camera.origin.z + camera.eye.z;
-            cx += static_cast<std::int32_t>(std::floor((ex + tile_size * 0.5) / tile_size));
-            cz += static_cast<std::int32_t>(std::floor((ez + tile_size * 0.5) / tile_size));
-        }
+        const auto here = camera_tile();
+        const std::int32_t cx = here.first, cz = here.second;
         std::stable_sort(scenes.begin(), scenes.end(), [&](const SceneKey& a, const SceneKey& b) {
             if (a.route != b.route) return a.route;
             if (a.track != b.track) return !a.track;
@@ -792,17 +863,18 @@ void ObjectsEditor::draw_windows() {
         } else {
             for (const auto& key : scenes) {
                 const std::string label = look::label(scene_icon(key), tile_label(key).c_str());
-                const bool here = !key.route && key.tile_x == cx && key.tile_z == cz;
+                const bool here = key.is_tile() && key.tile_x == cx && key.tile_z == cz;
                 const auto error = world_.load_error(key);
-                ImGui::PushID(key.track ? -2 : key.route ? -1 : (key.tile_x * 7919 + key.tile_z));
+                ImGui::PushID(key.prefab ? -2 - static_cast<int>(key.prefab) : key.track ? -2 : key.route ? -1 : (key.tile_x * 7919 + key.tile_z));
                 // The active choice's tile open.
                 if (scroll_to_ && scroll_to_->scene == key) ImGui::SetNextItemOpen(true);
+                else if (key.prefab) ImGui::SetNextItemOpen(true, ImGuiCond_Once);
                 const bool open = ImGui::TreeNodeEx("##scene", ImGuiTreeNodeFlags_SpanAvailWidth);
                 if (ImGui::BeginDragDropTarget()) {
                     if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_OBJECT")) {
                         ObjectKey dragged;
                         std::memcpy(&dragged, payload->Data, sizeof dragged);
-                        if (dragged.scene == key) world_.set_parent(dragged, std::nullopt);
+                        if (dragged.scene == key) after_windows_ = [this, dragged] { world_.set_parent(dragged, std::nullopt); };
                     }
                     ImGui::EndDragDropTarget();
                 }
@@ -835,6 +907,15 @@ void ObjectsEditor::draw_windows() {
     // window (with one, a line once wider than the window stayed so).
     if (ImGui::Begin(inspector_title.c_str())) inspector();
     ImGui::End();
+    if (const auto work = std::exchange(after_windows_, {})) work();
+    // An edit undone at its end (a prefab put inside itself): why, at the
+    // field it was made in.
+    if (auto why = world_.take_refusal(); !why.empty()) {
+        const auto active = world_.active_choice();
+        prefab_error_ = std::move(why);
+        prefab_error_at_ = active ? world_.prefab_copy(*active).value_or(*active) : ObjectKey{};
+    }
+    prefab_dialog();
 }
 
 // The Inspector: the components the chosen objects all have, a value they
@@ -852,17 +933,36 @@ void ObjectsEditor::inspector() {
                           tr("Click an object in the Edit picture (a drag draws a box) or in the Hierarchy."));
         return;
     }
+    // A part of a prefab's copy: what this copy has of its own is marked,
+    // each with a way back.
+    std::vector<scene::PrefabOverride> own;
+    std::optional<scene::PrefabOverride> take_back;
+    const bool part = objects.size() == 1 && objects.front()->get<scene::PrefabPart>();
+    const auto copy = part ? world_.prefab_copy(keys.front()) : std::nullopt;
+    if (copy) {
+        own = world_.prefab_changes(*copy);
+        std::erase_if(own, [&](const scene::PrefabOverride& change) { return change.object != objects.front()->get<scene::PrefabPart>()->object; });
+    }
+    const auto own_change = [&](const std::string_view component, const std::string_view field) -> const scene::PrefabOverride* {
+        const auto it = std::find_if(own.begin(), own.end(), [&](const auto& change) { return change.component == component && change.field == field; });
+        return it == own.end() ? nullptr : &*it;
+    };
     // Its name, large (one object: typed over there), under it what it is.
     if (objects.size() == 1) {
         auto& object = *objects.front();
         char name[256];
         std::snprintf(name, sizeof name, "%s", object.name.c_str());
+        const auto* own_name = own_change({}, "name");
         {
+            const float way_back = own_name ? take_back_width() + ImGui::GetStyle().ItemSpacing.x : 0.0f;
             const look::FontScope bold(look::Font::bold);
-            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::SetNextItemWidth(own_name ? -way_back : -FLT_MIN);
             if (ImGui::InputTextWithHint("##object_name", tr("Name"), name, sizeof name, ImGuiInputTextFlags_EnterReturnsTrue) && object.name != name)
                 world_.rename(keys.front(), name);
         }
+        ImGui::PushID("name");
+        if (own_name && take_back_button()) take_back = *own_name;
+        ImGui::PopID();
         look::hint(trf("%s  (id %llu, %s)", World::label(object).c_str(), static_cast<unsigned long long>(object.id()),
                        tile_label(keys.front().scene).c_str())
                        .c_str());
@@ -891,12 +991,16 @@ void ObjectsEditor::inspector() {
             world_.changed(keys.front().scene);
             world_.commit(active ? tr("Turn on") : tr("Turn off"));
         }
+        if (const auto* own_active = own_change({}, "active"); own_active && take_back_button()) take_back = *own_active;
     }
+    prefab_block(keys);
     // The components all of them have, in the first one's order.
     std::vector<const reflect::TypeInfo*> common;
     for (const auto& component : objects.front()->components()) {
         const auto& type = component->type();
         if (type.members.empty() && component->type_name() != "Transform") continue;
+        // (A copy's prefab is told above; a part's link is the editor's.)
+        if (type.name == "Prefab" || (part && type.name == "MstsLink")) continue;
         bool everywhere = true;
         for (const auto* o : objects) {
             bool has = false;
@@ -922,6 +1026,11 @@ void ObjectsEditor::inspector() {
             }
         }
         if (open) {
+            // (Its way back: the component goes.)
+            if (const auto* put_on = own_change(type->name, {})) {
+                look::note(look::Icon::prefab, tr("Put on in this copy"), look::Tone::accent);
+                if (take_back_button()) take_back = *put_on;
+            }
             std::vector<void*> data;
             for (auto* o : objects)
                 for (const auto& c : o->components())
@@ -929,6 +1038,10 @@ void ObjectsEditor::inspector() {
             FieldOptions options;
             options.read_only = any_fixed && !editor_state;
             options.before_change = touch_all;
+            if (!own.empty()) {
+                options.changed = [&](const reflect::Member& member) { return own_change(type->name, member.name) != nullptr; };
+                options.take_back = [&](const reflect::Member& member) { take_back = *own_change(type->name, member.name); };
+            }
             if (edit_members(*type, data, options)) edited = true;
             if (type->name != "Transform" && !any_fixed) {
                 // Small and dim at the card's right: there, not in the way.
@@ -943,10 +1056,19 @@ void ObjectsEditor::inspector() {
         }
         look::end_card();
     }
+    // What the prefab's object has and this part does not.
+    for (const auto& change : own) {
+        if (change.component.empty() || !change.field.empty() || !change.value.is_null()) continue;
+        ImGui::PushID(change.component.c_str());
+        look::note(look::Icon::prefab, trf("Taken off in this copy: %s", component_title(change.component).c_str()).c_str(), look::Tone::accent);
+        if (take_back_button()) take_back = change;
+        ImGui::PopID();
+    }
     if (edited)
         for (const auto& key : keys) world_.changed(key.scene);
     // A field's edit is one step while it is held (a drag, the text typed).
     if (world_.stepping() && !ImGui::IsAnyItemActive() && (!gesture_ || gesture_->start.empty()) && !ghost_) world_.commit(tr("Edit the fields"));
+    if (take_back) after_windows_ = [this, at = *copy, change = *take_back] { world_.revert_to_prefab(at, std::span(&change, 1)); };
     if (remove) {
         for (std::size_t i = 0; i < objects.size(); ++i) {
             for (const auto& c : objects[i]->components()) {
@@ -967,6 +1089,7 @@ void ObjectsEditor::inspector() {
         for (const auto* type : registry.types()) {
             if (type->name == "Transform" || std::find(common.begin(), common.end(), type) != common.end()) continue;
             if (type->name == "Route" || type->name == "MstsWorldFile") continue; // the converter's
+            if (type->name == "Prefab" || type->name == "ModelLamp" || (part && type->name == "MstsLink")) continue; // the editor's
             if (ImGui::Selectable(look::label(component_icon(type->name), component_title(type->name).c_str()).c_str())) {
                 for (std::size_t i = 0; i < objects.size(); ++i) {
                     bool has = false;
@@ -976,7 +1099,7 @@ void ObjectsEditor::inspector() {
                     world_.touch(keys[i]);
                     if (auto made = registry.make(type->name)) objects[i]->add(std::move(made));
                     // A world object's: a UiD of its tile.
-                    if (type->name == "MstsObject" && !keys[i].scene.route) objects[i]->add<scene::MstsLink>();
+                    if (type->name == "MstsObject" && keys[i].scene.is_tile() && !part) objects[i]->add<scene::MstsLink>();
                     world_.changed(keys[i].scene);
                 }
                 world_.commit(tr("Add a component"));
@@ -1035,8 +1158,15 @@ bool ObjectsEditor::escape() {
         rename_.reset();
         return true;
     }
-    if (world_.choice().empty()) return false;
-    world_.choose_none();
+    if (const auto active = world_.active_choice()) {
+        // A copy's part: back to the whole copy.
+        if (const auto copy = world_.prefab_part(*active) ? world_.prefab_copy(*active) : std::nullopt) world_.choose(std::span(&*copy, 1));
+        else world_.choose_none();
+        return true;
+    }
+    if (!world_.open_prefab()) return false;
+    world_.close_prefab();
+    scroll_to_ = world_.active_choice();
     return true;
 }
 
@@ -1084,25 +1214,44 @@ void ObjectsEditor::shortcuts(const bool picture) {
         }
 }
 
-bool ObjectsEditor::focus() {
+bool ObjectsEditor::focus_on(const std::span<const ObjectKey> keys) {
     if (!world_.active() || !frame_.bridge || !frame_.bridge->set_camera || !frame_.frame) return false;
     const auto& camera = frame_.frame->edit_camera;
     if (!camera.valid) return false;
-    // The chosen ones' sphere, by their models' boxes.
+    // The chosen ones' sphere, by their models' boxes; one that is no model
+    // itself (a group, a prefab's copy) by those under it.
     std::vector<std::pair<glm::vec3, float>> spheres;
-    for (const auto& key : world_.choice()) {
+    const auto sphere_of = [&](const ObjectKey& key) -> std::optional<std::pair<glm::vec3, float>> {
         const auto pose = world_.route_pose(key);
-        if (!pose) continue;
-        const glm::vec3 at = to_scene(*pose);
-        float radius = 2.0f;
-        auto* object = world_.find(key);
-        const auto* link = object ? object->get<scene::MstsLink>() : nullptr;
-        if (link && frame_.bridge->model_box)
-            if (const auto box = frame_.bridge->model_box({link->tile_x, link->tile_z, link->uid})) {
-                const glm::vec3 size = (box->second - box->first) * pose->scale;
-                radius = (std::max)(glm::length(size) * 0.5f, 1.0f);
-            }
-        spheres.emplace_back(at, radius);
+        const auto* object = pose && frame_.bridge->model_box ? world_.find(key) : nullptr;
+        if (!object) return std::nullopt;
+        std::optional<PickedObject> shown;
+        if (key.scene.is_tile()) {
+            if (const auto* link = object->get<scene::MstsLink>()) shown = PickedObject{link->tile_x, link->tile_z, link->uid};
+        } else if (const auto ref = key.scene.prefab ? world_.game_ref(key) : std::nullopt) {
+            shown = PickedObject{ref->tile_x, ref->tile_z, ref->uid};
+        }
+        const auto box = shown ? frame_.bridge->model_box(*shown) : std::nullopt;
+        if (!box) return std::nullopt;
+        const glm::vec3 size = (box->second - box->first) * pose->scale;
+        return std::pair{to_scene(*pose), (std::max)(glm::length(size) * 0.5f, 1.0f)};
+    };
+    for (const auto& key : keys) {
+        if (const auto own = sphere_of(key)) {
+            spheres.push_back(*own);
+            continue;
+        }
+        const auto had = spheres.size();
+        std::vector<const scene::Object*> under;
+        if (const auto* object = world_.find(key)) under.assign(object->children().begin(), object->children().end());
+        while (!under.empty() && spheres.size() < 4096) {
+            const auto* object = under.back();
+            under.pop_back();
+            if (const auto one = sphere_of({key.scene, object->id()})) spheres.push_back(*one);
+            under.insert(under.end(), object->children().begin(), object->children().end());
+        }
+        if (spheres.size() > had) continue;
+        if (const auto pose = world_.route_pose(key)) spheres.emplace_back(to_scene(*pose), 2.0f);
     }
     if (spheres.empty()) return false;
     glm::vec3 centre{0.0f};
@@ -1134,29 +1283,60 @@ bool ObjectsEditor::focus() {
 std::vector<ObjectMark> ObjectsEditor::marks() {
     std::vector<ObjectMark> out;
     if (!world_.active()) return out;
+    const auto in_game = [&](ObjectMark& mark, const ObjectKey& key) {
+        const auto ref = world_.game_ref(key);
+        if (!ref) return false;
+        mark.tile_x = ref->tile_x;
+        mark.tile_z = ref->tile_z;
+        mark.uid = ref->uid;
+        return true;
+    };
+    // A copy of a prefab: whole, then what stands in it.
+    const auto add_copy = [&](const ObjectKey& key, const scene::Object& copy, const bool is_active, const bool is_open) {
+        const auto pose = world_.route_pose(key);
+        if (!pose) return;
+        ObjectMark whole;
+        whole.pose = *pose;
+        whole.active = is_active;
+        whole.whole = true;
+        whole.open = is_open;
+        out.push_back(whole);
+        std::vector<const scene::Object*> stack(copy.children().begin(), copy.children().end());
+        while (!stack.empty()) {
+            const auto* object = stack.back();
+            stack.pop_back();
+            stack.insert(stack.end(), object->children().begin(), object->children().end());
+            ObjectMark one;
+            one.within = true;
+            if (in_game(one, {key.scene, object->id()})) out.push_back(one);
+        }
+    };
+    if (const auto open = world_.open_prefab_copy())
+        if (const auto* copy = world_.find(*open)) add_copy(*open, *copy, false, true);
+    constexpr std::size_t most = 32768;
     const auto active = world_.active_choice();
     for (const auto& key : world_.choice()) {
         // The chosen ones and those under them (a group's members).
         std::vector<scene::Object*> stack;
         if (auto* object = world_.find(key)) stack.push_back(object);
         while (!stack.empty()) {
+            if (out.size() > most) return out;
             auto* object = stack.back();
             stack.pop_back();
             const ObjectKey k{key.scene, object->id()};
-            const auto pose = world_.route_pose(k);
-            if (pose) {
+            const bool is_active = active && *active == k;
+            if (object->get<scene::Prefab>()) {
+                add_copy(k, *object, is_active, false);
+                continue;
+            }
+            if (const auto pose = world_.route_pose(k)) {
                 ObjectMark mark;
                 mark.pose = *pose;
-                mark.active = active && *active == key && object == world_.find(key);
-                if (const auto ref = world_.game_ref(k)) {
-                    mark.tile_x = ref->tile_x;
-                    mark.tile_z = ref->tile_z;
-                    mark.uid = ref->uid;
-                }
+                mark.active = is_active;
+                (void)in_game(mark, k);
                 out.push_back(mark);
             }
             for (auto* child : object->children()) stack.push_back(child);
-            if (out.size() > 4096) return out;
         }
     }
     return out;
@@ -1173,6 +1353,7 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
             {"tile_x", typed_schema("integer", "The tile scene's X (with tile_z); both left out: the route's scene.")},
             {"tile_z", typed_schema("integer", "The tile scene's Z.")},
             {"track", typed_schema("boolean", "The track scene's object (docs/editor.md stage 4).")},
+            {"prefab", typed_schema("string", "A prefab's own object: the prefab's file from Content (the tool prefab).")},
             {"id", typed_schema("integer", "The object's id in its scene.")},
         };
         for (auto& p : more) properties.push_back(std::move(p));
@@ -1186,12 +1367,24 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
         auto result = work();
         if (world_.stepping()) world_.commit("edit");
         world_.set_step_prefix({});
+        if (const auto why = world_.take_refusal(); !why.empty()) return mcp::text_result("not changed: " + why, true);
         return result;
     };
     const auto describe = [this](const ObjectKey& key) {
         auto* object = world_.find(key);
         if (!object) return mcp::null_value();
         auto state = scene::object_to_json5(*object);
+        // A part of a prefab's copy: which copy's, instead of the editor's
+        // own mark.
+        if (object->get<scene::PrefabPart>()) {
+            for (auto& [name, value] : state.members)
+                if (name == "components")
+                    std::erase_if(value.items, [](const json5::Value& component) {
+                        const auto* type = component.find("type");
+                        return type && type->is_string() && type->string == "PrefabPart";
+                    });
+            if (const auto copy = world_.prefab_copy(key)) mcp::set_member(state, "part_of", key_value(*copy));
+        }
         mcp::set_member(state, "key", key_value(key));
         mcp::set_member(state, "label", mcp::string_value(World::label(*object)));
         if (const auto pose = world_.route_pose(key)) {
@@ -1212,13 +1405,14 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
         .name = "objects_tree",
         .title = "The objects' tree",
         .description = "The live world's scenes and objects (docs/editor.md 3.1). Without tile_x/tile_z: the scenes (the route's, the "
-                       "track scene, the tiles' with a scene file), each with its key. With them (or route: true, track: true): that "
-                       "scene's objects in the hierarchy's order, a page at a time (offset, limit up to 500): id, name, label, parent, "
-                       "children, components.",
+                       "track scene, the tiles' with a scene file), each with its key. With them (or route: true, track: true, prefab: "
+                       "a prefab's file): that scene's objects in the hierarchy's order, a page at a time (offset, limit up to 500): id, "
+                       "name, label, parent, children, components.",
         .input_schema = object_schema({{"tile_x", typed_schema("integer", "A tile scene's X.")},
                                        {"tile_z", typed_schema("integer", "A tile scene's Z.")},
                                        {"route", typed_schema("boolean", "The route's scene.")},
                                        {"track", typed_schema("boolean", "The track scene (docs/editor.md stage 4).")},
+                                       {"prefab", typed_schema("string", "A prefab's scene, by its file (the tool prefab).")},
                                        {"offset", typed_schema("integer", "The first object (0 default).")},
                                        {"limit", typed_schema("integer", "How many (1..500, default 100).")}}),
         .call =
@@ -1229,7 +1423,9 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                 const auto* route = args.find("route");
                 const auto* track = args.find("track");
                 const bool track_scene = track && track->is_boolean() && track->boolean;
-                if (!(x && z) && !(route && route->is_boolean() && route->boolean) && !track_scene) {
+                const auto* prefab = args.find("prefab");
+                const bool prefab_scene = prefab && prefab->is_string() && scene::prefab_file(prefab->string);
+                if (!(x && z) && !(route && route->is_boolean() && route->boolean) && !track_scene && !prefab_scene) {
                     std::vector<json5::Value> list;
                     for (const auto& key : world_.scenes()) {
                         std::vector<std::pair<std::string, json5::Value>> m;
@@ -1245,7 +1441,8 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                     return reply(mcp::text_result(json5::write(mcp::array_value(std::move(list)), {.strict = true})));
                 }
                 SceneKey key{.route = true};
-                if (track_scene) key = SceneKey::track_scene();
+                if (prefab_scene) key = world_.prefab_scene(prefab->string);
+                else if (track_scene) key = SceneKey::track_scene();
                 else if (x && z && x->is_number() && z->is_number()) key = SceneKey::tile(static_cast<std::int32_t>(x->number), static_cast<std::int32_t>(z->number));
                 auto* s = world_.scene(key);
                 if (!s) return reply(mcp::text_result("the scene did not read: " + world_.load_error(key), true));
@@ -1287,12 +1484,13 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
     });
     endpoint.add_tool({
         .name = "object_create",
-        .title = "Place a model",
+        .title = "Place a model or a prefab",
         .description = "A new world object with a model (a static object) at a route place: tile_x, tile_z, x, z metres in the tile, "
                        "y the height (left out: the ground's there), yaw degrees (0 north, 90 east). model: the file as the scenes name "
-                       "it (a shape of the route's SHAPES or GLOBAL/SHAPES, e.g. \"house.s\"). Without model: an empty object. One step "
-                       "of the undo; the new object is chosen.",
+                       "it (a shape of the route's SHAPES or GLOBAL/SHAPES, e.g. \"house.s\"). prefab: a copy of that prefab instead. "
+                       "Without either: an empty object. One step of the undo; the new object is chosen.",
         .input_schema = object_schema({{"model", typed_schema("string", "The model's file.")},
+                                       {"prefab", typed_schema("string", "A prefab's file from Content (\"Prefabs/lamp.prefab.json5\").")},
                                        {"name", typed_schema("string", "Its name.")},
                                        {"tile_x", typed_schema("integer", "The tile's X.")},
                                        {"tile_z", typed_schema("integer", "The tile's Z.")},
@@ -1319,8 +1517,13 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                     const auto* model = args.find("model");
                     const auto* name = args.find("name");
                     const std::string label = name && name->is_string() ? name->string : std::string();
+                    const auto* prefab = args.find("prefab");
                     std::optional<ObjectKey> made;
-                    if (model && model->is_string() && !model->string.empty()) {
+                    if (prefab && prefab->is_string() && !prefab->string.empty()) {
+                        std::string error;
+                        made = world_.create_prefab_copy(prefab->string, at, label, error);
+                        if (!made) return mcp::text_result("not made: " + error, true);
+                    } else if (model && model->is_string() && !model->string.empty()) {
                         std::string error;
                         const auto slash = model->string.find_last_of("/\\");
                         made = world_.create_model(model->string, at, label.empty() ? model->string.substr(slash == std::string::npos ? 0 : slash + 1) : label,
@@ -1440,6 +1643,8 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                         for (const auto& item : list->items)
                             if (const auto key = key_of(item); key && world_.find(*key)) keys.push_back(*key);
                     if (keys.empty()) return mcp::text_result("no such objects", true);
+                    for (const auto& key : keys)
+                        if (world_.prefab_open_at(key)) return mcp::text_result("fixed: " + world_.why_fixed(key), true);
                     const auto* action = args.find("action");
                     const std::string what = action && action->is_string() ? action->string : std::string();
                     std::vector<ObjectKey> result;
@@ -1524,6 +1729,7 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                                                     {.strict = true})));
             },
     });
+    add_prefab_tool(endpoint, step);
 }
 
 } // namespace openrts::editor
