@@ -598,6 +598,7 @@ length and cut step from the model's description.
   Scenes/         route.scene.json5, tiles/<x>_<z>.scene.json5, (stage 4) track.scene.json5
   Content/        what ROUTES/<id>/ holds: SHAPES, TEXTURES (+seasons/NIGHT), TERRTEX, ENVFILES, SOUND, MATERIALS,
                   own Models/, Textures/, raw MSTS data (TDB, tsection.dat, sigcfg/sigscr, PATHS, ACTIVITIES, TILES …)
+  Trains/         the project's consists and its cars' data, in folders as the game's TRAINS ("The project's consists and cars", below)
   Terrain/        stage 3        Overlays/  the editor's only
   Trash/          removed tiles' files (3.3), not built
   Library/        the import cache and build.db (can be deleted; in .gitignore)
@@ -650,6 +651,39 @@ there are now (`ModelLibrary::notify_changes`, the material maps).
 Kept: ids, names, unknown components, `MstsLink`. GLOBAL, TRAINS and
 mounted routes are not copied: they stay referred to by VFS path and are
 imported when loaded. There is no tool from a built route to a project.
+
+**The project's consists and cars (2026-12-25).** The project's `Trains/`
+goes with its route: build the project, and a consist with a changed car is
+chosen in the start menu and runs without the editor.
+- **Where to.** Every file of `Trains/` is carried over as it is into
+  `ROUTES_OPENRTS/<id>/Trains/`; the consists of `Trains/CONSISTS/` go into
+  `Trains/CONSISTS_RTS/`, where the game looks for a consist first, so the
+  project's consist wins over the game's of the same name. What is deleted
+  in the project leaves the route too, what has not changed is not written
+  again. The installation's files do not change.
+- **Where it acts.** On this route alone. Opening it, the game and the
+  server show the route's `Trains/` under `TRAINS/`, over the game's files
+  and the mods' (`assets::mount_route_trains`, `vfs.md`); on another route
+  the car is as it was. In the editor nothing is laid over: there the open
+  project's data act.
+- **The start menu.** The chosen route's consists come first, under "Of this
+  route", the others after them. Another route does not list them.
+- **A car is missing.** A consist with a car that is neither in the game nor
+  in the project is built all the same; the build's log, the "Problems"
+  window (the kind "Consists and cars"; a click opens the consist),
+  `openrts-build` and `editor_state` (MCP: `last_build.trains`) name the
+  consist and the cars. So do a consist that does not read and the data of a
+  car the game does not have. The cars are looked for in the project and in
+  the game's files with its packs and mods; with no installation nothing is
+  said of them.
+- **Packing.** "Pack" and `openrts-pack` carry `Trains/` along.
+- **The server.** It reads the same consists and cars' data as the game. The
+  route build's hash counts the files of `Trains/` too, and the server gives
+  it at the login: a player with another build is told in the chat to update
+  the route. That does not keep anyone out. Each works with the files there: a
+  train is worked out by whoever runs it (its player or the server), so with
+  two builds one car's mass can differ. A consist a player does not have is
+  not in that player's list.
 
 **The "Assets" window:**
 - the project's sources with their import state: built, out of date, or

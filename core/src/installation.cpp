@@ -257,6 +257,11 @@ std::size_t mount_new_built_routes(Vfs& vfs, const fs::path& root) {
     return count;
 }
 
+bool reread_built_routes(Vfs& vfs, const fs::path& root) {
+    const auto built = find_child(root, "ROUTES_OPENRTS");
+    return built && !vfs.rescan_in(*built).empty();
+}
+
 std::vector<std::string> installation_routes(const Vfs& vfs, const std::string_view extension) {
     const auto ascii_lower = [](std::string text) {
         for (auto& c : text) {

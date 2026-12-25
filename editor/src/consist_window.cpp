@@ -232,6 +232,11 @@ void ConsistWindow::open_from_game(const std::string& path) {
     ask(Ask::open_game, path);
 }
 
+void ConsistWindow::open_from_disk(const std::filesystem::path& file) {
+    window_open_ = true;
+    ask(Ask::open_file, core::path_text(file));
+}
+
 std::vector<StockItem> ConsistWindow::chosen_files() const {
     std::vector<StockItem> out;
     if (!model_.open() || model_.cars().empty()) return out;

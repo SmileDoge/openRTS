@@ -10,6 +10,9 @@
 //     Content/        what ROUTES/<id>/ holds (SHAPES, TEXTURES, ...)
 //     Terrain/ Overlays/
 //     Scatter/        <x>_<z>.scatter.json5: what the scatter brush planted
+//     Trains/         its trains, laid out as the game's TRAINS: CONSISTS/ the
+//                     project's consists (.con), TRAINSET/<folder>/ its cars'
+//                     data (<car>.wag.openrts, .eng.openrts) and cars
 //     Library/        the build's cache: build.db (may be deleted)
 //     Trash/          removed tiles' files, to be put back (not built)
 
@@ -85,6 +88,8 @@ struct Project {
     [[nodiscard]] std::filesystem::path terrain() const { return root / "Terrain"; }
     // Its tiles' scattered instances' sources (assets/scatter.hpp).
     [[nodiscard]] std::filesystem::path scatter() const { return root / "Scatter"; }
+    // Its consists and its cars' data, as TRAINS has them (build.hpp).
+    [[nodiscard]] std::filesystem::path trains() const { return root / "Trains"; }
     [[nodiscard]] std::filesystem::path library() const { return root / "Library"; }
     // Tiles the Ground window's "Remove a tile" took away, their files kept
     // till deleted for good there (docs/editor.md, "The trash"); neither
@@ -97,7 +102,7 @@ struct Project {
 // The project's folder a source is in. Told apart from the source's path:
 // Content may have a folder Scenes or a file project.json5 of its own, and
 // they are not the project's.
-enum class Root : std::uint8_t { content, scenes, terrain, scatter, project };
+enum class Root : std::uint8_t { content, scenes, terrain, scatter, trains, project };
 
 // A source file of the project (or a folder of them).
 struct Source {
@@ -108,7 +113,7 @@ struct Source {
 // Where it is on the disk.
 [[nodiscard]] std::filesystem::path source_file(const Project& project, const Source& source);
 // As it is told to a person: Content's by its path in it, "Scenes/...",
-// "Terrain/...", "Scatter/...", "project.json5"; Content's own that would read
+// "Terrain/...", "Scatter/...", "Trains/...", "project.json5"; Content's own that would read
 // as one of those with "Content/" before it.
 [[nodiscard]] std::string shown_name(const Source& source);
 // The other way round. A name no source has is Content's.

@@ -71,6 +71,8 @@ public:
     // A .con of the game's files opened (the Assets window's double click);
     // unsaved changes asked about first.
     void open_from_game(const std::string& path);
+    // The same of a file on the disk (the project's own).
+    void open_from_disk(const std::filesystem::path& file);
     void open_window() noexcept { window_open_ = true; }
     [[nodiscard]] bool window_open() const noexcept { return window_open_; }
     void add_tools(mcp::Endpoint& endpoint);

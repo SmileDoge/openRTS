@@ -31,12 +31,12 @@ user decides otherwise is changed here first, then in the code.
 4. **Unknown blocks are kept.** A `.con` opened and saved again loses
    nothing: what the editor does not understand is written back as it was
    read, character for character.
-5. **The game sees a saved consist by its path.** A `.con` anywhere on the
-   disk is put on the track already (Track control's "Browse…"). Making a
-   project's consists show in the start menu's list needs them mounted as
-   a mod (`MODS_OPENRTS/<mod>/TRAINS/CONSISTS/`): a build step of stage 7,
-   and a question to the user, since `MODS_OPENRTS` is a folder of the
-   installation.
+5. **The game sees the project's consists with its route** (2026-12-25).
+   Building the project puts `Trains/` into the built route: on it the
+   project's consists come first in the start menu's list and the cars have
+   the project's data; other routes and the installation do not change
+   (`editor.md`, 2.3, "The project's consists and cars"). A `.con` anywhere
+   else on the disk is still put on the track by Track control's "Browse…".
 
 ## The plan in short
 
@@ -137,7 +137,8 @@ ORTSConsist ( Version ( 1 )
 ```
 
 - `Trains/` mirrors the game's `TRAINS/`, beside `Content/` (which is the
-  route's folder). The route's build does not touch it.
+  route's folder). The project's build puts it into the built route:
+  `editor.md`, 2.3, "The project's consists and cars".
 - With no project open: `<Documents>/openRTS/Consists/<name>.con`.
 - "Save" on a consist opened from the content always asks for a name the
   first time ("Save as"): the content's file stays as it was.
@@ -476,9 +477,9 @@ runs on that car in the game and on no other; `mods-api.md`'s level 3 is
 - What cannot be carried (a legacy DLL's logic) is listed, not hidden:
   the car comes as a body with its data; its logic stays the DLL's until
   it is written as a plugin or in Luau.
-- Building: `Trains/` built into a mod of the project's
-  (`MODS_OPENRTS/<id>/TRAINS/…`) or packed (`.orpack`, `editor.md` stage
-  6), each file with its licence.
+- Building: `Trains/` goes in the built route (built 2026-12-25 for the
+  consists and the cars' data: `editor.md`, 2.3); for whole cars a package
+  of their own (`.orpack`, `editor.md` stage 6), each file with its licence.
 
 **Done when:** a wagon of the test installation imported, built and
 packed runs in a consist on a PC without that installation's `TRAINSET`

@@ -252,6 +252,21 @@ takes it (or a folder or an archive) away, `build_index()` applies both.
 It shows what the other sources give under `source` (not another path
 mount's files); `over` makes its files win over the target's own.
 
+### The trains a route carries (2026-12-25)
+
+A route built from an editor's project can carry consists and cars' data:
+`ROUTES_OPENRTS/<id>/Trains/`, laid out as `TRAINS` (`editor.md`, 2.3, "The
+project's consists and cars"). Its manifest tells of them (`route.orc`,
+`trains: true`); a `Trains` folder of an RTS route means nothing.
+
+When the game or the server opens such a route, that folder is mounted onto
+`TRAINS` with `over` (`assets::mount_route_trains`): its files win over the
+game's and the mods', all the others stay. On another route it is not there.
+`Vfs::read_below_path_mounts` reads a file as the folders, archives and mods
+give it, path mounts aside: a player's choice for a car (its distributor, its
+lamps) is written into the player's mod from that, so that one route's data do not
+spread to all of them.
+
 ### Removing and updating
 
 - **Remove:** delete the folder or the archive. Nothing else references it.

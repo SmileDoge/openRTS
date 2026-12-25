@@ -19,6 +19,12 @@
 // A prefab (Content's *.prefab.json5, scene/prefab.hpp) has no output of
 // its own: each scene using it is built with its objects in place of its
 // copies; the prefab's file is part of those scenes' keys.
+// Trains/ (the project's consists and its cars' data) is carried over as it
+// is into the route's Trains/, its CONSISTS into CONSISTS_RTS, where the
+// game looks for a consist first; the manifest says it is there, and the
+// game on this route has it over TRAINS (assets::mount_route_trains). A
+// consist with cars that are nowhere is carried too, and told
+// (BuildReport::trains).
 // A file's key is its bytes, its import settings, the rule and its version
 // and the bytes of what it depends on (a .s: its .sd; a glTF, an OBJ, an
 // FBX: every file its importer looked for, where it is, and the bytes of
@@ -57,6 +63,10 @@
 #include <openrts/project/project.hpp>
 #include <openrts/track/build.hpp>
 #include <openrts/track/library.hpp>
+
+namespace openrts::core {
+class Vfs;
+}
 
 namespace openrts::project {
 
@@ -127,6 +137,10 @@ struct BuildOptions {
     std::vector<Source> only;
     // Builds `only`'s sources even when nothing changed ("Import again").
     bool rebuild = false;
+    // The installation's files as the game sees them (its packs and mods
+    // too), to look for the cars of the project's consists; none: mounted
+    // from `installation` when a consist needs it.
+    std::shared_ptr<const core::Vfs> game;
     // Added to every key (tests: a new importer version).
     std::uint64_t salt = 0;
     // Told of each file beside a model its importer has just read (tests: a
@@ -156,11 +170,36 @@ struct MovedOutside {
     bool operator==(const MovedOutside&) const = default;
 };
 
+// What is wrong with a file of Trains/, carried over all the same.
+struct TrainProblem {
+    // no_cars: a consist's cars that are neither in the project nor in the
+    // game (`cars`); unreadable: a consist that does not read (`detail`);
+    // no_car: a car's data whose car is not there.
+    enum class Kind : std::uint8_t { no_cars, unreadable, no_car } kind = Kind::no_cars;
+    Source source;
+    std::string name;              // the consist's, the car's file as TRAINSET has it
+    std::vector<std::string> cars; // "<folder>/<car>.wag", each once, in the train's order
+    std::string detail;
+    bool operator==(const TrainProblem&) const = default;
+};
+// For a person, in the interface's language.
+[[nodiscard]] std::string train_problem_text(const TrainProblem& problem);
+
+// What the built route has of Trains/.
+struct BuiltTrains {
+    std::size_t files = 0;             // all of them
+    std::vector<std::string> consists; // their names
+    std::vector<std::string> cars;     // the cars with data of the project's: "<folder>/<car>.wag"
+    std::vector<TrainProblem> problems;
+    bool cars_known = true; // false: no installation to look for the cars in
+};
+
 struct BuildReport {
     std::filesystem::path output;
     std::vector<SourceState> sources;
     std::vector<std::string> deleted; // outputs whose source is gone
     std::vector<MovedOutside> moved;  // every one known, till it is forgotten or back
+    BuiltTrains trains;               // of all of Trains/, whatever this build made of it
     std::size_t built = 0, skipped = 0, failed = 0;
     core::Hash128 hash{}; // of every source's key
     std::string error;    // the build could not run
@@ -198,13 +237,14 @@ struct TrackInputs {
 // The manifest of a built route (route.orc at its root).
 struct RouteManifest {
     std::string id, name, version;
-    std::uint32_t build = 0; // counts the builds
+    std::uint32_t build = 0; // counts the builds (its last one that changed anything)
     core::Hash128 hash{};
     std::int32_t start_tile_x = 0, start_tile_z = 0;
     std::vector<std::pair<std::int32_t, std::int32_t>> tiles; // the world tiles (WORLD/w-*.w)
     std::string description;                                  // the route's .trk, as text
     std::vector<std::string> mounts;
     std::string converted_from;
+    bool trains = false; // the project's Trains/ is in it: the game has it over TRAINS on this route
 };
 [[nodiscard]] std::string manifest_bytes(const RouteManifest& manifest);
 [[nodiscard]] std::optional<RouteManifest> read_manifest(std::string_view bytes, std::string& error);

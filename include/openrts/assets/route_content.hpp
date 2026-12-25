@@ -44,10 +44,27 @@ struct RouteManifestInfo {
     std::string id, name, version;
     std::uint32_t build = 0;
     core::Hash128 hash{};
+    bool trains = false; // it carries its project's trains (mount_route_trains)
 };
 // Nullopt: not a built route (or a manifest of another version, `error`).
 [[nodiscard]] std::optional<RouteManifestInfo> read_route_manifest(const core::Vfs& vfs, const core::VirtualPath& route,
                                                                    std::string* error = nullptr);
+
+// The trains a built route carries: its project's consists and its cars'
+// data (Trains/ of the project, ROUTES/<id>/Trains here), laid out as the
+// game's TRAINS. On this route they are the game's: shown under TRAINS over
+// its own files and the mods' (a path mount), so that every reader (the
+// consists' lists, a car's companion) finds them; another route has the cars
+// as they were. The game and the server ask for it once their route is known.
+struct RouteTrains {
+    std::size_t mount = 0; // the path mount's id (Vfs::unmount); 0: the route carries none
+    std::size_t consists = 0;
+    std::size_t cars = 0; // with data of the project's
+};
+RouteTrains mount_route_trains(core::Vfs& vfs, const core::VirtualPath& route);
+// The consists it carries, where they lie in the route (mounted or not),
+// by name: formats::load_consist takes such a path too.
+[[nodiscard]] std::vector<core::VirtualPath> route_consists(const core::Vfs& vfs, const core::VirtualPath& route);
 
 class RouteContent {
 public:

@@ -1625,6 +1625,11 @@ add_executable(openrts_project_build_test project_build_test.cpp)
 openrts_configure_target(openrts_project_build_test)
 target_link_libraries(openrts_project_build_test PRIVATE openrts_project)
 add_test(NAME openrts.project_build COMMAND openrts_project_build_test)
+# A project's consists and cars' data in its built route, for the game and the server.
+add_executable(openrts_project_trains_test project_trains_test.cpp)
+openrts_configure_target(openrts_project_trains_test)
+target_link_libraries(openrts_project_trains_test PRIVATE openrts_project openrts_server openrts_track openrts_scene)
+add_test(NAME openrts.project_trains COMMAND openrts_project_trains_test)
 # Which files use which (docs/editor.md, "Asset references").
 add_executable(openrts_project_references_test project_references_test.cpp)
 openrts_configure_target(openrts_project_references_test)

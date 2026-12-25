@@ -14,6 +14,7 @@
 
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/assets.hpp>
+#include <openrts/assets/route_content.hpp>
 #include <openrts/renderer/renderer.hpp>
 
 #include "log_console.hpp"
@@ -1113,7 +1114,6 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
         }
     }
     vfs->build_index();
-    use_device_data(*vfs, std::cout);
     // A server names its route as rts_server.exe does: the .trk's RouteID in
     // lower case. A route a mod gives (its .trk from MODS_OPENRTS, docs/vfs.md
     // "A route as a mod") of that name or RouteID first (since 2026-12-11: a
@@ -1172,7 +1172,15 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
                               : trf("content: ROUTES/%s mounted onto %s failed: %s", mount.name.c_str(), target->path.str().c_str(),
                                     mount.error.c_str()))
                       << '\n';
+        // A built route's own trains (its project's consists and cars' data)
+        // over TRAINS. Not in the editor: there they are the open project's,
+        // saved or not, and the game's cars are shown beside them as they are.
+        if (!options.editor) {
+            if (const auto trains = openrts::assets::mount_route_trains(*vfs, target->path); trains.mount)
+                std::cout << trf("content: the route's own trains: %zu consists, the data of %zu cars", trains.consists, trains.cars) << '\n';
+        }
     }
+    use_device_data(*vfs, std::cout);
     const auto stats = vfs->stats();
     std::cout << trf("content: %s -> %s (%zu sources, %zu files)", openrts::core::path_text(target->root).c_str(), target->path.str().c_str(), stats.sources,
                      stats.files)

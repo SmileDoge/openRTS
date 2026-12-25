@@ -895,8 +895,12 @@ struct Rewrite {
     const FileChange* change = nullptr;
 };
 
-constexpr std::array<std::pair<Root, std::string_view>, 5> root_names{
-    {{Root::content, "content"}, {Root::scenes, "scenes"}, {Root::terrain, "terrain"}, {Root::scatter, "scatter"}, {Root::project, "project"}}};
+constexpr std::array<std::pair<Root, std::string_view>, 6> root_names{{{Root::content, "content"},
+                                                                       {Root::scenes, "scenes"},
+                                                                       {Root::terrain, "terrain"},
+                                                                       {Root::scatter, "scatter"},
+                                                                       {Root::trains, "trains"},
+                                                                       {Root::project, "project"}}};
 
 bool write_journal(const Project& project, const MovePlan& plan, const std::vector<Rewrite>& rewrites) {
     const auto folder = journal_folder(project);

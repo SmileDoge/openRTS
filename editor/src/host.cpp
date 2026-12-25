@@ -281,6 +281,7 @@ struct Host::Impl {
     // end, a play session's start, the camera's speed set by the wheel.
     bool was_building = false;
     std::string session_note_told;
+    std::pair<std::uint64_t, std::string> trains_told{~std::uint64_t{0}, {}}; // the build and the project (tell_trains)
     int play_said = 0;
     bool speed_changed = false;
 
@@ -557,7 +558,10 @@ struct Host::Impl {
             .title = "Build the project",
             .description = "Builds the open project into its route (docs/editor.md, 2.3), as Route > Build (Ctrl+B) does: in the "
                            "background, the unchanged files skipped; editor_state's project.last_build tells the result once "
-                           "project.building is false. rebuild: true builds every file again.",
+                           "project.building is false: its trains say what the route carries of the project's Trains/ (consists: the "
+                           "start menu shows them on this route; cars: those with data of the project's, on this route only) and "
+                           "what is wrong with them (problems: a consist with cars that are nowhere is built all the same). "
+                           "rebuild: true builds every file again.",
             .input_schema = object_schema({{"rebuild", typed_schema("boolean", "Build every file again.")}}),
             .call =
                 [this](const json5::Value& arguments, const mcp::Reply& reply) {
@@ -1228,6 +1232,30 @@ struct Host::Impl {
         return mcp::text_result(json5::write(mcp::object_value(std::move(result)), {.strict = true}));
     }
 
+    // What the built route carries of the project's Trains/, for MCP.
+    [[nodiscard]] static json5::Value built_trains_json(const project::BuiltTrains& trains) {
+        const auto texts = [](const std::vector<std::string>& list) {
+            auto out = mcp::array_value();
+            for (const auto& text : list) out.items.push_back(mcp::string_value(text));
+            return out;
+        };
+        auto problems = mcp::array_value();
+        for (const auto& problem : trains.problems) {
+            using Kind = project::TrainProblem::Kind;
+            auto one = mcp::object_value({
+                {"file", mcp::string_value(project::shown_name(problem.source))},
+                {"kind", mcp::string_value(problem.kind == Kind::no_cars ? "no_cars" : problem.kind == Kind::unreadable ? "unreadable" : "no_car")},
+                {"text", mcp::string_value(project::train_problem_text(problem))},
+            });
+            if (!problem.cars.empty()) mcp::set_member(one, "cars", texts(problem.cars));
+            problems.items.push_back(std::move(one));
+        }
+        return mcp::object_value({{"files", mcp::number_value(static_cast<double>(trains.files))},
+                                  {"consists", texts(trains.consists)},
+                                  {"cars", texts(trains.cars)},
+                                  {"problems", std::move(problems)}});
+    }
+
     [[nodiscard]] std::string state_json() const {
         auto state = mcp::object_value({
             {"tab", mcp::string_value(tab == Tab::edit ? "edit" : "play")},
@@ -1263,6 +1291,7 @@ struct Host::Impl {
                     {"failed", number(static_cast<double>(report->failed))},
                     {"deleted", number(static_cast<double>(report->deleted.size()))},
                     {"error", mcp::string_value(report->error)},
+                    {"trains", built_trains_json(report->trains)},
                 }));
             }
             mcp::set_member(state, "project", built);
@@ -2193,6 +2222,20 @@ struct Host::Impl {
                                   index < std::size(tool_keys) ? tool_keys[index] : nullptr, words.c_str());
     }
 
+    // What the last build says of the project's consists and cars: into the
+    // Problems window, a click there opens the consist, or the car.
+    void tell_trains() {
+        const auto& open = project.project();
+        const auto key = std::pair{project.builds(), open ? utf8_path(open->root) : std::string()};
+        if (key == trains_told) return;
+        trains_told = key;
+        track.problems().set_trains(project.built_trains().problems, [this](const project::TrainProblem& problem) {
+            if (!project.project() || problem.kind == project::TrainProblem::Kind::no_car) return;
+            wanted_window = "###editor_consist";
+            consist.open_from_disk(project::source_file(*project.project(), problem.source));
+        });
+    }
+
     // What happened since the last frame, told over the picture: a build
     // ended, a play session began, the wheel set the camera's speed.
     void tell_changes() {
@@ -2200,8 +2243,10 @@ struct Host::Impl {
         if (was_building && !building && project.project()) {
             const auto report = project.last_report();
             const bool ok = report && report->ok();
-            look::toast(ok ? look::Icon::check : look::Icon::error, project.status(), ok ? look::Tone::good : look::Tone::bad, ok ? 2.6f : 6.0f,
-                        "build");
+            // Built, but some consist lacks a car: said, and longer.
+            const bool lacking = ok && !report->trains.problems.empty();
+            look::toast(!ok ? look::Icon::error : lacking ? look::Icon::warning : look::Icon::check, project.status(),
+                        !ok ? look::Tone::bad : lacking ? look::Tone::warn : look::Tone::good, ok && !lacking ? 2.6f : 6.0f, "build");
         }
         was_building = building;
         if (frame.session_note != session_note_told) {
@@ -2741,6 +2786,7 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->load_settings();
     impl_->project.set_installation(impl_->options.installation);
     impl_->project.set_version(impl_->options.version);
+    impl_->project.set_game_files([impl = impl_.get()] { return impl->bridge.vfs ? impl->bridge.vfs() : nullptr; });
     if (!impl_->options.project.empty()) impl_->open_project(Impl::utf8_path(impl_->options.project));
     impl_->play.want(impl_->options.play);
     impl_->dock_class = ImHashStr("openrts_editor");
@@ -2923,6 +2969,7 @@ void Host::end_frame(const core::Vfs* vfs) {
     impl.project_dialogs();
     impl.project.update();
     impl.follow_project();
+    impl.tell_trains();
     impl.project_picture();
     impl.tell_changes();
     if (impl.build_after_save && impl.project.project() && !impl.project.building()) {

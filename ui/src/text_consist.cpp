@@ -176,6 +176,16 @@ constexpr TextPair texts[] = {
     {"Not counted (files not read): %zu.", "Не посчитано (файлы не прочитаны): %zu."},
     {"No problems found.", "Проблем не найдено."},
     {"Problems: %zu (a click chooses the car)", "Проблемы: %zu (щелчок выбирает вагон)"},
+    // The project's trains in its built route (project/build.hpp).
+    {"the consist \"%s\": cars that are neither in the game nor in the project: %s", "состав «%s»: этих вагонов нет ни в игре, ни в проекте: %s"},
+    {"the consist \"%s\" does not read: %s", "состав «%s» не читается: %s"},
+    {"the data of the car %s: the car itself is not in the game", "данные вагона %s: самого вагона в игре нет"},
+    {"build: the project's trains in the route: %zu consists, the data of %zu cars", "сборка: составов проекта в маршруте: %zu, вагонов с данными проекта: %zu"},
+    {"%s: built, problems with its trains: %zu", "%s: собран, проблем с составами и вагонами: %zu"},
+    {"content: the route's own trains: %zu consists, the data of %zu cars", "контент: у маршрута свои поезда: составов %zu, вагонов с данными %zu"},
+    {"the route's own trains: %zu consists, the data of %zu cars", "у маршрута свои поезда: составов %zu, вагонов с данными %zu"},
+    {"Of this route", "Этого маршрута"},
+    {"Of the game", "Из игры"},
     // The problems, in the table and in the list.
     {"no locomotive", "нет локомотива"},
     {"names no file", "файл не назван"},

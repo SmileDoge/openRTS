@@ -12233,8 +12233,10 @@ std::size_t TrainView::keep_in_companion(const Car& chosen, const std::function<
             old.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         } else if (const auto path = core::VirtualPath::parse(virtual_file); path && vfs_) {
             // Not in the mod yet: from the one in effect (another mod's, a
-            // pack's), so its other lines stay.
-            if (const auto text = vfs_->read(*path)) old = *text;
+            // pack's), so its other lines stay. Not from the data the route
+            // carries (assets::mount_route_trains): it is that route's alone,
+            // the mod is every route's.
+            if (const auto text = vfs_->read_below_path_mounts(*path)) old = *text;
         }
     }
     const auto text = edit(old);

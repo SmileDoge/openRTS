@@ -272,6 +272,8 @@ void ProjectWork::close() {
     running_ = false;
     watcher_.reset();
     terrain_watcher_.reset();
+    trains_watcher_.reset();
+    trains_looked_ = {};
     project_.reset();
     const std::lock_guard lock(mutex_);
     report_.reset();
@@ -305,6 +307,7 @@ void ProjectWork::watch() {
         },
         error);
     if (!watcher_) say(trf("the project's folder is not watched (%s): build with Ctrl+B", error.c_str()));
+    watch_trains();
     // Terrain/: a tile's description or one of its images edited elsewhere
     // builds the tile again (project/build.hpp, the terrain rule).
     std::error_code ec;
@@ -325,6 +328,27 @@ void ProjectWork::watch() {
         error);
 }
 
+// Trains/: a consist or a car's data saved goes into the built route too.
+void ProjectWork::watch_trains() {
+    trains_looked_ = std::chrono::steady_clock::now();
+    std::error_code ec;
+    if (!fs::is_directory(project_->trains(), ec)) return;
+    std::string error;
+    trains_watcher_ = core::detail::DirectoryWatcher::create(
+        project_->trains(),
+        [this](const core::detail::WatchEvent& event) {
+            const std::lock_guard lock(mutex_);
+            if (const auto relative = watched_name(event); relative.empty()) {
+                all_changed_ = true;
+            } else {
+                if (relative.find(".tmp-") != std::string::npos) return;
+                changed_.insert({project::Root::trains, relative});
+            }
+            last_change_ = std::chrono::steady_clock::now();
+        },
+        error);
+}
+
 void ProjectWork::build(std::vector<project::Source> only, const bool rebuild) {
     if (!project_) return;
     if (running_) {
@@ -339,6 +363,7 @@ void ProjectWork::build(std::vector<project::Source> only, const bool rebuild) {
     total_ = 0;
     project::BuildOptions options{.installation = installation_, .version = version_, .only = std::move(only), .rebuild = rebuild};
     options.cancel = &cancel_;
+    if (game_files_) options.game = game_files_();
     options.progress = [this](std::size_t done, std::size_t total) {
         done_ = done;
         total_ = total;
@@ -510,6 +535,14 @@ void ProjectWork::update() {
         if (finished->error.empty())
             say(trf("build: %zu built, %zu unchanged, %zu failed, %zu deleted", finished->built, finished->skipped, finished->failed,
                     finished->deleted.size()));
+        // The project's trains: when there is something new to say of them.
+        if (const auto before = built_trains(); finished->error.empty()) {
+            const auto& trains = finished->trains;
+            if ((!trains.consists.empty() || !trains.cars.empty()) && (trains.consists != before.consists || trains.cars != before.cars))
+                say(trf("build: the project's trains in the route: %zu consists, the data of %zu cars", trains.consists.size(), trains.cars.size()));
+            if (trains.problems != before.problems)
+                for (const auto& problem : trains.problems) say(trf("build: %s", project::train_problem_text(problem).c_str()));
+        }
         ++builds_;
         const std::lock_guard lock(mutex_);
         report_ = std::move(finished);
@@ -520,6 +553,15 @@ void ProjectWork::update() {
         if (next_all) next.clear();
         build(std::move(next));
         return;
+    }
+    // Trains/ made since: watched from now on, what is in it built.
+    if (project_ && !trains_watcher_ && std::chrono::steady_clock::now() - trains_looked_ > std::chrono::seconds(1)) {
+        watch_trains();
+        if (trains_watcher_) {
+            const std::lock_guard lock(mutex_);
+            changed_.insert({project::Root::trains, {}});
+            last_change_ = std::chrono::steady_clock::now();
+        }
     }
     // The hot reload: what changed, once it settled (300 ms, as the VFS's).
     if (!auto_build || running_ || !project_) return;
@@ -551,7 +593,13 @@ std::string ProjectWork::status() const {
     if (!report_->error.empty()) return trf("%s: build failed", project_->id.c_str());
     if (report_->failed) return trf("%s: built, %zu failed", project_->id.c_str(), report_->failed);
     if (!stale_.empty()) return trf("%s: %zu changed since the build", project_->id.c_str(), stale_.size());
+    if (!report_->trains.problems.empty()) return trf("%s: built, problems with its trains: %zu", project_->id.c_str(), report_->trains.problems.size());
     return trf("%s: built", project_->id.c_str());
+}
+
+project::BuiltTrains ProjectWork::built_trains() const {
+    const std::lock_guard lock(mutex_);
+    return report_ ? report_->trains : project::BuiltTrains{};
 }
 
 ProjectWork::SourceView ProjectWork::source(const std::string& relative) const {

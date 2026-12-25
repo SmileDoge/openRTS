@@ -71,8 +71,9 @@ enum class TrackIssueKind : std::uint8_t {
     hole,      // a terrain hole no model covers (the editor's)
     track_objects, // the objects on the track's notes: a generator's pickets with no numbers
     train_path,    // a train path with no way: its rails gone or not joined (the editor's)
+    trains,        // the project's consists and cars' data: cars that are nowhere (the build's, the editor's list)
 };
-inline constexpr std::size_t track_issue_kind_count = 13;
+inline constexpr std::size_t track_issue_kind_count = 14;
 // Two converted objects' joints apart up to this are the MSTS sections'
 // imprecision (a warning), past it a break (an error).
 inline constexpr double msts_joint_gap = 0.2; // m

@@ -140,6 +140,9 @@ int main(int argc, char* argv[]) {
         if (s.state == openrts::project::SourceState::State::failed) std::cerr << "failed: " << openrts::project::shown_name(s.source) << ": " << s.message << "\n";
     std::cout << utf8(report.output) << ": " << report.built << " built, " << report.skipped << " unchanged, " << report.failed << " failed, "
               << report.deleted.size() << " deleted\n";
+    // The project's consists and cars: they go into the route all the same.
+    if (report.trains.files) std::cout << "trains: " << report.trains.consists.size() << " consists, the data of " << report.trains.cars.size() << " cars\n";
+    for (const auto& problem : report.trains.problems) std::cerr << "warning: " << openrts::project::train_problem_text(problem) << "\n";
     if (pack) {
         if (!openrts::project::pack_built_route(report.output, error)) {
             std::cerr << "error: " << error << "\n";

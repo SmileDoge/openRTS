@@ -188,7 +188,6 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     r.data_ = data;
     core::mount_installation(r.vfs_, root, core::load_installation_config(root));
     r.vfs_.build_index();
-    use_device_data(r.vfs_, std::cerr);
     // The route folder as written, found case-blind.
     std::string folder = route;
     if (const auto routes = core::VirtualPath::parse("ROUTES")) {
@@ -203,6 +202,10 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     }
     r.route_ = *path;
     r.folder_ = folder;
+    // The trains a built route carries, as the game has them (viewer's main).
+    if (const auto trains = assets::mount_route_trains(r.vfs_, r.route_); trains.mount)
+        r.notes_.push_back(trf("the route's own trains: %zu consists, the data of %zu cars", trains.consists, trains.cars));
+    use_device_data(r.vfs_, std::cerr);
 
     const auto definition = formats::load_route_definition(r.vfs_, r.route_);
     r.route_id_ = definition.route_id.empty() ? folder : definition.route_id;

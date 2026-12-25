@@ -1140,6 +1140,21 @@ std::optional<std::string> Vfs::read(const VirtualPath& path, std::string* error
     return data;
 }
 
+std::optional<std::string> Vfs::read_below_path_mounts(const VirtualPath& path, std::string* error) const {
+    const auto index = impl_->snapshot();
+    // The sources lowest first.
+    for (auto it = index->sources.rbegin(); it != index->sources.rend(); ++it) {
+        const auto file = (*it)->files.find(path.key());
+        if (file == (*it)->files.end()) continue;
+        std::string message;
+        auto data = (*it)->read(file->second, message);
+        if (!data && error) *error = message;
+        return data;
+    }
+    if (error) *error = "Not found: " + path.str();
+    return std::nullopt;
+}
+
 std::unique_ptr<VfsStream> Vfs::open(const VirtualPath& path, std::string* error) const {
     const auto index = impl_->snapshot();
     const auto* hit = index->find(path);
@@ -1342,6 +1357,17 @@ std::vector<VirtualPath> Vfs::poll_changes() {
 std::vector<VirtualPath> Vfs::rescan_all() {
     const std::scoped_lock lock(impl_->work);
     impl_->mark_everything(true);
+    return impl_->process(true);
+}
+
+std::vector<VirtualPath> Vfs::rescan_in(const fs::path& folder) {
+    const std::scoped_lock lock(impl_->work);
+    const auto wanted = folder.lexically_normal();
+    for (auto& mount : impl_->mounts) {
+        if (mount.source->location.parent_path().lexically_normal() != wanted) continue;
+        if (mount.source->archive) mount.archive_check = true;
+        else mount.full_rescan = true;
+    }
     return impl_->process(true);
 }
 

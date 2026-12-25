@@ -59,9 +59,9 @@ companion the game lays over the car's file.
 of those of the game's files by every car made or drawn from then on: the
 consist's table and totals, its pictures, the train shown on the track.
 The trains already there are made again with them at Play, where they
-stand. **For now they act in the editor and in the game played from it
-alone:** a built route does not take them, and a game started by itself
-reads the car as its files have it.
+stand. The project's built route carries the companions: on it the car runs
+with them without the editor too, on other routes as it was (`editor.md`,
+2.3, "The project's consists and cars").
 
 **The checks** (`car_checks.hpp`), in words over the panel and in the
 consist's problems, a click goes to the field: no mass or length, lighter

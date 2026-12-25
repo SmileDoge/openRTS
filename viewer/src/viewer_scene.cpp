@@ -4024,6 +4024,17 @@ private:
     }
 
 #ifdef OPENRTS_HAS_IMGUI
+    // A consist by its name: the one the built route carries, by its place in
+    // the route (in the editor it is not over TRAINS), else the name itself.
+    [[nodiscard]] std::string own_consist(const std::string& name) const {
+        auto file = core::fold_case(name);
+        if (!file.ends_with(".con")) file += ".con";
+        if (const auto vfs = content_.vfs())
+            for (const auto& path : assets::route_consists(*vfs, route_))
+                if (core::fold_case(path.filename()) == file) return path.str();
+        return name;
+    }
+
     [[nodiscard]] std::string editor_play(const editor::PlayStart& start) override {
         using Kind = editor::PlayStart::Kind;
         if (net_) return {}; // the server's trains
@@ -4034,7 +4045,7 @@ private:
         if (!train_->loaded()) {
             const auto consist = remembered("launcher_consist").value_or("");
             if (consist.empty()) why = tr("no consist chosen yet: Shift+Esc, Train, Consist");
-            else if (const auto error = train_->load(consist); !error.empty()) why = trf("consist %s: %s", consist.c_str(), error.c_str());
+            else if (const auto error = train_->load(own_consist(consist)); !error.empty()) why = trf("consist %s: %s", consist.c_str(), error.c_str());
         }
         // (One chosen later stands there too.)
         switch (start.kind) {

@@ -25,10 +25,13 @@
 #include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/core.hpp>
+#include <openrts/core/installation.hpp>
 #include <openrts/core/json5.hpp>
+#include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/core/zip_archive.hpp>
 #include <openrts/formats/material.hpp>
+#include <openrts/formats/rolling_stock.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/shape_description.hpp>
 #include <openrts/formats/shape_file.hpp>
@@ -84,9 +87,18 @@ std::optional<core::Hash128> parse_hex(const std::string& text) {
 
 constexpr const char* settings_suffix = ".import.json5";
 
+constexpr std::string_view consists_folder = "CONSISTS/", first_consists_folder = "CONSISTS_RTS/";
+
+// A file of Trains/ (from it) that is in its CONSISTS.
+bool in_consists(const std::string_view path) { return path.size() > consists_folder.size() && lower(path.substr(0, consists_folder.size())) == lower(consists_folder); }
+
 // A source's place in the built route: Content is the route's folder, the
-// project's scenes, ground and planting go beside what is in it.
+// project's scenes, ground, planting and trains go beside what is in it. The
+// project's consists where the game looks first, so that one called as the
+// game's own is the project's.
 std::string route_name(const Source& source) {
+    if (source.root == Root::trains)
+        return "Trains/" + (in_consists(source.path) ? std::string(first_consists_folder) + source.path.substr(consists_folder.size()) : source.path);
     return (source.root == Root::scenes ? "Scenes/" : source.root == Root::terrain ? "Terrain/" : source.root == Root::scatter ? "Scatter/" : "") + source.path;
 }
 
@@ -561,6 +573,82 @@ bool write_file_atomically(const fs::path& file, const std::string_view bytes, c
     return true;
 }
 
+// The project's consists and cars as the built route has them (`present`,
+// every source there is) and what is wrong with them. A consist whose car is
+// nowhere is no failure: the rest of the route is built, and the car may
+// be on another computer.
+BuiltTrains look_at_trains(const Project& project, const std::set<Source>& present, const BuildOptions& options, const fs::path& output) {
+    BuiltTrains trains;
+    constexpr std::string_view stock = "trainset/";
+    std::set<std::string> files; // of Trains/, folded
+    for (const auto& source : present)
+        if (source.root == Root::trains) files.insert(lower(source.path));
+    trains.files = files.size();
+    // The game's files: given, else the installation's, mounted when first asked for.
+    auto game = options.game;
+    const auto there = [&](const std::string& car) { // "<folder>/<car>.wag"
+        if (files.contains(std::string(stock) + lower(car))) return true;
+        if (!game && trains.cars_known) {
+            std::error_code ec;
+            fs::path root;
+            for (const auto& folder : {options.installation, output.parent_path().parent_path()})
+                if (root.empty() && !folder.empty() && fs::is_directory(folder / "TRAINS", ec)) root = folder;
+            if (root.empty()) {
+                trains.cars_known = false;
+            } else {
+                auto vfs = std::make_shared<core::Vfs>();
+                core::mount_installation(*vfs, root, core::load_installation_config(root));
+                game = std::move(vfs);
+            }
+        }
+        const auto path = core::VirtualPath::parse("TRAINS/TRAINSET/" + car);
+        return !game || (path && game->exists(*path));
+    };
+    for (const auto& source : present) {
+        if (source.root != Root::trains) continue;
+        const auto name = lower(source.path);
+        if ((name.starts_with("consists/") || name.starts_with("consists_rts/")) && ends_with(name, ".con")) {
+            const auto from = source.path.rfind('/') + 1;
+            TrainProblem problem{.source = source, .name = source.path.substr(from, source.path.size() - from - 4)};
+            trains.consists.push_back(problem.name);
+            const auto bytes = read_file(source_file(project, source));
+            const auto consist = bytes ? formats::parse_consist(*bytes) : formats::ConsistDefinition{.error = "cannot be read"};
+            if (!consist.ok()) {
+                problem.kind = TrainProblem::Kind::unreadable;
+                problem.detail = consist.error;
+                trains.problems.push_back(std::move(problem));
+                continue;
+            }
+            std::set<std::string> looked;
+            for (const auto& entry : consist.entries) {
+                auto car = entry.folder + "/" + entry.name + (entry.engine ? ".eng" : ".wag");
+                if (looked.insert(lower(car)).second && !there(car)) problem.cars.push_back(std::move(car));
+            }
+            if (!problem.cars.empty()) trains.problems.push_back(std::move(problem));
+        } else if (name.starts_with(stock) && (ends_with(name, ".wag.openrts") || ends_with(name, ".eng.openrts"))) {
+            auto car = source.path.substr(stock.size(), source.path.size() - stock.size() - std::string_view(".openrts").size());
+            if (!there(car)) trains.problems.push_back({.kind = TrainProblem::Kind::no_car, .source = source, .name = car});
+            trains.cars.push_back(std::move(car));
+        }
+    }
+    return trains;
+}
+
+std::string train_problem_text(const TrainProblem& p) {
+    switch (p.kind) {
+    case TrainProblem::Kind::no_cars: {
+        constexpr std::size_t named = 4;
+        std::string cars;
+        for (std::size_t i = 0; i < p.cars.size() && i < named; ++i) cars += (i ? ", " : "") + p.cars[i];
+        if (p.cars.size() > named) cars += trf(" and %zu more", p.cars.size() - named);
+        return trf("the consist \"%s\": cars that are neither in the game nor in the project: %s", p.name.c_str(), cars.c_str());
+    }
+    case TrainProblem::Kind::unreadable: return trf("the consist \"%s\" does not read: %s", p.name.c_str(), p.detail.c_str());
+    case TrainProblem::Kind::no_car: return trf("the data of the car %s: the car itself is not in the game", p.name.c_str());
+    }
+    return {};
+}
+
 std::string manifest_bytes(const RouteManifest& m) {
     std::ostringstream out;
     out << "{ format: \"openrts-route/1\", id: " << json5::quote(m.id) << ", name: " << json5::quote(m.name)
@@ -569,7 +657,9 @@ std::string manifest_bytes(const RouteManifest& m) {
     for (std::size_t i = 0; i < m.tiles.size(); ++i) out << (i ? ", " : "") << "[" << m.tiles[i].first << ", " << m.tiles[i].second << "]";
     out << "], mounts: [";
     for (std::size_t i = 0; i < m.mounts.size(); ++i) out << (i ? ", " : "") << json5::quote(m.mounts[i]);
-    out << "], converted_from: " << json5::quote(m.converted_from) << ", description: " << json5::quote(m.description) << " }\n";
+    out << "]";
+    if (m.trains) out << ", trains: true";
+    out << ", converted_from: " << json5::quote(m.converted_from) << ", description: " << json5::quote(m.description) << " }\n";
     assets::Container c;
     c.type = assets::AssetType::route_manifest;
     c.type_version = manifest_version;
@@ -619,6 +709,7 @@ std::optional<RouteManifest> read_manifest(const std::string_view bytes, std::st
             if (t.items.size() == 2) m.tiles.emplace_back(static_cast<std::int32_t>(t.items[0].number), static_cast<std::int32_t>(t.items[1].number));
     if (const auto* mounts = v.find("mounts"))
         for (const auto& x : mounts->items) m.mounts.push_back(x.string);
+    if (const auto* t = v.find("trains")) m.trains = t->is_boolean() && t->boolean;
     return m;
 }
 
@@ -766,8 +857,9 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     std::string track_unread;        // the first folder of Content of them
     // Content/ as the route's folder; Scenes/ under Scenes/ (scenes only),
     // Terrain/ under Terrain/ (its tiles' descriptions: their images are
-    // read with them), Scatter/ under Scatter/ (its tiles' instances).
-    for (const auto root : {Root::content, Root::scenes, Root::terrain, Root::scatter}) {
+    // read with them), Scatter/ under Scatter/ (its tiles' instances),
+    // Trains/ under Trains/, every file of it as it is.
+    for (const auto root : {Root::content, Root::scenes, Root::terrain, Root::scatter, Root::trains}) {
         auto walk = walk_files(source_file(project, {root, {}}), options.cancel);
         for (auto& u : walk.unread) {
             if (root == Root::content && u.folder && track_unread.empty()) track_unread = shown_name({root, u.path}) + ": " + u.why;
@@ -775,7 +867,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         }
         for (auto& found : walk.files) {
             const auto& file = found.entry.path();
-            auto rule = rule_for(file);
+            auto rule = root == Root::trains ? Rule::copy : rule_for(file);
             if (root == Root::scenes && rule != Rule::scene) continue;
             if (root == Root::terrain && rule != Rule::terrain) continue;
             if (root == Root::scatter && rule != Rule::scatter) continue;
@@ -896,7 +988,9 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         r.state.source = job.source;
         const auto in_route = lower(route_name(job.source));
         const auto output_name = output_name_of(job);
-        if (const auto own = own_outputs.find(core::fold_case(output_name)); job.source.root == Root::content && own != own_outputs.end()) {
+        // Another's name: a file of Content called as the project's own; a
+        // consist in both CONSISTS and CONSISTS_RTS of Trains.
+        if (const auto own = own_outputs.find(core::fold_case(output_name)); own != own_outputs.end() && *own->second != job.source) {
             r.state.state = SourceState::State::failed;
             r.state.message = trf("%s of the project is built into the same file", shown_name(*own->second).c_str());
             return r;
@@ -1471,6 +1565,12 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             fs::remove(folder, ec);
     }
 
+    // The project's trains, as they are now.
+    report.trains = look_at_trains(project, present, options, report.output);
+    for (auto& state : report.sources)
+        for (const auto& problem : report.trains.problems)
+            if (state.source == problem.source && state.state != SourceState::State::failed) state.message = train_problem_text(problem);
+
     // The build's hash: every source's key, in order.
     core::HashBuilder all;
     for (const auto& [source, entry] : db.entries) all.add(std::string_view(source)).add(entry.key);
@@ -1489,7 +1589,9 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     m.start_tile_z = project.start_tile_z;
     m.mounts = project.mounts;
     m.converted_from = project.converted_from;
+    m.trains = report.trains.files > 0;
     for (const auto& there : present) {
+        if (there.root == Root::trains) continue;
         const auto source = route_name(there);
         const auto slash = source.find('/');
         const auto folder = lower(source.substr(0, slash == std::string::npos ? 0 : slash));
@@ -1528,7 +1630,16 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     }
     std::sort(m.tiles.begin(), m.tiles.end());
     m.tiles.erase(std::unique(m.tiles.begin(), m.tiles.end()), m.tiles.end());
-    if (!write_file_atomically(report.output / "route.orc", manifest_bytes(m))) report.error = utf8(report.output / "route.orc") + ": cannot be written";
+    // Nothing in it changed but the build's number: the file stays.
+    const auto manifest_file = report.output / "route.orc";
+    const auto manifest_there = read_file(manifest_file);
+    std::string old_error;
+    if (const auto old = manifest_there ? read_manifest(*manifest_there, old_error) : std::nullopt) {
+        auto same = m;
+        same.build = old->build;
+        if (manifest_bytes(same) == *manifest_there) return report;
+    }
+    if (!write_file_atomically(manifest_file, manifest_bytes(m))) report.error = utf8(manifest_file) + ": cannot be written";
     return report;
 }
 

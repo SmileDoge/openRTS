@@ -80,6 +80,7 @@ Kind kind_of(const Source& file) {
     if (file.root == Root::scenes) return ends_with(name, ".scene.json5") ? Kind::scene : Kind::none;
     if (file.root == Root::terrain) return ends_with(name, ".terrain.json5") ? Kind::terrain : Kind::none;
     if (file.root == Root::scatter) return ends_with(name, ".scatter.json5") ? Kind::scatter : Kind::none;
+    if (file.root == Root::trains) return Kind::none; // the game's cars and consists name nothing of Content
     if (ends_with(name, scene::prefab_suffix)) return Kind::prefab;
     if (ends_with(name, material_suffix)) return Kind::material;
     if (ends_with(name, piece_suffix)) return Kind::piece;

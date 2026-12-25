@@ -250,8 +250,13 @@ struct Launcher::State {
     std::shared_ptr<core::Vfs> vfs;
     std::vector<std::string> routes;      // the folders (remembered, given to the game)
     std::vector<std::string> route_names; // shown: the .trk's Name, else the folder
+    // The chosen route's own ones first (a route built from a project
+    // carries them: assets::route_consists), then the game's.
     std::vector<std::string> consists;
     std::vector<std::string> consist_search; // viewer::search_form(consists[i])
+    std::size_t own_consists = 0;            // so many of them are the route's
+    std::vector<std::string> game_consists;  // by name, with their search_form
+    std::vector<std::string> game_consist_search;
     std::vector<formats::TrainPath> paths;
     int route = -1, consist = -1, path = -1; // -1 path: the route's first
     std::array<char, 128> filter{};
@@ -648,19 +653,65 @@ struct Launcher::State {
 
     // A project built while the game or the editor ran: its route is in the
     // list at once (docs/editor.md, 2.3), the chosen route kept.
+    // A route built again: its own consists too.
     void add_built_routes() {
-        if (!vfs || core::mount_new_built_routes(*vfs, root) == 0) return;
+        if (!vfs) return;
+        const bool rebuilt = core::reread_built_routes(*vfs, root);
+        if (core::mount_new_built_routes(*vfs, root) == 0 && !rebuilt) return;
         const auto chosen = route >= 0 && static_cast<std::size_t>(route) < routes.size() ? routes[static_cast<std::size_t>(route)] : std::string{};
         list_routes();
         route = -1;
         for (std::size_t i = 0; i < routes.size(); ++i)
             if (!chosen.empty() && core::fold_case(routes[i]) == core::fold_case(chosen)) route = static_cast<int>(i);
+        list_consists();
+    }
+
+    // The consists to choose from on the chosen route: its own, which win
+    // over the game's of the same name as in the game itself, then the rest.
+    // The chosen one stays chosen while it is there.
+    void list_consists() {
+        const auto chosen = consist >= 0 && static_cast<std::size_t>(consist) < consists.size() ? consists[static_cast<std::size_t>(consist)] : std::string{};
+        consists.clear();
+        consist_search.clear();
+        std::set<std::string> seen;
+        if (const auto folder = vfs && route >= 0 ? core::VirtualPath::parse("ROUTES/" + routes[static_cast<std::size_t>(route)]) : std::nullopt) {
+            for (const auto& path : assets::route_consists(*vfs, *folder)) {
+                const auto name = con_name(std::string(path.filename()));
+                if (!seen.insert(core::fold_case(name)).second) continue;
+                consists.push_back(name);
+                consist_search.push_back(viewer::search_form(name));
+            }
+        }
+        own_consists = consists.size();
+        for (std::size_t i = 0; i < game_consists.size(); ++i) {
+            if (!seen.empty() && seen.contains(core::fold_case(game_consists[i]))) continue;
+            consists.push_back(game_consists[i]);
+            consist_search.push_back(game_consist_search[i]);
+        }
+        consist = -1;
+        choose_consist(chosen);
+    }
+    void choose_consist(const std::string& name) {
+        for (std::size_t i = 0; i < consists.size() && !name.empty(); ++i)
+            if (core::fold_case(consists[i]) == core::fold_case(name)) {
+                consist = static_cast<int>(i);
+                return;
+            }
+    }
+    // A consist's name without the .con the game's own list remembers it with.
+    [[nodiscard]] static std::string con_name(std::string name) {
+        if (lower(name).ends_with(".con")) name.resize(name.size() - 4);
+        return name;
     }
 
     void scan() {
         routes.clear();
         route_names.clear();
         consists.clear();
+        consist_search.clear();
+        own_consists = 0;
+        game_consists.clear();
+        game_consist_search.clear();
         paths.clear();
         route = consist = path = -1;
         vfs.reset();
@@ -688,14 +739,13 @@ struct Launcher::State {
                 std::string name(entry.path.filename());
                 if (lower(name).ends_with(".con")) {
                     name.resize(name.size() - 4);
-                    if (seen.insert(core::fold_case(name)).second) consists.push_back(name);
+                    if (seen.insert(core::fold_case(name)).second) game_consists.push_back(name);
                 }
             }
         }
         const auto by_name = [](const std::string& a, const std::string& b) { return core::fold_case(a) < core::fold_case(b); };
-        std::sort(consists.begin(), consists.end(), by_name);
-        consist_search.clear();
-        for (const auto& name : consists) consist_search.push_back(viewer::search_form(name));
+        std::sort(game_consists.begin(), game_consists.end(), by_name);
+        for (const auto& name : game_consists) game_consist_search.push_back(viewer::search_form(name));
         const auto find = [](const std::vector<std::string>& list, const std::optional<std::string>& name) {
             if (!name) return -1;
             for (std::size_t i = 0; i < list.size(); ++i)
@@ -703,8 +753,8 @@ struct Launcher::State {
             return -1;
         };
         route = find(routes, remembered("launcher_route"));
-        consist = find(consists, remembered("launcher_consist"));
         load_paths();
+        choose_consist(con_name(remembered("launcher_consist").value_or("")));
         if (const auto wanted = remembered("launcher_path"); wanted && !wanted->empty()) {
             for (std::size_t i = 0; i < paths.size(); ++i)
                 if (lower(paths[i].file) == lower(*wanted)) path = static_cast<int>(i);
@@ -980,6 +1030,7 @@ struct Launcher::State {
     void draw_busy_popup();
 
     void load_paths() {
+        list_consists();
         load_situations();
         saves = scan_saves();
         save = -1;
@@ -1614,8 +1665,14 @@ void Launcher::State::draw_single(const float height) {
             ImGui::InputTextWithHint("##filter", tr("search"), filter.data(), filter.size());
             const auto wanted = viewer::search_form(filter.data());
             if (ImGui::BeginListBox("##consists", {-FLT_MIN, -FLT_MIN})) {
+                // The route's own under a heading of theirs, the game's after.
+                int heading = 0;
                 for (std::size_t i = 0; i < consists.size(); ++i) {
                     if (!wanted.empty() && i < consist_search.size() && consist_search[i].find(wanted) == std::string::npos) continue;
+                    if (const int part = i < own_consists ? 1 : 2; own_consists > 0 && part != heading) {
+                        ImGui::SeparatorText(part == 1 ? tr("Of this route") : tr("Of the game"));
+                        heading = part;
+                    }
                     if (ImGui::Selectable(consists[i].c_str(), consist == static_cast<int>(i))) consist = static_cast<int>(i);
                 }
                 ImGui::EndListBox();
@@ -3721,7 +3778,7 @@ void Launcher::show_tab(const std::string_view key) {
 std::string Launcher::summary() const {
     const auto& s = *state_;
     return "root " + utf8(s.root) + ": " + std::to_string(s.routes.size()) + " routes, " + std::to_string(s.consists.size()) +
-           " consists, " + std::to_string(s.paths.size()) + " paths of the chosen route; tab " + tab_keys[static_cast<int>(s.tab)] +
+           " consists" + (s.own_consists ? " (" + std::to_string(s.own_consists) + " of the route)" : "") + ", " + std::to_string(s.paths.size()) + " paths of the chosen route; tab " + tab_keys[static_cast<int>(s.tab)] +
            "; server " + s.address_text() + " as " + s.nick_text() + (s.status.empty() ? "" : " (" + s.status + ")");
 }
 

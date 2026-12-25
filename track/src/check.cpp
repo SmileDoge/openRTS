@@ -529,6 +529,7 @@ const char* track_issue_kind_key(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::hole: return "hole";
     case TrackIssueKind::track_objects: return "track_objects";
     case TrackIssueKind::train_path: return "train_path";
+    case TrackIssueKind::trains: return "trains";
     }
     return "joint";
 }
@@ -548,6 +549,7 @@ const char* track_issue_kind_name(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::hole: return "Terrain holes no model covers";
     case TrackIssueKind::track_objects: return "The objects on the track's notes";
     case TrackIssueKind::train_path: return "Train paths";
+    case TrackIssueKind::trains: return "Consists and cars";
     }
     return "";
 }

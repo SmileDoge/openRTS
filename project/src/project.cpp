@@ -59,6 +59,7 @@ fs::path source_file(const Project& project, const Source& source) {
                         : source.root == Root::scenes  ? project.scenes()
                         : source.root == Root::terrain ? project.terrain()
                         : source.root == Root::scatter ? project.scatter()
+                        : source.root == Root::trains  ? project.trains()
                                                        : project.root;
     return source.path.empty() ? folder : folder / from_utf8(source.path);
 }
@@ -70,6 +71,7 @@ std::string shown_name(const Source& source) {
     case Root::scenes: return in("Scenes");
     case Root::terrain: return in("Terrain");
     case Root::scatter: return in("Scatter");
+    case Root::trains: return in("Trains");
     case Root::project: return source.path;
     }
     return !source.path.empty() && source_named(source.path) == source ? source.path : in("Content");
@@ -80,7 +82,8 @@ Source source_named(const std::string_view shown) {
     for (auto& c : key)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     for (const auto& [root, folder] : {std::pair{Root::content, std::string_view("content")}, std::pair{Root::scenes, std::string_view("scenes")},
-                                       std::pair{Root::terrain, std::string_view("terrain")}, std::pair{Root::scatter, std::string_view("scatter")}}) {
+                                       std::pair{Root::terrain, std::string_view("terrain")}, std::pair{Root::scatter, std::string_view("scatter")},
+                                       std::pair{Root::trains, std::string_view("trains")}}) {
         if (key == folder) return {root, {}};
         if (key.starts_with(folder) && key[folder.size()] == '/') return {root, std::string(shown.substr(folder.size() + 1))};
     }

@@ -14,6 +14,7 @@
 #include <chrono>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -54,6 +55,9 @@ public:
     void set_installation(std::filesystem::path root) { installation_ = std::move(root); }
     [[nodiscard]] const std::filesystem::path& installation() const noexcept { return installation_; }
     void set_version(std::string version) { version_ = std::move(version); }
+    // The game's files as it shows them: the build looks for the consists'
+    // cars there (project::BuildOptions::game).
+    void set_game_files(std::function<std::shared_ptr<const core::Vfs>()> files) { game_files_ = std::move(files); }
 
     [[nodiscard]] const std::optional<project::Project>& project() const noexcept { return project_; }
     bool open(const std::filesystem::path& folder, std::string& error);
@@ -102,6 +106,8 @@ public:
     };
     [[nodiscard]] SourceView source(const std::string& relative) const;
     [[nodiscard]] std::optional<project::BuildReport> last_report() const;
+    // What the last build says of the project's Trains/ (nothing without one).
+    [[nodiscard]] project::BuiltTrains built_trains() const;
     // Grows with every build that ended; the files the last one knows to
     // have been moved outside the editor.
     [[nodiscard]] std::uint64_t builds() const noexcept { return builds_; }
@@ -134,9 +140,11 @@ public:
 
 private:
     void watch();
+    void watch_trains();
 
     std::filesystem::path installation_;
     std::string version_;
+    std::function<std::shared_ptr<const core::Vfs>()> game_files_;
     std::optional<project::Project> project_;
     std::jthread thread_;
     std::atomic<bool> running_{false}, cancel_{false}, converting_{false};
@@ -174,6 +182,10 @@ private:
     std::unique_ptr<core::detail::DirectoryWatcher> watcher_;
     // Terrain/'s (its tiles' descriptions and images).
     std::unique_ptr<core::detail::DirectoryWatcher> terrain_watcher_;
+    // Trains/'s (its consists, its cars' data): the folder may come later,
+    // with the first of them saved.
+    std::unique_ptr<core::detail::DirectoryWatcher> trains_watcher_;
+    std::chrono::steady_clock::time_point trains_looked_{};
     std::vector<project::Source> pending_; // a build asked while one ran
     bool all_pending_ = false;             // of every source
 

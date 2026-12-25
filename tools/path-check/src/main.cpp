@@ -157,6 +157,7 @@ int main(int argc, char** argv) {
     }
     if (!mounts.empty()) vfs.build_index();
     const auto route = *core::VirtualPath::parse("ROUTES/" + route_name);
+    assets::mount_route_trains(vfs, route);
     std::string error;
     auto network = simulation::TrackNetwork::load(vfs, route, &error);
     if (!network) {

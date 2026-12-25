@@ -143,7 +143,53 @@ std::optional<RouteManifestInfo> read_route_manifest(const core::Vfs& vfs, const
     const auto hash = parse_hex(text("hash"));
     if (!hash) return fail("no build hash");
     m.hash = *hash;
+    if (const auto* t = v.find("trains")) m.trains = t->is_boolean() && t->boolean;
     return m;
+}
+
+namespace {
+
+std::optional<core::VirtualPath> trains_folder(const core::Vfs& vfs, const core::VirtualPath& route) {
+    const auto manifest = read_route_manifest(vfs, route);
+    if (!manifest || !manifest->trains) return std::nullopt;
+    return route.resolve(std::string_view("Trains"));
+}
+
+// The files under `folder` with one of these ends (folded).
+std::vector<core::VirtualPath> files_with(const core::Vfs& vfs, const std::optional<core::VirtualPath>& folder, const std::initializer_list<std::string_view> ends) {
+    std::vector<core::VirtualPath> out, left;
+    if (folder) left.push_back(*folder);
+    while (!left.empty()) {
+        const auto here = std::move(left.back());
+        left.pop_back();
+        for (const auto& entry : vfs.list(here)) {
+            if (entry.directory) left.push_back(entry.path);
+            else if (std::any_of(ends.begin(), ends.end(), [&](const std::string_view end) { return entry.path.key().ends_with(end); })) out.push_back(entry.path);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<core::VirtualPath> route_consists(const core::Vfs& vfs, const core::VirtualPath& route) {
+    const auto trains = trains_folder(vfs, route);
+    if (!trains) return {};
+    auto out = files_with(vfs, trains->resolve(std::string_view("CONSISTS_RTS")), {".con"});
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return core::fold_case(a.filename()) < core::fold_case(b.filename()); });
+    return out;
+}
+
+RouteTrains mount_route_trains(core::Vfs& vfs, const core::VirtualPath& route) {
+    RouteTrains out;
+    const auto trains = trains_folder(vfs, route);
+    const auto game = core::VirtualPath::parse("TRAINS");
+    if (!trains || !game || !vfs.is_directory(*trains)) return out;
+    out.consists = route_consists(vfs, route).size();
+    out.cars = files_with(vfs, trains->resolve(std::string_view("TRAINSET")), {".wag.openrts", ".eng.openrts"}).size();
+    out.mount = vfs.mount_path(*trains, *game, true);
+    vfs.build_index();
+    return out;
 }
 
 struct RouteContent::Impl {

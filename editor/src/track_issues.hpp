@@ -5,7 +5,9 @@
 // the project's build would, part 6: track items put again or lost,
 // pieces left out) and the terrain's holes no model covers
 // (assets/terrain_holes.hpp), by kind; a click on one chooses its objects
-// and takes the camera there. The project's track limits are edited here
+// and takes the camera there. With them what the last build says of the
+// project's consists and cars (Trains/): a click opens the consist. The
+// project's track limits are edited here
 // (project.json5). The Track tools (track_tools.hpp) hold it.
 
 #include <openrts/assets/terrain_holes.hpp>
@@ -62,7 +64,10 @@ public:
     // The holes' search: none asked (or no route's files), under way, done.
     enum class HolesState : std::uint8_t { none, looking, done };
     [[nodiscard]] HolesState holes_state() const noexcept { return holes_state_; }
-    // The track's issues, the build's, then the holes'.
+    // What the last build says of the project's trains; `open`: one of them
+    // clicked (the host opens its consist).
+    void set_trains(std::vector<project::TrainProblem> problems, std::function<void(const project::TrainProblem&)> open);
+    // The track's issues, the build's, the holes', then the trains'.
     [[nodiscard]] std::vector<const track::TrackIssue*> issues() const;
     // The build it shows the notes of (the Track tools').
     void set_built(TrackBuilt* built) noexcept { built_cache_ = built; }
@@ -109,6 +114,10 @@ private:
     double build_ms_ = 0.0;
     bool built_once_ = false;
     void check_build();
+    // The trains' problems, and the lines they make in the list.
+    std::vector<project::TrainProblem> trains_;
+    std::vector<track::TrackIssue> train_lines_;
+    std::function<void(const project::TrainProblem&)> open_train_;
     // The limits as typed in the window.
     project::TrackLimits editing_;
     bool editing_active_ = false;
@@ -116,6 +125,7 @@ private:
 
     void take_holes();
     void limits_ui();
+    void track_summary();
 };
 
 } // namespace openrts::editor

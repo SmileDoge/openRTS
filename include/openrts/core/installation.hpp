@@ -42,6 +42,9 @@ void mount_installation(Vfs& vfs, const std::filesystem::path& root, const Insta
 // built while the launcher or the game ran): mounted as mount_installation
 // does, the index rebuilt when there were any. Returns how many.
 std::size_t mount_new_built_routes(Vfs& vfs, const std::filesystem::path& root);
+// The routes mounted from ROUTES_OPENRTS as they are now (built again
+// since; for a VFS that does not watch its files). True: some changed.
+bool reread_built_routes(Vfs& vfs, const std::filesystem::path& root);
 
 // The routes an installation offers, as the game's start menu finds them:
 // the ROUTES folders the VFS shows (on disk, in PACKS, in the mods of
