@@ -237,11 +237,7 @@ void TrackTools::turnout_ui() {
             }
             ImGui::EndDisabled();
         }
-    ui::wrapped_hint(tr("A turnout no ready piece is there for: the straight route, the diverging one by a straight to the switch's point, "
-                        "the switch curve, a straight to the frog's centre (worked out from the gauge: there the diverging track's rail "
-                        "crosses the straight's) and on past it. Saved as an own piece (Content/Track, no model: drawn as its paths); "
-                        "the build makes it a TrackShape of the route's own, its main route the straight. Mirroring a laid one is "
-                        "the piece's \"mirror image\"."));
+    ui::wrapped_hint(tr("Saved as an own piece (Content/Track), its main route the straight."));
     if (!turnout_note_.empty()) ui::wrapped_text(turnout_note_.c_str());
 }
 

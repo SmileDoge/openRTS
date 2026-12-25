@@ -93,7 +93,8 @@ std::string attachment_text(const track::TrackAttachment& a) {
     return json5::write(reflect::to_json5(a));
 }
 
-// What is wrong with a prefab, to be shown.
+} // namespace
+
 std::string prefab_words(const scene::PrefabProblem& problem) {
     const auto name = scene::prefab_shown(problem.prefab);
     switch (problem.kind) {
@@ -105,6 +106,8 @@ std::string prefab_words(const scene::PrefabProblem& problem) {
     }
     return {};
 }
+
+namespace {
 
 // What a step may not make of a prefab.
 bool past_limits(const scene::PrefabProblem& problem) {

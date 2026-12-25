@@ -1137,7 +1137,8 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         if (job.rule == Rule::prefab) {
             if (const auto objects = prefabs.get(job.source.path); !objects->problems.empty()) {
                 r.state.state = SourceState::State::failed;
-                r.state.message = scene::prefab_problem_text(objects->problems.front());
+                r.state.prefab = objects->problems.front();
+                r.state.message = scene::prefab_problem_text(*r.state.prefab);
             }
             return r;
         }
@@ -1291,7 +1292,8 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 const auto expanded = scene::expand_prefabs(*loaded.scene, [&](const std::string& path) { return prefabs.get(path); }, assets::world_registry());
                 if (!expanded.problems.empty()) {
                     r.state.state = SourceState::State::failed;
-                    r.state.message = scene::prefab_problem_text(expanded.problems.front());
+                    r.state.prefab = expanded.problems.front();
+                    r.state.message = scene::prefab_problem_text(*r.state.prefab);
                     return r;
                 }
                 if (const auto tile = assets::parse_tile_scene_name(utf8(job.file.filename()))) assets::link_prefab_parts(*loaded.scene, tile->first, tile->second);

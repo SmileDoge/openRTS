@@ -1322,17 +1322,12 @@ void TerrainTools::tiles_in_picture(const ImVec2 pos, const ImVec2 size, const b
 }
 
 void TerrainTools::add_ui() {
-    ui::wrapped_text(tr("Squares with no ground are drawn as a grid in the picture. Click one to make a tile of ground there, or drag over "
-                        "several."));
-    ui::wrapped_hint(tr("A new tile joins the ground beside it: an edge it shares takes the neighbour's heights point for point, and inside "
-                        "it runs smoothly from edge to edge."));
     if (double_row(tr("New tile's height, m"), "##terrain_new_height", new_tile_height, 1.0, "%.2f")) height_typed_ = true;
     if (ui::wrapped_button(tr("Take the ground's height in the middle of the view"))) {
         if (take_view_height()) height_typed_ = true;
         else tiles_result_ = tr("No ground in the middle of the view.");
     }
-    ui::wrapped_hint(tr("The new ground lies at this height where no ground is beside it; from a tile of ground beside it, it carries on "
-                        "smoothly from that tile's edge. A tile with no ground beside it is flat at this height; the grid is drawn at it too."));
+    ui::wrapped_hint(tr("Beside other ground a new tile carries on from its edge."));
     // Typed in (or taken): kept in the project once no field is being typed in.
     if (height_typed_ && !ImGui::IsAnyItemActive() && frame_.project) {
         height_typed_ = false;
@@ -1380,10 +1375,8 @@ void TerrainTools::new_ground_ui() {
         tiling_field_ = static_cast<float>(ground.tiling);
     }
     ImGui::Spacing();
-    ui::wrapped_text(tr("The ground for a new tile with no ground beside it"));
-    ui::wrapped_hint(tr("A new tile is covered with the ground of the tiles beside it: what covers most of the edges it shares with them. "
-                        "A tile with none beside it gets this ground, kept in the project (project.json5)."));
-    row_label(tr("A material of the route (.material.json5), or an MSTS texture of its TERRTEX folder (.ace)"));
+    ui::wrapped_text(tr("The cover of a tile with no ground beside it"));
+    row_label(tr("A material (.material.json5) or a TERRTEX texture (.ace)"));
     char text[512]{};
     std::snprintf(text, sizeof text, "%s", ground_field_.c_str());
     if (ImGui::InputText("##terrain_new_ground", text, sizeof text)) ground_field_ = text;
@@ -1425,8 +1418,7 @@ void TerrainTools::trash_ui() {
         ui::wrapped_hint(tr("Empty. A removed tile comes here when the project is saved, and can be put back from here."));
         return;
     }
-    ui::wrapped_hint(tr("Removed tiles saved away: their files lie in the project's Trash folder till deleted for good. A tile put back is in "
-                        "the project again as it was."));
+    ui::wrapped_hint(tr("They lie in the project's Trash folder till deleted for good."));
     std::optional<std::string> put_back, ask;
     const float row = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFrameHeightWithSpacing();
     const float height = (std::min)(static_cast<float>(items.size()), 5.0f) * row + ImGui::GetStyle().WindowPadding.y * 2.0f;
@@ -1470,8 +1462,7 @@ void TerrainTools::trash_ui() {
 }
 
 void TerrainTools::remove_ui() {
-    ui::wrapped_text(tr("Click a tile of ground in the picture to remove it: no ground is left there. Only a tile with no objects and no track "
-                        "on it can be removed."));
+    ui::wrapped_text(tr("Click a tile with no objects and no track on it to remove it."));
     if (hovered_tile_) {
         const auto [x, z] = *hovered_tile_;
         const auto why = why_kept(x, z, hovered_contents(*hovered_tile_));
@@ -1480,9 +1471,7 @@ void TerrainTools::remove_ui() {
     } else {
         ui::wrapped_text(tr("Point at a tile of ground in the picture."));
     }
-    ui::wrapped_hint(tr("Saving (Ctrl+S) takes the tile out of the project: its files (its own ground and its MSTS tile) go to the project's "
-                        "Trash folder, and after a build the route has no ground there. The tiles beside it keep their edges. Ctrl+Z brings "
-                        "it back, and so does \"Put back\" in the trash below, after a restart too."));
+    ui::wrapped_hint(tr("Ctrl+Z brings it back; after saving, the trash below."));
 }
 
 // Settings
@@ -1570,9 +1559,7 @@ void TerrainTools::brush_settings_ui() {
         const char* label = tr(brush_name(kind));
         if (i > 0) ui::same_line_for(label);
         const bool on = brush_.kind == kind;
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(label)) brush_.kind = kind;
-        if (on) ImGui::PopStyleColor();
+        if (ui::look::button(ui::look::Icon::none, label, {.selected = on})) brush_.kind = kind;
     }
     ImGui::Spacing();
     auto radius = static_cast<float>(brush_.radius);
@@ -1648,8 +1635,7 @@ void TerrainTools::brush_settings_ui() {
     case BrushKind::ramp: {
         auto width = static_cast<float>(brush_.ramp_width);
         if (float_row(tr("The ramp's top width"), "##terrain_ramp_width", width, 0.0f, 200.0f, tr("%.1f m"))) brush_.ramp_width = width;
-        ui::wrapped_hint(tr("Press where the ramp begins and let go where it ends: the ground between goes from one's height to the "
-                            "other's, its sides falling off over the radius."));
+        ui::wrapped_hint(tr("Press where the ramp begins, let go where it ends."));
         break;
     }
     case BrushKind::paint: {
@@ -1677,8 +1663,7 @@ void TerrainTools::brush_settings_ui() {
     }
     ImGui::Spacing();
     ui::wrapped_checkbox(tr("Keep objects on the ground"), &keep_objects);
-    ui::wrapped_hint(tr("Ctrl: the opposite (lower, rub out, fill); Shift: smooth; Esc while held: the stroke dropped; each stroke one "
-                        "step of the undo."));
+    ui::wrapped_hint(tr("Ctrl: the opposite; Shift: smooth; Esc: the stroke dropped."));
 }
 
 void TerrainTools::import_ui() {
@@ -1827,9 +1812,7 @@ void TerrainTools::draw_window() {
         const char* label = tr(mode_names[i]);
         if (i > 0) ui::same_line_for(label);
         const bool on = mode_ == mode;
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(label)) set_mode(mode);
-        if (on) ImGui::PopStyleColor();
+        if (ui::look::button(ui::look::Icon::none, label, {.selected = on})) set_mode(mode);
     }
     if (ui::wrapped_button(tr("Relief from a map..."))) open_geodata_map();
     ImGui::Separator();

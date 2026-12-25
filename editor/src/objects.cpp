@@ -620,7 +620,7 @@ void ObjectsEditor::object_menu(const SceneKey& scene_key, scene::Object* object
     if (object) {
         const ObjectKey key{scene_key, object->id()};
         if (ImGui::MenuItem(tr("Rename"), "F2")) begin_rename(key);
-        if (ImGui::MenuItem(tr("To it (F)"), "F")) focus();
+        if (ImGui::MenuItem(tr("To it"), "F")) focus();
     }
     if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D", false, any)) later([this](const auto& keys) { world_.duplicate(keys); });
     if (ImGui::MenuItem(tr("Delete"), "Delete", false, any)) later([this](const auto& keys) { world_.destroy(keys); });
@@ -1369,7 +1369,7 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
         if (world_.stepping()) return mcp::text_result("a gesture is under way in the editor: try again", true);
         world_.set_step_prefix("MCP: ");
         auto result = work();
-        if (world_.stepping()) world_.commit("edit");
+        if (world_.stepping()) world_.commit(tr("Change an object"));
         world_.set_step_prefix({});
         if (const auto why = world_.take_refusal(); !why.empty()) return mcp::text_result("not changed: " + why, true);
         return result;
@@ -1633,7 +1633,7 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                             world_.set_route_pose(*key, *pose);
                         }
                     }
-                    world_.commit("set");
+                    world_.commit(tr("Change an object"));
                     ObjectKey now = *key;
                     if (const auto it = world_.moved().find(now); it != world_.moved().end()) now = it->second;
                     return mcp::text_result((notes.empty() ? std::string() : notes + "\n") + json5::write(describe(now), {.strict = true}));

@@ -647,7 +647,9 @@ std::string TrackObjectTools::status() const {
                 : placing == TrackPlacing::catenary ? lines_.status()
                 : preview_line_.empty()             ? last_result_
                                                     : preview_line_;
-    std::replace(line.begin(), line.end(), '\n', ' ');
+    // Its lines on one: a full stop between two.
+    for (auto at = line.find('\n'); at != std::string::npos; at = line.find('\n', at))
+        line.replace(at, 1, at == 0 || std::ispunct(static_cast<unsigned char>(line[at - 1])) ? " " : ". ");
     return line;
 }
 
@@ -911,9 +913,7 @@ void TrackObjectTools::draw_window() {
     sideways = std::clamp(sideways, 0.0, 50.0);
     reach = std::clamp(reach, 1.0, 200.0);
     step = std::clamp(step, 0.0, 100.0);
-    ui::wrapped_hint(tr("A click on the track places the chosen object on the cursor's side, for the trains that see it on that side (Tab "
-                        "changes which); a click on an object's mark takes it, a drag moves it along the track. The World keeps the "
-                        "objects on their track when the track is edited."));
+    ui::wrapped_hint(tr("A click on the track places it, a click on a mark chooses, a drag moves."));
     if (placing == TrackPlacing::speed_post || placing == TrackPlacing::chainage) speed_post_window();
     else if (placing == TrackPlacing::platform || placing == TrackPlacing::siding) span_window();
     else if (placing == TrackPlacing::level_crossing) crossing_window();
@@ -945,8 +945,7 @@ void TrackObjectTools::draw_window() {
     ImGui::BeginDisabled(checking());
     if (ImGui::Button(checking() ? tr("Checking the signals...") : tr("Check the signals"))) start_check();
     ImGui::EndDisabled();
-    ui::wrapped_hint(tr("Builds the game's signals over the track as the build would build it and lists the heads not on the track and "
-                        "the types sigcfg.dat does not know."));
+    ui::wrapped_hint(tr("Lists the heads not on the track and the types sigcfg.dat does not know."));
     if (check_.done) {
         if (!check_.error.empty()) {
             ui::wrapped_text(trf("The check failed: %s", check_.error.c_str()).c_str());

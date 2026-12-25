@@ -613,7 +613,7 @@ void Inspector::draw_properties(const InspectorWorld& world) {
                 ImGui::TextUnformatted(tr("Collision"));
                 ImGui::TableSetColumnIndex(1);
                 bool collides = world.trains->object_collides(instance->world_tile_x, instance->world_tile_z, instance->uid);
-                if (ui::wrapped_checkbox(tr("on: the engineer on foot and a sliding car stop at it (off: through it, till the game is closed)"), &collides))
+                if (ui::wrapped_checkbox(tr("a walker and a sliding car stop at it"), &collides))
                     world.trains->set_object_collides(instance->world_tile_x, instance->world_tile_z, instance->uid, collides);
             }
         } else if (selection_.kind == Selection::Kind::car && world.trains) {
@@ -627,10 +627,8 @@ void Inspector::draw_properties(const InspectorWorld& world) {
                 row(tr("Train, car"), text);
                 row(tr("Kind"), car.engine ? tr("locomotive (.eng)") : tr("car (.wag)"));
                 row(tr("File"), car.file);
-                std::snprintf(text, sizeof text, "%.1f t", car.mass / 1000.0f);
-                row(tr("Mass"), text);
-                std::snprintf(text, sizeof text, "%.2f x %.2f x %.2f m", car.width, car.height, car.length);
-                row(tr("Size (W x H x L)"), text);
+                row(tr("Mass"), trf("%.1f t", car.mass / 1000.0f));
+                row(tr("Size (W x H x L)"), trf("%.2f x %.2f x %.2f m", car.width, car.height, car.length));
                 if (!car.library.empty()) row(tr("DLL"), car.library);
             }
         }
@@ -645,13 +643,12 @@ void Inspector::draw_properties(const InspectorWorld& world) {
         }
         if (model) {
             const auto b = model->bounds();
-            std::snprintf(text, sizeof text, "%.2f x %.2f x %.2f m", b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
-            row(tr("Box (X x Y x Z)"), text);
+            row(tr("Box (X x Y x Z)"), trf("%.2f x %.2f x %.2f m", b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z));
             std::string levels = std::to_string((std::max)(model->level_distances().size(), std::size_t{1}));
             if (!model->level_distances().empty()) {
                 levels += ":";
                 for (const auto distance : model->level_distances()) levels += " " + std::to_string(static_cast<int>(distance));
-                levels += " m";
+                levels += std::string(" ") + tr("m");
             }
             row(tr("Distance levels"), levels);
         } else {
@@ -685,8 +682,8 @@ void Inspector::draw_materials(const InspectorWorld& world, const core::VirtualP
         dirty_ = look_dirty_ = true;
         apply_edit(world, shape);
     }
-    ImGui::TextDisabled("%s", tr("Off: the day's textures at night too, for a shape whose night ones look lit up (only this shape, kept in a mod)."));
-    ImGui::TextWrapped("%s", tr("FullBright materials ignore the sun and the lamps; ticked, one is lit as an ordinary material (only this shape, kept in a mod)."));
+    ImGui::TextDisabled("%s", tr("Off: the day's textures at night too."));
+    ImGui::TextWrapped("%s", tr("FullBright shines by itself; ticked, it is lit as an ordinary material."));
     // The parts (primitive states) with the same texture, shader and light
     // are one row with their count: a shape of a hundred animated pieces
     // (Novokuznetsk's mdd_ScBB1.s, 301 parts of 4 textures) read as 301
@@ -795,9 +792,7 @@ void Inspector::draw_pbr_material(const InspectorWorld& world, const core::Virtu
         ImGui::TextDisabled("%s", tr("The shape is not loaded."));
         return;
     }
-    ImGui::TextWrapped("%s", tr("A part's material for the physically based light: RTS's, then the texture's file (beside it, <texture>.material.json5), "
-                                "then the shape's (<shape>.material.json5). The numbers here are written to the shape's file in the mod "
-                                "(docs/pbr-materials.md)."));
+    ImGui::TextWrapped("%s", tr("The numbers are written to the shape's file in the mod."));
     for (const auto& message : model->material_messages()) ImGui::TextColored({1.0f, 0.75f, 0.3f, 1.0f}, "%s", message.c_str());
     auto& file = material_file(world, shape);
     const auto& primitives = model->primitives();

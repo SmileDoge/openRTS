@@ -109,6 +109,7 @@ private:
         std::string path;
         bool folder = false;
         bool open = false, begin = false;
+        bool mark_name = false; // the name marked in the field as it opens
         std::string text;   // the new name typed
         std::string asked;  // what was asked to be worked out
         double typed_at = 0.0;

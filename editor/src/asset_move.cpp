@@ -85,10 +85,24 @@ bool same_change(const project::MovePlan& a, const project::MovePlan& b) {
 }
 
 // A text of any length typed (an ImGui field needs a buffer of its own).
-bool text_field(const char* id, std::string& text) {
+// A path's field. `name_chosen`: the name alone (no folders, no ending) is
+// marked once the field has the keys, so typing gives a new name.
+bool path_field(const char* id, std::string& text, bool& name_chosen) {
     static std::array<char, 1024> buffer;
     std::snprintf(buffer.data(), buffer.size(), "%s", text.c_str());
-    if (!ImGui::InputText(id, buffer.data(), buffer.size())) return false;
+    const auto mark = [](ImGuiInputTextCallbackData* data) {
+        auto& wanted = *static_cast<bool*>(data->UserData);
+        if (!wanted) return 0;
+        wanted = false;
+        const std::string_view path(data->Buf, static_cast<std::size_t>(data->BufTextLen));
+        const auto slash = path.rfind('/');
+        const auto from = slash == std::string_view::npos ? std::size_t{0} : slash + 1;
+        const auto dot = path.find('.', from + 1);
+        data->SelectionStart = static_cast<int>(from);
+        data->SelectionEnd = data->CursorPos = static_cast<int>(dot == std::string_view::npos ? path.size() : dot);
+        return 0;
+    };
+    if (!ImGui::InputText(id, buffer.data(), buffer.size(), ImGuiInputTextFlags_CallbackAlways, mark, &name_chosen)) return false;
     text = buffer.data();
     return true;
 }
@@ -412,7 +426,7 @@ bool AssetMoves::take_back(Step& step) {
 // ---- The dialog -------------------------------------------------------------
 
 void AssetMoves::ask(const std::string& path, const bool folder) {
-    dialog_ = {.path = path, .folder = folder, .open = true, .begin = true, .text = path};
+    dialog_ = {.path = path, .folder = folder, .open = true, .begin = true, .mark_name = true, .text = path};
 }
 
 namespace {
@@ -510,7 +524,7 @@ void AssetMoves::draw() {
     ImGui::TextUnformatted(d.folder ? tr("Its new path in Content") : tr("Its new path in Content, with the name"));
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    if (text_field("##move_to", d.text)) {
+    if (path_field("##move_to", d.text, d.mark_name)) {
         d.typed_at = seconds_now();
         d.error.clear();
     }

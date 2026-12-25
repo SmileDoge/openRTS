@@ -224,11 +224,7 @@ void TrackObjectTools::span_window() {
         if (double_row(tr("Passengers waiting"), "##span_passengers", passengers, 1.0, 10.0, "%.0f"))
             spec.passengers = static_cast<std::uint32_t>(std::clamp(passengers, 0.0, 10000.0));
     }
-    ui::wrapped_hint(placing == TrackPlacing::siding
-                         ? tr("A click on the track places its first end; it runs the given metres the way the trains that see it on their "
-                              "chosen side run (F turns it round). The build writes its two ends as the route's SidingItems, on one track node.")
-                         : tr("A click on the track places its first end; it runs the given metres the way the trains that see it on their "
-                              "chosen side run (F turns it round). The build writes its two ends as the route's PlatformItems, on one track node."));
+    ui::wrapped_hint(tr("A click on the track places its first end; F turns it round."));
 }
 
 void TrackObjectTools::span_chosen_ui(const ObjectKey& key, scene::Object& object) {
@@ -261,8 +257,8 @@ void TrackObjectTools::span_chosen_ui(const ObjectKey& key, scene::Object& objec
     const auto number = [](const std::optional<std::uint32_t>& n) { return n ? std::to_string(*n) : std::string(tr("(the build gives one)")); };
     ui::wrapped_text(trf("Its ends' items: %s (first), %s (last)", number(first).c_str(), number(last).c_str()).c_str());
     if (platform ? platform->kept : siding->kept)
-        ui::wrapped_hint(tr("Kept as the route's TDB has it: the converter could not put it on the scene's track (or its ends were not one pair)."));
-    ui::wrapped_hint(tr("Drag it along the track; Tab and F turn it round with its trains; its last end stays on the first end's track node."));
+        ui::wrapped_hint(tr("Kept as the route's TDB has it: it could not be put on the track."));
+    ui::wrapped_hint(tr("A drag moves it along the track, Tab and F turn it round."));
 }
 
 // Level crossings
@@ -356,7 +352,7 @@ void TrackObjectTools::crossing_window() {
     ImGui::SeparatorText(tr("New level crossings"));
     ui::wrapped_text(tr("The model (the track scene's level crossings; a new one copies their timing):"));
     if (templates.empty()) {
-        ui::wrapped_hint(tr("The track scene has no level crossings to copy: convert the route's (they come with its track) or take any model below."));
+        ui::wrapped_hint(tr("No level crossings to copy: take any model below."));
     } else if (ImGui::BeginChild("##crossing_models", {0.0f, 110.0f}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         for (const auto& t : templates)
             if (ImGui::Selectable(trf("%s: %zu", file_name(t.model).c_str(), t.count).c_str(), lower(t.model) == lower(crossing_model))) crossing_model = t.model;
@@ -377,8 +373,7 @@ void TrackObjectTools::crossing_window() {
     ui::wrapped_text(crossing_model.empty() ? tr("No model chosen.") : trf("Chosen: %s", crossing_model.c_str()).c_str());
     double_row(tr("Its items also on the tracks within, m (0: its own track alone)"), "##crossing_abreast", crossing_abreast, 1.0, 5.0, "%.1f");
     crossing_abreast = std::clamp(crossing_abreast, 0.0, 50.0);
-    ui::wrapped_hint(tr("A click on the track places it there, an item on that track and on each track within the given metres (the trains "
-                        "on them close it). Its road items (the road database's) are not made: road traffic does not stop at a new one."));
+    ui::wrapped_hint(tr("A click on the track places it. Road traffic does not stop at it."));
 }
 
 void TrackObjectTools::crossing_chosen_ui(const ObjectKey& key, scene::Object& object) {

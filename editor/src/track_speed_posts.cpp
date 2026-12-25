@@ -495,7 +495,7 @@ void TrackObjectTools::speed_post_window() {
     ImGui::SeparatorText(placing == TrackPlacing::speed_post ? tr("New speed posts") : tr("New kilometre post generators"));
     ui::wrapped_text(tr("The model (the track scene's speed posts; a new one copies their plates and digits):"));
     if (templates.empty()) {
-        ui::wrapped_hint(tr("The track scene has no speed posts to copy: convert the route's (they come with its track) first."));
+        ui::wrapped_hint(tr("No speed posts to copy: convert the route's first."));
     } else if (ImGui::BeginChild("##speed_post_models", {0.0f, 130.0f}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
         for (const auto& t : templates) {
             const std::string line = trf("%s: %zu (limits %zu, ends %zu, warnings %zu, kilometre posts %zu)", file_name(t.model).c_str(), t.count, t.kinds[0],
@@ -532,8 +532,7 @@ void TrackObjectTools::speed_post_window() {
         }
         double_row(tr("Its items also on the tracks within, m (0: its own track alone)"), "##post_abreast", post.abreast, 1.0, 5.0, "%.1f");
         post.abreast = std::clamp(post.abreast, 0.0, 50.0);
-        ui::wrapped_hint(tr("A click on the track places it for the trains that see it on their chosen side; the build numbers its items and "
-                            "works out its angle from the way it faces."));
+        ui::wrapped_hint(tr("A click on the track places it for the trains of the chosen side."));
         return;
     }
     // A generator.
@@ -554,15 +553,12 @@ void TrackObjectTools::speed_post_window() {
     model_field("##chain_picket_model", tr("a model's file in the route"), picket_model);
     if (picket_model.empty()) {
         const auto fallback = default_picket_model();
-        ui::wrapped_hint(fallback.empty() ? tr("Empty: the track scene has no speed post model with plates, so no pickets; the Problems list "
-                                               "says so until one is chosen.")
+        ui::wrapped_hint(fallback.empty() ? tr("Empty: no model with plates, so no pickets.")
                                           : trf("Empty: %s, the track scene's most used post model with plates (numbered pickets).",
                                                 fallback.c_str())
                                                 .c_str());
     }
-    ui::wrapped_hint(tr("A click on the track places the generator: the kilometres grow the way the trains that see it on their chosen side "
-                        "run; from there along the track (through switches the straighter way) a picket every so many metres of the "
-                        "chainage and a kilometre post (a speed post with no limit, its number the kilometres) on each whole step."));
+    ui::wrapped_hint(tr("A click on the track places it: the kilometres grow the way its trains run."));
 }
 
 void TrackObjectTools::speed_post_chosen_ui(const ObjectKey& key, scene::Object& object) {
@@ -714,9 +710,7 @@ void TrackObjectTools::chainage_chosen_ui(const ObjectKey& key, scene::Object& o
         last_result_ = trf("Deleted %zu.", result.removed);
         return;
     }
-    ui::wrapped_hint(tr("Dragged along the track, turned round or put on the other side, it makes them again in the same step (a drag: once "
-                        "it ends); moved another way, \"Make them again\" does. A post or picket it made is deleted with the next making, an "
-                        "edit of it with it."));
+    ui::wrapped_hint(tr("Moved along the track, it makes its posts again; their edits are lost."));
 }
 
 // MCP

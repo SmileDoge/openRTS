@@ -8,6 +8,7 @@
 #include <openrts/track/model.hpp>
 #include <openrts/track/placements.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -1238,9 +1239,7 @@ void TrackAids::ui() {
         if (!first) ui::same_line_for(label);
         first = false;
         const bool on = aid_ == which;
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(label)) arm(on ? TrackAid::none : which);
-        if (on) ImGui::PopStyleColor();
+        if (ui::look::button(ui::look::Icon::none, label, {.selected = on})) arm(on ? TrackAid::none : which);
     }
     ImGui::EndDisabled();
     if (aid_ == TrackAid::none) return;
@@ -1267,9 +1266,7 @@ void TrackAids::ui() {
         for (int i = 0; i < 2; ++i) {
             if (i > 0) ui::same_line_for(sides[i]);
             const bool on = beside_settings.left == (i == 0);
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::Button(sides[i])) beside_settings.left = i == 0;
-            if (on) ImGui::PopStyleColor();
+            if (ui::look::button(ui::look::Icon::none, sides[i], {.selected = on})) beside_settings.left = i == 0;
         }
         if (!beside_start_) ui::wrapped_hint(tr("Click the start on the track."));
         else if (!beside_end_) ui::wrapped_hint(tr("Click the end on the track."));

@@ -668,15 +668,14 @@ void window_checks(const fs::path& work) {
     };
     e.moves.ask("SHAPES/Old/barn.s", false);
     frame(4);
-    key(ImGuiKey_A, true);
-    io.AddInputCharactersUTF8("SHAPES/Old/shed.s");
+    io.AddInputCharactersUTF8("shed"); // the name is marked, its folder and ending stay
     for (int i = 0; i < 1000 && !shows("Files that go: 1"); ++i) {
         frame();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     key(ImGuiKey_Enter);
     frame(6);
-    check(!fs::exists(new_file) && fs::exists(new_file.parent_path() / "shed.s") && text.empty(), "Enter moves it: " + text);
+    check(!fs::exists(new_file) && fs::exists(new_file.parent_path() / "shed.s") && text.empty(), "the name typed over, Enter moves it: " + text);
     e.settle();
     e.work.close();
 }

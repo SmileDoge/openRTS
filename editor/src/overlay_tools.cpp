@@ -488,7 +488,7 @@ void OverlayTools::draw_window() {
         ImGui::End();
         return;
     }
-    ui::wrapped_hint(tr("Pictures over the ground in the Edit picture, the editor's only: never built into the route or a pack."));
+    ui::wrapped_hint(tr("Pictures over the ground, seen in the editor only."));
     if (!frame_.shown) ui::wrapped_hint(tr("Hidden: Show > Map overlays shows them."));
     if (overlays_.empty()) ui::wrapped_text(tr("No overlays yet."));
     bool changed = false;
@@ -565,8 +565,7 @@ void OverlayTools::draw_window() {
                              s.fetched, s.revalidated, s.failed)
                              .c_str());
         if (!s.last_error.empty()) ui::wrapped_hint(trf("Last failure: %s", s.last_error.c_str()).c_str());
-        ui::wrapped_hint(trf("Only the tiles the view shows are loaded, none ahead; each is kept as long as the server says, else 7 days, "
-                             "in %s.",
+        ui::wrapped_hint(trf("Only the tiles in view are loaded; kept in %s.",
                              utf8(cache_->folder()).c_str())
                              .c_str());
         if (std::any_of(overlays_.begin(), overlays_.end(), [](const Overlay& o) { return o.kind == OverlayKind::tiles && osm_server(o.url); }))

@@ -6,6 +6,7 @@
 
 #include <openrts/route_convert/route_convert.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/editor/world.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
@@ -50,6 +51,14 @@ std::string lower(std::string s) {
 
 // What an importer says of a file, in the interface's language.
 std::string words(const assets::ImportMessage& note) { return assets::fill_import_text(tr(assets::import_text(note.text)), note.values); }
+
+// The build's plain messages, which any source may have.
+std::string words(const std::string& message) {
+    constexpr std::string_view unwritten = ": cannot be written", track = "the track: ";
+    if (message.ends_with(unwritten)) return trf("%s: cannot be written", message.substr(0, message.size() - unwritten.size()).c_str());
+    if (message.starts_with(track)) return trf("the track: %s", tr(message.c_str() + track.size()));
+    return tr(message.c_str());
+}
 
 // Files to copy: (its path, the path relative to the folder it goes to).
 using Copies = std::vector<std::pair<fs::path, fs::path>>;
@@ -645,7 +654,8 @@ ProjectWork::SourceView ProjectWork::source(const std::string& relative) const {
         view.state = it->second.state;
         view.message = it->second.message;
         for (const auto& note : it->second.notes) view.words += (view.words.empty() ? "" : "; ") + words(note);
-        if (view.words.empty()) view.words = view.message;
+        if (it->second.prefab) view.words = prefab_words(*it->second.prefab);
+        if (view.words.empty()) view.words = words(view.message);
     }
     view.stale = stale_.contains(source);
     return view;

@@ -61,6 +61,7 @@
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
 #include <openrts/project/project.hpp>
+#include <openrts/scene/prefab.hpp>
 #include <openrts/track/build.hpp>
 #include <openrts/track/library.hpp>
 
@@ -158,6 +159,8 @@ struct SourceState {
     // The same of a model, for the interface's language (empty: only
     // `message` says it).
     std::vector<assets::ImportMessage> notes;
+    // The same of a prefab, or of a scene with a copy of one.
+    std::optional<scene::PrefabProblem> prefab;
     std::vector<std::string> outputs;
 };
 

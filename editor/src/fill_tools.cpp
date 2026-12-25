@@ -186,12 +186,10 @@ bool choice_buttons(const char* const* labels, const int count, int& chosen) {
     for (int i = 0; i < count; ++i) {
         const bool on = chosen == i;
         if (i > 0) ui::same_line_for(labels[i]);
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(labels[i]) && !on) {
+        if (ui::look::button(ui::look::Icon::none, labels[i], {.selected = on}) && !on) {
             chosen = i;
             changed = true;
         }
-        if (on) ImGui::PopStyleColor();
     }
     return changed;
 }
@@ -810,9 +808,7 @@ void FillTools::brush_ui() {
     for (int i = 0; i < 2; ++i) {
         const bool on = brush_.erase == (i == 1);
         if (i > 0) ui::same_line_for(erase);
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(i == 0 ? plant : erase)) brush_.erase = i == 1;
-        if (on) ImGui::PopStyleColor();
+        if (ui::look::button(ui::look::Icon::none, i == 0 ? plant : erase, {.selected = on})) brush_.erase = i == 1;
     }
     float_row(tr("Radius ([ and ] in the picture)"), "##fill_radius", brush_.radius, static_cast<float>(scatter_least_radius),
               static_cast<float>(scatter_most_radius), tr("%.1f m"), true);

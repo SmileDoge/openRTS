@@ -108,6 +108,9 @@ struct LampSource {
     std::vector<formats::ShapeLight> lights;
 };
 
+// What is wrong with a prefab, in the interface's language.
+[[nodiscard]] std::string prefab_words(const scene::PrefabProblem& problem);
+
 class World {
 public:
     World();

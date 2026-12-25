@@ -312,6 +312,8 @@ bool edit_value(const reflect::ValueType& type, std::span<void* const> addresses
             const glm::quat q(static_cast<float>(v[3]), static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
             const glm::vec3 shown = glm::degrees(glm::eulerAngles(q));
             double turn[3] = {shown.x, shown.y, shown.z};
+            for (auto& angle : turn)
+                if (std::abs(angle) < 0.005) angle = 0.0; // no "-0.00"
             // Each axis behind its letter and colour (X Y Z), as the gizmo draws them.
             if (axes_row(turn, 3, 0.25f, is_mixed ? mixed : "%.2f°")) {
                 const glm::vec3 angles{static_cast<float>(turn[0]), static_cast<float>(turn[1]), static_cast<float>(turn[2])};

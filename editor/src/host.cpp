@@ -41,6 +41,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <span>
 #include <sstream>
 
 namespace openrts::editor {
@@ -1483,6 +1484,11 @@ struct Host::Impl {
             if (ImGui::MenuItem(tr("Close the project"), nullptr, false, project.project().has_value())) close_project();
             if (ImGui::MenuItem(tr("Convert an RTS route..."), nullptr, false, !project.building() && !project.converting())) convert_open = true;
             ImGui::Separator();
+            const auto unsaved = objects.world().unsaved().size() + objects.world().unsaved_models().size() + terrain.unsaved() + fill.unsaved();
+            if (ImGui::MenuItem(unsaved ? trf("Save (%zu changed)", unsaved).c_str() : tr("Save"), "Ctrl+S", false, unsaved > 0)) {
+                std::string error;
+                objects.save(error);
+            }
             if (ImGui::MenuItem(tr("Import..."), nullptr, false, project.project().has_value())) from_disk.choose_files();
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Save the windows' layout"))) ImGui::SaveIniSettingsToDisk(layout_text.c_str());
@@ -1498,11 +1504,6 @@ struct Host::Impl {
                 const std::string redo_label = undo.can_redo() ? trf("Redo: %s", undo.redo_name().c_str()) : std::string(tr("Redo"));
                 if (ImGui::MenuItem(undo_label.c_str(), "Ctrl+Z", false, undo.can_undo() && !world.stepping())) undo.undo();
                 if (ImGui::MenuItem(redo_label.c_str(), "Ctrl+Y", false, undo.can_redo() && !world.stepping())) undo.redo();
-                const auto unsaved = world.unsaved().size() + world.unsaved_models().size() + terrain.unsaved() + fill.unsaved();
-                if (ImGui::MenuItem(unsaved ? trf("Save the scenes (%zu changed)", unsaved).c_str() : tr("Save the scenes"), "Ctrl+S", false, unsaved > 0)) {
-                    std::string error;
-                    objects.save(error);
-                }
             }
             ImGui::Separator();
             if (objects.active()) {
@@ -1637,7 +1638,7 @@ struct Host::Impl {
             const look::ButtonLook how{.quiet = true,
                                        .enabled = !frame.session && !open_after_build && project.project().has_value(),
                                        .tone = look::Tone::warn};
-            if (item(Icon::refresh, open_after_build ? tr("New track: building...") : tr("New track: save, build, reopen"), how, group_build)) {
+            if (item(Icon::refresh, open_after_build ? tr("Track: building...") : tr("Update the track"), how, group_build)) {
                 std::string error;
                 if (objects.save(error)) {
                     project.build();
@@ -2512,7 +2513,7 @@ struct Host::Impl {
             const std::string id = new_id;
             const auto folder = std::filesystem::path(std::u8string(new_folder, new_folder + std::strlen(new_folder))) / std::filesystem::path(std::u8string(id.begin(), id.end()));
             project_place(folder);
-            if (!id.empty() && !project::valid_route_id(id)) look::note(look::Icon::error, tr("the id is not a valid folder name"), look::Tone::bad);
+            if (!id.empty() && !project::valid_route_id(id)) look::note(look::Icon::error, tr("id: Latin letters, digits, _ - ."), look::Tone::bad);
             if (!project_error.empty()) look::note(look::Icon::error, project_error.c_str(), look::Tone::bad);
             switch (look::dialog_buttons(tr("Make"), tr("Cancel"), project::valid_route_id(id))) {
             case look::DialogChoice::ok:
@@ -2568,7 +2569,7 @@ struct Host::Impl {
             const auto folder = std::filesystem::path(std::u8string(convert_folder, convert_folder + std::strlen(convert_folder)))
                                 / std::filesystem::path(std::u8string(id.begin(), id.end()));
             project_place(folder);
-            if (!id.empty() && !project::valid_route_id(id)) look::note(look::Icon::error, tr("the id is not a valid folder name"), look::Tone::bad);
+            if (!id.empty() && !project::valid_route_id(id)) look::note(look::Icon::error, tr("id: Latin letters, digits, _ - ."), look::Tone::bad);
             const bool ready = convert_route >= 0 && project::valid_route_id(id);
             switch (look::dialog_buttons(tr("Convert"), tr("Cancel"), ready)) {
             case look::DialogChoice::ok:
@@ -2781,9 +2782,7 @@ struct Host::Impl {
             ImGui::End();
             return;
         }
-        ImGui::TextWrapped("%s", tr("An AI client (Claude Code and others) works the editor through the Model Context Protocol: it sees the "
-                                    "state, the log and the view, moves the camera, plays and stops. Only this computer can reach it, and "
-                                    "only with the token."));
+        ImGui::TextWrapped("%s", tr("An AI client works the editor through it; only from this computer, only with the token."));
         bool changed = false;
         if (ImGui::Checkbox(tr("The server is on"), &mcp.enabled)) changed = true;
         ImGui::SetNextItemWidth(120.0f);
@@ -2820,21 +2819,64 @@ struct Host::Impl {
     }
 
     void help_panel() {
-        ImGui::SetNextWindowSize({620.0f, 380.0f}, ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin(tr("The editor's keys and mouse###editor_help"), &help_open)) {
+        if (!ImGui::Begin(tr("The editor's keys and mouse###editor_help"), &help_open, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::End();
             return;
         }
-        const char* lines[] = {
-            "Edit: the right button held turns the view, W A S D fly, Q E down and up, Shift faster",
-            "Edit: the wheel sets the camera's speed; Alt and the left button orbit; the middle button moves the view sideways",
-            "Edit: a click in the world chooses an object (the hierarchy and the inspector show it); F flies to it",
-            "Edit: Q W E R choose the tool (select, move, rotate, scale: objects move from stage 3)",
-            "Ctrl+P: play / stop; Ctrl+Shift+P: play from here; Shift+Space: the game over the whole window",
-            "Play: the game's own keys while its panel has the keyboard (click the picture)",
-            "Stop puts the trains, the clock and the scenario back as they were at Play",
+        struct Row {
+            const char* key; // nullptr: a part's title
+            const char* what;
         };
-        for (const char* line : lines) ImGui::BulletText("%s", tr(line));
+        static constexpr Row left[] = {
+            {nullptr, "Camera"},
+            {"right button", "turns the view"},
+            {"W A S D Q E", "fly, the right button held"},
+            {"Shift", "faster"},
+            {"wheel", "the camera's speed"},
+            {"Alt + left button", "orbits"},
+            {"middle button", "moves the view sideways"},
+            {"F", "to the chosen object"},
+            {nullptr, "Tools"},
+            {"Q W E R", "select, move, rotate, scale"},
+            {"T Y U I", "ground, track, track objects, fill"},
+            {"[ ]", "the brush's radius"},
+            {"Enter", "the line drawn is laid"},
+            {"Esc", "a step back"},
+        };
+        static constexpr Row right[] = {
+            {nullptr, "Objects"},
+            {"Ctrl+Z, Ctrl+Y", "undo, redo"},
+            {"Ctrl+S", "save"},
+            {"Ctrl+C, Ctrl+V", "copy, paste"},
+            {"Ctrl+D", "duplicate"},
+            {"Ctrl+G", "group"},
+            {"Ctrl+A", "all of the same scene"},
+            {"Ctrl+H, Ctrl+L", "hide, lock"},
+            {"F2", "rename"},
+            {"Del", "delete"},
+            {nullptr, "Game"},
+            {"Ctrl+B", "build the route"},
+            {"Ctrl+P", "play, stop"},
+            {"Ctrl+Shift+P", "play from here"},
+            {"Shift+Space", "the whole window"},
+        };
+        if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_None, {look::px(720.0f), 0.0f})) {
+            for (const auto rows : {std::span<const Row>(left), std::span<const Row>(right)}) {
+                ImGui::TableNextColumn();
+                const float at = ImGui::GetCursorPosX() + look::px(140.0f);
+                for (const auto& row : rows) {
+                    if (!row.key) {
+                        look::section(tr(row.what));
+                        continue;
+                    }
+                    look::key_cap(tr(row.key));
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(at);
+                    ImGui::TextUnformatted(tr(row.what));
+                }
+            }
+            ImGui::EndTable();
+        }
         ImGui::End();
     }
 

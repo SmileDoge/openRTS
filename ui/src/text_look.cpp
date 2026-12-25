@@ -18,8 +18,9 @@ constexpr TextPair texts[] = {
     {"Interface scale", "Масштаб интерфейса"},
     {"As the system's (%d %%)", "Как в системе (%d %%)"},
     // The toolbar.
-    {"New track: save, build, reopen", "Новый путь: сохранить, собрать, открыть заново"},
-    {"New track: building...", "Новый путь: сборка..."},
+    {"Update the track", "Обновить путь"},
+    {"%.2f x %.2f x %.2f m", "%.2f x %.2f x %.2f м"},
+    {"Track: building...", "Путь: сборка..."},
     {"Snapping##snap", "Привязка##snap"},
     {"Steps##snap_menu", "Шаги##snap_menu"},
     {"View##view_menu", "Вид##view_menu"},

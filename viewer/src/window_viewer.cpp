@@ -1711,8 +1711,9 @@ private:
         ImGui::TextUnformatted(tr(scene.title().data()));
         ImGui::Text(tr("FPS %.0f  |  %.2f ms avg, %.2f ms worst"), panel.stats.fps(), panel.stats.average_ms(),
                     panel.stats.worst_ms());
-        ImGui::SameLine();
-        if (ImGui::SmallButton(panel.fps_counter ? tr("FPS on screen: on") : tr("FPS on screen: off"))) {
+        const char* fps_shown = panel.fps_counter ? tr("FPS on screen: on") : tr("FPS on screen: off");
+        ui::same_line_if_fits(ImGui::CalcTextSize(fps_shown).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+        if (ImGui::SmallButton(fps_shown)) {
             panel.fps_counter = !panel.fps_counter;
             remember("fps_counter", panel.fps_counter ? "1" : "0");
         }

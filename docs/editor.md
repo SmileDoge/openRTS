@@ -384,7 +384,7 @@ took one click takes two; the keys, the commands and MCP's names stay.
   (`Host::Impl::let_go`), not only when the window closes: File > New,
   Open, Recent projects and Close the project, a converted route's
   project opening by itself, and the editor starting again on the
-  project's route ("New rails: save, build, open again" too, when
+  project's route ("Update the track" too, when
   something was changed during the build). "Save the changes?" lists the
   files; Save, Do not save or Cancel, and what was asked for goes on
   after the first two. The consist and a model's material (the Model
@@ -2730,8 +2730,8 @@ scene):**
   converter's note. A click picks converted track back by its world
   UiD; a new object in that tile gets another one.
 - **The session:** Play drives the track network the route was opened
-  with. When the track scene changed, the toolbar shows "Play drives the
-  track loaded; the new one: save, build, open again": a click saves,
+  with. When the track scene changed, the toolbar shows "Update
+  the track" (Play drives the one loaded till then): a click saves,
   builds and opens the route again (the editor starts again on it, the
   camera where it was on that route, its
   windows kept). Building the network again inside a running session is

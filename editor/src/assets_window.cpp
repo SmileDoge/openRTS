@@ -66,9 +66,9 @@ namespace {
 
 [[nodiscard]] std::string size_text(const std::uint64_t bytes) {
     char text[32];
-    if (bytes >= 1024 * 1024) std::snprintf(text, sizeof text, "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
-    else if (bytes >= 1024) std::snprintf(text, sizeof text, "%.1f KB", static_cast<double>(bytes) / 1024.0);
-    else std::snprintf(text, sizeof text, "%llu B", static_cast<unsigned long long>(bytes));
+    if (bytes >= 1024 * 1024) std::snprintf(text, sizeof text, tr("%.1f MB"), static_cast<double>(bytes) / (1024.0 * 1024.0));
+    else if (bytes >= 1024) std::snprintf(text, sizeof text, tr("%.1f KB"), static_cast<double>(bytes) / 1024.0);
+    else std::snprintf(text, sizeof text, tr("%llu B"), static_cast<unsigned long long>(bytes));
     return text;
 }
 
@@ -201,8 +201,11 @@ void empty_note(const char* text) {
     const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
     const float wrap = std::max(1.0f, (max.x - min.x) * 0.8f);
     const auto room = ImGui::CalcTextSize(text, nullptr, false, wrap);
-    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {std::floor((min.x + max.x - room.x) * 0.5f), std::floor((min.y + max.y - room.y) * 0.5f)},
-                                        ImGui::GetColorU32(ImGuiCol_TextDisabled), text, nullptr, wrap);
+    const ImVec2 at{std::floor((min.x + max.x - room.x) * 0.5f), std::floor((min.y + max.y - room.y) * 0.5f)};
+    // Over the columns' lines, not through them.
+    const float edge = ImGui::GetFontSize() * 0.5f;
+    ImGui::GetWindowDrawList()->AddRectFilled({at.x - edge, at.y}, {at.x + room.x + edge, at.y + room.y}, ImGui::GetColorU32(ImGuiCol_WindowBg));
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, ImGui::GetColorU32(ImGuiCol_TextDisabled), text, nullptr, wrap);
 }
 
 // The list's width beside the picture (0: the whole width, no picture).
@@ -552,10 +555,12 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
     ui::same_line_if_fits(ImGui::CalcTextSize(total.c_str()).x + ImGui::GetFontSize() * (problems ? 34.0f : 12.0f));
     if (ImGui::GetCursorPosX() > ImGui::GetFontSize() * 2.0f) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetFontSize());
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", total.c_str());
+    // None yet: the empty list says so.
+    if (browser.sources.empty() && !problems) ImGui::TextDisabled("%s", work.building() ? tr("Building the route...") : "");
+    else ImGui::TextDisabled("%s", total.c_str());
     if (!problems) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", work.building() ? tr("Building the route...") : tr("All are in the route."));
+        if (!browser.sources.empty()) ImGui::TextDisabled("%s", work.building() ? tr("Building the route...") : tr("All are in the route."));
     } else {
         if (browser.source_failed) {
             ImGui::SameLine();
