@@ -181,6 +181,7 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     s.game_->set_electrification(route.electrification());
     // The trains the server runs itself load their DLLs from the route's content.
     s.game_->set_content(&route.vfs(), route.route_path(), &route.route_database());
+    s.game_->set_industries(route.industries());
     {
         // The journal names the signals as the route database does (any
         // item of a named signal object).

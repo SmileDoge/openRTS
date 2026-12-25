@@ -36,6 +36,7 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::world_objects: return "world_objects";
     case MessageType::train_sound: return "train_sound";
     case MessageType::player_place: return "player_place";
+    case MessageType::car_destinations: return "car_destinations";
     }
     return {};
 }
@@ -903,6 +904,76 @@ std::optional<PlayerPlace> decode_player_place(const ByteView body) {
     }
     for (const float v : {m.x, m.y, m.z, m.heading})
         if (!std::isfinite(v)) return std::nullopt;
+    return done(r, std::move(m));
+}
+
+// CarDestinations: 1 whole, 2 a place (repeated) { 1 id, 2 name, 3 tracks,
+// 4 purpose }, 3 a car (repeated) { 1 its number, 2 action, 3 by hand,
+// 4 place }.
+Bytes encode(const CarDestinations& m) {
+    Writer w;
+    if (m.whole) w.boolean(1, true);
+    for (const auto& place : m.places) {
+        Writer p;
+        p.uint(1, place.id);
+        p.text_if(2, place.name);
+        p.text_if(3, place.tracks);
+        p.text_if(4, place.purpose);
+        w.message(2, p);
+    }
+    for (const auto& car : m.cars) {
+        Writer c;
+        c.uint(1, value(car.car));
+        c.uint_if(2, car.action);
+        if (car.by_hand) c.boolean(3, true);
+        c.uint_if(4, car.place);
+        w.message(3, c);
+    }
+    return w.take();
+}
+
+std::optional<CarDestinations> decode_car_destinations(const ByteView body) {
+    CarDestinations m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.whole = r.boolean(); break;
+        case 2: {
+            WorkPlace place;
+            Reader p = r.message();
+            while (p.next()) {
+                switch (p.field()) {
+                case 1: place.id = static_cast<std::uint32_t>(p.uint()); break;
+                case 2: place.name = p.text(); break;
+                case 3: place.tracks = p.text(); break;
+                case 4: place.purpose = p.text(); break;
+                default: break;
+                }
+            }
+            if (!p.ok()) return std::nullopt;
+            m.places.push_back(std::move(place));
+            break;
+        }
+        case 3: {
+            CarDestination car;
+            Reader c = r.message();
+            while (c.next()) {
+                switch (c.field()) {
+                case 1: car.car = static_cast<CarId>(c.uint()); break;
+                // Work this openRTS does not know: as none.
+                case 2: car.action = [&] { const auto a = c.uint(); return static_cast<std::uint8_t>(a <= 2 ? a : 0); }(); break;
+                case 3: car.by_hand = c.boolean(); break;
+                case 4: car.place = static_cast<std::uint32_t>(c.uint()); break;
+                default: break;
+                }
+            }
+            if (!c.ok()) return std::nullopt;
+            m.cars.push_back(car);
+            break;
+        }
+        default: break;
+        }
+    }
     return done(r, std::move(m));
 }
 

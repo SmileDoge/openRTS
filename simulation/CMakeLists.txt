@@ -20,6 +20,7 @@ add_library(openrts_simulation STATIC
     src/driver_valve.cpp
     src/track_profile.cpp
     src/track_traveller.cpp
+    src/track_attach.cpp
     src/train.cpp
     src/joint_items.cpp
     src/train_run.cpp

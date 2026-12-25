@@ -36,18 +36,25 @@ namespace {
 
 const formats::TrackDatabase& database_of(const simulation::TrackNetwork& network) { return network.database(); }
 
-// Every world Signal of the route (the shapes' heads come with them).
-std::vector<formats::WorldObjectPlacement> world_signals(const core::Vfs& vfs, const core::VirtualPath& route) {
-    std::vector<formats::WorldObjectPlacement> signals;
+// What the server needs of the route's world, in one walk over its tiles.
+struct RouteWorld {
+    std::vector<formats::WorldObjectPlacement> signals; // every Signal (the shapes' heads come with them)
+    std::vector<assets::RoutePickup> pickups;
+};
+RouteWorld route_world(const core::Vfs& vfs, const core::VirtualPath& route) {
+    RouteWorld world;
     // Through the route's content: a built route's tiles are scenes.
     const auto content = assets::RouteContent::open(vfs, route);
+    assets::PickupWalk pickups(vfs, route);
     for (const auto& [_, file] : content->world_tiles()) {
         const auto tile = content->read_world_tile(file);
         for (const auto& object : tile.objects) {
-            if (object.kind == formats::WorldObjectKind::signal) signals.push_back(object);
+            if (object.kind == formats::WorldObjectKind::signal) world.signals.push_back(object);
         }
+        pickups.add(tile);
     }
-    return signals;
+    world.pickups = pickups.take();
+    return world;
 }
 
 } // namespace
@@ -193,6 +200,8 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
         r.notes_.push_back(trf("track retarders: %zu, their points %zu (not on the track %zu)", retarders.retarders, retarders.points, retarders.unplaced));
     }
 
+    auto world = route_world(r.vfs_, r.route_);
+
     // The signals with their scripts; without them the server still runs
     // (the heads keep what the clients show by themselves).
     const auto config = formats::load_signal_config(r.vfs_, r.route_);
@@ -204,7 +213,7 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
         r.signal_config_ = std::make_shared<formats::SignalConfig>(config);
         r.signal_scripts_ = std::make_shared<formats::SignalScriptFile>(std::move(scripts));
         r.signals_ = std::make_unique<simulation::SignalSystem>(*r.network_, r.signal_config_, r.signal_scripts_,
-                                                                world_signals(r.vfs_, r.route_));
+                                                                std::move(world.signals));
     } else {
         r.notes_.push_back(trf("sigcfg: %s; the server runs without signals", config.error.c_str()));
     }
@@ -230,6 +239,9 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
         if (!r.route_database_.ok()) r.notes_.push_back(trf("route database: %s", r.route_database_.error.c_str()));
     }
     const auto& route_database = r.route_database_;
+    r.industries_ = industry::load_route_industries(r.vfs_, r.route_, *r.network_, route_database, world.pickups);
+    if (const auto places = r.industries_->industries.all().size(); places != 0)
+        r.notes_.push_back(trf("%zu places where cars are loaded and unloaded (%zu pickups)", places, world.pickups.size()));
     r.station_routes_ = StationRoutes::build(*r.network_, route_database);
     if (!route_database.routes.empty()) {
         const auto& c = r.station_routes_.counts();

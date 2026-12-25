@@ -431,6 +431,7 @@ void test_wire_texts(const std::shared_ptr<const sim::Line>& line) {
         t.cars = 59;
         t.engines = 2;
         t.loco = "ВЛ80С-606";
+        t.works = {{.action = 1, .name = "Карьер «Южный»", .tracks = "3–4", .cars = 57}, {.action = 0, .cars = 2, .by_hand = true}};
         const std::string text = sim::trains_text({t}, in);
         std::vector<sim::LineTrain> back;
         check(sim::trains_from(text, in, back).empty() && back.size() == 1 && back[0] == t, "the line's trains: what a train is made of there and back");
@@ -440,6 +441,27 @@ void test_wire_texts(const std::shared_ptr<const sim::Line>& line) {
             check(back[0].number == "2402" && back[0].speed_kmh == 62 && back[0].length_m == 0 && back[0].mass_t == 0 && back[0].axles == 0 && back[0].cars == 0 &&
                       back[0].loco.empty(),
                   "with nothing known of what the train is made of");
+        check(back.empty() || back[0].works.empty(), "nor where its cars go");
+        // Those destinations asked and ordered from a console, and the server's answer.
+        sim::DestinationAsk ask{.train = 7, .what = sim::DestinationAsk::What::send, .place = "Карьер п.3 (погр. \"щебня\")", .action = 1};
+        sim::DestinationAsk asked;
+        check(sim::destination_ask_from(sim::destination_ask_text(ask), asked).empty() && asked.train == 7 && asked.what == ask.what && asked.place == ask.place &&
+                  asked.action == 1,
+              "a destination ordered: there and back");
+        for (const auto what : {sim::DestinationAsk::What::places, sim::DestinationAsk::What::nowhere, sim::DestinationAsk::What::by_itself})
+            check(sim::destination_ask_from(sim::destination_ask_text({.train = 9, .what = what}), asked).empty() && asked.train == 9 && asked.what == what, "asked otherwise");
+        check(!sim::destination_ask_from("{train: 7, what: \"send\", place: \"x\", action: 9}", asked).empty() && !sim::destination_ask_from("{", asked).empty(),
+              "what is not one: an error");
+        sim::DestinationOffer offer{.train = 7, .places = {{.key = "к1", .name = "Карьер", .tracks = "3", .purpose = "погр. щебня", .action = 1, .km = 12.5, .cars = 57, .going = 4},
+                                                          {.key = "к2", .name = "Завод", .action = 2, .other_cargo = true}},
+                                    .error = "нет"};
+        sim::DestinationOffer got;
+        check(sim::destination_offer_from(sim::destination_offer_text(offer), got).empty() && got.train == 7 && got.error == "нет" && got.places.size() == 2, "the answer: there and back");
+        if (got.places.size() == 2)
+            check(got.places[0].key == "к1" && got.places[0].name == "Карьер" && got.places[0].tracks == "3" && got.places[0].purpose == "погр. щебня" &&
+                      got.places[0].action == 1 && got.places[0].km == 12.5 && got.places[0].cars == 57 && got.places[0].going == 4 && !got.places[0].other_cargo &&
+                      got.places[1].other_cargo && got.places[1].action == 2 && got.places[1].tracks.empty(),
+                  "with each place's figures");
         // The trainer's: a train's length, and none from an older server.
         sim::TrainerState state = sim::trainer_state(simulator);
         check(!state.trains.empty() && state.trains[0].length_m > 0, "the trainer tells each train's length");

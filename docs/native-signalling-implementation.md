@@ -1156,13 +1156,14 @@ numbers if a big line asks for it.
 | 71 | `sig_act` | c→s | a trainer's action (a fault, a train, the rules, a bot) |
 | 72 | `sig_set_clock` | c→s | the trainer's time: speed, pause, single steps |
 | 73 | `sig_save` | c→s | a recording or a snapshot asked of the server |
-| 74 | `sig_trains` | s→c | a real route's line: its trains, whose they are and where; then what each is made of (length, mass, vehicles, axles, locomotive: for the train's card) |
+| 74 | `sig_trains` | s→c | a real route's line: its trains, whose they are and where; then what each is made of (length, mass, vehicles, axles, locomotive: for the train's card) and where its cars go to be loaded and unloaded |
 | 75 | `sig_train_number` | c→s | a ДНЦ's console: a train's number |
 | 76 | `sig_mark` | s→c | a mark of the train graph: new, changed or taken off |
 | 77 | `sig_mark_ask` | c→s | a mark to put (id 0), to end now (its id) or to take off (its id, `removed`) |
+| 78 | `sig_destinations` | c→s, s→c | where a train's cars go to be loaded and unloaded (`cargo.md`, "Destinations"): the places that suit them asked, or an order, from a seat; the answer: those places, why an order was not carried out |
 
 A console of an older build leaves the messages it does not know (76
-here), a server of an older build leaves 77 with a line in its journal.
+here), a server of an older build leaves 77 and 78 with a line in its journal.
 
 **A console's level.** A new message is skipped by a console that does
 not know it; a new word inside a message it knows is not: the state's

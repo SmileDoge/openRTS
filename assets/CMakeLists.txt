@@ -10,6 +10,7 @@ add_library(openrts_assets STATIC
     src/model_loader.cpp
     src/msts_shape_import.cpp
     src/route_content.cpp
+    src/route_pickups.cpp
     src/scatter.cpp
     src/terrain_holes.cpp
     src/terrain_tile.cpp

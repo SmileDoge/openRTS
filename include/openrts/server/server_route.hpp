@@ -17,6 +17,7 @@
 #include <openrts/simulation/stock_rules.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/train_path.hpp>
+#include <openrts/industry/load.hpp>
 #include <openrts/net/snapshot.hpp>
 #include <openrts/server/station_routes.hpp>
 #include <openrts/simulation/electrification.hpp>
@@ -144,6 +145,9 @@ public:
     [[nodiscard]] const StationRoutes& station_routes() const noexcept { return station_routes_; }
     // The route database as read (the server's saved copy when there is one).
     [[nodiscard]] const formats::RouteDatabase& route_database() const noexcept { return route_database_; }
+    // The route's industries (docs/cargo.md, "Destinations"): its pickups by
+    // the tracks they serve; empty on a route without them.
+    [[nodiscard]] const std::shared_ptr<const industry::RouteIndustries>& industries() const noexcept { return industries_; }
     // How the signals' modes were set at the load (from the route database).
     [[nodiscard]] const std::string& signal_modes() const noexcept { return signal_modes_; }
     // The route database the server writes and reads first:
@@ -201,6 +205,7 @@ private:
     formats::RouteDatabase route_database_;          // as read (the saved one when there is one)
     std::vector<std::int32_t> unit_records_;         // by signal unit: its SignalUnit in route_database_, -1 none
     StationRoutes station_routes_;                   // points into route_database_
+    std::shared_ptr<const industry::RouteIndustries> industries_;
     std::vector<std::string> notes_;
 };
 

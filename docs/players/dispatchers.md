@@ -26,6 +26,9 @@ What the dispatcher does at the console:
   first car faces. It can be shifted and turned round.
 - **Gives a train to a player** and takes it back, deletes trains, gives a
   train its number and name.
+- **Sees where a train's cars go** to be loaded or unloaded and sends
+  them elsewhere: in the server's own window, the "Trains" tab; a ДСП or
+  ДНЦ in the АРМ, the "Линия" window.
 - **Sets a route:** "Set a route" in the train's menu, the route's end by a
   right click on a track; the order is a train route, a shunting route or
   on the calling-on signal. The way is drawn on the map at once, and

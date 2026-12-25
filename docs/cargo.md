@@ -169,6 +169,63 @@ Wagon (
 The rules are `simulation::CarCargo::take_consist_load`'s
 (`tests/consist_cargo_test.cpp`).
 
+## Destinations
+
+A freight car has a destination: where it goes to be loaded or unloaded
+next, "Loading at: Карьер, track 3". openRTS chooses it when the car
+appears and again each time its work is done, so a train goes round:
+empty to the quarry, loaded to a trestle, empty to the quarry again.
+There is no stock, money or job behind it.
+
+**Where it is seen:** the car menu's "Cargo information", the train's
+window (F5: the train's places with their cars; a car a row), for a
+dispatcher the list of the line's trains in `openrts-arm`, the server's
+window ("Trains") and its console command `destination` (`server.md`).
+A route without pickups has no destinations and shows nothing of them;
+neither has a single player's scenario, whose work its author set.
+
+**By hand.** In single player the list in "Cargo information": the
+places that can work the car now, the best first, for the one car or the
+whole train; "Nowhere"; "Chosen by openRTS". In a network game the host
+(the server's window and console), a ДСП or ДНЦ from his seat and a
+dispatcher's console by the command `destination`; a player only sees it. The place set by hand stays until the car is worked
+there, then the choice is openRTS's again; "Nowhere" stays until taken
+back.
+
+**The places** come from the route itself: a pickup and the siding it
+reaches, named by the siding's label. «Карьер п.3 (погр. щебня)» is the
+place «Карьер», track 3, which loads; pickups of one station and purpose
+are one place («пути 1–4»). A trestle or a crane names no cargo in its
+file, and a rack's is often not the label's, so the label's word decides
+what is unloaded there. Not places for cars: locomotives' equipping and
+fuel, depots, washing, platforms, main tracks. A pickup by a track whose
+label says no work is taken only when nothing surer suits.
+`openrts-industry-check <installation> <route>` prints a route's places.
+
+**The choice** (`industry::next_action`, `choose`): an empty car is to be
+loaded, a loaded one unloaded; a bulk car counts as loaded when it is
+full, one loaded by a crane after its first object. Of the places that
+can work the car by its RTSCargo.dat type and its cargo the nearest
+along the track, whichever way the switches lie; within 200 m of each
+other, the one fewer cars go to. To be loaded, first of the places whose
+cargo another place of the route unloads: Kuban loads sand at three and
+unloads it at none. A train's cars alike go to one place. A
+place named for another cargo is never chosen, only given in the list
+("named for another cargo"). A car nothing suits has no destination.
+
+**Kept** with the car: through couplings and cuts, in a saved game
+(`destination=` lines), in a placement (`placements.md`), on the server
+by its lasting number. Sent as `car_destinations` (`net.md`) to clients
+of revision 5; an older one shows none. A car whose load another program
+sent in a form openRTS does not read has none but the one set by hand. A
+car loaded at a terminal that alone could unload it has none until it is
+unloaded.
+
+openRTS: the library `industry/` (`openrts/industry/*.hpp`),
+`server/src/car_destinations.cpp`, `viewer/src/car_works.cpp`;
+`tests/industry_test.cpp`, `car_destinations_test.cpp`,
+`car_works_test.cpp`.
+
 ## Checking a route (Ctrl+Num*)
 
 **Ctrl+Num*** (as in RTS; also the World tab's "Object bounds and loading
@@ -210,7 +267,7 @@ The environment variable `OPENRTS_OBJECT_BOUNDS=1` shows them from the
 start (a check's capture, `--capture`).
 
 The track is followed through the junctions as they are set. openRTS:
-`viewer/src/object_bounds.cpp`; `viewer/src/track_attach.cpp` ties a point
+`viewer/src/object_bounds.cpp`; `simulation/src/track_attach.cpp` ties a point
 to its places on the track.
 
 ## What it is made of
@@ -291,5 +348,5 @@ in the train that took it in).
 ## Not yet
 
 - Sockets (11).
-- Industries that use what is brought and make products
+- Industries with stocks, that use what is brought and make products
   (`reverse/cargo.md`, stage 7).

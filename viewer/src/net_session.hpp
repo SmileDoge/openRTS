@@ -511,6 +511,14 @@ private:
     std::map<std::uint32_t, std::uint64_t> matched_;
     std::map<std::uint32_t, double> unmatched_since_;
     void match_stamps(double t);
+    // Where the cars go to be worked, as the server tells it (docs/cargo.md,
+    // "Destinations"): the places by number, the cars by their CarId; shown
+    // on this game's cars of the trains whose structure is the server's.
+    std::map<std::uint32_t, net::v2::WorkPlace> work_places_;
+    std::map<std::uint64_t, net::v2::CarDestination> car_destinations_;
+    bool car_works_changed_ = false;
+    double car_works_shown_at_ = -1.0;
+    void show_car_works(TrainView& trains, double t);
     [[nodiscard]] net::v2::Stamp stamp(std::uint32_t train) const;
     std::map<std::uint32_t, double> structure_asked_;
     std::set<std::uint32_t> structure_differed_;

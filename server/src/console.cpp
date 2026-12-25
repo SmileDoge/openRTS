@@ -16,6 +16,7 @@
 
 #include <openrts/core/core.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/text.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/net/placement.hpp>
@@ -108,6 +109,10 @@ constexpr const char* help_text =
     "                                 at a station of two kinds of current the section's kind\n"
     "  industry [reset]               what each player loaded and unloaded at the pickups, the loaded cars his trains moved,\n"
     "                                 their tonne-km, by cargo; reset: count anew (the old ones kept in a file)\n"
+    "  destination [<train>]          where the cars go to be loaded and unloaded: the route's places by number, or a train's\n"
+    "                                 cars and the places that suit them\n"
+    "  destination <train> [car <n>] <place>|none|auto  send the train's cars (or one, from 1) to a place by its number,\n"
+    "                                 nowhere, or where the server chooses\n"
     "  retarders [text]               the hump's track retarders: each one's points, setting (%) and force (kN); text: those\n"
     "                                 whose name has it\n"
     "  retarder <id> <point|all> <percent>  set a track retarder's point (or all its points): 0 % its least force,\n"
@@ -230,6 +235,10 @@ constexpr const char* help_text_ru =
     "  industry [reset]               сколько каждый игрок погрузил и выгрузил на пунктах погрузки, сколько гружёных\n"
     "                                 вагонов перевезли его поезда и их тонно-километры, по грузам; reset: считать\n"
     "                                 заново (прежнее остаётся в файле)\n"
+    "  destination [<train>]          куда идут вагоны на погрузку и выгрузку: места маршрута по номерам или вагоны поезда\n"
+    "                                 и места, которые им подходят\n"
+    "  destination <train> [car <n>] <place>|none|auto  послать вагоны поезда (или один, с 1) на место по его номеру,\n"
+    "                                 никуда или куда выберет сервер\n"
     "  retarders [text]               вагонные замедлители горки: точки каждого, ступень (%) и сила (кН); text: те,\n"
     "                                 в названии которых он есть\n"
     "  retarder <id> <point|all> <percent>  задать ступень точки замедлителя (или всех его точек): 0 % — наименьшая\n"
@@ -626,6 +635,12 @@ std::string place_cars(GameServer& server, ServerRoute& route, const net::Consol
         train->data.resize(train->records.size());
         train->data[i] = place.cars[i].data;
     }
+    // Where the placement kept a car going (its "destination" line).
+    for (std::size_t i = 0; i < train->records.size() && i < place.cars.size(); ++i) {
+        if (place.cars[i].destination.empty()) continue;
+        train->destinations.resize(train->records.size());
+        train->destinations[i] = place.cars[i].destination;
+    }
     // The loads a placement kept for a car: as they were saved, whatever its
     // consist said (a car emptied since stays empty: such a place names no
     // consist's cargo).
@@ -665,6 +680,7 @@ net::PlacementTrain placement_of(const StandingTrain& t) {
         // Its loads (2026-12-12): a train put again, saved or lifted keeps them.
         if (i < t.cargo.size()) p.cars.back().cargo = t.cargo[i];
         if (i < t.data.size()) p.cars.back().data = t.data[i];
+        if (i < t.destinations.size()) p.cars.back().destination = t.destinations[i];
     }
     p.owner = net::to_utf8(t.owner);
     p.own_state = t.own_state;
@@ -1118,6 +1134,73 @@ std::string industry_text(const GameServer& server) {
             << '\n';
     }
     return out.str();
+}
+
+// "destination …": where the cars go to be worked (docs/server.md).
+static std::string destination_command(GameServer& server, const std::vector<std::string>& words) {
+    using industry::Action;
+    std::ostringstream out;
+    const auto places = server.work_places();
+    if (places.empty()) return tr("the route has no places where cars are loaded or unloaded");
+    const auto with_purpose = [](std::string text, const std::string& purpose) { return purpose.empty() ? text : text + " (" + purpose + ")"; };
+    if (words.size() < 2) {
+        for (const auto& p : places) {
+            out << "  " << p.number << ' ' << with_purpose(ui::work_place_text(p.name, p.tracks), p.purpose) << ": "
+                << (p.loads && p.unloads ? tr("loads and unloads") : p.loads ? tr("loads") : tr("unloads"));
+            if (p.going != 0) out << "; " << trf("cars going: %u", static_cast<unsigned>(p.going));
+            out << '\n';
+        }
+        return out.str();
+    }
+    const auto train = number_of(words[1]);
+    if (!train) return "usage: destination [<train> [car <n>] [<place>|none|auto]]";
+    std::size_t at = 2;
+    std::optional<std::uint32_t> car;
+    if (words.size() > 3 && lower(words[2]) == "car") {
+        const auto n = number_of(words[3]);
+        if (!n || *n == 0) return "usage: destination <train> car <n> <place>|none|auto";
+        car = *n - 1;
+        at = 4;
+    }
+    const auto trains = server.trains();
+    const auto its = std::find_if(trains.begin(), trains.end(), [&](const TrainSummary& t) { return t.id == *train; });
+    if (its == trains.end()) return std::string(tr("error: ")) + trf("no train %u", static_cast<unsigned>(*train));
+    if (car && *car >= its->cars)
+        return std::string(tr("error: ")) + trf("train %u has no car %u", static_cast<unsigned>(*train), static_cast<unsigned>(*car + 1));
+    const auto suiting = server.places_for_cars(*train, car);
+    if (words.size() <= at) {
+        const auto going = server.cars_going(*train, car);
+        for (const auto& g : going)
+            out << "  " << ui::cars_destination_text(static_cast<int>(g.action), g.name, g.tracks) << ": " << trf("cars: %u", static_cast<unsigned>(g.cars))
+                << (g.by_hand ? tr(", by hand") : "") << '\n';
+        if (going.empty()) out << "  " << tr("no destination") << '\n';
+        if (!suiting.empty()) out << tr("the places that suit:") << '\n';
+        for (const auto& p : suiting) {
+            out << "  " << p.number << ' ' << with_purpose(ui::cars_destination_text(static_cast<int>(p.action), p.name, p.tracks), p.purpose)
+                << trf(", %.1f km", p.distance / 1000.0) << ", " << trf("cars: %u", static_cast<unsigned>(p.cars))
+                << (p.fit == industry::Fit::other ? tr(", named for another cargo") : "") << '\n';
+        }
+        return out.str();
+    }
+    const auto what = lower(words[at]);
+    GameServer::DestinationOrder order{.car = car};
+    if (what == "none") {
+        order.what = GameServer::DestinationOrder::What::nowhere;
+    } else if (what == "auto") {
+        order.what = GameServer::DestinationOrder::What::by_itself;
+    } else {
+        const auto number = number_of(what);
+        const auto named = std::find_if(places.begin(), places.end(), [&](const RoutePlace& p) { return number && p.number == *number; });
+        if (named == places.end()) return std::string(tr("error: ")) + trf("no place \"%s\" on the route", words[at].c_str());
+        // What the cars need there; one that does neither: told so by the order.
+        const auto it = std::find_if(suiting.begin(), suiting.end(), [&](const PlaceForCars& p) { return p.number == *number; });
+        order.place = named->key;
+        order.action = it != suiting.end() ? it->action : named->loads ? Action::load : Action::unload;
+    }
+    std::string error;
+    const auto done_to = server.order_destination(*train, order, tr("the server's console"), error);
+    if (done_to == 0) return std::string(tr("error: ")) + error;
+    return trf("train %u: the destination changed, cars: %u", static_cast<unsigned>(*train), static_cast<unsigned>(done_to));
 }
 
 void keep_previous_autosave(ServerRoute& route) {
@@ -1918,6 +2001,7 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (lower(std::string(arg(1))) == "reset") return reset_industry(server, route);
         return industry_text(server);
     }
+    if (command == "destination") return destination_command(server, words);
     if (command == "retarders") {
         const auto* retarders = route.network().retarders();
         if (!retarders) return tr("the route has no track retarders (.objectindex)");

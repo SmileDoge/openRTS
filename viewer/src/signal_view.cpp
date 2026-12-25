@@ -41,7 +41,8 @@ namespace {
 } // namespace
 
 struct SignalView::Loaded {
-    formats::RouteDatabase database;
+    std::shared_ptr<const formats::RouteDatabase> database;
+    std::vector<assets::RoutePickup> pickups;
     std::shared_ptr<formats::SignalConfig> config;
     std::map<std::string, formats::AceRgbaImage> light_images; // LightTex name (lower case)
     std::shared_ptr<formats::SignalScriptFile> scripts;
@@ -50,15 +51,16 @@ struct SignalView::Loaded {
 };
 
 SignalView::SignalView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath route, const formats::RoutePosition origin,
-                       simulation::TrackNetwork& network)
-    : vfs_(std::move(vfs)), route_(std::move(route)), origin_(origin), network_(&network) {
-    loading_ = std::async(std::launch::async, [vfs = vfs_, route = route_] {
+                       simulation::TrackNetwork& network, const bool find_pickups)
+    : vfs_(std::move(vfs)), route_(std::move(route)), origin_(origin), network_(&network), find_pickups_(find_pickups) {
+    loading_ = std::async(std::launch::async, [vfs = vfs_, route = route_, find_pickups] {
         const core::LoadSlot load_slot; // the loading threads' budget
         auto loaded = std::make_unique<Loaded>();
-        loaded->database = formats::load_route_database(*vfs, route);
+        loaded->database = std::make_shared<const formats::RouteDatabase>(formats::load_route_database(*vfs, route));
         loaded->config = std::make_shared<formats::SignalConfig>(formats::load_signal_config(*vfs, route));
         if (!loaded->config->ok()) {
             loaded->error = loaded->config->error;
+            if (find_pickups) loaded->pickups = assets::route_pickups(*vfs, route);
             return loaded;
         }
         loaded->scripts = std::make_shared<formats::SignalScriptFile>(formats::load_signal_scripts(*vfs, route, *loaded->config));
@@ -77,17 +79,27 @@ SignalView::SignalView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath r
         }
         // Every world signal of the route (the streamer only loads tiles near the camera).
         // Through the route's content: a built route's tiles are scenes.
+        // Its pickups on the way (take_pickups).
         {
+            assets::PickupWalk pickups(*vfs, route);
             const auto content = assets::RouteContent::open(*vfs, route);
             for (const auto& [_, file] : content->world_tiles()) {
                 const auto tile = content->read_world_tile(file);
                 for (const auto& object : tile.objects) {
                     if (object.kind == formats::WorldObjectKind::signal) loaded->signals.push_back(object);
                 }
+                if (find_pickups) pickups.add(tile);
             }
+            loaded->pickups = pickups.take();
         }
         return loaded;
     });
+}
+
+std::optional<SignalView::RoutePickups> SignalView::take_pickups() {
+    if (!find_pickups_ || !loaded_ || !loaded_->database) return std::nullopt;
+    find_pickups_ = false;
+    return RoutePickups{.database = loaded_->database, .pickups = std::move(loaded_->pickups)};
 }
 
 SignalView::~SignalView() {
@@ -211,8 +223,8 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
         // heads; it stands over its first item's place. A unit with no
         // object keeps its own position, as RTS draws it.
         const auto& items = network_->database().items;
-        const auto& units = loaded_->database.signal_units;
-        const auto named = simulation::rts_signal_name_items(*network_, loaded_->database, network_);
+        const auto& units = loaded_->database->signal_units;
+        const auto named = simulation::rts_signal_name_items(*network_, *loaded_->database, network_);
         for (std::size_t u = 0; u < units.size(); ++u) {
             if (units[u].name.empty()) continue;
             const auto first = u < named.size() && !named[u].empty() ? named[u].front() : 0xFFFFFFFFu;

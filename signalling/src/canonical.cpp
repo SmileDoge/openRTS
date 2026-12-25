@@ -1259,11 +1259,11 @@ void read_names(const Value& v, const char* key, std::vector<std::string>& names
 namespace wire {
 
 std::string_view type_name(const std::uint32_t type) noexcept {
-    constexpr std::array<std::string_view, 30> names{
+    constexpr std::array<std::string_view, 31> names{
         "sig_line", "sig_people", "sig_seated", "sig_snapshot", "sig_changes", "sig_digest", "sig_reply", "sig_journal", "sig_clock",
         "sig_preview", "sig_graph", "sig_voice", "sig_voice_note", "sig_document", "sig_trainer", "sig_saved", "sig_join", "sig_seat",
         "sig_command", "sig_preview_ask", "sig_resync", "sig_voice_action", "sig_send_document", "sig_act", "sig_set_clock", "sig_save",
-        "sig_trains", "sig_train_number", "sig_mark", "sig_mark_ask"};
+        "sig_trains", "sig_train_number", "sig_mark", "sig_mark_ask", "sig_destinations"};
     if (type < first_type || type - first_type >= names.size()) return "sig_unknown";
     return names[type - first_type];
 }

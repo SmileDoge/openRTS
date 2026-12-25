@@ -14,9 +14,9 @@ add_library(openrts_viewer_core STATIC
     src/players_panel.cpp
     src/track_view.cpp
     src/crossing_view.cpp
+    src/car_works.cpp
     src/cargo_view.cpp
     src/object_bounds.cpp
-    src/track_attach.cpp
     src/road_traffic.cpp
     src/scene_lists.cpp
     src/hang_watch.cpp
@@ -91,7 +91,7 @@ add_library(openrts_viewer_core STATIC
     src/log_console.cpp)
 openrts_configure_target(openrts_viewer_core)
 target_include_directories(openrts_viewer_core PUBLIC src)
-target_link_libraries(openrts_viewer_core PUBLIC openrts_assets openrts_formats openrts_renderer openrts_platform openrts_simulation openrts_audio openrts_trainplugin openrts_net_world)
+target_link_libraries(openrts_viewer_core PUBLIC openrts_assets openrts_industry openrts_formats openrts_renderer openrts_platform openrts_simulation openrts_audio openrts_trainplugin openrts_net_world)
 # Luau: the trains' displays' scripts (docs/train-displays.md, "The canvas").
 target_link_libraries(openrts_viewer_core PRIVATE openrts_script)
 # The player's script mods (docs/mods-api.md, game_mods.cpp).

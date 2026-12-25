@@ -58,6 +58,7 @@ lifted <key> <unix time> <by whom>
 car <flags> <handbrake 0..1 | -> <folder\name.eng|.wag>
 shoes <front>,<rear>
 cargo <base64>
+destination <load|unload|none> <auto|hand|nowhere> <place>
 id <number>
 data <JSON5 object>
 end
@@ -87,6 +88,10 @@ end
   2026-12-25): the car's loads, the `car_cargo` body after the train and
   the car; put again, the car is loaded so, and the pickups work the load
   as before. A car without the line comes empty.
+- `destination` (2026-12-25): where the car goes to be loaded or unloaded
+  (docs/cargo.md, "Destinations"), chosen by openRTS (`auto`) or by hand,
+  the place by its siding's label; `none hand`: left out by hand. Put
+  again, the car goes there; a place the route has not: chosen anew.
 - `id` (the server's): the car's lasting number (protocol v2's WagonId);
   put again, the car keeps it when no car on the track has it.
 - `data` (the server's, 2026-12-19): what is set for this car alone over

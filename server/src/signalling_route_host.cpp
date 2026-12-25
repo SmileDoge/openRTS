@@ -69,6 +69,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     std::unique_ptr<sg::OccupancyBuilder> occupancy;
     sg::Field field;
     std::vector<sim::LineTrain> trains;
+    std::map<std::uint32_t, std::vector<sim::TrainWork>> works; // by train: where its cars go
     double clock = 0.0, people_at = 0.0; // real seconds
     std::map<std::uint32_t, double> gone; // a console's user who went: when
     std::uint64_t sent = 0, sent_bytes = 0, taken = 0;
@@ -241,6 +242,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             row.cars = static_cast<std::int32_t>(t.cars);
             row.engines = static_cast<std::int32_t>(t.engines);
             row.loco = t.loco;
+            if (const auto it = works.find(t.id); it != works.end()) row.works = it->second;
             trains.push_back(std::move(row));
             sg::TrainPlace p;
             p.train = static_cast<sg::TrainId>(t.id);
@@ -753,11 +755,54 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         room->receive(user, type, *text);
     }
 
+    // Where the trains' cars go (docs/cargo.md, "Destinations"), for the
+    // consoles' list: a moment behind the server's own.
+    void look_at_works() {
+        works.clear();
+        if (!game.has_industries()) return;
+        for (const auto& t : game.trains()) {
+            std::vector<sim::TrainWork> rows;
+            for (const auto& g : game.cars_going(t.id))
+                rows.push_back({.action = static_cast<std::uint8_t>(g.action), .name = g.name, .tracks = g.tracks, .cars = static_cast<std::int32_t>(g.cars),
+                                .by_hand = g.by_hand});
+            if (!rows.empty()) works.emplace(t.id, std::move(rows));
+        }
+    }
+
+    // A console's word on them: the places that suit a train's cars, an order.
+    void destinations(const sim::Room::DestinationAsked& asked) {
+        using What = sim::DestinationAsk::What;
+        const auto train = static_cast<std::uint32_t>(asked.ask.train);
+        sim::DestinationOffer offer{.train = asked.ask.train};
+        if (asked.ask.what != What::places) {
+            using Order = GameServer::DestinationOrder;
+            const Order order{.what = asked.ask.what == What::send      ? Order::What::place
+                                      : asked.ask.what == What::nowhere ? Order::What::nowhere
+                                                                        : Order::What::by_itself,
+                              .place = asked.ask.place,
+                              .action = static_cast<industry::Action>(asked.ask.action)};
+            (void)game.order_destination(train, order, asked.name, offer.error);
+            look_at_works();
+        }
+        for (const auto& p : game.places_for_cars(train))
+            offer.places.push_back({.key = p.key,
+                                    .name = p.name,
+                                    .tracks = p.tracks,
+                                    .purpose = p.purpose,
+                                    .action = static_cast<std::uint8_t>(p.action),
+                                    .other_cargo = p.fit == industry::Fit::other,
+                                    .km = std::round(p.distance / 100.0) / 10.0,
+                                    .cars = static_cast<std::int32_t>(p.cars),
+                                    .going = static_cast<std::int32_t>(p.going)});
+        room->offer(asked.user, offer);
+    }
+
     void consoles(const double real_seconds) {
         clock += real_seconds;
         if (clock - people_at >= people_period_s) {
             people_at = clock;
             room->set_voice(game.voice());
+            look_at_works();
             const auto users = game.users();
             for (const auto& person : room->people()) {
                 const auto it = std::find_if(users.begin(), users.end(), [&](const UserSummary& u) { return u.id == person.user; });
@@ -791,6 +836,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 game.log_line(trf("signalling: DNC %s: the number %s is not given to train %llu (%s)", given.name.c_str(), given.ask.number.c_str(),
                                   static_cast<unsigned long long>(given.ask.train), error.c_str()));
         }
+        for (const auto& asked : room->take_destination_asks()) destinations(asked);
         for (auto& o : room->take()) {
             ++sent;
             sent_bytes += o.text.size();

@@ -206,6 +206,16 @@ std::string trainer_from(const std::string_view text, const Infrastructure& in, 
 
 // --- A real line's trains
 
+namespace {
+
+// 1 to be loaded, 2 to be unloaded; anything else: nowhere.
+[[nodiscard]] std::uint8_t work_action(const Value* v) {
+    const auto action = canon::integer(v);
+    return static_cast<std::uint8_t>(action == 1 || action == 2 ? action : 0);
+}
+
+} // namespace
+
 std::string trains_text(const std::vector<LineTrain>& trains, const Infrastructure& in) {
     Value v = canon::object();
     Value list = canon::array();
@@ -227,6 +237,16 @@ std::string trains_text(const std::vector<LineTrain>& trains, const Infrastructu
                      canon::number(t.cars),
                      canon::number(t.engines),
                      canon::text(t.loco)};
+        // Where its cars go, when some do: an older console stops before it.
+        if (!t.works.empty()) {
+            Value works = canon::array();
+            for (const auto& w : t.works) {
+                Value one = canon::array();
+                one.items = {canon::number(w.action), canon::text(w.name), canon::text(w.tracks), canon::number(w.cars), canon::boolean(w.by_hand)};
+                works.items.push_back(std::move(one));
+            }
+            row.items.push_back(std::move(works));
+        }
         list.items.push_back(std::move(row));
     }
     canon::put(v, "trains", std::move(list));
@@ -260,6 +280,15 @@ std::string trains_from(const std::string_view text, const Infrastructure& in, s
                 t.engines = count(13);
                 t.loco = canon::string(&row.items[14]);
             }
+            if (row.items.size() >= 16 && row.items[15].is_array())
+                for (const auto& one : row.items[15].items) {
+                    if (!one.is_array() || one.items.size() < 5) continue;
+                    t.works.push_back({.action = work_action(&one.items[0]),
+                                       .name = canon::string(&one.items[1]),
+                                       .tracks = canon::string(&one.items[2]),
+                                       .cars = static_cast<std::int32_t>(std::clamp<std::int64_t>(canon::integer(&one.items[3]), 0, 100000)),
+                                       .by_hand = canon::flag(&one.items[4])});
+                }
             trains.push_back(std::move(t));
         }
     out = std::move(trains);
@@ -279,6 +308,72 @@ std::string number_ask_from(const std::string_view text, NumberAsk& out) {
     if (!error.empty()) return error;
     out.train = static_cast<std::uint64_t>(canon::integer(v.find("train")));
     out.number = canon::string(v.find("number"));
+    return {};
+}
+
+std::string destination_ask_text(const DestinationAsk& ask) {
+    constexpr const char* words[] = {"places", "send", "none", "auto"};
+    Value v = canon::object();
+    canon::put(v, "train", canon::number(static_cast<double>(ask.train)));
+    canon::put(v, "what", canon::text(words[static_cast<std::size_t>(ask.what) & 3u]));
+    if (ask.what == DestinationAsk::What::send) {
+        canon::put(v, "place", canon::text(ask.place));
+        canon::put(v, "action", canon::number(ask.action));
+    }
+    return core::json5::write(v);
+}
+
+std::string destination_ask_from(const std::string_view text, DestinationAsk& out) {
+    std::string error;
+    const Value v = parse(text, "sig_destinations", error);
+    if (!error.empty()) return error;
+    out = {.train = static_cast<std::uint64_t>(canon::integer(v.find("train")))};
+    const auto what = canon::string(v.find("what"));
+    if (what == "send") out.what = DestinationAsk::What::send;
+    else if (what == "none") out.what = DestinationAsk::What::nowhere;
+    else if (what == "auto") out.what = DestinationAsk::What::by_itself;
+    else if (what != "places") return "sig_destinations: what is asked?";
+    out.place = canon::string(v.find("place"));
+    out.action = work_action(v.find("action"));
+    if (out.what == DestinationAsk::What::send && out.action == 0) return "sig_destinations: to be loaded or unloaded there?";
+    return {};
+}
+
+std::string destination_offer_text(const DestinationOffer& offer) {
+    Value v = canon::object();
+    canon::put(v, "train", canon::number(static_cast<double>(offer.train)));
+    Value places = canon::array();
+    for (const auto& p : offer.places) {
+        Value row = canon::array();
+        row.items = {canon::text(p.key),       canon::text(p.name),   canon::text(p.tracks),       canon::text(p.purpose), canon::number(p.action),
+                     canon::boolean(p.other_cargo), canon::number(p.km), canon::number(p.cars), canon::number(p.going)};
+        places.items.push_back(std::move(row));
+    }
+    canon::put(v, "places", std::move(places));
+    if (!offer.error.empty()) canon::put(v, "error", canon::text(offer.error));
+    return core::json5::write(v);
+}
+
+std::string destination_offer_from(const std::string_view text, DestinationOffer& out) {
+    std::string error;
+    const Value v = parse(text, "sig_destinations", error);
+    if (!error.empty()) return error;
+    DestinationOffer offer{.train = static_cast<std::uint64_t>(canon::integer(v.find("train"))), .error = canon::string(v.find("error"))};
+    if (const Value* places = v.find("places"); places && places->is_array())
+        for (const auto& row : places->items) {
+            if (!row.is_array() || row.items.size() < 9) continue;
+            const auto count = [&](const std::size_t i) { return static_cast<std::int32_t>(std::clamp<std::int64_t>(canon::integer(&row.items[i]), 0, 100000)); };
+            offer.places.push_back({.key = canon::string(&row.items[0]),
+                                    .name = canon::string(&row.items[1]),
+                                    .tracks = canon::string(&row.items[2]),
+                                    .purpose = canon::string(&row.items[3]),
+                                    .action = work_action(&row.items[4]),
+                                    .other_cargo = canon::flag(&row.items[5]),
+                                    .km = row.items[6].is_number() ? row.items[6].number : 0.0,
+                                    .cars = count(7),
+                                    .going = count(8)});
+        }
+    out = std::move(offer);
     return {};
 }
 
@@ -395,6 +490,7 @@ struct Room::Impl {
     bool real_known = false;
     Tick real_sent_at = 0;
     std::vector<NumberGiven> numbers;
+    std::vector<DestinationAsked> destination_asks;
 
     Impl(Room& r, std::shared_ptr<const Line> l, Options o) : room(r), line(std::move(l)), options(o) { fresh(); }
 
@@ -711,6 +807,18 @@ struct Room::Impl {
             numbers.push_back({m.user, m.name, std::move(ask)});
             return;
         }
+        if (kind == T::destinations) {
+            DestinationAsk ask;
+            if (!options.outside || !destination_ask_from(text, ask).empty()) return;
+            // The game's cars: a dispatcher's to send, a ДСП's or a ДНЦ's
+            // seat; a console that only looks on sends none.
+            if (!m.seated) {
+                say(trf("signalling: %s: the cars' destinations are for a DSP or a DNC to set", m.name.c_str()));
+                return;
+            }
+            destination_asks.push_back({m.user, m.name, std::move(ask)});
+            return;
+        }
         if (kind == T::act || kind == T::set_clock) {
             if (!options.trainer) {
                 say(trf("signalling: %s: the trainer's menu is closed to the consoles", m.name.c_str()));
@@ -981,6 +1089,14 @@ void Room::set_trains(std::vector<LineTrain> trains) {
 
 std::vector<Room::NumberGiven> Room::take_numbers() {
     return std::exchange(impl_->numbers, {});
+}
+
+std::vector<Room::DestinationAsked> Room::take_destination_asks() {
+    return std::exchange(impl_->destination_asks, {});
+}
+
+void Room::offer(const std::uint32_t user, const DestinationOffer& offer) {
+    if (auto* m = impl_->find(user); m && m->joined) impl_->send(*m, wire::Type::destinations, destination_offer_text(offer));
 }
 
 bool Room::free_seat(const std::uint32_t user) {

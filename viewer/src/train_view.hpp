@@ -73,6 +73,7 @@
 #include "brake_settings_ui.hpp"
 #include "camera.hpp"
 #include "cab_view.hpp"
+#include "car_works.hpp"
 #include "pantograph_arcs.hpp"
 #include "train_extra_sounds.hpp"
 #include "engineer.hpp"
@@ -1098,6 +1099,12 @@ public:
     [[nodiscard]] simulation::CarCargo* car_cargo(std::size_t unit, std::size_t car);
     // A car's cargo by its key (the mods' car:Get("Cargo"), stage 6); null: none.
     [[nodiscard]] const simulation::CarCargo* cargo_of(std::uint32_t key) const;
+    // Where the cars go to be loaded and unloaded (car_works.hpp), by car
+    // key: single player's chosen here once the route's pickups are found
+    // (SignalView's walk), a network game's as the server tells them.
+    void find_car_works(std::shared_ptr<const formats::RouteDatabase> database, std::vector<assets::RoutePickup> pickups);
+    [[nodiscard]] CarWorks& car_works() noexcept { return car_works_; }
+    [[nodiscard]] const CarWorks& car_works() const noexcept { return car_works_; }
     // The script mods' posed nodes of a car (Visual:Node), added to its
     // outside's before it is drawn: the car by its simulation id.
     using ModNodes = std::function<void(std::uint64_t car, const renderer::RenderModel& model, std::vector<renderer::NodeAdjustment>& out)>;
@@ -1440,6 +1447,7 @@ private:
         float wait_left = -1.0f;
         // Cargo loaded at pickups, by car (cargo_view.hpp).
         std::vector<std::pair<std::size_t, simulation::CarLoad>> cargo;
+        std::vector<std::pair<std::size_t, std::string>> destinations; // by car: CarWorks::line
     };
     std::vector<SavedTrain> pending_game_;
     // Placements: the picked cars by train id (their keys); the preview of a
@@ -1698,6 +1706,7 @@ private:
     bool car_info_overall_ = false;
     bool car_info_shown_once_ = false; // --capture-car-info opened it
     std::size_t car_page_ = 0;
+    float car_table_width_ = 0.0f; // the page's widest row, as last drawn: the window scrolls to its end
     static constexpr std::size_t car_page_size = 15;
     bool limits_panel_ = false;
     bool stations_panel_ = false;
@@ -2099,9 +2108,20 @@ private:
     // or the Train window's button), sent to the others in a network game.
     void start_end_cock_test(std::uint64_t train, std::size_t car, bool front);
     void draw_end_cock_test(const simulation::Train& train, std::size_t driven);
+    // Where the cars go to be worked: looked over each second.
+    CarWorks car_works_;
+    void tend_car_works(float elapsed);
+    [[nodiscard]] static std::vector<industry::Destinations::Car> work_cars(const Unit& unit);
+    std::vector<std::pair<std::uint32_t, std::string>> preview_destinations_; // a placement's, by car key: given when it is put down
     // The car menu's "Cargo information" (RTS 0x502680: a message for 30 s).
     std::string cargo_text_;
     float cargo_time_{};
+    std::uint32_t cargo_car_{};         // whose
+    bool cargo_choice_open_ = false;    // the list of places over it
+    std::vector<CarWorks::Choice> cargo_choices_; // as that list opened
+    bool cargo_whole_train_ = false;    // the place chosen for every car of its train
+    void draw_cargo_destination();      // in that window: where it goes, another place by hand
+    [[nodiscard]] std::vector<std::string> cars_going_lines(const Unit& unit) const; // by place, the most cars first
     [[nodiscard]] CabView* engineer_cab() noexcept { return engineer_car_ == cab_car_ ? cab_.get() : visit_cab_.get(); }
     [[nodiscard]] const CabView* engineer_cab() const noexcept {
         return engineer_car_ == cab_car_ ? cab_.get() : visit_cab_.get();

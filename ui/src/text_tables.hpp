@@ -48,5 +48,7 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> sky_texts();
 // The map editor's look: its toolbar, start screen, messages (text_look.cpp).
 [[nodiscard]] std::span<const TextPair> look_texts();
+// Where the cars go to be loaded and unloaded (text_cargo.cpp).
+[[nodiscard]] std::span<const TextPair> cargo_texts();
 
 } // namespace openrts::ui

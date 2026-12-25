@@ -568,6 +568,9 @@ struct ConsoleCar {
     // What a placement kept set for this car alone (its "data" line), empty
     // none; never on the wire.
     std::string data;
+    // Where a placement kept it going (its "destination" line), empty none;
+    // never on the wire.
+    std::string destination;
     // Its loads (2026-12-25; on the wire only with `loads`, below): the
     // consist's FreightAnim blocks that name a cargo, the server making the
     // loads of them; and the loads a placement kept for it (the body of

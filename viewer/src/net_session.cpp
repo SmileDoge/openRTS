@@ -798,6 +798,7 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
     move_trains(network, trains, t);
     if (!handover_pending_.empty()) put_handovers(trains);
     match_stamps(t);
+    show_car_works(trains, t);
     helper_streams(trains, t);
     if (!paused_) send_own(trains, t);
     send_states(trains, t);
@@ -853,6 +854,37 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
         received_.clear();
         not_handled_.clear();
     }
+}
+
+// Each destination on the car here that is the server's: by the trains'
+// structures, whose cars stand in the order of this game's records. Once a
+// second (couplings, cuts, trains coming into view) and when told.
+void NetSession::show_car_works(TrainView& trains, const double t) {
+    if (!car_works_changed_ && (car_destinations_.empty() || t - car_works_shown_at_ < 1.0)) return;
+    car_works_changed_ = false;
+    car_works_shown_at_ = t;
+    std::map<std::uint64_t, CarWorks::Work> told;
+    for (const auto& [sid, s] : structures_) {
+        if (!matched_.contains(sid)) continue;
+        const net::SnapshotTrain* record = nullptr;
+        if (const auto own = owned_.find(sid); own != owned_.end()) record = &own->second.record;
+        else if (const auto remote = remotes_.find(sid); remote != remotes_.end()) record = &remote->second.record;
+        if (!record) continue;
+        for (std::size_t i = 0; i < s.cars.size() && i < record->cars.size(); ++i) {
+            const auto it = car_destinations_.find(net::v2::value(s.cars[i].id));
+            if (it == car_destinations_.end() || record->cars[i].key == 0) continue;
+            CarWorks::Work work{.action = it->second.action, .by_hand = it->second.by_hand};
+            if (const auto place = work_places_.find(it->second.place); place != work_places_.end()) {
+                work.name = place->second.name;
+                work.tracks = place->second.tracks;
+                work.purpose = place->second.purpose;
+            } else if (work.action != 0) {
+                continue;
+            }
+            told[record->cars[i].key] = std::move(work);
+        }
+    }
+    trains.car_works().tell(std::move(told));
 }
 
 // Which structure version our cars of each train match (net.md, "Stamped
@@ -1003,6 +1035,20 @@ void NetSession::v2_messages(const double t) {
                 else std::cout << trf("net: radio call from %s", call->nick.c_str()) << std::endl;
                 radio_calls_.emplace_back(t, std::move(*call));
                 if (radio_calls_.size() > 20) radio_calls_.erase(radio_calls_.begin());
+            }
+            break;
+        case MessageType::car_destinations:
+            if (auto told = net::v2::decode_car_destinations(message.body)) {
+                if (told->whole) {
+                    work_places_.clear();
+                    car_destinations_.clear();
+                    for (auto& place : told->places) work_places_[place.id] = std::move(place);
+                }
+                for (const auto& car : told->cars) {
+                    if (car.action == 0 && !car.by_hand) car_destinations_.erase(net::v2::value(car.car));
+                    else car_destinations_[net::v2::value(car.car)] = car;
+                }
+                car_works_changed_ = true;
             }
             break;
         case MessageType::mod_event:

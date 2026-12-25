@@ -20,6 +20,7 @@
 #include <openrts/net/v2/messages.hpp>
 #include <openrts/net/voice.hpp>
 #include <openrts/net/wire.hpp>
+#include <openrts/server/car_destinations.hpp>
 #include <openrts/server/industry_stats.hpp>
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/transport.hpp>
@@ -176,6 +177,9 @@ struct NewTrain {
     // Each car's loads from the start (its consist's own, ConsistTrain::cargo;
     // the bytes of set_train_cargo); shorter than `cars`: none for the rest.
     std::vector<net::Bytes> cargo;
+    // Where a placement kept each car going (industry::destination_line);
+    // shorter than `cars`, empty: the server chooses.
+    std::vector<std::string> destinations;
 };
 
 // A train about to be made, as the script mods see it before it is built
@@ -208,6 +212,8 @@ struct StandingTrain {
     std::vector<net::Bytes> cargo;
     // What is set for each car alone (car_data_set), empty: none.
     std::vector<std::string> data;
+    // Where each goes to be worked (industry::destination_line), empty: none.
+    std::vector<std::string> destinations;
 };
 
 // One line of a report for the console.
@@ -611,6 +617,25 @@ public:
     // A cargo of the statistics as the players see it: a kind's name
     // (openRTS's own in Russian), a cargo object's id as it is.
     [[nodiscard]] std::string cargo_name(const std::string& cargo) const;
+    // Where the cars go to be loaded and unloaded (car_destinations.hpp,
+    // docs/cargo.md "Destinations"): the route's industries, set by the
+    // session; without them, or on a route with none, no car goes anywhere.
+    void set_industries(std::shared_ptr<const industry::RouteIndustries> route);
+    [[nodiscard]] bool has_industries() const noexcept;
+    [[nodiscard]] std::vector<CarsGoing> cars_going(std::uint32_t train, std::optional<std::uint32_t> car = {}) const;
+    // The places for car `car` of the train (its index), or for any of its cars.
+    [[nodiscard]] std::vector<PlaceForCars> places_for_cars(std::uint32_t train, std::optional<std::uint32_t> car = {}) const;
+    [[nodiscard]] std::vector<RoutePlace> work_places() const; // the route's
+    // The host's or a dispatcher's choice for a car or the whole train.
+    struct DestinationOrder {
+        enum class What : std::uint8_t { place, nowhere, by_itself }; // by_itself: the server's choice again
+        What what = What::place;
+        std::string place; // industry::Industry::key
+        industry::Action action = industry::Action::none;
+        std::optional<std::uint32_t> car;
+    };
+    // `who` for the journal. How many cars it was done to; 0: `error`.
+    std::uint32_t order_destination(std::uint32_t train, const DestinationOrder& order, const std::string& who, std::string& error);
     [[nodiscard]] std::uint8_t season() const noexcept { return options_.season; }
     // Throws junction `node` (TDB node number); `lock` set or cleared when given.
     bool set_junction(std::uint32_t node, std::optional<std::uint32_t> branch, std::optional<bool> lock, std::string& error);
@@ -1040,6 +1065,9 @@ private:
     // last published, a new version and its train_structure to the v2
     // users where they changed, train_gone for the trains no more.
     void publish_structures();
+    // The trains' cars given their destinations, the changes told to the
+    // players (protocol v2, revision 5).
+    void tend_destinations();
     void send_structure(const User& user, net::v2::TrainId train);
     void send_all_structures(const User& user);
     // 0x4619 to everyone, kept in the train's record for the snapshot.

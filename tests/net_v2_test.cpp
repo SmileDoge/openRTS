@@ -487,6 +487,39 @@ void train_sound() {
 
 // Revision 4 (2026-12-21): a player's place in the car he rides in, there
 // and back; off a train (train 0) a few bytes; a place not finite not read.
+// Where the cars go to be worked (revision 5): there and back, small, what
+// a newer server adds left.
+void car_destinations() {
+    check(car_destinations_revision == 5 && message_name(static_cast<std::uint32_t>(MessageType::car_destinations)) == "car_destinations",
+          "revision 5, car_destinations");
+    const CarDestinations m{.whole = true,
+                            .places = {{.id = 1, .name = "Карьер", .tracks = "3", .purpose = "погр. щебня"}, {.id = 2, .name = "Порт"}},
+                            .cars = {{.car = static_cast<CarId>(7001), .action = 1, .place = 1},
+                                     {.car = static_cast<CarId>(7002), .by_hand = true},
+                                     {.car = static_cast<CarId>(7003), .action = 2, .by_hand = true, .place = 2},
+                                     {.car = static_cast<CarId>(7004)}}};
+    const auto back = decode_car_destinations(encode(m));
+    check(back && back->whole && back->places.size() == 2 && back->places[0].name == "Карьер" && back->places[0].tracks == "3" &&
+              back->places[0].purpose == "погр. щебня" && back->places[1].id == 2 && back->places[1].tracks.empty() && back->cars.size() == 4 &&
+              back->cars[0].car == static_cast<CarId>(7001) && back->cars[0].action == 1 && !back->cars[0].by_hand && back->cars[0].place == 1 &&
+              back->cars[1].action == 0 && back->cars[1].by_hand && back->cars[2].action == 2 && back->cars[2].place == 2 && !back->cars[3].by_hand,
+          "car_destinations: there and back");
+    const CarDestinations one{.cars = {{.car = static_cast<CarId>(7001), .action = 2, .place = 14}}};
+    check(encode(one).size() <= 10, "car_destinations: a car changed in " + std::to_string(encode(one).size()) + " bytes");
+    // A work of a later openRTS, a field of one.
+    Writer car;
+    car.uint(1, 7005);
+    car.uint(2, 3);
+    car.uint(9, 77);
+    Writer later;
+    later.message(3, car);
+    later.uint(12, 5);
+    const auto read = decode_car_destinations(later.data());
+    check(read && read->cars.size() == 1 && read->cars[0].car == static_cast<CarId>(7005) && read->cars[0].action == 0, "car_destinations: what is not known left");
+    const Bytes broken{0x1A, 0x7F, 0x08};
+    check(!decode_car_destinations(broken), "car_destinations: a cut one is not read");
+}
+
 void player_place() {
     check(player_place_revision == 4 && message_name(static_cast<std::uint32_t>(MessageType::player_place)) == "player_place",
           "revision 4, player_place");
@@ -514,6 +547,7 @@ int main() {
     mods_messages();
     train_sound();
     player_place();
+    car_destinations();
     if (failures == 0) std::cout << "net v2 tests passed\n";
     return failures == 0 ? 0 : 1;
 }

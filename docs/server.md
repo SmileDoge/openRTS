@@ -383,6 +383,8 @@ and stopped from its menu ("Traffic").
 | `runby <train> server\|client` | who runs it (docs/car-architecture.md, step 5 part 6): the server (its physics here, its DLLs in the 32-bit host beside the server, its places sent to everyone as an owner's openRTS sends them) or its player's client; for now a train no player has |
 | `hand <train> <switch> <state>` | a switch of the cab of a train the server runs to a state (its DLL's CanSwitch / Switched) |
 | `cut <train> <car>` | cut before car `car` (from 0): the cars from it on are a train of their own, kind and owner as the train's; `0x460E` to everyone, the owner too |
+| `destination [<train>]` | the route's places where cars are loaded and unloaded, with their numbers; for a train where its cars go and the places that suit them (`cargo.md`, "Destinations") |
+| `destination <train> [car <n>] <place>\|none\|auto` | the train's cars, or the one (from 1), sent to a place by its number, nowhere, or as the server chooses |
 | `helper <nick> <train\|off>` | the player is the helper (помощник машиниста) on the train's cab, or no more (openRTS players: "Helpers" below) |
 | `derail on\|off` | cars of the trains the server runs come off the rails (on by default) or never (`--no-derail`), from their next step; a car off the rails stays off |
 | `threads [<n>\|auto]` | how many threads step the trains the server runs (`--tick-threads`), from their next step; alone: the number now |

@@ -3,6 +3,7 @@
 # route (junctions, signals running their scripts, trains), the dispatcher's
 # console. openrts-server is the program.
 add_library(openrts_server STATIC
+    src/car_destinations.cpp
     src/console.cpp
     src/forms.cpp
     src/game_server.cpp
@@ -16,7 +17,7 @@ add_library(openrts_server STATIC
     src/tcp_server.cpp
     src/voice_recorder.cpp)
 openrts_configure_target(openrts_server)
-target_link_libraries(openrts_server PUBLIC openrts_platform openrts_net_world openrts_trainplugin openrts_simulation openrts_assets openrts_formats openrts_text openrts_core openrts_mods
+target_link_libraries(openrts_server PUBLIC openrts_platform openrts_net_world openrts_trainplugin openrts_industry openrts_simulation openrts_assets openrts_formats openrts_text openrts_core openrts_mods
                                      PRIVATE openrts_mods_engine)
 # The cabs of the trains it runs go to their helpers zlib-packed (as the viewer's).
 target_link_libraries(openrts_server PRIVATE ZLIB::ZLIB)

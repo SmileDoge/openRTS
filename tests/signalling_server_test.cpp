@@ -38,6 +38,7 @@
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/ui/text.hpp>
 
+#include "freight_on_route.hpp"
 #include "test_temp.hpp"
 
 namespace {
@@ -523,6 +524,43 @@ void run(const std::filesystem::path& root) {
         Console dnc(22, "Петров");
         dnc.attach(*host);
         talk(1.0, &dnc);
+        // Where the cars go (docs/cargo.md, "Destinations"): a freight train
+        // more; a console without a seat has no say, the seated ДСП has.
+        game.set_industries(route->industries());
+        std::string freight_name;
+        const auto freight = freight_on_route::add(game, *route, 2002, freight_name);
+        check(freight.has_value(), "a freight train: " + freight_name);
+        if (freight) {
+            talk(3.0, &dnc);
+            const auto works = [&]() -> std::vector<sg::sim::TrainWork> {
+                for (const auto& t : dsp.link.trains())
+                    if (t.id == *freight) return t.works;
+                return {};
+            };
+            check(!works().empty() && works()[0].action != 0 && !works()[0].name.empty() && !works()[0].by_hand, "the console's list says where the train's cars go");
+            using Ask = sg::sim::DestinationAsk;
+            dnc.link.ask_destinations({.train = *freight, .what = Ask::What::nowhere});
+            talk(1.0, &dnc);
+            check(rig.logged("for a DSP or a DNC to set") && !works().empty() && works()[0].action != 0 && !dnc.link.destinations(), "a console without a seat changes nothing");
+            dsp.link.ask_destinations({.train = *freight});
+            talk(1.0, &dnc);
+            const auto offer = dsp.link.destinations();
+            check(offer && offer->train == *freight && offer->places.size() > 1 && offer->error.empty(), "the DSP is given the places that suit");
+            if (offer && offer->places.size() > 1) {
+                const auto& to = offer->places.back();
+                std::cout << "signalling server: " << freight_name << ": " << offer->places.size() << " places, sent to " << to.key << '\n';
+                dsp.link.ask_destinations({.train = *freight, .what = Ask::What::send, .place = to.key, .action = to.action});
+                talk(1.5, &dnc);
+                bool sent_there = false;
+                for (const auto& w : works()) sent_there = sent_there || (w.by_hand && w.name == to.name && w.action == to.action && w.cars == to.cars);
+                check(sent_there && dsp.link.destinations() && dsp.link.destinations()->error.empty(), "his order is carried out, and the list says so");
+                dsp.link.ask_destinations({.train = *freight, .what = Ask::What::send, .place = "нет такого", .action = 1});
+                talk(1.5, &dnc);
+                check(dsp.link.destinations() && !dsp.link.destinations()->error.empty(), "an order for no such place: refused, in words");
+            }
+            check(game.remove_train(*freight, error), "the freight train off: " + error);
+            talk(1.0, &dnc);
+        }
         sg::wire::SeatAsk chair;
         chair.role = sg::Role::dnc;
         for (const auto& section : line->sections) chair.sections.push_back(section.name);

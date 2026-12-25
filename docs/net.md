@@ -1318,6 +1318,7 @@ skipped, so a newer peer's additions do not break an older one.
 | 35 | world_objects (server, revision 3) | the world's objects of the mods (`mods-api.md` §1.12): a JSON5 text the mods' host packs, not fields |
 | 36 | train_sound (either way, revision 4) | 1 train, 2 its structure version, 3 a car each: 1 car, 2 slot (absent 3), 3 the eight values (32 bytes, f32 little-endian), 4 travelled (f32), 5 volume (f32, absent 1) |
 | 37 | player_place (either way, revision 4) | 1 user (the server's; the client's own: absent), 2 train (absent: in no train), 3 car (its index in the train), 4 x, 5 y, 6 z (f32: the eye in the car's shape space, m), 7 heading (f32, rad about the car's up axis, 0 its front) |
+| 40 | car_destinations (server, revision 5) | 1 all of it (what was told before forgotten), 2 a place each, with 1: 1 its number, 2 name, 3 its tracks, 4 purpose, 3 a car each: 1 car (its WagonId), 2 action (0 nowhere, 1 to be loaded, 2 to be unloaded), 3 by hand, 4 the place's number |
 
 The revision is 5 (4 from 2026-12-20, 3 from 2026-12-18, 2 from 2026-12-14, 1 before). The hello offers a range;
 the server takes the newest both speak (`common_revision`) or refuses with
@@ -1330,11 +1331,14 @@ comes as before. Revision 3 carries the script mods' messages too (types
 Revision 4 (2026-12-20) adds a train's sound values in one message and the
 server's silence limit in the welcome ("Keep-alive and drops" below), and
 (2026-12-21) a player's place in the car he rides in ("Players in trains"
-below). Revision 5 (2026-12-25) has no message of its own: a console's
+below). Revision 5 (2026-12-25): a console's
 consist put by its cars (`0x45F3`, `server.md`) carries each car's loads
 after its notes, and only to a server of revision 5 (an older one drops a
 place with anything after them, so it gets the place as before, without
-the loads).
+the loads); and the server tells where the cars go to be loaded and
+unloaded (`car_destinations`, `cargo.md`, "Destinations"): all of it
+after the world, then the cars that changed, a second apart at most often. Only the
+server sends it; from a client it is left.
 Refusals:
 other, revision, not a hello, bad nick, nick busy, not admitted, full, wrong
 password, consoles off, not a dispatcher, broken. Goodbyes: other, kicked,

@@ -307,6 +307,17 @@ openrts_configure_target(openrts_industry_stats_test)
 target_link_libraries(openrts_industry_stats_test PRIVATE openrts_server)
 add_test(NAME openrts.industry_stats COMMAND openrts_industry_stats_test)
 
+# Where the cars of a network game go to be worked (docs/cargo.md,
+# "Destinations"): chosen by the server, told to the players, ordered by
+# hand, kept through cuts and placements; with the content, Kuban's.
+add_executable(openrts_car_destinations_test car_destinations_test.cpp)
+openrts_configure_target(openrts_car_destinations_test)
+target_link_libraries(openrts_car_destinations_test PRIVATE openrts_server)
+add_test(NAME openrts.car_destinations COMMAND openrts_car_destinations_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.car_destinations COMMAND openrts_car_destinations_test "${OPENRTS_TEST_ROOT}")
+endif()
+
 add_executable(openrts_net_world_test net_world_test.cpp)
 openrts_configure_target(openrts_net_world_test)
 target_link_libraries(openrts_net_world_test PRIVATE openrts_net_world openrts_formats)
@@ -458,6 +469,16 @@ add_executable(openrts_cargo_sim_test cargo_sim_test.cpp)
 openrts_configure_target(openrts_cargo_sim_test)
 target_link_libraries(openrts_cargo_sim_test PRIVATE openrts_simulation openrts_formats)
 add_test(NAME openrts.cargo_sim COMMAND openrts_cargo_sim_test)
+
+# The industries: labels, places of work, where a car goes next (docs/cargo.md); with the
+# content, Kuban's.
+add_executable(openrts_industry_test industry_test.cpp)
+openrts_configure_target(openrts_industry_test)
+target_link_libraries(openrts_industry_test PRIVATE openrts_industry openrts_simulation openrts_formats)
+add_test(NAME openrts.industry COMMAND openrts_industry_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.industry COMMAND openrts_industry_test "${OPENRTS_TEST_ROOT}")
+endif()
 
 # A car loaded from the start (docs/cargo.md, "Loaded from the start"): a
 # consist's FreightAnim that names a cargo is the car's load, one that names
@@ -1163,6 +1184,13 @@ openrts_configure_target(openrts_net_rejoin_test)
 openrts_copy_wgpu_runtime(openrts_net_rejoin_test)
 target_link_libraries(openrts_net_rejoin_test PRIVATE openrts_viewer_core openrts_server)
 add_test(NAME openrts.net_rejoin COMMAND openrts_net_rejoin_test)
+
+# Where the cars go to be worked, in the game (viewer/src/car_works.cpp).
+add_executable(openrts_car_works_test car_works_test.cpp)
+openrts_configure_target(openrts_car_works_test)
+openrts_copy_wgpu_runtime(openrts_car_works_test)
+target_link_libraries(openrts_car_works_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.car_works COMMAND openrts_car_works_test)
 
 # The trains' heads on the consoles' maps: the arrow by the way a train
 # goes, at a stand by its driver's car (viewer/src/track_control.cpp).

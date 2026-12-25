@@ -219,7 +219,7 @@ const ObjectBoundsView::PointPlace* ObjectBoundsView::place_of(const PointKey& k
     const auto found = places_.find(key);
     if (found != places_.end()) {
         const auto& kept = found->second;
-        if (horizontal_distance(kept.at, at) < 0.25 && kept.side == zone.side && kept.along == zone.along) return &kept;
+        if (simulation::horizontal_distance(kept.at, at) < 0.25 && kept.side == zone.side && kept.along == zone.along) return &kept;
     }
     if (lookups >= max_lookups) return found != places_.end() ? &found->second : nullptr;
     ++lookups;
@@ -227,11 +227,11 @@ const ObjectBoundsView::PointPlace* ObjectBoundsView::place_of(const PointKey& k
     place.at = at;
     place.side = zone.side;
     place.along = zone.along;
-    place.attachments = track_attachments(network, at, zone.side);
+    place.attachments = simulation::track_attachments(network, at, zone.side);
     // The stretch a car stands on (a loader's: a short gate at the place).
     const double half = (std::max)(static_cast<double>(zone.along), static_cast<double>(gate_half));
     const double step = half <= 1.0 ? half : half > 60.0 ? 2.0 : 1.0;
-    for (const auto& attachment : place.attachments) place.stretches.push_back(track_stretch(network, attachment, half, half, step));
+    for (const auto& attachment : place.attachments) place.stretches.push_back(simulation::track_stretch(network, attachment, half, half, step));
     auto& slot = places_[key];
     slot = std::move(place);
     return &slot;

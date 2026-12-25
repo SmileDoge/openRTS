@@ -48,6 +48,7 @@
 #include <openrts/formats/cab_description.hpp>
 #include <openrts/simulation/electronic_map.hpp>
 #include <openrts/simulation/state_text.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/text.hpp>
 #include <sstream>
 
@@ -686,6 +687,13 @@ struct GameServer::Impl {
     // of the cars' loads (RTS's, then openRTS's own from the content).
     IndustryStats industry;
     formats::CargoKinds cargo_kinds;
+    // Where the cars go to be worked (set_industries), looked over every
+    // second and after an order.
+    std::unique_ptr<CarDestinations> destinations;
+    double destinations_at = -1.0;
+    [[nodiscard]] static CarDestinations::Train destination_train(const std::uint32_t id, const GameServer::Train& t) {
+        return {.id = id, .cars = &t.record.cars, .cargo = &t.record.cargo, .run = t.run.train.get()};
+    }
     struct LoadTold {
         float power{};
         double at{};
@@ -2824,6 +2832,10 @@ void GameServer::send_world(User& user_ref) {
     auto body = net::v2::encode(world);
     const auto size = body.size();
     if (user->connection) transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::world), std::move(body));
+    // Where the cars go, after the world they are in.
+    if (user->connection && has_industries() && user->revision >= net::v2::car_destinations_revision)
+        transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::car_destinations),
+                                net::v2::encode(impl.destinations->whole()));
     impl.note(trf("user %s got the world as one message: %zu trains, %zu packages, %zu looks, %zu KB", utf8(user->nick).c_str(), s.trains.size(),
                   world.packages.size(), world.looks.size(), (size + 1023) / 1024));
 }
@@ -4242,6 +4254,10 @@ void GameServer::tick(const double now) {
             }
         }
         publish_structures();
+        if (impl.destinations && now - impl.destinations_at >= 1.0) {
+            impl.destinations_at = now;
+            tend_destinations();
+        }
         if (now - impl.digest_at >= digest_period) {
             impl.digest_at = now;
             net::v2::StructureDigest digest;
@@ -6338,6 +6354,9 @@ std::optional<std::uint32_t> GameServer::add_train(NewTrain made, std::string& e
         w.bytes(made.cargo[car]);
         t.record.cargo.push_back(w.take());
     }
+    // And where a placement kept them going.
+    for (std::size_t car = 0; impl.destinations && car < made.destinations.size() && car < t.record.cars.size(); ++car)
+        impl.destinations->restore(t.record.cars[car].lasting, made.destinations[car]);
     const auto bytes = train_packages(t.record);
     impl.train_id_taken(id);
     impl.trains.emplace(id, std::move(t));
@@ -7080,6 +7099,84 @@ const simulation::CarRegistry& GameServer::car_registry() const noexcept {
 const IndustryStats& GameServer::industry() const noexcept { return impl_->industry; }
 
 IndustryStats& GameServer::industry() noexcept { return impl_->industry; }
+
+void GameServer::set_industries(std::shared_ptr<const industry::RouteIndustries> route) {
+    impl_->destinations = route && !route->industries.empty() ? std::make_unique<CarDestinations>(std::move(route)) : nullptr;
+}
+
+bool GameServer::has_industries() const noexcept { return impl_->destinations != nullptr; }
+
+void GameServer::tend_destinations() {
+    auto& impl = *impl_;
+    if (!impl.destinations) return;
+    std::vector<CarDestinations::Train> trains;
+    trains.reserve(impl.trains.size());
+    for (const auto& [tid, t] : impl.trains) trains.push_back(Impl::destination_train(tid, t));
+    impl.destinations->look(trains);
+    const auto changes = impl.destinations->changes();
+    if (!changes) return;
+    const auto body = net::v2::encode(*changes);
+    for (const auto& [_, user] : impl.users) {
+        if (user.v2 && user.connection && user.playing && user.revision >= net::v2::car_destinations_revision)
+            transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::car_destinations), body);
+    }
+}
+
+std::vector<CarsGoing> GameServer::cars_going(const std::uint32_t train, const std::optional<std::uint32_t> car) const {
+    const auto* t = impl_->train(train);
+    if (!t || !impl_->destinations) return {};
+    return impl_->destinations->going(Impl::destination_train(train, *t), car);
+}
+
+std::vector<PlaceForCars> GameServer::places_for_cars(const std::uint32_t train, const std::optional<std::uint32_t> car) const {
+    const auto* t = impl_->train(train);
+    if (!t || !impl_->destinations) return {};
+    return impl_->destinations->places(Impl::destination_train(train, *t), car);
+}
+
+std::vector<RoutePlace> GameServer::work_places() const {
+    return impl_->destinations ? impl_->destinations->route_places() : std::vector<RoutePlace>{};
+}
+
+std::uint32_t GameServer::order_destination(const std::uint32_t train, const DestinationOrder& order, const std::string& who, std::string& error) {
+    auto& impl = *impl_;
+    const auto* t = impl.train(train);
+    if (!t) {
+        error = trf("no train %u", static_cast<unsigned>(train));
+        return 0;
+    }
+    if (!impl.destinations) {
+        error = tr("the route has no places where cars are loaded or unloaded");
+        return 0;
+    }
+    if (order.car && *order.car >= t->record.cars.size()) {
+        error = trf("train %u has no car %u", static_cast<unsigned>(train), static_cast<unsigned>(*order.car + 1));
+        return 0;
+    }
+    const auto its = Impl::destination_train(train, *t);
+    std::uint32_t done = 0;
+    std::string what;
+    using What = DestinationOrder::What;
+    if (order.what == What::place) {
+        const auto place = impl.destinations->cars().industries().find(order.place);
+        if (!place) {
+            error = trf("no place \"%s\" on the route", order.place.c_str());
+            return 0;
+        }
+        done = impl.destinations->send(its, order.car, order.place, order.action);
+        const auto& it = impl.destinations->cars().industries().all()[*place];
+        what = ui::cars_destination_text(static_cast<int>(order.action), it.name, it.tracks);
+        if (done == 0) error = tr("no car of it can be worked there now");
+    } else {
+        done = order.what == What::nowhere ? impl.destinations->leave_out(its, order.car) : impl.destinations->give_back(its, order.car);
+        what = order.what == What::nowhere ? tr("no destination") : tr("the destination is the server's choice again");
+        if (done == 0) error = tr("its cars carry no cargo");
+    }
+    if (done == 0) return 0;
+    impl.note(trf("%s: train %u, cars %u: %s", who.c_str(), static_cast<unsigned>(train), static_cast<unsigned>(done), what.c_str()));
+    tend_destinations();
+    return done;
+}
 
 std::string GameServer::cargo_name(const std::string& cargo) const {
     const auto* kind = impl_->cargo_kinds.find(std::string_view(cargo));
@@ -8999,6 +9096,13 @@ std::vector<StandingTrain> GameServer::standing_trains() const {
         }
         s.own_state = t.own_state;
         s.cargo = train_cargo(id);
+        // Where its cars go, kept with them.
+        for (std::size_t i = 0; impl_->destinations && i < t.record.cars.size(); ++i) {
+            auto line = impl_->destinations->line_of(t.record.cars[i].lasting);
+            if (line.empty()) continue;
+            s.destinations.resize(t.record.cars.size());
+            s.destinations[i] = std::move(line);
+        }
         // What is set for its cars alone, kept with them.
         for (std::size_t i = 0; i < t.record.cars.size(); ++i) {
             auto fields = impl_->car_data.fields(t.record.cars[i].lasting);

@@ -597,7 +597,8 @@ public:
         if (!probe_->ready()) probe_.reset();
         if (track_) {
             track_->attach(gpu.device, gpu.target_format);
-            signals_ = std::make_unique<SignalView>(content_.vfs(), route_, origin_, track_->network());
+            // Where cars are loaded and unloaded: a network game's server tells it.
+            signals_ = std::make_unique<SignalView>(content_.vfs(), route_, origin_, track_->network(), content_.connection() == nullptr);
             // Objects whose model is found nowhere: a list in the user data folder.
             missing_models_ = std::make_unique<MissingModels>(content_.vfs(), route_);
             signals_->attach(gpu.device, gpu.target_format);
@@ -1286,6 +1287,8 @@ public:
             const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};
             OPENRTS_ZONE("signals");
             signals_->update((std::min)(clock.elapsed, 0.25f) + static_cast<float>(time_ahead_), train_ ? train_->train() : nullptr, trains, camera.eye());
+            if (train_)
+                if (auto found = signals_->take_pickups()) train_->find_car_works(std::move(found->database), std::move(found->pickups));
             // OPENRTS_TEST_HELD_SIGNALS (automated runs): every 5 s the heads
             // a scenario holds (SignalOverride), as they show.
             if (static const bool trace = std::getenv("OPENRTS_TEST_HELD_SIGNALS") != nullptr; trace && signals_->system()) {

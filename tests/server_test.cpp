@@ -6497,7 +6497,7 @@ void consist_loads() {
 // The industry's statistics through the server (docs/server.md, "Industry
 // statistics"): Alice's openRTS loads a car of the train (0x461C), Bob
 // drives it, the server counts his run from his positions; Bob unloads.
-void industry() {
+void industry_counts() {
     auto network = simulation::straight_test_track(2000.0);
     const auto car = car_definition();
     Recorder rec;
@@ -8361,7 +8361,7 @@ int main(int argc, char** argv) {
     segment_waits();
     retarders();
     consist_loads();
-    industry();
+    industry_counts();
     traffic();
     own_trains_move_once();
     server_trains_meet_players();

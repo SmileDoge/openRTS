@@ -13,6 +13,7 @@
 #include <openrts/signalling/sim/remote.hpp>
 #include <openrts/signalling/sim/room.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -263,6 +264,7 @@ struct Workplace::Impl {
     // A real route's line: the train chosen in «Линия» (its id on the server), the number typed for it.
     std::uint64_t chosen_real = 0;
     char real_number[16] = "";
+    std::string picked_real; // the train chosen on the diagram, as last seen
     // A new train's form.
     char number[16] = "2501";
     int kind = 1;
@@ -2151,10 +2153,67 @@ struct Workplace::Impl {
         ImGui::EndDisabled();
     }
 
+    // Where the chosen train's cars go to be loaded and unloaded, and from a
+    // seat another place for them (docs/cargo.md, "Destinations"). A route
+    // without such places: nothing here.
+    void destinations_part(const sim::LineTrain& train) {
+        const auto& trains = remote->trains();
+        if (std::none_of(trains.begin(), trains.end(), [](const sim::LineTrain& t) { return !t.works.empty(); })) return;
+        ImGui::SeparatorText(tr("Where its cars go"));
+        for (const auto& w : train.works)
+            ui::wrapped_text(ui::cars_going_text(w.action, w.name, w.tracks, static_cast<unsigned>(w.cars), w.by_hand).c_str());
+        if (train.works.empty()) ImGui::TextDisabled("%s", tr("no destination"));
+        if (!remote->session()) return;
+        using What = sim::DestinationAsk::What;
+        const auto& offer = remote->destinations();
+        const bool here = offer && offer->train == train.id;
+        const auto order = [&](sim::DestinationAsk ask) {
+            ask.train = train.id;
+            remote->ask_destinations(ask);
+            say(tr("The server is asked to change the train's destination"));
+        };
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##destination", tr("Send elsewhere..."), ImGuiComboFlags_HeightLarge)) {
+            // The places as they are now: the cars' cargo and way change.
+            if (ImGui::IsWindowAppearing()) remote->ask_destinations({.train = train.id, .what = What::places});
+            if (here) {
+                for (std::size_t k = 0; k < offer->places.size(); ++k) {
+                    const auto& p = offer->places[k];
+                    const auto text = ui::work_choice_text({.action = p.action, .name = p.name, .tracks = p.tracks, .purpose = p.purpose, .km = p.km, .other_cargo = p.other_cargo});
+                    if (ImGui::Selectable((text + "##place" + std::to_string(k)).c_str())) order({.what = What::send, .place = p.key, .action = p.action});
+                }
+                if (offer->places.empty()) ImGui::TextDisabled("%s", tr("nothing suits now"));
+            } else {
+                ImGui::TextDisabled("%s", tr("waiting for the server's state..."));
+            }
+            ImGui::Separator();
+            if (ImGui::Selectable(tr("Nowhere"))) order({.what = What::nowhere});
+            if (ImGui::Selectable(tr("Chosen by the server"))) order({.what = What::by_itself});
+            ImGui::EndCombo();
+        }
+        if (here && !offer->error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, dispatch::tone_colour(Tone::warn));
+            ui::wrapped_text(offer->error.c_str());
+            ImGui::PopStyleColor();
+        }
+    }
+
     // A real line's trains: whose each is and where. Nothing here moves one.
     void real_trains_part() {
         const auto& in = infra();
         const auto& trains = remote->trains();
+        // A train chosen on the diagram: its row here (where its cars go).
+        const auto picked = desk && desk->selected() && desk->selected()->kind == diagram::PickKind::train ? desk->selected()->key : std::string();
+        if (picked != picked_real) {
+            const auto it = std::find_if(trains.begin(), trains.end(), [&](const sim::LineTrain& t) { return t.number == picked; });
+            if (picked.empty() || it != trains.end()) picked_real = picked; // else once the list has it
+            // Two trains may have one number: the row clicked stays.
+            const bool same = std::any_of(trains.begin(), trains.end(), [&](const sim::LineTrain& t) { return t.id == chosen_real && t.number == picked; });
+            if (!picked.empty() && it != trains.end() && !same) {
+                chosen_real = it->id;
+                std::snprintf(real_number, sizeof real_number, "%s", it->number.c_str());
+            }
+        }
         const sim::LineTrain* chosen = nullptr;
         const float rows = std::min<float>(static_cast<float>(trains.size()), 10.0f) + 1.3f;
         // Three columns for a narrow window: the number over its kind, who drives, where over what it does.
@@ -2207,6 +2266,7 @@ struct Workplace::Impl {
         }
         if (trains.empty()) ImGui::TextDisabled("%s", tr("no trains on the server now"));
         ui::wrapped_hint(tr("The trains are the players' and the server's: a console moves none. A row chosen here is the train chosen on the diagram."));
+        if (chosen) destinations_part(*chosen);
         // A number is the ДНЦ's to give.
         if (role == sg::Role::dnc) {
             ImGui::BeginDisabled(!chosen);

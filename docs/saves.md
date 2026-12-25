@@ -38,6 +38,8 @@ and starts it again from there, as RTS's save and Load did (RTS saves on F2,
     and compressor governors;
   - its path and place on it (the leg and the next mark), a scenario
     train's service, its remove and waiting times;
+  - its cars' cargo and where they go to be loaded or unloaded
+    (`cargo.md`);
   - the DLLs' state by car key (`LegacyConsist::save_state`, RTS's
     saved locomotive, `docs/reverse/train-dll.md` §20);
   - whether the engineer was in the cab, and where (2026-11-30): the cab's

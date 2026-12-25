@@ -57,6 +57,7 @@
 #ifdef OPENRTS_HAS_IMGUI
 #include <imgui.h>
 #include <openrts/trackmap/track_map.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/game_view.hpp>
 #endif
 
@@ -4796,6 +4797,9 @@ std::string TrainView::save_game() const {
                 out << ' ' << load.object << '\n';
             }
         }
+        // Where its cars go to be worked: car, then the destination (car_works.hpp).
+        for (std::size_t k = 0; k < unit.cars.size(); ++k)
+            if (const auto line = car_works_.line(unit.cars[k].key); !line.empty()) out << "destination=" << k << ' ' << line << '\n';
         if (unit.activity_id) out << "service=" << unit.activity_id->first << ' ' << unit.activity_id->second << '\n';
         out << "traffic=" << (unit.scenario_traffic ? 1 : 0) << ' ' << (unit.remove_at_end ? 1 : 0) << ' ' << (unit.force_removal ? 1 : 0)
             << ' ' << (unit.remove_time ? std::to_string(*unit.remove_time) : std::string("-")) << ' ' << unit.wait_here << ' '
@@ -4977,6 +4981,11 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
                 std::getline(fields >> std::ws, load.object);
                 extra.cargo.emplace_back(car, std::move(load));
             }
+        } else if (key == "destination") {
+            std::istringstream fields(value);
+            std::size_t car{};
+            std::string line;
+            if (fields >> car && std::getline(fields >> std::ws, line)) extra.destinations.emplace_back(car, std::move(line));
         } else if (key == "service") {
             std::istringstream fields(value);
             std::uint32_t service{}, number{};
@@ -5000,7 +5009,7 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
         }
     }
     std::erase_if(trains, [](const PlacedTrain& t) { return t.cars.empty(); });
-    std::erase_if(extras, [](const SavedTrain& e) { return e.first_key == 0 && e.state.empty() && e.cargo.empty(); });
+    std::erase_if(extras, [](const SavedTrain& e) { return e.first_key == 0 && e.state.empty() && e.cargo.empty() && e.destinations.empty(); });
     if (trains.empty()) {
         if (!none_allowed) return tr("the save has no trains");
         // The map editor's Stop with no trains at Play: those put on since go.
@@ -5313,6 +5322,7 @@ std::string TrainView::save_placement(const std::string& name) const {
                 out.file = net::from_utf8(car.folder + "\\" + car.file + (car.engine ? ".eng" : ".wag"));
                 out.shoes = std::string(formats::brake_shoe_name(states[i].shoes[0])) + "," + formats::brake_shoe_name(states[i].shoes[1]);
                 if (car.cargo) out.cargo = net::placement_cargo(car.cargo->loads());
+                out.destination = car_works_.line(car.key);
                 train.cars.push_back(std::move(out));
                 ++cars;
             }
@@ -5340,6 +5350,7 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
     clear_preview_units();
     preview_stock_.clear();
     preview_trains_.clear();
+    preview_destinations_.clear();
     preview_blocked_ = false;
     std::ifstream input(file, std::ios::binary);
     if (!input) return "cannot read " + core::path_text(file);
@@ -5358,6 +5369,7 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
         if (read.cars.empty()) continue;
         std::vector<formats::ConsistEntry> entries;
         std::vector<net::ByteView> loads; // by entries: the "cargo" line of each
+        std::vector<std::string> destinations; // and its "destination"
         for (std::size_t i = 0; i < read.cars.size(); ++i) {
             const auto& car = read.cars[i];
             const auto path = net::to_utf8(car.file);
@@ -5380,6 +5392,7 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
             }
             entries.push_back(std::move(entry));
             loads.push_back(car.cargo);
+            destinations.push_back(car.destination);
         }
         auto label = net::to_utf8(read.name);
         if (label.empty()) label = read.number ? "№" + std::to_string(read.number) : std::string(tr("train"));
@@ -5392,6 +5405,8 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
         }
         for (std::size_t i = 0; i < unit.cars.size() && i < loads.size(); ++i)
             if (auto kept = net::placement_loads(loads[i])) unit.cars[i].restore_cargo(std::move(*kept));
+        for (std::size_t i = 0; i < unit.cars.size() && i < destinations.size(); ++i)
+            if (!destinations[i].empty()) preview_destinations_.emplace_back(unit.cars[i].key, destinations[i]);
         if (!unit.train->place(*network_, read.node, read.offset, read.forward, &error)) {
             std::cout << trf("placement: %s: %s", label.c_str(), error.c_str()) << std::endl;
             ++missing;
@@ -5454,6 +5469,7 @@ std::string TrainView::place_preview() {
     }
     clear_preview_units();
     preview_trains_.clear();
+    for (const auto& [car, line] : std::exchange(preview_destinations_, {})) car_works_.restore(car, line);
     if (first) {
         if (const auto error = set_role(units_.front().train->id(), Role::driven); !error.empty()) return error;
     }
@@ -5644,6 +5660,8 @@ void TrainView::apply_saved_game() {
             const auto u = static_cast<std::size_t>(&unit - units_.data());
             cargo_changed(u, car);
         }
+        for (const auto& [car, line] : saved.destinations)
+            if (car < unit.cars.size()) car_works_.restore(unit.cars[car].key, line);
         unit.settle();
     }
     pending_game_.clear();
@@ -7760,6 +7778,58 @@ void TrainView::draw_air_inspector() {
                         car_overrides_ && unit.train ? car_overrides_(*unit.train, where->second) : std::vector<simulation::CarDataStore::Row>{});
 }
 
+std::vector<std::string> TrainView::cars_going_lines(const Unit& unit) const {
+    std::vector<std::pair<CarWorks::Work, unsigned>> going;
+    for (const auto& car : unit.cars) {
+        const auto work = car_works_.work(car.key);
+        if (!work) continue;
+        const auto it = std::find_if(going.begin(), going.end(), [&](const auto& g) { return g.first == *work; });
+        if (it == going.end()) going.emplace_back(*work, 1u);
+        else ++it->second;
+    }
+    std::stable_sort(going.begin(), going.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    std::vector<std::string> out;
+    for (const auto& [work, cars] : going) out.push_back(ui::cars_going_text(work.action, work.name, work.tracks, cars, work.by_hand));
+    return out;
+}
+
+void TrainView::draw_cargo_destination() {
+    cargo_choice_open_ = false;
+#ifdef OPENRTS_HAS_IMGUI
+    const auto where = find_car(cargo_car_);
+    if (!where) return;
+    const auto& unit = units_[where->first];
+    const auto& car = unit.cars[where->second];
+    if (const auto work = car_works_.work(car.key))
+        ImGui::TextUnformatted((ui::cars_destination_text(work->action, work->name, work->tracks) + (work->by_hand ? tr(", by hand") : "")).c_str());
+    // A network game's: the host's and the dispatchers' to change.
+    if (!car_works_.chooses() || unit.remote || !car.cargo || !car.cargo->loadable()) return;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
+    if (ImGui::BeginCombo("##destination", tr("Send elsewhere..."), ImGuiComboFlags_HeightLarge)) {
+        cargo_choice_open_ = true;
+        const auto cars = work_cars(unit);
+        if (ImGui::IsWindowAppearing()) cargo_choices_ = car_works_.choices(cars[where->second]);
+        const auto each = [&](const auto& order) {
+            for (std::size_t i = 0; i < cars.size(); ++i)
+                if (i == where->second || (cargo_whole_train_ && cars[i].cargo && cars[i].cargo->loadable())) order(cars[i]);
+        };
+        for (std::size_t k = 0; k < cargo_choices_.size(); ++k) {
+            const auto& choice = cargo_choices_[k];
+            const auto text = ui::work_choice_text({.action = choice.work.action, .name = choice.work.name, .tracks = choice.work.tracks, .purpose = choice.work.purpose,
+                                                    .km = choice.distance * 0.001, .other_cargo = choice.other_cargo});
+            if (ImGui::Selectable((text + "##place" + std::to_string(k)).c_str())) each([&](const auto& c) { (void)car_works_.send(c, choice); });
+        }
+        if (cargo_choices_.empty()) ImGui::TextDisabled("%s", tr("nothing suits now"));
+        ImGui::Separator();
+        if (ImGui::Selectable(tr("Nowhere"))) each([&](const auto& c) { (void)car_works_.leave_out(c); });
+        if (ImGui::Selectable(tr("Chosen by openRTS"))) each([&](const auto& c) { car_works_.choose_again(c.id); });
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox(tr("the whole train"), &cargo_whole_train_);
+#endif
+}
+
 void TrainView::draw_hud() {
     draw_car_menu();
     draw_air_inspector();
@@ -7772,8 +7842,11 @@ void TrainView::draw_hud() {
                          ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings
                              | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
             ImGui::TextUnformatted(cargo_text_.c_str());
+            const bool choosing = cargo_choice_open_;
+            draw_cargo_destination();
             ImGui::TextDisabled("%s", tr("(a click closes it)"));
-            if (ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) cargo_time_ = 0.0f;
+            if (choosing || cargo_choice_open_) cargo_time_ = 30.0f;
+            else if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) cargo_time_ = 0.0f;
         }
         ImGui::End();
         // Its 30 s by the clock shown, paused or not (the step's was not
@@ -7835,6 +7908,11 @@ void TrainView::draw_hud() {
                 for (const auto& state : train.cars())
                     if (state.chocks != 0) ++chocked;
                 if (chocked > 0) ImGui::Text(tr("Chocks under %zu cars"), chocked);
+                // Where its cars go to be loaded and unloaded (docs/cargo.md, "Destinations").
+                constexpr std::size_t places_shown = 4;
+                const auto going = cars_going_lines(*unit);
+                for (std::size_t k = 0; k < going.size() && k < places_shown; ++k) ImGui::TextUnformatted(going[k].c_str());
+                if (going.size() > places_shown) ImGui::TextUnformatted(trf("and %zu places more", going.size() - places_shown).c_str());
             } else {
                 char next[64];
                 std::snprintf(next, sizeof next, "%s", tr("none"));
@@ -7873,7 +7951,12 @@ void TrainView::draw_hud() {
                     const double at = train.joint_swing_at(joint);
                     return swings && at >= 0.0 && train.swing_clock() - at <= simulation::coupler_swing_window ? train.joint_swing(joint) : 0.0f;
                 };
-                if (ImGui::BeginTable("##car_pages", 13, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+                // As wide as its widest row's marks (a cargo, its destination):
+                // a table left at the window's width cuts them off.
+                const float table_left = ImGui::GetCursorScreenPos().x;
+                const ImVec2 table_size{(std::max)(ImGui::GetContentRegionAvail().x, car_table_width_), 0.0f};
+                if (ImGui::BeginTable("##car_pages", 13, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg, table_size)) {
+                    car_table_width_ = 0.0f;
                     for (const char* title : {"No.", "Car", "t", "Pipe", "Equalising", "Aux", "Control ch.", "Cyl.", "Force, kN", "Brake, kN",
                                               "Coupler, kN (- squeezed)", "Swing, MN (30 s)", ""})
                         ImGui::TableSetupColumn(*title ? tr(title) : "");
@@ -7908,6 +7991,8 @@ void TrainView::draw_hud() {
                             const char* name = what.empty() ? tr("cargo") : what.c_str();
                             marks += full >= 0.5f ? trf(" [cargo %s %.0f%%]", name, full) : trf(" [cargo %s %.0f t]", name, car.cargo->load_mass() * 0.001f);
                         }
+                        if (const auto work = car_works_.work(car.key); work && work->action != 0)
+                            marks += " [" + ui::cars_destination_text(work->action, work->name, work->tracks) + "]";
                         // Wheel slide and the shoes (the realistic air, adhesion.hpp).
                         if (state.wheelslip != 0) {
                             std::string slipping;
@@ -8009,6 +8094,8 @@ void TrainView::draw_hud() {
                         }
                         ImGui::TableNextColumn();
                         ImGui::TextUnformatted(marks.c_str());
+                        if (!marks.empty())
+                            car_table_width_ = (std::max)(car_table_width_, ImGui::GetItemRectMax().x - table_left + ImGui::GetStyle().CellPadding.x * 2.0f);
                     }
                     // The whole train (every page): the traction and brake
                     // forces summed; the couplers' forces are inner and cancel
@@ -8535,6 +8622,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     }
     const SceneInput& input = car_menu_ ? menu_input : given_input;
     frame_elapsed_ = elapsed;
+    tend_car_works(elapsed);
     keyboard_ = given_input.keyboard;
     pad_keys_ = given_input.pad_keys;
     if (helper_enter_pending_ && helping_ && cab_) {
@@ -11136,6 +11224,33 @@ void TrainView::cargo_changed(const std::size_t unit, const std::size_t car) {
     if (units_[unit].train) cargo_dirty_.insert({units_[unit].train->id(), car});
 }
 
+void TrainView::find_car_works(std::shared_ptr<const formats::RouteDatabase> database, std::vector<assets::RoutePickup> pickups) {
+    // A scenario's work is what its author set: no destinations of openRTS's beside it.
+    if (pending_activity_ || activity_) pickups.clear();
+    car_works_.load(vfs_, route_, *network_, std::move(database), std::move(pickups));
+}
+
+std::vector<industry::Destinations::Car> TrainView::work_cars(const Unit& unit) {
+    std::vector<industry::Destinations::Car> out(unit.cars.size());
+    std::vector<simulation::TrackTraveller> centres;
+    if (unit.train && unit.train->placed()) centres = unit.train->car_centres();
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i].id = unit.cars[i].key;
+        out[i].cargo = unit.cars[i].cargo ? &*unit.cars[i].cargo : nullptr;
+        if (i < centres.size()) out[i].place = industry::TrackPlace{centres[i].node(), centres[i].offset()};
+    }
+    return out;
+}
+
+void TrainView::tend_car_works(const float elapsed) {
+    // A saved game's cars first: what they had is given back with their cargo.
+    if (!car_works_.due(elapsed) || !pending_game_.empty()) return;
+    std::vector<CarWorks::Train> trains;
+    for (const auto& unit : units_)
+        if (unit.train && !unit.remote && unit.train->placed()) trains.push_back({.id = unit.train->id(), .cars = work_cars(unit)});
+    car_works_.look(std::move(trains));
+}
+
 std::optional<glm::mat4> TrainView::car_body(const std::size_t unit, const std::size_t car) const {
     if (unit >= units_.size() || car >= units_[unit].cars.size()) return std::nullopt;
     const auto body = body_pose(units_[unit], car, false);
@@ -11564,7 +11679,9 @@ std::vector<TrainView::CarMenuItem> TrainView::car_menu_items(const CarMenu& men
             bool loaded = here.cargo && !here.cargo->empty();
             for (std::size_t k = 0; k < here.freight.size() && !loaded; ++k)
                 loaded = here.fastened(k) && (here.freight[k].mass > 0.0f || !here.freight[k].cargo_type.empty());
-            if (loaded) items.push_back({8, "Cargo information"});
+            // Nor without where it goes to be loaded (docs/cargo.md, "Destinations").
+            const bool goes = car_works_.work(here.key).has_value() || (car_works_.chooses() && here.cargo && here.cargo->loadable());
+            if (loaded || goes) items.push_back({8, "Cargo information"});
         }
         return items;
     }
@@ -11950,6 +12067,7 @@ void TrainView::do_car_menu_item(const CarMenu& menu, const int id) {
             text += "\n" + trf("Total: %.1f t", c.definition->mass * 0.001f);
             cargo_text_ = std::move(text);
             cargo_time_ = 30.0f;
+            cargo_car_ = c.key;
             break;
         }
         case 11:

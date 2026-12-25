@@ -55,6 +55,8 @@ enum class Type : std::uint32_t {
     // The graph's marks (session.hpp, GraphMark).
     mark = 76,     // the server: a mark, new, changed or taken off
     mark_ask = 77, // a console: a mark to put, to end or to take off
+    // Where a real line's cars go to be worked (sim::DestinationAsk).
+    destinations = 78, // a console: a train's places asked, one chosen; the server: the places
 };
 inline constexpr std::uint32_t first_type = 48;
 inline constexpr std::uint32_t last_type = 79;

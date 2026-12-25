@@ -327,7 +327,9 @@ user's PC).
    the game logs in again by itself for a minute and gets its train back;
    RTS's login only after a server's explicit legacy refusal.
 
-   **Revision 5** (2026-12-25): no message of its own. A consist a console
+   **Revision 5** (2026-12-25): the server tells where the cars go to be
+   loaded and unloaded (`car_destinations`, 40; `cargo.md`,
+   "Destinations"), by the cars' WagonIds. And a consist a console
    or the game's map puts by its cars (`0x45F3`) carries each car's loads
    after its notes (the consist's FreightAnim blocks that name a cargo; the
    loads a placement kept), and the server loads the cars as from a consist

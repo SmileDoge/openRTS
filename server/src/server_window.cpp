@@ -54,6 +54,7 @@
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/trackmap/track_map.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/fonts.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/weather_controls.hpp>
@@ -1688,6 +1689,39 @@ private:
         if (picked) report(game.cut(id, static_cast<std::uint32_t>(picked), error), trf("train %u uncoupled between cars %zu and %zu", id, picked, picked + 1), error);
     }
 
+    // Where the train's cars go to be loaded and unloaded, another place for
+    // them by hand (the console's "destination"; docs/cargo.md).
+    void destination_controls(GameServer& game, const std::uint32_t id) {
+        if (!game.has_industries()) return;
+        ImGui::TextUnformatted(tr("Where its cars go"));
+        const auto going = game.cars_going(id);
+        for (const auto& g : going)
+            ImGui::TextWrapped("%s", ui::cars_going_text(static_cast<int>(g.action), g.name, g.tracks, g.cars, g.by_hand).c_str());
+        if (going.empty()) ImGui::TextDisabled("%s", tr("no destination"));
+        using Order = GameServer::DestinationOrder;
+        std::optional<Order> order;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 24.0f);
+        if (ImGui::BeginCombo("##destination", tr("Send elsewhere..."), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::IsWindowAppearing()) places_ = game.places_for_cars(id);
+            for (std::size_t k = 0; k < places_.size(); ++k) {
+                const auto& p = places_[k];
+                const auto text = ui::work_choice_text({.action = static_cast<int>(p.action), .name = p.name, .tracks = p.tracks, .purpose = p.purpose,
+                                                        .km = p.distance * 0.001, .other_cargo = p.fit == industry::Fit::other});
+                if (ImGui::Selectable((text + "##place" + std::to_string(k)).c_str())) order = Order{.what = Order::What::place, .place = p.key, .action = p.action};
+            }
+            if (places_.empty()) ImGui::TextDisabled("%s", tr("nothing suits now"));
+            ImGui::Separator();
+            if (ImGui::Selectable(tr("Nowhere"))) order = Order{.what = Order::What::nowhere};
+            if (ImGui::Selectable(tr("Chosen by the server"))) order = Order{.what = Order::What::by_itself};
+            ImGui::EndCombo();
+        }
+        if (!order) return;
+        std::string error;
+        const auto cars = game.order_destination(id, *order, tr("the server's console"), error);
+        report(cars > 0, trf("train %u: the destination changed, cars: %u", id, static_cast<unsigned>(cars)), error);
+    }
+    std::vector<PlaceForCars> places_; // as that list opened
+
     void map_menu() {
         if (!ImGui::BeginPopup("map_menu")) return;
         if (routing_.active) {
@@ -2107,6 +2141,7 @@ private:
             const auto picked = std::find_if(listed.begin(), listed.end(), [&](const auto& t) { return t.id == selected_train_; });
             if (selected_train_ && picked != listed.end()) {
                 cut_controls(game, selected_train_, false);
+                destination_controls(game, selected_train_);
                 kind_controls(game, selected_train_, picked->kind, false);
                 category_controls(game, *picked, false);
                 reset_controls(game, *picked, false);

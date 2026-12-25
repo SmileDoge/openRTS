@@ -15,7 +15,9 @@
 #include <glm/mat4x4.hpp>
 #include <webgpu/webgpu.h>
 
+#include <openrts/assets/route_pickups.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/renderer/debug_lines.hpp>
 #include <openrts/renderer/glow_sprites.hpp>
@@ -35,8 +37,16 @@ namespace openrts::viewer {
 class SignalView {
 public:
     SignalView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath route, formats::RoutePosition origin,
-               simulation::TrackNetwork& network);
+               simulation::TrackNetwork& network, bool find_pickups = false);
     ~SignalView();
+
+    // `find_pickups`: its walk over the route's world takes every pickup too;
+    // given once, when it has ended, with the route's database.
+    struct RoutePickups {
+        std::shared_ptr<const formats::RouteDatabase> database;
+        std::vector<assets::RoutePickup> pickups;
+    };
+    [[nodiscard]] std::optional<RoutePickups> take_pickups();
 
     void attach(WGPUDevice device, WGPUTextureFormat target_format);
     void detach();
@@ -105,6 +115,7 @@ private:
     core::VirtualPath route_;
     formats::RoutePosition origin_;
     simulation::TrackNetwork* network_;
+    bool find_pickups_ = false; // asked, not taken yet
     std::future<std::unique_ptr<Loaded>> loading_;
     std::unique_ptr<Loaded> loaded_;
     std::unique_ptr<simulation::SignalSystem> system_;
