@@ -7612,7 +7612,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             sky_light.update(encoder, environment.sky_probe,
                              {.to_sun = -glm::normalize(environment.lighting.sun_direction),
                               .sun = sun,
-                              .ground_albedo = std::clamp(panel.effects.ground_bounce, 0.0f, 0.5f)});
+                              .ground_albedo = std::clamp(panel.effects.ground_bounce, 0.0f, 0.5f),
+                              // A lightning's flash: the clouds lit for a few frames.
+                              .flashing = environment.lighting.flash.x + environment.lighting.flash.y + environment.lighting.flash.z > 0.0f});
         }
 
         shot = {};

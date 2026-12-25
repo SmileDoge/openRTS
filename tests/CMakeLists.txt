@@ -335,6 +335,13 @@ if(OPENRTS_ENABLE_WGPU)
     openrts_copy_wgpu_runtime(openrts_auto_exposure_test)
     add_test(NAME openrts.auto_exposure COMMAND openrts_auto_exposure_test)
 
+    # The sky's light over its round of six frames: what a whole one makes.
+    add_executable(openrts_sky_light_round_test sky_light_round_test.cpp)
+    openrts_configure_target(openrts_sky_light_round_test)
+    target_link_libraries(openrts_sky_light_round_test PRIVATE openrts_renderer)
+    openrts_copy_wgpu_runtime(openrts_sky_light_round_test)
+    add_test(NAME openrts.sky_light_round COMMAND openrts_sky_light_round_test)
+
     # Every scene shader builds into its pipelines (models, terrain, tone pass).
     add_executable(openrts_shader_compile_test shader_compile_test.cpp)
     openrts_configure_target(openrts_shader_compile_test)

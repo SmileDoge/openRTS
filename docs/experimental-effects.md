@@ -207,7 +207,8 @@ With the physically based light the sky lights the scene itself, image
 based: what a surface takes from the sky and the ground under it is what
 the sky's probe shows (`include/openrts/renderer/sky_light.hpp`,
 `renderer::SkyLight`), no longer the environment's ambient colour with its
-corrections. Each frame, after the main pass:
+corrections. After the main pass (the probe each frame, the light from it
+over a round of six frames, below):
 
 - **The probe** (`SkyRenderer::render_reflection_probe`, 128 x 128 a face,
   one face a frame) is drawn while this light is on, not only for the
@@ -232,6 +233,23 @@ corrections. Each frame, after the main pass:
 - **The split sum's table** (64 x 64, made once on the CPU): F0's scale and
   bias at n.v and roughness, GGX with the height-correlated Smith
   visibility as the direct light's.
+
+**A round of six frames** (2026-12-25, `SkyLight::update`). The probe takes
+a face a frame, and the light is made as it is: a round's first frame makes
+the SH9 and the source from the probe as it is then and prefilters the
+cube's first face from it, each of the next five frames a face more. Until
+then all of it was made each frame for one new face of the probe's six: 48
+samples for each of the cube's 32 000 texels whatever the frame's size, the
+same on a weak card's small frame. A change within a round of the sun's
+direction (0.002 of its unit vector) or light (2 %), of the ground's
+reflectance, and a lightning's flash on the clouds are followed whole, at
+once and for the six frames the probe takes to show them, as before.
+`OPENRTS_SKY_LIGHT_ROUNDS=off` makes it whole each frame for a run (a
+check). On an RTX 4070 Ti SUPER, at any frame size: 0.12 ms every frame
+before; now 0.12 in a round's first frame and 0.013 in the other five, 0.03
+a frame on average; the test
+`openrts.sky_light_round` compares a round's light with a whole one's to the
+bit.
 
 A surface then takes, in the model and terrain shaders:
 
@@ -315,7 +333,8 @@ linear luminance, the sky's own against the old:
 The openness measured: the open stretch, the cab by day and the cab in rain
 at dusk 1, the tunnel 0.1 (without the floor its walls went black). The
 probe costs 0.04 .. 0.11 ms of the GPU, the sky's light 0.16 .. 0.27 ms
-(RTX 4070 Ti SUPER). The shadows turn bluish and lighter, as under a real
+(RTX 4070 Ti SUPER; since 2026-12-25 a sixth of it a frame, above). The
+shadows turn bluish and lighter, as under a real
 sky; the dome's probe gives about the same light as openRTS's sky.
 
 What it does not do yet: the openness is the eye's, so a tunnel's far walls
