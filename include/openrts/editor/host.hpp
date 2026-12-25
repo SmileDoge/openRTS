@@ -251,6 +251,12 @@ struct Bridge {
     // in the same place when it is shown already. An empty path: taken off.
     // "" done, else why not.
     std::function<std::string(const std::filesystem::path& file)> show_consist;
+    // That train's cars in the Edit picture: the one under a point (0..1 from
+    // its top left), its place in the train and how far along it from its
+    // front end (0..1), the ground and the objects before it hiding it
+    // unless `through`; and those outlined, the active one the last.
+    std::function<std::optional<std::pair<std::size_t, float>>(float x, float y, bool through)> consist_car_at;
+    std::function<void(const std::vector<std::size_t>& cars)> mark_consist;
     // The script mods' status and debugger: one JSON5 request, its answer
     // (GameMods::command, docs/mods-api.md §1.14); `may_change` false:
     // status and breakpoints only.
@@ -332,8 +338,12 @@ public:
     // The editor's windows have the mouse over the picture this frame (its
     // gizmo, a box being drawn): the game takes no click.
     [[nodiscard]] bool objects_have_mouse() const noexcept;
-    // Unsaved scenes and ground (the window's close asks first).
+    // Unsaved scenes and ground.
     [[nodiscard]] bool unsaved_objects() const;
+    // The window told to close (its cross, File > Quit): true, it may;
+    // false: something is not saved (the scenes, the ground, the consist),
+    // the editor asks, and its "Close without saving" quits.
+    [[nodiscard]] bool may_close();
     // The terrain tools (docs/editor.md 3.3): the tiles' changes for the
     // game (once a frame), the tiles edited and not saved, each whole (a
     // removed one's: none; given again after the game read the route's

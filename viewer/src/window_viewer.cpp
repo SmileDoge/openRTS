@@ -5414,6 +5414,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     }
                     return error;
                 },
+            .consist_car_at = [&](const float x, const float y, const bool through) { return scene.editor_consist_car_at(x, y, through); },
+            .mark_consist = [&](const std::vector<std::size_t>& cars) { scene.editor_mark_consist(cars); },
             .mods = [&](const std::string& request, const bool may_change) { return game_mods.command(request, may_change); },
         });
     }
@@ -5421,7 +5423,19 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         ~EditorGone() { editor_host = nullptr; }
     } editor_gone;
 #endif
-    while (!glfwWindowShouldClose(window.get())) {
+    // Told to close: by its cross, a menu, the system. The editor asks first
+    // about what is not saved.
+    const auto closing = [&] {
+        if (!glfwWindowShouldClose(window.get())) return false;
+#ifdef OPENRTS_HAS_IMGUI
+        if (editor && !editor_restart_wanted && !editor->may_close()) {
+            glfwSetWindowShouldClose(window.get(), GLFW_FALSE);
+            return false;
+        }
+#endif
+        return true;
+    };
+    while (!closing()) {
         hang_watch.frame_step("the frame: input and the scene's update");
         // The device lost (renderer::device_lost: the driver reset it, as a
         // full screen switch did on Vulkan with DLSS, testers 2026-11-28):

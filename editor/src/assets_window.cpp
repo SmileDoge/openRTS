@@ -1,4 +1,5 @@
 #include "assets_window.hpp"
+#include "consist_window.hpp"
 #include "project_work.hpp"
 
 #include <openrts/ui/text.hpp>
@@ -467,7 +468,7 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputTextWithHint("##assets_filter", tr("Filter by name"), browser.filter, sizeof browser.filter);
     const std::string filter = lower(browser.filter);
-    ImGui::TextDisabled("%s", tr("Double click: into a folder. Files from GLOBAL, TRAINS and packs are read only here."));
+    ImGui::TextDisabled("%s", tr("Double click: into a folder; a .con into the consist editor. Files from GLOBAL, TRAINS and packs are read only here."));
     ImGui::SameLine();
     ImGui::Checkbox(tr("Pictures"), &browser.previews);
     const float height = std::max(ImGui::GetContentRegionAvail().y, 1.0f);
@@ -497,11 +498,13 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
             if (ImGui::Selectable(label.c_str(), browser.chosen == i, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
                 browser.chosen = i;
                 if (row.entry.directory && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) enter = row.entry.path;
+                if (browser.open_consist && lower(name).ends_with(".con") && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) browser.open_consist(row.entry.path.str());
             }
             if (scroll_to_chosen && browser.chosen == i) ImGui::SetScrollHereY(0.5f);
             if (!row.entry.directory) {
                 hover_preview(browser, row.entry.path.str());
                 model_drag_source(row.entry.path.str());
+                stock_drag_source(row.entry.path.str());
             }
             if (ImGui::BeginPopupContextItem()) {
                 if (ImGui::MenuItem(tr("Copy the path"))) ImGui::SetClipboardText(row.entry.path.str().c_str());

@@ -54,6 +54,8 @@ struct AssetsBrowser {
     std::string source_rows_key; // what they were made for
     // The chosen file's picture (3.1): the game's (Bridge::thumbnail).
     std::function<Thumbnail(const std::string& path)> thumbnail;
+    // A .con of the game's files double-clicked: into the consist editor.
+    std::function<void(const std::string& path)> open_consist;
     bool previews = true;
     float preview_width = 180.0f; // the picture's pane, dragged by its splitter
     // A file to show in the game's files tab (MCP's asset_picture): its

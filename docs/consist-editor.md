@@ -1,7 +1,8 @@
 # The consist editor (plan)
 
-Status: a plan (2026-12-25); built: stage 1, assembling a consist
-(2026-12-25, "Built" under it). The order in which openRTS's consist
+Status: a plan (2026-12-25); built: stage 1, assembling a consist, and
+stage 2, the consist's and its cars' settings (both 2026-12-25, "Built"
+under the plan). The order in which openRTS's consist
 editor is built, on what the map editor has (`editor.md`: its shell, its
 undo, its Assets window, its project) and on the cars' description
 (`car-architecture.md`, `mods-api.md` §2 "One description"). Each stage is
@@ -86,8 +87,12 @@ Train (
 
 - The editor understands: the name (TrainCfg's first word), `Engine` and
   `Wagon` with `EngineData` / `WagonData` (file, folder), `UiD`, `Flip`,
-  `NextWagonUID`. Stage 2 adds `Cold`, `HandbrakePercent`, `PlaceDrag`,
-  `FreightAnim`, `ORTSBrakeShoes`, `MaxVelocity`, `Durability`, `Name`.
+  `NextWagonUID`; since stage 2 `Name`, `MaxVelocity`, `Durability`, and
+  of a car `Cold`, `HandbrakePercent`, `PlaceDrag`, `ORTSBrakeShoes`,
+  `FreightAnim`.
+- A setting changed rewrites its own block and nothing else; one that
+  says nothing any more (no handbrake, no chocks, the car's own shoes) is
+  taken out; one the car had not is put behind what the car's block has.
 - Everything else (`Serial`, comments, blocks of other tools, anything
   inside a car's block the editor has no field for) is kept as text.
 - The cars are found as RTS finds them (`formats::parse_consist`: the
@@ -158,33 +163,45 @@ ORTSConsist ( Version ( 1 )
 
 ## The window (*proposed*)
 
-One docked window, "Consist" (`###editor_consist`), at the bottom beside
-"Assets" and the log. Every control has its caption; nothing is said only
+One docked window, "Consist" (`###editor_consist`): the first time (and
+after the layout is reset) at the bottom over the editor's whole width,
+"Assets" and the log its tabs; afterwards where it is left. With no
+consist open it lists the game's consists. Every control has its caption; nothing is said only
 by a tooltip; long text wraps, the tables scroll.
 
 - **The bar:** "New", "Open…", "Save", "Save as…", "Show on the track",
   "Take off the track"; the consist's name; a mark when it has unsaved
   changes.
-- **Left, "Cars":** a search field; "Locomotives" and "Wagons" ticks; the
-  list (name, folder, the source: the installation, a pack, a mod); "Add
-  to the end", "Put before the chosen". A double click adds to the end.
-  The chosen car's length, mass and kind under the list.
-- **Right, top, "The consist from the side":** every car a box to scale
+- **Left, "Cars":** a search field; "Locomotives", "Wagons" and
+  "Pictures" ticks; the list (the car's picture, name, folder); "Add to
+  the end", "Put before the chosen". A double click adds to the end, a
+  drag puts the car where it is let go. The chosen car's length, mass and
+  kind under the list.
+- **Right, the settings:** the whole consist's (the speed limit; under
+  "More" its name for other programs and the durability) and those of the
+  chosen cars (a cold locomotive, the handbrake, chocks; under "More" the
+  brake shoes; the cargo); where the chosen cars differ, "—".
+- **Middle, top, "The consist from the side":** every car a box to scale
   by its length, locomotives in another colour, a turned car with an
   arrow, a car with a problem outlined in red. A click chooses a car, a
   drag moves it. It scrolls sideways when the consist is longer than the
   window.
-- **Right, middle, the table:** №, the car, its folder, length, mass,
-  "Turned", the problem. Buttons under it: "Towards the head", "Towards
-  the tail", "Turn round", "Remove", "Copy" (the chosen car once more
-  behind it).
-- **Right, bottom:** the totals (cars, locomotives, length, mass, axles)
+- **Middle, the table:** №, the car, its folder, length, mass, "Turned",
+  its cargo and its settings in a few words (these columns are there when
+  some car has any), the problem. Shift and Ctrl choose several cars.
+  Buttons under it: "Towards the head", "Towards the tail", "Turn round"
+  (each car where it stands), "Duplicate" (the chosen cars once more
+  behind them), "Remove", and "More...": copy, cut, paste, choose all,
+  turn the group round as one (its order too), insert another consist;
+  the same menu by the right button on a car.
+- **Middle, bottom:** the totals (cars, locomotives, length, mass, axles)
   and "Problems" (each line: which car, what is wrong, in plain words).
 - **Opening:** a list of the game's consists with a search (the VFS's
   `TRAINS/CONSISTS_RTS`, `TRAINS/CONSISTS` and their folders), the
   project's and the user's own first; or a `.con` by its path.
 - **Keys** (the window focused): Delete removes, Ctrl+D copies, Alt+←/→
-  moves, F turns round; Ctrl+Z / Ctrl+Y are the editor's.
+  moves, F turns round, Ctrl+C / Ctrl+X / Ctrl+V, Ctrl+A, arrows choose the
+  neighbour, with Shift a run; Ctrl+Z / Ctrl+Y are the editor's.
 
 ## Undo
 
@@ -213,9 +230,12 @@ by a tooltip; long text wraps, the tables scroll.
   window and Play.
 - It is the game's renderer as it is: the cars' real models, bogies,
   loads (`FreightAnim`), the weather and the light of the route.
-- **Later (stage 2):** a click on a car in the Edit picture chooses it in
-  the window (the map editor's pick of the GPU's ids extended to trains);
-  the chosen car outlined; cars dragged from "Assets" onto the train.
+- **Stage 2:** a click on a car in the Edit picture (the Select tool)
+  chooses it in the window, Shift and Ctrl as in the table; what stands
+  before the train, the ground too, takes the click. The chosen cars are
+  outlined, the active one brighter. A car dragged from the window's list
+  or from "Assets" is put before the car under the cursor, over its rear
+  half behind it.
 - **Later (stage 4):** the marks of couplers, bogies, wheelsets and attach
   points over the chosen car (`WideLineRenderer`, ImGuizmo), as the lamps'
   gizmo is now.
@@ -236,6 +256,8 @@ Stage 1 tells, in the "Problems" list and in the table's last column:
 | "The car's model is not there" | the shape's file is missing |
 | "Different couplers" | the couplings at a joint are of different types (automatic, bar, chain) |
 | "No locomotive" | a warning: no `Engine` in the consist |
+| "Its load's model is not there" | a warning (stage 2): a `FreightAnim`'s shape in none of the places the game looks in |
+| "Pickups will not work its load" | a warning (stage 2): it names a cargo, and the game would only fasten it to the car; with the reason |
 
 Stage 8 adds: cables (`SMECable`, `HVBus`) broken across a joint; the
 line voltages of the locomotives against each other; brake systems that
@@ -296,6 +318,8 @@ and the problems, save and open again with nothing lost.
 and comes back the same after saving; a consist of the test installation
 with `FreightAnim` and `PlaceDrag` is changed and the rest of its text is
 untouched.
+
+**Built (2026-12-25).** See "Built: stage 2" below.
 
 ### Stage 3: a car's data through the reflection
 
@@ -404,6 +428,15 @@ The editor's server (`editor.md`, "MCP") gains, with stage 1:
 - `consist_edit`: `{ add: { car, folder, engine, at, flipped }, remove,
   move: { from, to }, flip, copy, name, choose }`, one step of the undo
   each (`choose` is not a step).
+  Since stage 2 also of several cars (`cars`: a list, else the chosen
+  ones): `settings: { cold, handbrake, chocks, shoe_front, shoe_rear }`,
+  `load: { cargo, object, model, mass, volume, area, position, remove }`
+  (a kind alone fills the car), `change_load: { index, … }`, `unload`,
+  `group` (remove, flip, turn_round, duplicate, towards_head,
+  towards_tail, copy, cut), `paste`; `consist: { max_velocity,
+  durability, title }`; `insert: { game | path, at }`; `choose` takes a
+  list too, or `{ x, y }`: the car at that place of the Edit picture
+  (0 to 1 from its upper left corner).
 - `consist_cars`: the cars one can take, `{ search, engines, wagons,
   limit, details }`; with `consists: true` the game's consists instead.
 - `consist_save`: `{ path }` (refused under the installation).
@@ -426,12 +459,13 @@ The editor's server (`editor.md`, "MCP") gains, with stage 1:
 - `include/openrts/editor/consist.hpp`, `editor/src/consist.cpp`: the
   model, the cars' list, the totals, the checks, the undo's steps.
 - `editor/src/consist_window.cpp`, `consist_window.hpp`: the window and
-  the MCP tools.
+  the MCP tools; `consist_settings.cpp`: its settings' column.
 - `editor/src/host.cpp`: the menu's item, the window drawn, its tools.
-- `viewer/src/window_viewer.cpp`, `viewer_scene.cpp`, `train_view.cpp`:
-  "Show on the track".
+- `viewer/src/window_viewer.cpp`, `viewer_scene.cpp`, `train_view.cpp`,
+  `inspector.cpp` (the car under a ray): "Show on the track".
 - `ui/src/text_consist.cpp`: the Russian.
-- `tests/consist_document_test.cpp`, `tests/consist_editor_test.cpp`.
+- `tests/consist_document_test.cpp`, `tests/consist_editor_test.cpp`,
+  `tests/consist_window_test.cpp`.
 
 ## Checks (for the whole plan)
 
@@ -487,17 +521,89 @@ openRTS does not know and the file's encoding stay.
 the totals, each check, saving refused under the installation, saved and
 opened again).
 
-**Not in stage 1** (planned further on):
-- a click on a car in the 3D picture, and cars dragged from "Assets";
+**Not in stage 1** (planned further on; what stage 2 built is left out
+here):
 - `<name>.con.openrts` (nothing is written into it yet);
-- the consist's settings other than its name (`MaxVelocity`,
-  `Durability`) are kept as they are and not shown;
 - a car whose file is not there keeps the whole consist off the track
   ("Show on the track" says which file);
 - the coupler warning compares the files' `Coupling ( Type )` only:
   sections of one locomotive coupled by a bar raise it against a
   neighbour with an automatic coupler;
 - names in the table are shown as the game reads them (lower case); the
-  file keeps them as written;
-- an unsaved consist is not among what the editor asks about when it
-  closes.
+  file keeps them as written.
+
+## Built: stage 2 (2026-12-25)
+
+**The consist.** The speed limit in km/h (`MaxVelocity`; the server takes
+it as the train's top speed, 0 is none); under "More" its name for other
+programs (`Name`; it follows the consist's name while the two are alike)
+and the durability (`Durability`, for RTS; openRTS does not use it).
+
+**A car.** What `parse_consist` reads, in the window's right column: a
+cold locomotive (`Cold`), the handbrake in per cent (`HandbrakePercent`),
+chocks under the front end, the rear or both (`PlaceDrag`), under "More"
+the brake shoes of each bogie (`ORTSBrakeShoes`; the rear ones follow the front ones
+until given their own), and the cargo (`FreightAnim`), any number of
+pieces: a kind of `cargo.md` by its name, a piece of `RTSObjects.dat`, a
+model of the car's folder, the mass, the volume, the place on the car.
+"Add cargo…" offers first what a loader pours into that car
+(`RTSCargo.dat`) and fills it: its room, no more than its limit. The
+window says of each piece whether loaders will work it, by the game's own
+rule (`CarCargo::take_consist_load`), and how much of the car's limit is
+taken. The loads' mass is in the table and in the totals.
+
+**Several cars.** Shift and Ctrl choose them in the table, in the side
+view and on the track. Every setting is given to all of them in one step;
+a field where they differ shows "—". Moved, turned (each, or the group as
+one), duplicated, removed, copied, cut and pasted together, into another
+consist opened after it too; "Insert a consist…" puts another one's cars
+behind the chosen. What the editor does not know in a car's block goes
+with the car.
+
+**A number or a text is taken once it is let go** (Enter, Tab, a click
+elsewhere, the mouse's button after a drag): one step of the undo, for the
+cars that were chosen when it was taken in hand. Escape puts the old value
+back.
+
+**On the track.** A click chooses a car, the chosen are outlined, a car
+from the list or from "Assets" is let go on the train. "Assets": a double
+click on a `.con` opens it here (asking about unsaved changes), a `.wag`
+or `.eng` is dragged into the table or onto the train.
+
+**Unsaved.** "New", "Open" and a `.con` of "Assets" ask about the unsaved
+consist: "Save and go on", go on without it, or back. Closing the editor
+(the window's cross, File → "Quit") asks when the consist, the world's
+objects or the ground are not saved: "Save and close", "Close without
+saving", "Back to the editor".
+
+**Measured** on the test installation (`openrts.content.consist_document`):
+2956 consists, 39826 cars, none refused. Written unchanged, all are byte
+for byte the same, and their cars are those the game reads. In 3068 cars
+(282 have settings of the files' own) every setting was set, read by the
+game's reader and put back: the very text in all. The speed limit, the
+durability and the name were set and put back in all 2956 (the very text
+in 2810; in the other 146 the file wrote a number with other than five
+digits or a name without its quotes, and the same value comes back in the
+editor's spelling). Two files have a `Name` whose quote is not
+closed; the editor takes the name to its line's end, so the cars after it
+stay.
+
+**Tests:** `openrts.consist_document` and
+`openrts.content.consist_document` (each setting set, read by the game's
+reader and put back to the very text), `openrts.consist_editor` (the
+groups and the settings, undo and redo over the whole history),
+`openrts.consist_window` (the window itself in an ImGui with no graphics,
+the mouse and the keys given to it as events: Shift, Ctrl, a field typed,
+dragged and left by Escape, the menu of cargo, copy and paste, a car
+dropped into the table and onto the train). `openrts_consist_window_test
+--pictures <folder> <installation> <consist>` draws the window's states
+into PNG files with no graphics card (`tests/imgui_picture.hpp`).
+
+**Not in stage 2:**
+- the cars' numbers and liveries;
+- the loads are not drawn in the side view (a bar over the car says there
+  is one);
+- "Show on the track" puts the whole train down anew after each change: a
+  long consist is seen to blink;
+- the cars' pictures are made one after another in the background, a
+  locomotive with large textures a second or two.

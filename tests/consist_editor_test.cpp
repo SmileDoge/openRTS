@@ -1,8 +1,9 @@
-// The consist editor's model (docs/consist-editor.md, stage 1): a consist
-// opened from the game's files, its cars added, moved, turned, copied and
-// removed as steps of the editor's undo, walked back and forth; the totals
-// and the problems in plain words; saving (never inside the installation)
-// and opening again with nothing lost.
+// The consist editor's model (docs/consist-editor.md, stages 1 and 2): a
+// consist opened from the game's files, its cars added, moved, turned,
+// copied and removed as steps of the editor's undo, walked back and forth;
+// several cars at once, copied from one consist to another; the settings
+// and the loads; the totals and the problems in plain words; saving (never
+// inside the installation) and opening again with nothing lost.
 
 #include <openrts/core/core.hpp>
 #include <openrts/core/vfs.hpp>
@@ -11,11 +12,15 @@
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/ui/text.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -59,6 +64,187 @@ void write(const std::filesystem::path& file, const std::string& text) {
     for (const auto& issue : issues)
         if (issue.kind == kind && issue.car == car) return true;
     return false;
+}
+
+[[nodiscard]] std::string places(const std::vector<std::size_t>& cars) {
+    std::string out;
+    for (const auto i : cars) out += (out.empty() ? "" : " ") + std::to_string(i);
+    return out;
+}
+
+// Several cars at once: how a click chooses, the group's edits, each one
+// step that brings the choice back too, copying into another consist.
+void groups(const openrts::core::Vfs& vfs) {
+    using editor::ConsistChoose;
+    editor::UndoStack undo;
+    editor::ConsistModel model;
+    model.set_undo(&undo);
+    model.set_vfs(&vfs);
+    const std::string five = "Train ( TrainCfg ( \"five\" Engine ( UiD ( 0 ) EngineData ( vl Loco ) )\n Wagon ( UiD ( 1 ) WagonData ( a Wag ) Kept ( 1 ) )\n"
+                             " Wagon ( UiD ( 2 ) WagonData ( b Wag ) ) # tail\n Wagon ( UiD ( 3 ) Flip ( ) WagonData ( c Wag ) )\n Wagon ( UiD ( 4 ) WagonData ( d Wag ) ) ) )";
+    check(model.open_bytes(five, "memory").empty() && names(model) == "vl a b c' d", "five cars: " + names(model));
+    check(places(model.selection()) == "0" && model.chosen() == 0, "the first one chosen");
+    const auto choose = [&](const std::size_t i, const ConsistChoose how, const std::string& wanted, const std::size_t active) {
+        model.choose(i, how);
+        check(places(model.selection()) == wanted && model.chosen() == active, "chosen " + wanted + ": " + places(model.selection()) + ", active " + std::to_string(model.chosen()));
+    };
+    choose(1, ConsistChoose::replace, "1", 1);
+    choose(3, ConsistChoose::range, "1 2 3", 3);
+    choose(0, ConsistChoose::range, "0 1", 0); // from the same end
+    choose(4, ConsistChoose::toggle, "0 1 4", 4);
+    choose(4, ConsistChoose::toggle, "0 1", 1);
+    choose(1, ConsistChoose::toggle, "0", 0);
+    choose(0, ConsistChoose::toggle, "0", 0); // one stays
+    choose(99, ConsistChoose::replace, "4", 4);
+    model.choose_all();
+    check(places(model.selection()) == "0 1 2 3 4" && model.chosen() == 4, "all of them");
+
+    struct Was {
+        std::string names, chosen, text;
+    };
+    const auto now = [&] { return Was{names(model), places(model.selection()) + "/" + std::to_string(model.chosen()), model.document().text()}; };
+    std::vector<Was> before, after;
+    // An edit: what it makes of the names and of the choice.
+    const auto did = [&](const std::vector<std::size_t>& cars, const std::size_t active, const std::function<std::string()>& edit, const std::string& wanted,
+                         const std::string& chosen, const char* what) {
+        const auto steps = undo.size();
+        model.choose_cars(cars, active);
+        before.push_back(now());
+        const auto error = edit();
+        after.push_back(now());
+        check(error.empty() && after.back().names == wanted && after.back().chosen == chosen,
+              std::string(what) + ": " + error + after.back().names + ", chosen " + after.back().chosen);
+        check(undo.size() == steps + 1, std::string(what) + ": one step");
+    };
+    did({1, 3}, 3, [&] { return model.shift_chosen(false); }, "a vl c' b d", "0 2/2", "a group a place towards the head");
+    did({0, 2}, 2, [&] { return model.shift_chosen(false); }, "a c' vl b d", "0 1/1", "the first of it there already");
+    did({0, 1}, 1, [&] { return model.shift_chosen(true); }, "vl a c' b d", "1 2/2", "towards the tail together");
+    did({0, 1}, 0, [&] { return model.move_chosen(3); }, "c' b vl a d", "2 3/2", "a group moved behind a car");
+    did({2, 4}, 4, [&] { return model.move_chosen(0); }, "vl d c' b a", "0 1/1", "a group moved before a car");
+    did({1, 2, 4}, 1, [&] { return model.turn_chosen_round(); }, "vl a' c b d'", "1 2 4/4", "a group turned round as one");
+    did({1, 4}, 1, [&] { return model.flip_chosen(); }, "vl a c b d", "1 4/1", "each of a group turned");
+    did({1, 3}, 1, [&] { return model.duplicate_chosen(); }, "vl a c b a b d", "4 5/4", "a group once more behind itself");
+    check(model.document().car_text(4).find("Kept ( 1 )") != std::string_view::npos, "with what the editor does not know in it");
+    did({3, 4, 6}, 4, [&] { return model.remove_chosen(); }, "vl a c b", "3/3", "a group removed");
+    did({1, 2}, 2, [&] { return model.cut_chosen(); }, "vl b", "1/1", "a group cut");
+    check(model.copied() == 2, "two copied");
+    did({1}, 1, [&] { return model.paste(0); }, "a c vl b", "0 1/0", "and put before the first");
+    std::vector<std::uint32_t> uids;
+    for (const auto& car : model.cars()) uids.push_back(car.uid);
+    std::sort(uids.begin(), uids.end());
+    check(std::adjacent_find(uids.begin(), uids.end()) == uids.end(), "every car a UiD of its own");
+    did({3}, 3, [&] { return model.insert_bytes(4, five, "five"); }, "a c vl b vl a b c' d", "4 5 6 7 8/4", "another consist inserted");
+    check(!model.insert_bytes(0, "no consist", "x").empty() && !model.insert_bytes(0, "Train ( TrainCfg ( \"empty\" ) )", "x").empty() && !model.move_chosen(99).empty(),
+          "nothing to insert, nowhere to move: refused");
+    check(model.document().text().find("# tail") != std::string::npos, "the comment between the cars stayed");
+    for (std::size_t i = before.size(); i-- > 0;) {
+        check(undo.undo(), "undo of a group");
+        const auto is = now();
+        check(is.names == before[i].names && is.chosen == before[i].chosen && is.text == before[i].text, "after undo " + std::to_string(i) + ": " + is.names + ", " + is.chosen);
+    }
+    check(model.document().bytes() == five && !model.unsaved(), "all undone: byte for byte");
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        check(undo.redo(), "redo of a group");
+        const auto is = now();
+        check(is.names == after[i].names && is.chosen == after[i].chosen && is.text == after[i].text, "after redo " + std::to_string(i) + ": " + is.names + ", " + is.chosen);
+    }
+    // Into another consist: 8-bit text into UTF-16.
+    model.choose_cars({3, 7}, 3);
+    check(model.copy_chosen().empty() && model.make_new("other").empty() && model.copied() == 2 && model.paste(0).empty() && names(model) == "b c'", "pasted into another consist: " + names(model));
+    check(model.document().bytes().substr(0, 2) == "\xff\xfe" && formats::parse_consist(model.document().bytes()).entries.size() == 2, "which the game reads");
+}
+
+// The consist's values, the cars' settings, their loads.
+void settings(const openrts::core::Vfs& vfs) {
+    using formats::BrakeShoe;
+    editor::UndoStack undo;
+    editor::ConsistModel model;
+    model.set_undo(&undo);
+    model.set_vfs(&vfs);
+    const std::string text = "Train (\r\n\tTrainCfg ( \"set\"\r\n\t\tName ( \"set\" )\r\n\t\tMaxVelocity ( 36.11111 1.00000 )\r\n"
+                             "\t\tEngine (\r\n\t\t\tUiD ( 0 )\r\n\t\t\tEngineData ( vl Loco )\r\n\t\t)\r\n"
+                             "\t\tWagon (\r\n\t\t\tWagonData ( gon_e Wag )\r\n\t\t\tUiD ( 1 )\r\n\t\t)\r\n"
+                             "\t\tWagon (\r\n\t\t\tWagonData ( box Wag )\r\n\t\t\tUiD ( 2 )\r\n\t\t\tMystery ( 42 )\r\n\t\t)\r\n"
+                             "\t\tWagon ( UiD ( 3 ) )\r\n\t)\r\n)\r\n";
+    check(model.open_bytes(text, "memory").empty() && model.cars().size() == 4, "a consist with a car that names no file");
+    std::size_t steps = 0;
+    const auto done = [&](const std::string& error, const char* what) {
+        check(error.empty() && undo.size() == ++steps, std::string(what) + ": one step: " + error);
+    };
+    const std::vector<std::size_t> all{0, 1, 2, 3}, wagons{1, 2}, one{1};
+    const auto of = [&](const std::size_t i) -> const formats::ConsistEntry& { return model.document().settings(i); };
+    done(model.set_max_velocity(25.0f), "the speed limit");
+    check(model.document().max_velocity() == 25.0f, "25 m/s");
+    done(model.set_durability(0.5f), "the durability");
+    done(model.rename("renamed"), "the name");
+    check(model.document().title() == "renamed", "the shown name with it, they were alike");
+    done(model.set_title("shown"), "the shown name alone");
+    check(model.rename("again").empty() && model.document().title() == "shown", "a shown name of its own stays");
+    ++steps;
+    done(model.change(all, {.cold = true}), "cold");
+    check(of(0).cold && model.document().car_text(1).find("Cold") == std::string_view::npos && model.document().car_text(2).find("Cold") == std::string_view::npos,
+          "the locomotive alone");
+    done(model.change(all, {.handbrake = 150.0f}), "the handbrakes");
+    check(of(0).handbrake == 100.0f && of(1).handbrake == 100.0f && of(2).handbrake == 100.0f, "no more than 100 %");
+    done(model.change(wagons, {.handbrake = std::optional<float>{}}), "two of them taken out");
+    check(of(0).handbrake == 100.0f && !of(1).handbrake && !of(2).handbrake, "the locomotive's stays");
+    done(model.change(wagons, {.chocks = std::uint8_t{3}}), "the chocks");
+    check(of(1).place_drag == 3 && of(0).place_drag == 0, "under the wagons");
+    done(model.change(one, {.shoe_front = BrakeShoe::composite}), "the shoes");
+    check(of(1).shoes[0] == BrakeShoe::composite && of(1).shoes[1] == BrakeShoe::composite, "the rear ones follow the front ones");
+    done(model.change(one, {.shoe_rear = BrakeShoe::cast_iron}), "the rear shoes");
+    done(model.change(one, {.shoe_front = BrakeShoe::disc}), "the front shoes");
+    check(of(1).shoes[0] == BrakeShoe::disc && of(1).shoes[1] == BrakeShoe::cast_iron, "the rear ones of their own stay");
+    check(!model.change(std::vector<std::size_t>{3}, {.chocks = std::uint8_t{1}}).empty() && undo.size() == steps, "a car that names no file has no settings");
+    check(!model.change(std::vector<std::size_t>{9}, {.chocks = std::uint8_t{1}}).empty() && !model.change({}, {.chocks = std::uint8_t{1}}).empty(), "no such car");
+    check(model.change(one, {.chocks = std::uint8_t{3}}).empty() && undo.size() == steps, "nothing changed: no step");
+
+    // Loads. The gondola: 0.5 of 3 x 4 x 14 m by volume, 500 kg/m³ of it: 84 t.
+    const auto empty_mass = model.totals().mass;
+    check(std::abs(editor::load_limit(model.cargo(), model.cars()[1], model.infos()[1]) - 84000.0) < 1.0, "the gondola's limit");
+    const auto suitable = editor::kinds_for(model.cargo(), editor::car_loading(model.cargo(), model.cars()[1]));
+    check(!suitable.empty() && std::any_of(suitable.begin(), suitable.end(), [](const auto* kind) { return kind->id == "coal"; }), "coal goes into it");
+    check(editor::kinds_for(model.cargo(), nullptr).empty(), "nothing into a car with no loading");
+    done(model.add_full_load(wagons, "COAL"), "full of coal");
+    check(of(1).freight.size() == 1 && of(1).freight[0].cargo_type == "coal" && std::abs(of(1).freight[0].mass - 84000.0f) < 200.0f
+              && std::abs(of(1).freight[0].volume - 56.0f) < 0.2f,
+          "up to its limit: " + (of(1).freight.empty() ? std::string("none") : std::to_string(of(1).freight[0].mass) + " kg, " + std::to_string(of(1).freight[0].volume) + " m3"));
+    check(of(2).freight.size() == 1 && of(2).freight[0].mass == 1000.0f, "the box, no loader's car: a tonne");
+    check(std::abs(model.totals().load - (static_cast<double>(of(1).freight[0].mass) + 1000.0)) < 1.0 && std::abs(model.totals().mass - empty_mass - model.totals().load) < 1.0,
+          "the totals weigh the loads");
+    check(has(model.issues(), editor::ConsistIssueKind::load_refused, 2) && !has(model.issues(), editor::ConsistIssueKind::load_refused, 1), "the box's coal is no loader's");
+    done(model.change_load(wagons, 0, [](std::size_t, formats::ConsistFreight& load) { load.mass = 20000.0f; }), "both loads changed");
+    check(of(1).freight[0].mass == 20000.0f && of(2).freight[0].mass == 20000.0f && of(1).freight[0].volume > 50.0f && of(2).freight[0].volume == 0.0f, "the rest of each as it was");
+    done(model.add_load(one, {.shape = "box.s"}), "a model of the car's folder");
+    check(!has(model.issues(), editor::ConsistIssueKind::load_model, 1), "it is there");
+    done(model.change_load(one, 1, [](std::size_t, formats::ConsistFreight& load) { load.shape = "nowhere.s"; }), "another model");
+    check(has(model.issues(), editor::ConsistIssueKind::load_model, 1), "that is not there");
+    done(model.set_loads(wagons, of(1).freight), "the same loads on both");
+    check(of(2).freight.size() == 2 && of(2).freight[1].shape == "nowhere.s" && of(2).freight[0].volume == of(1).freight[0].volume, "the box has the gondola's");
+    done(model.remove_load(wagons, 0), "the first load of each off");
+    check(of(1).freight.size() == 1 && of(2).freight.size() == 1 && of(2).freight[0].cargo_type.empty(), "the second ones stay");
+    done(model.add_load(one, {.remove = true}), "the car's own load off");
+    check(!has(model.issues(), editor::ConsistIssueKind::load_refused, 1), "nothing wrong with that");
+    done(model.set_loads(wagons, {}), "all the loads off");
+    check(of(1).freight.empty() && of(2).freight.empty() && model.totals().load == 0.0, "none left");
+    check(!model.add_full_load(wagons, "moon dust").empty(), "no such kind");
+    for (const auto& issue : model.issues()) check(editor::consist_issue_text(issue).find('%') == std::string::npos, "a problem in words: " + editor::consist_issue_text(issue));
+    check(model.document().text().find("Mystery ( 42 )") != std::string::npos, "the unknown block stayed");
+    const auto last = model.document().text();
+    std::vector<std::string> texts;
+    while (undo.can_undo()) {
+        texts.push_back(model.document().text());
+        check(undo.undo(), "undo a setting");
+    }
+    check(texts.size() == steps && model.document().bytes() == text && !model.unsaved(), "all the settings undone: byte for byte");
+    for (std::size_t i = texts.size(); i-- > 0;) check(undo.redo() && model.document().text() == texts[i], "redo of setting " + std::to_string(i));
+    check(model.document().text() == last, "all of them back");
+
+    check(editor::list_car_shapes(vfs, "Wag") == std::vector<std::string>({"box.s", "gon.s", "old.s"}), "a folder's models");
+    check(editor::stock_item_of("TRAINS/TRAINSET/Loco/vl.eng") == editor::StockItem{.folder = "Loco", .name = "vl", .engine = true}
+              && editor::stock_item_of("trains/trainset/Wag/box.WAG") && !editor::stock_item_of("TRAINS/TRAINSET/Wag/box.s")
+              && !editor::stock_item_of("TRAINS/TRAINSET/Wag/deeper/box.wag") && !editor::stock_item_of("TRAINS/CONSISTS/x.con"),
+          "a car by its path");
 }
 
 } // namespace
@@ -227,6 +413,18 @@ int main() {
     check(editor::path_inside(game / "a" / "b.con", game) && editor::path_inside(game, game) && !editor::path_inside(own / "b.con", game) &&
               !editor::path_inside(root / "game2" / "b.con", game) && !editor::path_inside(own, {}),
           "inside a folder or not");
+
+    // More cars for the groups and the loads.
+    for (const char* name : {"a", "b", "c", "d"}) write(set / "Wag" / (std::string(name) + ".wag"), wagon("Freight", "box.s", 14.0, 22.0, "Automatic"));
+    write(set / "Wag" / "gon_e.wag", wagon("Freight", "gon.s", 14.0, 22.0, "Automatic"));
+    write(set / "Wag" / "gon.s", "shape");
+    write(set / "DEFAULT" / "RTSCargo.dat", "WagonTypes ( WagonType ( Name ( \"Gondola\" ) WagonName ( Pattern ( \"gon*e.wag\" ) ) LoadingType ( PILE ) "
+                                            "Capacity ( 0.5 ) MaximumWeight ( 500.0 ) ) )");
+    openrts::core::Vfs more;
+    more.mount_directory(game);
+    more.build_index();
+    groups(more);
+    settings(more);
 
     std::filesystem::remove_all(root, error);
     if (failures == 0) std::cout << "consist_editor_test: ok\n";

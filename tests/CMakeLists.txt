@@ -1199,12 +1199,18 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_test)
     target_link_libraries(openrts_editor_test PRIVATE openrts_editor openrts_mcp openrts_core)
     add_test(NAME openrts.editor COMMAND openrts_editor_test)
-    # The consist editor's model (docs/consist-editor.md, stage 1): edits as
+    # The consist editor's model (docs/consist-editor.md, stages 1, 2): edits as
     # steps of the undo, the totals, the checks, saving.
     add_executable(openrts_consist_editor_test consist_editor_test.cpp)
     openrts_configure_target(openrts_consist_editor_test)
     target_link_libraries(openrts_consist_editor_test PRIVATE openrts_editor openrts_formats openrts_text openrts_core)
     add_test(NAME openrts.consist_editor COMMAND openrts_consist_editor_test)
+    # Its window (stage 2) in an ImGui of the test's own: clicks, keys, drops.
+    add_executable(openrts_consist_window_test consist_window_test.cpp)
+    openrts_configure_target(openrts_consist_window_test)
+    target_link_libraries(openrts_consist_window_test PRIVATE openrts_editor openrts_ui openrts_formats openrts_text openrts_core)
+    target_include_directories(openrts_consist_window_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.consist_window COMMAND openrts_consist_window_test)
     # Its live world (docs/editor.md 3.1): steps, undo, paste, lights.
     add_executable(openrts_editor_world_test editor_world_test.cpp)
     openrts_configure_target(openrts_editor_world_test)

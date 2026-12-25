@@ -515,6 +515,14 @@ public:
                                                           std::optional<std::pair<glm::vec3, glm::vec3>>& /*look*/) {
         return "this scene has no track";
     }
+    // That train's car under a point of the picture (0..1 from its top
+    // left): its place in the train, how far along it from its front end
+    // (0..1); `through`: whatever stands before it. And those outlined, the
+    // active one the last.
+    [[nodiscard]] virtual std::optional<std::pair<std::size_t, float>> editor_consist_car_at(float /*x*/, float /*y*/, bool /*through*/) const {
+        return std::nullopt;
+    }
+    virtual void editor_mark_consist(const std::vector<std::size_t>& /*cars*/) {}
     // A model's lamps as the game has them (the editor's model lamps,
     // docs/editor.md 3.1): its file as found (VFS) and its lamps; and the
     // lamps the editor gave a model, shown at once.

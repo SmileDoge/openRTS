@@ -185,6 +185,9 @@ struct Host::Impl {
     Tab tab = Tab::edit;
     std::optional<Tab> wanted_tab;
     bool wanted_map = false; // the Map tab (the viewer's window "###editor_map") to the front
+    bool ask_close = false, close_confirmed = false; // Host::may_close
+    std::string close_error;
+    enum class ConsistPlace { own, wanted, made } consist_place = ConsistPlace::own; // place_consist()
     std::string wanted_window; // a docked window's id ("###console" ...) to the front of its tabs
     Tool tool = Tool::select;
     ShowFlags show;
@@ -1067,7 +1070,36 @@ struct Host::Impl {
         ImGui::DockBuilderDockWindow(assets_window, bottom);
         ImGui::DockBuilderDockWindow(mcp_window, bottom);
         ImGui::DockBuilderFinish(dock_id);
+        consist_place = ConsistPlace::wanted;
         wanted_tab = Tab::edit;
+    }
+
+    // The consist's window the first time it shows, and after the layout is
+    // set back: at the bottom, as wide as the editor and half as high (a
+    // train, its cars and their settings side by side), the windows of the
+    // strip that was there (the Log, Assets) beside it as tabs.
+    void place_consist() {
+        auto* window = ImGui::FindWindowByName("###editor_consist");
+        if (!consist.window_open()) return;
+        if (!window && !ImGui::FindWindowSettingsByID(ImHashStr("###editor_consist"))) consist_place = ConsistPlace::wanted;
+        if (!window || consist_place == ConsistPlace::own) return;
+        if (consist_place == ConsistPlace::made) {
+            if (!window->DockNode) return; // docked with the next frame
+            if (const auto* strip = ImGui::FindWindowByName(assets_window); strip && strip->DockNode && strip->DockNode != window->DockNode) {
+                std::vector<std::string> names;
+                for (const auto* tab : strip->DockNode->Windows) names.emplace_back(tab->Name);
+                for (const auto& name : names) ImGui::DockBuilderDockWindow(name.c_str(), window->DockNode->ID);
+            }
+            wanted_window = "###editor_consist";
+            consist_place = ConsistPlace::own;
+            return;
+        }
+        auto* root = ImGui::DockBuilderGetNode(dock_id);
+        if (!root || !root->HostWindow || root->Size.y <= 1.0f) return;
+        const float full = root->Size.y, high = (std::min)((std::max)(full * 0.5f, ImGui::GetFontSize() * 34.0f), full * 0.6f);
+        // The ratio is the upper part's.
+        ImGui::DockContextQueueDock(ImGui::GetCurrentContext(), root->HostWindow, root, window, ImGuiDir_Down, 1.0f - high / full, true);
+        consist_place = ConsistPlace::made;
     }
 
     void menu_bar() {
@@ -1488,7 +1520,9 @@ struct Host::Impl {
         ui::set_game_view({.pos = at, .size = size}, ImGui::GetWindowDrawList());
         // The live world's objects: the button the last item (a drop from the Assets).
         if (which == Tab::edit) {
-            objects.draw_in_picture(at, size, game_hovered);
+            // The consist on the track first: a click on its car is not the objects'.
+            consist.draw_in_picture(at, size, game_hovered, tool == Tool::select);
+            objects.draw_in_picture(at, size, game_hovered && !consist.has_mouse());
             terrain.draw_in_picture(at, size, game_hovered);
             track.draw_in_picture(at, size, game_hovered);
             track_objects.draw_in_picture(at, size, game_hovered);
@@ -1658,6 +1692,47 @@ struct Host::Impl {
             ImGui::EndPopup();
         }
         project.draw_dialogs();
+        close_dialog();
+    }
+
+    // The window told to close with something not saved.
+    void close_dialog() {
+        const std::string title = std::string(tr("Close the editor?")) + "###close_editor";
+        if (ask_close) {
+            ImGui::OpenPopup(title.c_str());
+            close_error.clear();
+        }
+        ask_close = false;
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {0.5f, 0.5f});
+        if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+        ImGui::TextUnformatted(tr("Not saved:"));
+        if (const auto scenes = objects.world().unsaved().size() + objects.world().unsaved_models().size(); scenes > 0)
+            ImGui::BulletText("%s", trf("the world's objects: files %zu", scenes).c_str());
+        if (const auto tiles = terrain.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the ground: tiles %zu", tiles).c_str());
+        if (consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
+        if (!close_error.empty()) {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
+            ImGui::TextColored({1.0f, 0.45f, 0.40f, 1.0f}, "%s", close_error.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        const bool save = ImGui::Button(tr("Save and close"));
+        ImGui::SameLine();
+        bool close = ImGui::Button(tr("Close without saving"));
+        ImGui::SameLine();
+        const bool back = ImGui::Button(tr("Back to the editor"));
+        if (save) {
+            close_error.clear();
+            close = objects.world().active() ? objects.save(close_error) : terrain.save(close_error);
+            // Not saved, or in no file yet: its window asks where or says why.
+            if (close && consist.unsaved() && !consist.save()) {
+                close = false;
+                wanted_window = "###editor_consist";
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        if (close) close_confirmed = commands.quit = true;
+        if (close || back) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
     }
 
     void shortcuts() {
@@ -1912,8 +1987,7 @@ void Host::end_frame(const core::Vfs* vfs) {
             ImGui::DockBuilderDockWindow("###editor_track_objects", inspector->DockId);
     impl.track_objects.draw_window();
     impl.overlays.draw_window();
-    // The consist editor: the game's files, the objects' undo; its window
-    // beside Assets the first time it shows.
+    // The consist editor: the game's files, the objects' undo.
     {
         auto held = impl.bridge.vfs ? impl.bridge.vfs() : nullptr;
         impl.consist.update({.vfs = held ? held.get() : vfs,
@@ -1923,9 +1997,7 @@ void Host::end_frame(const core::Vfs* vfs) {
                              .installation = impl.project.installation(),
                              .user_data = impl.options.settings_file.parent_path(),
                              .undo = &impl.objects.world().undo()});
-        if (impl.consist.window_open() && !ImGui::FindWindowByName("###editor_consist") && !ImGui::FindWindowSettingsByID(ImHashStr("###editor_consist")))
-            if (const auto* assets = ImGui::FindWindowByName(assets_window); assets && assets->DockId)
-                ImGui::DockBuilderDockWindow("###editor_consist", assets->DockId);
+        impl.place_consist();
         impl.consist.draw_window();
     }
     // The viewer's Model window (lamps, materials) beside the Inspector, the
@@ -1944,6 +2016,10 @@ void Host::end_frame(const core::Vfs* vfs) {
         ui::dockable_next_window();
         const std::string title = std::string(tr("Assets")) + assets_window;
         impl.assets.thumbnail = impl.bridge.thumbnail;
+        impl.assets.open_consist = [self = &impl](const std::string& path) {
+            self->consist.open_from_game(path);
+            self->wanted_window = "###editor_consist";
+        };
         draw_assets_window(title.c_str(), &impl.assets_open, impl.assets, vfs, &impl.project);
     }
     if (impl.mcp_open) impl.mcp_panel();
@@ -2054,7 +2130,7 @@ std::vector<ObjectMark> Host::object_marks() const {
 }
 
 bool Host::objects_have_mouse() const noexcept {
-    return impl_->objects.has_mouse() || impl_->terrain.has_mouse() || impl_->track.has_mouse() || impl_->track_objects.has_mouse();
+    return impl_->consist.has_mouse() || impl_->objects.has_mouse() || impl_->terrain.has_mouse() || impl_->track.has_mouse() || impl_->track_objects.has_mouse();
 }
 
 std::vector<TerrainUpdate> Host::take_terrain_updates() {
@@ -2075,6 +2151,12 @@ std::vector<std::shared_ptr<const OverlayPicture>> Host::overlay_pictures() cons
 
 bool Host::unsaved_objects() const {
     return !impl_->objects.world().unsaved().empty() || !impl_->objects.world().unsaved_models().empty() || impl_->terrain.unsaved() > 0;
+}
+
+bool Host::may_close() {
+    if (impl_->close_confirmed || (!unsaved_objects() && !impl_->consist.unsaved())) return true;
+    impl_->ask_close = true;
+    return false;
 }
 
 UndoStack* Host::shared_undo() noexcept {

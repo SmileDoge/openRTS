@@ -9,12 +9,14 @@
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <set>
+#include <utility>
 
 namespace openrts::editor {
 
@@ -54,6 +56,8 @@ const char* short_issue(const ConsistIssueKind kind) {
     case ConsistIssueKind::no_model: return tr("no model named");
     case ConsistIssueKind::model_missing: return tr("model missing");
     case ConsistIssueKind::couplers: return tr("another coupler behind");
+    case ConsistIssueKind::load_model: return tr("load's model missing");
+    case ConsistIssueKind::load_refused: return tr("load not for pickups");
     }
     return "";
 }
@@ -66,6 +70,21 @@ const char* kind_name(const ConsistCarInfo& info, const bool engine) {
     case formats::WagonKind::tender: return tr("tender");
     default: return tr("car");
     }
+}
+
+// A car's settings of the .con in a few words for the table ("" none).
+std::string settings_text(const formats::ConsistEntry& entry) {
+    std::string text;
+    const auto add = [&](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
+    if (entry.cold) add(tr("cold"));
+    if (entry.handbrake) add(trf("handbrake %.0f %%", static_cast<double>(*entry.handbrake)));
+    if (entry.place_drag) add(entry.place_drag == 1 ? tr("chock ahead") : entry.place_drag == 2 ? tr("chock behind") : tr("chocks at both ends"));
+    if (entry.shoes[1] != formats::BrakeShoe::unknown) add(tr("shoes"));
+    return text;
+}
+
+std::string stock_path(const StockItem& item) {
+    return "TRAINS/TRAINSET/" + item.folder + "/" + item.name + (item.engine ? ".eng" : ".wag");
 }
 
 std::string file_name_of(const std::string& path) {
@@ -89,6 +108,7 @@ void ConsistWindow::update(const ConsistFrame& frame) {
     stock_ = list_stock(*frame.vfs);
     consists_ = list_consists(*frame.vfs);
     stock_infos_.clear();
+    shapes_generation_ = ~std::uint64_t{0};
     found_key_.clear();
     stock_choice_ = -1;
     consist_choice_ = -1;
@@ -128,9 +148,22 @@ std::string ConsistWindow::save_to(const std::filesystem::path& file) {
     auto target = file;
     if (core::fold_case(core::path_text(target.extension())) != ".con") target += ".con";
     const auto error = model_.save(target);
-    if (error.empty()) say(trf("Saved: %s", core::path_text(target).c_str()));
-    else say(error, true);
+    say(error, !error.empty()); // where it is saved is beside the name
     return error;
+}
+
+bool ConsistWindow::save() {
+    if (model_.own_file()) return save_to(model_.file()).empty();
+    save_open_ = window_open_ = true;
+    return false;
+}
+
+// The cars' blocks one after another: what the train on the track is made
+// of (the consist's own values change nothing seen there).
+std::string ConsistWindow::cars_text() const {
+    std::string text;
+    for (std::size_t i = 0; i < model_.cars().size(); ++i) text += model_.document().car_text(i);
+    return text;
 }
 
 std::string ConsistWindow::show_on_track(const bool show) {
@@ -149,6 +182,7 @@ std::string ConsistWindow::show_on_track(const bool show) {
     std::error_code made;
     std::filesystem::create_directories(file.parent_path(), made);
     shown_revision_ = model_.revision();
+    shown_cars_ = cars_text();
     if (!project::write_file_atomically(file, model_.document().bytes())) {
         on_track_ = false;
         return trf("%s cannot be written", core::path_text(file).c_str());
@@ -156,6 +190,51 @@ std::string ConsistWindow::show_on_track(const bool show) {
     const auto error = frame_.bridge->show_consist(file);
     on_track_ = error.empty();
     return error;
+}
+
+void ConsistWindow::open_from_game(const std::string& path) {
+    window_open_ = true;
+    ask(Ask::open_game, path);
+}
+
+void ConsistWindow::done(const std::string& error) {
+    if (!error.empty()) say(error, true);
+    else if (message_error_) say({});
+}
+
+void ConsistWindow::choose_click(const std::size_t index) {
+    const auto& io = ImGui::GetIO();
+    model_.choose(index, io.KeyShift ? ConsistChoose::range : io.KeyCtrl ? ConsistChoose::toggle : ConsistChoose::replace);
+}
+
+void stock_drag_source(const std::string& path) {
+    const auto item = stock_item_of(path);
+    if (!item || !ImGui::BeginDragDropSource()) return;
+    ImGui::SetDragDropPayload(stock_payload, path.data(), path.size());
+    ImGui::TextUnformatted(trf("Into the consist: %s", item->name.c_str()).c_str());
+    ImGui::EndDragDropSource();
+}
+
+// The last item a place of the consist: a car let go on it goes to `at`.
+void ConsistWindow::take_stock_drop(const std::size_t at) {
+    if (!ImGui::BeginDragDropTarget()) return;
+    if (const auto* payload = ImGui::AcceptDragDropPayload(stock_payload)) {
+        const std::string path(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize));
+        if (const auto item = stock_item_of(path)) done(model_.add(at, *item));
+        else say(trf("Not a car of TRAINS/TRAINSET: %s", path.c_str()), true);
+    }
+    ImGui::EndDragDropTarget();
+}
+
+// A car's picture, made by the game in the background as the Assets
+// window's; waiting while its file is not read yet.
+Thumbnail ConsistWindow::stock_picture(const StockItem& item) {
+    if (!frame_.bridge || !frame_.bridge->thumbnail || !frame_.vfs) return {.state = Thumbnail::State::failed};
+    const auto known = stock_infos_.find(item.folder + "/" + item.name + (item.engine ? ".eng" : ".wag"));
+    if (known == stock_infos_.end() && reads_left_-- <= 0) return {};
+    const auto& info = known == stock_infos_.end() ? stock_info(item) : known->second;
+    if (!info.shape_there) return {.state = Thumbnail::State::failed};
+    return frame_.bridge->thumbnail("TRAINS/TRAINSET/" + item.folder + "/" + info.shape);
 }
 
 void ConsistWindow::ask(const Ask what, std::string argument) {
@@ -186,16 +265,13 @@ void ConsistWindow::toolbar() {
         new_open_ = true;
     }
     ui::same_line_for(tr("Open a consist..."));
-    if (ImGui::Button(tr("Open a consist..."))) open_open_ = true;
+    if (ImGui::Button(tr("Open a consist..."))) {
+        inserting_ = false;
+        open_open_ = true;
+    }
     ImGui::BeginDisabled(!model_.open());
     ui::same_line_for(tr("Save the consist"));
-    if (ImGui::Button(tr("Save the consist"))) {
-        if (model_.own_file()) {
-            (void)save_to(model_.file());
-        } else {
-            save_open_ = true;
-        }
-    }
+    if (ImGui::Button(tr("Save the consist"))) (void)save();
     ui::same_line_for(tr("Save as..."));
     if (ImGui::Button(tr("Save as..."))) save_open_ = true;
     ImGui::EndDisabled();
@@ -218,6 +294,8 @@ void ConsistWindow::stock_pane(const float height) {
     ImGui::Checkbox(tr("Locomotives"), &show_engines_);
     ui::same_line_for(tr("Wagons"));
     ImGui::Checkbox(tr("Wagons"), &show_wagons_);
+    ui::same_line_for(tr("Pictures"));
+    ImGui::Checkbox(tr("Pictures"), &pictures_);
     const auto key = std::string(search_) + (show_engines_ ? "|e" : "|") + (show_wagons_ ? "w|" : "|") + std::to_string(listed_generation_);
     if (key != found_key_) {
         found_key_ = key;
@@ -228,28 +306,54 @@ void ConsistWindow::stock_pane(const float height) {
     else if (found_.size() >= most_shown) ui::wrapped_hint(trf("The first %zu shown: narrow the search.", most_shown).c_str());
     else ui::wrapped_hint(trf("Found: %zu of %zu", found_.size(), stock_.size()).c_str());
     const float line = ImGui::GetTextLineHeightWithSpacing();
-    const float below = line * 3.4f + ImGui::GetFrameHeightWithSpacing() * 2.0f;
+    const float below = stock_below_ > 0.0f ? stock_below_ : line * 2.0f + ImGui::GetFrameHeightWithSpacing(); // as tall as it was last drawn
     const float list_height = (std::max)(ImGui::GetContentRegionAvail().y - below, line * 4.0f);
     std::optional<StockItem> add_now;
     if (ImGui::BeginChild("##stock_list", {0.0f, list_height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+        // A row: the car's picture, its name over its folder; the folder
+        // beside the name without pictures.
+        const float em = ImGui::GetFontSize();
+        const float side = pictures_ ? em * 3.4f : 0.0f;
+        const float row = pictures_ ? side : ImGui::GetTextLineHeight();
+        const float pad = em * 0.4f;
+        reads_left_ = 2;
         ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(found_.size()));
+        clipper.Begin(static_cast<int>(found_.size()), row + ImGui::GetStyle().ItemSpacing.y);
         while (clipper.Step()) {
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
                 const auto& item = *found_[static_cast<std::size_t>(i)];
                 ImGui::PushID(i);
-                const std::string label = item.name + "   (" + item.folder + ")";
-                if (item.engine) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.62f, 0.80f, 1.0f, 1.0f});
-                if (ImGui::Selectable(label.c_str(), i == stock_choice_, ImGuiSelectableFlags_AllowDoubleClick)) {
+                const std::string folder = pictures_ ? item.folder : "(" + item.folder + ")";
+                const float name_width = ImGui::CalcTextSize(item.name.c_str()).x, folder_width = ImGui::CalcTextSize(folder.c_str()).x;
+                const float width = pictures_ ? side + pad + (std::max)(name_width, folder_width) : name_width + em + folder_width;
+                const auto at = ImGui::GetCursorScreenPos();
+                if (ImGui::Selectable("##car", i == stock_choice_, ImGuiSelectableFlags_AllowDoubleClick,
+                                      {(std::max)(width, ImGui::GetContentRegionAvail().x), row})) {
                     stock_choice_ = i;
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) add_now = item;
                 }
-                if (item.engine) ImGui::PopStyleColor();
+                stock_drag_source(stock_path(item));
+                auto* draw = ImGui::GetWindowDrawList();
+                const ImU32 name_colour = item.engine ? ImGui::GetColorU32({0.62f, 0.80f, 1.0f, 1.0f}) : ImGui::GetColorU32(ImGuiCol_Text);
+                const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+                if (pictures_) {
+                    const auto picture = stock_picture(item);
+                    const ImVec2 corner{at.x + side, at.y + side};
+                    if (picture.state == Thumbnail::State::ready) draw->AddImage(picture.texture, at, corner);
+                    else draw->AddRectFilled({at.x + 2.0f, at.y + 2.0f}, {corner.x - 2.0f, corner.y - 2.0f}, IM_COL32(255, 255, 255, picture.state == Thumbnail::State::waiting ? 18 : 8), 3.0f);
+                    const float top = at.y + (side - em * 2.3f) * 0.5f;
+                    draw->AddText({at.x + side + pad, top}, name_colour, item.name.c_str());
+                    draw->AddText({at.x + side + pad, top + em * 1.25f}, dim, folder.c_str());
+                } else {
+                    draw->AddText(at, name_colour, item.name.c_str());
+                    draw->AddText({at.x + name_width + em, at.y}, dim, folder.c_str());
+                }
                 ImGui::PopID();
             }
         }
     }
     ImGui::EndChild();
+    const float under_list = ImGui::GetCursorPosY();
     const StockItem* chosen = stock_choice_ >= 0 && static_cast<std::size_t>(stock_choice_) < found_.size() ? found_[static_cast<std::size_t>(stock_choice_)] : nullptr;
     if (chosen) {
         const auto& info = stock_info(*chosen);
@@ -259,12 +363,14 @@ void ConsistWindow::stock_pane(const float height) {
         else text += trf("%s, %.2f m, %.1f t, %d axles", kind_name(info, chosen->engine), static_cast<double>(info.length), static_cast<double>(info.mass) / 1000.0, info.axles);
         ui::wrapped_text(text.c_str());
     } else {
-        ui::wrapped_hint(tr("Double click: to the end."));
+        ui::wrapped_hint(tr("Double click: to the end. Drag: to a place in the consist."));
     }
     ImGui::BeginDisabled(!chosen || !model_.open());
     if (ui::wrapped_button(tr("Add to the end")) && chosen) add_now = *chosen;
+    ui::same_line_for(tr("Put before the chosen car"));
     const bool before = ui::wrapped_button(tr("Put before the chosen car"));
     ImGui::EndDisabled();
+    stock_below_ = ImGui::GetCursorPosY() - under_list;
     if (before && chosen && model_.open()) {
         const auto error = model_.add(model_.chosen(), *chosen);
         if (!error.empty()) say(error, true);
@@ -295,15 +401,16 @@ void ConsistWindow::side_view(const float height) {
     const float box = (std::max)(em * 1.9f, height - em * 2.4f);
     auto* draw = ImGui::GetWindowDrawList();
     std::optional<std::pair<std::size_t, std::size_t>> moved;
-    for (std::size_t i = 0; i < cars.size(); ++i) {
+    const auto shown = model_.revision();
+    for (std::size_t i = 0; i < cars.size() && model_.revision() == shown; ++i) {
         const bool read = i < infos.size() && infos[i].read() && infos[i].length > 1.0f;
         const float length = read ? infos[i].length : unread_length;
         const float w = (std::max)(length * scale - 2.0f, em * 0.5f);
         ImGui::PushID(static_cast<int>(i));
         if (i > 0) ImGui::SameLine(0.0f, 2.0f);
-        if (ImGui::InvisibleButton("##car", {w, box})) model_.choose(i);
+        if (ImGui::InvisibleButton("##car", {w, box})) choose_click(i);
         const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-        const bool chosen = i == model_.chosen();
+        const bool chosen = model_.is_chosen(i);
         const ImU32 fill = !read ? IM_COL32(110, 70, 70, 255) : cars[i].engine ? IM_COL32(52, 96, 150, 255) : IM_COL32(88, 96, 104, 255);
         draw->AddRectFilled(a, b, ImGui::IsItemHovered() ? IM_COL32(120, 132, 150, 255) : fill, 3.0f);
         // The car's own front end: a wedge (a turned car's looks to the tail).
@@ -316,12 +423,20 @@ void ConsistWindow::side_view(const float height) {
         if (size.x + tip * 2.0f + 6.0f < w) draw->AddText({(a.x + b.x - size.x) * 0.5f, a.y + 2.0f}, IM_COL32(235, 235, 235, 255), number.c_str());
         if (errors.contains(i)) draw->AddRect(a, b, ImGui::GetColorU32(error_colour), 3.0f, 0, 2.0f);
         else if (warnings.contains(i)) draw->AddLine({b.x + 1.0f, a.y}, {b.x + 1.0f, b.y}, ImGui::GetColorU32(warning_colour), 3.0f);
-        if (chosen) draw->AddRect({a.x - 1.0f, a.y - 1.0f}, {b.x + 1.0f, b.y + 1.0f}, IM_COL32(255, 235, 90, 255), 3.0f, 0, 2.5f);
+        // A load: a bar along the roof.
+        if (!model_.document().settings(i).freight.empty()) draw->AddRectFilled({a.x + 3.0f, a.y - 3.0f}, {b.x - 3.0f, a.y}, IM_COL32(214, 170, 96, 255));
+        if (chosen) draw->AddRect({a.x - 1.0f, a.y - 1.0f}, {b.x + 1.0f, b.y + 1.0f}, i == model_.chosen() ? IM_COL32(255, 235, 90, 255) : IM_COL32(255, 235, 90, 150), 3.0f, 0, 2.5f);
         if (ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload(car_payload, &i, sizeof i);
-            ImGui::TextUnformatted(trf("Car %zu: drop it on the car whose place it takes", i + 1).c_str());
+            const auto count = model_.selection().size();
+            ImGui::TextUnformatted((chosen && count > 1 ? trf("Chosen cars: %zu: drop them on the car whose place they take", count)
+                                                        : trf("Car %zu: drop it on the car whose place it takes", i + 1))
+                                       .c_str());
             ImGui::EndDragDropSource();
         }
+        // A car of the lists: before this one, on its right half behind it.
+        take_stock_drop(ImGui::GetIO().MousePos.x > (a.x + b.x) * 0.5f ? i + 1 : i);
+        car_context_menu(i);
         if (ImGui::BeginDragDropTarget()) {
             if (const auto* payload = ImGui::AcceptDragDropPayload(car_payload); payload && payload->DataSize == sizeof(std::size_t)) {
                 std::size_t from = 0;
@@ -334,10 +449,8 @@ void ConsistWindow::side_view(const float height) {
     }
     if (cars.empty()) ui::wrapped_hint(tr("No cars yet: add one from the list on the left."));
     ImGui::EndChild();
-    if (moved) {
-        const auto error = model_.move(moved->first, moved->second);
-        if (!error.empty()) say(error, true);
-    }
+    take_stock_drop(cars.size());
+    if (moved) done(model_.is_chosen(moved->first) ? model_.move_chosen(moved->second) : model_.move(moved->first, moved->second));
 }
 
 void ConsistWindow::cars_table(const float height) {
@@ -346,7 +459,7 @@ void ConsistWindow::cars_table(const float height) {
     const auto& issues = model_.issues();
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                                       ImGuiTableFlags_BordersOuter | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("##consist_cars", 7, flags, {0.0f, height})) return;
+    if (!ImGui::BeginTable("##consist_cars", 9, flags, {0.0f, height})) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("No."));
     ImGui::TableSetupColumn(tr("Car"));
@@ -354,21 +467,37 @@ void ConsistWindow::cars_table(const float height) {
     ImGui::TableSetupColumn(tr("Length, m"));
     ImGui::TableSetupColumn(tr("Mass, t"));
     ImGui::TableSetupColumn(tr("Turned"));
-    ImGui::TableSetupColumn(tr("Problem"));
-    ImGui::TableHeadersRow();
+    // Of what some car has.
+    bool cargo = false, set_cars = false;
     for (std::size_t i = 0; i < cars.size(); ++i) {
+        const auto& settings = model_.document().settings(i);
+        cargo = cargo || !settings.freight.empty();
+        set_cars = set_cars || !settings_text(settings).empty();
+    }
+    ImGui::TableSetupColumn(tr("Cargo"), cargo ? ImGuiTableColumnFlags_None : ImGuiTableColumnFlags_Disabled);
+    ImGui::TableSetupColumn(tr("Settings"), set_cars ? ImGuiTableColumnFlags_None : ImGuiTableColumnFlags_Disabled);
+    ImGui::TableSetupColumn(tr("Problem"));
+    if (const auto held = model_.from() + (cars.empty() ? "|" : "|cars") + (cargo ? "|cargo" : "") + (set_cars ? "|set" : ""); held != table_held_) {
+        ImGui::TableSetColumnWidthAutoAll(ImGui::GetCurrentTable());
+        table_held_ = held;
+    }
+    ImGui::TableHeadersRow();
+    const auto shown = model_.revision();
+    for (std::size_t i = 0; i < cars.size() && model_.revision() == shown; ++i) {
         const auto& car = cars[i];
         const ConsistCarInfo* info = i < infos.size() ? &infos[i] : nullptr;
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::PushID(static_cast<int>(i));
-        const bool chosen = i == model_.chosen();
-        if (ImGui::Selectable(std::to_string(i + 1).c_str(), chosen, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) model_.choose(i);
-        if (chosen && table_choice_ != i) {
+        if (ImGui::Selectable(std::to_string(i + 1).c_str(), model_.is_chosen(i), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) choose_click(i);
+        if (i == model_.chosen() && table_choice_ != i) {
             ImGui::SetScrollHereY(0.5f);
             table_choice_ = i;
         }
+        take_stock_drop(i);
+        car_context_menu(i);
         ImGui::PopID();
+        if (model_.revision() != shown) break; // the consist changed here: the rows with the next frame
         ImGui::TableNextColumn();
         if (car.engine) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.62f, 0.80f, 1.0f, 1.0f});
         ImGui::TextUnformatted(car.name.empty() ? tr("(no file named)") : car.name.c_str());
@@ -385,6 +514,19 @@ void ConsistWindow::cars_table(const float height) {
         if (car.flipped) ImGui::TextUnformatted(tr("yes"));
         else ImGui::TextDisabled("—");
         ImGui::TableNextColumn();
+        const auto& settings = model_.document().settings(i);
+        if (settings.freight.empty()) {
+            ImGui::TextDisabled("—");
+        } else {
+            std::string text = load_text(model_.cargo(), settings.freight.front());
+            if (settings.freight.size() > 1) text += trf(" and %zu more", settings.freight.size() - 1);
+            ImGui::TextUnformatted(text.c_str());
+        }
+        ImGui::TableNextColumn();
+        const auto set = settings_text(settings);
+        if (set.empty()) ImGui::TextDisabled("—");
+        else ImGui::TextUnformatted(set.c_str());
+        ImGui::TableNextColumn();
         const ConsistIssue* issue = nullptr;
         for (const auto& candidate : issues)
             if (candidate.car == i && (!issue || (issue->warning && !candidate.warning))) issue = &candidate;
@@ -393,30 +535,63 @@ void ConsistWindow::cars_table(const float height) {
     ImGui::EndTable();
 }
 
+// What is seldom wanted of the chosen cars, with its keys: under "..." and
+// by the right button on a car.
+void ConsistWindow::cars_menu() {
+    const auto count = model_.cars().size(), chosen = model_.selection().size();
+    std::optional<std::string> error;
+    if (ImGui::MenuItem(tr("Copy"), "Ctrl+C", false, count > 0)) error = model_.copy_chosen();
+    if (ImGui::MenuItem(tr("Cut"), "Ctrl+X", false, count > 0)) error = model_.cut_chosen();
+    if (ImGui::MenuItem(tr("Paste behind the chosen"), "Ctrl+V", false, model_.copied() > 0)) error = model_.paste(count == 0 ? 0 : model_.selection().back() + 1);
+    if (ImGui::MenuItem(tr("Choose all"), "Ctrl+A", false, count > 1)) model_.choose_all();
+    ImGui::Separator();
+    if (ImGui::MenuItem(tr("Turn the group round as one"), nullptr, false, chosen > 1)) error = model_.turn_chosen_round();
+    if (ImGui::MenuItem(tr("Insert a consist..."))) inserting_ = open_open_ = true;
+    if (error) done(*error);
+}
+
+// The right button on the last item, car `index`: chosen unless it is, the
+// menu.
+void ConsistWindow::car_context_menu(const std::size_t index) {
+    if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !model_.is_chosen(index)) model_.choose(index);
+    if (!ImGui::BeginPopupContextItem("##car_menu")) return;
+    cars_menu();
+    ImGui::EndPopup();
+}
+
 void ConsistWindow::totals_and_issues() {
     const auto count = model_.cars().size();
-    const auto chosen = model_.chosen();
-    std::string error;
+    const auto chosen = model_.selection().size();
+    const float top = ImGui::GetCursorPosY();
+    std::optional<std::string> error;
+    const auto button = [&](const char* label, const bool first = false) {
+        if (!first) ui::same_line_for(label);
+        return ImGui::Button(label);
+    };
     ImGui::BeginDisabled(count == 0);
-    if (ImGui::Button(tr("Towards the head")) && chosen > 0) error = model_.move(chosen, chosen - 1);
-    ui::same_line_for(tr("Towards the tail"));
-    if (ImGui::Button(tr("Towards the tail")) && chosen + 1 < count) error = model_.move(chosen, chosen + 1);
-    ui::same_line_for(tr("Turn round"));
-    if (ImGui::Button(tr("Turn round"))) error = model_.flip(chosen);
-    ui::same_line_for(tr("Copy the car"));
-    if (ImGui::Button(tr("Copy the car"))) error = model_.duplicate(chosen);
-    ui::same_line_for(tr("Remove the car"));
-    if (ImGui::Button(tr("Remove the car"))) error = model_.remove(chosen);
+    if (button(tr("Towards the head"), true)) error = model_.shift_chosen(false);
+    if (button(tr("Towards the tail"))) error = model_.shift_chosen(true);
+    if (button(tr("Turn round"))) error = model_.flip_chosen();
+    if (button(tr("Duplicate"))) error = model_.duplicate_chosen();
+    if (button(chosen > 1 ? tr("Remove the cars") : tr("Remove the car"))) error = model_.remove_chosen();
     ImGui::EndDisabled();
-    if (!error.empty()) say(error, true);
+    if (button(tr("More to do..."))) ImGui::OpenPopup("##consist_more");
+    if (ImGui::BeginPopup("##consist_more")) {
+        cars_menu();
+        ImGui::EndPopup();
+    }
+    if (error) done(*error);
 
     const auto totals = model_.totals();
     auto text = trf("Cars: %zu, of them locomotives: %zu. Length: %.1f m. Mass: %.1f t. Axles: %d.", totals.cars, totals.engines, totals.length,
                     totals.mass / 1000.0, totals.axles);
+    if (totals.load > 0.0) text += " " + trf("Loads: %.1f t.", totals.load / 1000.0);
     if (totals.unread > 0 && frame_.vfs) text += " " + trf("Not counted (files not read): %zu.", totals.unread);
     ui::wrapped_text(text.c_str());
+    below_height_ = ImGui::GetCursorPosY() - top;
 
     const auto& issues = model_.issues();
+    if (count == 0) return; // the empty place for the cars says it
     if (issues.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.55f, 0.85f, 0.55f, 1.0f});
         ui::wrapped_text(tr("No problems found."));
@@ -442,22 +617,69 @@ void ConsistWindow::shortcuts() {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) frame_.undo->redo();
     }
     if (!model_.open()) return;
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)) {
-        if (model_.own_file()) (void)save_to(model_.file());
-        else save_open_ = true;
-    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)) (void)save();
     const auto count = model_.cars().size();
-    if (count == 0) return;
-    const auto chosen = model_.chosen();
-    std::string error;
-    if (ImGui::Shortcut(ImGuiKey_Delete)) error = model_.remove(chosen);
-    else if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D)) error = model_.duplicate(chosen);
-    else if (ImGui::Shortcut(ImGuiMod_Alt | ImGuiKey_LeftArrow) && chosen > 0) error = model_.move(chosen, chosen - 1);
-    else if (ImGui::Shortcut(ImGuiMod_Alt | ImGuiKey_RightArrow) && chosen + 1 < count) error = model_.move(chosen, chosen + 1);
-    else if (ImGui::Shortcut(ImGuiKey_F)) error = model_.flip(chosen);
-    else if (ImGui::Shortcut(ImGuiKey_LeftArrow) && chosen > 0) model_.choose(chosen - 1);
-    else if (ImGui::Shortcut(ImGuiKey_RightArrow)) model_.choose(chosen + 1);
-    if (!error.empty()) say(error, true);
+    std::optional<std::string> error;
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V) && model_.copied() > 0) error = model_.paste(count == 0 ? 0 : model_.selection().back() + 1);
+    if (count > 0 && !error) {
+        const auto chosen = model_.chosen();
+        if (ImGui::Shortcut(ImGuiKey_Delete)) error = model_.remove_chosen();
+        else if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D)) error = model_.duplicate_chosen();
+        else if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C)) error = model_.copy_chosen();
+        else if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_X)) error = model_.cut_chosen();
+        else if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A)) model_.choose_all();
+        else if (ImGui::Shortcut(ImGuiMod_Alt | ImGuiKey_LeftArrow)) error = model_.shift_chosen(false);
+        else if (ImGui::Shortcut(ImGuiMod_Alt | ImGuiKey_RightArrow)) error = model_.shift_chosen(true);
+        else if (ImGui::Shortcut(ImGuiKey_F)) error = model_.flip_chosen();
+        const auto pressed = [](const ImGuiKeyChord mod, const ImGuiKey a, const ImGuiKey b) {
+            return ImGui::Shortcut(mod | a, ImGuiInputFlags_Repeat) || ImGui::Shortcut(mod | b, ImGuiInputFlags_Repeat);
+        };
+        if (pressed(0, ImGuiKey_LeftArrow, ImGuiKey_UpArrow) && chosen > 0) model_.choose(chosen - 1);
+        else if (pressed(0, ImGuiKey_RightArrow, ImGuiKey_DownArrow) && chosen + 1 < count) model_.choose(chosen + 1);
+        else if (pressed(ImGuiMod_Shift, ImGuiKey_LeftArrow, ImGuiKey_UpArrow) && chosen > 0) model_.choose(chosen - 1, ConsistChoose::range);
+        else if (pressed(ImGuiMod_Shift, ImGuiKey_RightArrow, ImGuiKey_DownArrow) && chosen + 1 < count) model_.choose(chosen + 1, ConsistChoose::range);
+    }
+    if (error) done(*error);
+}
+
+// The game's consists with a search, `below` left under them; the one
+// double-clicked or taken with the button.
+std::string ConsistWindow::consists_list(const float below, const char* button) {
+    std::string taken;
+    text_field(tr("Search among the game's consists"), "##open_search", open_search_, sizeof open_search_);
+    if (const auto key = std::to_string(listed_generation_) + "|" + open_search_; key != consist_rows_key_) {
+        consist_rows_key_ = key;
+        consist_rows_.clear();
+        const auto folded = core::fold_case(open_search_);
+        for (int i = 0; i < static_cast<int>(consists_.size()); ++i)
+            if (folded.empty() || core::fold_case(consists_[static_cast<std::size_t>(i)]).find(folded) != std::string::npos) consist_rows_.push_back(i);
+    }
+    ui::wrapped_hint(trf("Found: %zu of %zu", consist_rows_.size(), consists_.size()).c_str());
+    const float height = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() - below;
+    if (ImGui::BeginChild("##consist_list", {0.0f, (std::max)(height, ImGui::GetFontSize() * 6.0f)}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(consist_rows_.size()));
+        while (clipper.Step()) {
+            for (int r = clipper.DisplayStart; r < clipper.DisplayEnd; ++r) {
+                const int i = consist_rows_[static_cast<std::size_t>(r)];
+                const auto& path = consists_[static_cast<std::size_t>(i)];
+                const auto slash = path.find_last_of('/');
+                const std::string label = file_name_of(path) + "   (" + (slash == std::string::npos ? std::string() : path.substr(0, slash)) + ")";
+                ImGui::PushID(i);
+                if (ImGui::Selectable(label.c_str(), i == consist_choice_, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_NoAutoClosePopups)) {
+                    consist_choice_ = i;
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) taken = path;
+                }
+                ImGui::PopID();
+            }
+        }
+    }
+    ImGui::EndChild();
+    const bool any = consist_choice_ >= 0 && static_cast<std::size_t>(consist_choice_) < consists_.size();
+    ImGui::BeginDisabled(!any);
+    if (ImGui::Button(button) && any) taken = consists_[static_cast<std::size_t>(consist_choice_)];
+    ImGui::EndDisabled();
+    return taken;
 }
 
 void ConsistWindow::dialogs() {
@@ -488,48 +710,23 @@ void ConsistWindow::dialogs() {
     }
     ImGui::SetNextWindowPos(centre, ImGuiCond_Appearing, {0.5f, 0.5f});
     ImGui::SetNextWindowSize({em * 44.0f, em * 34.0f}, ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal((std::string(tr("Open a consist")) + "###consist_open").c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) {
-        std::string open_game, open_file;
-        text_field(tr("Search among the game's consists"), "##open_search", open_search_, sizeof open_search_);
-        const auto folded = core::fold_case(open_search_);
-        std::vector<int> rows;
-        for (int i = 0; i < static_cast<int>(consists_.size()); ++i)
-            if (folded.empty() || core::fold_case(consists_[static_cast<std::size_t>(i)]).find(folded) != std::string::npos) rows.push_back(i);
-        ui::wrapped_hint(trf("Found: %zu of %zu", rows.size(), consists_.size()).c_str());
-        const float below = ImGui::GetFrameHeightWithSpacing() * 4.0f + ImGui::GetTextLineHeightWithSpacing() * 2.5f;
-        if (ImGui::BeginChild("##consist_list", {0.0f, (std::max)(ImGui::GetContentRegionAvail().y - below, em * 6.0f)}, ImGuiChildFlags_Borders,
-                              ImGuiWindowFlags_HorizontalScrollbar)) {
-            ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(rows.size()));
-            while (clipper.Step()) {
-                for (int r = clipper.DisplayStart; r < clipper.DisplayEnd; ++r) {
-                    const int i = rows[static_cast<std::size_t>(r)];
-                    const auto& path = consists_[static_cast<std::size_t>(i)];
-                    const auto slash = path.find_last_of('/');
-                    const std::string label = file_name_of(path) + "   (" + (slash == std::string::npos ? std::string() : path.substr(0, slash)) + ")";
-                    ImGui::PushID(i);
-                    if (ImGui::Selectable(label.c_str(), i == consist_choice_, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_NoAutoClosePopups)) {
-                        consist_choice_ = i;
-                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) open_game = path;
-                    }
-                    ImGui::PopID();
-                }
-            }
-        }
-        ImGui::EndChild();
-        const bool any = consist_choice_ >= 0 && static_cast<std::size_t>(consist_choice_) < consists_.size();
-        ImGui::BeginDisabled(!any);
-        if (ImGui::Button(tr("Open the chosen consist")) && any) open_game = consists_[static_cast<std::size_t>(consist_choice_)];
-        ImGui::EndDisabled();
+    if (ImGui::BeginPopupModal((std::string(inserting_ ? tr("Insert a consist") : tr("Open a consist")) + "###consist_open").c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) {
+        std::string open_file, open_game;
+        if (inserting_) ui::wrapped_text(tr("Its cars go behind the chosen one."));
+        open_game = consists_list(ImGui::GetFrameHeightWithSpacing() * 3.0f + ImGui::GetTextLineHeightWithSpacing() * 1.5f,
+                                  inserting_ ? tr("Insert the chosen consist") : tr("Open the chosen consist"));
         const bool enter = text_field(tr("Or a .con file on the disk (its full path)"), "##open_path", open_path_, sizeof open_path_, ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::BeginDisabled(open_path_[0] == '\0');
-        if (ImGui::Button(tr("Open the file")) || (enter && open_path_[0] != '\0')) open_file = open_path_;
+        if (ImGui::Button(inserting_ ? tr("Insert the file") : tr("Open the file")) || (enter && open_path_[0] != '\0')) open_file = open_path_;
         ImGui::EndDisabled();
         ui::same_line_for(tr("Cancel"));
         const bool cancel = ImGui::Button(tr("Cancel"));
         if (cancel || !open_game.empty() || !open_file.empty()) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
-        if (!open_game.empty()) ask(Ask::open_game, open_game);
+        const auto behind = model_.selection().empty() ? model_.cars().size() : model_.selection().back() + 1;
+        if (inserting_ && !open_game.empty()) done(model_.insert_game(behind, open_game));
+        else if (inserting_ && !open_file.empty()) done(model_.insert_file(behind, core::utf8_path(open_file)));
+        else if (!open_game.empty()) ask(Ask::open_game, open_game);
         else if (!open_file.empty()) ask(Ask::open_file, open_file);
     }
 
@@ -556,8 +753,14 @@ void ConsistWindow::dialogs() {
         ImGui::EndDisabled();
         ui::same_line_for(tr("Cancel"));
         const bool cancel = ImGui::Button(tr("Cancel"));
-        if (cancel || (save && save_to(core::utf8_path(save_path_)).empty())) ImGui::CloseCurrentPopup();
+        const bool saved = save && save_to(core::utf8_path(save_path_)).empty();
+        if (cancel || saved) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+        // Saved on the way to another consist: on to it.
+        if ((cancel || saved) && std::exchange(after_save_, false)) {
+            if (saved) run_asked();
+            else asked_ = Ask::none;
+        }
     }
 
     if (confirm_open_) {
@@ -567,21 +770,42 @@ void ConsistWindow::dialogs() {
     ImGui::SetNextWindowPos(centre, ImGuiCond_Appearing, {0.5f, 0.5f});
     ImGui::SetNextWindowSize({em * 30.0f, 0.0f}, ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal((std::string(tr("Unsaved changes")) + "###consist_confirm").c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings)) {
-        ui::wrapped_text(tr("The consist has changes that are not saved. Go on without them?"));
+        ui::wrapped_text(tr("The consist has changes that are not saved. Save them first?"));
+        const bool save = ui::wrapped_button(tr("Save and go on"));
         const bool go = ui::wrapped_button(tr("Go on without saving"));
         const bool cancel = ui::wrapped_button(tr("Back to the consist"));
-        if (go || cancel) ImGui::CloseCurrentPopup();
+        if (save || go || cancel) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
-        if (go) run_asked();
+        if (save && !model_.own_file()) save_open_ = after_save_ = true; // where to first
+        else if (save && !save_to(model_.file()).empty()) asked_ = Ask::none;
+        else if (save || go) run_asked();
         else if (cancel) asked_ = Ask::none;
     }
 }
 
 void ConsistWindow::draw_window() {
     if (!window_open_) {
+        finish_editing();
         if (on_track_) (void)show_on_track(false);
+        mark_on_track();
         return;
     }
+    draw_open_window();
+    finish_editing();
+    // The train on the track follows the consist, its window's tab in front
+    // or not (a car dropped from the Assets window beside it).
+    if (on_track_ && shown_revision_ != model_.revision()) {
+        shown_revision_ = model_.revision();
+        if (cars_text() != shown_cars_) {
+            const auto error = show_on_track(true);
+            if (!error.empty()) say(trf("Not shown on the track: %s", error.c_str()), true);
+            else if (message_error_) say({});
+        }
+    }
+    mark_on_track();
+}
+
+void ConsistWindow::draw_open_window() {
     ui::dockable_next_window();
     ImGui::SetNextWindowSize({1040.0f, 620.0f}, ImGuiCond_FirstUseEver);
     const std::string title = std::string(tr("Consist")) + (model_.unsaved() ? " *" : "") + window_id;
@@ -591,12 +815,15 @@ void ConsistWindow::draw_window() {
     }
     toolbar();
     if (!message_.empty()) {
+        ui::same_line_for(message_.c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, message_error_ ? error_colour : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ui::wrapped_text(message_.c_str());
         ImGui::PopStyleColor();
     }
     if (!model_.open()) {
-        ui::wrapped_hint(tr("No consist is open."));
+        // Nothing open: the game's consists to open one of.
+        ImGui::SeparatorText(tr("The game's consists"));
+        if (const auto game = consists_list(0.0f, tr("Open the chosen consist")); !game.empty()) ask(Ask::open_game, game);
     } else {
         // The name; where it is kept.
         if (name_revision_ != model_.revision() && !ImGui::IsAnyItemActive()) {
@@ -615,13 +842,15 @@ void ConsistWindow::draw_window() {
         std::string where = model_.unsaved() ? tr("Changed, not saved.") : tr("Saved.");
         where += " ";
         where += model_.from().empty() ? std::string(tr("A new consist, in no file yet.")) : trf("File: %s", model_.from().c_str());
+        ui::same_line_for(where.c_str());
         ui::wrapped_hint(where.c_str());
 
         const float em = ImGui::GetFontSize();
-        const float height = (std::max)(ImGui::GetContentRegionAvail().y - 2.0f, em * 24.0f);
-        if (ImGui::BeginTable("##consist_panes", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, {0.0f, height})) {
-            ImGui::TableSetupColumn("##stock", ImGuiTableColumnFlags_WidthFixed, em * 19.0f);
+        const float height = (std::max)(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().CellPadding.y * 2.0f - 1.0f, em * 17.0f);
+        if (ImGui::BeginTable("##consist_panes3", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, {0.0f, height})) {
+            ImGui::TableSetupColumn("##stock", ImGuiTableColumnFlags_WidthFixed, em * 18.0f);
             ImGui::TableSetupColumn("##consist", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("##settings", ImGuiTableColumnFlags_WidthFixed, em * 20.0f);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             stock_pane(height);
@@ -630,23 +859,180 @@ void ConsistWindow::draw_window() {
             ImGui::SeparatorText(tr("The consist from the side: its head on the left"));
             const float side = em * 4.6f;
             side_view(side);
-            const float below = ImGui::GetFrameHeightWithSpacing() * 2.2f + ImGui::GetTextLineHeightWithSpacing() * 7.5f;
+            // Under the table: the buttons, the totals and as many lines as
+            // there are problems, up to four.
+            const auto problems = model_.cars().empty() ? std::size_t{0} : model_.issues().size();
+            const float lines = problems == 0 ? 1.0f : 1.0f + static_cast<float>((std::min)(problems, std::size_t{4}));
+            const float below = (below_height_ > 0.0f ? below_height_ : ImGui::GetFrameHeightWithSpacing() * 2.2f) +
+                                ImGui::GetTextLineHeightWithSpacing() * lines + (problems == 0 ? 0.0f : ImGui::GetStyle().WindowPadding.y * 2.0f);
             cars_table((std::max)(ImGui::GetContentRegionAvail().y - below, em * 7.0f));
             totals_and_issues();
             ImGui::EndChild();
+            ImGui::TableNextColumn();
+            settings_pane(height);
             ImGui::EndTable();
         }
     }
     shortcuts();
     dialogs();
     ImGui::End();
-    // The train on the track follows the consist.
-    if (on_track_ && shown_revision_ != model_.revision()) {
-        const auto error = show_on_track(true);
-        if (!error.empty()) say(trf("Not shown on the track: %s", error.c_str()), true);
-        else if (message_error_) say({});
+}
+
+namespace {
+
+// The cars the game makes a train of: those naming a file, by their places.
+std::vector<std::size_t> cars_made(const std::vector<formats::ConsistCar>& cars) {
+    std::vector<std::size_t> made;
+    for (std::size_t i = 0; i < cars.size(); ++i)
+        if (!cars[i].name.empty()) made.push_back(i);
+    return made;
+}
+
+} // namespace
+
+// The chosen cars outlined on the track (the train's places: a car that
+// names no file is none of it), told once when they change.
+void ConsistWindow::mark_on_track() {
+    if (!frame_.bridge || !frame_.bridge->mark_consist) return;
+    std::vector<std::size_t> marks;
+    if (on_track_) {
+        const auto made = cars_made(model_.cars());
+        std::optional<std::size_t> active;
+        for (std::size_t place = 0; place < made.size(); ++place) {
+            if (made[place] == model_.chosen()) active = place;
+            else if (model_.is_chosen(made[place])) marks.push_back(place);
+        }
+        if (active) marks.push_back(*active);
+    }
+    if (marks == marked_) return;
+    marked_ = marks;
+    frame_.bridge->mark_consist(marked_);
+}
+
+std::optional<std::pair<std::size_t, float>> ConsistWindow::car_on_track(const float x, const float y, const bool through) const {
+    if (!on_track_ || !frame_.bridge || !frame_.bridge->consist_car_at) return std::nullopt;
+    const auto hit = frame_.bridge->consist_car_at(x, y, through);
+    const auto made = cars_made(model_.cars());
+    if (!hit || hit->first >= made.size()) return std::nullopt;
+    return std::pair{made[hit->first], hit->second};
+}
+
+void ConsistWindow::draw_in_picture(const ImVec2 pos, const ImVec2 size, const bool hovered, const bool select_tool) {
+    has_mouse_ = false;
+    if (!on_track_ || !window_open_ || size.x <= 0.0f || size.y <= 0.0f) return;
+    const auto& io = ImGui::GetIO();
+    const float x = (io.MousePos.x - pos.x) / size.x, y = (io.MousePos.y - pos.y) / size.y;
+    if (ImGui::BeginDragDropTarget()) {
+        if (const auto* payload = ImGui::AcceptDragDropPayload(stock_payload, ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect)) {
+            has_mouse_ = true;
+            const std::string path(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize));
+            const auto item = stock_item_of(path);
+            const auto hit = item ? car_on_track(x, y, true) : std::nullopt;
+            // Before the car under the cursor, over its rear half behind it.
+            const bool behind = hit && hit->second > 0.5f;
+            const auto text = !item ? tr("not a car") : !hit ? tr("Over a car of the consist: before or behind it")
+                                                             : behind ? tr("Behind this car") : tr("Before this car");
+            const auto said = hit ? trf("%s (No. %zu)", text, hit->first + 1) : std::string(text);
+            auto* draw = ImGui::GetWindowDrawList();
+            const auto extent = ImGui::CalcTextSize(said.c_str());
+            const ImVec2 at{(std::min)(io.MousePos.x + 14.0f, pos.x + size.x - extent.x - 8.0f), io.MousePos.y - extent.y - 14.0f};
+            draw->AddRectFilled({at.x - 6.0f, at.y - 3.0f}, {at.x + extent.x + 6.0f, at.y + extent.y + 3.0f}, IM_COL32(20, 24, 30, 220), 3.0f);
+            draw->AddText(at, IM_COL32(240, 240, 240, 255), said.c_str());
+            if (payload->IsDelivery() && item && hit) done(model_.add(hit->first + (behind ? 1 : 0), *item));
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (!hovered || !select_tool || io.KeyAlt || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
+    if (const auto hit = car_on_track(x, y, false)) {
+        has_mouse_ = true;
+        choose_click(hit->first);
     }
 }
+
+namespace {
+
+constexpr const char* chocks_words[] = {"none", "head", "tail", "both"};
+
+// A car's settings as MCP tells them: what the .con says, no more.
+json5::Value settings_value(const formats::ConsistEntry& entry) {
+    auto out = mcp::object_value();
+    if (entry.cold) mcp::set_member(out, "cold", mcp::boolean_value(true));
+    if (entry.handbrake) mcp::set_member(out, "handbrake", mcp::number_value(*entry.handbrake));
+    if (entry.place_drag) mcp::set_member(out, "chocks", mcp::string_value(chocks_words[entry.place_drag & 3]));
+    if (entry.shoes[0] != formats::BrakeShoe::unknown) mcp::set_member(out, "shoe_front", mcp::string_value(formats::brake_shoe_name(entry.shoes[0])));
+    if (entry.shoes[1] != formats::BrakeShoe::unknown) mcp::set_member(out, "shoe_rear", mcp::string_value(formats::brake_shoe_name(entry.shoes[1])));
+    return out;
+}
+
+json5::Value load_value(const formats::ConsistFreight& load) {
+    auto out = mcp::object_value();
+    if (load.remove) mcp::set_member(out, "remove", mcp::boolean_value(true));
+    if (!load.cargo_type.empty()) mcp::set_member(out, "cargo", mcp::string_value(load.cargo_type));
+    if (!load.cargo_object.empty()) mcp::set_member(out, "object", mcp::string_value(load.cargo_object));
+    if (!load.service_object.empty()) mcp::set_member(out, "service_object", mcp::string_value(load.service_object));
+    if (!load.shape.empty()) mcp::set_member(out, "model", mcp::string_value(load.shape));
+    if (load.mass != 0.0f) mcp::set_member(out, "mass", mcp::number_value(load.mass));
+    if (load.volume != 0.0f) mcp::set_member(out, "volume", mcp::number_value(load.volume));
+    if (load.area != 0) mcp::set_member(out, "area", mcp::number_value(load.area));
+    if (load.placed)
+        mcp::set_member(out, "position", mcp::array_value({mcp::number_value(load.position[0]), mcp::number_value(load.position[1]), mcp::number_value(load.position[2])}));
+    return out;
+}
+
+// What of a load `args` gives, put over `load`; "" done, else what is wrong.
+std::string read_load(const json5::Value& args, formats::ConsistFreight& load) {
+    const auto text = [&](const char* key, std::string& into) {
+        if (const auto* value = args.find(key); value && value->is_string()) into = value->string;
+    };
+    const auto number = [&](const char* key, float& into) {
+        if (const auto* value = args.find(key); value && value->is_number()) into = static_cast<float>(value->number);
+    };
+    text("cargo", load.cargo_type);
+    text("object", load.cargo_object);
+    text("service_object", load.service_object);
+    if (const auto* model = args.find("model"); model && model->is_string()) load.shape = model->string, load.shape_location = 0;
+    number("mass", load.mass);
+    number("volume", load.volume);
+    if (load.mass < 0.0f || load.volume < 0.0f) return "mass and volume: not below 0";
+    if (const auto* area = args.find("area"); area && area->is_number()) load.area = static_cast<std::int32_t>(area->number);
+    if (const auto* remove = args.find("remove"); remove && remove->is_boolean()) load.remove = remove->boolean;
+    if (const auto* place = args.find("position"); place) {
+        if (!place->is_array() || place->items.size() != 3) return "position: [x, y, z]";
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (!place->items[i].is_number()) return "position: [x, y, z]";
+            load.position[i] = static_cast<float>(place->items[i].number);
+        }
+        load.placed = true;
+    }
+    return {};
+}
+
+// The settings `args` gives; "" done, else what is wrong.
+std::string read_change(const json5::Value& args, ConsistCarChange& change) {
+    if (const auto* cold = args.find("cold"); cold && cold->is_boolean()) change.cold = cold->boolean;
+    if (const auto* handbrake = args.find("handbrake")) {
+        if (handbrake->is_null()) change.handbrake = std::optional<float>{};
+        else if (handbrake->is_number()) change.handbrake = static_cast<float>(handbrake->number);
+        else return "handbrake: per cent, or null";
+    }
+    if (const auto* chocks = args.find("chocks")) {
+        const auto* found = std::find_if(std::begin(chocks_words), std::end(chocks_words), [&](const char* word) { return chocks->is_string() && chocks->string == word; });
+        if (found == std::end(chocks_words)) return "chocks: none, head, tail or both";
+        change.chocks = static_cast<std::uint8_t>(found - std::begin(chocks_words));
+    }
+    for (const bool front : {true, false}) {
+        const auto* shoe = args.find(front ? "shoe_front" : "shoe_rear");
+        if (!shoe) continue;
+        const auto kind = shoe->is_string() ? formats::brake_shoe_from(shoe->string) : formats::BrakeShoe::unknown;
+        if (kind == formats::BrakeShoe::unknown && !(shoe->is_string() && shoe->string == "own")) return "shoes: own, cast_iron, composite, disc or wood";
+        (front ? change.shoe_front : change.shoe_rear) = kind;
+    }
+    if (!change.cold && !change.handbrake && !change.chocks && !change.shoe_front && !change.shoe_rear)
+        return "settings: cold, handbrake, chocks, shoe_front, shoe_rear";
+    return {};
+}
+
+} // namespace
 
 std::string ConsistWindow::state_json() {
     auto state = mcp::object_value();
@@ -665,6 +1051,13 @@ std::string ConsistWindow::state_json() {
     mcp::set_member(state, "file", mcp::string_value(core::path_text(model_.file())));
     mcp::set_member(state, "unsaved", mcp::boolean_value(model_.unsaved()));
     mcp::set_member(state, "chosen", mcp::number_value(static_cast<double>(model_.chosen())));
+    auto selection = mcp::array_value();
+    for (const auto i : model_.selection()) selection.items.push_back(mcp::number_value(static_cast<double>(i)));
+    mcp::set_member(state, "chosen_cars", std::move(selection));
+    mcp::set_member(state, "copied", mcp::number_value(static_cast<double>(model_.copied())));
+    mcp::set_member(state, "title", mcp::string_value(model_.document().title()));
+    if (const auto limit = model_.document().max_velocity()) mcp::set_member(state, "max_velocity", mcp::number_value(*limit));
+    if (const auto durability = model_.document().durability()) mcp::set_member(state, "durability", mcp::number_value(*durability));
     const auto& infos = model_.infos();
     auto cars = mcp::array_value();
     for (std::size_t i = 0; i < model_.cars().size(); ++i) {
@@ -683,6 +1076,22 @@ std::string ConsistWindow::state_json() {
                 mcp::set_member(item, "axles", mcp::number_value(infos[i].axles));
             }
         }
+        const auto& entry = model_.document().settings(i);
+        if (auto settings = settings_value(entry); !settings.members.empty()) mcp::set_member(item, "settings", std::move(settings));
+        if (!entry.freight.empty() && i < infos.size()) {
+            auto loads = mcp::array_value();
+            for (const auto& freight : entry.freight) {
+                auto one = load_value(freight);
+                if (!freight.remove) {
+                    const auto load = consist_load(model_.cargo(), car, infos[i], freight);
+                    mcp::set_member(one, "worked", mcp::boolean_value(load.worked));
+                    if (!load.why.empty()) mcp::set_member(one, "why_not", mcp::string_value(load.why));
+                }
+                loads.items.push_back(std::move(one));
+            }
+            mcp::set_member(item, "loads", std::move(loads));
+            if (const auto limit = load_limit(model_.cargo(), car, infos[i]); limit > 0.0) mcp::set_member(item, "load_limit", mcp::number_value(limit));
+        }
         cars.items.push_back(std::move(item));
     }
     mcp::set_member(state, "cars", std::move(cars));
@@ -693,6 +1102,7 @@ std::string ConsistWindow::state_json() {
                                        {"unread", mcp::number_value(static_cast<double>(totals.unread))},
                                        {"length", mcp::number_value(totals.length)},
                                        {"mass", mcp::number_value(totals.mass)},
+                                       {"load", mcp::number_value(totals.load)},
                                        {"axles", mcp::number_value(totals.axles)}}));
     auto issues = mcp::array_value();
     for (const auto& issue : model_.issues()) {
@@ -704,17 +1114,136 @@ std::string ConsistWindow::state_json() {
     return json5::write(state, {.strict = true});
 }
 
+namespace {
+
+std::string text_of(const json5::Value& args, const char* key) {
+    const auto* value = args.find(key);
+    return value && value->is_string() ? value->string : std::string();
+}
+
+std::optional<std::size_t> index_of(const json5::Value* value) {
+    if (!value || !value->is_number() || value->number < 0.0) return std::nullopt;
+    return static_cast<std::size_t>(value->number);
+}
+
+bool flag_of(const json5::Value& args, const char* key) {
+    const auto* value = args.find(key);
+    return value && value->is_boolean() && value->boolean;
+}
+
+// A list of cars' indices; nothing for anything else.
+std::optional<std::vector<std::size_t>> indices_of(const json5::Value* value) {
+    if (!value || !value->is_array() || value->items.empty()) return std::nullopt;
+    std::vector<std::size_t> out;
+    for (const auto& item : value->items) {
+        const auto index = index_of(&item);
+        if (!index) return std::nullopt;
+        out.push_back(*index);
+    }
+    return out;
+}
+
+} // namespace
+
+// consist_edit's one change; "" done, else why not.
+std::string ConsistWindow::edit_by(const json5::Value& args) {
+    const auto of_consist = [&](const json5::Value& values) -> std::string {
+        // Each value one step.
+        const auto number = [&](const char* key) -> std::optional<std::optional<float>> {
+            const auto* value = values.find(key);
+            if (value && value->is_null()) return std::optional<float>{};
+            if (value && value->is_number() && value->number >= 0.0) return std::optional<float>{static_cast<float>(value->number)};
+            return std::nullopt;
+        };
+        const auto limit = number("max_velocity"), durability = number("durability");
+        const auto* title = values.find("title");
+        if (!limit && !durability && !(title && title->is_string())) return "consist: max_velocity, durability or title";
+        std::string error;
+        if (limit) error = model_.set_max_velocity(*limit);
+        if (error.empty() && durability) error = model_.set_durability(*durability);
+        if (error.empty() && title && title->is_string()) error = model_.set_title(title->string);
+        return error;
+    };
+    if (const auto* add = args.find("add"); add && add->is_object()) {
+        const StockItem item{.folder = text_of(*add, "folder"), .name = text_of(*add, "car"), .engine = flag_of(*add, "engine")};
+        return model_.add(index_of(add->find("at")).value_or(model_.cars().size()), item, flag_of(*add, "flipped"));
+    }
+    if (const auto remove = index_of(args.find("remove"))) return model_.remove(*remove);
+    if (const auto* move = args.find("move"); move && move->is_object()) {
+        const auto from = index_of(move->find("from")), to = index_of(move->find("to"));
+        return from && to ? model_.move(*from, *to) : std::string("move: {from, to}");
+    }
+    if (const auto flip = index_of(args.find("flip"))) return model_.flip(*flip);
+    if (const auto copy = index_of(args.find("copy"))) return model_.duplicate(*copy);
+    if (const auto name = text_of(args, "name"); !name.empty()) return model_.rename(name);
+    if (const auto* consist = args.find("consist"); consist && consist->is_object()) return of_consist(*consist);
+    if (const auto* insert = args.find("insert"); insert && insert->is_object()) {
+        const auto at = index_of(insert->find("at")).value_or(model_.cars().size());
+        if (const auto game = text_of(*insert, "game"); !game.empty()) return model_.insert_game(at, game);
+        if (const auto path = text_of(*insert, "path"); !path.empty()) return model_.insert_file(at, core::utf8_path(path));
+        return "insert: {game or path, at}";
+    }
+    if (const auto* choose = args.find("choose")) {
+        if (const auto one = index_of(choose)) return model_.choose(*one), std::string();
+        if (auto several = indices_of(choose)) {
+            const auto active = several->back();
+            return model_.choose_cars(std::move(*several), active), std::string();
+        }
+        if (const auto *x = choose->find("x"), *y = choose->find("y"); x && y && x->is_number() && y->is_number()) {
+            const auto hit = car_on_track(static_cast<float>(x->number), static_cast<float>(y->number), false);
+            if (!hit) return "no car of the consist there";
+            return model_.choose(hit->first), std::string();
+        }
+        return "choose: a car's index, a list of them, or {x, y} of the Edit picture";
+    }
+    if (const auto paste = index_of(args.find("paste"))) return model_.paste(*paste);
+    // The rest is of several cars.
+    auto cars = indices_of(args.find("cars"));
+    if (args.find("cars") && !cars) return "cars: a list of indices";
+    if (!cars) cars = model_.selection();
+    if (const auto* settings = args.find("settings"); settings && settings->is_object()) {
+        ConsistCarChange change;
+        if (auto error = read_change(*settings, change); !error.empty()) return error;
+        return model_.change(*cars, change);
+    }
+    if (const auto* load = args.find("load"); load && load->is_object()) {
+        // A kind alone: each car full of it.
+        if (load->members.size() == 1 && !text_of(*load, "cargo").empty()) return model_.add_full_load(*cars, text_of(*load, "cargo"));
+        formats::ConsistFreight value;
+        if (auto error = read_load(*load, value); !error.empty()) return error;
+        return model_.add_load(*cars, value);
+    }
+    if (const auto* change = args.find("change_load"); change && change->is_object()) {
+        const auto index = index_of(change->find("index"));
+        if (!index) return "change_load: {index, ...}";
+        formats::ConsistFreight checked;
+        if (auto error = read_load(*change, checked); !error.empty()) return error;
+        return model_.change_load(*cars, *index, [&](std::size_t, formats::ConsistFreight& value) { (void)read_load(*change, value); });
+    }
+    if (const auto* unload = args.find("unload")) {
+        if (const auto index = index_of(unload)) return model_.remove_load(*cars, *index);
+        if (unload->is_string() && unload->string == "all") return model_.set_loads(*cars, {});
+        return "unload: a load's index or \"all\"";
+    }
+    if (const auto group = text_of(args, "group"); !group.empty()) {
+        if (std::any_of(cars->begin(), cars->end(), [&](const std::size_t i) { return i >= model_.cars().size(); })) return tr("no such car in the consist");
+        model_.choose_cars(*cars, args.find("cars") ? cars->back() : model_.chosen());
+        if (group == "remove") return model_.remove_chosen();
+        if (group == "flip") return model_.flip_chosen();
+        if (group == "turn_round") return model_.turn_chosen_round();
+        if (group == "duplicate") return model_.duplicate_chosen();
+        if (group == "towards_head") return model_.shift_chosen(false);
+        if (group == "towards_tail") return model_.shift_chosen(true);
+        if (group == "copy") return model_.copy_chosen();
+        if (group == "cut") return model_.cut_chosen();
+        return "group: remove, flip, turn_round, duplicate, towards_head, towards_tail, copy or cut";
+    }
+    return "give add, remove, move, flip, copy, name, consist, insert, choose, settings, load, change_load, unload, group or paste";
+}
+
 void ConsistWindow::add_tools(mcp::Endpoint& endpoint) {
     using mcp::object_schema;
     using mcp::typed_schema;
-    const auto text_of = [](const json5::Value& args, const char* key) {
-        const auto* value = args.find(key);
-        return value && value->is_string() ? value->string : std::string();
-    };
-    const auto index_of = [](const json5::Value* value) -> std::optional<std::size_t> {
-        if (!value || !value->is_number() || value->number < 0.0) return std::nullopt;
-        return static_cast<std::size_t>(value->number);
-    };
     // The lists the tools need, made when first asked for.
     const auto listed = [this] {
         if (!frame_.vfs || (listed_vfs_ == frame_.vfs && listed_generation_ == frame_.vfs->generation())) return;
@@ -730,7 +1259,10 @@ void ConsistWindow::add_tools(mcp::Endpoint& endpoint) {
         .description = "The consist open in the consist editor (docs/consist-editor.md): its name, where it came from, its file, whether it has "
                        "unsaved changes, its cars front to back (index from 0, car = the file's name, folder, engine, flipped, uid, and from "
                        "the car's files: length m, mass kg, axles), the totals, the problems in plain words, the undo's next step, whether "
-                       "it stands on the track. save_folder: where consists are saved by default.",
+                       "it stands on the track. save_folder: where consists are saved by default. chosen_cars: the cars chosen together, "
+                       "chosen the active one of them; title: the name for other programs; max_velocity m/s, durability; a car's settings "
+                       "and loads (kg, m³) when the .con gives any (consist_edit's words for them; worked: the pickups work the load, else "
+                       "why_not); load_limit: the most it carries, kg; the totals' mass is with the loads.",
         .input_schema = object_schema({}),
         .changes = false,
         .call = [this](const json5::Value&, const mcp::Reply& reply) { reply(mcp::text_result(state_json())); },
@@ -748,14 +1280,14 @@ void ConsistWindow::add_tools(mcp::Endpoint& endpoint) {
                                        {"dialog", typed_schema("string", "new, open or save: the window's dialog for the user.")}}),
         .changes = true,
         .call =
-            [this, text_of](const json5::Value& args, const mcp::Reply& reply) {
+            [this](const json5::Value& args, const mcp::Reply& reply) {
                 std::string error;
                 if (const auto name = text_of(args, "new"); !name.empty()) error = model_.make_new(name);
                 else if (const auto game = text_of(args, "game"); !game.empty()) error = model_.open_game(game);
                 else if (const auto path = text_of(args, "path"); !path.empty()) error = model_.open_file(core::utf8_path(path));
                 else if (const auto dialog = text_of(args, "dialog"); !dialog.empty()) {
                     if (dialog == "new") new_open_ = true;
-                    else if (dialog == "open") open_open_ = true;
+                    else if (dialog == "open") open_open_ = true, inserting_ = false;
                     else if (dialog == "save" && model_.open()) save_open_ = true;
                     else return reply(mcp::text_result("dialog: new, open, or save with a consist open", true));
                     window_open_ = true;
@@ -771,45 +1303,40 @@ void ConsistWindow::add_tools(mcp::Endpoint& endpoint) {
         .title = "Edit the consist",
         .description = "One change of the open consist, one step of the editor's undo (Edit > Undo). One of: add {car, folder, engine "
                        "(true: an .eng), at (index it gets; left out: the end), flipped}; remove (index); move {from, to}; flip (index); "
-                       "copy (index: the car once more behind it); name (the consist's new name); choose (index: the car the window "
-                       "marks). Indices from 0, the head first. Answers the new state.",
+                       "copy (index: the car once more behind it); name (the consist's new name); consist {max_velocity (m/s; 0 no "
+                       "limit, null: said nothing), durability (0..1, null), title (the name for other programs)}, each a step of its own; insert {game (a "
+                       "consist of the game's files) or path, at}: its cars; choose (an index, or a list: the last one the active one; or {x, y}, 0..1 "
+                       "of the Edit picture: the car on the track seen there). "
+                       "Of several cars at once, those of cars (a list of indices; left out: the chosen ones): settings {cold "
+                       "(locomotives), handbrake (per cent, null), chocks (none, head, tail, both), shoe_front, shoe_rear (own, "
+                       "cast_iron, composite, disc, wood)}; load {cargo (a kind: coal, sand ...), object (a piece of cargo), model (a "
+                       ".s of the car's folder), mass (kg), volume (m³), area, position [x, y, z], remove (true: the car's own load "
+                       "taken off)}: put on each, a kind alone fills the car; change_load {index, and what to change of the above}; "
+                       "unload (a load's index, or \"all\"); group (remove, flip, turn_round: the group as one, duplicate, "
+                       "towards_head, towards_tail, copy, cut); paste (index: what was copied goes before that car). Indices from 0, "
+                       "the head first. Answers the new state.",
         .input_schema = object_schema({{"add", typed_schema("object", "{car, folder, engine, at, flipped}")},
                                        {"remove", typed_schema("number", "The car's index.")},
                                        {"move", typed_schema("object", "{from, to}")},
                                        {"flip", typed_schema("number", "The car's index.")},
                                        {"copy", typed_schema("number", "The car's index.")},
                                        {"name", typed_schema("string", "The consist's new name.")},
-                                       {"choose", typed_schema("number", "The car's index.")}}),
+                                       {"consist", typed_schema("object", "{max_velocity, durability, title}")},
+                                       {"insert", typed_schema("object", "{game or path, at}")},
+                                       {"choose", mcp::object_value({{"description", mcp::string_value("A car's index, a list of them, or {x, y} of the Edit picture.")}})},
+                                       {"cars", typed_schema("array", "The cars settings, load, change_load, unload and group change.")},
+                                       {"settings", typed_schema("object", "{cold, handbrake, chocks, shoe_front, shoe_rear}")},
+                                       {"load", typed_schema("object", "{cargo, object, model, mass, volume, area, position, remove}")},
+                                       {"change_load", typed_schema("object", "{index, and what to change of a load}")},
+                                       {"unload", mcp::object_value({{"description", mcp::string_value("A load's index on its car, or \"all\".")}})},
+                                       {"group", typed_schema("string", "remove, flip, turn_round, duplicate, towards_head, towards_tail, copy or cut.")},
+                                       {"paste", typed_schema("number", "The index the first of them gets.")}}),
         .changes = true,
-        .call =
-            [this, text_of, index_of](const json5::Value& args, const mcp::Reply& reply) {
-                if (!model_.open()) return reply(mcp::text_result("no consist is open (consist_open)", true));
-                std::string error;
-                if (const auto* add = args.find("add"); add && add->is_object()) {
-                    StockItem item{.folder = text_of(*add, "folder"), .name = text_of(*add, "car")};
-                    const auto* engine = add->find("engine");
-                    item.engine = engine && engine->is_boolean() && engine->boolean;
-                    const auto* flipped = add->find("flipped");
-                    error = model_.add(index_of(add->find("at")).value_or(model_.cars().size()), item, flipped && flipped->is_boolean() && flipped->boolean);
-                } else if (const auto remove = index_of(args.find("remove"))) {
-                    error = model_.remove(*remove);
-                } else if (const auto* move = args.find("move"); move && move->is_object()) {
-                    const auto from = index_of(move->find("from")), to = index_of(move->find("to"));
-                    error = from && to ? model_.move(*from, *to) : std::string("move: {from, to}");
-                } else if (const auto flip = index_of(args.find("flip"))) {
-                    error = model_.flip(*flip);
-                } else if (const auto copy = index_of(args.find("copy"))) {
-                    error = model_.duplicate(*copy);
-                } else if (const auto name = text_of(args, "name"); !name.empty()) {
-                    error = model_.rename(name);
-                } else if (const auto choose = index_of(args.find("choose"))) {
-                    model_.choose(*choose);
-                } else {
-                    return reply(mcp::text_result("give add, remove, move, flip, copy, name or choose", true));
-                }
-                if (!error.empty()) return reply(mcp::text_result(error, true));
-                reply(mcp::text_result(state_json()));
-            },
+        .call = [this](const json5::Value& args, const mcp::Reply& reply) {
+            if (!model_.open()) return reply(mcp::text_result("no consist is open (consist_open)", true));
+            const auto error = edit_by(args);
+            reply(error.empty() ? mcp::text_result(state_json()) : mcp::text_result(error, true));
+        },
     });
     endpoint.add_tool({
         .name = "consist_cars",
@@ -825,7 +1352,7 @@ void ConsistWindow::add_tools(mcp::Endpoint& endpoint) {
                                        {"consists", typed_schema("boolean", "List consists, not cars.")}}),
         .changes = false,
         .call =
-            [this, text_of, listed](const json5::Value& args, const mcp::Reply& reply) {
+            [this, listed](const json5::Value& args, const mcp::Reply& reply) {
                 if (!frame_.vfs) return reply(mcp::text_result("the game's files are not read yet", true));
                 listed();
                 const auto flag = [&](const char* key, const bool fallback) {
@@ -877,7 +1404,7 @@ void ConsistWindow::add_tools(mcp::Endpoint& endpoint) {
         .input_schema = object_schema({{"path", typed_schema("string", "The file to write.")}}),
         .changes = true,
         .call =
-            [this, text_of](const json5::Value& args, const mcp::Reply& reply) {
+            [this](const json5::Value& args, const mcp::Reply& reply) {
                 if (!model_.open()) return reply(mcp::text_result("no consist is open (consist_open)", true));
                 auto path = text_of(args, "path");
                 std::filesystem::path file = core::utf8_path(path);

@@ -114,6 +114,11 @@ public:
     // A click in the scene: the nearest object (world or train car) the ray
     // from `eye` along `direction` meets, by its shape's box.
     void pick(const glm::vec3& eye, const glm::vec3& direction, const InspectorWorld& world);
+    // The car of `train` the ray meets, and how far along the ray: the
+    // nearest thing it meets, or (`through`) the first of the train's cars
+    // by its box whatever stands before it.
+    [[nodiscard]] std::optional<std::pair<std::size_t, float>> pick_car(const glm::vec3& eye, const glm::vec3& direction, const InspectorWorld& world,
+                                                                        std::uint64_t train, bool through) const;
     // The two windows (ImGui).
     void draw(const InspectorWorld& world);
     // The chosen object's box, for the scene's helper lines.
@@ -161,6 +166,8 @@ private:
         std::uint64_t train{};
         std::size_t car{};
     };
+    // What the ray meets first and how far along it.
+    [[nodiscard]] std::optional<std::pair<float, Selection>> nearest(const glm::vec3& eye, const glm::vec3& direction, const InspectorWorld& world) const;
     // The chosen object as it is now: its shape, its transform, a name.
     struct Resolved {
         core::VirtualPath shape;

@@ -9,6 +9,7 @@ add_library(openrts_editor STATIC
     src/undo.cpp
     src/consist.cpp
     src/consist_window.cpp
+    src/consist_settings.cpp
     src/world.cpp
     src/field_ui.cpp
     src/objects.cpp

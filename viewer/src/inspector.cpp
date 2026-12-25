@@ -165,8 +165,8 @@ std::optional<Inspector::Resolved> Inspector::resolve(const InspectorWorld& worl
     return std::nullopt;
 }
 
-void Inspector::pick(const glm::vec3& eye, const glm::vec3& direction, const InspectorWorld& world) {
-    if (!world.library) return;
+std::optional<std::pair<float, Inspector::Selection>> Inspector::nearest(const glm::vec3& eye, const glm::vec3& direction, const InspectorWorld& world) const {
+    if (!world.library) return std::nullopt;
     // By the meshes, not the boxes (2026-12-08: a catenary's box, one big
     // cube round its wires, took the clicks meant for what is behind): the
     // boxes the ray goes through, nearest first, each model's triangles
@@ -213,7 +213,30 @@ void Inspector::pick(const glm::vec3& eye, const glm::vec3& direction, const Ins
         const auto t = candidate.model->made_for_editor() ? candidate.model->ray_hit(origin, way) : std::optional<float>{candidate.enter};
         if (t && (!best || *t < best->first)) best = std::pair{*t, candidate.selection};
     }
-    if (best) select(best->second);
+    return best;
+}
+
+void Inspector::pick(const glm::vec3& eye, const glm::vec3& direction, const InspectorWorld& world) {
+    if (const auto met = nearest(eye, direction, world)) select(met->second);
+}
+
+std::optional<std::pair<std::size_t, float>> Inspector::pick_car(const glm::vec3& eye, const glm::vec3& direction, const InspectorWorld& world,
+                                                                 const std::uint64_t train, const bool through) const {
+    if (!world.library || !world.trains) return std::nullopt;
+    if (!through) {
+        const auto met = nearest(eye, direction, world);
+        if (!met || met->second.kind != Selection::Kind::car || met->second.train != train) return std::nullopt;
+        return std::pair{met->second.car, met->first};
+    }
+    // Its cars alone, by their boxes: the nearest one's.
+    std::optional<std::pair<std::size_t, float>> best;
+    for (const auto& car : world.trains->inspected_cars(train)) {
+        const auto* model = car.transform && !car.shape.empty() ? world.library->find(car.shape) : nullptr;
+        if (!model) continue;
+        const auto hit = ray_box(eye, direction, *car.transform, model->bounds());
+        if (hit && (!best || hit->enter < best->second)) best = std::pair{car.index, hit->enter};
+    }
+    return best;
 }
 
 void Inspector::add_selection_lines(const InspectorWorld& world, std::vector<renderer::WideLine>& lines) const {

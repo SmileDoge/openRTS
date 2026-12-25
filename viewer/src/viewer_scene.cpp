@@ -1114,14 +1114,7 @@ public:
         if (input.tape_window) tape_view_.toggle();
         // The ray under the mouse, from the last frame's camera.
         std::optional<glm::vec3> direction;
-        if (input.pointer) {
-            const auto inverse = glm::inverse(last_view_projection_);
-            const glm::vec4 far = inverse * glm::vec4{input.pointer_x, input.pointer_y, 0.5f, 1.0f};
-            if (std::abs(far.w) > 1e-9f) {
-                const glm::vec3 to = glm::vec3(far) / far.w - last_eye_;
-                if (glm::length(to) > 1e-6f) direction = glm::normalize(to);
-            }
-        }
+        if (input.pointer) direction = ray_at(input.pointer_x, input.pointer_y);
         // The inspector choosing with a click: the click is its, not a control's.
         bool click = input.click;
         // The lamps' gizmo first: a lamp's marker, a handle dragged while
@@ -3151,6 +3144,7 @@ public:
             // The editor's marks only in its Edit tab: the Play tab is the game's picture.
             if (!editor_ || (editor_edit_ && editor_selection_ && !editor_objects_)) inspector_.add_selection_lines(world, pending_lines_);
             if (editor_edit_ && editor_selection_ && editor_objects_) add_editor_marks();
+            if (editor_edit_ && editor_selection_) add_consist_marks();
         }
         // The map editor's Edit tab: its grid and the tiles' borders.
         if (editor_edit_) add_editor_lines(camera);
@@ -3604,6 +3598,28 @@ private:
         return otherwise;
     }
 
+    // The consist editor's chosen cars on the track (docs/consist-editor.md):
+    // their models' boxes, the active one brighter.
+    void add_consist_marks() const {
+        if (!train_ || !library_ || editor_consist_id_ == 0 || editor_consist_marks_.empty()) return;
+        static constexpr int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        const auto cars = train_->inspected_cars(editor_consist_id_);
+        for (std::size_t i = 0; i < editor_consist_marks_.size(); ++i) {
+            const auto place = editor_consist_marks_[i];
+            if (place >= cars.size() || !cars[place].transform || cars[place].shape.empty()) continue;
+            const auto* model = library_->find(cars[place].shape);
+            if (!model || model->bounds().radius <= 0.0f) continue;
+            const auto bounds = model->bounds();
+            glm::vec3 corners[8];
+            for (int k = 0; k < 8; ++k) {
+                const glm::vec3 local{(k & 1) ? bounds.max.x : bounds.min.x, (k & 2) ? bounds.max.y : bounds.min.y, (k & 4) ? bounds.max.z : bounds.min.z};
+                corners[k] = glm::vec3{*cars[place].transform * glm::vec4{local, 1.0f}};
+            }
+            const bool active = i + 1 == editor_consist_marks_.size();
+            for (const auto& edge : edges) pending_lines_.push_back({corners[edge[0]], corners[edge[1]], active ? 0xff20e0ffu : 0xffffa040u, active ? 2.5f : 1.8f});
+        }
+    }
+
     // The map editor's helper lines in the Edit tab: a grid of 5 m round the
     // camera's foot and the 2048 m tiles' borders near it, laid over the
     // ground, seen through nothing (drawn with the scene's depth).
@@ -3853,6 +3869,42 @@ private:
         const float away = std::clamp(glm::distance(front, rear) * 0.75f, 30.0f, 600.0f);
         look = std::pair{middle + side * away + glm::vec3{0.0f, 4.0f + away * 0.12f, 0.0f}, middle + glm::vec3{0.0f, 2.0f, 0.0f}};
         return {};
+    }
+
+    void editor_mark_consist(const std::vector<std::size_t>& cars) override { editor_consist_marks_ = cars; }
+
+    [[nodiscard]] std::optional<std::pair<std::size_t, float>> editor_consist_car_at(const float x, const float y, const bool through) const override {
+        if (!train_ || editor_consist_id_ == 0) return std::nullopt;
+        const auto direction = ray_at(x * 2.0f - 1.0f, 1.0f - y * 2.0f);
+        if (!direction) return std::nullopt;
+        const auto hit = inspector_.pick_car(last_eye_, *direction, inspector_world(), editor_consist_id_, through);
+        if (!hit) return std::nullopt;
+        // The ground before it hides it as an object does.
+        if (!through) {
+            constexpr int steps = 64;
+            for (int i = 1; i < steps; ++i) {
+                const auto at = last_eye_ + *direction * (hit->second * static_cast<float>(i) / steps);
+                if (const auto ground = editor_ground(at); ground && at.y < *ground - 0.5f) return std::nullopt;
+            }
+        }
+        // How far along it from the end towards the train's head: by where its
+        // neighbour stands (the first car's: away from the second), alone by
+        // its own front.
+        const auto cars = train_->inspected_cars(editor_consist_id_);
+        const auto place = hit->first;
+        if (place >= cars.size() || !cars[place].transform) return std::pair{place, 0.0f};
+        const auto& transform = *cars[place].transform;
+        const auto* model = library_->find(cars[place].shape);
+        const auto bounds = model ? model->bounds() : renderer::ModelBounds{};
+        const float extent = bounds.max.z - bounds.min.z;
+        if (extent < 0.1f) return std::pair{place, 0.0f};
+        const glm::vec3 local{glm::inverse(transform) * glm::vec4{last_eye_ + *direction * hit->second, 1.0f}};
+        const float from_back = std::clamp((local.z - bounds.min.z) / extent, 0.0f, 1.0f);
+        const glm::vec3 centre{transform[3]}, front{transform[2]};
+        glm::vec3 ahead = front;
+        if (place > 0 && cars[place - 1].transform) ahead = glm::vec3{(*cars[place - 1].transform)[3]} - centre;
+        else if (place + 1 < cars.size() && cars[place + 1].transform) ahead = centre - glm::vec3{(*cars[place + 1].transform)[3]};
+        return std::pair{place, glm::dot(front, ahead) >= 0.0f ? 1.0f - from_back : from_back};
     }
 
     [[nodiscard]] std::optional<std::pair<std::string, std::vector<formats::ShapeLight>>> editor_model_lamps(const std::string& model) const override {
@@ -4795,6 +4847,14 @@ private:
     mutable Inspector inspector_;
     // Ctrl+F9: the tapes drawn as a speed recorder's paper.
     mutable TapeView tape_view_;
+    // The ray through a point of the picture (-1..1, up), by the last frame's camera.
+    [[nodiscard]] std::optional<glm::vec3> ray_at(const float x, const float y) const {
+        const glm::vec4 far = glm::inverse(last_view_projection_) * glm::vec4{x, y, 0.5f, 1.0f};
+        if (std::abs(far.w) <= 1e-9f) return std::nullopt;
+        const glm::vec3 to = glm::vec3(far) / far.w - last_eye_;
+        if (glm::length(to) <= 1e-6f) return std::nullopt;
+        return glm::normalize(to);
+    }
     [[nodiscard]] InspectorWorld inspector_world() const {
         return {.instances = streamer_ ? &streamer_->visible_instances() : nullptr,
                 .library = library_.get(),
@@ -4868,6 +4928,7 @@ private:
     std::uint64_t editor_consist_id_ = 0;
     std::optional<simulation::TrackLocation> editor_consist_where_;
     double editor_consist_length_ = 0.0;
+    std::vector<std::size_t> editor_consist_marks_; // its cars outlined
     std::unique_ptr<ActivityView> activity_; // a scenario (--activity)
     std::set<std::int32_t> reported_;        // --capture-report: the menus picked from
     std::unique_ptr<NetSession> net_; // --mp-connect: the server's game
