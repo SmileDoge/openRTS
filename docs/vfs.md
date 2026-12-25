@@ -43,7 +43,8 @@ From lowest to highest priority:
   mod not in the list is not mounted. Later entries win. The game's log
   names the folders and ZIPs of `MODS_OPENRTS` left out at the start
   (`core::unlisted_mods`, 2026-12-21, testers: a mod's САВПЭ voices never
-  read and nothing told).
+  read and nothing told). The start menu's "Mods" tab edits the list
+  (2026-12-25, below).
 - `RTS/MODS` is RTS's own plugin folder (DLLs) and is unrelated; openRTS mods
   live in `MODS_OPENRTS` to avoid confusion.
 
@@ -206,6 +207,23 @@ A folder or ZIP in `MODS_OPENRTS/` with the paths it replaces or adds, e.g.
 1 = HD_Kuban_Textures
 2 = VL80k_Sounds.zip
 ```
+
+The start menu's "Mods" tab shows what lies in `MODS_OPENRTS` and what
+`[Mods]` names (`mods::installed_mods`: the name and version from
+`mod.json5` or `openrts-pack.ini`), switches a mod on and off and moves it
+(`core/mod_list.hpp`). It changes only the mods' own lines:
+
+- a mod switched on goes after the others, with the next number, or without
+  one in a list without numbers; a mod moved takes its line with it, the
+  comment too; the other lines, comments and line endings stay to the byte;
+- a mod switched off leaves the file; its line is commented out instead when
+  it has a comment of its own;
+- the result is read back as the game reads it before it is written, and
+  written beside the file, then renamed over it. A file that is not UTF-8
+  text, one that cannot be written and a name with a `;` are told in the tab,
+  the file left as it was.
+
+The running game keeps the mods it started with.
 
 ### Shared content a route mounts (path mounts, 2026-11-30)
 
@@ -394,13 +412,14 @@ public:
 | ZIP read/write (stored, deflate, zstd, ZIP64, UTF-8 / CP866 names) | `core/src/zip_archive.cpp` |
 | Sources, index generations, watching, rescans | `core/src/vfs.cpp`, `core/src/directory_watcher.cpp` |
 | `openrts.ini`, mount order | `core/src/installation.cpp` |
+| `[Mods]` changed by the start menu | `core/src/mod_list.cpp`, `game/src/mods_tab.cpp` |
 | VFS loaders | `formats` (`load_*(const core::Vfs&, VirtualPath)`) |
 | Asset search | `assets/src/content_resolver.cpp` |
 | Model assets, texture cache, generations, retire queue | `renderer/src/model_assets.cpp`, `model_renderer.cpp`, `include/openrts/renderer/gpu_retire_queue.hpp` |
 | Hot reload batches | `renderer/src/model_library.cpp` |
 | Tool | `tools/pack` (`openrts-pack`) |
 
-Checks: `tests/vfs_test.cpp`, `tests/retire_queue_test.cpp`, `tests/core_smoke.cpp`.
+Checks: `tests/vfs_test.cpp`, `tests/mods_tab_test.cpp`, `tests/retire_queue_test.cpp`, `tests/core_smoke.cpp`.
 
 Verified on content:
 - TestRoute_RTS packed with zstd (220.9 MiB, 1108 files, 3.4 s; 476 files stored);

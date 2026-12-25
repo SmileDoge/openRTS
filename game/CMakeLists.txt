@@ -22,12 +22,20 @@ if(WIN32)
 endif()
 
 if(TARGET openrts_viewer_core)
+    # The menu's Mods tab, apart: its test presses its buttons.
+    add_library(openrts_mods_tab STATIC src/mods_tab.cpp)
+    openrts_configure_target(openrts_mods_tab)
+    target_include_directories(openrts_mods_tab PUBLIC src)
+    target_link_libraries(openrts_mods_tab PUBLIC openrts_mods openrts_ui)
+    if(WIN32)
+        target_link_libraries(openrts_mods_tab PRIVATE shell32)
+    endif()
     # The start menu: route, consist, path, time, settings; it runs the game
     # (openrts_viewer) as a process of its own.
     add_executable(openrts_game src/main.cpp src/launcher.cpp)
     openrts_configure_target(openrts_game)
     openrts_add_icon(openrts_game)
-    target_link_libraries(openrts_game PRIVATE openrts_viewer_core openrts_update)
+    target_link_libraries(openrts_game PRIVATE openrts_viewer_core openrts_update openrts_mods_tab)
     openrts_copy_wgpu_runtime(openrts_game)
     openrts_copy_streamline(openrts_game)
     # The game next to the menu, so that a build folder starts as is.

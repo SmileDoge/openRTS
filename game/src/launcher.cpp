@@ -66,6 +66,7 @@
 #include <openrts/renderer/bc7.hpp>
 
 #include "exit_codes.hpp"
+#include "mods_tab.hpp"
 #include "viewer_state.hpp"
 #include "window_mode.hpp"
 
@@ -201,11 +202,11 @@ constexpr int no_train = 3;
 // info: the version, the project's links and the keys (until 2026-11-14 a
 // Controls tab of the keys alone, remembered as "controls"). benchmark: the
 // benchmark's scene, its results and their message for Discord
-// (docs/benchmark.md).
-enum class Tab { single, network, settings, graphics, benchmark, info };
+// (docs/benchmark.md). mods: MODS_OPENRTS, each mod on or off (mods_tab.hpp).
+enum class Tab { single, network, settings, graphics, mods, benchmark, info };
 // The benchmark started: the ordinary one, the full one, the A/B run.
 enum class BenchKind { normal, full, ab };
-constexpr const char* tab_keys[] = {"single", "network", "settings", "graphics", "benchmark", "info"};
+constexpr const char* tab_keys[] = {"single", "network", "settings", "graphics", "mods", "benchmark", "info"};
 constexpr const char* discord_invite = "https://discord.openrts.dev";
 constexpr const char* project_page = "https://github.openrts.dev";
 constexpr int tab_count = static_cast<int>(std::size(tab_keys));
@@ -617,7 +618,7 @@ struct Launcher::State {
         route_names.clear();
         if (!vfs) return;
         if (const auto folder = core::VirtualPath::parse("ROUTES")) {
-            for (const auto& entry : vfs->list(*folder)) {
+            for (const auto& entry : vfs->list(*folder)) { // sorted by name
                 if (!entry.directory) continue;
                 bool track = false;
                 bool from_mod = false; // its .trk from MODS_OPENRTS (docs/vfs.md, "A route as a mod")
@@ -642,6 +643,7 @@ struct Launcher::State {
                 route_names.push_back(shown);
             }
         }
+        core::tell_routes_apart(route_names, routes);
     }
 
     // A project built while the game or the editor ran: its route is in the
@@ -691,7 +693,6 @@ struct Launcher::State {
             }
         }
         const auto by_name = [](const std::string& a, const std::string& b) { return core::fold_case(a) < core::fold_case(b); };
-        std::sort(routes.begin(), routes.end(), by_name);
         std::sort(consists.begin(), consists.end(), by_name);
         consist_search.clear();
         for (const auto& name : consists) consist_search.push_back(viewer::search_form(name));
@@ -1495,6 +1496,11 @@ struct Launcher::State {
     void draw_network(float height);
     void draw_settings(float height);
     void draw_graphics(float height);
+    // The Mods tab: a change there, and the routes and consists are read again
+    // on the way to another tab (one reading for several changes).
+    ModsTab mods_tab;
+    bool mods_changed = false;
+    void draw_mods(float height);
     void draw_benchmark(float height);
     void draw_ab_table(const viewer::BenchmarkRun& run);
     template <typename Beside> void draw_bench_site(const Beside& beside);
@@ -1504,6 +1510,16 @@ struct Launcher::State {
 };
 
 #ifdef OPENRTS_HAS_IMGUI
+// The mods in MODS_OPENRTS: on, off, their order.
+void Launcher::State::draw_mods(const float height) {
+    if (vfs) {
+        if (mods_tab.draw(root, height)) mods_changed = true;
+        return;
+    }
+    if (ImGui::BeginChild("##mods_empty", {0.0f, height}, panel_flags)) ImGui::TextWrapped("%s", tr("Give the RTS folder in Settings."));
+    ImGui::EndChild();
+}
+
 // The tabs. Their items close at once; the chosen tab is drawn below them.
 void Launcher::State::draw_tabs() {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {20.0f, 8.0f});
@@ -1516,6 +1532,7 @@ void Launcher::State::draw_tabs() {
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTooltip)) {
         const std::string labels[] = {std::string(tr("Single player")) + "###single", std::string(tr("Network game")) + "###network",
                                       std::string(tr("Settings")) + "###settings", std::string(tr("Graphics")) + "###graphics",
+                                      std::string(tr("Mods")) + "###mods",
                                       std::string(tr("Benchmark")) + "###benchmark", std::string(tr("Information")) + "###info"};
         for (int i = 0; i < tab_count; ++i) {
             const auto which = static_cast<Tab>(i);
@@ -1532,6 +1549,20 @@ void Launcher::State::draw_tabs() {
     if (large) ImGui::PopFont();
     ImGui::PopStyleVar();
 }
+
+namespace {
+
+// A list's line to choose, a long text going on below (a route's folder, which
+// tells it from another of its name, stands last). True: pressed.
+bool wrapped_line(const std::string& text, const bool chosen) {
+    const auto at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const bool pressed = ImGui::Selectable("##line", chosen, 0, {0.0f, ImGui::CalcTextSize(text.c_str(), nullptr, false, width).y});
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, ImGui::GetColorU32(ImGuiCol_Text), text.c_str(), nullptr, width);
+    return pressed;
+}
+
+} // namespace
 
 // Single player: route, consist (with its search) and path on the left, the
 // trip on the right.
@@ -1567,11 +1598,12 @@ void Launcher::State::draw_single(const float height) {
             ImGui::TableNextColumn();
             if (ImGui::BeginListBox("##routes", {-FLT_MIN, -FLT_MIN})) {
                 for (std::size_t i = 0; i < routes.size(); ++i) {
-                    const auto label = route_names[i] + "##route" + std::to_string(i);
-                    if (ImGui::Selectable(label.c_str(), route == static_cast<int>(i)) && route != static_cast<int>(i)) {
+                    ImGui::PushID(static_cast<int>(i));
+                    if (wrapped_line(route_names[i], route == static_cast<int>(i)) && route != static_cast<int>(i)) {
                         route = static_cast<int>(i);
                         load_paths();
                     }
+                    ImGui::PopID();
                 }
                 ImGui::EndListBox();
             }
@@ -3808,6 +3840,11 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
         ImGui::TextUnformatted("openRTS");
     }
     s.draw_tabs();
+    if (s.mods_changed && s.tab != Tab::mods) {
+        s.mods_changed = false;
+        s.save_settings(); // the choices kept over the reading
+        s.scan();
+    }
     ImGui::Spacing();
 
     // The bottom keeps its height (the separator with its spacing, on a game
@@ -3825,6 +3862,7 @@ void Launcher::draw_overlay(const viewer::ViewerCamera&) const {
     case Tab::network: s.draw_network(middle); break;
     case Tab::settings: s.draw_settings(middle); break;
     case Tab::graphics: s.draw_graphics(middle); break;
+    case Tab::mods: s.draw_mods(middle); break;
     case Tab::benchmark: s.draw_benchmark(middle); break;
     case Tab::info: s.draw_info(middle); break;
     }

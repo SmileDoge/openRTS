@@ -7,6 +7,7 @@ add_library(openrts_core STATIC
     src/installation.cpp
     src/json5.cpp
     src/load_budget.cpp
+    src/mod_list.cpp
     src/system_fonts.cpp
     src/thread_time.cpp
     src/user_data.cpp

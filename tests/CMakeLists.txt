@@ -358,6 +358,13 @@ if(TARGET openrts_trackmap)
     openrts_configure_target(openrts_collapsed_windows_test)
     target_link_libraries(openrts_collapsed_windows_test PRIVATE openrts_ui)
     add_test(NAME openrts.collapsed_windows COMMAND openrts_collapsed_windows_test)
+    # The start menu's Mods tab, its boxes and buttons pressed (2026-12-25).
+    if(TARGET openrts_mods_tab)
+        add_executable(openrts_mods_tab_test mods_tab_test.cpp)
+        openrts_configure_target(openrts_mods_tab_test)
+        target_link_libraries(openrts_mods_tab_test PRIVATE openrts_mods_tab)
+        add_test(NAME openrts.mods_tab COMMAND openrts_mods_tab_test)
+    endif()
     # The map's names kept apart (label_layout.hpp, 2026-12-21).
     add_executable(openrts_trackmap_labels_test trackmap_labels_test.cpp)
     openrts_configure_target(openrts_trackmap_labels_test)

@@ -125,7 +125,7 @@ int main(int argc, char* argv[]) {
     options.title = "openRTS " + openrts::core::version_text();
     options.sound = false;
     options.msaa = 1;
-    // --tab single|network|settings|graphics|benchmark|info opens that tab; --capture <file> draws
+    // --tab single|network|settings|graphics|mods|benchmark|info opens that tab; --capture <file> draws
     // the menu into a file after a second and exits (a smoke test, no check
     // for a new version, no "What's new" of its own); --no-update-check;
     // --updated <version>: started again by an update from that version;

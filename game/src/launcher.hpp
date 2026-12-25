@@ -9,7 +9,8 @@
 //   the train are the server's); the place for an own server, not there yet;
 // - Settings: the RTS folder, language, keys, sound, the log, updates;
 // - Graphics: presets, then every graphics setting of the game's panel in
-//   groups, each with its load on the processor and the video card.
+//   groups, each with its load on the processor and the video card;
+// - Mods: MODS_OPENRTS, each mod on or off and its place (mods_tab.hpp).
 // All kept in viewer_state.ini. "Start" / "Connect" runs the game
 // (openrts_viewer) as a process of its own; the menu waits for it and comes
 // back. A network game's steps (connecting, waiting for a train, loading)
@@ -43,7 +44,8 @@ public:
     [[nodiscard]] std::string command() const;
     [[nodiscard]] std::string network_command() const;
     [[nodiscard]] std::string summary() const;
-    // Opens a tab by its key: single, network, settings.
+    // Opens a tab by its key: single, network, settings, graphics, mods,
+    // benchmark, info.
     void show_tab(std::string_view key);
     // No check for a new version at the start (--capture, --no-update-check).
     void set_update_check(bool on);

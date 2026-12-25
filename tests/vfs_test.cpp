@@ -2,11 +2,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include <openrts/core/installation.hpp>
+#include <openrts/core/mod_list.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/core/zip_archive.hpp>
@@ -139,6 +142,10 @@ void test_route_list(const fs::path& root) {
     const auto routes = openrts::core::installation_routes(root);
     check(routes == std::vector<std::string>{"FromMod", "OnDisk", "Packed"}, "routes from the folder, a pack and a mod, sorted");
     check(openrts::core::installation_routes(root, ".tdb") == std::vector<std::string>{"Packed"}, "routes with a track database");
+    // Two routes of one name: each with its folder; the rest as they are.
+    std::vector<std::string> names{"Новокузнецк", "Kuban_RTS", "новокузнецк ", "Kuban_RTS (mod)"};
+    openrts::core::tell_routes_apart(names, {"Novokuznetsk", "Kuban_RTS", "Novokuznetsk_2", "Kuban_mod"});
+    check(names == std::vector<std::string>{"Новокузнецк (Novokuznetsk)", "Kuban_RTS", "новокузнецк (Novokuznetsk_2)", "Kuban_RTS (mod)"}, "routes of one name told apart");
 }
 
 // Mods lying in MODS_OPENRTS that [Mods] does not name (testers 2026-12-21:
@@ -153,6 +160,130 @@ void test_unlisted_mods(const fs::path& root) {
     check(openrts::core::unlisted_mods(root, config) == std::vector<std::string>{"Packed.zip", "SAVPE"},
           "the mods not in [Mods] told (a listed one in other case not; a text file not a mod)");
     check(openrts::core::unlisted_mods(root / "nowhere", config).empty(), "no MODS_OPENRTS: none");
+}
+
+[[nodiscard]] std::string read_bytes(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// openrts.ini's [Mods] changed by the start menu: every other line, comment
+// and line ending stays as it was.
+void test_mod_list(const fs::path& root) {
+    namespace core = openrts::core;
+    using Mods = std::vector<std::string>;
+    const auto changed = [](const std::string_view text, const Mods& mods) { return core::with_mod_list(text, mods).value_or("<none>"); };
+
+    const std::string numbered = "; my file\r\n[Vfs]\r\nHotReload = 1 ; quick\r\n\r\n[Mods]\r\n; textures\r\n1 = hd   ; from the forum\r\n  2 = sounds.zip\r\n\r\n[Other]\r\n1 = hd\r\n";
+    check(changed(numbered, {"HD", "Sounds.zip"}) == numbered, "the same list: the same bytes");
+    check(changed(numbered, {"hd", "sounds.zip", "new"}) ==
+              "; my file\r\n[Vfs]\r\nHotReload = 1 ; quick\r\n\r\n[Mods]\r\n; textures\r\n1 = hd   ; from the forum\r\n  2 = sounds.zip\r\n3 = new\r\n\r\n[Other]\r\n1 = hd\r\n",
+          "a mod added after the others, numbered on");
+    check(changed(numbered, {"hd"}) == "; my file\r\n[Vfs]\r\nHotReload = 1 ; quick\r\n\r\n[Mods]\r\n; textures\r\n1 = hd   ; from the forum\r\n\r\n[Other]\r\n1 = hd\r\n",
+          "a mod off: its line out");
+    check(changed(numbered, {"sounds.zip"}) ==
+              "; my file\r\n[Vfs]\r\nHotReload = 1 ; quick\r\n\r\n[Mods]\r\n; textures\r\n;1 = hd   ; from the forum\r\n  2 = sounds.zip\r\n\r\n[Other]\r\n1 = hd\r\n",
+          "a mod off with a comment of its own: its line commented out");
+    check(changed(numbered, {"sounds.zip", "hd"}) ==
+              "; my file\r\n[Vfs]\r\nHotReload = 1 ; quick\r\n\r\n[Mods]\r\n; textures\r\n  1 = sounds.zip\r\n2 = hd   ; from the forum\r\n\r\n[Other]\r\n1 = hd\r\n",
+          "the order changed: the lines change places with their comments");
+
+    // Names alone, LF, no line ending at the end (the test root's file).
+    check(changed("[Mods]\na\nb.zip\nc", {"a", "c", "b.zip", "d"}) == "[Mods]\na\nc\nb.zip\nd", "names alone stay so, LF, no ending at the end");
+    check(changed("\xEF\xBB\xBF[mods]\n10 = a\n20 = b\n", {"b", "a"}) == "\xEF\xBB\xBF[mods]\n10 = b\n20 = a\n", "a byte order mark; the file's own numbers kept");
+    check(changed("[Mods]\n2 = b\n1 = a\n", {"a", "b", "c"}) == "[Mods]\n2 = b\n1 = a\n3 = c\n", "lines not in the numbers' order stay");
+    check(changed("[Mods]\n1 = old\n1 = a\n", {"a", "c"}) == "[Mods]\n;1 = old\n1 = a\n2 = c\n", "a line its number's later one replaced stays out of force");
+    check(changed("[Mods]\nx\n1 = a\n", {"a", "x", "y"}) == "[Mods]\nx\n1 = a\ny\n", "with and without numbers: added last");
+    check(changed("[Mods]\nx\n1 = a\n", {"x", "a"}) == "[Mods]\n1 = x\n2 = a\n", "... moved: all numbered");
+    check(changed("[Mods]\n", {"a"}) == "[Mods]\n1 = a\n" && changed("", {"a"}) == "[Mods]\r\n1 = a\r\n", "an empty list, an empty file");
+    check(changed("[Mods]\n; notes\n\n; the VFS\n[Vfs]\nFolders = ROUTES", {"a"}) == "[Mods]\n; notes\n1 = a\n\n; the VFS\n[Vfs]\nFolders = ROUTES", "under the section's own notes");
+    check(changed("[Vfs]\r\nHotReload = 0", {"a", "b"}) == "[Vfs]\r\nHotReload = 0\r\n\r\n[Mods]\r\n1 = a\r\n2 = b\r\n", "no [Mods] yet: at the end");
+    check(changed("[Mods]\na\n", {"a=b", "a"}) == "[Mods]\n1 = a=b\n2 = a\n", "a name with a = is numbered");
+    auto why = core::ModListResult::done;
+    check(!core::with_mod_list("[Mods]\n", {"a;b"}, &why) && why == core::ModListResult::bad_name, "a name with a ; is refused");
+    check(!core::with_mod_list(std::string_view("\xFF\xFE[\0M\0", 6), {"a"}, &why) && why == core::ModListResult::not_text, "UTF-16 is refused");
+
+    // Any file and any change: the list is the one asked for, and what is
+    // not a mod's line is there, in its order, to the byte.
+    std::mt19937 random(20261225);
+    const auto pick = [&](const std::size_t n) { return static_cast<std::size_t>(random() % n); };
+    const Mods names{"a", "Sakura.zip", "моды и звуки", "d d", "e=1", "zds_routes"};
+    const Mods others{"", "; note", "   ", ";1 = a", "[Vfs]", "HotReload = 1 ; x", "[Other]", "1 = a", "\t; tab", "[mods]", "7 =", "\xCF\xF0\xE8 ansi"};
+    for (int round = 0; round < 20000; ++round) {
+        std::string text = pick(4) == 0 ? "\xEF\xBB\xBF" : "";
+        std::size_t lines = pick(12);
+        for (std::size_t i = 0; i < lines; ++i) {
+            if (pick(3) == 0) text += "[Mods]";
+            else if (pick(2) == 0) text += others[pick(others.size())];
+            else {
+                if (pick(2) == 0) text += std::to_string(pick(5)) + " = ";
+                text += names[pick(names.size())];
+                if (pick(3) == 0) text += " ; mine";
+            }
+            if (i + 1 < lines || pick(2) == 0) text += pick(2) == 0 ? "\r\n" : "\n";
+        }
+        auto wanted = names;
+        std::shuffle(wanted.begin(), wanted.end(), random);
+        wanted.resize(pick(names.size() + 1));
+        const auto out = core::with_mod_list(text, wanted);
+        if (!out || core::parse_installation_config(*out).mods.size() != wanted.size()) {
+            check(false, ("a list for any file: " + text).c_str());
+            break;
+        }
+        // The lines that name no mod, before and after. A line commented out
+        // is one more after: skipped where it was not there before.
+        const auto rest = [](const std::string& file) {
+            std::vector<std::string> found;
+            bool inside = false;
+            for (std::size_t at = 0; at < file.size();) {
+                const auto end = std::min(file.find('\n', at), file.size() - 1);
+                auto line = file.substr(at, end - at + 1);
+                at = end + 1;
+                auto bare = line.substr(0, line.find(';'));
+                if (bare.starts_with("\xEF\xBB\xBF")) bare.erase(0, 3);
+                std::erase_if(bare, [](const char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; });
+                if (!bare.empty() && bare.front() == '[' && bare.back() == ']') inside = bare == "[Mods]" || bare == "[mods]";
+                else if (inside && !bare.empty() && bare != "7=") continue;
+                while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+                found.push_back(line);
+            }
+            return found;
+        };
+        const auto before = rest(text), after = rest(*out);
+        std::size_t at = 0;
+        for (const auto& line : after)
+            if (at < before.size() && line == before[at]) ++at;
+        if (at != before.size()) {
+            check(false, ("the other lines kept: " + text + " -> " + *out).c_str());
+            break;
+        }
+        const auto again = core::with_mod_list(*out, wanted);
+        if (again != out) {
+            check(false, "a second time changes nothing");
+            break;
+        }
+    }
+
+    // In the file itself.
+    const auto ini = root / "openrts.ini";
+    check(core::set_mod_listed(root, "hd", true) == core::ModListResult::done && read_bytes(ini) == "[Mods]\r\n1 = hd\r\n", "no openrts.ini: made");
+    write_file(ini, "; mine\n[Mods]\n1 = hd ; note\n2 = b\n");
+    const auto stamp = fs::last_write_time(ini);
+    check(core::set_mod_listed(root, "HD", true) == core::ModListResult::done && core::move_listed_mod(root, "hd", -1) == core::ModListResult::done &&
+              fs::last_write_time(ini) == stamp,
+          "nothing to change: not written");
+    check(core::move_listed_mod(root, "HD", 1) == core::ModListResult::done && core::listed_mods(root) == Mods{"b", "hd"} &&
+              read_bytes(ini) == "; mine\n[Mods]\n1 = b\n2 = hd ; note\n",
+          "moved in the file");
+    check(core::set_mod_listed(root, "b", false) == core::ModListResult::done && read_bytes(ini) == "; mine\n[Mods]\n2 = hd ; note\n", "switched off in the file");
+    check(!fs::exists(root / "openrts.ini.new"), "nothing left beside it");
+#ifdef _WIN32 // elsewhere a file is renamed over whatever its own rights
+    fs::permissions(ini, fs::perms::owner_read, fs::perm_options::replace);
+    check(core::set_mod_listed(root, "c", true) == core::ModListResult::not_written && read_bytes(ini) == "; mine\n[Mods]\n2 = hd ; note\n" &&
+              !fs::exists(root / "openrts.ini.new"),
+          "a file not to be written: told, left as it was");
+    fs::permissions(ini, fs::perms::owner_all, fs::perm_options::replace);
+#endif
 }
 
 void test_layers_and_references(const fs::path& root) {
@@ -373,6 +504,8 @@ int main() {
     test_route_mods(work / "route_mods");
     test_route_list(work / "route_list");
     test_unlisted_mods(work / "unlisted_mods");
+    fs::create_directories(work / "mod_list");
+    test_mod_list(work / "mod_list");
 
     // The installation Windows knows of (RTS's registry key): none, or a
     // folder that holds ROUTES (this machine's own, printed).
