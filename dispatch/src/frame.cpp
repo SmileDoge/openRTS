@@ -350,6 +350,48 @@ void dim_behind(const float amount, const bool blocks_input) {
     ImGui::PopStyleColor();
 }
 
+bool begin_floating(const char* name, bool* open, const int window_flags) {
+    ImGui::PushStyleColor(ImGuiCol_TitleBg, IM_COL32(44, 66, 96, 255));
+    ImGui::PushStyleColor(ImGuiCol_TitleBgCollapsed, IM_COL32(44, 66, 96, 255));
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, IM_COL32(48, 104, 176, 255));
+    ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(98, 140, 192, 255));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+    const bool shown = ImGui::Begin(name, open, window_flags);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(4);
+    return shown;
+}
+
+Panels& panels() {
+    static Panels kept;
+    return kept;
+}
+
+bool begin_panel(const char* name, bool& shown) {
+    bool open = true;
+    const bool drawn = ImGui::Begin(name, &open);
+    if (!open) {
+        shown = false;
+        ImGui::MarkIniSettingsDirty();
+    }
+    return drawn;
+}
+
+float legend_width(const float width) { return std::max(1.0f, width - ImGui::GetFontSize() - ImGui::GetStyle().ItemSpacing.x); }
+
+void closable_legend(const float height, const std::function<void()>& draw) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(0, 0, 0, 0));
+    if (ImGui::BeginChild("##legend", {legend_width(width), height}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) draw();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    if (ImGui::CloseButton(ImGui::GetID("##legend_close"), {at.x + width - ImGui::GetFontSize(), at.y})) {
+        panels().legend = false;
+        ImGui::MarkIniSettingsDirty();
+    }
+}
+
 void panel_window(const std::string& name, std::vector<Block>& blocks, Context& context, const int window_flags, bool* open) {
     if (ImGui::Begin(name.c_str(), open, window_flags)) draw_blocks(blocks, context);
     ImGui::End();

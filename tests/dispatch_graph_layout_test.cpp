@@ -425,6 +425,45 @@ void test_desk_hand() {
     bool by_hand = false;
     for (const auto& word : sheet.sources) by_hand = by_hand || word == "вручную";
     check(sheet.sources.size() == sheet.schedule.size() && by_hand, "and the source of the station's times");
+    // The card: a button for each part, which opens in a window of its own, nothing in it scrolled.
+    const auto window = [](const std::string& id) -> const ImGuiWindow* {
+        for (const auto* w : ImGui::GetCurrentContext()->Windows)
+            if (w->Active && std::string(w->Name).find(id) != std::string::npos) return w;
+        return nullptr;
+    };
+    far.desk.perform("graph.card:2501");
+    far.draw(8); // its size settles
+    const auto* card = window("###train_sheet");
+    check(card != nullptr && !card->ScrollbarX && !card->ScrollbarY, "the train's card is seen whole");
+    if (card) {
+        const float y = card->Pos.y + card->Size.y - card->WindowPadding.y - ImGui::GetFrameHeight() * 0.5f;
+        const float from = card->Pos.x, to = card->Pos.x + card->Size.x;
+        for (float x = from + 20.0f; x < to - 20.0f; x += 20.0f) far.click({x, y});
+    }
+    for (const char* page : {"schedule", "locomotive", "destinations", "consist", "cargo"}) {
+        const auto* w = window(std::string("###train_page_") + page);
+        check(w != nullptr && std::string(w->Name).starts_with("2501"), std::string("its button opens the window of the train's ") + page);
+        check(w == nullptr || (!w->ScrollbarX && !w->ScrollbarY), std::string("nothing is scrolled in the window of the train's ") + page);
+    }
+    check(window("###train_page_warnings") == nullptr, "no warning on its way: no button for them");
+    far.desk.perform("graph.card:2502");
+    far.draw(2);
+    check(window("###train_page_schedule") != nullptr && far.desk.page_train(GraphDesk::SheetPage::schedule) == "2501", "the window stays with its train when the card goes on to another");
+    far.desk.perform("graph.page:schedule");
+    far.draw(2);
+    check(far.desk.page_train(GraphDesk::SheetPage::schedule) == "2502" && far.desk.page_train(GraphDesk::SheetPage::cargo) == "2501", "the other train's button turns its own window to that train, no other");
+    // The legend's cross: the graph takes its room; «Вид» brings it back.
+    const auto* legend = window("##legend");
+    check(legend != nullptr, "the graph has its legend");
+    if (legend) {
+        const ImVec2 cross{ImGui::GetStyle().ItemSpacing.x + legend->Pos.x + legend->Size.x + ImGui::GetFontSize() * 0.5f, legend->Pos.y + ImGui::GetFontSize() * 0.5f};
+        far.click(cross);
+        far.draw(2);
+        check(!panels().legend && window("##legend") == nullptr, "its cross closes it");
+        panels().legend = true;
+        far.draw(2);
+        check(window("##legend") != nullptr, "and it is there again when it is asked for");
+    }
     // Put again: the same mark, the last stands.
     dsp.desk.perform("graph.hand.put:" + clock(4) + "|Берёзово|3|2501|arrived");
     dsp.draw(2);

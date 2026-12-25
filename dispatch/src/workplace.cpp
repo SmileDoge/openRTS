@@ -482,7 +482,7 @@ struct Workplace::Impl {
         bool open = true;
         ImGui::SetNextWindowPos(work_centre(), ImGuiCond_Appearing, {0.5f, 0.5f});
         ImGui::SetNextWindowSize({640.0f, 0.0f}, ImGuiCond_Always);
-        if (ImGui::Begin((std::string(tr("A route of RTS as the training line")) + "###route").c_str(), &open,
+        if (begin_floating((std::string(tr("A route of RTS as the training line")) + "###route").c_str(), &open,
                          ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
             ui::wrapped_text(tr("The trainer reads the route's own track and signals from the game's folder and builds the line, the stations' "
                                 "diagrams and the interlocking's routes, as the server does. Nothing is written into the game's folder; the trains "
@@ -835,7 +835,7 @@ struct Workplace::Impl {
         bool open = true;
         ImGui::SetNextWindowPos(work_centre(), ImGuiCond_Appearing, {0.5f, 0.5f});
         ImGui::SetNextWindowSize({560.0f, 0.0f}, ImGuiCond_Always);
-        if (ImGui::Begin((std::string(tr("Connection to a server")) + "###connect").c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
+        if (begin_floating((std::string(tr("Connection to a server")) + "###connect").c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
             if (lost) banner(Tone::error, nullptr, trf("The connection is lost: %s. The windows show the last state.", server->error().c_str()));
             else if (!connect_error.empty()) banner(Tone::error, nullptr, trf("Not connected: %s", connect_error.c_str()));
             else if (busy) banner(Tone::info, nullptr, remote ? tr("Logged in: the server's line is being read...") : tr("Connecting..."));
@@ -898,7 +898,7 @@ struct Workplace::Impl {
         ImGui::SetNextWindowPos(work_centre(), ImGuiCond_Appearing, {0.5f, 0.5f});
         ImGui::SetNextWindowSize({640.0f, 0.0f}, ImGuiCond_Always);
         bool open = true;
-        if (ImGui::Begin((std::string(tr("A seat on the line")) + "###seat_picker").c_str(), must ? nullptr : &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
+        if (begin_floating((std::string(tr("A seat on the line")) + "###seat_picker").c_str(), must ? nullptr : &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
             ui::wrapped_text(trf("Server %s · the line «%s» · you are %s", server->address().c_str(), line->name.c_str(), remote->my_name().c_str()).c_str());
             if (!remote->seat_refusal().empty()) banner(Tone::error, tr("The seat is not given:"), remote->seat_refusal());
             if (remote->seat_pending()) ImGui::TextDisabled("%s", tr("the server is asked for the seat..."));
@@ -1404,7 +1404,22 @@ struct Workplace::Impl {
             if (ImGui::MenuItem(tr("Lay the windows out anew"))) {
                 relayout = true;
                 use_saved = false;
+                dispatch::panels() = {};
             }
+            // The panels a cross closes.
+            auto& shown = dispatch::panels();
+            const auto panel = [](const char* name, bool& on) {
+                if (!ImGui::MenuItem(name, nullptr, on)) return;
+                on = !on;
+                ImGui::MarkIniSettingsDirty();
+            };
+            if (line_desk) {
+                panel(tr("Trains on the line (a panel)"), shown.line_trains);
+                panel(tr("The line's journal"), shown.line_journal);
+            }
+            if (desk) panel(tr("The station's protocol (a panel)"), shown.journal);
+            panel(tr("The legend under a diagram"), shown.legend);
+            ImGui::Separator();
             if (ImGui::MenuItem(tr("Hint a route's possible ends"), nullptr, hint_ends)) {
                 hint_ends = !hint_ends;
                 if (desk) desk->hint_ends = hint_ends;
@@ -2334,7 +2349,7 @@ struct Workplace::Impl {
     void help_window() {
         if (!help_open) return;
         ImGui::SetNextWindowSize({720.0f, 0.0f}, ImGuiCond_Appearing);
-        if (ImGui::Begin((std::string(tr("How to work with the console")) + "###sim_help").c_str(), &help_open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) {
+        if (begin_floating((std::string(tr("How to work with the console")) + "###sim_help").c_str(), &help_open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings)) {
             const char* lines[] = {
                 tr("A route: LMB on the start signal, LMB on the end (the end signal or the track), RMB on the diagram to confirm. Esc drops what is picked."),
                 tr("A shunting route toward a stretch ends behind the shunting signal at the throat's boundary: click that signal as the end. "
@@ -2451,6 +2466,11 @@ struct Workplace::Impl {
                 set_time(speed, token != "pause:0", 0);
             } else if (token.starts_with("sim.")) {
                 scripted(token.substr(4));
+            } else if (token.starts_with("panel:")) {
+                // panel:<trains, journal, protocol or legend>:<0 or 1>, as «Вид» has them
+                auto& shown = dispatch::panels();
+                for (const auto& [name, on] : {std::pair<std::string_view, bool*>{"trains", &shown.line_trains}, {"journal", &shown.line_journal}, {"protocol", &shown.journal}, {"legend", &shown.legend}})
+                    if (std::string_view(token).substr(6).starts_with(name)) *on = !token.ends_with(":0");
             } else if (token.starts_with("menu:")) {
                 script_menu = token.substr(5);
             } else if (token == "station.back") {

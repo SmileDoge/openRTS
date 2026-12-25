@@ -139,7 +139,6 @@ struct TrainSheet {
     std::vector<std::array<std::string, 5>> warnings; // those on its way, the nearest first: the place, the pickets, the speed, the time, the reason
     std::optional<int> late_min;                 // its deviation from it, minutes
     std::string from, now, to;                   // the plan's first station, where it is, the plan's last
-    std::string stretch_track;                   // on a stretch: its track
     bool told = false;                           // the server has told what the train is
     TrainFacts facts;
     std::vector<ScheduleCells> schedule;

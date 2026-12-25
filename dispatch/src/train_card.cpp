@@ -308,7 +308,6 @@ TrainSheet train_sheet(const Client& client, const std::string& number) {
             s.now = name(section.station);
         } else if (section.stretch != sg::StretchId::none) {
             s.now = in.at(section.stretch).name;
-            s.stretch_track = in.at(section.stretch).tracks[section.stretch_track].name;
         }
     } else if (last) {
         s.now = s.station;

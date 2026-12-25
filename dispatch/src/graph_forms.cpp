@@ -386,7 +386,7 @@ void GraphDesk::draw_hand_form() {
     ImGui::SetNextWindowBgAlpha(1.0f);
     bool open = true;
     const std::string title = std::string(tr("A train's mark by hand")) + "###graph_form";
-    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
+    if (begin_floating(title.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
         const auto label = [&](const char* text) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(text);
@@ -496,7 +496,7 @@ void GraphDesk::draw_form() {
     bool open = true;
     const bool warning = form_.kind == Kind::warning;
     const std::string title = std::string(warning ? tr("New warning") : tr("New possession")) + "###graph_form";
-    if (ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
+    if (begin_floating(title.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
         const auto label = [&](const char* text) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(text);
@@ -637,7 +637,7 @@ void GraphDesk::draw_works() {
     ImGui::SetNextWindowPos(screen->GetWorkCenter(), ImGuiCond_FirstUseEver, {0.5f, 0.5f});
     ImGui::SetNextWindowBgAlpha(1.0f);
     const std::string title = std::string(tr("Possessions, warnings")) + "###graph_works";
-    if (ImGui::Begin(title.c_str(), &works_open_, ImGuiWindowFlags_NoDocking)) {
+    if (begin_floating(title.c_str(), &works_open_, ImGuiWindowFlags_NoDocking)) {
         const bool dnc = may_put_works();
         if (!client_.hello().knows(5)) {
             ui::wrapped_text(tr("The server is of an older version: it takes no possessions and no warnings."));

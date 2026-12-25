@@ -10,6 +10,7 @@
 #include <cfloat>
 #include <cmath>
 #include <string_view>
+#include <utility>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -34,10 +35,15 @@ void* settings_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
 void settings_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
     const std::string_view text(line);
     if (constexpr std::string_view key = "StretchesFolded="; text.starts_with(key)) stretches_folded = text.substr(key.size()) == "1";
+    auto& p = panels();
+    for (const auto& [key, shown] : {std::pair<std::string_view, bool*>{"LineTrains=", &p.line_trains}, {"LineJournal=", &p.line_journal}, {"Journal=", &p.journal}, {"Legend=", &p.legend}})
+        if (text.starts_with(key)) *shown = text.substr(key.size()) != "0";
 }
 
 void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-    out->appendf("[%s][station]\nStretchesFolded=%d\n\n", handler->TypeName, stretches_folded ? 1 : 0);
+    const auto& p = panels();
+    out->appendf("[%s][station]\nStretchesFolded=%d\nLineTrains=%d\nLineJournal=%d\nJournal=%d\nLegend=%d\n\n", handler->TypeName, stretches_folded ? 1 : 0,
+                 p.line_trains ? 1 : 0, p.line_journal ? 1 : 0, p.journal ? 1 : 0, p.legend ? 1 : 0);
 }
 
 // The legend line: what each colour and mark means.
@@ -159,7 +165,7 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const auto usual = console.legend.empty() ? usual_legend() : std::vector<LegendItem>{};
     const auto& legend = console.legend.empty() ? usual : console.legend;
-    const float legend_h = legend_height(legend, avail.x) + ImGui::GetStyle().ItemSpacing.y;
+    const float legend_h = panels().legend ? legend_height(legend, legend_width(avail.x)) + ImGui::GetStyle().ItemSpacing.y : 0.0f;
     // The stretches' cells under it take what they need up to what leaves the diagram over half the
     // room (never a strip: testers 2026-12-20); more of them scroll in their own box. Folded, one
     // line (scrolling sideways where it is longer); a consent asked of the station unfolds them.
@@ -290,7 +296,7 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
         else draw_cells(console.cells, context);
         ImGui::EndChild();
     }
-    draw_legend(legend, 0, context);
+    if (panels().legend) closable_legend(legend_height(legend, legend_width(ImGui::GetContentRegionAvail().x)), [&] { draw_legend(legend, 0, context); });
     console.actions.insert(console.actions.end(), context.actions.begin(), context.actions.end());
     ImGui::End();
 }

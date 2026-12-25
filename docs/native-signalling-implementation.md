@@ -2084,8 +2084,8 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     - **a train's card** says the warnings on its way: those of the
       stretch it is on that its tail has not passed, then those of the
       stations and of the tracks that run its way now, as far as its
-      plan goes. The nearest is a line over the card's tabs, all of them
-      are in the tab «Предупреждения: N»; in the «Объект» panel each has a
+      plan goes. The nearest is a line over the card's buttons, all of them
+      open by the button «Предупреждения: N»; in the «Объект» panel each has a
       row. Nothing is sent to the driver in the game (messages 41 and 42
       are their own stage);
     - **who may**: a ДНЦ at a station of his sections and on a stretch one
@@ -2159,13 +2159,24 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     plan's first station → where the train is → the plan's last), in
     green; the mass, the length in conventional cars and metres, the cars
     without locomotives, the passenger cars, the axles, tonnes per axle;
-    the locomotive, the vehicles with traction, the driver, the speed,
-    the stretch's track. Its tabs: «Расписание» (the block above, scrolled
-    sideways), «Локомотив», «Назначение вагонов», «Натурный лист», «Груз».
+    the locomotive, the vehicles with traction, the driver (the speed and
+    the stretch's track were taken out: the dispatcher needs neither
+    there). Below it are buttons, each of which opens its part
+    in a window of its own (the dispatcher among the testers 2026-12-25:
+    not tabs scrolled in the card): «Расписание» (the block above),
+    «Локомотив», «Назначение вагонов», «Натурный лист», «Груз». A window is
+    as large as what it holds, nothing in it is scrolled; it stays with the
+    train it was opened for when the card goes on to another, whose button
+    turns it to that train. What the windows hold and in what order the
+    dispatcher will describe later. The title's strip and the border of
+    these windows, of the graph's forms and of the console's dialogs have
+    colours of their own, brighter in the one with the focus
+    (`begin_floating`).
     What the server does not tell is «—»: the signs, the index, the park,
     the head and tail cars, the cars' destinations, the cargo and the
     list car by car (the rows of message 74 carry the train's totals
-    only). A script: `graph.card:<number>`.
+    only). A script: `graph.card:<number>`, then `graph.page:<schedule,
+    warnings, locomotive, destinations, consist or cargo>`.
 
     **The card's «Расписание» block** (2026-12-19; the columns are the
     dispatchers' among the testers, in their order and under their
@@ -5365,6 +5376,17 @@ dispatcher, sheet 09): the legend names both, and under the signal a
 label says whether the light burns and for how long ПКМ has been held.
 The selector's journal has the columns of sheets 52 and 53: when, who,
 what, how long.
+
+**Windows that close** (the dispatcher among the testers, 2026-12-25:
+«Протокол участка, поезда на участке и условные обозначения — все эти
+окна должны иметь возможность их закрытия»). «Поезда на участке»,
+«Протокол участка» and a station's «Протокол» have a cross on the tab,
+the legend under the line, the graph and the station's diagram one at its
+right. What is closed leaves its room to the others. «Вид» opens them
+again and shows which are closed; «Расставить окна заново» opens all.
+The console keeps what is closed with the windows' layout
+(`dispatch::Panels`, `begin_panel`, `closable_legend`). A script:
+`panel:<trains, journal, protocol or legend>:<0 or 1>`.
 
 **Not built yet** (the simulator says so where it matters): variant routes
 («В…»: the demo line has none), the queue's «Выше / Ниже / Держать», a

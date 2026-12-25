@@ -96,6 +96,9 @@ public:
     //   graph.scroll:<0..1>                            where the stations are scrolled to
     //   graph.select:station:<name>                    a station's plate beside the graph clicked: its card
     //   graph.open:<station>, graph.fold:<station>     a station opened into its tracks and folded back
+    //   graph.card:<number>                            a train's thread clicked: its card's window
+    //   graph.page:<schedule, warnings, locomotive, destinations, consist or cargo>
+    //                                                  a button of that card: the part in its own window
     // and of the possessions (a place is a station's name or a stretch's; its tracks by commas):
     //   graph.window.put:<HH:MM>|<HH:MM>|<place>|<tracks>|<words>   a possession put
     //   graph.window.ask:<HH:MM>|<place>|<track>       its form, that point clicked
@@ -108,6 +111,12 @@ public:
     //   graph.works                                    the list of the possessions and the warnings
     void perform(const std::string& action);
 
+    // The parts of a train's card, each in a window of its own (the dispatcher among the testers
+    // 2026-12-25: «отдельные окна», not tabs scrolled in the card).
+    enum class SheetPage { schedule, warnings, locomotive, destinations, consist, cargo, count };
+    // The train that part's window is open for; empty: closed.
+    [[nodiscard]] const std::string& page_train(const SheetPage page) const { return pages_[static_cast<std::size_t>(page)]; }
+
 private:
     void build();
     void put_mark(const GraphPick& pick, const std::string& words);
@@ -115,6 +124,8 @@ private:
     void mark_windows();
     void show_station(const std::string& name);
     void draw_sheet(const Fonts& fonts);
+    void open_page(SheetPage page);
+    void draw_sheet_page(SheetPage page);
     [[nodiscard]] std::string mark_card(const signalling::GraphMark& mark) const;
     [[nodiscard]] std::string mark_who(const signalling::GraphMark& mark) const;
     [[nodiscard]] bool may_take(const signalling::GraphMark& mark) const;
@@ -185,6 +196,9 @@ private:
     bool card_open_ = false;
     // A train's card is open (a click on its thread): its number.
     std::string sheet_;
+    ImVec2 sheet_from_{60.0f, 60.0f}, sheet_to_{940.0f, 340.0f}; // the card's corners: its parts' windows first open beside it
+    std::array<std::string, static_cast<std::size_t>(SheetPage::count)> pages_; // the train each part is open for; empty: closed
+    std::optional<SheetPage> raise_page_; // just asked for: to the front
 };
 
 class SelectorDesk {

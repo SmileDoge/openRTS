@@ -1837,8 +1837,7 @@ void Desk::confirm_window() {
     confirm_.appearing = false;
     bool open = true;
     const std::string name = trf("Responsible command: %s", confirm_.what.c_str()) + "###responsible_confirm";
-    ImGui::PushStyleColor(ImGuiCol_TitleBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBgActive));
-    if (ImGui::Begin(name.c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (begin_floating(name.c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
         Context context;
         if (confirm_.changed) {
             std::vector<Block> banner(1);
@@ -1918,7 +1917,6 @@ void Desk::confirm_window() {
         }
     }
     ImGui::End();
-    ImGui::PopStyleColor();
     if (!open) {
         confirm_.open = false;
         if (directive_ == Directive::invitation && !hold_) directive_ = Directive::train_route;

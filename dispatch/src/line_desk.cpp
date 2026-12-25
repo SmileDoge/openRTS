@@ -426,9 +426,10 @@ void LineDesk::draw(const Fonts& fonts, const double time, const bool bar) {
         tools[2].width = 176.0f;
         tools[2].action = "line.zoom";
         draw_items(tools, context);
-        const float legend = line_legend_height(6, ImGui::GetContentRegionAvail().x) + ImGui::GetStyle().ItemSpacing.y;
+        const float legend_h = line_legend_height(6, legend_width(ImGui::GetContentRegionAvail().x));
+        const float legend = panels().legend ? legend_h + ImGui::GetStyle().ItemSpacing.y : 0.0f;
         draw_line(view_, context, {0.0f, std::max(120.0f, ImGui::GetContentRegionAvail().y - legend)});
-        draw_line_legend(context, 6, +1);
+        if (panels().legend) closable_legend(legend_h, [&] { draw_line_legend(context, 6, +1); });
     }
     ImGui::End();
     actions.insert(actions.end(), context.actions.begin(), context.actions.end());
@@ -521,93 +522,97 @@ void LineDesk::draw(const Fonts& fonts, const double time, const bool bar) {
     context.actions.clear();
 
     // The trains, then the stretches.
-    if (ImGui::Begin((trf("Trains on the line (%d)", valid ? static_cast<int>(st.trains.size()) : 0) + "###line_trains").c_str())) {
-        if (valid && ImGui::BeginTable("##trains", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.0f, std::max(80.0f, ImGui::GetContentRegionAvail().y * 0.6f)})) {
-            ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn(tr("Train"), ImGuiTableColumnFlags_WidthFixed, 96.0f);
-            ImGui::TableSetupColumn(tr("Where it is now"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn(tr("State (a train's)"), ImGuiTableColumnFlags_WidthFixed, 110.0f);
-            ImGui::TableHeadersRow();
-            for (const auto& t : st.trains) {
-                ImGui::TableNextRow(ImGuiTableRowFlags_None, 26.0f);
-                ImGui::TableNextColumn();
-                ImGui::PushID(t.number.c_str());
-                if (ImGui::Selectable("##row", view_.selected_train == t.number, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, {0.0f, 22.0f}))
-                    view_.selected_train = t.number;
-                ImGui::PopID();
-                ImGui::SameLine(0.0f, 0.0f);
-                diagram::TrainTag tag;
-                tag.number = t.number;
-                tag.dir = t.dir;
-                tag.kind = kind_of(t.kind);
-                const ImVec2 p = ImGui::GetCursorScreenPos();
-                const auto box = diagram::draw_train_badge(ImGui::GetWindowDrawList(), {p.x, p.y + 2.0f}, tag, nullptr, 14.0f, IM_COL32(12, 13, 16, 255), false, true);
-                ImGui::Dummy({box.GetWidth(), box.GetHeight()});
-                ImGui::TableNextColumn();
-                ui::wrapped_text(place_of(in, t).c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(t.standing ? tr("stands") : tr("runs"));
-            }
-            ImGui::EndTable();
-        }
-        if (valid && ImGui::BeginTable("##stretches", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
-            ImGui::TableSetupColumn(tr("Stretch"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn(tr("Track I"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn(tr("Track II"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
-            for (std::size_t s = 0; s < in.stretches.size(); ++s) {
-                const auto& stretch = in.stretches[s];
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(stretch.name.c_str());
-                for (std::size_t k = 0; k < 2; ++k) {
+    if (panels().line_trains) {
+        if (begin_panel((trf("Trains on the line (%d)", valid ? static_cast<int>(st.trains.size()) : 0) + "###line_trains").c_str(), panels().line_trains)) {
+            if (valid && ImGui::BeginTable("##trains", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.0f, std::max(80.0f, ImGui::GetContentRegionAvail().y * 0.6f)})) {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn(tr("Train"), ImGuiTableColumnFlags_WidthFixed, 96.0f);
+                ImGui::TableSetupColumn(tr("Where it is now"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn(tr("State (a train's)"), ImGuiTableColumnFlags_WidthFixed, 110.0f);
+                ImGui::TableHeadersRow();
+                for (const auto& t : st.trains) {
+                    ImGui::TableNextRow(ImGuiTableRowFlags_None, 26.0f);
                     ImGui::TableNextColumn();
-                    if (k >= stretch.tracks.size()) continue;
-                    const auto& t = st.stretches[s][k];
-                    int busy = 0;
-                    for (const auto section : stretch.tracks[k].sections) busy += st.sections[ix(section)].occupancy != sg::Occupancy::free ? 1 : 0;
-                    const auto to = t.dir > 0 ? stretch.b : stretch.a;
-                    std::string text = to == sg::StationId::none ? std::string(tr("to the line's end")) : trf("towards %s", in.at(to).name.c_str());
-                    text += busy > 0 ? trf("; occupied %d of %d", busy, static_cast<int>(stretch.tracks[k].sections.size())) : std::string("; ") + tr("free");
-                    const bool pending = t.asked != 0 || t.changing_until != 0;
-                    if (pending) text += std::string("; ") + (t.changing_until != 0 ? tr("the direction is changing") : tr("a change waits for consent"));
-                    ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(pending ? Tone::warn : Tone::normal));
-                    ui::wrapped_text(text.c_str());
-                    ImGui::PopStyleColor();
+                    ImGui::PushID(t.number.c_str());
+                    if (ImGui::Selectable("##row", view_.selected_train == t.number, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, {0.0f, 22.0f}))
+                        view_.selected_train = t.number;
+                    ImGui::PopID();
+                    ImGui::SameLine(0.0f, 0.0f);
+                    diagram::TrainTag tag;
+                    tag.number = t.number;
+                    tag.dir = t.dir;
+                    tag.kind = kind_of(t.kind);
+                    const ImVec2 p = ImGui::GetCursorScreenPos();
+                    const auto box = diagram::draw_train_badge(ImGui::GetWindowDrawList(), {p.x, p.y + 2.0f}, tag, nullptr, 14.0f, IM_COL32(12, 13, 16, 255), false, true);
+                    ImGui::Dummy({box.GetWidth(), box.GetHeight()});
+                    ImGui::TableNextColumn();
+                    ui::wrapped_text(place_of(in, t).c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(t.standing ? tr("stands") : tr("runs"));
                 }
+                ImGui::EndTable();
             }
-            ImGui::EndTable();
+            if (valid && ImGui::BeginTable("##stretches", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+                ImGui::TableSetupColumn(tr("Stretch"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn(tr("Track I"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn(tr("Track II"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+                for (std::size_t s = 0; s < in.stretches.size(); ++s) {
+                    const auto& stretch = in.stretches[s];
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(stretch.name.c_str());
+                    for (std::size_t k = 0; k < 2; ++k) {
+                        ImGui::TableNextColumn();
+                        if (k >= stretch.tracks.size()) continue;
+                        const auto& t = st.stretches[s][k];
+                        int busy = 0;
+                        for (const auto section : stretch.tracks[k].sections) busy += st.sections[ix(section)].occupancy != sg::Occupancy::free ? 1 : 0;
+                        const auto to = t.dir > 0 ? stretch.b : stretch.a;
+                        std::string text = to == sg::StationId::none ? std::string(tr("to the line's end")) : trf("towards %s", in.at(to).name.c_str());
+                        text += busy > 0 ? trf("; occupied %d of %d", busy, static_cast<int>(stretch.tracks[k].sections.size())) : std::string("; ") + tr("free");
+                        const bool pending = t.asked != 0 || t.changing_until != 0;
+                        if (pending) text += std::string("; ") + (t.changing_until != 0 ? tr("the direction is changing") : tr("a change waits for consent"));
+                        ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(pending ? Tone::warn : Tone::normal));
+                        ui::wrapped_text(text.c_str());
+                        ImGui::PopStyleColor();
+                    }
+                }
+                ImGui::EndTable();
+            }
         }
+        ImGui::End();
     }
-    ImGui::End();
 
     // The line's journal: every station's lines.
-    if (ImGui::Begin(line_journal_name().c_str())) {
-        if (ImGui::BeginTable("##journal", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
-            ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, 72.0f);
-            ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthFixed, 96.0f);
-            ImGui::TableSetupColumn(tr("Event"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
-            int rows = 0;
-            for (auto it = client_.journal.rbegin(); it != client_.journal.rend() && rows < 400; ++it, ++rows) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(client_.time_text(it->tick).c_str());
-                ImGui::TableNextColumn();
-                if (it->station != sg::StationId::none) ImGui::TextUnformatted(in.at(it->station).name.c_str());
-                ImGui::TableNextColumn();
-                const Tone tone = it->kind == sg::JournalKind::refusal ? Tone::error
-                                  : it->kind == sg::JournalKind::alarm || it->kind == sg::JournalKind::bell ? Tone::warn
-                                  : it->kind == sg::JournalKind::responsible ? Tone::callout : Tone::normal;
-                ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(tone));
-                ui::wrapped_text(it->text.c_str());
-                ImGui::PopStyleColor();
+    if (panels().line_journal) {
+        if (begin_panel(line_journal_name().c_str(), panels().line_journal)) {
+            if (ImGui::BeginTable("##journal", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, 72.0f);
+                ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthFixed, 96.0f);
+                ImGui::TableSetupColumn(tr("Event"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+                int rows = 0;
+                for (auto it = client_.journal.rbegin(); it != client_.journal.rend() && rows < 400; ++it, ++rows) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(client_.time_text(it->tick).c_str());
+                    ImGui::TableNextColumn();
+                    if (it->station != sg::StationId::none) ImGui::TextUnformatted(in.at(it->station).name.c_str());
+                    ImGui::TableNextColumn();
+                    const Tone tone = it->kind == sg::JournalKind::refusal ? Tone::error
+                                      : it->kind == sg::JournalKind::alarm || it->kind == sg::JournalKind::bell ? Tone::warn
+                                      : it->kind == sg::JournalKind::responsible ? Tone::callout : Tone::normal;
+                    ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(tone));
+                    ui::wrapped_text(it->text.c_str());
+                    ImGui::PopStyleColor();
+                }
+                ImGui::EndTable();
             }
-            ImGui::EndTable();
         }
+        ImGui::End();
     }
-    ImGui::End();
 
     for (const auto& action : actions) act(action);
 }
@@ -915,15 +920,15 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
     draw_graph_tools(view_, context);
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float mini_w = avail.x > 1000.0f ? 330.0f : 0.0f;
-    const float legend = graph_legend_height(view_, avail.x);
-    const float h = std::max(160.0f, avail.y - legend - ImGui::GetStyle().ItemSpacing.y);
+    const float legend = graph_legend_height(view_, legend_width(avail.x));
+    const float h = std::max(160.0f, avail.y - (panels().legend ? legend + ImGui::GetStyle().ItemSpacing.y : 0.0f));
     draw_graph(view_, context, {avail.x - mini_w - (mini_w > 0.0f ? ImGui::GetStyle().ItemSpacing.x : 0.0f), h});
     if (mini_w > 0.0f) {
         // On the graph's own rows: each station's plate on its line, scrolled with it, at every height.
         ImGui::SameLine();
         draw_graph_mini(mini_, context, {mini_w, h}, &view_);
     }
-    draw_graph_legend(view_, context);
+    if (panels().legend) closable_legend(legend, [&] { draw_graph_legend(view_, context); });
     for (const auto& action : context.actions) {
         if (action == "graph.now") {
             follow_ = true;
@@ -961,6 +966,7 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
     mark_windows();
     ImGui::End();
     draw_sheet(fonts);
+    for (std::size_t i = 0; i < pages_.size(); ++i) draw_sheet_page(static_cast<SheetPage>(i));
     draw_works();
     draw_form();
     // The dispatcher has moved the time himself: it stays where he put it until «К „сейчас“».
@@ -970,19 +976,106 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
     }
 }
 
+namespace {
+
+// The parts of a train's card, by the names a script calls them.
+constexpr std::array<const char*, static_cast<std::size_t>(GraphDesk::SheetPage::count)> sheet_page_names{"schedule", "warnings", "locomotive",
+                                                                                                          "destinations", "consist", "cargo"};
+constexpr std::size_t sheet_pages = sheet_page_names.size();
+
+const char* page_title(const GraphDesk::SheetPage page) {
+    switch (page) {
+    case GraphDesk::SheetPage::schedule: return tr("Schedule (a train card's tab)");
+    case GraphDesk::SheetPage::warnings: return tr("Warnings (a train card's tab)");
+    case GraphDesk::SheetPage::locomotive: return tr("Locomotive (a train card's tab)");
+    case GraphDesk::SheetPage::destinations: return tr("Cars' destinations (a train card's tab)");
+    case GraphDesk::SheetPage::consist: return tr("Consist list (a train card's tab)");
+    case GraphDesk::SheetPage::cargo: return tr("Cargo (a train card's tab)");
+    case GraphDesk::SheetPage::count: break;
+    }
+    return "";
+}
+
+std::string dash(const std::string& v) { return v.empty() ? std::string("\xE2\x80\x94") : v; }
+
+std::string count(const int n) { return n > 0 ? std::to_string(n) : std::string(); }
+
+// Tonnes on an axle, as the language writes them.
+std::string axle_load(const TrainFacts& f, const bool told) {
+    if (!told || f.mass_t <= 0 || f.axles <= 0) return {};
+    char text[24];
+    std::snprintf(text, sizeof text, "%.2f", static_cast<double>(f.mass_t) / f.axles);
+    std::string out = text;
+    if (ui::ui_language() == ui::UiLanguage::russian) std::ranges::replace(out, '.', ',');
+    return out;
+}
+
+std::string driver_of(const TrainSheet& s) {
+    if (!s.told || !s.here) return {};
+    switch (s.facts.who) {
+    case TrainFacts::Who::server: return tr("the server");
+    case TrainFacts::Who::player: return s.facts.driver;
+    case TrainFacts::Who::nobody: return tr("nobody (a train)");
+    case TrainFacts::Who::trainer: return tr("the trainer (drives a train)");
+    case TrainFacts::Who::unknown: break;
+    }
+    return {};
+}
+
+// A table seen whole, nothing of it scrolled: a column is as wide as its longest cell (to some
+// 24 letters, the rest goes on under it) and as lets its title stand in three lines.
+void whole_table(const char* id, const std::vector<const char*>& titles, const std::vector<std::vector<std::string>>& rows) {
+    const std::size_t columns = titles.empty() ? (rows.empty() ? 0 : rows.front().size()) : titles.size();
+    if (columns == 0) return;
+    constexpr auto flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX | ImGuiTableFlags_NoSavedSettings;
+    if (!ImGui::BeginTable(id, static_cast<int>(columns), flags)) return;
+    const float letter = ImGui::GetFontSize();
+    for (std::size_t c = 0; c < columns; ++c) {
+        float width = letter * 2.0f;
+        for (const auto& row : rows)
+            if (c < row.size()) width = std::max(width, std::min(ImGui::CalcTextSize(row[c].c_str()).x, letter * 24.0f));
+        if (c < titles.size()) {
+            for (const char* word = titles[c]; *word != '\0';) {
+                const char* end = word;
+                while (*end != '\0' && *end != ' ') ++end;
+                width = std::max(width, ImGui::CalcTextSize(word, end).x);
+                word = *end == ' ' ? end + 1 : end;
+            }
+            while (ImGui::CalcTextSize(titles[c], nullptr, false, width).y > ImGui::GetTextLineHeight() * 3.5f) width += letter * 0.5f;
+        }
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, std::ceil(width) + 1.0f);
+    }
+    if (!titles.empty()) {
+        ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+        for (const char* title : titles) {
+            ImGui::TableNextColumn();
+            ui::wrapped_text(title);
+        }
+    }
+    for (const auto& row : rows) {
+        ImGui::TableNextRow();
+        for (const auto& cell : row) {
+            ImGui::TableNextColumn();
+            ui::wrapped_text(cell.c_str());
+        }
+    }
+    ImGui::EndTable();
+}
+
+} // namespace
+
 // A train's card (a click on its thread), laid out as a real ГИД's: rows of labels over their values,
-// the latest operation and the source red and green as there, then its tabs. What the server does not
-// tell is «—».
+// the latest operation and the source red and green as there, then a button for each of its parts,
+// which open in windows of their own (draw_sheet_page). What the server does not tell is «—».
 void GraphDesk::draw_sheet(const Fonts& fonts) {
     if (sheet_.empty()) return;
     bool open = true;
-    ImGui::SetNextWindowSize({880.0f, 560.0f}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos({60.0f, 60.0f}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowBgAlpha(1.0f); // over the graph: its threads must not show through
     const std::string title = trf("Train card %s", sheet_.c_str()) + "###train_sheet";
-    if (ImGui::Begin(title.c_str(), &open)) {
+    if (begin_floating(title.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize)) {
         const TrainSheet s = train_sheet(client_, sheet_);
-        const auto dash = [](const std::string& v) { return v.empty() ? std::string("\xE2\x80\x94") : v; };
-        const auto count = [](const int n) { return n > 0 ? std::to_string(n) : std::string(); };
+        const float width = std::min(ImGui::GetFontSize() * 57.0f, ImGui::GetMainViewport()->WorkSize.x - 40.0f);
         const ImU32 red = tone_colour(Tone::error), green = tone_colour(Tone::ok), plain = ImGui::GetColorU32(ImGuiCol_Text);
         struct Cell {
             const char* label;
@@ -990,7 +1083,7 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
             ImU32 colour;
         };
         const auto columns = [&](const char* id, const std::vector<Cell>& cells) {
-            if (!ImGui::BeginTable(id, static_cast<int>(cells.size()), ImGuiTableFlags_SizingStretchProp)) return;
+            if (!ImGui::BeginTable(id, static_cast<int>(cells.size()), ImGuiTableFlags_SizingStretchProp, {width, 0.0f})) return;
             ImGui::TableNextRow();
             for (const auto& c : cells) {
                 ImGui::TableNextColumn();
@@ -1036,15 +1129,6 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
                            {tr("Deviation (a train card's column)"), late, s.late_min && *s.late_min > 0 ? red : green},
                            {tr("Source (a train card's column)"), source, green}});
         const auto& f = s.facts;
-        std::string per_axle;
-        if (s.told && f.mass_t > 0 && f.axles > 0) {
-            char text[24];
-            std::snprintf(text, sizeof text, "%.2f", static_cast<double>(f.mass_t) / f.axles);
-            per_axle = text;
-            if (ui::ui_language() == ui::UiLanguage::russian)
-                for (char& c : per_axle)
-                    if (c == '.') c = ',';
-        }
         const int cars = s.told && f.cars > f.engines ? f.cars - f.engines : 0;
         const std::string passenger = s.kind == 0 ? count(cars) : s.kind == 2 && s.told ? count(f.cars) : std::string();
         // A conventional car is 14 m: what the tracks' lengths are counted in.
@@ -1054,117 +1138,130 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
                            {tr("Cars (a train card's column)"), count(cars), red},
                            {tr("Passenger cars (a train card's column)"), passenger, red},
                            {tr("Axles (a train card's column)"), s.told ? count(f.axles) : std::string(), green},
-                           {tr("Tonnes per axle (a train card's column)"), per_axle, green}});
-        std::string driver;
-        if (s.told && s.here) switch (f.who) {
-            case TrainFacts::Who::server: driver = tr("the server"); break;
-            case TrainFacts::Who::player: driver = f.driver; break;
-            case TrainFacts::Who::nobody: driver = tr("nobody (a train)"); break;
-            case TrainFacts::Who::trainer: driver = tr("the trainer (drives a train)"); break;
-            case TrainFacts::Who::unknown: break;
-            }
+                           {tr("Tonnes per axle (a train card's column)"), axle_load(f, s.told), green}});
         columns("##loco", {{tr("Series, number (a train card's column)"), s.told ? f.loco : std::string(), plain},
                            {tr("With traction (a train card's column)"), s.told ? count(f.engines) : std::string(), plain},
-                           {tr("Driver (a train card's column)"), driver, plain},
-                           {tr("Speed, km/h (a train card's column)"), s.told && s.here && f.speed_kmh >= 0 ? std::to_string(f.speed_kmh) : std::string(), green},
-                           {tr("Stretch's track (a train card's column)"), s.stretch_track, plain}});
+                           {tr("Driver (a train card's column)"), driver_of(s), plain}});
         if (!s.warnings.empty()) {
-            // The nearest one in words over the tabs, all of them in their own.
+            // The nearest one in words over the buttons, all of them in their own window.
             ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::warn));
             const auto& w = s.warnings.front();
             ui::wrapped_text(trf("Warning on its way: %s, %s, not over %s km/h", w[0].c_str(), w[1].c_str(), w[2].c_str()).c_str());
             ImGui::PopStyleColor();
         }
         ImGui::Separator();
-        const auto rows = [&](const char* id, const std::vector<std::pair<const char*, std::string>>& list) {
-            if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
-            for (const auto& [label, value] : list) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ui::wrapped_text(label);
-                ImGui::TableNextColumn();
-                ui::wrapped_text(dash(value).c_str());
-            }
-            ImGui::EndTable();
-        };
-        if (ImGui::BeginTabBar("##sheet_tabs")) {
-            if (ImGui::BeginTabItem(tr("Schedule (a train card's tab)"))) {
-                const auto titles = schedule_titles();
-                // Each column as wide as its title and cells, the table scrolled sideways.
-                if (ImGui::BeginTable("##sheet_schedule", 10, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
-                                                                ImGuiTableFlags_SizingFixedFit)) {
-                    ImGui::TableSetupScrollFreeze(1, 1);
-                    // The source of its times goes before the notes.
-                    for (std::size_t i = 0; i < titles.size(); ++i) {
-                        if (i == 8) ImGui::TableSetupColumn(tr("Mark (a schedule's column)"));
-                        ImGui::TableSetupColumn(titles[i]);
-                    }
-                    ImGui::TableHeadersRow();
-                    for (std::size_t n = 0; n < s.schedule.size(); ++n) {
-                        const auto& r = s.schedule[n];
-                        ImGui::TableNextRow();
-                        for (std::size_t i = 0; i < r.size(); ++i) {
-                            ImGui::TableNextColumn();
-                            if (i == 8) {
-                                ImGui::TextUnformatted(dash(n < s.sources.size() ? s.sources[n] : std::string()).c_str());
-                                ImGui::TableNextColumn();
-                            }
-                            ImGui::TextUnformatted(i == 8 ? r[i].c_str() : dash(r[i]).c_str());
-                        }
-                    }
-                    ImGui::EndTable();
-                }
-                if (s.schedule.empty()) ImGui::TextDisabled("\xE2\x80\x94");
-                ImGui::EndTabItem();
-            }
-            if (!s.warnings.empty() && ImGui::BeginTabItem((trf("Warnings: %d", static_cast<int>(s.warnings.size())) + "###sheet_warnings").c_str())) {
-                if (ImGui::BeginTable("##sheet_warnings_table", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
-                                                                       ImGuiTableFlags_SizingFixedFit)) {
-                    ImGui::TableSetupScrollFreeze(0, 1);
-                    for (const auto* t : {tr("Place (a form)"), tr("km, pk (a form)"), tr("Speed, km/h (a train card's column)"), tr("Time (a form)"), tr("Reason (of a warning)")})
-                        ImGui::TableSetupColumn(t);
-                    ImGui::TableHeadersRow();
-                    for (const auto& w : s.warnings) {
-                        ImGui::TableNextRow();
-                        for (const auto& cell : w) {
-                            ImGui::TableNextColumn();
-                            ImGui::TextUnformatted(dash(cell).c_str());
-                        }
-                    }
-                    ImGui::EndTable();
-                }
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Locomotive (a train card's tab)"))) {
-                rows("##sheet_loco", {{tr("Series, number (a train card's column)"), s.told ? f.loco : std::string()},
-                                      {tr("With traction (a train card's column)"), s.told ? count(f.engines) : std::string()},
-                                      {tr("Driver (a train card's column)"), driver},
-                                      {tr("Home depot (a train card's row)"), {}}});
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Cars' destinations (a train card's tab)"))) {
-                ImGui::TextDisabled("\xE2\x80\x94");
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Consist list (a train card's tab)"))) {
-                rows("##sheet_cars", {{tr("Vehicles"), s.told ? count(f.cars) : std::string()},
-                                      {tr("With traction (a train card's column)"), s.told ? count(f.engines) : std::string()},
-                                      {tr("Axles (a train card's column)"), s.told ? count(f.axles) : std::string()},
-                                      {tr("Mass, t (a train card's column)"), s.told ? count(f.mass_t) : std::string()},
-                                      {tr("Length, m (a train card's column)"), s.told ? count(f.length_m) : std::string()},
-                                      {tr("Tonnes per axle (a train card's column)"), per_axle},
-                                      {tr("Car by car (a train card's row)"), {}}});
-                ImGui::EndTabItem();
-            }
-            if (ImGui::BeginTabItem(tr("Cargo (a train card's tab)"))) {
-                ImGui::TextDisabled("\xE2\x80\x94");
-                ImGui::EndTabItem();
-            }
-            ImGui::EndTabBar();
+        // The parts, as many in a row as there is room for.
+        const auto& style = ImGui::GetStyle();
+        const float left = ImGui::GetCursorPosX();
+        float x = 0.0f;
+        for (std::size_t i = 0; i < sheet_pages; ++i) {
+            const auto page = static_cast<SheetPage>(i);
+            if (page == SheetPage::warnings && s.warnings.empty()) continue;
+            std::string text = page_title(page);
+            if (page == SheetPage::warnings) text = trf("Warnings: %d", static_cast<int>(s.warnings.size()));
+            const float w = ImGui::CalcTextSize(text.c_str()).x + style.FramePadding.x * 2.0f;
+            if (x > 0.0f && x + w <= width) ImGui::SameLine(left + x);
+            else x = 0.0f;
+            if (ImGui::Button((text + "###page" + std::to_string(i)).c_str())) open_page(page);
+            x += w + style.ItemSpacing.x;
         }
+        // Where it ends, by what it holds: the window itself takes a few frames to fit it.
+        sheet_from_ = ImGui::GetWindowPos();
+        sheet_to_ = {sheet_from_.x + width + style.WindowPadding.x * 2.0f, ImGui::GetCursorScreenPos().y - style.ItemSpacing.y + style.WindowPadding.y};
     }
     ImGui::End();
     if (!open) sheet_.clear();
+}
+
+void GraphDesk::open_page(const SheetPage page) {
+    pages_[static_cast<std::size_t>(page)] = sheet_;
+    raise_page_ = page;
+}
+
+// A part of a train's card in a window of its own, as large as what it holds: nothing in it is
+// scrolled. It stays with the train it was opened for, whatever the card goes on to.
+void GraphDesk::draw_sheet_page(const SheetPage page) {
+    auto& train = pages_[static_cast<std::size_t>(page)];
+    if (train.empty()) return;
+    const TrainSheet s = train_sheet(client_, train);
+    const std::string title = train + " \xC2\xB7 " + page_title(page);
+    const auto& style = ImGui::GetStyle();
+    const ImVec2 room = ImGui::GetMainViewport()->WorkSize;
+    // At first the wide ones under the card, the small ones beside them all, one below another.
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    ImVec2 at{std::max(0.0f, std::min(std::max(sheet_to_.x + style.ItemSpacing.x, sheet_from_.x + line * 57.0f), room.x - line * 13.0f)), sheet_from_.y};
+    switch (page) {
+    case SheetPage::schedule: at = {sheet_from_.x, sheet_to_.y + style.ItemSpacing.y}; break;
+    case SheetPage::warnings: at = {sheet_from_.x + line * 1.5f, sheet_to_.y + style.ItemSpacing.y + line * 1.5f}; break;
+    case SheetPage::destinations: at.y += line * 6.5f; break;
+    case SheetPage::consist: at.y += line * 9.8f; break;
+    case SheetPage::cargo: at.y += line * 19.2f; break;
+    case SheetPage::locomotive:
+    case SheetPage::count: break;
+    }
+    ImGui::SetNextWindowPos(at, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints({std::min(room.x, ImGui::CalcTextSize(title.c_str()).x + ImGui::GetFrameHeight() * 2.0f + style.WindowPadding.x * 2.0f), 0.0f}, room);
+    ImGui::SetNextWindowBgAlpha(1.0f);
+    if (raise_page_ == page) {
+        ImGui::SetNextWindowFocus();
+        raise_page_.reset();
+    }
+    bool open = true;
+    if (begin_floating((title + "###train_page_" + sheet_page_names[static_cast<std::size_t>(page)]).c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const auto& f = s.facts;
+        const auto told = [&](const int v) { return s.told ? count(v) : std::string(); };
+        const auto untold = [] { ImGui::TextDisabled("%s", tr("the server does not tell it (a train card)")); };
+        switch (page) {
+        case SheetPage::schedule: {
+            const auto columns = schedule_titles();
+            std::vector<const char*> titles(columns.begin(), columns.end());
+            titles.insert(titles.begin() + 8, tr("Mark (a schedule's column)")); // the source of its times goes before the notes
+            std::vector<std::vector<std::string>> cells;
+            for (std::size_t r = 0; r < s.schedule.size(); ++r) {
+                std::vector<std::string> row;
+                for (std::size_t i = 0; i < s.schedule[r].size(); ++i) {
+                    if (i == 8) row.push_back(dash(r < s.sources.size() ? s.sources[r] : std::string()));
+                    row.push_back(i == 8 ? s.schedule[r][i] : dash(s.schedule[r][i]));
+                }
+                cells.push_back(std::move(row));
+            }
+            whole_table("##page_schedule", titles, cells);
+            break;
+        }
+        case SheetPage::warnings: {
+            std::vector<std::vector<std::string>> cells;
+            for (const auto& w : s.warnings) {
+                cells.emplace_back();
+                for (const auto& cell : w) cells.back().push_back(dash(cell));
+            }
+            whole_table("##page_warnings",
+                        {tr("Place (a form)"), tr("km, pk (a form)"), tr("Speed, km/h (a train card's column)"), tr("Time (a form)"), tr("Reason (of a warning)")}, cells);
+            break;
+        }
+        case SheetPage::locomotive:
+            whole_table("##page_loco", {},
+                        {{tr("Series, number (a train card's column)"), dash(s.told ? f.loco : std::string())},
+                         {tr("With traction (a train card's column)"), dash(told(f.engines))},
+                         {tr("Driver (a train card's column)"), dash(driver_of(s))},
+                         {tr("Home depot (a train card's row)"), dash({})}});
+            break;
+        case SheetPage::consist:
+            whole_table("##page_cars", {},
+                        {{tr("Vehicles"), dash(told(f.cars))},
+                         {tr("With traction (a train card's column)"), dash(told(f.engines))},
+                         {tr("Axles (a train card's column)"), dash(told(f.axles))},
+                         {tr("Mass, t (a train card's column)"), dash(told(f.mass_t))},
+                         {tr("Length, m (a train card's column)"), dash(told(f.length_m))},
+                         {tr("Tonnes per axle (a train card's column)"), dash(axle_load(f, s.told))},
+                         {tr("Car by car (a train card's row)"), dash({})}});
+            break;
+        case SheetPage::destinations:
+        case SheetPage::cargo: untold(); break;
+        case SheetPage::count: break;
+        }
+    }
+    ImGui::End();
+    if (!open) train.clear();
 }
 
 // A station's plate clicked beside the graph: its name in full (a plate cuts a long one), where it
@@ -1450,6 +1547,9 @@ void GraphDesk::perform(const std::string& action) {
         // A script's click on a thread: its card's window.
         selected_train = sheet_ = action.substr(11);
         card_ = 0;
+    } else if (action.starts_with("graph.page:")) {
+        for (std::size_t i = 0; i < sheet_pages; ++i)
+            if (!sheet_.empty() && action.substr(11) == sheet_page_names[i]) open_page(static_cast<SheetPage>(i));
     } else if (action.starts_with("graph.span:")) {
         span_ = std::clamp(std::atof(action.c_str() + 11), 10.0, 24.0 * 60.0);
     } else if (action.starts_with("graph.height:")) {
@@ -1489,7 +1589,7 @@ void SelectorDesk::draw(const Fonts& fonts, const double, bool* open) {
     ImGui::SetNextWindowSize({dnc ? 920.0f : 760.0f, 560.0f}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(work_centre(), ImGuiCond_FirstUseEver, {0.5f, 0.5f});
     ImGui::SetNextWindowBgAlpha(1.0f); // over the diagram: its lines must not show through the tables
-    if (!ImGui::Begin((trf("Selector · %s", who.c_str()) + "###selector").c_str(), open)) {
+    if (!begin_floating((trf("Selector · %s", who.c_str()) + "###selector").c_str(), open)) {
         ImGui::End();
         return;
     }
