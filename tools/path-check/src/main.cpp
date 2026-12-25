@@ -505,7 +505,8 @@ int main(int argc, char** argv) {
                 }
             return 0;
         }
-        std::printf("node %u: %.0f m, line %u%s\n", probe, n->length, map.line_number(probe), map.single_line(probe) ? " single" : "");
+        std::printf("node %u: %.0f m, line %u%s\n", probe, n->length, map.line_number(probe),
+                    map.one_track_line(probe) ? " single, one track" : map.single_line(probe) ? " single" : "");
         for (std::size_t e = 0; e < n->pins.size() && e < 2; ++e) {
             const auto* j = network->node(n->pins[e].node);
             std::printf("  end %zu: node %u", e, n->pins[e].node);
@@ -687,12 +688,12 @@ int main(int argc, char** argv) {
                         std::printf("  %7.0f m (node %u %s %.0f): %s%s\n", done + here, at->node, at->forward ? "+" : "-", at->offset, key.c_str(),
                                     target.has_target ? (" at " + std::to_string(static_cast<int>(target.distance)) + " m").c_str() : "");
                         if (std::getenv("OPENRTS_EK_VERBOSE"))
-                            std::printf("            table %d route %s chain %zu along %.0f exit_until %s left_exit %s leaving '%s'%s latched %d\n",
+                            std::printf("            table %d route %s chain %zu along %.0f exit_until %s left_exit %s leaving '%s'%s latched %d%s\n",
                                         state.table ? 1 : 0,
                                         state.route ? (map.routes()[*state.route].station + " " + map.routes()[*state.route].name).c_str() : "-",
                                         state.chain.size(), state.along, state.exit_until ? name_of(*state.exit_until).c_str() : "-",
                                         state.left_exit ? name_of(state.left_exit->object).c_str() : "-", state.leaving.c_str(),
-                                        state.leaving_own ? " own" : "", state.latched_off ? 1 : 0);
+                                        state.leaving_own ? " own" : "", state.latched_off ? 1 : 0, state.without_track ? " without_track" : "");
                         // The limits of the ЭК's way (as the game's КЛУБ gets them; a passenger train) and the train's own.
                         if (std::getenv("OPENRTS_EK_VERBOSE") && target.matched) {
                             const auto way = map.way(state, *network, at->node, at->offset, at->forward, number);

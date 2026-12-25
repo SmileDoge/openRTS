@@ -1402,6 +1402,96 @@ int main(int argc, char* argv[]) {
                       "Рзд. Карабулак, out of 3 with 3: Н3, then 5, без ЭК past 5, got " + shown_at(k, -50.0) + ", " + shown_at(k, 50.0) +
                           ", без ЭК from " + std::to_string(off));
             }
+            // A stretch without the entered track (testers 2026-12-25): a main
+            // track's number there as a side track's. The ЭК up to the first
+            // signal past its own track's, "без ЭК" from it, the ЭК again
+            // once the next station's entry is the next signal; in the
+            // stations as ever.
+            const auto throw_for = [&](const std::vector<const simulation::MapRoute*>& routes) {
+                for (const auto* r : routes)
+                    for (const auto& j : r->leg.junctions) net->throw_junction(j.junction, j.branch);
+            };
+            const auto first_signal = [](const simulation::MapRoute* r) -> std::optional<simulation::TrackLocation> {
+                if (!r || r->signals.empty()) return std::nullopt;
+                return r->leg.at(r->signals.front().distance);
+            };
+            const auto ever_off = [](const EkEvents& events) {
+                return std::any_of(events.begin(), events.end(), [](const auto& e) { return e.second == "без ЭК"; });
+            };
+            const auto shown_all = [](const EkEvents& events, const std::vector<std::pair<double, std::string>>& wanted) {
+                std::string wrong;
+                for (const auto& [m, what] : wanted)
+                    if (const auto got = shown_at(events, m); got != what)
+                        wrong += " at " + std::to_string(static_cast<int>(m)) + " m " + got + " instead of " + what + ";";
+                return wrong;
+            };
+            const auto* post_even_through = ek.route("Б/п 1453 км", "Ч => Ч Лесной Посёлок");
+            const auto* into_lp = ek.route("Лесной Посёлок", "Ч => 2 путь");
+            const auto* out_lp = ek.route("Лесной Посёлок", "Ч2 => Ч Озёрная");
+            const auto* into_oz = ek.route("Озёрная", "Ч => 2 путь");
+            const auto post_ch = first_signal(post_even_through);
+            const auto lp_ch = first_signal(into_lp);
+            const auto oz_ch = first_signal(into_oz);
+            check(post_ch && lp_ch && oz_ch && out_lp, "Chernyshevsk_RTS's routes Б/п 1453 км Ч => Ч Лесной Посёлок, Лесной Посёлок Ч => 2 путь, "
+                                                       "Ч2 => Ч Озёрная, Озёрная Ч => 2 путь");
+            if (post_ch && lp_ch && oz_ch && out_lp) {
+                // The single line is a stretch of one track, the double one's tracks are not.
+                const auto on_line = [&](const simulation::MapRoute* r, const double on) {
+                    if (!r) return false;
+                    throw_for({r});
+                    const auto end = r->leg.at(r->length);
+                    if (!end) return false;
+                    simulation::TrackTraveller t(*net, end->node, end->offset, end->forward);
+                    return t.move(on).ok() && ek.map.one_track_line(t.node());
+                };
+                check(on_line(ek.route("Лесной Посёлок", "Н2 => Н Б/п 1453 км"), 1500.0) && on_line(out_lp, 1500.0)
+                          && !on_line(ek.route("Б/п 1453 км", "Н => Н Агрогородок"), 1500.0)
+                          && !on_line(ek.route("Агрогородок", "Ч2 => Ч Б/п 1453 км"), 1500.0),
+                      "Лесной Посёлок's lines to Б/п 1453 км and Озёрная: one track each; Б/п 1453 км - Агрогородок's tracks: not (Chernyshevsk_RTS)");
+                // An even train from the double line's track 2 past the post
+                // onto the single line, through Лесной Посёлок along 2 and on
+                // toward Озёрная: 4 (the first signal past the post's Ч),
+                // none, Ч from 2 on (the last block signal), Ч2, 10, none.
+                throw_for({post_even_through, into_lp, out_lp});
+                const auto two = drive_ek(ek, *post_ch, 1500.0, 8200.0, 2, 2, 0.0, "Б/п 1453 км to Лесной Посёлок and on, a single line");
+                const auto wrong_two = shown_all(two, {{-100.0, "Ч"}, {300.0, "4"}, {1550.0, "4"}, {1800.0, "без ЭК"}, {2950.0, "без ЭК"},
+                                                       {3250.0, "Ч"}, {4600.0, "Ч2"}, {6500.0, "10"}, {8000.0, "без ЭК"}});
+                check(wrong_two.empty(), "a single line with 2 entered (Б/п 1453 км - Лесной Посёлок - Озёрная):" + wrong_two);
+                // Its own track, 1: the ЭК all the way.
+                const auto one = drive_ek(ek, *post_ch, 1500.0, 8200.0, 1, 1, 0.0, "Б/п 1453 км to Лесной Посёлок and on, a single line");
+                check(!ever_off(one) && shown_at(one, 1800.0) == "2", "a single line with 1 entered: the ЭК all the way, got " + shown_at(one, 1800.0) +
+                                                                         " at 1800 m" + (ever_off(one) ? ", без ЭК on the way" : ""));
+                // 1, then 2 again short of 4: the ЭК up to 4 still. 2 entered
+                // between 4 and 2: "без ЭК" at once, up to 2.
+                const auto again = drive_ek(ek, *post_ch, 1500.0, 2500.0, 2, 1, -600.0, "Б/п 1453 км to Лесной Посёлок, 1 at 600 m, 2 again at 900 m",
+                                            nullptr, 5.0, 2, 900.0);
+                const auto wrong_again = shown_all(again, {{950.0, "4"}, {1800.0, "без ЭК"}});
+                check(wrong_again.empty(), "a single line, 2, then 1, then 2 again short of the first signal:" + wrong_again);
+                const auto late = drive_ek(ek, *post_ch, 1500.0, 3500.0, 1, 2, -2200.0, "Б/п 1453 км to Лесной Посёлок, 2 at 2200 m");
+                const auto wrong_late = shown_all(late, {{2100.0, "2"}, {2300.0, "без ЭК"}, {2950.0, "без ЭК"}, {3250.0, "Ч"}});
+                check(wrong_late.empty(), "a single line, 2 entered in the middle of it:" + wrong_late);
+                // Into the next station: Озёрная's Ч from the last block signal (some 1410 m before it) on.
+                throw_for({out_lp, into_oz});
+                const auto into = drive_ek(ek, *oz_ch, 3000.0, 1000.0, 2, 2, 0.0, "Озёрная, an even train off the single line");
+                const auto wrong_into = shown_all(into, {{-2500.0, "без ЭК"}, {-1600.0, "без ЭК"}, {-1250.0, "Ч"}, {-50.0, "Ч"}, {200.0, "Ч2"}});
+                check(wrong_into.empty(), "Озёрная's entry off a single line with 2 entered:" + wrong_into);
+            }
+            // A double line with a side track's number entered, one it has not:
+            // the same (Промышленная's 3 to Базарово's: 12 the first signal
+            // past Ч3); so too the number entered on the way.
+            const auto* out_pr = ek.route("Промышленная", "Ч3 => Ч Базарово");
+            const auto* into_ba = ek.route("Базарово", "Ч => 3 путь");
+            const auto pr_ch3 = first_signal(out_pr);
+            check(pr_ch3 && into_ba, "Chernyshevsk_RTS's routes Промышленная Ч3 => Ч Базарово, Базарово Ч => 3 путь");
+            if (pr_ch3 && into_ba) {
+                throw_for({out_pr, into_ba});
+                const auto three = drive_ek(ek, *pr_ch3, 500.0, 9700.0, 3, 3, 0.0, "Промышленная to Базарово, a double line");
+                const auto wrong_three = shown_all(three, {{-100.0, "Ч3"}, {700.0, "12"}, {1600.0, "без ЭК"}, {7500.0, "без ЭК"}, {8150.0, "Ч"}, {9500.0, "Ч3"}});
+                check(wrong_three.empty(), "a double line with 3 entered (Промышленная - Базарово):" + wrong_three);
+                const auto late = drive_ek(ek, *pr_ch3, 500.0, 8500.0, 1, 3, -4000.0, "Промышленная to Базарово, 3 at 4000 m");
+                const auto wrong_late = shown_all(late, {{4200.0, "без ЭК"}, {7500.0, "без ЭК"}, {8150.0, "Ч"}});
+                check(wrong_late.empty() && shown_at(late, 3900.0) != "без ЭК", "a double line, 3 entered in the middle of it:" + wrong_late);
+            }
             // The route's ЭК corrections (request 2026-12-23-7): openRTS's own
             // packs/ek/Chernyshevsk_RTS.json5. A train standing at the start of
             // a route out of a station track, odd, with a number entered.
@@ -1435,6 +1525,20 @@ int main(int argc, char* argv[]) {
                     check(before != "Н2" && b1 == "Н2" && b101 == "Н1", "Базарово on 2: 1 its own Н2 with the corrections, 101 Н1 (Chernyshevsk_RTS)");
                     check(n1 == "НМ2С" && n2 == "НМ1С", "Нижневолжск on 2С: 1 НМ2С, 2 НМ1С (Chernyshevsk_RTS)");
                     check(p1 == "НМ2" && p2 == "НМ1", "Промышленная on 2А: 1 НМ2, 2 НМ1 (Chernyshevsk_RTS)");
+                    // Лесной Посёлок's 1 along its 2 by the corrections, 2 along
+                    // it as ever: in the station both the same, and on the
+                    // single line past it 1 with the ЭК on, 2 up to 10 (testers
+                    // 2026-12-25).
+                    if (lp_ch && out_lp) {
+                        throw_for({into_lp, out_lp});
+                        for (const auto entered : {1u, 2u}) {
+                            const auto e = drive_ek(ek, *lp_ch, 600.0, 3900.0, entered, entered, 0.0, "Лесной Посёлок with the corrections");
+                            const auto wrong = shown_all(e, {{-300.0, "Ч"}, {200.0, "Ч2"}, {1700.0, "Ч2"}, {2500.0, "10"}});
+                            check(wrong.empty(), "Лесной Посёлок with the corrections, " + std::to_string(entered) + " entered:" + wrong);
+                            check((shown_at(e, 3700.0) == "без ЭК") == (entered == 2) && (entered == 2 || !ever_off(e)),
+                                  "Лесной Посёлок with the corrections, past 10 with " + std::to_string(entered) + ": got " + shown_at(e, 3700.0));
+                        }
+                    }
                     ek.map.set_corrections({});
                     check(standing(ek, *bazarovo, 1) == before, "Базарово on 2 with 1: as before once the corrections are dropped");
                 }

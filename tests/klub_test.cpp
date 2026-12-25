@@ -175,6 +175,44 @@ void test_electronic_map() {
     check(klub_ek(off.state), "the map has it again: the ЭК");
 }
 
+// A main track's number on a stretch without that track (testers
+// 2026-12-25: 2 on a single line): the map's ЭК, then none, then the ЭК
+// again before the next station, the number kept: between them the КЛУБ
+// "без ЭК" as with a number the map has nothing for.
+void test_stretch_without_the_track() {
+    Rig rig;
+    rig.track(2);
+    rig.signals.front().aspect[0] = 3; // Ж, 2000 m on by the codes
+    rig.ek = {.given = true, .matched = true, .has_target = true, .distance = 1500.0f, .parity = 1};
+    rig.run(25.0f); // the screen up (its first 20 s)
+    const auto drawn = [&rig] {
+        KlubScreenInputs in;
+        in.signal_name = u"4";
+        in.objects_line = false;
+        KlubScreen screen;
+        auto state = rig.state;
+        state.redraw = 0.0f;
+        draw_klub(state, rig.settings, in, screen);
+        return screen;
+    };
+    check(klub_ek(rig.state) && near(rig.state.signal_metres, 1500.0), "2 up to the first signal past the station: the ЭК, the map's target");
+    check(drawn().bil[16].text == u"ЭК" && drawn().bil[17].text == u"2ПР", "the screen: ЭК, 2ПР");
+    rig.ek.matched = false;
+    rig.ek.has_target = false;
+    rig.run(0.2f);
+    check(!klub_ek(rig.state) && rig.state.track == (2 | 0x80u), "past it: без ЭК, 2 ПР kept");
+    check(near(rig.state.signal_metres, 2000.0), "past it: the codes' next signal, not the map's");
+    check(near(rig.state.target_speed, 60.0) && near(rig.state.target_distance, 1000.0), "past it, Ж: KLUB_YLSPD at KLUB_BLUCH");
+    check(drawn().bil[21].text == u" РЕЖИМ БЕЗ ЭК" && drawn().bil[16].text != u"ЭК" && drawn().bil[17].text == u"2ПР",
+          "the screen: РЕЖИМ БЕЗ ЭК, 2ПР still");
+    rig.ek.matched = true;
+    rig.ek.has_target = true;
+    rig.ek.distance = 1300.0f;
+    rig.run(0.2f);
+    check(klub_ek(rig.state) && near(rig.state.signal_metres, 1300.0), "before the next station: the ЭК again, its entry the target");
+    check(drawn().bil[16].text == u"ЭК", "the screen: ЭК again");
+}
+
 // The track's sign put right by the train's direction (testers
 // 2026-12-09): an even train's even track entered НП is ПР after 6 s, not
 // at 5; an odd train's even track ПР becomes НП; its odd one ПР; the
@@ -1389,6 +1427,7 @@ int main() {
     test_distance_marker_white();
     test_curve_with_the_ek();
     test_electronic_map();
+    test_stretch_without_the_track();
     test_track_waits_for_its_sign();
     test_sign_by_direction();
     test_objects_line();

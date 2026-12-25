@@ -787,7 +787,8 @@ Brakes.dll's way above.
   it, straight on, added). Kuban, 2 km out before Албаши on track 1 with 2 entered: track
   2's ALSO block signals one after another over 4 km, a back-facing head
   (`T_Head_YGR_Back`) among them left out. With no such track abreast (a
-  side track's number on the line) as before: on along MainRoute.
+  side track's number on the line) as before: on along MainRoute; but
+  see "A stretch without the entered track" below.
   A single line (along most of its node no other line track within
   25 m, whatever its number) is run both ways: there the target is the
   next signal facing the train, whatever way most of its signals face
@@ -811,6 +812,28 @@ Brakes.dll's way above.
   1 or 2 entered both gave the odd one's signals. The line numbers
   conflicting between two stations on a single line are gone with it
   (Chernyshevsk 7 nodes, Novokuznetsk 2, Pavlovsk 1, Stepy 3).
+  **A stretch without the entered track** (2026-12-25, testers'
+  request on Chernyshevsk's Агрогородок — Лесной Посёлок: with 2 entered
+  the ЭК led along the single line as with 1): a main track's number the
+  stretch has not (2 on a single line, whose track is 1) follows the rule
+  the side tracks' numbers have (3 on a single or a double line). The ЭК
+  leads up to the first signal past its own track's at the station left,
+  is "без ЭК" from it (the mode described under "Без ЭК", nothing of its
+  own), and leads again once the next station's entry is the next signal,
+  that is from the last signal before it. So an even train with 2: the
+  post's Ч, 4, "без ЭК", from block signal 2 on Ч of Лесной Посёлок, Ч2,
+  10, "без ЭК". The first signal past its own: past the station's last
+  one too, the ЭК being on in the stations as before (Зеленогорск's ЧМ2
+  then Ч1: past Ч1); at a station without the track (Рзд. Карабулак has 1
+  and 3) past the exit it leads by, at a block post past its entry. A
+  post between two such stretches stays "без ЭК". 2 entered in the
+  middle of such a stretch: "без ЭК" at once; entered again (or after
+  another number) short of the first signal past its own: the ЭК up to it.
+  Such a stretch is a single line whose train signals face both ways in
+  like numbers (`ElectronicMap::one_track_line`): a track of a double line
+  whose other one is farther off than 25 m or has no number is not taken
+  for one, the ЭК as before there. A side track's number entered on the
+  line with no station within 10 km was given the ЭК; now "без ЭК" too.
 - **The track entered** (2026-11-21, the testers' request): П, the number,
   ВВОД, then the screen's "ПРИЗН. ПРАВ." (1 the right track, "ПР"; 0 the
   wrong one, "НП"), ВВОД. The number, and the ЭК's target and distance
@@ -927,7 +950,8 @@ Brakes.dll's way above.
   are in `packs/ek` yet.
 - **"Без ЭК":** no number, 99 (the instructions' way into it), a number no
   station of the route has; the entry signal of a station without the
-  entered track passed; or, a track other than the main ones (1, 2)
+  entered track passed; a main track's number on a stretch without that
+  track (2026-12-25, above); or, a track other than the main ones (1, 2)
   entered, past the first signal on past its own along its way
   (2026-11-21, the testers): past its route signal НМ3 the exit Н1 after
   the crossover, past its exit Н3 the first block signal. The train on
@@ -1049,7 +1073,8 @@ Brakes.dll's way above.
     (the one entered past its first signal); else ahead, the switches as
     they lie, to the first route's start.
   - **With and without ЭК:** 1 and 2 always with ЭК (on the line before a
-    station as before). Another number: "без ЭК" up to the signal before
+    station as before), but on a stretch without that track (testers
+    2026-12-25, above). Another number: "без ЭК" up to the signal before
     the one that leads onto the track (its route signal or the entry: with
     12 from the line at Краснодар-1, from ЧМII on, ЧМ12 next), with ЭК up
     to the first signal past the track's own (past ЧМ12 the next one; past
@@ -1199,13 +1224,18 @@ Brakes.dll's way above.
   Ейский: out of 3 with 3, then 1 and 3 again on the routes out and
   past them; Рзд. Карабулак: out of 3 with 3, 5 past Н3; the line
   numbers of Базарово — Промышленная (1, 2), Б/п 1453 км — Агрогородок
-  (1, 2) and Лесной Посёлок — Б/п 1453 км (1, single); Novokuznetsk's б/п 343 км: an even train along 1 with 1
+  (1, 2) and Лесной Посёлок — Б/п 1453 км (1, single); the stretches
+  without the entered track: an even train from Б/п 1453 км through Лесной
+  Посёлок toward Озёрная with 2 and with 1, 2 entered again and entered on
+  the way, Озёрная's entry with 2, Промышленная — Базарово with 3, and
+  Лесной Посёлок with the corrections, 1 and 2; Novokuznetsk's б/п 343 км: an even train along 1 with 1
   entered and along 2 with 2, on to Зеньково along 2 with 1 (ЧД), the
   …УКСПС units on their heads; Uspensk's Пост 890 км: II, I and the single
   line numbered 2, 1, 1; out of Малохитовка's 4 onto line 2 and onto the
   wrong track 1 with 1 entered on the way: «1» with its back; every
   route: no line number through a third station's switches),
-  `tests/klub_test.cpp` (`test_electronic_map`).
+  `tests/klub_test.cpp` (`test_electronic_map`,
+  `test_stretch_without_the_track`).
 
 ## Open
 
