@@ -3162,7 +3162,8 @@ void bots_over_a_slow_link() {
 // places come back, nothing is refused and nobody is lost. (The test cars
 // have no DLLs: the hands go the whole way to the server and do nothing;
 // a run with engines: openrts-bots --drive against a server with content.)
-void bots_drive_server_trains() {
+// `threads`: the server's trains step on so many threads (step 4).
+void bots_drive_server_trains(const unsigned threads = 1) {
     auto network = simulation::straight_test_track(4000.0);
     const auto car = car_definition();
     server::TcpServer tcp;
@@ -3179,7 +3180,9 @@ void bots_drive_server_trains() {
     options.counts = {20, 0, 0, 0};
     options.protocol = 2;
     options.server_runs_trains = true;
+    options.tick_threads = threads;
     server::GameServer game(tcp, options, *network, nullptr);
+    check(game.tick_threads() == threads, "bots drive: the server's trains step on " + std::to_string(threads) + " thread(s)");
     // No route's files: the server runs trains with content only.
     core::Vfs vfs;
     game.set_content(&vfs, {}, nullptr);
@@ -3271,6 +3274,12 @@ void bots_drive_server_trains() {
             ++kept;
     }
     check(kept == count, "bots drive: each train the server ran kept its own state (" + std::to_string(kept) + ")");
+    // Its steps' times counted (the console's `ticks`).
+    const auto times = game.tick_times();
+    check(times.steps > 20 && times.trains == count && times.threads == threads && times.mean_ms >= 0.0 && times.worst_ms >= times.mean_ms,
+          "bots drive: the steps' times counted (" + std::to_string(times.steps) + " steps, " + std::to_string(times.trains) + " trains)");
+    std::cerr << "  bots drive: " << threads << " thread(s): " << times.steps << " steps, mean " << times.mean_ms << " ms, worst " << times.worst_ms
+              << " ms\n";
 }
 
 // The positions by UDP (experimental, net/datagram.hpp): on the loopback
@@ -8039,6 +8048,7 @@ int main(int argc, char** argv) {
     transport_steadiness();
     bots_over_a_slow_link();
     bots_drive_server_trains();
+    bots_drive_server_trains(4); // the same on worker threads (protocol v2's step 4)
     over_udp();
     chat_voice();
     selector_voice();

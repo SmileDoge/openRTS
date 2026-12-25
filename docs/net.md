@@ -1741,6 +1741,14 @@ Headless players over the real protocol and sockets
 
 ## Tests
 
+- `openrts.world_threads` (protocol v2's step 4, `net-protocol-v2.md`): the
+  world's step the same, bit for bit, on 1, 2 and 8 worker threads and with
+  the trains handed out as given, backwards and shuffled: a switch run
+  through, a collision, a coupling, a cut, sleeping trains; a hash of the
+  trains, the junctions and the events after each of 1400 steps; the worker
+  pool itself (every job once, an order given, a job's exception told) and
+  an island's random numbers. `openrts.world_order` (the trains' junction
+  writes in any order) runs on 2 and 8 threads too.
 - `openrts.net_v2`: varints (10 bytes at most, the tenth one bit), zigzag,
   fields (the Protocol Buffers example `08 96 01`), unknown fields skipped,
   broken data refused, frames fed byte by byte (a 100 KB one), the limits,

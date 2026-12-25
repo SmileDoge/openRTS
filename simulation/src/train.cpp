@@ -1,6 +1,7 @@
 #include <openrts/simulation/train.hpp>
 
 #include <openrts/simulation/driver_valve.hpp>
+#include <openrts/simulation/job_pool.hpp>
 
 #include <openrts/simulation/electrification.hpp>
 
@@ -2539,13 +2540,16 @@ void Train::set_body_motion(const BodyMotionModel model) noexcept {
 
 namespace {
 
-// A seed for a car's own springs (body_modes): each car its own.
-[[nodiscard]] std::uint64_t next_body_seed() {
-    static std::atomic<std::uint64_t> counter{0};
-    std::uint64_t z = (counter.fetch_add(1) + 1) * 0x9E3779B97F4A7C15ull;
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-    return (z ^ (z >> 31)) | 1u;
+// A seed for a car's own springs (body_modes): each car its own, from its
+// identity in its world (CarState::id); a car with none (a test run's) from
+// its train and its place in it. Never from the order the world's cars
+// first swung in (until step 4 a counter of the process: with the trains
+// stepping on several threads a car's springs would have depended on which
+// thread came first).
+[[nodiscard]] std::uint64_t body_seed(const std::uint64_t train, const CarId car, const std::size_t index) {
+    constexpr std::uint64_t salt = 0x626F6479ull; // "body"
+    const std::uint64_t who = car.valid() ? car.value : (std::uint64_t{1} << 63) | (train << 20) | (index & 0xFFFFFu);
+    return island_random(salt, 0, who) | 1u;
 }
 
 } // namespace
@@ -2675,7 +2679,7 @@ void Train::sway() {
                     continue;
                 }
             }
-            if (motion.seed == 0) motion.seed = next_body_seed();
+            if (motion.seed == 0) motion.seed = body_seed(id_, car.id, static_cast<std::size_t>(&car - cars_.data()));
             const auto modes = body_modes(*car.definition, mass_of(car), motion.seed);
             motion.input.speed = std::abs(car.velocity);
             // The curve's pull; the track has no cant here, and a line's

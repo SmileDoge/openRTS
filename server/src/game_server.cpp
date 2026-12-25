@@ -38,6 +38,7 @@
 #include <openrts/simulation/car_data.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/simulation/dispatcher.hpp>
+#include <openrts/simulation/job_pool.hpp>
 #include <openrts/simulation/speed_limits.hpp>
 #include <openrts/simulation/train_run.hpp>
 #include <openrts/simulation/train_lights.hpp>
@@ -624,6 +625,16 @@ struct GameServer::Impl {
     double run_clock = 0.0; // s of the game stepped
     double late_noted = -100.0;
     double run_due = 0.0;   // s not yet stepped
+    // The threaded tick (ServerOptions::tick_threads): the pool the trains
+    // it runs step on, made at the first step that wants more than one
+    // thread; and how long the steps took (GameServer::tick_times), s.
+    std::unique_ptr<simulation::JobPool> jobs;
+    struct StepTimes {
+        std::uint64_t steps = 0, late = 0;
+        double total = 0.0, worst = 0.0, dlls = 0.0, world = 0.0, feed = 0.0, exchange = 0.0;
+        std::size_t trains = 0;
+    } step_times;
+    double step_times_said = -1.0; // OPENRTS_SERVER_TICK_TRACE's last line, run_clock
     // The pushes its trains put into players' trains (N s by the pushed
     // train and its end, true: the front), sent to their owners every
     // 0.1 s of run_clock from pushes_since (openrts_push).
@@ -5294,6 +5305,11 @@ void GameServer::step_own_trains(const double dt) {
         return;
     }
     impl.make_run_world();
+    // The threads its trains step on (ServerOptions::tick_threads): the
+    // pool made, or made anew, when the number asked changed.
+    if (const unsigned wanted = tick_threads(); (impl.jobs ? impl.jobs->workers() : 1u) != wanted)
+        impl.jobs = wanted > 1 ? std::make_unique<simulation::JobPool>(wanted) : nullptr;
+    if (dt > 0.15) ++impl.step_times.late;
     // A step that came late (the server busy): said, at most every 10 s.
     if (dt > 0.15 && impl.now - impl.late_noted > 10.0) {
         impl.late_noted = impl.now;
@@ -5319,6 +5335,20 @@ void GameServer::step_own_trains(const double dt) {
         // limits), then the world's step (step_world): the meetings among
         // its own and with the players' trains (held at them, the pushes
         // to their owners), their physics; the players' trains are theirs.
+        // The DLLs in three parts (step 4): what each train's DLLs are told
+        // (the line, the route: read from the world, the line's loads
+        // written, so here, one train after another); each train's exchange
+        // with its host, the only wait, a train a job (it touches that
+        // train's driver alone); what they answered (sounds, the journal, a
+        // dead host started again), one train after another again, in the
+        // trains' order whatever order the hosts answered in.
+        const auto step_started = std::chrono::steady_clock::now();
+        struct DllStep {
+            Train* train = nullptr;
+            std::vector<trainplugin::LegacyDriver::Triggers> posted;
+            bool stepped = false;
+        };
+        std::vector<DllStep> dll_steps;
         for (auto* t : own) {
             if (!t->dlls) continue;
             // The line at its pantographs (the DLLs' wish as they left it),
@@ -5345,12 +5375,29 @@ void GameServer::step_own_trains(const double dt) {
                                  .electronic_map = t->dlls->consist().own_klub() ? impl.electronic_map.get() : nullptr},
                                 {.train = t->run.train.get(), .limit = limit, .category = t->run.speed_category(),
                                  .items_wanted = t->dlls->consist().items_wanted()});
-            std::vector<trainplugin::LegacyDriver::Triggers> posted;
+            dll_steps.push_back({.train = t});
+        }
+        const auto fed = std::chrono::steady_clock::now();
+        {
+            const auto exchange = [&](const std::size_t k) {
+                auto& s = dll_steps[k];
+                s.stepped = s.train->dlls->step({s.train->run.train.get()}, s.posted);
+            };
+            if (impl.jobs && impl.jobs->workers() > 1) {
+                impl.jobs->run(dll_steps.size(), exchange);
+            } else {
+                for (std::size_t k = 0; k < dll_steps.size(); ++k) exchange(k);
+            }
+        }
+        const auto exchanged = std::chrono::steady_clock::now();
+        for (auto& dll_step : dll_steps) {
+            auto* t = dll_step.train;
+            auto& posted = dll_step.posted;
             // False also while its host is busy with a late call (it goes on
             // with their last outputs); dead, it is started again (before,
             // "its DLL host stopped" came every step and the train went on
             // without its DLLs for good).
-            if (!t->dlls->step({t->run.train.get()}, posted) && !t->dlls->consist().alive()) {
+            if (!dll_step.stepped && !t->dlls->consist().alive()) {
                 restart_dlls(*t);
                 continue;
             }
@@ -5392,6 +5439,7 @@ void GameServer::step_own_trains(const double dt) {
             }
             for (auto& line : t->dlls->take_log()) impl.note(trf("train %u DLLs: %s", static_cast<unsigned>(t->record.id), line.c_str()));
         }
+        const auto dlls_done = std::chrono::steady_clock::now();
         simulation::WorldHooks hooks;
         // Two trains the server runs met and coupled (their simulations
         // joined already): the records and the players as any coupling
@@ -5490,7 +5538,33 @@ void GameServer::step_own_trains(const double dt) {
             for (auto* t : stepped()) out.push_back(&t->run);
             return out;
         };
-        simulation::step_world(runs, {.dispatcher = *impl.dispatcher, .signals = impl.signals, .limits = *impl.limits, .others = players}, hooks);
+        // Each train's island by its cars' lowest lasting number (WagonId):
+        // the order what the trains queued in their step is applied in
+        // (TrainRun::island), whatever thread stepped which.
+        for (auto* t : stepped()) {
+            std::uint64_t lowest = 0;
+            for (const auto& car : t->record.cars)
+                if (car.lasting != 0 && (lowest == 0 || car.lasting < lowest)) lowest = car.lasting;
+            t->run.island = lowest;
+        }
+        simulation::step_world(runs,
+                               {.dispatcher = *impl.dispatcher, .signals = impl.signals, .limits = *impl.limits, .others = players,
+                                .jobs = impl.jobs.get()},
+                               hooks);
+        {
+            const auto step_done = std::chrono::steady_clock::now();
+            const auto seconds = [](const auto from, const auto to) { return std::chrono::duration<double>(to - from).count(); };
+            auto& times = impl.step_times;
+            const double whole = seconds(step_started, step_done);
+            ++times.steps;
+            times.total += whole;
+            times.worst = (std::max)(times.worst, whole);
+            times.dlls += seconds(step_started, dlls_done);
+            times.world += seconds(dlls_done, step_done);
+            times.feed += seconds(step_started, fed);
+            times.exchange += seconds(fed, exchanged);
+            times.trains = stepped().size();
+        }
         for (std::size_t i = 0; i < derails.size();) {
             std::vector<simulation::TrainEvent> events;
             const auto tid = derails[i].first;
@@ -5498,7 +5572,14 @@ void GameServer::step_own_trains(const double dt) {
             if (const auto* t = impl.train(tid)) impl.note(impl.derail_note(*t, events));
         }
         // The broken couplers' cuts; each part steps on in its list (its
-        // own, TRAFFIC or nobody's) from the next step of this tick.
+        // own, TRAFFIC or nobody's) from the next step of this tick. By the
+        // trains' islands (their lowest WagonId), as the rest the trains
+        // queued in the step.
+        std::stable_sort(broken.begin(), broken.end(), [&](const auto& a, const auto& b) {
+            const auto* ta = impl.train(a.first);
+            const auto* tb = impl.train(b.first);
+            return (ta ? ta->run.island : 0) < (tb ? tb->run.island : 0);
+        });
         for (const auto& [tid, cars_before] : broken) {
             auto* t = impl.train(tid);
             if (!t) continue;
@@ -5538,6 +5619,24 @@ void GameServer::step_own_trains(const double dt) {
                 w.f32(static_cast<float>(impulse / span));
                 transport_.send(owner->second.connection, framed(P(Package::openrts_push), w.data()));
             }
+        }
+    }
+    // OPENRTS_SERVER_TICK_TRACE=<seconds>: so often, how long the steps took
+    // since the last line (tick_times), for measuring the threaded tick.
+    if (static const double every = [] {
+            const char* text = std::getenv("OPENRTS_SERVER_TICK_TRACE");
+            return text ? (std::max)(std::atof(text), 1.0) : 0.0;
+        }();
+        every > 0.0) {
+        if (impl.step_times_said < 0.0) impl.step_times_said = impl.run_clock;
+        if (impl.run_clock - impl.step_times_said >= every) {
+            impl.step_times_said = impl.run_clock;
+            const auto t = tick_times(true);
+            impl.note("tick trace: " + std::to_string(t.steps) + " steps, " + std::to_string(t.trains) + " trains, " +
+                      std::to_string(t.threads) + " threads: mean " + std::to_string(t.mean_ms) + " ms, worst " +
+                      std::to_string(t.worst_ms) + " ms (DLLs " + std::to_string(t.dlls_ms) + ": told " + std::to_string(t.feed_ms) +
+                      ", exchanges " + std::to_string(t.exchange_ms) + "; world " + std::to_string(t.world_ms) + "), late ticks " +
+                      std::to_string(t.late));
         }
     }
     // OPENRTS_SERVER_RUN_TRACE: once a second, how each runs (its speed, the
@@ -6007,6 +6106,52 @@ void GameServer::set_physical_air(const bool on) {
     for (auto& [id, t] : impl_->trains)
         if (t.dlls && t.run.train) t.run.train->set_physical_air(on);
     impl_->note(on ? tr("the pneumatics of parts in the server's trains: on") : tr("the pneumatics of parts in the server's trains: off"));
+}
+
+namespace {
+
+// The diagnostic traces of the trains' step that keep a clock of the
+// process (OPENRTS_*_TRACE in the trains' DLLs' part and here): not made
+// for several threads, so with one of them set the trains step on one.
+[[nodiscard]] bool step_trace_set() {
+    static const bool set = [] {
+        for (const char* name : {"OPENRTS_AIR_TRACE", "OPENRTS_OWN_BRAKES_TRACE", "OPENRTS_KLUB_TRACE", "OPENRTS_RECORDER_TRACE",
+                                 "OPENRTS_ALSN_TRACE", "OPENRTS_SERVER_RUN_TRACE"})
+            if (std::getenv(name)) return true;
+        return false;
+    }();
+    return set;
+}
+
+} // namespace
+
+void GameServer::set_tick_threads(const unsigned threads) {
+    if (options_.tick_threads == threads) return;
+    options_.tick_threads = threads;
+    const unsigned now = tick_threads();
+    impl_->note(now > 1 ? trf("the trains the server runs step on %u threads", now) : tr("the trains the server runs step on one thread"));
+}
+
+unsigned GameServer::tick_threads() const noexcept {
+    if (step_trace_set()) return 1;
+    // No more than 64: past the cores they only wait for each other.
+    return std::clamp(options_.tick_threads == 0 ? simulation::JobPool::default_workers() : options_.tick_threads, 1u, 64u);
+}
+
+GameServer::TickTimes GameServer::tick_times(const bool reset) {
+    auto& times = impl_->step_times;
+    TickTimes out{.steps = times.steps, .late = times.late, .trains = times.trains, .threads = tick_threads()};
+    if (times.steps > 0) {
+        const double steps = static_cast<double>(times.steps);
+        out.mean_ms = times.total / steps * 1000.0;
+        out.worst_ms = times.worst * 1000.0;
+        out.dlls_ms = times.dlls / steps * 1000.0;
+        out.world_ms = times.world / steps * 1000.0;
+        out.feed_ms = times.feed / steps * 1000.0;
+        out.exchange_ms = times.exchange / steps * 1000.0;
+    }
+    if (reset) times = {};
+    return out;
 }
 
 void GameServer::set_derailment(const bool on) {

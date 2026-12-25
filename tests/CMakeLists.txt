@@ -176,6 +176,11 @@ openrts_configure_target(openrts_world_order_test)
 target_link_libraries(openrts_world_order_test PRIVATE openrts_simulation openrts_formats)
 add_test(NAME openrts.world_order COMMAND openrts_world_order_test)
 
+add_executable(openrts_world_threads_test world_threads_test.cpp)
+openrts_configure_target(openrts_world_threads_test)
+target_link_libraries(openrts_world_threads_test PRIVATE openrts_simulation openrts_formats)
+add_test(NAME openrts.world_threads COMMAND openrts_world_threads_test)
+
 # A switch under a train is never free nor thrown: a train following another
 # closer than ClearanceDist (2026-12-14).
 add_executable(openrts_junction_occupancy_test junction_occupancy_test.cpp)

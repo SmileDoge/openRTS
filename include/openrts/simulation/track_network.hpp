@@ -248,5 +248,8 @@ private:
 // (a junction one train left and another entered in the same step ends
 // occupied, whichever stepped first).
 void apply_junction_writes(TrackNetwork& network, std::vector<JunctionWrite> writes);
+// The same two passes over writes the caller has put in its order already
+// (step_physics: by the trains' islands), kept within each pass.
+void apply_junction_writes_in_order(TrackNetwork& network, std::vector<JunctionWrite> writes);
 
 } // namespace openrts::simulation

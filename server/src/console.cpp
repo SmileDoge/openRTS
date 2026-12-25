@@ -155,6 +155,8 @@ constexpr const char* help_text =
     "  serverruns on|off              the server runs the trains it gives openRTS players (experimental), or their clients\n"
     "  physair on|off                 the trains the server runs: the pneumatics of parts (not ready, for checks), or the realistic air\n"
     "  derail on|off                  cars of the trains the server runs come off the rails (on by default), or never\n"
+    "  threads [<n>|auto]             how many threads step the trains the server runs (1 by default; auto: the cores less one)\n"
+    "  ticks [reset]                  how long the steps of the trains the server runs take\n"
     "  udppos on|off                  experimental: that motion by UDP where it gets through, else TCP\n"
     "  chat <text>                    a line in the openRTS players' and dispatchers' chat, from the server\n"
     "  voice on|off                   the voice between openRTS players and dispatchers (on by default)\n"
@@ -280,6 +282,9 @@ constexpr const char* help_text_ru =
     "                                 или реалистичный воздух\n"
     "  derail on|off                  вагоны поездов, которые ведёт сервер, сходят с рельсов (по умолчанию)\n"
     "                                 или не сходят никогда\n"
+    "  threads [<n>|auto]             на скольких потоках идёт шаг поездов, которые ведёт сервер (по умолчанию 1;\n"
+    "                                 auto: ядра без одного)\n"
+    "  ticks [reset]                  сколько времени занимают шаги поездов, которые ведёт сервер\n"
     "  udppos on|off                  экспериментально: это движение по UDP, где он проходит, иначе по TCP\n"
     "  chat <текст>                   строка в чате игроков openRTS и диспетчеров от имени сервера\n"
     "  voice on|off                   голосовая связь игроков openRTS и диспетчеров (по умолчанию включена)\n"
@@ -2309,6 +2314,23 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (w != "on" && w != "off") return std::string("usage: derail on|off (now ") + (server.derailment() ? "on" : "off") + ")";
         server.set_derailment(w == "on");
         return w == "on" ? tr("derailment in the server's trains: on") : tr("derailment in the server's trains: off");
+    }
+    if (command == "threads") {
+        const auto w = lower(arg(1));
+        if (!w.empty()) {
+            const auto given = w == "auto" ? std::optional<std::uint32_t>(0) : number_of(w);
+            if (!given || (w != "auto" && (*given < 1 || *given > 64))) return "usage: threads [<1..64>|auto]";
+            server.set_tick_threads(*given);
+        }
+        const unsigned now = server.tick_threads();
+        return now > 1 ? trf("the trains the server runs step on %u threads", now) : tr("the trains the server runs step on one thread");
+    }
+    if (command == "ticks") {
+        const auto t = server.tick_times(lower(arg(1)) == "reset");
+        if (t.steps == 0) return tr("the server has stepped no train yet");
+        return trf("%llu steps, %zu trains, %u threads: %.3f ms a step, the longest %.3f ms (DLLs %.3f ms: told %.3f, exchanges %.3f; the world %.3f ms); late ticks: %llu",
+                   static_cast<unsigned long long>(t.steps), t.trains, t.threads, t.mean_ms, t.worst_ms, t.dlls_ms, t.feed_ms, t.exchange_ms,
+                   t.world_ms, static_cast<unsigned long long>(t.late));
     }
     if (command == "fastpos") {
         const auto w = lower(arg(1));

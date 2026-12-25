@@ -122,6 +122,13 @@ struct ServerOptions {
     // whose limits do not match their curves. A train a player's openRTS
     // runs (server_runs_trains off) derails as his game has it: on.
     bool derailment = true;
+    // The threaded tick (docs/net-protocol-v2.md, step 4): how many threads
+    // step the trains this server runs (their DLL hosts' exchanges and
+    // their physics, a train a job; the tick's own thread is one of them).
+    // 1: all on the tick's thread, one train after another, as before step
+    // 4 (the default while the numbers are looked at); 0: the computer's
+    // cores less one. The same world whatever the number.
+    unsigned tick_threads = 1;
     // Voice between openRTS players and dispatchers (2026-12-06, docs/net.md,
     // "Chat and voice"): the server relays each talk to those within its
     // reach (net::voice_level). Off: no voice; the text chat stays.
@@ -458,6 +465,26 @@ public:
     // ServerOptions::derailment, for every train it steps from its next step.
     void set_derailment(bool on);
     [[nodiscard]] bool derailment() const noexcept { return options_.derailment; }
+    // ServerOptions::tick_threads, from the next step of its trains (0: the
+    // computer's cores less one); the number in use.
+    void set_tick_threads(unsigned threads);
+    [[nodiscard]] unsigned tick_threads() const noexcept;
+    // How long the steps of the trains it runs took (each 0.05 s of the
+    // game: their DLLs' exchanges, then the world's step), since the last
+    // reset: real time, ms. `late`: the ticks whose step came more than
+    // 150 ms after the one before (the server busy).
+    struct TickTimes {
+        std::uint64_t steps{}, late{};
+        double mean_ms{}, worst_ms{};
+        double dlls_ms{}, world_ms{}; // the two parts' means
+        // Of the DLLs' part: what they are told worked out (the line, the
+        // route; one train after another) and the exchanges with the hosts
+        // (on the threads); the rest of it is their answers taken.
+        double feed_ms{}, exchange_ms{};
+        std::size_t trains{};         // stepped in the last step
+        unsigned threads = 1;
+    };
+    [[nodiscard]] TickTimes tick_times(bool reset = false);
     // To one player (by nick) or to everyone ("*").
     bool message(std::string_view nick, std::u16string_view text, std::string& error);
     // The server's own line in the openRTS chat, to everyone (net/voice.hpp).

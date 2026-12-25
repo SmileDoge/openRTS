@@ -216,6 +216,13 @@ void apply_junction_writes(TrackNetwork& network, std::vector<JunctionWrite> wri
     for (const auto& write : writes) network.apply(write);
 }
 
+void apply_junction_writes_in_order(TrackNetwork& network, std::vector<JunctionWrite> writes) {
+    using Kind = JunctionWrite::Kind;
+    const auto pass = [](const JunctionWrite& w) { return w.kind == Kind::release || w.kind == Kind::drop_clearance ? 0 : 1; };
+    std::stable_sort(writes.begin(), writes.end(), [&](const JunctionWrite& a, const JunctionWrite& b) { return pass(a) < pass(b); });
+    for (const auto& write : writes) network.apply(write);
+}
+
 std::optional<std::uint32_t> TrackNetwork::junction_for_object(const std::int32_t tile_x, const std::int32_t tile_z,
                                                                const std::uint32_t uid) const {
     const auto it = junction_objects_.find({tile_x, tile_z, uid});

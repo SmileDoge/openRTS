@@ -23,6 +23,7 @@ add_library(openrts_simulation STATIC
     src/train.cpp
     src/joint_items.cpp
     src/train_run.cpp
+    src/job_pool.cpp
     src/car_registry.cpp
     src/car_components.cpp
     src/car_reflect.cpp
@@ -49,4 +50,5 @@ add_library(openrts_simulation STATIC
     src/draft_gear.cpp
     src/cargo.cpp)
 openrts_configure_target(openrts_simulation)
-target_link_libraries(openrts_simulation PUBLIC openrts_core openrts_formats openrts_reflect PRIVATE openrts_script openrts_pneumatics)
+find_package(Threads REQUIRED)
+target_link_libraries(openrts_simulation PUBLIC openrts_core openrts_formats openrts_reflect Threads::Threads PRIVATE openrts_script openrts_pneumatics)

@@ -57,6 +57,7 @@ struct SessionSettings {
     bool server_runs_trains = false; // ServerOptions::server_runs_trains (experimental)
     bool physical_air = false;     // ServerOptions::physical_air (experimental)
     bool derailment = true;        // ServerOptions::derailment (--no-derail: off)
+    unsigned tick_threads = 1;     // ServerOptions::tick_threads (--tick-threads; 0: the cores less one)
     bool voice = true;             // ServerOptions::voice
     // Each talk kept (VoiceRecorder) in <data>/voice_records/<the start's
     // date and time> (ServerOptions::voice_records).
