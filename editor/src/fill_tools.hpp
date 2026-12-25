@@ -24,6 +24,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "fill_row.hpp"
@@ -42,6 +44,8 @@ struct FillFrame {
     Tool tool = Tool::select;
     // The ground as the editor has it (its tiles in memory).
     TerrainTools* terrain = nullptr;
+    // A file's picture as "Assets" has it: a prefab's too (without it the bridge's).
+    std::function<Thumbnail(const std::string& path)> picture;
 };
 
 enum class FillMode : std::uint8_t { brush, row };
@@ -59,9 +63,13 @@ public:
     // [ and ]: the brush's radius. A row: Enter places it, Backspace takes
     // its last point away.
     void shortcuts(bool picture);
+    // Ctrl+Z: a row's last point taken back; `again` (Ctrl+Y): put again.
+    // True: a row is begun, the key is its own.
+    bool line_key(bool again);
     // Esc: a stroke under way undone, a row begun dropped. True when it took it.
     bool escape();
     [[nodiscard]] bool has_mouse() const noexcept { return has_mouse_; }
+    [[nodiscard]] FillMode mode() const noexcept { return mode_; }
     // The brush's circle for the game to draw on the ground.
     [[nodiscard]] BrushMark mark() const;
     [[nodiscard]] std::string status() const;
@@ -147,6 +155,8 @@ private:
     std::optional<track::TrackSpot> row_start_; // on the track
     TrackRun row_run_;                          // the track from its start
     std::optional<double> row_end_;             // its end, the run's metres (a click's)
+    // These four as they were before each point taken back.
+    std::vector<std::tuple<std::vector<glm::dvec3>, std::optional<track::TrackSpot>, TrackRun, std::optional<double>>> row_taken_;
     std::optional<track::TrackPlaceFound> row_hover_; // the track under the cursor before the start
     RowPlan row_shown_;                         // what the picture shows
     std::string row_shown_key_;

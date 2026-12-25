@@ -121,6 +121,9 @@ struct Source {
 
 // A route id: letters, digits, '_', '-' and '.', not starting with a dot.
 [[nodiscard]] bool valid_route_id(std::string_view id);
+// The id a route's name gives: Cyrillic letters in Latin ones, the blanks
+// '_', what an id may not hold left out ("Новый путь 2": "Novyy_put_2").
+[[nodiscard]] std::string route_id_of(std::string_view name);
 
 // The folder's project.json5; nullopt with `error` (with its line) when it
 // is missing or wrong.

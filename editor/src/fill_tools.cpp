@@ -242,6 +242,7 @@ void FillTools::attach() {
         field_.track_changed();
         // A row begun along the track that was: begun again.
         if (row_start_) row_reset();
+        row_taken_.clear();
     }
     if (!active && (row_start_ || !row_points_.empty())) row_reset();
     field_.settle();
@@ -373,20 +374,37 @@ void FillTools::shortcuts(const bool picture) {
     if (frame_.tool != Tool::fill || !picture || ImGui::GetIO().WantTextInput) return;
     if (mode_ == FillMode::row) {
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) row_place();
-        // The last point taken away; along the track: its end, then its start.
-        if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
-            if (row_.along == RowAlong::line) {
-                if (!row_points_.empty()) row_points_.pop_back();
-            } else if (row_end_) {
-                row_end_.reset();
-            } else {
-                row_reset();
-            }
-        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) line_key(false);
         return;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) brush_.radius = (std::max)(scatter_least_radius, brush_.radius / 1.25);
     if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) brush_.radius = (std::min)(scatter_most_radius, brush_.radius * 1.25);
+}
+
+bool FillTools::line_key(const bool again) {
+    if (frame_.tool != Tool::fill || mode_ != FillMode::row) return false;
+    const bool begun = row_start_ || !row_points_.empty();
+    if (again) {
+        if (row_taken_.empty()) return begun;
+        std::tie(row_points_, row_start_, row_run_, row_end_) = std::move(row_taken_.back());
+        row_taken_.pop_back();
+        return true;
+    }
+    if (!begun) {
+        row_taken_.clear(); // the project's step goes first now
+        return false;
+    }
+    row_taken_.emplace_back(row_points_, row_start_, row_run_, row_end_);
+    // Along the track: its end, then its start.
+    if (!row_points_.empty()) {
+        row_points_.pop_back();
+    } else if (row_end_) {
+        row_end_.reset();
+    } else {
+        row_start_.reset();
+        row_run_ = {};
+    }
+    return true;
 }
 
 BrushMark FillTools::mark() const {
@@ -481,7 +499,9 @@ std::string FillTools::model_picture(const std::string& file) const {
 // a strip of `strip` along its foot (0: none).
 void FillTools::model_picture_at(const std::string& file, const float size, const ImU32 strip) {
     const auto at = ImGui::GetCursorScreenPos();
-    const auto shown = frame_.bridge && frame_.bridge->thumbnail ? frame_.bridge->thumbnail(model_picture(file)) : Thumbnail{.state = Thumbnail::State::failed};
+    const auto shown = frame_.picture                               ? frame_.picture(model_picture(file))
+                       : frame_.bridge && frame_.bridge->thumbnail ? frame_.bridge->thumbnail(model_picture(file))
+                                                                   : Thumbnail{.state = Thumbnail::State::failed};
     const bool ready = shown.state == Thumbnail::State::ready && shown.texture;
     if (ready) ImGui::Image(shown.texture, {size, size});
     else ImGui::Dummy({size, size});
@@ -573,6 +593,7 @@ void FillTools::row_reset() {
     row_start_.reset();
     row_run_ = {};
     row_end_.reset();
+    row_taken_.clear();
     row_hover_.reset();
     row_shown_ = {};
     row_shown_key_.clear();
@@ -644,6 +665,7 @@ void FillTools::row_in_picture(const ImVec2 pos, const ImVec2 size, const bool h
         cursor = glm::dvec3{at.x, cursor_->y, at.z};
     }
     const bool clicked = cursor && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt;
+    if (clicked) row_taken_.clear();
     row_hover_.reset();
     if (row_.along == RowAlong::track) {
         if (!row_start_) {

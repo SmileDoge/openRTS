@@ -100,6 +100,50 @@ bool valid_route_id(const std::string_view id) {
     return true;
 }
 
+std::string route_id_of(const std::string_view name) {
+    // U+0430..U+044F, then the letters outside that run (their capitals are
+    // 0x20, or for those 0x50, below).
+    constexpr std::array<const char*, 32> letters{"a", "b", "v", "g",  "d",  "e",  "zh", "z",    "i", "y", "k", "l", "m",  "n",  "o", "p",
+                                                  "r", "s", "t", "u",  "f",  "kh", "ts", "ch",   "sh", "shch", "", "y", "", "e", "yu", "ya"};
+    const auto in_latin = [&](const std::uint32_t c) -> const char* {
+        if (c >= 0x430 && c <= 0x44F) return letters[c - 0x430];
+        switch (c) {
+        case 0x451: return "e";  // yo
+        case 0x454: return "ye"; // Ukrainian
+        case 0x456: return "i";
+        case 0x457: return "yi";
+        case 0x45E: return "u"; // Belarusian
+        case 0x491: return "g";
+        default: return nullptr;
+        }
+    };
+    std::string id;
+    for (std::size_t i = 0; i < name.size();) {
+        const auto lead = static_cast<unsigned char>(name[i]);
+        const std::size_t bytes = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+        if (bytes == 1) {
+            const char c = name[i];
+            if (c == ' ') {
+                if (!id.empty() && id.back() != '_') id += '_';
+            } else if (valid_route_id(std::string("x") + c) && (c != '.' || !id.empty())) {
+                id += c;
+            }
+        } else if (bytes == 2 && i + 1 < name.size()) {
+            const std::uint32_t c = (lead & 0x1Fu) << 6u | (static_cast<unsigned char>(name[i + 1]) & 0x3Fu);
+            const bool capital = (c >= 0x400 && c <= 0x42F) || c == 0x490;
+            if (const char* latin = in_latin(!capital ? c : c == 0x490 ? 0x491 : c < 0x410 ? c + 0x50 : c + 0x20)) {
+                const auto at = id.size();
+                id += latin;
+                if (capital && id.size() > at) id[at] = static_cast<char>(id[at] - 'a' + 'A');
+            }
+        }
+        i += bytes;
+    }
+    if (id.size() > 64) id.resize(64);
+    while (!id.empty() && id.back() == '_') id.pop_back();
+    return id;
+}
+
 std::optional<Project> load_project(const fs::path& folder, std::string& error) {
     const auto file = folder / project_file_name;
     std::ifstream in(file, std::ios::binary);

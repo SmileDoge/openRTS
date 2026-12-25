@@ -79,6 +79,16 @@ void project_file_checks(const fs::path& work) {
     std::string error;
     check(project::valid_route_id("Kuban_openrts") && !project::valid_route_id("a/b") && !project::valid_route_id(".x") && !project::valid_route_id(""),
           "route ids");
+    for (const auto& [name, id] : std::initializer_list<std::pair<const char*, const char*>>{{"Новый путь 2", "Novyy_put_2"},
+                                                                                             {"Щёлково — Ёлкино", "Shchelkovo_Elkino"},
+                                                                                             {"Київ-Їжак Ґава", "Kiyiv-Yizhak_Gava"},
+                                                                                             {"  .a/b: Test. ", "ab_Test."},
+                                                                                             {"線路", ""},
+                                                                                             {"ЖÐ", "Zh"}})
+        check(project::route_id_of(name) == id, std::string("the id of a name: ") + name + " -> " + project::route_id_of(name));
+    std::string long_name;
+    for (int i = 0; i < 40; ++i) long_name += "Щ";
+    check(project::valid_route_id(project::route_id_of(long_name)), "a long name's id is no longer than one may be");
     const auto made = project::create_project(work / "p", "Проект", "Test_route", error);
     check(made.has_value(), "a project is made: " + error);
     check(!project::create_project(work / "p", "again", "Test_route", error).has_value(), "not twice in one folder");

@@ -470,6 +470,7 @@ void TerrainTools::cancel_stroke() {
 }
 
 bool TerrainTools::escape() {
+    if (geodata_map_escape()) return true;
     if (marking_) {
         marking_ = false;
         marked_.clear();

@@ -48,6 +48,8 @@ public:
     // Once a frame, after NewFrame, before the windows.
     void update(const ImportFrame& frame);
     void draw();
+    // Esc with the keys in its window: closed as by its cross; false: Esc is somebody else's.
+    bool escape();
 
     // Files let go on the window: over the Edit picture a model is put on
     // the map there, over "Assets" they go into the folder open in it.

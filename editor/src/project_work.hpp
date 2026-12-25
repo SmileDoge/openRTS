@@ -47,6 +47,9 @@ struct DropResult {
 // "name (2).ext", the first free one in its folder.
 [[nodiscard]] std::filesystem::path numbered_copy(const std::filesystem::path& taken);
 
+// What the project or its build says, in the interface's language.
+[[nodiscard]] std::string project_words(const std::string& message);
+
 class ProjectWork {
 public:
     ProjectWork() = default;

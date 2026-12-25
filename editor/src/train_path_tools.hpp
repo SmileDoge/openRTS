@@ -54,8 +54,11 @@ public:
     void draw_ui();
     bool turn_key(); // F: the chosen path turned round (true: there was one)
     bool escape();   // the last point taken back, a drag dropped
-    // Another tool, kind or project: what was being drawn is dropped.
-    void leave();
+    // Ctrl+Z: the new path's last point taken back, a drag dropped; `again`
+    // (Ctrl+Y): the point put again. True: the key is the path's own.
+    bool line_key(bool again);
+    void leave();  // another tool or kind: a drag is dropped, a new path's points wait
+    void forget(); // another project: they go too
     [[nodiscard]] bool has_mouse() const noexcept { return has_mouse_; }
     [[nodiscard]] std::string status() const;
     void add_tools(mcp::Endpoint& endpoint);
@@ -125,6 +128,7 @@ private:
     TrackObjectTools& objects_;
     TrackTools& track_;
     std::vector<track::TrainPathPoint> draft_; // a new path's points so far
+    std::vector<std::vector<track::TrainPathPoint>> taken_; // as they were before each point taken back
     std::optional<Grab> grab_;
     std::optional<Preview> preview_;
     std::map<scene::ObjectId, Drawn> drawn_;

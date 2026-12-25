@@ -2285,8 +2285,9 @@ scene):**
     and the kink.
   - Drawing: a click starts on a free end (the magnet) or on the ground;
     clicks put the corners; a click on a free end ends there; double
-    click or Enter ends at the last point; Backspace takes a point back;
-    Esc drops the drawing. The preview draws the alignment as it would
+    click or Enter ends at the last point; Backspace or Ctrl+Z takes a
+    point back, Ctrl+Y puts it again; Esc drops the drawing. Another tool
+    leaves it as it is, for later. The preview draws the alignment as it would
     be with the cursor's point, its corners and legs, red with its
     issues. Radius, transitions, vertical curves' radius and a grid for
     the points are the window's.
@@ -3446,7 +3447,8 @@ track, the heads' ways):**
   rails: arrows the way it runs, a mark at each switch (a plus: straight,
   a minus: off it), its length and switches by the cursor. Shift+click: a
   point on the way. Where the train has to run past a switch and come
-  back, the turn is put in by itself. Esc takes the last point back.
+  back, the turn is put in by itself. Esc or Ctrl+Z takes the last point
+  back, Ctrl+Y puts it again; another tool leaves the points for later.
 - **No way**: the picture marks the place and says what is there: a gap
   of so many metres (its ends joined by a dashed line), rails lying end
   to end but not joined, more than one turn back needed. No path is made.
@@ -4391,8 +4393,8 @@ Still planned:
   both sides face the run) and a turn more in degrees (without "turned
   along the run" all look that way, 0 north).
 - **Along the track:** a click on the track is the row's start, a
-  second click its end (later clicks move the end; Backspace takes the
-  end, then the start away). The row follows the track between them
+  second click its end (later clicks move the end; Backspace or Ctrl+Z
+  takes the end, then the start away, Ctrl+Y puts them again). The row follows the track between them
   across the joints, through switches the straighter way, for 30 km at
   most each way from the start.
 - **Along a line:** clicks put its corners; a row aside of the line

@@ -264,6 +264,8 @@ struct Host::Impl {
     bool convert_mods = false;
     bool convert_terrain = false;
     char new_name[128]{}, new_id[64]{}, new_folder[512]{}, open_folder[512]{};
+    std::string new_id_made; // the id as the name gave it: it follows the name till the person writes their own
+    std::vector<std::string> new_installed; // the installed routes, whose ids are not free
     std::string project_error;
     // Why a project did not open or was not made after the question about what
     // is not saved, or from the recent ones: its dialog comes up with it.
@@ -1421,6 +1423,7 @@ struct Host::Impl {
         if (consist_place == ConsistPlace::made) {
             if (!window->DockNode) return; // docked with the next frame
             if (const auto* strip = ImGui::FindWindowByName(assets_window); strip && strip->DockNode && strip->DockNode != window->DockNode) {
+                strip_low = strip->DockNode->Size.y;
                 std::vector<std::string> names;
                 for (const auto* tab : strip->DockNode->Windows) names.emplace_back(tab->Name);
                 for (const auto& name : names) ImGui::DockBuilderDockWindow(name.c_str(), window->DockNode->ID);
@@ -1431,7 +1434,7 @@ struct Host::Impl {
         }
         auto* root = ImGui::DockBuilderGetNode(dock_id);
         if (!root || !root->HostWindow || root->Size.y <= 1.0f) return;
-        const float full = root->Size.y, high = (std::min)((std::max)(full * 0.5f, ImGui::GetFontSize() * 34.0f), full * 0.6f);
+        const float full = root->Size.y, high = consist_height(full);
         // The ratio is the upper part's.
         ImGui::DockContextQueueDock(ImGui::GetCurrentContext(), root->HostWindow, root, window, ImGuiDir_Down, 1.0f - high / full, true);
         consist_place = ConsistPlace::made;
@@ -1466,6 +1469,84 @@ struct Host::Impl {
             gave_way.push_back({.node = low.ID, .before = low.Size.y, .now = low.Size.y - given});
             set_low(low, low.Size.y - given);
             wanted -= given;
+        }
+    }
+
+    // The strip under the picture (the Log, Assets) is as high as the
+    // consist's window needs only while that one is open in it.
+    float strip_low = 0.0f, strip_high = 0.0f; // its heights without and with it (0: not seen yet)
+    bool consist_shown = false, consist_in_strip = false;
+    bool consist_put_away = false; // seen closed: opened again it needs its room (open from the start it has what it was left)
+    // Half the editor's height, more in a small one.
+    [[nodiscard]] static float consist_height(const float full) { return (std::min)((std::max)(full * 0.5f, ImGui::GetFontSize() * 34.0f), full * 0.6f); }
+    void follow_consist() {
+        const auto* window = ImGui::FindWindowByName("###editor_consist");
+        const auto* strip = ImGui::FindWindowByName(assets_window);
+        const auto* root = ImGui::DockBuilderGetNode(dock_id);
+        const bool shown = consist.window_open();
+        if (!strip || !strip->DockNode || !root || consist_place != ConsistPlace::own) return;
+        const auto* node = strip->DockNode;
+        const auto height = [&](const float high) { ImGui::DockBuilderSetNodeSize(node->ID, {node->Size.x, high}); };
+        if (shown && window && window->DockNode) {
+            const bool in_strip = window->DockNode == node;
+            const float needs = strip_high > 0.0f ? strip_high : consist_height(root->Size.y);
+            if (in_strip && !consist_shown && consist_put_away && needs > node->Size.y) {
+                strip_low = node->Size.y;
+                height(needs);
+            } else if (in_strip) {
+                strip_high = node->Size.y;
+            }
+            consist_in_strip = in_strip;
+            consist_shown = true;
+        } else if (!shown && consist_shown) {
+            const float low = strip_low > 0.0f ? strip_low : std::clamp(root->Size.y * 0.30f, look::px(170.0f), look::px(340.0f));
+            if (consist_in_strip && node->Size.y > low) height(low);
+            consist_shown = false;
+        }
+        consist_put_away = consist_put_away || !shown;
+    }
+
+    // ImGui gives the centre what the windows round it leave: in a smaller
+    // editor's window (or one the places were saved in a larger one for)
+    // nothing. Each of them takes half of the room at most then.
+    ImVec2 room_for{};
+    float room_scale = 0.0f; // the interface's scale the places are for (0: not seen yet)
+    void keep_picture_room(const ImGuiViewport* viewport) {
+        const ImVec2 size = viewport->WorkSize;
+        const float scale = look::px(100.0f), grown = room_scale > 0.0f ? scale / room_scale : 1.0f;
+        const bool same = size.x == room_for.x && size.y == room_for.y && grown == 1.0f;
+        fit_floating(viewport, !same);
+        if (same) return;
+        room_for = size;
+        room_scale = scale;
+        strip_low *= grown;
+        strip_high *= grown;
+        std::vector<ImGuiDockNode*> path;
+        for (auto* node = ImGui::DockBuilderGetCentralNode(dock_id); node; node = node->ParentNode) path.push_back(node);
+        ImVec2 room = size;
+        for (std::size_t i = path.size(); i-- > 1;) {
+            auto* split = path[i];
+            if (split->SplitAxis != ImGuiAxis_X && split->SplitAxis != ImGuiAxis_Y) continue;
+            const auto axis = split->SplitAxis;
+            auto* beside = split->ChildNodes[split->ChildNodes[0] == path[i - 1] ? 1 : 0];
+            if (!beside) continue;
+            beside->SizeRef[axis] = (std::min)(beside->SizeRef[axis] * grown, room[axis] * 0.5f);
+            if (beside->IsVisible) room[axis] -= beside->SizeRef[axis];
+        }
+    }
+
+    // A window outside the dock whole in the editor's: as it comes up, and
+    // when the editor's window becomes another size.
+    void fit_floating(const ImGuiViewport* viewport, const bool all) {
+        for (auto* window : ImGui::GetCurrentContext()->Windows) {
+            if (!window->WasActive || window->RootWindow != window || window->DockNode || !(all || window->Appearing)) continue;
+            if (window->Flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove))
+                continue;
+            const ImVec2 size{(std::min)(window->SizeFull.x, viewport->WorkSize.x), (std::min)(window->SizeFull.y, viewport->WorkSize.y)};
+            if (size.x < window->SizeFull.x || size.y < window->SizeFull.y) ImGui::SetWindowSize(window, size, ImGuiCond_Always);
+            const ImVec2 at{std::clamp(window->Pos.x, viewport->WorkPos.x, viewport->WorkPos.x + viewport->WorkSize.x - size.x),
+                            std::clamp(window->Pos.y, viewport->WorkPos.y, viewport->WorkPos.y + viewport->WorkSize.y - size.y)};
+            if (at.x != window->Pos.x || at.y != window->Pos.y) ImGui::SetWindowPos(window, at, ImGuiCond_Always);
         }
     }
 
@@ -2341,6 +2422,23 @@ struct Host::Impl {
         tool = chosen;
     }
 
+    // The ground, the track and what the brush plants are the map's: such a
+    // tool taken closes the open prefab, a prefab opened puts the tool down.
+    bool prefab_was_open = false;
+    void map_or_prefab() {
+        auto& world = objects.world();
+        const bool of_map = tool == Tool::terrain || tool == Tool::track || tool == Tool::track_objects || (tool == Tool::fill && fill.mode() == FillMode::brush);
+        if (of_map && world.open_prefab()) {
+            if (prefab_was_open) {
+                while (world.open_prefab()) world.close_prefab();
+                look::toast(look::Icon::prefab, tr("The prefab is closed: this tool edits the map"), look::Tone::neutral, 4.0f, "map_or_prefab");
+            } else {
+                choose_tool(Tool::select);
+            }
+        }
+        prefab_was_open = world.open_prefab().has_value();
+    }
+
     // --- What is not saved, before it would be lost
 
     // The project's edits (its scenes, its track and prefabs with them,
@@ -2388,9 +2486,11 @@ struct Host::Impl {
             return;
         std::string error;
         if (!project.create(folder, name, id, error)) {
-            project_error = error;
+            project_error = project_words(error);
             return;
         }
+        new_name[0] = new_id[0] = 0; // the next one is another
+        new_id_made.clear();
         save_settings();
         // Its empty route shown at once, to work on.
         project.build();
@@ -2427,7 +2527,7 @@ struct Host::Impl {
             save_settings();
             if (project.auto_build) project.build();
         } else {
-            project_error = error;
+            project_error = project_words(error);
         }
     }
 
@@ -2491,6 +2591,7 @@ struct Host::Impl {
                 std::snprintf(new_folder, sizeof new_folder, "%s", base.c_str());
             }
             project_error = std::exchange(dialog_error, {});
+            new_installed = project.installed_routes();
             ImGui::OpenPopup("###new_project");
         }
         if (std::exchange(open_open, false)) {
@@ -2503,7 +2604,10 @@ struct Host::Impl {
             if (look::begin_form("##new", 0.26f)) {
                 look::form_row(tr("Name"));
                 if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-                ImGui::InputText("##name", new_name, sizeof new_name);
+                if (ImGui::InputText("##name", new_name, sizeof new_name) && new_id_made == new_id) {
+                    new_id_made = project::route_id_of(new_name).substr(0, sizeof new_id - 1);
+                    std::snprintf(new_id, sizeof new_id, "%s", new_id_made.c_str());
+                }
                 look::form_row(tr("Route id"));
                 ImGui::InputTextWithHint("##id", tr("letters, digits, _ -"), new_id, sizeof new_id);
                 look::form_row(tr("Folder"));
@@ -2514,8 +2618,10 @@ struct Host::Impl {
             const auto folder = std::filesystem::path(std::u8string(new_folder, new_folder + std::strlen(new_folder))) / std::filesystem::path(std::u8string(id.begin(), id.end()));
             project_place(folder);
             if (!id.empty() && !project::valid_route_id(id)) look::note(look::Icon::error, tr("id: Latin letters, digits, _ - ."), look::Tone::bad);
+            const bool taken = std::any_of(new_installed.begin(), new_installed.end(), [&](const auto& route) { return core::fold_case(route) == core::fold_case(id); });
+            if (taken) look::note(look::Icon::error, tr("this route is installed: choose another id"), look::Tone::bad);
             if (!project_error.empty()) look::note(look::Icon::error, project_error.c_str(), look::Tone::bad);
-            switch (look::dialog_buttons(tr("Make"), tr("Cancel"), project::valid_route_id(id))) {
+            switch (look::dialog_buttons(tr("Make"), tr("Cancel"), project::valid_route_id(id) && !taken)) {
             case look::DialogChoice::ok:
                 make_project(folder, new_name[0] ? new_name : id, id);
                 if (project_error.empty()) ImGui::CloseCurrentPopup();
@@ -2735,9 +2841,20 @@ struct Host::Impl {
         }
     }
 
+    // Ctrl+Z (`again`: Ctrl+Y) of a line being drawn: its last point taken
+    // back, put again; true: a line has the key, the project's steps wait.
+    // Every tool that is given one point after another has its line here.
+    bool line_key(const bool again) {
+        return track.line_key(again) || fill.line_key(again) || track_objects.train_paths().line_key(again);
+    }
+
     void shortcuts() {
         const auto& io = ImGui::GetIO();
         if (io.WantTextInput) return;
+        const bool back = ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z);
+        const bool again = ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) || ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z);
+        if ((back || again) && tab == Tab::edit && !objects.world().stepping() && line_key(again))
+            for (const auto key : {ImGuiKey_Z, ImGuiKey_Y}) ImGui::SetKeyOwner(key, ImHashStr("a line's key"), ImGuiInputFlags_LockThisFrame);
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal)) (frame.session ? commands.stop : commands.play) = true;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal) && !frame.session)
             commands.play = commands.play_here = true;
@@ -2750,7 +2867,8 @@ struct Host::Impl {
         const bool escape = tab == Tab::edit && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         // The start screen first: Esc puts it away.
         if (escape && start_visible()) start_shown = false;
-        else if (escape && work == Work::car) (void)cars.view().choose("");
+        else if (escape && from_disk.escape()) {
+        } else if (escape && work == Work::car) (void)cars.view().choose("");
         else if (escape && (terrain.escape() || track_aids.escape() || track.escape() || track_objects.escape() || fill.escape())) {
         } else if (escape && objects.active()) objects.escape();
         else if (escape && !frame.selection.empty()) commands.deselect = true;
@@ -2764,7 +2882,7 @@ struct Host::Impl {
         const bool f_taken = track_objects.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
         // The tools and F: in Edit, over the picture, the view not being
         // turned (then W A S D Q E fly it).
-        if (tab != Tab::edit || !game_focused || ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyCtrl || io.KeyAlt) return;
+        if (tab != Tab::edit || !(game_focused || game_hovered) || ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyCtrl || io.KeyAlt) return;
         static constexpr ImGuiKey keys[] = {ImGuiKey_Q, ImGuiKey_W, ImGuiKey_E, ImGuiKey_R, ImGuiKey_T, ImGuiKey_Y, ImGuiKey_U, ImGuiKey_I};
         for (int i = 0; i < ready_tools; ++i)
             if (ImGui::IsKeyPressed(keys[i], false)) choose_tool(static_cast<Tool>(i)), work = Work::map;
@@ -2955,6 +3073,7 @@ void Host::begin_frame(const FrameState& state) {
     const look::Scope editor_look;
     impl.frame = state;
     impl.keep_view();
+    impl.map_or_prefab();
     impl.objects.update({.frame = &impl.frame,
                          .bridge = &impl.bridge,
                          .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -3024,7 +3143,8 @@ void Host::begin_frame(const FrameState& state) {
                       .world = &impl.objects.world(),
                       .tab = impl.tab,
                       .tool = impl.tool,
-                      .terrain = &impl.terrain});
+                      .terrain = &impl.terrain,
+                      .picture = [&impl](const std::string& path) { return impl.picture_of(path); }});
     impl.track_ground.update({.frame = &impl.frame,
                               .bridge = &impl.bridge,
                               .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -3049,6 +3169,7 @@ void Host::begin_frame(const FrameState& state) {
     ImGuiWindowClass window_class;
     window_class.ClassId = impl.dock_class;
     window_class.DockingAllowUnclassed = false;
+    impl.keep_picture_room(viewport);
     ImGui::DockSpaceOverViewport(impl.dock_id, viewport, impl.maximized ? ImGuiDockNodeFlags_KeepAliveOnly : 0, &window_class);
     impl.game_hovered = false;
     if (impl.asked_tab && (impl.wanted_tab || impl.maximized || impl.asked_frames-- <= 0)) impl.asked_tab.reset();
@@ -3168,6 +3289,7 @@ void Host::end_frame(const core::Vfs* vfs) {
     impl.fill.draw_window();
     impl.overlays.draw_window();
     impl.place_consist();
+    impl.follow_consist();
     impl.room_for_car();
     impl.consist.draw_window();
     impl.cars.end_frame();

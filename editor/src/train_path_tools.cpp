@@ -511,13 +511,18 @@ std::string TrainPathTools::status() const {
 }
 
 void TrainPathTools::leave() {
-    draft_.clear();
+    if (draft_.empty()) taken_.clear();
     grab_.reset();
     preview_.reset();
     drawn_.clear();
     shown_.clear();
     has_mouse_ = false;
     line_.clear();
+}
+
+void TrainPathTools::forget() {
+    draft_.clear();
+    leave();
 }
 
 bool TrainPathTools::turn_key() {
@@ -527,13 +532,26 @@ bool TrainPathTools::turn_key() {
     return true;
 }
 
-bool TrainPathTools::escape() {
+bool TrainPathTools::escape() { return (grab_ || !draft_.empty()) && line_key(false); }
+
+bool TrainPathTools::line_key(const bool again) {
+    if (objects_.frame_.tool != Tool::track_objects || objects_.placing != TrackPlacing::train_path) return false;
     if (grab_) {
-        grab_.reset();
+        if (!again) grab_.reset();
         return true;
     }
-    if (draft_.empty()) return false;
-    draft_.pop_back();
+    if (again) {
+        if (taken_.empty()) return !draft_.empty();
+        draft_ = std::move(taken_.back());
+        taken_.pop_back();
+    } else {
+        if (draft_.empty()) {
+            taken_.clear(); // the project's step goes first now
+            return false;
+        }
+        taken_.push_back(draft_);
+        draft_.pop_back();
+    }
     preview_.reset();
     return true;
 }
@@ -655,6 +673,7 @@ void TrainPathTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const 
         if (!grab_->dragging) {
             if (released) {
                 draft_ = {track::train_path_point(grab_->place)};
+                taken_.clear();
                 grab_.reset();
                 world->choose_none();
             }
@@ -714,13 +733,16 @@ void TrainPathTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const 
         if (io.KeyShift) {
             draft_ = now.points;
             draft_.back().kind = TrainPathPointKind::through;
+            taken_.clear();
             preview_.reset();
             return;
         }
         std::string error;
         const auto done = draw(now.points, {}, tr("Draw a train path"), error);
         result_ = done ? std::string() : error;
+        if (!done) return; // its points stay
         draft_.clear();
+        taken_.clear();
         preview_.reset();
         return;
     }
@@ -775,6 +797,7 @@ void TrainPathTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const 
     say(tr("Click: the path's start."));
     if (click) {
         draft_ = {track::train_path_point(*place)};
+        taken_.clear();
         result_.clear();
         world->choose_none();
     }
@@ -817,6 +840,7 @@ void TrainPathTools::draw_ui() {
                 const ObjectKey of{SceneKey::track_scene(), r.id};
                 if (ImGui::Selectable(r.name.c_str(), key == of, ImGuiSelectableFlags_SpanAllColumns)) {
                     draft_.clear();
+                    taken_.clear();
                     grab_.reset();
                     world->choose(std::span(&of, 1));
                     if (const auto* found = way(of); found && !found->places.empty() && !shown_.contains(r.id))

@@ -618,6 +618,11 @@ void window_checks(const fs::path& work) {
         const auto own = all_of(content);
         screen.import_window.drop({content / "Models" / "box.glb"});
         check(screen.settle() && all_of(content) == own && screen.import_window.window_open(), "a model of the project itself: its card only");
+        // Esc puts the card away, once.
+        screen.frames(3);
+        const bool closed = screen.import_window.escape();
+        screen.frames(1);
+        check(closed && !screen.import_window.window_open() && !screen.import_window.escape(), "Esc closes it");
         // The project closed in the middle of it.
         screen.import_window.drop({from / "wagon.obj"});
         screen.frames(2);

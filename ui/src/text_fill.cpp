@@ -86,6 +86,8 @@ constexpr TextPair texts[] = {
     {"The brush has no models.", "В наборе кисти нет моделей."},
     {"Scatter/%s cannot be deleted", "Scatter/%s не удаляется"},
     {"Scatter/%s cannot be written", "Scatter/%s не записывается"},
+    {"Remove##row_model", "Убрать##row_model"},
+    {"Remove##fill_model", "Убрать##fill_model"},
 
     // The Track tool's aids: the ruler.
     {"Ruler", "Линейка"},

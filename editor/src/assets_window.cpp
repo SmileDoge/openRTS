@@ -484,12 +484,15 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
     const bool build_ended = browser.sources_building && !work.building();
     browser.sources_building = work.building();
     if (browser.sources_listed_at != now || build_ended || browser.sources.empty()) {
+        const bool chosen_listed = std::binary_search(browser.sources.begin(), browser.sources.end(), browser.chosen_source);
         browser.sources.clear();
         auto walk = project::walk_files(content);
         for (auto& file : walk.files)
             if (!lower(file.path).ends_with(".import.json5")) browser.sources.push_back(std::move(file.path));
         browser.unread_folders = std::move(walk.unread);
         std::sort(browser.sources.begin(), browser.sources.end());
+        // The chosen one deleted (its import taken back): nothing is chosen.
+        if (chosen_listed && !std::binary_search(browser.sources.begin(), browser.sources.end(), browser.chosen_source)) browser.chosen_source.clear();
         browser.source_status.assign(browser.sources.size(), source_unknown);
         browser.source_failed = browser.unread_folders.size();
         browser.source_waiting = 0;

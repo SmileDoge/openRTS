@@ -628,6 +628,15 @@ void AssetImport::draw() {
     }
 }
 
+bool AssetImport::escape() {
+    const auto* window = ImGui::FindWindowByName(window_id);
+    const auto* focused = ImGui::GetCurrentContext()->NavWindow;
+    if (!open_ || !window || !(window->Active || window->WasActive) || !focused || focused->RootWindow != window || !window->HasCloseButton) return false;
+    open_ = false;
+    error_.clear();
+    return true;
+}
+
 void AssetImport::draw_card(Card& card, const float width) {
     card.shown = true;
     const float em = ImGui::GetFontSize();

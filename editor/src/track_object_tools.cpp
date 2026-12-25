@@ -105,7 +105,7 @@ void TrackObjectTools::attach() {
     index_revision_ = ~0ull;
     dragging_.reset();
     choosing_way_.reset();
-    paths_.leave();
+    paths_.forget();
     lines_.forget();
     if (check_job_.valid()) check_job_.wait();
     check_job_ = {};

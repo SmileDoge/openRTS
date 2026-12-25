@@ -198,7 +198,7 @@ void TrackTools::update(const TrackFrame& frame) {
     attach();
     problems_.update(frame_, piece_source());
     map_window_.update(frame_, built_, problems_);
-    if (frame_.tool != Tool::track && drawing_) cancel_drawing();
+    if (frame_.tool != Tool::track && !drawing_) taken_.clear();
     // The formula's fields let go: its step ends; the line's likewise.
     if (live_step_ && !formula_active_) end_formula_step();
     formula_active_ = false;
@@ -1074,6 +1074,7 @@ void TrackTools::alignment_in_picture(const ImVec2 pos, const ImVec2 size, const
     auto magnet_now = magnet;
     if (io.KeyCtrl) magnet_now.on = false;
     const auto targets = free_targets();
+    follow_from(targets);
     // The free ends near the cursor, the one the magnet has.
     std::optional<std::size_t> target;
     if (cursor_) {
@@ -1147,6 +1148,7 @@ void TrackTools::alignment_in_picture(const ImVec2 pos, const ImVec2 size, const
         return;
     }
     if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left) || !point) return;
+    taken_.clear();
     if (!drawing_) {
         drawing_ = true;
         points_.clear();
@@ -1245,12 +1247,15 @@ void TrackTools::formula_in_picture(const ImVec2 pos, const ImVec2 size, const b
 
 void TrackTools::finish_drawing(const std::optional<track::MagnetTarget>& to) {
     if (!drawing_) return;
+    follow_from(free_targets());
     const auto laid = draw_alignment(from_, points_, to, tr("Draw track"));
-    if (!laid.error.empty()) last_result_ = laid.error;
-    else {
-        last_result_ = trf("Drawn, joints made: %zu.", laid.joints);
-        if (!laid.issues.empty()) last_result_ += " " + issues_line(laid.issues);
+    // Not laid: its points stay.
+    if (!laid.error.empty()) {
+        last_result_ = laid.error;
+        return;
     }
+    last_result_ = trf("Drawn, joints made: %zu.", laid.joints);
+    if (!laid.issues.empty()) last_result_ += " " + issues_line(laid.issues);
     cancel_drawing();
 }
 
@@ -1258,6 +1263,38 @@ void TrackTools::cancel_drawing() {
     drawing_ = false;
     from_.reset();
     points_.clear();
+    taken_.clear();
+}
+
+void TrackTools::follow_from(const std::span<const track::MagnetTarget> targets) {
+    if (!from_) return;
+    const auto now = std::find_if(targets.begin(), targets.end(), [&](const auto& t) { return t.object == from_->object && t.index == from_->index; });
+    if (now != targets.end()) {
+        from_ = *now;
+        return;
+    }
+    points_.insert(points_.begin(), from_->connector.position);
+    from_.reset();
+}
+
+bool TrackTools::line_key(const bool again) {
+    if (frame_.tool != Tool::track || mode != TrackMode::alignment) return false;
+    if (again) {
+        if (taken_.empty()) return drawing_;
+        std::tie(from_, points_) = std::move(taken_.back());
+        taken_.pop_back();
+        drawing_ = true;
+        return true;
+    }
+    if (!drawing_) {
+        taken_.clear(); // the project's step goes first now
+        return false;
+    }
+    taken_.emplace_back(from_, points_);
+    if (!points_.empty()) points_.pop_back();
+    else from_.reset();
+    drawing_ = from_ || !points_.empty();
+    return true;
 }
 
 void TrackTools::shortcuts(const bool picture) {
@@ -1267,10 +1304,7 @@ void TrackTools::shortcuts(const bool picture) {
         if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket)) heading = track::wrap_angle(heading - step);
         if (ImGui::IsKeyPressed(ImGuiKey_RightBracket)) heading = track::wrap_angle(heading + step);
     } else if (drawing_) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
-            if (!points_.empty()) points_.pop_back();
-            if (points_.empty() && !from_) cancel_drawing();
-        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) line_key(false);
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) finish_drawing(std::nullopt);
     }
 }

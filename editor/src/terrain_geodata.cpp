@@ -17,9 +17,11 @@
 #include <openrts/scene/scene.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -600,6 +602,14 @@ void TerrainTools::geodata_in_picture(const ImVec2 pos, const ImVec2 size, const
 
 // The map window
 
+bool TerrainTools::geodata_map_escape() {
+    const auto* window = ImGui::FindWindowByName("###editor_geodata_map");
+    const auto* focused = ImGui::GetCurrentContext()->NavWindow;
+    if (!geo_->map_open || geodata_busy() || !window || !(window->Active || window->WasActive) || !focused || focused->RootWindow != window) return false;
+    geo_->map_open = false;
+    return true;
+}
+
 void TerrainTools::open_geodata_map() {
     geo_->map_open = true;
 }
@@ -665,7 +675,7 @@ void TerrainTools::draw_geodata_map() {
         }
     }
     ui::dockable_next_window();
-    ImGui::SetNextWindowSize({760.0f, 680.0f}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({ui::look::px(760.0f), ui::look::px(680.0f)}, ImGuiCond_FirstUseEver);
     const std::string title = std::string(tr("Relief from a map")) + "###editor_geodata_map";
     if (!ImGui::Begin(title.c_str(), &g.map_open)) {
         ImGui::End();

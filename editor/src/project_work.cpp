@@ -460,6 +460,12 @@ void ProjectWork::convert(const std::string& route, const fs::path& folder, cons
     });
 }
 
+std::string project_words(const std::string& message) {
+    for (const std::string_view what : {": a project is there already", ": not found"})
+        if (message.ends_with(what)) return message.substr(0, message.size() - what.size()) + ": " + tr(std::string(what.substr(2)).c_str());
+    return words(message);
+}
+
 std::vector<std::string> ProjectWork::installed_routes() const {
     std::vector<std::string> routes;
     std::error_code ec;

@@ -16,7 +16,10 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -29,6 +32,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <glm/vec3.hpp>
 
 using namespace openrts;
 namespace fs = std::filesystem;
@@ -56,12 +61,14 @@ struct Editor {
     std::unique_ptr<editor::Host> host;
     std::uint16_t port = 0;
     std::int32_t camera_tile = 0;
+    ImVec2 display{1600.0f, 900.0f};
+    std::function<void()> amid; // between the dock space and the windows
     editor::Commands asked; // the last ones with something in them
 
     void step(const int frames = 1) {
         for (int i = 0; i < frames; ++i) {
             auto& io = ImGui::GetIO();
-            io.DisplaySize = {1600.0f, 900.0f};
+            io.DisplaySize = display;
             io.DeltaTime = 1.0f / 60.0f;
             ImGui::NewFrame();
             editor::FrameState state;
@@ -72,6 +79,7 @@ struct Editor {
             state.edit_camera.eye = {12.0f, 30.0f, -7.0f};
             host->begin_frame(state);
             host->poll();
+            if (amid) amid();
             host->end_frame(&vfs);
             ImGui::Render();
             auto commands = host->take_commands();
@@ -217,6 +225,12 @@ int main() {
             .installation = game,
             .project = b,
         });
+        // The ground under the picture: 400 m of tile 0, 0 across it.
+        glm::dvec3 ground{0.0};
+        e.bridge.ground_under = [&ground](const float x, const float y) {
+            ground = {x * 400.0 - 200.0, 0.0, 200.0 - y * 400.0};
+            return std::optional(editor::SurfaceHit{.place = {.x = ground.x, .y = 0.0, .z = ground.z}});
+        };
         e.host->set_bridge(e.bridge);
         e.settle(false);
         check(e.open_id() == "Unsaved_b", "b is open");
@@ -240,6 +254,168 @@ int main() {
         e.button("###open_project", "Open");
         e.settle();
         check(e.open_id() == "Unsaved_a" && !e.asks(), "nothing changed: a opens with no question");
+
+        // An open prefab and a tool of the map (the ground, the track, the
+        // brush) exclude each other: the one taken last stays.
+        {
+            const auto said = e.call("object_create", R"({"name":"Part","tile_x":0,"tile_z":0,"x":5,"y":0,"z":5})");
+            const auto at = said.find("\\\"id\\\": ");
+            check(at != std::string::npos, "an object for the prefab: " + said.substr(0, 300));
+            const auto id = at == std::string::npos ? std::string("0") : std::to_string(std::stoull(said.substr(at + 8)));
+            e.made("prefab", R"({"action":"make","file":"Prefabs/one.prefab.json5","keys":[{"tile_x":0,"tile_z":0,"id":)" + id + "}]}");
+            const auto open = [&] {
+                e.made("prefab", R"({"action":"open","file":"Prefabs/one.prefab.json5"})");
+                e.step(3);
+            };
+            // What is made while it is open goes into it.
+            const auto is_open = [&] {
+                const bool in_it = e.call("object_create", R"({"name":"Where","tile_x":0,"tile_z":0,"x":8,"y":0,"z":8})").find("Prefabs/one") != std::string::npos;
+                e.made("objects_history", R"({"action":"undo"})");
+                return in_it;
+            };
+            open();
+            check(is_open(), "the prefab is open");
+            e.made("set_tool", R"({"tool":"terrain"})");
+            e.step(3);
+            check(!is_open() && e.state().find("tool:terrain") != std::string::npos, "the ground's tool closes it");
+            open();
+            check(is_open() && e.state().find("tool:select") != std::string::npos, "a prefab opened puts the tool down: " + e.state().substr(0, 300));
+            e.made("prefab", R"({"action":"close"})");
+            for (int i = 0; i < 2; ++i) e.made("objects_history", R"({"action":"undo"})");
+        }
+
+        // A track or a row begun has Ctrl+Z and Ctrl+Y for its points: the
+        // step made before it stays, and so does what can be redone.
+        {
+            const auto with_ctrl = [&](const ImGuiKey key) {
+                io.AddKeyEvent(ImGuiMod_Ctrl, true);
+                e.key(key);
+                io.AddKeyEvent(ImGuiMod_Ctrl, false);
+                e.step(2);
+            };
+            const auto click = [&](const float x, const float y) {
+                const auto* centre = ImGui::DockBuilderGetCentralNode(ImHashStr("openrts_editor_dock"));
+                if (!centre) return ground;
+                io.AddMousePosEvent(centre->Pos.x + centre->Size.x * x, centre->Pos.y + centre->Size.y * y);
+                e.step(3);
+                io.AddMouseButtonEvent(0, true);
+                e.step(2);
+                io.AddMouseButtonEvent(0, false);
+                e.step(30);
+                return ground;
+            };
+            const auto tool = [&](const char* name) {
+                e.made("set_tool", std::string(R"({"tool":")") + name + R"("})");
+                e.step(5);
+            };
+            const auto numbers = [](const std::string& text, const std::string& name) {
+                std::vector<double> found;
+                const std::string key = "\\\"" + name + "\\\": ";
+                for (auto at = text.find(key); at != std::string::npos; at = text.find(key, at + 1)) found.push_back(std::strtod(text.c_str() + at + key.size(), nullptr));
+                return found;
+            };
+            const auto tile = [&] { return e.call("objects_tree", R"({"tile_x":0,"tile_z":0})"); };
+            const auto there = [&](const char* name) { return tile().find(name) != std::string::npos; };
+            const auto ends = [&] { return e.call("track_connectors", R"({"at":{"tile_x":0,"tile_z":0,"x":0,"z":0},"radius":1000})"); };
+
+            place("Beacon");
+            place("Undone");
+            with_ctrl(ImGuiKey_Z);
+            check(there("Beacon") && !there("Undone"), "one step undone: " + tile().substr(0, 400));
+            tool("track");
+            if (const auto* window = Editor::dialog("###editor_track")) e.press(ImHashStr(ui::tr("Drawing (alignments)"), 0, window->ID));
+            else check(false, "the Track window is up");
+
+            click(0.3f, 0.7f);
+            click(0.5f, 0.5f);
+            with_ctrl(ImGuiKey_Z);
+            check(there("Beacon"), "Ctrl+Z with a track begun: the object made before stays");
+            with_ctrl(ImGuiKey_Y);
+            with_ctrl(ImGuiKey_Y);
+            check(!there("Undone"), "Ctrl+Y with a track begun redoes nothing else");
+            e.key(ImGuiKey_Escape);
+            with_ctrl(ImGuiKey_Y);
+            check(there("Undone"), "the track dropped, what was undone can still be redone");
+            with_ctrl(ImGuiKey_Z);
+
+            // Three points, one taken back; another tool between: it waits.
+            const auto from = click(0.3f, 0.7f);
+            const auto to = click(0.5f, 0.5f);
+            click(0.7f, 0.8f);
+            with_ctrl(ImGuiKey_Z);
+            with_ctrl(ImGuiKey_Y);
+            with_ctrl(ImGuiKey_Z);
+            tool("select");
+            tool("track");
+            e.key(ImGuiKey_Enter);
+            const auto laid = ends();
+            const auto x = numbers(laid, "x"), z = numbers(laid, "z");
+            const auto is_at = [&](const glm::dvec3& p) {
+                for (std::size_t i = 0; i < (std::min)(x.size(), z.size()); ++i)
+                    if (std::abs(x[i] - p.x) < 0.1 && std::abs(z[i] - p.z) < 0.1) return true;
+                return false;
+            };
+            check(x.size() == 2 && is_at(from) && is_at(to), "the track laid by the two points left: " + laid.substr(0, 900));
+            with_ctrl(ImGuiKey_Z);
+            check(numbers(ends(), "x").empty() && there("Beacon"), "laid, it is one step: undone alone");
+
+            // Every point taken back, then the step before.
+            click(0.3f, 0.7f);
+            with_ctrl(ImGuiKey_Z);
+            check(there("Beacon"), "the first point taken back");
+            with_ctrl(ImGuiKey_Z);
+            check(!there("Beacon"), "no point left: the project's step");
+            with_ctrl(ImGuiKey_Y);
+            check(there("Beacon"), "and back");
+
+            // A row by a line: 0, 50 and 100 m, the last point taken back.
+            const auto count = [&] {
+                const auto total = numbers(tile(), "total");
+                return total.empty() ? -1.0 : total.front();
+            };
+            const double before = count();
+            e.made("row_place", R"({"along":"line","points":[{"tile_x":0,"tile_z":0,"x":0,"z":0},{"tile_x":0,"tile_z":0,"x":0,"z":50},{"tile_x":0,"tile_z":0,"x":0,"z":100}],"model":"pole.s","step":25,"preview":true})");
+            tool("fill");
+            with_ctrl(ImGuiKey_Z);
+            check(there("Beacon"), "Ctrl+Z with a row begun: the object made before stays");
+            e.key(ImGuiKey_Enter);
+            check(count() == before + 3.0, "the row as long as its two points left: " + std::to_string(before) + ", " + std::to_string(count()));
+            with_ctrl(ImGuiKey_Z);
+            with_ctrl(ImGuiKey_Z);
+            check(!there("Beacon"), "all undone");
+
+            // A train path by its rails: the same, and it waits too.
+            const auto point = [](const glm::dvec3& p) { return R"({"tile_x":0,"tile_z":0,"x":)" + std::to_string(p.x) + R"(,"z":)" + std::to_string(p.z) + "}"; };
+            e.made("track_draw", R"({"points":[)" + point(from) + "," + point(to) + "]}");
+            place("Beacon");
+            place("Undone");
+            with_ctrl(ImGuiKey_Z);
+            tool("track_objects");
+            if (const auto* window = Editor::dialog("###editor_track_objects")) e.press(ImHashStr(ui::tr("a train path"), 0, window->ID));
+            else check(false, "the Track objects window is up");
+            click(0.3f, 0.7f);
+            with_ctrl(ImGuiKey_Y);
+            check(!there("Undone"), "Ctrl+Y with a train path begun redoes nothing else");
+            // The mouse over the picture, the keys in the tool's window: Q is the picture's.
+            ImGui::SetWindowFocus("###editor_track_objects");
+            e.step(2);
+            e.key(ImGuiKey_Q);
+            check(e.state().find("tool:select") != std::string::npos, "Q over the picture with the keys in another window");
+            tool("track_objects");
+            with_ctrl(ImGuiKey_Z);
+            check(there("Beacon"), "a train path begun waits for its tool: its point is taken back, not the object");
+            with_ctrl(ImGuiKey_Y);
+            check(!there("Undone"), "the point put again");
+            with_ctrl(ImGuiKey_Z);
+            check(there("Beacon"), "and taken back");
+            with_ctrl(ImGuiKey_Z);
+            check(!there("Beacon"), "no point left: the project's step before it");
+            with_ctrl(ImGuiKey_Z);
+            check(numbers(ends(), "x").empty(), "all undone again");
+            tool("select");
+            io.AddMousePosEvent(-100.0f, -100.0f);
+            e.step(3);
+        }
 
         // Closed with an object not saved: asked; Esc goes back, all stays.
         place("Kept_one");
@@ -405,6 +581,53 @@ int main() {
             return value && value->is_number() ? value->number : -1.0;
         };
         check(number("x") == 12.0 && number("y") == 30.0 && number("z") == -7.0 && number("pitch") == 0.0, "where it was: " + core::json5::write(went[0], {.strict = true}));
+
+        // The picture keeps its room: the strip under it is as high as the
+        // consist's window needs only while that one is open in it, and a
+        // smaller editor's window leaves the picture its part.
+        const auto high = [] {
+            const auto* centre = ImGui::DockBuilderGetCentralNode(ImHashStr("openrts_editor_dock"));
+            return centre ? centre->Size.y : 0.0f;
+        };
+        const auto shut = [&] {
+            auto* window = ImGui::FindWindowByName("###editor_consist");
+            check(window && window->DockNode, "the consist's window is docked");
+            // Its tab's cross, seen after the dock space's update.
+            e.amid = [window] { if (window && window->DockNode) window->DockNode->WantCloseTabId = window->TabId; };
+            e.step();
+            e.amid = nullptr;
+            e.step(5);
+        };
+        if (const auto* window = ImGui::FindWindowByName("###editor_consist"); window && window->DockNode) shut();
+        const float alone = high();
+        e.menu("View", ui::tr("Consist"));
+        e.step(10);
+        const float with = high();
+        shut();
+        const float after = high();
+        check(with < alone - 50.0f && std::abs(after - alone) < 2.0f,
+              "the picture's height without the consist's window, with it, again without: " + std::to_string(alone) + ", " + std::to_string(with) + ", " + std::to_string(after));
+        e.menu("View", ui::tr("Consist"));
+        e.step(10);
+        check(std::abs(high() - with) < 2.0f, "the window opened again has its room: " + std::to_string(high()));
+        e.display = {1280.0f, 720.0f};
+        e.step(5);
+        check(high() > 250.0f, "a smaller window: " + std::to_string(high()));
+
+        // A new project by its name alone: the id comes of it, a Russian one's too.
+        e.file_menu(ui::tr("New project..."));
+        io.AddInputCharactersUTF8("Проба пера");
+        e.step(3);
+        e.key(ImGuiKey_Tab);
+        e.key(ImGuiKey_Tab);
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        e.key(ImGuiKey_A);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        io.AddInputCharactersUTF8(path(projects).c_str());
+        e.step(3);
+        e.key(ImGuiKey_Enter);
+        e.step(3);
+        check(fs::exists(projects / "Proba_pera" / "project.json5"), "the id of a Russian name");
     }
 
     ImGui::DestroyContext();

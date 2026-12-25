@@ -37,6 +37,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include <glm/vec3.hpp>
@@ -118,6 +120,9 @@ public:
     // [ and ]: a free piece turned; Backspace: the last point taken back;
     // Enter: the drawing finished (`picture`: the Edit picture has the keys).
     void shortcuts(bool picture);
+    // Ctrl+Z: the drawing's last point taken back; `again` (Ctrl+Y): put
+    // again. True: a drawing is under way, the key is its own.
+    bool line_key(bool again);
     // Esc: a drawing dropped (true: it took the key).
     bool escape();
     [[nodiscard]] bool has_mouse() const noexcept { return has_mouse_; }
@@ -242,10 +247,15 @@ private:
     std::optional<track::TurnoutParameters> turnout_read_;
     std::string last_result_;
 
-    // The drawing under way: from a connector (or its first point), its points.
+    // The drawing under way: from a connector (or its first point), its
+    // points. With another tool it waits.
     bool drawing_ = false;
     std::optional<track::MagnetTarget> from_;
     std::vector<glm::dvec3> points_;
+    std::vector<std::pair<std::optional<track::MagnetTarget>, std::vector<glm::dvec3>>> taken_; // as it was before each point taken back
+    // The connector it starts from as it is now: moved with its track, or no
+    // more free, then its place is the first point.
+    void follow_from(std::span<const track::MagnetTarget> targets);
     // The cursor's place (route metres) and the target the magnet has there.
     std::optional<glm::dvec3> cursor_;
     std::string preview_line_;

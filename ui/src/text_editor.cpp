@@ -414,6 +414,7 @@ constexpr TextPair texts[] = {
     {"Redo: %s", "Повторить: %s"},
     {"Change the lamps", "Правка фонарей"},
     {"Change an object", "Правка объекта"},
+    {"The prefab is closed: this tool edits the map", "Префаб закрыт: этот инструмент правит карту"},
     {"Choose a model or an image: its picture here.", "Выберите модель или картинку: её изображение будет здесь."},
     {"Drawing its picture...", "Рисую изображение..."},
     {"No picture.", "Нет изображения."},

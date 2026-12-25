@@ -171,6 +171,8 @@ public:
     // The map window (opened by the Ground window's button).
     void draw_geodata_map();
     void open_geodata_map();
+    // Esc with the keys in the map's window: closed as by its cross.
+    bool geodata_map_escape();
     // No ground in the project's own files at all (a new project).
     [[nodiscard]] bool project_without_ground() const;
     [[nodiscard]] bool previewing() const noexcept { return static_cast<bool>(import_); }
