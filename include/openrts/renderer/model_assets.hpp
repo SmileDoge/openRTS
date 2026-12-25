@@ -26,7 +26,9 @@ struct StreamedTextureAsset {
     // Every candidate looked at, so a texture that appears later (a new file,
     // a mod) is noticed by hot reload.
     std::vector<core::VirtualPath> candidates;
-    std::optional<formats::AceRgbaImage> image;
+    // One for all the models loaded together that use the file: not changed
+    // in place, a model that needs it otherwise takes a copy.
+    std::shared_ptr<const formats::AceRgbaImage> image;
     std::string error;
 };
 
@@ -136,6 +138,11 @@ struct StreamedModelAsset {
 
 // Decoded textures shared between the models of one load batch.
 using TextureDecodeCache = std::unordered_map<std::string, std::shared_ptr<const formats::AceDecodeResult>>;
+
+// The images load_model_asset() decoded lately are kept a while for the next
+// models that use them (RecentImages, model_assets.cpp). Called each frame
+// (ModelLibrary::update): lets them go once none was asked for in seconds.
+void let_go_recent_images() noexcept;
 
 // Where an image name of `shape` may live, in search order: the preferred
 // folders (a route's TEXTURES: global track shapes keep their textures there),

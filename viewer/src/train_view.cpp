@@ -473,6 +473,7 @@ struct TrainView::Car {
     bool stand_in = false;
     bool requested = false; // its shape asked for (TrainView::shape_loads_)
     bool fitted = false;
+    std::uint64_t looked_for = 0; // its shape by fit_shapes: ModelLibrary::Changes::made then, + 1
     bool script_tried = false;
     float lift = default_lift;
     std::vector<std::int32_t> wheels;
@@ -1292,8 +1293,18 @@ void TrainView::clear_preview_units() {
     for (const auto key : gone) car_registry_.release(simulation::CarId{key});
 }
 
+void TrainView::set_rts_config(std::string text) {
+    rts_config_ = std::move(text);
+    rts_key_delay_ = rts_config_value(rts_config_, "keydelay").value_or(600.0f) * 0.001f;
+    rts_lamp_limit_ = rts_config_value(rts_config_, "shader.numlightsint").value_or(64.0f);
+    rts_engineer_mass_ = rts_config_value(rts_config_, "engineer.mass").value_or(90.0f);
+}
+
 simulation::CarComponents& TrainView::components_of(const Car& car) const {
     const simulation::CarId id{car.key};
+    // Those made: a living car's, by one lookup (every car's, several times
+    // a frame).
+    if (auto* made = car_registry_.find_components(id)) return *made;
     if (car_registry_.alive(id)) return car_registry_.components(id);
     // Not a car of this world (none should be): nothing, nothing kept.
     no_components_ = {};
@@ -1764,10 +1775,6 @@ void TrainView::request_models(renderer::ModelLibrary& library) {
         if (auto* room = car_cab(0, at->second, false); room && room != cab_.get() && room != visit_cab_.get())
             load_cab(room, room_loads_[key].requested, room_loads_[key].loading);
     }
-    std::vector<Car*> all;
-    for (auto& unit : units_) {
-        for (auto& car : unit.cars) all.push_back(&car);
-    }
     // A few loads at once, the nearest trains first: a scenario's fifty
     // trains asking for their 150 shapes at once kept the world around the
     // player from loading.
@@ -1848,10 +1855,14 @@ void TrainView::request_models(renderer::ModelLibrary& library) {
 // WHEELS* nodes; bogies sorted by z), and the lift that puts the wheels on
 // the rail head.
 void TrainView::fit_shapes(renderer::ModelLibrary& library) {
+    // A far train's shapes are not loaded: looked for again only once the
+    // library has made another model.
+    const auto made = library.changes().made + 1;
     for (auto& unit : units_) {
     for (std::size_t i = 0; i < unit.cars.size(); ++i) {
         auto& car = unit.cars[i];
-        if (car.fitted) continue;
+        if (car.fitted || car.looked_for == made) continue;
+        car.looked_for = made;
         auto* model = library.find(car.shape);
         if (!model || !model->rig()) continue;
         car.fitted = true;
@@ -4275,15 +4286,24 @@ std::string TrainView::put_asleep(const std::string_view consist, const simulati
 // ExhaustContr, else the .eng's values at the engine's load: the throttle of
 // the player's train without a DLL, idling (0.1) for the others (0x50B430,
 // 0x424488: AI trains run it by their pull, here kept at idle).
-void TrainView::collect_exhausts(std::vector<ExhaustSource>& out) const {
+void TrainView::collect_exhausts(std::vector<ExhaustSource>& out, const glm::vec3& eye, const float draw_distance) const {
     for (std::size_t u = 0; u < units_.size(); ++u) {
         const auto& unit = units_[u];
         if (!unit.train || unit.current.empty()) continue;
         const auto& states = unit.train->cars();
+        // Too far to be drawn (submit()), so without its smoke: an event's
+        // TRAFFIC diesels all along the line took most of the frame.
+        const auto drawn = [&](const std::size_t i) {
+            if (draw_distance <= 0.0f) return true;
+            const glm::vec3 at = local(unit.current[i].front) - eye;
+            const auto& definition = unit.cars[i].definition;
+            const float limit = draw_distance + (definition ? definition->length : 0.0f);
+            return at.x * at.x + at.z * at.z <= limit * limit;
+        };
         for (std::size_t i = 0; i < unit.cars.size() && i < states.size() && i < unit.current.size(); ++i) {
             const auto& car = unit.cars[i];
             const auto* engine = car.definition && car.definition->engine ? &*car.definition->engine : nullptr;
-            if (!engine || engine->kind != formats::EngineKind::diesel || engine->exhausts.empty()) continue;
+            if (!engine || engine->kind != formats::EngineKind::diesel || engine->exhausts.empty() || !drawn(i)) continue;
             const auto body = body_pose(unit, i);
             if (!body) continue;
             const auto* out_state = dll_output(u, i);
@@ -4324,13 +4344,9 @@ void TrainView::collect_exhausts(std::vector<ExhaustSource>& out) const {
                     source.magnitude = mix(exhaust.magnitude);
                     source.dispersion = exhaust.dispersion;
                 }
-                if (!exhaust.texture.empty()) {
-                    if (const auto folder = core::VirtualPath::parse("TRAINS/TRAINSET/" + car.folder)) {
-                        if (auto file = folder->resolve(exhaust.texture)) source.texture = *file;
-                    }
-                }
-                if (source.texture.empty()) source.texture = *core::VirtualPath::parse("GLOBAL/TEXTURES/t_diesel_smoke.ace");
-                out.push_back(std::move(source));
+                source.folder = car.folder;
+                source.texture = exhaust.texture;
+                out.push_back(source);
             }
         }
         // Wooden shoes smouldering or alight smoke at their bogie (about
@@ -4340,7 +4356,7 @@ void TrainView::collect_exhausts(std::vector<ExhaustSource>& out) const {
             for (std::size_t b = 0; b < 2; ++b) {
                 const auto& shoe = state.shoe_state[b];
                 const bool smoulders = unit.train->brake_shoe(i, b) == formats::BrakeShoe::wood && shoe.heat >= simulation::wood_smoulders && shoe.wear < 1.0f;
-                if (!shoe.burning && !smoulders) continue;
+                if ((!shoe.burning && !smoulders) || !drawn(i)) continue;
                 const auto body = body_pose(unit, i);
                 if (!body || !state.definition) continue;
                 const float z = (b == 0 ? 1.0f : -1.0f) * 0.3f * state.definition->length;
@@ -4357,8 +4373,7 @@ void TrainView::collect_exhausts(std::vector<ExhaustSource>& out) const {
                 source.dispersion = 0.6f;
                 source.mass = 0.5f;
                 source.colour = shoe.burning ? 0xD0302820u : 0x90B0B0B0u;
-                source.texture = *core::VirtualPath::parse("GLOBAL/TEXTURES/t_diesel_smoke.ace");
-                out.push_back(std::move(source));
+                out.push_back(source);
             }
         }
     }
@@ -4406,7 +4421,8 @@ void TrainView::collect_snow_dust(std::vector<ExhaustSource>& out, const float c
                 source.colour = (alpha << 24) | 0x00FFFFFFu;
                 source.brightness = 1.6f;
                 source.life = 1.0f + 0.8f * strength;
-                out.push_back(std::move(source));
+                source.glow = true;
+                out.push_back(source);
             }
         }
     }
@@ -9072,8 +9088,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     key_clock_ += elapsed;
     std::vector<KeyEvent> keys;
     if (keys_live) {
-        const float delay = rts_config_value(rts_config_, "keydelay").value_or(600.0f) * 0.001f;
-        keys = cab_key_repeat_.step(input.keys, key_clock_, delay);
+        keys = cab_key_repeat_.step(input.keys, key_clock_, rts_key_delay_);
     } else {
         cab_key_repeat_.clear();
     }
@@ -9424,10 +9439,22 @@ void TrainView::gather_walk_world(const glm::vec3& around, renderer::ModelLibrar
             ++in_flight;
         }
     }
+    std::fill(walk_models_known_.begin(), walk_models_known_.end(), char{0});
+    const auto model_of = [&](const renderer::StreamedInstance& object) {
+        if (object.shape >= walk_models_.size()) {
+            walk_models_.resize(object.shape + 1, nullptr);
+            walk_models_known_.resize(object.shape + 1, 0);
+        }
+        if (!walk_models_known_[object.shape]) {
+            walk_models_known_[object.shape] = 1;
+            walk_models_[object.shape] = library.find(object.source_path);
+        }
+        return walk_models_[object.shape];
+    };
     for (const auto& object : *obstacles_) {
         if (!object_collides(object.world_tile_x, object.world_tile_z, object.uid)) continue;
         const glm::vec3 at{object.transform[3]};
-        if (const auto* model = library.find(object.source_path); model && model->bounds().radius > 0.0f) {
+        if (const auto* model = model_of(object); model && model->bounds().radius > 0.0f) {
             const auto bounds = model->bounds();
             const glm::vec3 centre{object.transform * glm::vec4{bounds.center, 1.0f}};
             if (glm::distance(glm::vec2{centre.x, centre.z}, glm::vec2{around.x, around.z}) > reach + bounds.radius) continue;
@@ -13551,8 +13578,7 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
     // 0x405D2C, the shaders' %NumLightsInt%), the first burning ones in
     // LightSources' order.
     const auto lamp_limit = static_cast<std::size_t>(
-        std::clamp(rts_config_value(rts_config_, "shader.numlightsint").value_or(64.0f), 1.0f,
-                   static_cast<float>(renderer::max_interior_lights)));
+        std::clamp(rts_lamp_limit_, 1.0f, static_cast<float>(renderer::max_interior_lights)));
     const auto add_lamps = [&](const CabView* cab, const std::size_t car_index, std::vector<float>& lamp_level, const bool sway) {
         const auto& lamps = cab->description().lights;
         const auto* out = interior_output(car_index);
@@ -16070,8 +16096,7 @@ TrainView::BodyOffset TrainView::body_sway(const Unit& unit, const std::size_t i
 
 float TrainView::cab_sway_share(const Unit& unit) const {
     if (!unit.train || unit.train->settings().body_motion != simulation::BodyMotionModel::rts) return 1.0f;
-    const float mass = rts_config_value(rts_config_, "engineer.mass").value_or(90.0f);
-    return mass / 180.0f;
+    return rts_engineer_mass_ / 180.0f;
 }
 
 glm::vec3 TrainView::sway_offset(const Unit& unit, const std::size_t i, const glm::vec3& eye) const {

@@ -364,6 +364,22 @@ public:
         }
         return rts_config_;
     }
+    // Its game window, asked for every frame (rts_pixels_per_pixel): read
+    // from the text once.
+    struct RtsWindow {
+        float fov = 45.0f; // vertical, degrees
+        bool fullscreen = true;
+        float height = 768.0f; // pixels
+    };
+    [[nodiscard]] const RtsWindow& rts_window() const {
+        if (!rts_window_) {
+            const auto& config = rts_config();
+            rts_window_ = RtsWindow{.fov = rts_config_value(config, "fov").value_or(45.0f),
+                                    .fullscreen = rts_config_value(config, "fullscreen").value_or(1.0f) != 0.0f,
+                                    .height = rts_config_value(config, "windowheight").value_or(768.0f)};
+        }
+        return *rts_window_;
+    }
 
     // Hands this frame's VFS changes to the model library; they returned
     // for the rest of the scene.
@@ -401,6 +417,7 @@ public:
 private:
     mutable std::string rts_config_;
     mutable bool rts_config_read_ = false;
+    mutable std::optional<RtsWindow> rts_window_;
     SceneContent content_;
     std::size_t last_changes_ = 0;
 };
@@ -1559,17 +1576,17 @@ public:
                 precipitation_->update(clock.elapsed, camera.eye(), right, effects_.precipitation ? amount : 0.0f, opaque);
             }
             if (smoke_) {
-                std::vector<ExhaustSource> sources;
-                if (train_ && effects_.smoke) train_->collect_exhausts(sources);
-                smoke_->update(clock.elapsed, sources, opaque);
+                exhausts_.clear();
+                if (train_ && effects_.smoke) train_->collect_exhausts(exhausts_, camera.eye(), culling_ ? draw_distance_now() : 0.0f);
+                smoke_->update(clock.elapsed, exhausts_, opaque);
             }
             // The lying snow blown up from under the wheels.
             if (snow_dust_) {
-                std::vector<ExhaustSource> sources;
+                exhausts_.clear();
                 // With the air round the eye its own grains instead (PrecipitationView).
                 if (train_ && !(precipitation_ && precipitation_->air_on()))
-                    train_->collect_snow_dust(sources, snow_cover_, effects_.snow_dust, camera.eye());
-                snow_dust_->update(clock.elapsed, sources, opaque);
+                    train_->collect_snow_dust(exhausts_, snow_cover_, effects_.snow_dust, camera.eye());
+                snow_dust_->update(clock.elapsed, exhausts_, opaque);
             }
         }
         // The snow lying on the models (their materials' snow maps): it
@@ -1731,7 +1748,7 @@ public:
             }
         }
         return {
-            .lighting = lighting,
+            .lighting = std::move(lighting),
             .clear_colour = clear,
             .time_of_day_applies = true,
             .cloud_shadow = native_sky_on() ? native_sky_->cloud_shadow() : renderer::CloudShadow{},
@@ -1807,6 +1824,8 @@ public:
         if (model_cache_generation_ != streamer_->visible_generation() || model_cache_.size() != visible.size()) {
             model_cache_.assign(visible.size(), nullptr);
             model_cache_generation_ = streamer_->visible_generation();
+            ShapeModels models(*streamer_, *library_);
+            for (std::size_t k = 0; k < visible.size(); ++k) model_cache_[k] = models.find(visible[k]);
         }
         const auto decide = [&](const std::size_t from, const std::size_t to) {
             for (std::size_t k = from; k < to; ++k) {
@@ -1866,8 +1885,8 @@ public:
                 renderer.set_moving(true);
                 renderer.submit(*model, instance.transform, *crane);
                 renderer.set_moving(false);
-            } else if (const auto hidden = signals_ ? signals_->hidden_parts(instance, *library_)
-                                                    : std::vector<renderer::NodeAdjustment>{};
+            } else if (const auto hidden = signals_ ? signals_->hidden_parts(instance, *model)
+                                                    : std::span<const renderer::NodeAdjustment>{};
                        !hidden.empty()) {
                 renderer.submit(*model, instance.transform, hidden);
             } else if (const auto looped = (instance.static_flags & renderer::rts::static_flag_animate) != 0 ? model->animation()
@@ -3571,6 +3590,7 @@ private:
             other->target -= shift;
         }
         if (streamer_) streamer_->set_origin(origin_);
+        grass_blockers_generation_ = ~std::uint64_t{0}; // those round the eye here
         if (terrain_) terrain_->set_origin(origin_);
         if (track_) track_->set_origin(origin_);
         if (train_) train_->set_origin(origin_);
@@ -4014,10 +4034,9 @@ private:
     // config: FOV, WindowHeight; FullScreen: our height), over ours.
     [[nodiscard]] float rts_pixels_per_pixel() const {
         if (last_viewport_height_ <= 0.0f || last_vertical_fov_ <= 0.0f) return 1.0f;
-        const auto& config = content_.rts_config();
-        const float fov = rts_config_value(config, "fov").value_or(45.0f) * 3.14159265f / 180.0f;
-        const bool fullscreen = rts_config_value(config, "fullscreen").value_or(1.0f) != 0.0f;
-        const float height = fullscreen ? last_viewport_height_ : rts_config_value(config, "windowheight").value_or(768.0f);
+        const auto& window = content_.rts_window();
+        const float fov = window.fov * 3.14159265f / 180.0f;
+        const float height = window.fullscreen ? last_viewport_height_ : window.height;
         if (fov <= 0.0f || height <= 0.0f) return 1.0f;
         const float rts = height / (2.0f * std::tan(fov * 0.5f));
         const float ours = last_viewport_height_ / (2.0f * std::tan(last_vertical_fov_ * 0.5f));
@@ -4378,19 +4397,25 @@ private:
     // uses them: they stayed for the whole run, so the memory grew all along
     // the line (testers 2026-11-18, a multiplayer event coming).
     static constexpr auto world_model_linger = std::chrono::seconds(30);
+    // So many a frame at most: a tile's edge leaves hundreds behind, some
+    // milliseconds of one frame.
+    static constexpr std::size_t world_models_a_frame = 32;
     // The decoded images the models read and not yet made may carry before
     // the streamer reads more (update()): enough to keep the making busy.
     static constexpr std::uint64_t waiting_image_budget = std::uint64_t{1024} << 20;
     std::chrono::steady_clock::time_point world_models_checked_{};
     std::optional<std::uint32_t> texture_limit_; // renderer::texture_size_limit() at the last update
     std::size_t world_models_let_go_ = 0;
+    std::size_t world_models_letting_go_ = 0; // of them those of this turn, not told yet
+    bool world_models_more_ = false;          // the last frame let go of as many as it may
     void let_go_world_models() {
         const auto now = std::chrono::steady_clock::now();
-        if (!streamer_ || !library_ || now - world_models_checked_ < std::chrono::seconds(2)) return;
+        if (!streamer_ || !library_ || (!world_models_more_ && now - world_models_checked_ < std::chrono::seconds(2))) return;
         world_models_checked_ = now;
-        const auto released = streamer_->take_released_models(world_model_linger);
-        if (released.empty()) return;
-        const auto trains = train_ ? train_->shapes_in_use() : std::unordered_set<std::string>{};
+        const auto released = streamer_->take_released_models(world_model_linger, world_models_a_frame);
+        world_models_more_ = released.size() == world_models_a_frame;
+        if (released.empty() && world_models_letting_go_ == 0) return;
+        const auto trains = train_ && !released.empty() ? train_->shapes_in_use() : std::unordered_set<std::string>{};
         std::size_t let_go = 0;
         for (const auto& path : released) {
             const auto key = path.key();
@@ -4406,9 +4431,11 @@ private:
             ++let_go;
         }
         world_models_let_go_ += let_go;
-        if (let_go > 0)
-            std::cout << trf("world: %zu models of tiles left behind let go (%zu in all; the route keeps %zu, the library %zu)", let_go,
-                             world_models_let_go_, streamer_->held_models(), library_->stats().models)
+        world_models_letting_go_ += let_go;
+        if (world_models_letting_go_ > 0 && !world_models_more_)
+            std::cout << trf("world: %zu models of tiles left behind let go (%zu in all; the route keeps %zu, the library %zu)",
+                             std::exchange(world_models_letting_go_, std::size_t{0}), world_models_let_go_, streamer_->held_models(),
+                             library_->stats().models)
                       << std::endl;
     }
     bool experimental_ = false; // the renderer's shading path, from the last frame
@@ -4978,6 +5005,7 @@ private:
     bool screens_late_ = false;       // set_screens_late: the cab screens over DLAA's or the TAA's output
     std::unique_ptr<SmokeView> smoke_;
     std::unique_ptr<SmokeView> snow_dust_; // the snow from under the wheels
+    std::vector<ExhaustSource> exhausts_;  // this frame's nozzles, for each in turn
     std::unique_ptr<audio::SoundBank> weather_bank_;
     mutable std::shared_ptr<const audio::AudioClip> approach_bell_; // the console's (make_approach_bell)
     WeatherSound weather_out_; // rain_ex / snow_ex
@@ -5094,6 +5122,7 @@ private:
     // objects around the camera when they or their models change.
     void update_grass_blockers(const glm::vec3& eye) {
         if (!streamer_ || !library_) return;
+        if (!experimental_ || renderer::grass_density() <= 0.0f) return; // no grass grown
         const auto& visible = streamer_->visible_instances();
         if (model_cache_.size() != visible.size()) return;
         const auto models = static_cast<std::size_t>(std::count_if(model_cache_.begin(), model_cache_.end(), [](const auto* m) { return m != nullptr; }));

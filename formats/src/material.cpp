@@ -177,6 +177,22 @@ namespace {
 // `done()` after each triangle.
 template <class At, class Done>
 void spread_points(const std::span<const float> uvs, const std::uint32_t width, const std::uint32_t height, At&& at, Done&& done) {
+    // The sequence folded into the triangle: the same for every one of them.
+    static const auto spread = [] {
+        std::array<std::array<float, 2>, 32 * 33 / 2> made{};
+        for (std::size_t k = 0; k < made.size(); ++k) {
+            float a = 0.5f + 0.7548776662f * static_cast<float>(k);
+            float b = 0.5f + 0.5698402910f * static_cast<float>(k);
+            a -= std::floor(a);
+            b -= std::floor(b);
+            if (a + b > 1.0f) {
+                a = 1.0f - a;
+                b = 1.0f - b;
+            }
+            made[k] = {a, b};
+        }
+        return made;
+    }();
     for (std::size_t t = 0; t + 6 <= uvs.size(); t += 6) {
         const auto corner = uvs.subspan(t, 6);
         if (!std::all_of(corner.begin(), corner.end(), [](const float x) { return std::isfinite(x); })) continue;
@@ -189,14 +205,7 @@ void spread_points(const std::span<const float> uvs, const std::uint32_t width, 
         const int steps = static_cast<int>(std::clamp(std::ceil(texels / 4.0f), 4.0f, 32.0f));
         const int points = steps * (steps + 1) / 2;
         for (int k = 0; k < points; ++k) {
-            float a = 0.5f + 0.7548776662f * static_cast<float>(k);
-            float b = 0.5f + 0.5698402910f * static_cast<float>(k);
-            a -= std::floor(a);
-            b -= std::floor(b);
-            if (a + b > 1.0f) {
-                a = 1.0f - a;
-                b = 1.0f - b;
-            }
+            const auto [a, b] = spread[static_cast<std::size_t>(k)];
             float u = corner[0] + a * (corner[2] - corner[0]) + b * (corner[4] - corner[0]);
             float v = corner[1] + a * (corner[3] - corner[1]) + b * (corner[5] - corner[1]);
             u -= std::floor(u);

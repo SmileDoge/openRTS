@@ -355,10 +355,15 @@ openRTS: `viewer/src/particle_effects.cpp` (`PrecipitationView`).
   0.3 s, not 8 % a second (`ExhaustSource::drift_time`): a running engine's
   smoke lies back from its stack instead of standing straight up over it.
   The snow off the wheels keeps RTS's fade.
+- openRTS (2026-12-25): a car too far to be drawn sends no smoke (thirty
+  TRAFFIC diesels all along the line took most of a frame). RTS counts the
+  puffs by the frame's time: on a faster computer more of them, each living
+  shorter; that is kept.
 - **Drawn (`0x50E4F8`):** a camera-facing quad, half its size the puff's size x
   the nozzle width, coloured by the exhaust's colour and lit as facing up.
 
-openRTS: `viewer/src/particle_effects.cpp` (`SmokeView`).
+openRTS: `viewer/src/smoke_puffs.cpp` (`SmokePuffs`: the puffs),
+`viewer/src/particle_effects.cpp` (`SmokeView`: drawn).
 
 ## Viewer
 

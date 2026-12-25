@@ -69,12 +69,12 @@ void TrackView::attach(const WGPUDevice device, const WGPUTextureFormat target_f
         lines_.reset();
         return;
     }
-    build_lines();
+    lines_stale_ = true;
 }
 
 void TrackView::set_origin(const formats::RoutePosition& origin) {
     origin_ = origin;
-    if (lines_) build_lines();
+    lines_stale_ = true;
 }
 
 void TrackView::detach() {
@@ -82,6 +82,7 @@ void TrackView::detach() {
 }
 
 void TrackView::build_lines() {
+    lines_stale_ = false;
     std::vector<DebugVertex> vertices;
     const auto& network = *network_;
     for (std::uint32_t i = 1; i < network.node_count(); ++i) {
@@ -161,6 +162,7 @@ void TrackView::update(const SceneInput& input, const float elapsed) {
 
 void TrackView::draw(const WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::vec3& focus) {
     if (!lines_ || !visible_ || !developer_mode()) return;
+    if (lines_stale_) build_lines();
     std::vector<DebugVertex> overlay;
     // Selected branch of every junction near the focus.
     const auto& centre = focus;

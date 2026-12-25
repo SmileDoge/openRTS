@@ -126,7 +126,7 @@ renderer::StreamedModelAsset model(const char* name, const bool maps) {
         for (std::uint32_t x = 0; x < 16; ++x)
             image.pixels.insert(image.pixels.end(), {static_cast<std::uint8_t>(90 + x * 8), static_cast<std::uint8_t>(200 - y * 6),
                                                      static_cast<std::uint8_t>((x ^ y) * 12 + 40), static_cast<std::uint8_t>((x * 17 + y * 5) % 256)});
-    asset.textures.push_back({.image_name = "test.ace", .source_path = core::VirtualPath::parse("TEST/TEST.ACE"), .image = std::move(image)});
+    asset.textures.push_back({.image_name = "test.ace", .source_path = core::VirtualPath::parse("TEST/TEST.ACE"), .image = std::make_shared<const formats::AceRgbaImage>(std::move(image))});
     if (maps) {
         m.second_uv = true;
         using Kind = renderer::MaterialMapKind;

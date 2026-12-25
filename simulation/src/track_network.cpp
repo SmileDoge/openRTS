@@ -85,6 +85,9 @@ TrackNetwork::TrackNetwork(formats::TrackDatabase database, formats::TrackSectio
             }
         }
     }
+    // Asked for by every train and signal in every step: by index.
+    junction_at_.assign(nodes_.size(), nullptr);
+    for (auto& [node, state] : junctions_) junction_at_[node] = &state;
 }
 
 std::unique_ptr<TrackNetwork> TrackNetwork::load(const core::Vfs& vfs, const core::VirtualPath& route,
@@ -108,13 +111,11 @@ const NetworkNode* TrackNetwork::node(const std::uint32_t index) const {
 }
 
 JunctionState* TrackNetwork::junction(const std::uint32_t node) {
-    const auto it = junctions_.find(node);
-    return it == junctions_.end() ? nullptr : &it->second;
+    return node < junction_at_.size() ? junction_at_[node] : nullptr;
 }
 
 const JunctionState* TrackNetwork::junction(const std::uint32_t node) const {
-    const auto it = junctions_.find(node);
-    return it == junctions_.end() ? nullptr : &it->second;
+    return node < junction_at_.size() ? junction_at_[node] : nullptr;
 }
 
 bool TrackNetwork::throw_junction(const std::uint32_t node, const std::uint32_t branch, const std::uint64_t owner) {

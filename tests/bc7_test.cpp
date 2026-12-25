@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -258,6 +259,68 @@ void uncompressed() {
     (void)timed_opaque;
 }
 
+// The encoder's vector code against its plain code, to the bit: the picture
+// and the disk cache are the same on every processor. Blocks of every sort
+// (noise, colours on a line, flats, edges, cut-outs), then sides not of whole blocks.
+void same_blocks() {
+    std::mt19937 random(20261225);
+    const auto below = [&](const int n) { return static_cast<int>(random() % static_cast<unsigned>(n)); };
+    std::size_t blocks = 0, mode5 = 0, different = 0;
+    const auto compare = [&](const std::uint32_t w, const std::uint32_t h, const std::vector<std::uint8_t>& image, const unsigned threads) {
+        const auto plain = formats::encode_bc7_plain(w, h, image.data(), 1);
+        const auto fast = formats::encode_blocks(formats::BlockFormat::bc7, w, h, image.data(), threads);
+        check(plain.size() == fast.size(), "as many blocks by both encoders");
+        for (std::size_t i = 0; i + 16 <= (std::min)(plain.size(), fast.size()); i += 16) {
+            ++blocks;
+            if (formats::bc7_mode(&plain[i]) == 5) ++mode5;
+            if (std::memcmp(&plain[i], &fast[i], 16) != 0) ++different;
+        }
+    };
+    constexpr std::uint32_t side = 128;
+    for (int kind = 0; kind < 10; ++kind) {
+        std::vector<std::uint8_t> image(static_cast<std::size_t>(side) * side * 4);
+        for (std::uint32_t block = 0; block < side * side / 16; ++block) {
+            int a[4], b[4];
+            for (int ch = 0; ch < 4; ++ch) {
+                a[ch] = below(256);
+                b[ch] = below(256);
+            }
+            const int spread = 1 + below(kind == 1 ? 256 : 24);
+            for (std::uint32_t i = 0; i < 16; ++i) {
+                const auto x = block % (side / 4) * 4 + i % 4, y = block / (side / 4) * 4 + i / 4;
+                const int along = below(17), grey = a[0] + below(spread);
+                for (int ch = 0; ch < 4; ++ch) {
+                    int v = 0;
+                    switch (kind) {
+                    case 0: v = below(256); break;                                                // noise
+                    case 1: v = a[ch] + below(spread) - spread / 2; break;                        // about a colour
+                    case 2: v = (a[ch] * along + b[ch] * (16 - along)) / 16; break;               // on a line
+                    case 3: v = (a[ch] * along + b[ch] * (16 - along)) / 16 + below(9) - 4; break; // near one
+                    case 4: v = a[ch] + (i == 7 && block % 2 ? 1 : 0); break;                     // flat, or a texel a step off
+                    case 5: v = i % 4 < 2 ? a[ch] : b[ch]; break;                                 // an edge
+                    case 6: v = grey; break;                                                      // grey, its alpha too
+                    case 7: v = ch < 3 ? a[ch] + below(24) : below(2) * 255; break;               // a cut-out
+                    case 8: v = ch < 3 ? below(2) * 255 : 255; break;                             // black and white
+                    case 9: v = ch < 3 ? a[ch] / 32 + below(3) : below(20); break;                // dark, nearly clear
+                    }
+                    if (ch == 3 && kind < 6 && kind != 0 && block % 3 == 0) v = 255;
+                    image[(static_cast<std::size_t>(y) * side + x) * 4 + static_cast<std::size_t>(ch)] = static_cast<std::uint8_t>(std::clamp(v, 0, 255));
+                }
+            }
+        }
+        compare(side, side, image, kind % 2 ? 1u : 3u);
+    }
+    for (std::uint32_t w = 1; w <= 9; ++w) {
+        for (std::uint32_t h = 1; h <= 9; ++h) {
+            std::vector<std::uint8_t> image(static_cast<std::size_t>(w) * h * 4);
+            for (auto& v : image) v = static_cast<std::uint8_t>(below(256));
+            compare(w, h, image, 1);
+        }
+    }
+    check(different == 0, "the vector encoder's blocks are the plain one's (" + std::to_string(different) + " of " + std::to_string(blocks) + " differ)");
+    check(mode5 > blocks / 10 && mode5 < blocks * 9 / 10, "both modes among them (" + std::to_string(mode5) + " in mode 5)");
+}
+
 // The disk cache counted and cleared: its own files only.
 void cache_folder() {
     const auto folder = openrts::tests::test_temp_folder("openrts_bc7_cache_test");
@@ -288,6 +351,7 @@ int main(const int argc, char** argv) {
     codec();
     smoothing();
     uncompressed();
+    same_blocks();
     cache_folder();
     if (argc > 1) content(argv[1]);
     if (failures == 0) std::cout << "bc7: all checks passed\n";

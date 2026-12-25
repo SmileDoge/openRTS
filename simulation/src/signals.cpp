@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <utility>
 
 #include <openrts/core/core.hpp>
 #include <openrts/simulation/track_traveller.hpp>
@@ -50,6 +51,28 @@ struct TrainState {
     float nearest_aspect{};
 };
 
+// The nodes (each way) a walk has been on: a mark each, good for one walk, so
+// a walk takes no memory of its own.
+class Visited {
+public:
+    void begin(const std::size_t nodes) {
+        if (marks_.size() != nodes * 2) marks_.assign(nodes * 2, 0);
+        if (++walk_ == 0) {
+            std::fill(marks_.begin(), marks_.end(), 0u);
+            walk_ = 1;
+        }
+    }
+    // Whether the walk comes here the first time.
+    [[nodiscard]] bool insert(const std::uint32_t node, const bool forward) {
+        auto& mark = marks_[std::size_t{node} * 2 + (forward ? 1 : 0)];
+        return std::exchange(mark, walk_) != walk_;
+    }
+
+private:
+    std::vector<std::uint32_t> marks_;
+    std::uint32_t walk_ = 0;
+};
+
 [[nodiscard]] bool same(const std::vector<Interval>& a, const std::vector<Interval>& b) {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -92,6 +115,15 @@ struct SignalSystem::Impl {
     std::map<const formats::SignalScript*, std::vector<float>> locals;
     std::map<std::uint32_t, std::vector<Interval>> occupancy, previous_occupancy;
     std::vector<std::pair<std::uint32_t, bool>> junctions; // by node: selected, occupied
+    // By node (a vector node, a junction): the heads whose runs have looked at
+    // it. A head stays listed; its last run's own lists (dep_nodes,
+    // dep_junctions) say whether it still does.
+    std::vector<std::vector<std::uint32_t>> looked_at_by;
+    // Of the walks and runs, their memory used again.
+    Visited visited;
+    NodeStep step;
+    std::vector<std::uint32_t> had_nodes, had_junctions;
+    std::vector<char> written;
     std::vector<std::vector<std::uint32_t>> dep_nodes, dep_junctions;
     std::vector<char> dirty, in_chain, was_in_chain, always, stale;
     std::function<std::optional<double>(const Train&)> authority;
@@ -204,6 +236,7 @@ SignalSystem::SignalSystem(TrackNetwork& network, std::shared_ptr<const formats:
         impl.locals.try_emplace(script, std::vector<float>(script->locals.size(), 0.0f));
     }
     impl.junctions.assign(network.node_count(), {no_index, false});
+    impl.looked_at_by.resize(network.node_count());
     stats_.heads = n;
 }
 
@@ -217,6 +250,8 @@ struct Walker {
     const std::vector<SignalHead>& heads;
     const std::vector<std::vector<std::uint32_t>>& node_heads;
     const std::map<std::uint32_t, std::vector<Interval>>& occupancy;
+    Visited& visited;
+    NodeStep& step;
     std::vector<std::uint32_t>* nodes = nullptr;
     std::vector<std::uint32_t>* junctions = nullptr;
 
@@ -268,10 +303,10 @@ struct Walker {
         bool first = true;
         bool found_train = false;
         double walked = 0.0;
-        std::set<std::pair<std::uint32_t, bool>> visited;
+        visited.begin(network.node_count());
         while (true) {
             const auto* info = network.node(node);
-            if (!info || !visited.insert({node, forward}).second) return found_train ? 1 : 0;
+            if (!info || !visited.insert(node, forward)) return found_train ? 1 : 0;
             record_node(node);
             double low = -1.0;
             double high = info->length + 1.0;
@@ -298,10 +333,11 @@ struct Walker {
             walked += first ? (forward ? info->length - head.offset : head.offset) : info->length;
             if (walked > walk_limit) return found_train ? 1 : 0;
             MoveStop result = MoveStop::completed;
-            const auto step = next_vector_node(network, node, forward, result, junctions);
-            if (!step) return result == MoveStop::junction_obstructed ? 2 : (found_train ? 1 : 0);
-            node = step->node;
-            forward = step->forward;
+            if (!next_vector_node(network, node, forward, result, junctions, step)) {
+                return result == MoveStop::junction_obstructed ? 2 : (found_train ? 1 : 0);
+            }
+            node = step.node;
+            forward = step.forward;
             first = false;
         }
     }
@@ -316,10 +352,10 @@ struct Walker {
         bool found = false;
         int count = 0;
         double walked = 0.0;
-        std::set<std::pair<std::uint32_t, bool>> visited;
+        visited.begin(network.node_count());
         while (true) {
             const auto* info = network.node(node);
-            if (!info || !visited.insert({node, forward}).second) return count;
+            if (!info || !visited.insert(node, forward)) return count;
             record_node(node);
             double low = -1.0;
             double high = info->length + 1.0;
@@ -338,12 +374,11 @@ struct Walker {
             walked += first ? (forward ? info->length - head.offset : head.offset) : info->length;
             if (walked > walk_limit) return count;
             MoveStop result = MoveStop::completed;
-            const auto step = next_vector_node(network, node, forward, result, junctions);
-            if (!step) {
+            if (!next_vector_node(network, node, forward, result, junctions, step)) {
                 if (result == MoveStop::junction_obstructed) return 0;
                 return head.links.empty() ? count + 1 : count;
             }
-            for (const auto& pass : step->junctions) {
+            for (const auto& pass : step.junctions) {
                 const auto* state = network.junction(pass.junction);
                 if (!state) continue;
                 for (const auto& [junction, branch] : head.links) {
@@ -353,8 +388,8 @@ struct Walker {
                     }
                 }
             }
-            node = step->node;
-            forward = step->forward;
+            node = step.node;
+            forward = step.forward;
             first = false;
         }
     }
@@ -364,13 +399,13 @@ struct Walker {
 
 int SignalSystem::block_state(const std::uint32_t head, const int mask) const {
     if (head >= heads_.size()) return 0;
-    Walker walker{*impl_->network, heads_, impl_->node_heads, impl_->occupancy};
+    Walker walker{*impl_->network, heads_, impl_->node_heads, impl_->occupancy, impl_->visited, impl_->step};
     return walker.block_state(heads_[head], mask, false);
 }
 
 int SignalSystem::route_set(const std::uint32_t head, const int mask) const {
     if (head >= heads_.size()) return 0;
-    Walker walker{*impl_->network, heads_, impl_->node_heads, impl_->occupancy};
+    Walker walker{*impl_->network, heads_, impl_->node_heads, impl_->occupancy, impl_->visited, impl_->step};
     return walker.route_set(heads_[head], mask);
 }
 
@@ -447,7 +482,8 @@ static bool run_head(SignalSystem::Impl& impl, std::vector<SignalHead>& heads, c
         return false;
     }
     auto& locals = impl.locals[head.script];
-    std::vector<char> written(locals.size(), 0);
+    auto& written = impl.written;
+    written.assign(locals.size(), 0);
     bool stale = false;
     const auto read = [&](const formats::SignalOperand& o) {
         if (o.kind == SignalOperandKind::local && o.index < written.size() && !written[o.index]) stale = true;
@@ -455,6 +491,8 @@ static bool run_head(SignalSystem::Impl& impl, std::vector<SignalHead>& heads, c
     const auto write = [&](const formats::SignalOperand& o) {
         if (o.kind == SignalOperandKind::local && o.index < written.size()) written[o.index] = 1;
     };
+    std::swap(impl.dep_nodes[index], impl.had_nodes);
+    std::swap(impl.dep_junctions[index], impl.had_junctions);
     impl.dep_nodes[index].clear();
     impl.dep_junctions[index].clear();
     Walker walker = walker_template;
@@ -665,6 +703,17 @@ static bool run_head(SignalSystem::Impl& impl, std::vector<SignalHead>& heads, c
         }
         ++pc;
     }
+    // Listed with what it looked at this time and not the last.
+    const auto list = [&](const std::vector<std::uint32_t>& now, const std::vector<std::uint32_t>& had) {
+        if (now == had) return;
+        for (const auto n : now) {
+            if (n >= impl.looked_at_by.size()) continue;
+            auto& by = impl.looked_at_by[n];
+            if (std::find(by.begin(), by.end(), index) == by.end()) by.push_back(index);
+        }
+    };
+    list(impl.dep_nodes[index], impl.had_nodes);
+    list(impl.dep_junctions[index], impl.had_junctions);
     if (node) {
         node->mode = head.mode;
         // A mode the script set spreads to the objects beyond (0x50B6F4),
@@ -734,38 +783,27 @@ void SignalSystem::update(const std::span<const Train* const> trains, const doub
     for (auto& [node, intervals] : impl.occupancy) {
         std::sort(intervals.begin(), intervals.end(), [](const Interval& a, const Interval& b) { return a.low < b.low; });
     }
-    std::set<std::uint32_t> changed_nodes;
+    // The heads whose last run looked at what changed run again.
+    const auto changed = [&](const std::uint32_t n, const std::vector<std::vector<std::uint32_t>>& looked_at) {
+        if (n >= impl.looked_at_by.size()) return;
+        for (const auto h : impl.looked_at_by[n]) {
+            if (!impl.dirty[h] && std::find(looked_at[h].begin(), looked_at[h].end(), n) != looked_at[h].end()) impl.dirty[h] = 1;
+        }
+    };
     for (const auto& [node, intervals] : impl.occupancy) {
         const auto it = impl.previous_occupancy.find(node);
-        if (it == impl.previous_occupancy.end() || !same(it->second, intervals)) changed_nodes.insert(node);
+        if (it == impl.previous_occupancy.end() || !same(it->second, intervals)) changed(node, impl.dep_nodes);
     }
     for (const auto& [node, intervals] : impl.previous_occupancy) {
-        if (!impl.occupancy.contains(node)) changed_nodes.insert(node);
+        if (!impl.occupancy.contains(node)) changed(node, impl.dep_nodes);
     }
-    std::set<std::uint32_t> changed_junctions;
     for (std::uint32_t n = 1; n < network.node_count(); ++n) {
         const auto* state = network.junction(n);
         if (!state) continue;
         const std::pair now{state->selected, state->occupied};
         if (impl.junctions[n] != now) {
-            changed_junctions.insert(n);
+            changed(n, impl.dep_junctions);
             impl.junctions[n] = now;
-        }
-    }
-    for (std::size_t h = 0; h < heads_.size(); ++h) {
-        if (impl.dirty[h]) continue;
-        for (const auto node : impl.dep_nodes[h]) {
-            if (changed_nodes.contains(node)) {
-                impl.dirty[h] = 1;
-                break;
-            }
-        }
-        if (impl.dirty[h]) continue;
-        for (const auto junction : impl.dep_junctions[h]) {
-            if (changed_junctions.contains(junction)) {
-                impl.dirty[h] = 1;
-                break;
-            }
         }
     }
 
@@ -895,7 +933,7 @@ void SignalSystem::update(const std::span<const Train* const> trains, const doub
         return;
     }
 
-    const Walker walker{network, heads_, impl.node_heads, impl.occupancy};
+    const Walker walker{network, heads_, impl.node_heads, impl.occupancy, impl.visited, impl.step};
     std::swap(impl.in_chain, impl.was_in_chain);
     std::fill(impl.in_chain.begin(), impl.in_chain.end(), char{0});
 
@@ -1506,7 +1544,7 @@ void SignalSystem::run_unit(const std::uint32_t unit, const bool step) {
     auto& impl = *impl_;
     auto& d = impl.dispatch;
     if (unit >= d.chains.size()) return;
-    const Walker walker{*impl.network, heads_, impl.node_heads, impl.occupancy};
+    const Walker walker{*impl.network, heads_, impl.node_heads, impl.occupancy, impl.visited, impl.step};
     auto& chain = d.chains[unit];
     for (std::size_t k = 0; k < chain.size(); ++k) {
         chain[k].aspect = k == 0 ? 0.0f : static_cast<float>(d.aspect[chain[k].object]);
@@ -1909,7 +1947,7 @@ void SignalSystem::hold_aspect(const std::uint32_t unit, const formats::SignalAs
     // Until 2026-12-06 the first that had it, whatever its way: on
     // Pavlovsk's station signals a shunting order's white went to a head of
     // another way, dark or red (testers).
-    const Walker walker{*impl_->network, heads_, impl_->node_heads, impl_->occupancy};
+    const Walker walker{*impl_->network, heads_, impl_->node_heads, impl_->occupancy, impl_->visited, impl_->step};
     std::optional<std::uint32_t> chosen, first, on_way;
     int chosen_links = -1, way_links = -1;
     for (const auto h : d.heads[unit]) {

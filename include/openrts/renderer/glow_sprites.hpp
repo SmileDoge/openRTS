@@ -3,6 +3,7 @@
 #ifdef OPENRTS_HAS_WGPU
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include <glm/mat4x4.hpp>
@@ -73,6 +74,9 @@ public:
     // shrink as the FOV changes; here it is the factor at RTS's installed
     // FOV (65 degrees), whatever the field of view, as content was made for.
     void set_sprites(std::vector<GlowSprite> sprites);
+    // The same from memory of the caller's own (many sprites every frame):
+    // put in the textures' order there unless they are in it, not kept.
+    void put_sprites(std::span<GlowSprite> sprites);
     // The size factor (default RTS's lights: 65 / 45); smoke and rain use 1.
     void set_size_factor(float factor) noexcept;
     void render(WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view, float viewport_height,

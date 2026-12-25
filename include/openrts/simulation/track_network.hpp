@@ -239,6 +239,7 @@ private:
     std::unique_ptr<Retarders> retarders_;
     mutable std::once_flag diamonds_once_;
     mutable std::vector<Diamond> diamonds_;
+    std::vector<JunctionState*> junction_at_; // by node index: its state in junctions_ (null: no junction)
 };
 
 // The junction writes the trains queued in one step, applied in an order

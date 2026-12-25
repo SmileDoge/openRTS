@@ -150,7 +150,7 @@ void test_content(const std::filesystem::path& root) {
         check(night_rostov.find("NIGHT") != std::string::npos, "Fon_Rostov at night from TEXTURES/NIGHT: " + night_rostov);
         check(source(by_day, "Rostov.ace").find("NIGHT") == std::string::npos, "Fon_Rostov by day: the plain texture");
         bool decoded = false;
-        for (const auto& texture : by_night.textures) decoded |= texture.image_name == "Rostov.ace" && texture.image.has_value();
+        for (const auto& texture : by_night.textures) decoded |= texture.image_name == "Rostov.ace" && texture.image != nullptr;
         check(decoded, "Fon_Rostov's night texture decodes");
     }
 
@@ -253,7 +253,10 @@ void test_content(const std::filesystem::path& root) {
                 check(in_texture, "transfer UVs within the texture");
             }
             check(asset.model.materials.size() == 1 && asset.model.materials[0].textures.size() == 1 && asset.model.materials[0].textures[0].mip_bias == -3.0f, "transfer mip bias -3");
-            check(asset.textures.size() == 1 && asset.textures[0].image.has_value(), "transfer texture decodes");
+            check(asset.textures.size() == 1 && asset.textures[0].image != nullptr, "transfer texture decodes");
+            const auto again = renderer::load_model_asset(vfs, *path, {*textures}, nullptr, {});
+            check(again.textures.size() == 1 && asset.textures.size() == 1 && again.textures[0].image == asset.textures[0].image,
+                  "the next model with the texture takes the image decoded for the first");
             bool on_ground = !asset.model.vertices.empty();
             for (const auto& vertex : asset.model.vertices) on_ground = on_ground && std::abs(vertex.position[1]) < 30.0f;
             check(on_ground, "transfer vertices near the object's height");
@@ -490,7 +493,12 @@ void test_route_letting_go(const std::filesystem::path& root) {
     streamer.update(away);
     streamer.poll();
     check(streamer.take_released_models(std::chrono::seconds(30)).empty(), "route streaming: kept while they linger");
-    const auto released = streamer.take_released_models(std::chrono::seconds(0));
+    // A few at a call (a frame lets go of so many at most), the rest still the route's.
+    auto released = streamer.take_released_models(std::chrono::seconds(0), 4);
+    check(released.size() == 4 && streamer.held_models() + 4 == first.size(), "route streaming: let go a few at a time");
+    check(std::none_of(released.begin(), released.end(), [&](const core::VirtualPath& path) { return streamer.holds_model(path.key()); }),
+          "route streaming: those few forgotten");
+    for (auto& path : streamer.take_released_models(std::chrono::seconds(0))) released.push_back(std::move(path));
     std::cout << "  the camera far away: " << released.size() << " let go, " << streamer.held_models() << " kept\n";
     check(released.size() == first.size() && streamer.held_models() == 0, "route streaming: all of them let go once the tile is gone");
     check(std::none_of(released.begin(), released.end(), [&](const core::VirtualPath& path) { return streamer.holds_model(path.key()); }),

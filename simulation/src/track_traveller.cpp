@@ -227,6 +227,13 @@ TrackPoint TrackTraveller::pose() const {
 std::optional<NodeStep> next_vector_node(const TrackNetwork& network, const std::uint32_t node, const bool forward,
                                         MoveStop& stop, std::vector<std::uint32_t>* visited) {
     NodeStep step;
+    if (!next_vector_node(network, node, forward, stop, visited, step)) return std::nullopt;
+    return step;
+}
+
+bool next_vector_node(const TrackNetwork& network, const std::uint32_t node, const bool forward, MoveStop& stop,
+                      std::vector<std::uint32_t>* visited, NodeStep& step) {
+    step.junctions.clear();
     stop = MoveStop::completed;
     const auto arrival = follow(network, node, forward ? 1 : 0,
                                 [&](const std::uint32_t junction, const bool facing, const std::uint32_t branch) {
@@ -236,10 +243,10 @@ std::optional<NodeStep> next_vector_node(const TrackNetwork& network, const std:
                                     return facing || !state || state->selected == branch;
                                 },
                                 stop);
-    if (!arrival) return std::nullopt;
+    if (!arrival) return false;
     step.node = arrival->node;
     step.forward = arrival->forward;
-    return step;
+    return true;
 }
 
 LookAhead look_ahead(const TrackNetwork& network, std::uint32_t node, double offset, bool forward,

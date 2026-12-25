@@ -61,8 +61,9 @@ public:
     void draw(WGPURenderPassEncoder pass, const FrameView& frame, float viewport_height);
     // Optional head sub-objects a signal instance does not use (its
     // SignalSubObjs), collapsed so they are not drawn. Empty: draw as is.
-    [[nodiscard]] std::vector<renderer::NodeAdjustment> hidden_parts(const renderer::StreamedInstance& instance,
-                                                                     renderer::ModelLibrary& library) const;
+    // Good till the next call for the same signal.
+    [[nodiscard]] std::span<const renderer::NodeAdjustment> hidden_parts(const renderer::StreamedInstance& instance,
+                                                                         const renderer::RenderModel& model);
     void draw_overlay();
     void set_origin(const formats::RoutePosition& origin) { origin_ = origin; }
     // One label per signal within `range` of `eye`, above its highest light:
@@ -123,6 +124,13 @@ private:
         bool found = false;
     };
     std::vector<ObjectNames> found_names_; // by system_->objects()
+    // hidden_parts by object, found by their names (lower-cased, each of the
+    // shape's against each of the rig's) once a rig.
+    struct HiddenParts {
+        const void* rig = nullptr;
+        std::vector<renderer::NodeAdjustment> parts;
+    };
+    std::vector<HiddenParts> hidden_parts_;
     struct LensTexture {
         std::uint32_t texture = 0;
         glm::vec4 uv{0.0f, 0.0f, 1.0f, 1.0f};

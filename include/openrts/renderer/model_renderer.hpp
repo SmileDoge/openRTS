@@ -394,6 +394,13 @@ struct ModelRendererStats {
     std::size_t draw_calls{};    // primitives drawn, each with its instances
     std::size_t draw_commands{}; // calls issued in the main pass (a multi-draw counts once)
 };
+// The last rendered frame's alone (ModelRenderer::frame_counts).
+struct ModelFrameCounts {
+    std::size_t instances{};
+    std::size_t primitives{};
+    std::size_t draw_calls{};
+    std::size_t draw_commands{};
+};
 
 #ifdef OPENRTS_HAS_WGPU
 class RenderModel {
@@ -542,7 +549,10 @@ public:
     // Call after each queue submit, then collect_retired() once per frame.
     void frame_submitted(WGPUQueue queue);
     std::size_t collect_retired();
+    // Walks the texture cache under its lock (the loading threads take it
+    // too): for a report, not for every frame.
     [[nodiscard]] ModelRendererStats stats() const;
+    [[nodiscard]] ModelFrameCounts frame_counts() const noexcept;
     [[nodiscard]] CutoutStats cutout_stats() const;
     // The last frame's draw calls by model, the most first (`top` lines):
     // calls, instances drawn, calls of one instance (not merged), the shape.

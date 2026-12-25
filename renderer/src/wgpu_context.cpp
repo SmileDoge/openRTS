@@ -490,6 +490,15 @@ WgpuDeviceContextResult create_wgpu_device(const GraphicsBackend backend) {
         WGPUInstanceExtras extras{};
         extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
         extras.backends = instance_backends(single);
+        // By default wgpu has the video card check the numbers of every
+        // indirect draw first: an entry for each of a frame's thousands, a
+        // staging buffer and a compute pass before each render pass. They
+        // are this program's own, made of the models' ranges
+        // (ModelRenderer::prepare). Any flag named takes the check off; this
+        // one leaves out the driver's labels, which it gets only with the
+        // debug flag. On Vulkan alone: under Direct3D 12 such a draw has its
+        // first instance from that check (wgpu-types, InstanceFlags).
+        if (single == GraphicsBackend::vulkan) extras.flags = WGPUInstanceFlag_DiscardHalLabels;
         // Direct3D 12's shaders through DXC when its dxcompiler.dll (with
         // dxil.dll) lies beside the program: FXC, the default, took some 20 s
         // for the models' shaders on a fast CPU and minutes on slower ones

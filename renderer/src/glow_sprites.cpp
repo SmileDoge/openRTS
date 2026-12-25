@@ -62,9 +62,13 @@ struct GlowSpriteRenderer::Impl {
     WGPUBuffer instances = nullptr;
     std::uint64_t capacity = 0;
     float size_factor = 65.0f / 45.0f;
-    std::vector<GlowSprite> sprites;
-    // Per texture: first sprite and count, after sorting.
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges;
+    // The sprites of one texture, one after another: a draw each.
+    struct Range {
+        std::uint32_t texture{};
+        std::uint32_t first{};
+        std::uint32_t count{};
+    };
+    std::vector<Range> ranges;
 
     // The frame's uniform (the same for the scene's and the bloom's pass).
     void write_frame(const glm::mat4& projection, const glm::mat4& view, const float viewport_height) const {
@@ -249,19 +253,24 @@ std::uint32_t GlowSpriteRenderer::add_texture(const Rgba8ImageView image) {
 }
 
 void GlowSpriteRenderer::set_sprites(std::vector<GlowSprite> sprites) {
+    put_sprites(sprites);
+}
+
+void GlowSpriteRenderer::put_sprites(const std::span<GlowSprite> sprites) {
     auto& impl = *impl_;
     for (auto& sprite : sprites) {
         if (sprite.texture >= impl.textures.size()) sprite.texture = 0;
     }
-    std::stable_sort(sprites.begin(), sprites.end(), [](const GlowSprite& a, const GlowSprite& b) { return a.texture < b.texture; });
+    const auto by_texture = [](const GlowSprite& a, const GlowSprite& b) { return a.texture < b.texture; };
+    if (!std::is_sorted(sprites.begin(), sprites.end(), by_texture)) std::stable_sort(sprites.begin(), sprites.end(), by_texture);
     impl.ranges.clear();
     for (std::uint32_t i = 0; i < sprites.size(); ++i) {
-        if (impl.ranges.empty() || sprites[impl.ranges.back().first].texture != sprites[i].texture) impl.ranges.emplace_back(i, 0);
-        ++impl.ranges.back().second;
+        if (impl.ranges.empty() || impl.ranges.back().texture != sprites[i].texture)
+            impl.ranges.push_back({.texture = sprites[i].texture, .first = i});
+        ++impl.ranges.back().count;
     }
-    impl.sprites = std::move(sprites);
-    if (impl.sprites.empty()) return;
-    const auto bytes = static_cast<std::uint64_t>(impl.sprites.size()) * sizeof(GlowSprite);
+    if (sprites.empty()) return;
+    const auto bytes = static_cast<std::uint64_t>(sprites.size_bytes());
     if (bytes > impl.capacity) {
         if (impl.instances) wgpuBufferRelease(impl.instances);
         impl.capacity = bytes * 2;
@@ -269,7 +278,7 @@ void GlowSpriteRenderer::set_sprites(std::vector<GlowSprite> sprites) {
         impl.instances = wgpuDeviceCreateBuffer(impl.device, &descriptor);
     }
     if (const auto queue = wgpuDeviceGetQueue(impl.device)) {
-        wgpuQueueWriteBuffer(queue, impl.instances, 0, impl.sprites.data(), bytes);
+        wgpuQueueWriteBuffer(queue, impl.instances, 0, sprites.data(), bytes);
         wgpuQueueRelease(queue);
     }
 }
@@ -277,12 +286,12 @@ void GlowSpriteRenderer::set_sprites(std::vector<GlowSprite> sprites) {
 void GlowSpriteRenderer::render(const WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view,
                                 const float viewport_height, const GlowBlend blend) {
     auto& impl = *impl_;
-    if (!ready() || impl.sprites.empty()) return;
+    if (!ready() || impl.ranges.empty()) return;
     impl.write_frame(projection, view, viewport_height);
     wgpuRenderPassEncoderSetPipeline(pass, blend == GlowBlend::over ? impl.over_pipeline : impl.pipeline);
     wgpuRenderPassEncoderSetVertexBuffer(pass, 0, impl.instances, 0, WGPU_WHOLE_SIZE);
-    for (const auto& [first, count] : impl.ranges) {
-        wgpuRenderPassEncoderSetBindGroup(pass, 0, impl.textures[impl.sprites[first].texture].group, 0, nullptr);
+    for (const auto& [texture, first, count] : impl.ranges) {
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, impl.textures[texture].group, 0, nullptr);
         wgpuRenderPassEncoderDraw(pass, 6, count, 0, first);
     }
 }
@@ -290,12 +299,12 @@ void GlowSpriteRenderer::render(const WGPURenderPassEncoder pass, const glm::mat
 void GlowSpriteRenderer::render_bloom(const WGPURenderPassEncoder pass, const glm::mat4& projection, const glm::mat4& view,
                                       const float viewport_height) {
     auto& impl = *impl_;
-    if (!impl.bloom_pipeline || !ready() || impl.sprites.empty()) return;
+    if (!impl.bloom_pipeline || !ready() || impl.ranges.empty()) return;
     impl.write_frame(projection, view, viewport_height);
     wgpuRenderPassEncoderSetPipeline(pass, impl.bloom_pipeline);
     wgpuRenderPassEncoderSetVertexBuffer(pass, 0, impl.instances, 0, WGPU_WHOLE_SIZE);
-    for (const auto& [first, count] : impl.ranges) {
-        wgpuRenderPassEncoderSetBindGroup(pass, 0, impl.textures[impl.sprites[first].texture].group, 0, nullptr);
+    for (const auto& [texture, first, count] : impl.ranges) {
+        wgpuRenderPassEncoderSetBindGroup(pass, 0, impl.textures[texture].group, 0, nullptr);
         wgpuRenderPassEncoderDraw(pass, 6, count, 0, first);
     }
 }

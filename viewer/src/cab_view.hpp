@@ -92,8 +92,10 @@ private:
         std::int32_t node = -1;
     };
     template <class F> void visit(float x0, float z0, float x1, float z1, F&& f) const;
-    // Each triangle once in the cells the segment a-b passes over (x, z).
-    template <class F> void visit_segment(const glm::vec3& a, const glm::vec3& b, F&& f) const;
+    // Each triangle once in the cells the segment a-b passes over (x, z), at
+    // the heights it has there, from a on. `done(share)`: whether nothing past
+    // that share of the segment is wanted.
+    template <class F, class Done> void visit_segment(const glm::vec3& a, const glm::vec3& b, F&& f, Done&& done) const;
     std::vector<Triangle> triangles_;
     // node -> its triangles (node_points every frame for the wipers).
     std::vector<std::uint32_t> node_start_, node_items_;
@@ -102,6 +104,7 @@ private:
     int columns_ = 0, rows_ = 0;
     std::vector<std::uint32_t> start_; // cell -> its first entry in items_ (columns_ * rows_ + 1)
     std::vector<std::uint32_t> items_;
+    std::vector<glm::vec2> heights_; // by items_: the triangle's lowest and highest point
     mutable std::vector<std::uint32_t> seen_;
     mutable std::uint32_t stamp_ = 0;
 };

@@ -1129,6 +1129,13 @@ openrts_copy_wgpu_runtime(openrts_benchmark_test)
 target_link_libraries(openrts_benchmark_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.benchmark COMMAND openrts_benchmark_test)
 
+# The exhausts' smoke against its plain form (viewer/src/smoke_puffs.hpp).
+add_executable(openrts_smoke_puffs_test smoke_puffs_test.cpp)
+openrts_configure_target(openrts_smoke_puffs_test)
+openrts_copy_wgpu_runtime(openrts_smoke_puffs_test)
+target_link_libraries(openrts_smoke_puffs_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.smoke_puffs COMMAND openrts_smoke_puffs_test)
+
 # Windows' power throttling off for a program, read back from Windows
 # (platform/src/power_throttling.cpp).
 add_executable(openrts_power_throttling_test power_throttling_test.cpp)

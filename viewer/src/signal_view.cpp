@@ -272,17 +272,21 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
     }
 }
 
-std::vector<renderer::NodeAdjustment> SignalView::hidden_parts(const renderer::StreamedInstance& instance,
-                                                               renderer::ModelLibrary& library) const {
-    std::vector<renderer::NodeAdjustment> hidden;
-    if (!system_ || instance.kind != formats::WorldObjectKind::signal) return hidden;
+std::span<const renderer::NodeAdjustment> SignalView::hidden_parts(const renderer::StreamedInstance& instance,
+                                                                   const renderer::RenderModel& model) {
+    if (!system_ || instance.kind != formats::WorldObjectKind::signal) return {};
     const auto found = by_world_object.find({instance.world_tile_x, instance.world_tile_z, instance.uid});
-    if (found == by_world_object.end()) return hidden;
+    const auto* rig = model.rig();
+    if (found == by_world_object.end() || !rig) return {};
+    if (hidden_parts_.size() != system_->objects().size()) hidden_parts_.assign(system_->objects().size(), {});
+    auto& kept = hidden_parts_[found->second];
+    if (kept.rig == rig) return kept.parts;
+    kept.rig = rig;
+    auto& hidden = kept.parts;
+    hidden.clear();
     const auto& object = system_->objects()[found->second];
     const auto* shape = system_->config().find_shape(core::path_text(object.placement.shape_file.filename()));
-    const auto* model = library.find(instance.source_path);
-    const auto* rig = model ? model->rig() : nullptr;
-    if (!shape || !rig) return hidden;
+    if (!shape) return {};
     // RTS 0x4491E8 (CONFIRMED): a DECOR sub-object whose bit is clear in
     // the world's SignalSubObjs hides the shape matrix of that name (matrix
     // flag 1). Heads are never hidden, OPTIONAL plays no part. Collapsing

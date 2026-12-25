@@ -5569,7 +5569,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 *frame_log << ',';
                 if (gpu_times.frames > 0) *frame_log << gpu_times.frame_ms / gpu_times.frames;
                 const auto effect_stats = effects.stats();
-                *frame_log << ',' << effect_stats.lights << ',' << effect_stats.lamp_shadows << ',' << renderer.stats().instances;
+                *frame_log << ',' << effect_stats.lights << ',' << effect_stats.lamp_shadows << ',' << renderer.frame_counts().instances;
                 // The shadows' rays pass (GPU ms; blank: not read this frame).
                 *frame_log << ',';
                 if (const auto rays = static_cast<std::size_t>(renderer::GpuPass::ray_shadows); gpu_times.frames > 0 && gpu_times.seen[rays])
@@ -7842,7 +7842,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         stage_clock.mark(FrameStage::submit, stages);
         OPENRTS_FRAME();
         {
-            const auto models = renderer.stats();
+            const auto models = renderer.frame_counts();
             OPENRTS_PLOT("draw calls", static_cast<std::int64_t>(models.draw_calls));
             OPENRTS_PLOT("draw commands", static_cast<std::int64_t>(models.draw_commands));
             OPENRTS_PLOT("model instances", static_cast<std::int64_t>(models.instances));

@@ -26,6 +26,7 @@ add_library(openrts_viewer_core STATIC
     src/gpu_busy.cpp
     src/road_crossing.cpp
     src/particle_effects.cpp
+    src/smoke_puffs.cpp
     src/thunder_view.cpp
     src/weather_cycle.cpp
     src/savpe_maker.cpp

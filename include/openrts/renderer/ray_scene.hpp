@@ -175,7 +175,8 @@ public:
     [[nodiscard]] WGPUBuffer normals() const noexcept { return normal_buffer_; }
     [[nodiscard]] WGPUBuffer materials() const noexcept { return material_buffer_; }
     // Builds the BLAS given (pending first-builds) and the TLAS of the
-    // instances added since the last build, on its own command buffer.
+    // instances added since the last build, on its own command buffer. While
+    // no effect casts rays (ray_scene_wanted) it is built empty once.
     void build(WGPUDevice device, const WGPUBlasBuildEntry* blas, std::size_t blas_count);
     // A BLAS built now, alone (the terrain's tiles as they come).
     void build_blas(WGPUDevice device, const WGPUBlasBuildEntry& blas);
@@ -190,6 +191,7 @@ private:
     WGPUTlas tlas_ = nullptr;
     WGPUTlasInstance* instances_ = nullptr;
     std::uint32_t count_ = 0;
+    bool built_empty_ = false; // the last build, with nothing in it
     std::map<const void*, std::function<void(RayScene&)>> adders_;
     void ensure_cut_outs(WGPUDevice device);
     mutable std::mutex mutex_; // the cut-outs: models load on several threads

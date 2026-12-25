@@ -1083,15 +1083,17 @@ void NetSession::position(Remote& remote, const net::TrainPos& pos, simulation::
         }
         return;
     }
-    auto record = remote.record;
-    record.pos = pos;
+    // The record with this place in it, for its front end; the one before
+    // back in when this one is not to stay. (The whole record was copied,
+    // its cars' names too: thirty trains' twenty times a second.)
+    auto before = std::exchange(remote.record.pos, pos);
     std::string why;
-    const auto front = net::train_front(network, record, &why);
+    const auto front = net::train_front(network, remote.record, &why);
+    if (!front || (timed && timed->late)) remote.record.pos = std::move(before);
     if (!front) {
         std::cout << trf("net: train %u: %s", remote.record.id, why.c_str()) << std::endl;
         return;
     }
-    if (!timed || !timed->late) remote.record.pos = pos;
     if (remote.train == 0) {
         std::string error;
         auto placed = placed_train(remote.record, *front, trains, record_keys_but(remote.record));

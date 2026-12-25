@@ -30,6 +30,10 @@ struct StreamedInstance {
     // components), in its space; none for most. A lamp alone has no model
     // (an empty source_path).
     std::shared_ptr<const std::vector<formats::ShapeLight>> lights;
+    // Its source_path's number among the streamer's (1 .. shape_count(); 0:
+    // an empty path). The instances of a shape share it: what is found by
+    // the path is found once a shape, not once an instance.
+    std::uint32_t shape{};
 };
 
 // A world object the editor changed (docs/editor.md, 3.1), by the tile of
@@ -71,7 +75,8 @@ public:
     void update(const formats::RoutePosition& camera);
     // Moves the scene origin: every instance's translation is computed again
     // from its route position (double precision), so float positions stay
-    // precise near the camera on long routes.
+    // precise near the camera on long routes. The instances stay where they
+    // are in visible_instances(): visible_generation() stays too.
     void set_origin(const formats::RoutePosition& origin);
     // Collects completed worker jobs and schedules model/texture jobs. Models
     // asked for by tiles no longer around the camera and not started yet are
@@ -87,7 +92,8 @@ public:
     // over a tile's edge does not load them again and again): forgotten here,
     // asked for again if a tile that places them comes back. The caller lets
     // them go (ModelLibrary::remove) unless something else uses them.
-    [[nodiscard]] std::vector<core::VirtualPath> take_released_models(std::chrono::steady_clock::duration linger);
+    // `at_most` a call, the rest with the next ones.
+    [[nodiscard]] std::vector<core::VirtualPath> take_released_models(std::chrono::steady_clock::duration linger, std::size_t at_most = SIZE_MAX);
     // Whether the route keeps the model `key` (core::VirtualPath::key()):
     // handed out or on its way, and not let go.
     [[nodiscard]] bool holds_model(const std::string& key) const;
@@ -103,6 +109,8 @@ public:
     // (a move: the instance replaced where it stands, its own lights too):
     // lists of the visible instances by what they hold are built again.
     [[nodiscard]] std::uint64_t visible_revision() const noexcept;
+    // The shapes placed by the tiles read so far (StreamedInstance::shape).
+    [[nodiscard]] std::uint32_t shape_count() const noexcept;
     [[nodiscard]] RouteStreamerStats stats() const;
     // The editor's changes to the loaded tiles (a tile read later reads the
     // route's live content, RouteContent::set_live_tile). A move alone moves

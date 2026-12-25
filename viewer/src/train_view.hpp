@@ -305,8 +305,10 @@ public:
     // Whether something else keeps a shape the trains no longer need (the
     // route's, for a static car in the world): left in the library then.
     void set_shape_keeper(std::function<bool(const std::string&)> keeper) { shape_keeper_ = std::move(keeper); }
-    // Every diesel exhaust of every train this frame (SmokeView).
-    void collect_exhausts(std::vector<ExhaustSource>& out) const;
+    // The diesel exhausts of the trains this frame (SmokeView) and their
+    // smouldering wooden shoes: those of the cars drawn, within
+    // `draw_distance` of `eye` along the ground (0: every one).
+    void collect_exhausts(std::vector<ExhaustSource>& out, const glm::vec3& eye, float draw_distance) const;
     // The lying snow blown up from under the bogies of running cars
     // (openRTS): `cover` the snow lying (0..1), `level` 1 little, 2 normal;
     // cars beyond `reach` metres from `eye` none (the frame rate).
@@ -320,7 +322,7 @@ public:
     [[nodiscard]] std::optional<simulation::TrackTraveller> ahead() const;
     [[nodiscard]] glm::vec3 head_position() const;
     // RTS's config.ini (engineer.Height, engineer.velocity, ...): it is not in the VFS.
-    void set_rts_config(std::string text) { rts_config_ = std::move(text); }
+    void set_rts_config(std::string text);
     // The installation (MODS_OPENRTS, openrts.ini): the car menu keeps a
     // car type's distributor in a mod there.
     void set_install_root(std::filesystem::path root) { install_root_ = std::move(root); }
@@ -2098,6 +2100,10 @@ private:
     void pass_to_next_car(std::size_t door);
     bool engineer_configured_ = false;
     std::string rts_config_; // RTS's config.ini text (set_rts_config)
+    // Its numbers asked for every frame, read from it once.
+    float rts_key_delay_ = 0.6f;      // KeyDelay, s
+    float rts_lamp_limit_ = 64.0f;    // Shader.NumLightsInt
+    float rts_engineer_mass_ = 90.0f; // engineer.Mass, kg
     std::filesystem::path install_root_; // set_install_root
     // openRTS's stock rules in Luau (TRAINS/OPENRTS/STOCK), read once.
     mutable std::shared_ptr<simulation::StockRules> stock_rules_;
@@ -2149,6 +2155,11 @@ private:
     // the ground among them, 0x4322F0): read from each shape's .sd once.
     std::unordered_map<std::string, std::shared_ptr<const std::vector<formats::WalkBox>>> walk_boxes_; // by shape path
     std::vector<PlacedBoxes> walk_boxes_near_;
+    // The library's models of the objects gather_walk_world goes over, each
+    // shape's looked up once a call (StreamedInstance::shape): an object's own
+    // lookup hashes its path, thousands of them every frame on his feet.
+    std::vector<renderer::RenderModel*> walk_models_;
+    std::vector<char> walk_models_known_;
     // On a car's outside (Engineer::Mode::on_car): that car, by its key.
     std::optional<std::uint32_t> outside_car_;
     double accumulator_{};

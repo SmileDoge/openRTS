@@ -343,6 +343,34 @@ void test_layers_and_references(const fs::path& root) {
     // Shadowed edit: a change under an override is not reported.
     write_file(root / "ROUTES" / "Demo" / "SHAPES" / "tower.s", "tower edited under the patch");
     check(vfs.rescan_all().empty(), "edits hidden by a higher layer are not reported");
+
+    // Nothing new on the disk: the index is not made again.
+    const auto generation = vfs.generation();
+    check(vfs.rescan_all().empty() && vfs.generation() == generation, "a rescan that finds nothing new keeps the index");
+    fs::remove(root / "ROUTES" / "Demo" / "SHAPES" / "new.s");
+    check(vfs.rescan_all().size() == 1 && vfs.generation() > generation, "a removed file is found after it");
+}
+
+// A folder's names as its scan makes them: letters of any kind, a file after
+// a sub-folder's, a mount point before them.
+void test_scanned_names(const fs::path& work) {
+    write_file(work / u8"Звук" / u8"Гудок.WAV", "horn");
+    write_file(work / u8"Звук" / "Bell.wav", "bell");
+    write_file(work / u8"Звук" / "Inner" / "Deep.wav", "deep");
+    write_file(work / u8"Звук" / "zz.wav", "last");
+    write_file(work / "Top.txt", "top");
+    openrts::core::Vfs vfs;
+    vfs.mount_directory(work, {.mount_point = vp("SOUND/Own")});
+    vfs.build_index();
+    check(read_text(vfs, "sound/OWN/звук/ГУДОК.wav") == "horn" && read_text(vfs, "SOUND/Own/Звук/bell.WAV") == "bell",
+          "files of a folder with a Russian name");
+    check(read_text(vfs, "SOUND/Own/Звук/inner/deep.wav") == "deep" && read_text(vfs, "SOUND/Own/Звук/ZZ.wav") == "last",
+          "files of a sub-folder and after it");
+    check(read_text(vfs, "SOUND/OWN/top.TXT") == "top" && vfs.stats().files == 5, "a file of the root itself");
+    const auto listed = vfs.list(vp("sound/own/ЗВУК"));
+    check(listed.size() == 4 && listed.front().path.str() == "SOUND/Own/Звук/Bell.wav", "names listed as spelled");
+    const auto origin = vfs.origin(vp("SOUND/Own/Звук/гудок.wav"));
+    check(origin && fs::equivalent(origin->location, work / u8"Звук" / u8"Гудок.WAV"), "where a file is");
 }
 
 template <typename Predicate>
@@ -500,6 +528,7 @@ int main() {
     build_installation(work / "install");
     test_layers_and_references(work / "install");
     test_watching(work / "install");
+    test_scanned_names(work / "names");
     test_path_mounts(work / "paths");
     test_route_mods(work / "route_mods");
     test_route_list(work / "route_list");

@@ -262,7 +262,8 @@ public:
     [[nodiscard]] TrainSignalSettings train_settings(std::uint64_t train) const;
     // Debug/test: run every head every step instead of only changed ones.
     void set_full_evaluation(bool on) noexcept { full_evaluation_ = on; }
-    // block_state / route_set of a head right now (debug panel).
+    // block_state / route_set of a head right now (debug panel). They walk the
+    // track with the step's own notes: one thread at a time, as update().
     [[nodiscard]] int block_state(std::uint32_t head, int mask = 0) const;
     [[nodiscard]] int route_set(std::uint32_t head, int mask = 0) const;
     // Locals of a head's script (shared by every head of that type).

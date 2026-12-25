@@ -1,12 +1,17 @@
 #include <openrts/renderer/model_assets.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <exception>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <openrts/assets/model_loader.hpp>
@@ -24,6 +29,122 @@
 
 namespace openrts::renderer {
 namespace {
+
+// The images decoded lately, one for all the loading threads. A route's
+// models use the same textures over and over, and each model read and
+// decoded its own: 2895 images, 9 GB of texels, out of 747 files for the nine
+// tiles around a station of Novokuznetsk (2026-12-25). A model now takes the
+// image another one still holds (waiting to be made), else one of the last
+// `kept_limit` bytes of them; no two threads decode one file at once.
+class RecentImages {
+public:
+    using Image = std::shared_ptr<const formats::AceDecodeResult>;
+
+    [[nodiscard]] Image get(const core::Vfs& vfs, const core::VirtualPath& path) {
+        const auto key = key_of(vfs, path);
+        std::vector<Image> gone; // freed after the lock
+        std::unique_lock lock(mutex_);
+        for (;;) {
+            const auto it = entries_.find(key);
+            if (it == entries_.end()) break;
+            if (auto image = it->second.image.lock()) {
+                keep(it->second, image, gone);
+                return image;
+            }
+            if (!it->second.decoding) break;
+            decoded_.wait(lock);
+        }
+        entries_[key].decoding = true;
+        lock.unlock();
+        Image image;
+        try {
+            image = std::make_shared<const formats::AceDecodeResult>(assets::load_texture_image(vfs, path));
+        } catch (...) {
+            lock.lock();
+            entries_.erase(key);
+            decoded_.notify_all();
+            throw;
+        }
+        lock.lock();
+        auto& entry = entries_[key];
+        entry.decoding = false;
+        entry.image = image;
+        keep(entry, image, gone);
+        decoded_.notify_all();
+        return image;
+    }
+
+    void let_go_idle() {
+        if (kept_bytes_.load(std::memory_order_relaxed) == 0) return;
+        std::vector<Image> gone;
+        {
+            const std::unique_lock lock(mutex_, std::try_to_lock);
+            if (!lock || std::chrono::steady_clock::now() - asked_ < idle) return;
+            for (auto& [_, entry] : entries_)
+                if (entry.kept) gone.push_back(std::move(entry.kept));
+            kept_bytes_ = 0;
+            std::erase_if(entries_, [](const auto& each) { return !each.second.decoding && each.second.image.expired(); });
+        }
+        // Not in the frame: giving back 128 MB takes milliseconds.
+        freeing_ = std::async(std::launch::async, [gone = std::move(gone)]() mutable { gone.clear(); });
+    }
+
+private:
+    static constexpr std::size_t kept_limit = std::size_t{128} << 20;
+    static constexpr std::chrono::seconds idle{3};
+
+    struct Entry {
+        std::weak_ptr<const formats::AceDecodeResult> image; // while anyone holds it
+        Image kept;
+        std::size_t bytes = 0;
+        std::uint64_t asked = 0; // the turn it was asked for last
+        bool decoding = false;
+    };
+
+    // The file really read, in this state of the files (as dynamic_track_piece's).
+    [[nodiscard]] static std::string key_of(const core::Vfs& vfs, const core::VirtualPath& path) {
+        std::string key = std::to_string(vfs.generation()) + "|" + path.key();
+        if (const auto origin = vfs.origin(assets::locate(vfs, path)))
+            key += "|" + core::path_text(origin->location) + "|" + origin->member;
+        return key;
+    }
+
+    void keep(Entry& entry, const Image& image, std::vector<Image>& gone) {
+        asked_ = std::chrono::steady_clock::now();
+        entry.asked = ++turn_;
+        if (entry.kept) return;
+        entry.kept = image;
+        entry.bytes = 0;
+        if (image->image) {
+            entry.bytes = image->image->pixels.size();
+            for (const auto* levels : {&image->image->mips, &image->image->bc1, &image->image->blocks})
+                for (const auto& level : *levels) entry.bytes += level.size();
+        }
+        kept_bytes_ += entry.bytes;
+        // Over the limit: the ones asked for longest ago let go.
+        while (kept_bytes_ > kept_limit) {
+            Entry* oldest = nullptr;
+            for (auto& [_, each] : entries_)
+                if (each.kept && &each != &entry && (!oldest || each.asked < oldest->asked)) oldest = &each;
+            if (!oldest) break;
+            kept_bytes_ -= oldest->bytes;
+            gone.push_back(std::move(oldest->kept));
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable decoded_;
+    std::unordered_map<std::string, Entry> entries_;
+    std::atomic<std::size_t> kept_bytes_{0};
+    std::uint64_t turn_ = 0;
+    std::chrono::steady_clock::time_point asked_{};
+    std::future<void> freeing_;
+};
+
+RecentImages& recent_images() {
+    static RecentImages images;
+    return images;
+}
 
 // One image: the first of `candidates` that exists, with the alternative
 // folders (`folders`) tried first inside each candidate's folder; decoded
@@ -61,11 +182,12 @@ namespace {
     }
     if (!decoded) {
         // openRTS's texture (assets/texture.hpp): built, or imported from the file.
-        decoded = std::make_shared<formats::AceDecodeResult>(assets::load_texture_image(vfs, *texture.source_path));
+        decoded = cache ? std::make_shared<const formats::AceDecodeResult>(assets::load_texture_image(vfs, *texture.source_path))
+                        : recent_images().get(vfs, *texture.source_path);
         if (cache) cache->emplace(texture.source_path->key(), decoded);
     }
     if (decoded->ok()) {
-        texture.image = *decoded->image;
+        texture.image = std::shared_ptr<const formats::AceRgbaImage>(decoded, &*decoded->image);
     } else {
         texture.error = decoded->error;
     }
@@ -134,7 +256,7 @@ namespace {
     result.model = procedural_model(box.model, "car_box");
     StreamedTextureAsset texture{.image_name = "openrts-car-box"};
     texture.source_path = core::VirtualPath::parse("TRAINS/TRAINSET/openrts-car-box.ace");
-    texture.image = std::move(box.image);
+    texture.image = std::make_shared<const formats::AceRgbaImage>(std::move(box.image));
     result.textures.push_back(std::move(texture));
     return result;
 }
@@ -166,6 +288,14 @@ namespace {
 }
 
 } // namespace
+
+void let_go_recent_images() noexcept {
+    try {
+        recent_images().let_go_idle();
+    } catch (...) {
+        // No thread to free them on: freed here.
+    }
+}
 
 core::VirtualPath shape_override_path(const core::VirtualPath& shape) {
     return core::VirtualPath::parse(shape.str() + ".openrts").value_or(shape);

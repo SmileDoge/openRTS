@@ -86,10 +86,11 @@ plus the set of directories for listings.
 - **Lookup** is one hash-table probe, independent of the number of archives.
 - **Listing** a folder (`ROUTES/X/WORLD/`, `TRAINS/TRAINSET/`) comes from the
   same table and merges all sources.
-- **Size:** about 160 000 files in the current installation. At roughly
-  100 bytes per entry that is about 16 MB, built in well under a second from
-  ZIP directories. Folder scanning dominates the start-up time; it can be
-  cached and rebuilt when a source's modification time changes.
+- **Size:** 236 000 files in the current installation take 76 MB and half a
+  second of one processor (2026-12-25). A source keeps its files' paths side
+  by side in blocks, and every table points into them; as strings of their
+  own they took 186 MB and 1.3 s. Folder scanning can still be cached and
+  rebuilt when a source's modification time changes.
 - **Conflicts** (the same path from several sources) are recorded, so a tool
   can show which mod replaced what.
 - **Snapshots.** The index is immutable once built. A change builds a new
@@ -292,9 +293,14 @@ so the index never trusts them alone.
   difference gives the changed paths, and a new index generation is
   published. Missed events therefore turn into a rescan, never into a stale
   index.
-- **Safety net:** a slow background reconciliation (default every few
+- **Safety net:** a slow background reconciliation (default every three
   minutes, only while hot reload is on) does the same comparison for all
   folder sources, and a stat check for archives.
+- **Nothing new:** when no source differs from what is known, nothing is
+  published: the generation, and all that is kept by it (decoded pictures,
+  the list of materials, a route's tiles), stays. Until 2026-12-25 each
+  reconciliation made the whole index again: 1.3 s of a processor and 240 MB
+  more memory every three minutes; the walk alone takes 0.16 s.
 - **Half-written archives:** a replaced archive is opened only once its size
   and modification time stay stable through the debounce. If its central
   directory does not parse, the old mount stays and the error is logged.

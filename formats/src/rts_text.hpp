@@ -38,9 +38,12 @@ struct TextRange {
     const auto size = text.size();
     if (keyword.size() + 1 > size) return std::nullopt;
     const auto search_end = (std::min)(within.end, size);
-    for (std::size_t i = within.begin; i < search_end && i + keyword.size() < size; ++i) {
+    // The letters first, by the library's search, then whether they stand as
+    // a keyword: an engine's 200 KB are asked for some two hundred of them, a
+    // character at a time 4 ms a car, in the frame its train appears.
+    const auto reach = text.substr(0, search_end + keyword.size()); // as far as one may begin
+    for (std::size_t i = reach.find(keyword, within.begin); i < search_end && i + keyword.size() < size; i = reach.find(keyword, i + 1)) {
         if (i > 0 && !rts_space(text[i - 1])) continue;
-        if (text.compare(i, keyword.size(), keyword) != 0) continue;
         auto j = i + keyword.size();
         while (j < size && rts_space(text[j])) ++j;
         if (j >= size || text[j] != '(') continue;

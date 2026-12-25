@@ -346,6 +346,16 @@ if(OPENRTS_BUILD_VIEWER)
             "${imgui_SOURCE_DIR}/imgui_tables.cpp"
             "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
             "${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp")
+        # Its GLFW side sets the window's mouse passthrough every frame
+        # (ui/src/imgui_glfw_calls.hpp).
+        set(openrts_imgui_glfw_calls "${CMAKE_CURRENT_SOURCE_DIR}/ui/src/imgui_glfw_calls.hpp")
+        if(MSVC)
+            set(openrts_imgui_glfw_calls "/FI${openrts_imgui_glfw_calls}")
+        else()
+            set(openrts_imgui_glfw_calls "-include;${openrts_imgui_glfw_calls}")
+        endif()
+        set_source_files_properties("${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp"
+            PROPERTIES COMPILE_OPTIONS "${openrts_imgui_glfw_calls}")
         target_compile_features(openrts_imgui PUBLIC cxx_std_20)
         target_include_directories(openrts_imgui SYSTEM PUBLIC
             "${imgui_SOURCE_DIR}"
