@@ -122,7 +122,7 @@ map with no factor anywhere takes 1; without a map nothing glows.
 | `alpha_cutoff` | 0..1 | a cut-out's alpha a texel is kept over (below) |
 | `shadow_mode` | `"auto"`, `"opaque"`, `"mask"`, `"transmission"`, `"none"` | how it casts the shadows by rays (below) |
 | `shadow_transmission` | [r, g, b], 0..1 | `transmission`'s light let by (0.8 grey by default) |
-| `alpha_mode` | `"opaque"`, `"mask"`, `"blend"` | the ray shadows' only so far (a warning says so) |
+| `alpha_mode` | `"opaque"`, `"mask"`, `"blend"` | solid, cut out or see-through (below); without it as RTS's data has it |
 | `double_sided`, `wet` | | read, not applied yet (a warning says so) |
 
 Files are relative to the material file's folder (no absolute paths, no
@@ -429,6 +429,34 @@ texture is drawn), under them `MATERIALS/grass.material.json5`.
 - Not read for the ground: `base_color`, `emissive`, `height`, `snow`.
 - Read once, when the texture is first drawn (no hot reload).
 
+## Solid, cut out or see-through: `alpha_mode` (2026-12-25)
+
+What the alpha of a part's texture does is RTS's shader and alpha test
+mode: `BlendATexDiff` with its alpha test cut out, without it blended,
+every other shader solid, its alpha not read. A material says otherwise:
+
+```json5
+// fence.ace -> fence.material.json5: a solid shape whose texture has holes
+{ format: "openrts-material/1", alpha_mode: "mask" }
+```
+
+- `opaque`: solid, its alpha not read;
+- `mask`: a texel drawn whole where its alpha is over `alpha_cutoff` (0.3,
+  RTS's own, without one), else not at all. Antialiased as RTS's cut-outs;
+- `blend`: laid over what is behind it by its alpha, after everything
+  solid, the farthest first. Such a part takes no relief (`height`) and no
+  occlusion; two of them crossing each other are sorted whole, by their
+  middles. For glass and dirt on it, not for a fence.
+- Its depth and shadows follow: `opaque` and `mask` write depth even where
+  the shape says not to (`z_buf_mode` 3); `blend` writes it as the shape
+  says, its nearly opaque part (0.9) in the depth passes and the shadows.
+- What lights it stays the shape's: a `Tex` or `BlendATex` part is unlit
+  as before.
+- `alpha_mode` goes in a texture's file, or in a shape's for some parts.
+- RTS's renderer does not read it: there the part stays as the shape has it.
+- A glTF model's `alphaMode` and `alphaCutoff` come the same way; until
+  2026-12-25 its `MASK` parts were drawn solid.
+
 ## Cut-outs and the shadows by rays
 
 One cut-off a surface for its drawing, its depth (the depth pre-pass and the
@@ -441,7 +469,8 @@ with its alpha over it, as RTS's alpha test (`GL_GREATER`): alpha 0.3 is cut,
 - A blended one written to depth (`BlendATexDiff` without its alpha test,
   drawn see-through): 0.9 for its depth and its ray shadows, its nearly
   opaque part (a car's body round its glass).
-- `alpha_cutoff` in a material: that instead.
+- `alpha_cutoff` in a material: that instead. A part made a cut-out or
+  see-through by `alpha_mode`: 0.3 and 0.9 as RTS's own.
 
 How a surface casts the shadows by rays, `shadow_mode`:
 
@@ -490,7 +519,7 @@ less than 5 % of what is cut away is left as it is.
 
 ## Not yet
 
-- `alpha_mode` for the drawing, `double_sided` (the pipelines are RTS's).
+- `double_sided` (the pipelines are RTS's).
 - Wetness (`wet`): the rain's darkening and gloss.
 - DDS maps (an ACE of openRTS's block formats is read, `docs/reverse/ace.md`).
 - Materials of transfers and forests; the ground's height and snow maps.

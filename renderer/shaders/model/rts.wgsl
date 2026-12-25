@@ -154,8 +154,9 @@ fn fs_main(input: VertexOut) -> @location(0) vec4<f32> {
 
     // Fixed-function alpha test of RTS: GL_GREATER 0.3 (draw.extent.w: a
     // material's alpha_cutoff instead); with MSAA its edge as coverage.
+    // Its alpha_mode (bit 17: not a cut-out by it) is the other path's.
     if (alpha_test) {
-        let cutoff = draw.extent.w;
+        let cutoff = select(draw.extent.w, 0.3, (draw.layer_data.w & 0x20000u) != 0u);
         if (alpha_to_coverage) {
             color.w = coverage_alpha(color.w, cutoff, alpha_width, alpha_mip);
             if (color.w <= 0.0) {

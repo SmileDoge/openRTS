@@ -111,7 +111,7 @@ struct MaterialPatch {
     // `layers` replaces the ones below as a whole.
     std::optional<MaterialMap> mask;
     std::optional<std::vector<MaskLayer>> layers;
-    std::optional<AlphaMode> alpha_mode;  // the ray shadows' (shadow_caster); the drawing's not applied yet
+    std::optional<AlphaMode> alpha_mode;  // how its alpha is drawn (drawn_alpha), its depth, the ray shadows
     std::optional<float> alpha_cutoff;    // a cut-out's alpha a texel passes over (the drawing, its depth, the rays)
     std::optional<ShadowMode> shadow_mode;
     std::optional<std::array<float, 3>> shadow_transmission; // transmission's light let by, 0..1 each
@@ -171,6 +171,21 @@ struct Material {
 // 1 (and RTS's specular factor 1: the map says how the surface shines); an
 // emissive map with no factor set anywhere takes 1.
 [[nodiscard]] Material resolve_material(const Material& rts, std::span<const MaterialPatch> layers);
+
+// How the experimental renderer draws a primitive's alpha, its depth and its
+// shadows: `rts` (its data's own: the blend shaders cut out or blended, the
+// rest solid; whether it writes depth), or as its material's alpha_mode has
+// it: opaque solid, its texture's alpha not read; mask cut out at its cut-off
+// (alpha_cutoff, RTS's 0.3 without one); blend over what is behind it. Solid
+// and cut out it writes depth, whatever the shape says; blended, as the shape
+// says. RTS's own renderer keeps `rts`.
+struct DrawnAlpha {
+    bool alpha_test = false;
+    bool blend = false;
+    bool depth_write = true;
+    bool operator==(const DrawnAlpha&) const = default;
+};
+[[nodiscard]] DrawnAlpha drawn_alpha(const Material* own, const DrawnAlpha& rts) noexcept;
 
 // How a primitive casts the shadows by rays. RTS's surfaces (no alpha_mode,
 // shadow_mode auto): an alpha-tested one a mask over RTS's reference (its

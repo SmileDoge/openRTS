@@ -597,6 +597,11 @@ struct PipelineKey {
     }
 };
 constexpr std::size_t pipeline_variant_count = 8;
+
+// Bit 17 of a draw's layer_data w: RTS cuts it out, its material's alpha_mode
+// draws it another way. The RTS path cuts it at RTS's 0.3 (model/rts.wgsl), the
+// uniform's cut-off (extent.w) being the alpha_mode's.
+constexpr std::uint32_t rts_cutout_draw_bit = 1u << 17;
 constexpr std::size_t shading_path_count = 2;
 
 [[nodiscard]] std::size_t path_index(const ShadingPath path) noexcept {
@@ -1251,6 +1256,9 @@ struct RenderModel::Impl {
         std::uint8_t ray_cutoff = 229;
         std::uint32_t ray_tint = 0xFFFFFFu; // a transmission's RGB, 8 bits each
         float alpha_cutoff = 0.0f;
+        // How the experimental path and the depth passes draw its alpha: as
+        // RTS's data has it, or its material's alpha_mode.
+        formats::DrawnAlpha alpha;
         WGPUTextureView orm_view = nullptr;
         WGPUTextureView normal_view = nullptr;
         WGPUTextureView emissive_view = nullptr;
@@ -2386,11 +2394,11 @@ void mark_labels(const assets::Model& model, std::vector<Draw>& draws, const std
     };
     std::vector<std::size_t> candidates;
     for (std::size_t i = 0; i < draws.size(); ++i)
-        if ((draws[i].material.flags & rts::primitive_translucent) && draws[i].extent >= 0.25f) candidates.push_back(i);
+        if (draws[i].alpha.blend && draws[i].extent >= 0.25f) candidates.push_back(i);
     if (candidates.empty()) return;
     std::vector<Triangle> opaque;
     for (const auto& draw : draws)
-        if (!(draw.material.flags & rts::primitive_translucent)) triangles(draw, opaque);
+        if (!draw.alpha.blend) triangles(draw, opaque);
     if (opaque.empty()) return;
     constexpr float reach = 0.03f; // lies_on_surface's segment each way
     const std::uint8_t opaque_alpha = formats::cutoff_byte(rain_glass_opaque_alpha);
@@ -2543,30 +2551,31 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
         // Its cut-off and how it casts the ray shadows (formats::shadow_caster):
         // RTS's, or openRTS's material's.
         const auto fixed = rts::apply_material(draw.material);
-        const bool blend_shader =
-            draw.material.shader == rts::NamedShader::blend_a_tex || draw.material.shader == rts::NamedShader::blend_a_tex_diff;
         const formats::Material* own_material =
             range.material < asset.materials.size() && !asset.materials[range.material].layers.empty()
             ? &asset.materials[range.material].material
             : nullptr;
-        // A blended one (BlendATexDiff) without its alpha test: the depth
-        // passes cut it out at a nearly opaque alpha (depth.wgsl).
-        const bool blended_cut = blend_shader && !draw.material.alpha_test_mode && !fixed.alpha_test;
+        // Its material's alpha_mode, on the experimental path only. A blended
+        // one: the depth passes cut it out at a nearly opaque alpha
+        // (depth.wgsl).
+        draw.alpha = formats::drawn_alpha(full ? own_material : nullptr,
+                                          {.alpha_test = fixed.alpha_test, .blend = fixed.blend, .depth_write = draw.material.depth_write});
+        const bool cuts = draw.alpha.alpha_test || draw.alpha.blend;
         const auto texels_from = std::chrono::steady_clock::now();
         std::uint8_t max_alpha = 255;
-        if (draw.image < asset.textures.size() && asset.textures[draw.image].image && (fixed.alpha_test || blended_cut)) {
+        if (draw.image < asset.textures.size() && asset.textures[draw.image].image && cuts) {
             const auto& pixels = asset.textures[draw.image].image->pixels;
             max_alpha = 0;
             for (std::size_t p = 3; p < pixels.size() && max_alpha < 255; p += 4) max_alpha = (std::max)(max_alpha, pixels[p]);
         }
-        const auto caster = formats::shadow_caster(own_material, fixed.alpha_test, blended_cut, max_alpha);
+        const auto caster = formats::shadow_caster(own_material, draw.alpha.alpha_test, draw.alpha.blend, max_alpha);
         draw.ray_kind = caster.kind;
         {
             const auto byte = [](const float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
             draw.ray_tint = byte(caster.transmission[0]) | (byte(caster.transmission[1]) << 8) | (byte(caster.transmission[2]) << 16);
         }
         draw.ray_cutoff = formats::cutoff_byte(caster.cutoff);
-        draw.alpha_cutoff = fixed.alpha_test || blended_cut || (blend_shader && draw.material.alpha_test_mode) ? caster.cutoff : 0.0f;
+        draw.alpha_cutoff = cuts ? caster.cutoff : 0.0f;
         // How much of it is opaque (the ray scene's cut-outs, build_ray_scene).
         if (draw.image < asset.textures.size() && asset.textures[draw.image].image && asset.textures[draw.image].image->width > 0) {
             const auto& image = *asset.textures[draw.image].image;
@@ -2655,7 +2664,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             // A cut-out (not all opaque): the rays read its alpha.
             if (draw.ray_kind == formats::ShadowCaster::Kind::mask && draw.opaque_all_over) draw.ray_kind = formats::ShadowCaster::Kind::solid;
             const bool transmits = draw.ray_kind == formats::ShadowCaster::Kind::transmission;
-            if (ray_data && (draw.material.depth_write || transmits)
+            if (ray_data && (draw.alpha.depth_write || transmits)
                 && (draw.ray_kind == formats::ShadowCaster::Kind::mask || transmits) && asset.textures[draw.image].source_path) {
                 const auto& key = asset.textures[draw.image].source_path->key();
                 auto& rays = detail::RayScene::get();
@@ -2674,7 +2683,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
                         const double n = static_cast<double>(image.pixels.size() / 4);
                         std::printf("ray cut-out %s kind %d shader %d alpha_test %d blend %d cutoff %d share %.2f texels >0.3 %.2f >=0.9 %.2f some %.2f partial %.2f kept inside %.2f lit as solid %d\n",
                                     asset.textures[draw.image].source_path->key().c_str(), static_cast<int>(draw.ray_kind), static_cast<int>(draw.material.shader),
-                                    fixed.alpha_test ? 1 : 0, fixed.blend ? 1 : 0, draw.ray_cutoff, draw.opaque_share, over03 / n, over09 / n,
+                                    draw.alpha.alpha_test ? 1 : 0, draw.alpha.blend ? 1 : 0, draw.ray_cutoff, draw.opaque_share, over03 / n, over09 / n,
                                     some / n, partial / n, draw.kept_inside, draw.lit_as_solid ? 1 : 0);
                     }
                     // Every corner's UV, in the index order (3 a triangle).
@@ -2821,12 +2830,13 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
                 drawn_image = map.image && map.image->image && map.image->image->width > 0 ? &*map.image->image : nullptr;
             }
         }
+        if (fixed.alpha_test && !draw.alpha.alpha_test) draw.layer_data[3] |= rts_cutout_draw_bit;
         // Thin wires (renderer/thin_wires.hpp): its vertices' colours carry
         // their axes, the shaders widen them to a pixel at least.
         // Only an opaque material's (not glass, not a cut-out): the
         // experimental path draws them blended (ModelRenderer::prepare).
         if (const auto at = static_cast<std::size_t>(&range - model.draws.data()); at < gpu.thin_wire_draws.size() && gpu.thin_wire_draws[at]
-            && draw.material.shader != rts::NamedShader::blend_a_tex && draw.material.shader != rts::NamedShader::blend_a_tex_diff)
+            && !cuts && draw.material.shader != rts::NamedShader::blend_a_tex && draw.material.shader != rts::NamedShader::blend_a_tex_diff)
             draw.layer_data[3] |= thin_wire_draw_bit;
         gpu.draws.push_back(draw);
         views.push_back(*view);
@@ -3805,15 +3815,13 @@ void ModelRenderer::prepare() {
             for (const auto index : queued.model->draws_at(queued.level)) {
                 const auto& draw = queued.model->draws[index];
                 if (impl_->hides(queued, draw)) continue;
-                const auto& material = draw.material;
-                const bool blend_shader = material.shader == rts::NamedShader::blend_a_tex || material.shader == rts::NamedShader::blend_a_tex_diff;
-                if (!material.depth_write) continue;
+                if (!draw.alpha.depth_write) continue;
                 // A blended primitive too, cut out where it is nearly opaque: a
                 // body drawn blended (the ВЛ60ПК's) hid what was behind it from
                 // the light shafts, the occlusion and the shadows (testers
                 // 2026-11-25: the footbridge's shafts showed on its side);
                 // glass stays out by its alpha.
-                const bool alpha_test = blend_shader;
+                const bool alpha_test = draw.alpha.alpha_test || draw.alpha.blend;
                 const auto binding = draw.binding;
                 // By primitive, binding, alpha test and whether only the shadows take it.
                 const auto fresh = static_cast<std::uint32_t>(batches.size());
@@ -3957,31 +3965,27 @@ void ModelRenderer::prepare() {
                 for (const auto index : submitted.model->draws_at(submitted.level)) {
                     const auto& draw = submitted.model->draws[index];
                     if (impl_->hides(submitted, draw)) continue;
-                    const auto& material = draw.material;
-                    const bool blend_shader = material.shader == rts::NamedShader::blend_a_tex
-                        || material.shader == rts::NamedShader::blend_a_tex_diff;
-                    const bool blended = blend_shader && !material.alpha_test_mode;
-                    if (blended) {
+                    if (draw.alpha.blend) {
                         if (masked_pass) continue;
                         const auto center = glm::vec3{submitted.transform * glm::vec4{draw.center, 1.0f}};
                         const auto delta = center - impl_->frame.camera_position;
                         translucent.push_back({instance, &draw, glm::dot(delta, delta)});
                         continue;
                     }
-                    const bool masked = blend_shader && material.alpha_test_mode;
+                    const bool masked = draw.alpha.alpha_test;
                     if (masked != masked_pass) continue;
-                    if (widen && !blend_shader && (draw.layer_data[3] & thin_wire_draw_bit) != 0u) {
+                    if (widen && (draw.layer_data[3] & thin_wire_draw_bit) != 0u) {
                         wires.push_back({instance, &draw, 0.0f});
                         continue;
                     }
-                    emit(instance, draw, {.blend = false, .depth_write = material.depth_write, .alpha_test = masked},
+                    emit(instance, draw, {.blend = false, .depth_write = draw.alpha.depth_write, .alpha_test = masked},
                          masked ? 1 : 0);
                 }
             }
         }
         for (const auto& item : wires) {
             emit(item.instance, *item.draw,
-                 {.blend = true, .depth_write = item.draw->material.depth_write, .alpha_test = false, .thin_wire = true}, 2);
+                 {.blend = true, .depth_write = item.draw->alpha.depth_write, .alpha_test = false, .thin_wire = true}, 2);
         }
         std::stable_sort(translucent.begin(), translucent.end(),
                          [](const auto& a, const auto& b) { return a.distance2 > b.distance2; });
@@ -3990,7 +3994,7 @@ void ModelRenderer::prepare() {
             // translucent pass: MSTS content counts on it, and without it
             // anything drawn later (track lines, a misordered pane) shows
             // through the glass.
-            emit(item.instance, *item.draw, {.blend = true, .depth_write = item.draw->material.depth_write, .alpha_test = false}, 2);
+            emit(item.instance, *item.draw, {.blend = true, .depth_write = item.draw->alpha.depth_write, .alpha_test = false}, 2);
         }
         // The cab last (RTS pass 3): its opaque and alpha-tested primitives,
         // then the blended ones, each in the shape's order (as the RTS path
@@ -4002,12 +4006,8 @@ void ModelRenderer::prepare() {
                 for (const auto index : submitted.model->draws_at(submitted.level)) {
                     const auto& draw = submitted.model->draws[index];
                     if (impl_->hides(submitted, draw)) continue;
-                    const auto& material = draw.material;
-                    const bool blend_shader = material.shader == rts::NamedShader::blend_a_tex
-                        || material.shader == rts::NamedShader::blend_a_tex_diff;
-                    const bool blended = blend_shader && !material.alpha_test_mode;
-                    if (blended != blended_part) continue;
-                    emit(instance, draw, {.blend = blended, .depth_write = material.depth_write, .alpha_test = blend_shader && material.alpha_test_mode},
+                    if (draw.alpha.blend != blended_part) continue;
+                    emit(instance, draw, {.blend = draw.alpha.blend, .depth_write = draw.alpha.depth_write, .alpha_test = draw.alpha.alpha_test},
                          rts::last_pass);
                 }
             }
@@ -4277,9 +4277,6 @@ void ModelRenderer::prepare() {
 bool ModelRenderer::in_rays(const RenderModel::Impl& model, const std::size_t index) {
     using Kind = formats::ShadowCaster::Kind;
     const auto& draw = model.draws[index];
-    const auto fixed = rts::apply_material(draw.material);
-    const bool blend_shader =
-        draw.material.shader == rts::NamedShader::blend_a_tex || draw.material.shader == rts::NamedShader::blend_a_tex_diff;
     // A mask without its own (the masks' array or the UVs' buffer full)
     // nearly all opaque counts as solid (a body with a mask for its rails
     // and ladders, a wheel's disc: their shadows were rings, testers
@@ -4288,7 +4285,7 @@ bool ModelRenderer::in_rays(const RenderModel::Impl& model, const std::size_t in
     // A transmission (glass) only with its own layer; drawn without
     // depth too.
     if (draw.ray_kind == Kind::transmission) return draw.ray_mask >= 0 && draw.range.index_count >= 3;
-    return draw.material.depth_write && (!fixed.blend || blend_shader) && casts && draw.range.index_count >= 3;
+    return draw.alpha.depth_write && casts && draw.range.index_count >= 3;
 }
 
 void ModelRenderer::build_ray_scene() {

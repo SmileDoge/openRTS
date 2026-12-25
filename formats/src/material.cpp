@@ -132,6 +132,16 @@ Material resolve_material(const Material& rts, const std::span<const MaterialPat
     return m;
 }
 
+DrawnAlpha drawn_alpha(const Material* own, const DrawnAlpha& rts) noexcept {
+    if (!own || !own->alpha_mode) return rts;
+    switch (*own->alpha_mode) {
+    case AlphaMode::opaque: return {};
+    case AlphaMode::mask: return {.alpha_test = true};
+    case AlphaMode::blend: return {.blend = true, .depth_write = rts.depth_write};
+    }
+    return rts;
+}
+
 ShadowCaster shadow_caster(const Material* own, const bool alpha_test, const bool blended, const std::uint8_t max_alpha) {
     using Kind = ShadowCaster::Kind;
     ShadowCaster c;
@@ -437,10 +447,8 @@ public:
         } else if (key == "height_reference") {
             patch.height_reference = number(key, value, 0.0f, 1.0f);
         } else if (key == "alpha_mode") {
-            if (const auto text = word(key, value, {"opaque", "mask", "blend"})) {
+            if (const auto text = word(key, value, {"opaque", "mask", "blend"}))
                 patch.alpha_mode = *text == "opaque" ? AlphaMode::opaque : *text == "mask" ? AlphaMode::mask : AlphaMode::blend;
-                warn(value, "alpha_mode is applied to the ray shadows only so far (the drawing keeps RTS's)");
-            }
         } else if (key == "alpha_cutoff") {
             patch.alpha_cutoff = number(key, value, 0.0f, 1.0f);
         } else if (key == "shadow_mode") {

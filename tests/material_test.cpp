@@ -254,6 +254,35 @@ void material_checks() {
         own.alpha_mode = AlphaMode::mask;
         check(shadow_caster(&own, false, false, 100).kind == Kind::mask, "auto with alpha_mode mask: a mask");
 
+        // How the alpha is drawn: RTS's own, or the material's alpha_mode.
+        const DrawnAlpha solid{}, cutout{.alpha_test = true}, glass_alpha{.blend = true}, no_depth{.blend = true, .depth_write = false};
+        Material drawn;
+        for (const auto& rts : {solid, cutout, glass_alpha, no_depth, DrawnAlpha{.depth_write = false}}) {
+            check(drawn_alpha(nullptr, rts) == rts, "without a material: RTS's alpha");
+            drawn.alpha_mode.reset();
+            check(drawn_alpha(&drawn, rts) == rts, "a material without alpha_mode: RTS's alpha");
+            drawn.alpha_mode = AlphaMode::opaque;
+            check(drawn_alpha(&drawn, rts) == solid, "alpha_mode opaque: solid, its depth written");
+            drawn.alpha_mode = AlphaMode::mask;
+            check(drawn_alpha(&drawn, rts) == cutout, "alpha_mode mask: cut out, its depth written");
+            drawn.alpha_mode = AlphaMode::blend;
+            check(drawn_alpha(&drawn, rts) == DrawnAlpha{.blend = true, .depth_write = rts.depth_write}, "alpha_mode blend: blended, depth as the shape has it");
+        }
+        {
+            // Its cut-off and its ray shadow go by the alpha drawn.
+            drawn.alpha_mode = AlphaMode::mask;
+            const auto as = drawn_alpha(&drawn, solid);
+            check(shadow_caster(&drawn, as.alpha_test, as.blend, 255).cutoff == 0.3f, "a solid part cut out by alpha_mode: RTS's 0.3 without an alpha_cutoff");
+            drawn.alpha_mode = AlphaMode::blend;
+            const auto over = drawn_alpha(&drawn, cutout);
+            const auto cast = shadow_caster(&drawn, over.alpha_test, over.blend, 255);
+            check(cast.kind == Kind::mask && cast.cutoff == 0.9f, "a cut-out blended by alpha_mode: its nearly opaque part casts");
+        }
+        const auto alpha = parse_material("{ format: 'openrts-material/1', alpha_mode: 'blend' }", "x");
+        check(alpha.ok() && alpha.patch.alpha_mode == AlphaMode::blend && alpha.warnings.empty(), "alpha_mode read, no warning");
+        const auto wrong = parse_material("{ format: 'openrts-material/1', alpha_mode: 'glass' }", "x");
+        check(!wrong.patch.alpha_mode && wrong.warnings.size() == 1, "an unknown alpha_mode: a warning, RTS's alpha");
+
         const auto modes = parse_material("{ format: 'openrts-material/1', shadow_mode: 'none', alpha_cutoff: 0.4 }", "x");
         check(modes.ok() && modes.patch.shadow_mode == ShadowMode::none && modes.patch.alpha_cutoff == 0.4f && modes.warnings.empty(),
               "shadow_mode and alpha_cutoff read");
