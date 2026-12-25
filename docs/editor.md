@@ -419,7 +419,7 @@ xxHash in `core/hash.*`), `assets::Model` (`assets/model.*`), the
 forests, cargo, the car box; dyntrack bends a `Model`), the load order in
 `assets/model_loader.*` (`<file>.orc`, the user data's `cache/assets/`,
 the importer). The renderer, the cab, signals, crossings, cargo and the
-cars' rigs take `assets::Model`. The gate: `openrts.content.asset_model`
+cars' rigs take `assets::Model`. The gate: `openrts.content.asset_model_0` … `_3`
 compares all 11 206 `.s` of Kuban_RTS and GLOBAL with their former fields
 and round-trips them through `.orc` and the cache; render-check (rts, pbr)
 gives the same images as before (the scenes that change from run to run

@@ -1249,7 +1249,10 @@ openrts_configure_target(openrts_asset_model_test)
 target_link_libraries(openrts_asset_model_test PRIVATE openrts_assets openrts_formats openrts_core)
 add_test(NAME openrts.asset_model COMMAND openrts_asset_model_test)
 if(OPENRTS_TEST_ROOT)
-    add_test(NAME openrts.content.asset_model COMMAND openrts_asset_model_test "${OPENRTS_TEST_ROOT}")
+    # In four parts side by side: every shape and texture of the installation once.
+    foreach(part RANGE 3)
+        add_test(NAME openrts.content.asset_model_${part} COMMAND openrts_asset_model_test "${OPENRTS_TEST_ROOT}" ${part} 4)
+    endforeach()
 endif()
 
 # openRTS's own terrain tile and the height sampler (docs/editor.md 3.2).

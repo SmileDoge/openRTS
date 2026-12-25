@@ -413,7 +413,7 @@ xxHash в `core/hash.*`), `assets::Model` (`assets/model.*`), импортёр
 грузы, коробка вагона; dyntrack гнёт `Model`), порядок загрузки в
 `assets/model_loader.*` (`<файл>.orc`, `cache/assets/` в данных
 пользователя, импортёр). Рендерер, кабина, светофоры, переезды, грузы и
-скелеты вагонов берут `assets::Model`. Ворота: `openrts.content.asset_model`
+скелеты вагонов берут `assets::Model`. Ворота: `openrts.content.asset_model_0` … `_3`
 сверяет все 11 206 `.s` Kuban_RTS и GLOBAL с прежними полями и гоняет их
 через `.orc` и кэш; render-check (rts, pbr) даёт те же снимки, что и
 раньше (сцены, меняющиеся от запуска к запуску, менялись и до этого);
