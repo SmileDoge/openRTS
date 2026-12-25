@@ -1763,6 +1763,12 @@ TerrainRenderer::TerrainRenderer(const WGPUDevice device,
                 place[3] = glm::vec4{static_cast<float>((key.first - impl->origin.tile_x) * size - impl->origin.x),
                                      static_cast<float>(-impl->origin.y),
                                      static_cast<float>((key.second - impl->origin.tile_z) * size - impl->origin.z), 1.0f};
+                // An own tile is drawn by its 2 m cells, its rays' mesh has
+                // 8 m ones: by the heights' 1 cm step the ground drawn lies
+                // up to a centimetre under it. A shadow's ray starts a
+                // millimetre off near the eye (shadow_start): the ground
+                // would shade itself in patches, so the rays' lies lower.
+                if (tile.own) place[3].y -= 0.03f;
                 scene.add(tile.blas, place, tile.ray_entry);
             }
         });

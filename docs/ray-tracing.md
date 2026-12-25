@@ -48,7 +48,10 @@ passes.
   instance is in it, the shadow casters out of view too.
 - The ground: each terrain tile one BLAS of its whole mesh, built as the
   tile is uploaded; the tiles added at each build as they are then
-  (`RayScene::set_adder`), placed by the route's origin.
+  (`RayScene::set_adder`), placed by the route's origin. A tile of
+  openRTS's own (docs/editor.md) is drawn by 2 m cells and has an 8 m mesh
+  for the rays, up to a centimetre apart by the heights' step: its rays'
+  mesh lies 3 cm lower, else the ground near the eye would shade itself.
 - Only once the experimental path was chosen in the run (2026-12-15): on
   the RTS path alone the tiles get no BLAS, normals or materials and the
   models no cut-out masks, UVs or triangle normals
@@ -74,7 +77,8 @@ passes.
 
 `effects/ray_shadow`, a compute pass after the camera's depth pre-pass (the
 pre-pass runs whenever shadows by rays are on): from each pixel's depth the
-world point and the surface's normal (the nearer neighbours on each axis),
+world point and the surface's normal (on each axis the neighbour on the
+pixel's own face, "Up to the edges" below),
 one ray towards a point of the sun's disc (0.27 degrees, widened by the
 shadow softness); the first hit ends it. The disc is 25 points of a
 golden-angle spiral, pixel (x, y) takes point 5 s + t, s = (x + 2 y) mod 5,
@@ -82,14 +86,16 @@ t = y mod 5: any 5 x 5 block (the blur's box) holds all 25, any five of a
 row or a column every radius band; with the temporal AA the pattern turns
 by the golden ratio each frame, without it it stands still. The blur (5 x
 5) takes the neighbours on the pixel's plane: within 1% and 2 cm of the
-depth its slope (the nearer neighbour's step on each axis) gives there.
+depth its slope (the nearer neighbour's step on each axis) gives there,
+less near the eye (from 8 m in, down to a tenth at 0.8 m).
 Until 2026-11-29 a random point a pixel (its radius and angle from one
 noise) and neighbours within 2% of the pixel's own depth: a surface seen
 edge on kept its row only, and without the TAA a cab's window frame by its
 curtain had its penumbra in dashes (testers). The same cost: the forest
 view's ray pass 1.01 ms without the TAA, 1.08 with it (1280 x 720, RTX 4070
 Ti SUPER), the random point's 1.41. The point is pushed off its surface
-by 2 cm plus 1 mm a metre from the eye. It writes the mask (R32F, the
+by a millimetre and half a pixel near the eye, by 2 cm and a pixel from
+20 m on (`shadow_start`, below). It writes the mask (R32F, the
 frame's size); the lit shaders read it (`common/ray_shadow`, binding 14 of
 the effects' group; `common/ray_shadow_off`'s 1 without ray queries). A
 point before the pre-pass's surface (glass, a blended body) takes what is
@@ -98,14 +104,43 @@ facing the sun, the mask's with the untraced cascades' only (below); facing
 away from the sun, or before the pre-pass's surface, the least of the
 cascades' and the mask's.
 
+**Up to the edges (2026-12-25, testers).** Along the edges and joints of
+parts a strip stayed lit where shadow should be. Four causes:
+- **The ray began too far off:** 2 cm and a pixel off the surface and as
+  much again along the ray, at any distance. In a cab a knob, a button or a
+  nut lower than that threw no shadow on its panel, a higher one's began
+  away from its foot. `shadow_start` (`effects/ray_common.wgsl`): near the
+  eye the surface drawn is the rays' own, so a millimetre and half a pixel
+  off it, nothing along the ray. The old distances come back between 10 and
+  20 m: there the body drawn may be a farther distance level's, a few
+  centimetres off the rays' (always the nearest level). A lamp's ray from a
+  face turned away from it (a rounded body's, lit by its smooth normals)
+  keeps the old ones at any distance.
+- **The blur counted the pixels facing away from the sun**, which have no
+  ray and are written as lit: grey lines two pixels wide on both sides of an
+  edge, in full shadow too. Now only the pixels the sun's ray was traced
+  from are averaged.
+- **The normal by an edge** came from the nearer neighbour, as often the
+  other face's. Now, of the two sides, the one whose two pixels carry on to
+  the pixel in a straight line (a flat face's depth is linear on the
+  screen); when neither or both do, the nearer. The sky's rays and the
+  reflections take the same normal.
+- **An edge's fragment** (the MSAA) took the pixel nearest its depth, as
+  often the face behind the edge: see "Reading the mask".
+
+`openrts.ray_hit` checks the ray's start on the GPU: a knob's top 12 mm over
+a panel shades it, the panel does not shade itself.
+
 **Reading the mask (2026-11-30, testers).** The mask is a value a pixel of
 the pre-pass; a fragment of another surface there (a polygon's edge drawn
 by the MSAA, a cut-out's edge or a grating's wire the pre-pass's alpha test
 left out) took the background's, often lit: edges and wires shone in the
 lamps' light at night. `common/ray_shadow` reads the pre-pass's depth
 (binding 15) and takes the fragment's own pixel when the pre-pass drew it
-there (its depth within 2e-5), else of the eight round it the one nearest
-its depth; a fragment on none of them (within 1% and 1 cm: before the
+there (its depth within 2e-5), else of the nine round it the one on the
+fragment's own face (its depth where the fragment's slope puts the face
+there, within 5e-5; since 2026-12-25), else the one nearest its depth, one
+the sun's ray was traced from first; a fragment on none of them (within 1% and 1 cm: before the
 surface, glass, or a sliver the pre-pass has not) takes the darkest of the
 nine, a lamp's among those that traced it. A lamp not among a pixel's three
 takes the darkest of the nine round it that traced it (taken as unshadowed,
