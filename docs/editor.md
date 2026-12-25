@@ -592,7 +592,8 @@ length and cut step from the model's description.
 **Import settings:** `<file>.import.json5` beside a source, only where they
 differ from the default.
 - Textures: colour or data, compression, mipmaps, largest size.
-- Models: scale, axes, tangents, LOD distances.
+- Models: scale, axes, tangents, LOD distances; an OBJ's or an FBX's
+  unit and which way is up (3.1).
 - Sounds: loops, 3D.
 
 **Building:** Ctrl+B in the editor, `openrts-build <project>`, or
@@ -601,7 +602,12 @@ differ from the default.
   it is.
 - The key: xxh3 of the source, the settings, the importer and its
   version, the keys of the dependencies. A `.s` depends on its `.sd`,
-  `.openrts` and `.material.json5`.
+  `.openrts` and `.material.json5`; a `.gltf`, an `.obj` or an `.fbx` on
+  every file its importer looked for (`.bin`, `.mtl`, images): where it
+  is, and the bytes of those it read, as it read them. One that was
+  missing builds the model again when it comes, one saved while the model
+  was being built does too. Names are compared as the game does, letters
+  large and small alike.
 - What has not changed is skipped (by `Library/build.db`).
 - The build runs in parallel and writes atomically: a temporary file,
   then a rename.
@@ -647,7 +653,8 @@ imported when loaded. There is no tool from a built route to a project.
   textures its URIs name (their relative paths kept); a `.s` with its
   `.sd`, `.openrts` and `.material.json5` and, when asked, the textures
   it names from the folder's `../TEXTURES`. What is missing is listed in
-  the log; the file is imported anyway.
+  the log; the file is imported anyway. A path of another disk or machine
+  is never opened: it is listed too.
 - **A name taken:** a window with "Replace", "Keep both" (a number added)
   and "Skip", and "For all" when several are dropped.
 - **Onto the game view (Edit):** copied into the folder by type
@@ -673,8 +680,9 @@ imported when loaded. There is no tool from a built route to a project.
 (`openrts-project/1`, unknown fields are errors), making a project with its
 folders; the build (`project/build.hpp`): `.s` with its `.sd` and
 `.ace`/`.png`/`.bmp`/`.tga` to `<file>.orc`, `<file>.import.json5`
-(scale, lod_distances, mirror_z for glTF (3.1), max_size, mipmaps; kind
-and compression kept for later), everything else carried; keys by xxh3 with the rule's, importer's
+(scale, lod_distances, mirror_z for glTF, unit, up, two_sided and
+on_ground (3.1), max_size, mipmaps; kind and compression kept for later),
+everything else carried; keys by xxh3 with the rule's, importer's
 and container's versions; `Library/build.db` skips the unchanged; worker
 threads, atomic writes, the outputs of removed sources deleted, `route.orc`
 (the manifest) last; `pack_built_route` makes `<id>.zip`.
@@ -686,11 +694,11 @@ project, Route > Build (Ctrl+B), build everything again, pack; the status
 bar's build state; the Assets window's "Project" tab (each source's state,
 Import again, Show in Explorer); the watched project folder builds what
 changed; files dropped from Explorer go to the drop folders by kind (a .s
-with its .sd, a .gltf with its files; a taken name asks). A `.gltf` or
-`.glb` is built into a model's `.orc` (3.1). A route built for the first
-time while the launcher runs is in its list when the game or the editor
-closes (`core::mount_new_built_routes`, 2026-12-09); the editor itself
-starts again on it (2.4). Not yet: `.wav`, `.ogg` and `.sms` are carried
+with its .sd, a .gltf with its files; a taken name asks). A `.gltf`, a
+`.glb`, an `.obj` or an `.fbx` is built into a model's `.orc` (3.1). A
+route built for the first time while the launcher runs is in its list when
+the game or the editor closes (`core::mount_new_built_routes`, 2026-12-09);
+the editor itself starts again on it (2.4). Not yet: `.wav`, `.ogg` and `.sms` are carried
 as they are, the sound engine reading them; the sounds' import settings
 (loops, 3D) wait for a sound component of openRTS's own to take them.
 
@@ -985,26 +993,88 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
   it on all; "Add a component" from the registry, "Remove the component".
 - **glTF** (`assets/gltf_import.*`, cgltf; `.gltf` with its `.bin` and
   images, or `.glb`):
-  - taken: the nodes with their names and matrices; triangles with
-    positions, normals (made when missing), uv0, COLOR_0; `_LOD<n>` levels
-    (100 m × 4ⁿ unless the import settings say, the last never cut off);
-    metallic-roughness as the model's own PBR layer, the base colour
-    texture drawn, a double-sided material's triangles drawn from behind
-    too; translation and rotation animations at 30 frames a second.
-    Tangents are made by MikkTSpace as for every model.
-  - left out with a warning: uv1, skins, morph targets, scale animation;
-    a file requiring an extension other than `KHR_materials_emissive_strength`,
-    `KHR_texture_transform` and `KHR_materials_unlit` is refused.
+  - taken: the nodes with their names and matrices; triangles, strips and
+    fans with positions, normals (made when missing), uv0, uv1, COLOR_0;
+    `_LOD<n>` levels (100 m × 4ⁿ unless the import settings say, the last
+    never cut off; the lowest number there is the nearest);
+    metallic-roughness (and the older specular-glossiness) as the model's
+    own PBR layer, the base colour texture drawn; a glass seen through by
+    its transmission is blended; a double-sided material's triangles drawn
+    from behind too; a skinned mesh as it stands; translation and rotation
+    animations at 30 frames a second. Tangents are made by MikkTSpace as
+    for every model.
+  - **Textures' places:** each by its uv set and its shift, turn and tiling
+    (`KHR_texture_transform`), two ways of laying on one material: the
+    base colour's and another; a third is drawn as the first, and said.
+  - **Nodes:** a node keeps its turn; its stretch, slant or mirror goes
+    into the vertices; a wheel set's (`WHEELS*`) stands along the model's
+    axes, as a shape's, so that the wheels roll.
+  - **Metal not said:** a material wholly metal and wholly rough with no
+    map of either (glTF's numbers where a file says nothing) is taken as
+    matte: openRTS's metals only reflect the sky, and such a model was
+    black in its shade.
+  - left out with a warning: morph targets, scale animation, a skeleton's
+    movement. A file that needs Draco's or meshopt's compression, or an
+    extension openRTS cannot do without, is refused, the extension named.
   - Z is mirrored and the winding reversed (`mirror_z: false` in its
     `.import.json5` keeps the axes as they are).
   - Images the file carries (a `.glb`'s, data URIs) are written by the build
-    beside the model as `<file>.imageN.<ext>`. A material without a
+    beside the model as `<file>.imageN.<ext>`; an unbuilt model's (a mod's)
+    are read out of it (`assets/src/carried_images.*`). A material without a
     texture gets `<file>.colourN.png`, its base colour: RTS's light draws a
     part without a texture black.
+  - Every number's place in the file is checked before it is read: a
+    damaged or cut file is an error with its reason, a `.bin` shorter than
+    the `.gltf` says too.
   - JPEG is read by `formats/jpeg_file` (stb_image). The game also reads an
-    unbuilt `.gltf` or `.glb` straight from the VFS.
+    unbuilt `.gltf` or `.glb` straight from the VFS; a built one of an older
+    importer is drawn as it was built where its source is not there.
   - Checked on the Khronos samples Box, BoxTextured, BoxAnimated and
-    DamagedHelmet (kept out of the repository).
+    DamagedHelmet (kept out of the repository) and on models written by
+    Blender 5.3.
+- **OBJ and FBX** (2026-12-25; `assets/model_import.hpp`: one way in for
+  every format, `assets/src/obj_import.cpp` and `fbx_import.cpp`): built,
+  shown and placed as a glTF is, unbuilt ones too.
+  - **OBJ** by a reader of openRTS's own, with its `.mtl` (the `mtllib`
+    lines', else the one named as the model; one not there, or with
+    nothing in it, is said): faces of any number of
+    corners cut into triangles, normals made by the smoothing groups (or
+    past 40° sharp) when it has none; of a material `Kd`, `Ke`, `d` or
+    `Tr`, `Ns`, the PBR lines (`Pr`, `Pm`, `norm`, `map_Pr`…), `-s` and
+    `-o` of its maps. An OBJ has no nodes: one part per material, its
+    objects named `_LOD<n>` the distance levels.
+  - **FBX** by ufbx 0.25 (`third_party/ufbx`, MIT): binary and text files
+    of versions 3 to 7.7; the nodes with their names, standing along the
+    model's axes (a turn and a scale go into the vertices, so wheels and
+    doors move as a shape's); LOD groups and `_LOD<n>` names; PBR and
+    older materials; images beside it and carried in it (written as a
+    `.glb`'s); hidden nodes and collision hulls (`UCX_`…) left out; a
+    skinned mesh drawn as it stands.
+  - **Animation:** moves and turns at 30 frames a second. openRTS plays a
+    model's first animation only, so parts animated each by itself are
+    joined in it; of Blender's "every action for every object" an object
+    keeps the ones named after it.
+  - **Units:** an FBX says its own; an OBJ's by a comment naming them,
+    Blender's metres, else guessed by the largest side (to 60: metres, to
+    3000: centimetres, more: millimetres) and said. `unit` ("m", "cm",
+    "mm", "in", "ft" or metres to one), `up` ("y", "z"), `on_ground` (its
+    middle over the origin, its lowest point on it) and `two_sided` in its
+    `.import.json5` have the last word.
+  - **Images** are looked for as written (an OBJ's in its `.mtl`'s folder
+    first), then by their name beside the model and in `textures`,
+    `../textures` and the like: a path from the author's disk is no
+    trouble, and is never opened. An image with cut-out places is drawn
+    cut out, a normal map with its green down is turned.
+  - **A wrong file is an error with its reason** ("cut short", "an FBX of
+    too old a version", "no faces"), never an empty model; what was left
+    out (curves, shape keys, a missing image) is said in the build's log,
+    in the interface's language. `openrts.model_import` spoils and cuts
+    files of each: OBJ and its `.mtl`, binary and text FBX, `.glb`, `.gltf`
+    and its `.bin`; `openrts.bmp_tga` does the same to BMP and TGA.
+  - Not taken: skeletons' movement, morph targets, cameras and lights;
+    several images layered on one material (one is drawn).
+  - Checked on one wagon written by Blender 5.3 as OBJ, FBX, glTF and
+    GLB: the same sizes, sides, nodes and materials.
 - **`Light`**: a lamp of openRTS's own, a cone along its +Z or a sphere;
   colour × intensity, reach, half angle; always lit. An object with a
   `Light` (alone, or a child of a model, a lamp post's) is built into its
@@ -3413,7 +3483,8 @@ F12 inspector's PBR material (`inspector.md`).
     signals) is laid onto the track as stage 5's objects are and binds
     to it there.
 - **Importers:** OBJ; FBX through ufbx (MIT), never Autodesk's FBX SDK
-  (its licence does not go with the GPL).
+  (its licence does not go with the GPL). Built 2026-12-25 (3.1, "OBJ and
+  FBX").
 - **Materials as assets of their own:** the PBR material in a file,
   shared by models, with a preview on a lit sphere, dropped onto a
   model's part.

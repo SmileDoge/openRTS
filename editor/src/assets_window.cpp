@@ -2,6 +2,7 @@
 #include "consist_window.hpp"
 #include "project_work.hpp"
 
+#include <openrts/assets/model_import.hpp>
 #include <openrts/scene/prefab.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
@@ -42,9 +43,11 @@ namespace {
     return out;
 }
 
-// The names a folder has a shape's own .sd beside, both lower case ("x.sd").
+// The names a folder has a shape's own .sd or an OBJ's own .mtl beside, all
+// lower case ("x.sd", "x.mtl").
 [[nodiscard]] bool behind_its_shape(const std::set<std::string>& names, const std::string& name) {
-    return name.ends_with(".sd") && names.contains(name.substr(0, name.size() - 1));
+    return (name.ends_with(".sd") && names.contains(name.substr(0, name.size() - 1)))
+        || (name.ends_with(".mtl") && names.contains(name.substr(0, name.size() - 3) + "obj"));
 }
 
 [[nodiscard]] const char* layer_name(const core::VfsLayer layer) {
@@ -108,7 +111,7 @@ void model_drag_source(std::string path) {
     std::replace(path.begin(), path.end(), '\\', '/');
     const auto low = lower(path);
     const bool prefab = scene::prefab_file(path);
-    if (!low.ends_with(".s") && !low.ends_with(".gltf") && !low.ends_with(".glb") && !prefab) return;
+    if (assets::model_file(low) == assets::ModelFile::none && !prefab) return;
     if (!ImGui::BeginDragDropSource()) return;
     std::string payload = path;
     if (const auto at = low.rfind("shapes/"); at != std::string::npos && low.ends_with(".s")) payload = path.substr(at + 7);
@@ -132,7 +135,7 @@ constexpr float min_list = 200.0f;
 [[nodiscard]] look::Icon kind_icon(const std::string_view name) {
     const auto low = lower(name);
     const auto is = [&](const std::string_view end) { return low.ends_with(end); };
-    if (is(".s") || is(".gltf") || is(".glb") || is(".s.orc")) return look::Icon::cube;
+    if (is(".s.orc") || assets::model_file(name) != assets::ModelFile::none) return look::Icon::cube;
     if (is(".ace") || is(".png") || is(".dds") || is(".jpg") || is(".jpeg") || is(".tga") || is(".bmp") || is(".ace.orc")) return look::Icon::image;
     if (is(".wav") || is(".ogg") || is(".sms")) return look::Icon::sound;
     if (is(".con")) return look::Icon::train;
@@ -587,7 +590,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
     };
     if (browser.tiles.on) {
         const int first = !flat && !browser.source_folder.empty() ? 1 : 0; // the way up
-        // A model's .sd stands behind its tile, but for the one chosen.
+        // A model's .sd and .mtl stand behind its tile, but for the one chosen.
         std::vector<int> shown;
         int scroll_to = -1;
         for (std::size_t r = 0; r < browser.source_rows.size(); ++r) {
@@ -682,7 +685,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
                 ImGui::TableNextColumn();
                 const auto status = browser.source_status[static_cast<std::size_t>(row.index)];
                 if (status == source_failed) {
-                    ImGui::TextColored(look::colour::bad, "%s", trf("no, an error: %s", work.source(source).message.c_str()).c_str());
+                    ImGui::TextColored(look::colour::bad, "%s", trf("no, an error: %s", work.source(source).words.c_str()).c_str());
                 } else if (status == source_waiting) {
                     ImGui::TextColored(look::colour::warn, "%s", work.source(source).known ? tr("changed, not built yet") : tr("new, not built yet"));
                 } else if (status == source_unknown) {

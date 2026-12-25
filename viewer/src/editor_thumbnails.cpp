@@ -5,6 +5,7 @@
 
 #include <openrts/core/load_budget.hpp>
 #include <openrts/assets/content_resolver.hpp>
+#include <openrts/assets/model_import.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/assets/thumbnail.hpp>
 #include <openrts/core/virtual_path.hpp>
@@ -18,9 +19,7 @@ namespace openrts::viewer {
 
 namespace {
 
-bool is_model(const std::string& kind) {
-    return kind == ".s" || kind == ".gltf" || kind == ".glb";
-}
+bool is_model(const std::string& kind) { return assets::model_file(kind) != assets::ModelFile::none; }
 
 // A built route's file (x.glb.orc) is shown by its source's name: the
 // game finds the built one by that (assets::locate).

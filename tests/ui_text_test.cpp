@@ -16,6 +16,7 @@
 
 #include "../viewer/src/ui_text.hpp"
 
+#include <openrts/assets/import_message.hpp>
 #include <openrts/pneumatics/inspect.hpp>
 
 namespace {
@@ -162,6 +163,15 @@ int main() {
         const std::string_view russian(openrts::ui::tr(name));
         if (english.find(": ") != std::string_view::npos && russian.find(": ") == std::string_view::npos && known.contains(name))
             check(false, "the part's Russian lost its short name: " + std::string(name));
+    }
+
+    // What a model's importer says (its texts pass through tr() as
+    // variables too): each once, each in Russian.
+    std::set<std::string_view> said;
+    for (int i = 0; i < static_cast<int>(openrts::assets::ImportText::count); ++i) {
+        const std::string_view text = openrts::assets::import_text(static_cast<openrts::assets::ImportText>(i));
+        check(!text.empty() && said.insert(text).second, "an import text empty or twice: " + std::string(text));
+        check(known.contains(text), "no Russian for the import text \"" + std::string(text) + "\"");
     }
 
     if (failures == 0) std::cout << "ui text: all checks passed\n";

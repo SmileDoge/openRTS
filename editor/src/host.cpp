@@ -823,7 +823,7 @@ struct Host::Impl {
         endpoint->add_tool({
             .name = "asset_picture",
             .title = "A file's picture",
-            .description = "A small picture (PNG, 256 px) of a model (.s, .gltf, .glb) or an image (.ace, .png, .jpg, .tga, .bmp, .dds) "
+            .description = "A small picture (PNG, 256 px) of a model (.s, .gltf, .glb, .obj, .fbx) or an image (.ace, .png, .jpg, .tga, .bmp, .dds) "
                            "as the game reads it: a model drawn from the front right and above, lit, its textures on. path is the "
                            "game's file path (VFS), e.g. ROUTES/<route>/SHAPES/x.s or a project's built Models/x.glb as "
                            "ROUTES/<route id>/Models/x.glb; or a prefab's file from the project's Content: all of it. The Assets "

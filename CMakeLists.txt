@@ -126,6 +126,21 @@ FetchContent_MakeAvailable(cgltf)
 add_library(openrts_cgltf INTERFACE)
 target_include_directories(openrts_cgltf SYSTEM INTERFACE "${cgltf_SOURCE_DIR}")
 
+# ufbx (MIT, third_party/ufbx/LICENSE): the FBX importer's reader
+# (assets/model_import.hpp). Its two files as they are in the tag v0.25.0 of
+# https://github.com/ufbx/ufbx (the archive's SHA256:
+# 1520332d3d01cdcaf1b2a6856d619084ac23cc9bde2dfbc9871e1665d9622775); what
+# openRTS does not use of it left out by its own switches.
+add_library(openrts_ufbx STATIC third_party/ufbx/ufbx.c)
+target_include_directories(openrts_ufbx SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ufbx")
+target_compile_definitions(openrts_ufbx PRIVATE UFBX_NO_STDIO UFBX_NO_FORMAT_OBJ UFBX_NO_GEOMETRY_CACHE
+    UFBX_NO_SUBDIVISION UFBX_NO_TESSELLATION UFBX_NO_INDEX_GENERATION)
+if(MSVC)
+    target_compile_options(openrts_ufbx PRIVATE /W0)
+else()
+    target_compile_options(openrts_ufbx PRIVATE -w)
+endif()
+
 # stb_image (public domain / MIT): JPEG images (glTF's textures and any
 # .jpg texture); PNG, BMP and TGA keep openRTS's own readers. Header only.
 FetchContent_Declare(stb
@@ -285,7 +300,7 @@ add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_editor.cpp ui/src/te
     ui/src/text_dispatch.cpp ui/src/text_dispatch_dsp.cpp ui/src/text_dispatch_queue.cpp ui/src/text_dispatch_auto.cpp
     ui/src/text_dispatch_author.cpp ui/src/text_dispatch_line.cpp ui/src/text_dispatch_graph.cpp ui/src/text_benchmark.cpp
     ui/src/text_menu.cpp ui/src/text_mods.cpp ui/src/text_signalling.cpp ui/src/text_diagram.cpp ui/src/text_tape.cpp ui/src/text_desk.cpp ui/src/text_timetables.cpp
-    ui/src/text_sky.cpp ui/src/text_look.cpp ui/src/text_cargo.cpp ui/src/text_spawn.cpp ui/src/cargo_text.cpp ui/src/text_train_paths.cpp)
+    ui/src/text_sky.cpp ui/src/text_look.cpp ui/src/text_import.cpp ui/src/text_cargo.cpp ui/src/text_spawn.cpp ui/src/cargo_text.cpp ui/src/text_train_paths.cpp)
 openrts_configure_target(openrts_text)
 target_link_libraries(openrts_text PUBLIC openrts_core)
 add_subdirectory(script)

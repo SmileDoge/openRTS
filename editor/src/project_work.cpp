@@ -1,10 +1,10 @@
 #include "project_work.hpp"
 
+#include <openrts/assets/gltf_import.hpp>
+#include <openrts/assets/model_import.hpp>
 #include <openrts/project/move.hpp>
 
 #include <openrts/route_convert/route_convert.hpp>
-#include <openrts/core/cp1251.hpp>
-#include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -48,42 +48,15 @@ std::string lower(std::string s) {
     return s;
 }
 
-// The files a .gltf names by "uri" (not data: ones), relative to it.
-std::vector<std::string> gltf_uris(const fs::path& file) {
-    std::vector<std::string> uris;
-    std::ifstream in(file, std::ios::binary);
-    std::ostringstream text;
-    text << in.rdbuf();
-    const auto parsed = core::json5::parse(text.str());
-    if (!parsed.ok()) return uris;
-    for (const char* list : {"buffers", "images"}) {
-        const auto* items = parsed.value->find(list);
-        if (!items || !items->is_array()) continue;
-        for (const auto& item : items->items) {
-            const auto* uri = item.find("uri");
-            if (!uri || !uri->is_string() || uri->string.rfind("data:", 0) == 0) continue;
-            // %20 and the like; a % that starts no byte ("100%.png") is one.
-            const auto digit = [](const char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-            std::string decoded;
-            for (std::size_t i = 0; i < uri->string.size(); ++i) {
-                const bool byte = uri->string[i] == '%' && i + 2 < uri->string.size();
-                const int high = byte ? digit(uri->string[i + 1]) : -1, low = byte ? digit(uri->string[i + 2]) : -1;
-                if (high >= 0 && low >= 0) {
-                    decoded += static_cast<char>(high * 16 + low);
-                    i += 2;
-                } else {
-                    decoded += uri->string[i];
-                }
-            }
-            uris.push_back(core::valid_utf8(decoded) ? decoded : core::cp1251_to_utf8(decoded));
-        }
-    }
-    return uris;
-}
+// What an importer says of a file, in the interface's language.
+std::string words(const assets::ImportMessage& note) { return assets::fill_import_text(tr(assets::import_text(note.text)), note.values); }
 
-// What goes with a file: (its path, the path relative to the file's folder).
-std::vector<std::pair<fs::path, fs::path>> companions(const fs::path& file, std::vector<std::string>& missing) {
-    std::vector<std::pair<fs::path, fs::path>> out;
+// Files to copy: (its path, the path relative to the folder it goes to).
+using Copies = std::vector<std::pair<fs::path, fs::path>>;
+
+// What goes with a file, from the file's folder.
+Copies companions(const fs::path& file, std::vector<std::string>& missing) {
+    Copies out;
     std::error_code ec;
     const auto extension = lower(utf8(file.extension()));
     if (extension == ".s") {
@@ -101,18 +74,24 @@ std::vector<std::pair<fs::path, fs::path>> companions(const fs::path& file, std:
             if (fs::exists(extra, ec)) out.emplace_back(extra, extra.filename());
         }
     } else if (extension == ".gltf") {
-        for (const auto& uri : gltf_uris(file)) {
+        std::ifstream in(file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        // What is neither beside it nor in a folder there is not looked for:
+        // a path may name another machine.
+        auto named = assets::gltf_files(std::move(text).str());
+        for (const auto& name : named.files) {
             bool found = false;
-            try {
-                const auto relative = from_utf8(uri).lexically_normal();
-                // A disk's path or another machine's is not looked for at all.
-                if (!relative.empty() && !relative.has_root_path() && *relative.begin() != "..") {
+            if (!name.starts_with("../")) {
+                try {
+                    const auto relative = from_utf8(name);
                     found = fs::is_regular_file(file.parent_path() / relative, ec);
                     if (found) out.emplace_back(file.parent_path() / relative, relative);
-                }
-            } catch (const std::exception&) {} // not a name Windows takes
-            if (!found) missing.push_back(utf8(file.filename()) + ": " + uri);
+                } catch (const std::exception&) {} // not a name Windows takes
+            }
+            if (!found) named.refused.push_back(name);
         }
+        for (const auto& name : named.refused) missing.push_back(utf8(file.filename()) + ": " + name);
     }
     return out;
 }
@@ -132,7 +111,7 @@ fs::path numbered_copy(const fs::path& taken) {
 
 const char* drop_kind(const fs::path& file) {
     const auto extension = lower(utf8(file.extension()));
-    if (extension == ".s" || extension == ".sd" || extension == ".gltf" || extension == ".glb" || extension == ".bin") return "models";
+    if (assets::model_file(extension) != assets::ModelFile::none || extension == ".sd" || extension == ".bin" || extension == ".mtl") return "models";
     if (extension == ".ace" || extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".tga" || extension == ".bmp"
         || extension == ".dds")
         return "textures";
@@ -519,8 +498,17 @@ void ProjectWork::update() {
                 else ++it;
             }
         }
-        for (const auto& s : finished->sources)
-            if (s.state == project::SourceState::State::failed) say(trf("build: %s: %s", project::shown_name(s.source).c_str(), s.message.c_str()));
+        // What an importer has to say of the models just built too, a
+        // screenful of it.
+        std::size_t said = 0;
+        for (const auto& s : finished->sources) {
+            const auto name = project::shown_name(s.source);
+            if (s.state == project::SourceState::State::failed)
+                say(trf("build: %s: %s", name.c_str(), (s.notes.empty() ? s.message : words(s.notes.front())).c_str()));
+            else if (s.state == project::SourceState::State::built)
+                for (const auto& note : s.notes)
+                    if (said++ < 20) say(trf("build: %s: %s", name.c_str(), words(note).c_str()));
+        }
         if (finished->error.empty())
             say(trf("build: %zu built, %zu unchanged, %zu failed, %zu deleted", finished->built, finished->skipped, finished->failed,
                     finished->deleted.size()));
@@ -576,6 +564,8 @@ ProjectWork::SourceView ProjectWork::source(const std::string& relative) const {
         view.known = true;
         view.state = it->second.state;
         view.message = it->second.message;
+        for (const auto& note : it->second.notes) view.words += (view.words.empty() ? "" : "; ") + words(note);
+        if (view.words.empty()) view.words = view.message;
     }
     view.stale = stale_.contains(source);
     return view;
@@ -630,13 +620,18 @@ void ProjectWork::draw_dialogs() {
     std::error_code ec;
     std::map<fs::path, Clash> answers;
     static std::map<fs::path, Clash> given; // this batch's answers
+    static std::map<fs::path, Copies> read; // and each of its files with what goes with it, read once
     bool ask = false;
     std::vector<std::string> unused;
     for (const auto& file : front.files) {
-        std::vector<std::pair<fs::path, fs::path>> all{{file, file.filename()}};
-        if (!fs::is_directory(file, ec))
-            for (auto& c : companions(file, unused)) all.push_back(std::move(c));
-        for (const auto& [from, relative] : all) {
+        auto known = read.find(file);
+        if (known == read.end()) {
+            Copies all{{file, file.filename()}};
+            if (!fs::is_directory(file, ec))
+                for (auto& c : companions(file, unused)) all.push_back(std::move(c));
+            known = read.emplace(file, std::move(all)).first;
+        }
+        for (const auto& [from, relative] : known->second) {
             const auto to = front.folder / relative;
             if (!fs::exists(to, ec) || fs::equivalent(from, to, ec) || given.contains(to)) continue;
             if (for_all_) {
@@ -678,6 +673,7 @@ void ProjectWork::draw_dialogs() {
         return it != given.end() ? it->second : Clash::keep_both;
     });
     given.clear();
+    read.clear();
     for_all_.reset();
     waiting_.pop_front();
     for (const auto& m : result.missing) say(trf("dropped: missing beside it: %s", m.c_str()));

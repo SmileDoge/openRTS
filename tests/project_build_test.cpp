@@ -1,17 +1,22 @@
 // Projects and building them into routes (docs/editor.md, 2.3): the
 // project file, the build's rules, skipping what has not changed, a new
-// rule version, deleted sources, import settings, the manifest, the atomic
-// write, the mounting of ROUTES_OPENRTS, the track scene built into the
-// route's track database. With an RTS root: a real shape built with its
-// .sd and loaded back through the VFS.
+// rule version, deleted sources, import settings, another program's model
+// and the files beside it (coming, going, moved, saved meanwhile, out of the
+// project), the manifest, the atomic write, the mounting of ROUTES_OPENRTS,
+// the track scene built into the route's track database. With an RTS root: a
+// real shape built with its .sd and loaded back through the VFS.
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <new>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <openrts/assets/container.hpp>
 #include <openrts/assets/height_field.hpp>
@@ -19,8 +24,11 @@
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/texture.hpp>
+#include <openrts/core/core.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/core/virtual_path.hpp>
+#include <openrts/formats/ace_writer.hpp>
 #include <openrts/formats/png_file.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/shape_description.hpp>
@@ -36,6 +44,7 @@
 #include <openrts/track/items.hpp>
 #include <openrts/track/library.hpp>
 #include <openrts/track/network.hpp>
+#include "model_files.hpp"
 #include "test_temp.hpp"
 
 using namespace openrts;
@@ -329,6 +338,305 @@ void build_checks(const fs::path& work) {
     check(r.ok() && r.built == 4, "without Library everything is built again");
 }
 
+// Another program's model in a build (assets/model_import.hpp): the files
+// its importer looked at count, so a changed .mtl and an image that was
+// missing and came build it again; its settings; a broken one fails, says
+// why and leaves the last output.
+void imported_model_checks(const fs::path& work) {
+    std::string error;
+    auto p = *project::create_project(work / "models", "Models", "Test_models", error);
+    const auto folder = p.content() / "Models" / "wall";
+    const std::string obj = "mtllib Wall.mtl\nv 0 0 0\nv 200 0 0\nv 200 100 0\nvt 0 0\nvt 1 0\nvt 1 1\nusemtl Paint\nf 1/1 2/2 3/3\n";
+    write(folder / "wall.obj", obj);
+    write(folder / "wall.mtl", "newmtl Paint\nKd 1 0 0\n");
+    const auto out = work / "out" / "Test_models";
+    project::BuildOptions options{.output = out, .jobs = 2, .version = "test"};
+    project::BuildReport r;
+    const project::Source source{project::Root::content, "Models/wall/wall.obj"};
+    const auto built = [&](const project::SourceState::State state) {
+        r = project::build_project(p, options);
+        const auto it = std::find_if(r.sources.begin(), r.sources.end(), [&](const auto& s) { return s.source == source; });
+        return it != r.sources.end() && it->state == state;
+    };
+    const auto notes = [&](const assets::ImportText text) {
+        for (const auto& s : r.sources)
+            if (s.source == source) return std::any_of(s.notes.begin(), s.notes.end(), [&](const auto& n) { return n.text == text; });
+        return false;
+    };
+    const auto model = [&] {
+        std::string e;
+        const auto c = assets::read_container(read(out / "Models" / "wall" / "wall.obj.orc"), e);
+        auto m = c ? assets::model_from_container(*c, e) : std::nullopt;
+        check(m && !m->images.empty(), "the model built: " + e);
+        return m && !m->images.empty() ? std::move(*m) : assets::Model{.images = {""}};
+    };
+    using State = project::SourceState::State;
+    check(built(State::built) && r.failed == 0, "an OBJ is built");
+    check(notes(assets::ImportText::unit_centimetres) && std::abs(model().bounds_high[0] - 2.0f) < 1e-4f, "200 of its units are 2 m, and said");
+    check(model().images[0] == "wall.obj.colour0.png" && fs::exists(out / "Models" / "wall" / "wall.obj.colour0.png.orc"), "its material's colour beside it");
+    check(built(State::skipped) && r.built == 0, "nothing changed, nothing built");
+    // Its .mtl changed, its name in other letters.
+    write(folder / "wall.mtl", "newmtl Paint\nKd 1 0 0\nmap_Kd Paint.png\n");
+    check(built(State::built) && notes(assets::ImportText::texture_missing), "a changed .mtl builds its model; the image it misses is said");
+    check(built(State::skipped), "a missing image is no reason to build again");
+    // The image comes: the hot reload names only it.
+    write(folder / "paint.png", formats::encode_png(1, 1, {9, 9, 9, 255}));
+    options.only = {{project::Root::content, "Models/wall/paint.png"}};
+    check(built(State::built) && !notes(assets::ImportText::texture_missing) && model().images[0] == "Paint.png", "the image came: the model with it");
+    options.only.clear();
+    check(built(State::skipped) && r.built == 0, "all of it built");
+    write(folder / "paint.png", formats::encode_png(1, 1, {8, 8, 8, 255}));
+    check(built(State::built) && r.built == 2, "an image it looks at (is any of it clear) changed: the model with it");
+    // Settings.
+    write(folder / "wall.obj.import.json5", "{ unit: \"m\", up: \"z\", on_ground: true }");
+    check(built(State::built) && !notes(assets::ImportText::unit_centimetres), "its settings: nothing to guess");
+    const auto lying = model();
+    check(std::abs(lying.bounds_high[0] - 100.0f) < 1e-3f && std::abs(lying.bounds_low[0] + 100.0f) < 1e-3f && std::abs(lying.bounds_low[1]) < 1e-3f
+              && std::abs(lying.bounds_high[1]) < 1e-3f && std::abs(lying.bounds_high[2] - 50.0f) < 1e-3f,
+          "metres, z up, on the ground in the middle: " + std::to_string(lying.bounds_low[0]) + " " + std::to_string(lying.bounds_high[1]) + " "
+              + std::to_string(lying.bounds_high[2]));
+    // A broken one.
+    write(folder / "wall.obj", "just words\n");
+    check(built(State::failed) && notes(assets::ImportText::not_obj) && fs::exists(out / "Models" / "wall" / "wall.obj.orc"), "a broken OBJ fails, says why, its last output kept");
+    write(folder / "wall.obj", obj);
+    check(built(State::built), "mended");
+}
+
+// One model with the files beside it in a project of its own, built again
+// after each change of them.
+struct ModelProject {
+    project::Project p;
+    project::BuildOptions options;
+    std::string source; // under Content/
+    project::SourceState last;
+    std::string did; // what the last build said
+
+    ModelProject(const fs::path& work, const std::string& id, const std::string& model) : source("Models/" + model) {
+        std::string error;
+        p = *project::create_project(work / id, id, id, error);
+        options = {.output = work / "out" / id, .jobs = 2, .version = "test"};
+    }
+    // Under Content/Models/.
+    [[nodiscard]] fs::path file(const std::string& name) const { return p.content() / "Models" / core::utf8_path(name); }
+    // What became of it: "built", "skipped", "failed"; "" not asked for.
+    std::string build(const std::vector<std::string>& only = {}) {
+        options.only.clear();
+        for (const auto& name : only) options.only.push_back({project::Root::content, name});
+        const auto r = project::build_project(p, options);
+        const auto it = std::find_if(r.sources.begin(), r.sources.end(), [&](const auto& s) { return s.source == project::Source{project::Root::content, source}; });
+        last = it != r.sources.end() ? *it : project::SourceState{};
+        using State = project::SourceState::State;
+        did = it == r.sources.end()          ? r.error
+              : last.state == State::built   ? "built"
+              : last.state == State::skipped ? "skipped"
+              : last.state == State::failed  ? "failed"
+                                             : "carried";
+        return did;
+    }
+    [[nodiscard]] bool says(const assets::ImportText text) const {
+        return std::any_of(last.notes.begin(), last.notes.end(), [&](const auto& n) { return n.text == text; });
+    }
+    // A built file beside the model's: "wall.obj.colour0.png.orc".
+    [[nodiscard]] std::string output(const std::string& name) const {
+        return read(options.output / core::utf8_path(source.substr(0, source.rfind('/') + 1) + name));
+    }
+    [[nodiscard]] assets::Model model() const {
+        std::string e;
+        const auto c = assets::read_container(output(source.substr(source.rfind('/') + 1) + ".orc"), e);
+        auto m = c ? assets::model_from_container(*c, e) : std::nullopt;
+        check(m.has_value(), source + ", its built model: " + e);
+        return m ? std::move(*m) : assets::Model{};
+    }
+    [[nodiscard]] std::string image() const {
+        const auto m = model();
+        return m.images.empty() ? std::string() : m.images[0];
+    }
+};
+
+// The files beside a model: each place its importer would look in counts,
+// whatever comes there, goes, moves or changes, and when.
+void files_beside_models_checks(const fs::path& work) {
+    using assets::ImportText;
+    const auto wall = [](const std::string& libraries) {
+        return "# units: m\n" + libraries + "v 0 0 0\nv 2 0 0\nv 2 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nusemtl a\nf 1/1 2/2 3/3\n";
+    };
+    const auto red = formats::encode_png(1, 1, {255, 0, 0, 255}), green = formats::encode_png(1, 1, {0, 255, 0, 255});
+
+    { // An image that comes later, to the folder the model names.
+        ModelProject m(work, "Image_later", "wall/wall.obj");
+        write(m.file("wall/wall.obj"), wall("mtllib wall.mtl\n"));
+        write(m.file("wall/wall.mtl"), "newmtl a\nmap_Kd pics/Paint.png\n");
+        check(m.build() == "built" && m.says(ImportText::texture_missing), "a model without its image");
+        check(m.build() == "skipped", "an image still not there is no reason to build again");
+        const auto image = m.file("wall/pics/paint.png");
+        write(image, red);
+        m.build({"Models/wall/pics"});
+        check(m.did == "built" && !m.says(ImportText::texture_missing) && m.image() == "pics/Paint.png", "its image came, the folder named: " + m.image());
+        check(m.build() == "skipped", "with its image: nothing to do");
+        fs::remove(image);
+        check(m.build() == "built" && m.says(ImportText::texture_missing), "its image gone");
+        write(image, red);
+        m.build();
+        check(m.did == "built" && !m.says(ImportText::texture_missing) && m.image() == "pics/Paint.png", "its image back, all of it built: " + m.image());
+        // The same image elsewhere: the model names the other place.
+        write(m.file("wall/paint.png"), red);
+        fs::remove(image);
+        m.build();
+        check(m.did == "built" && m.image() == "Paint.png", "its image beside it instead: " + m.image());
+        write(image, green);
+        m.build({"Models/wall/pics/paint.png"});
+        check(m.did == "built" && m.image() == "pics/Paint.png", "a nearer one came: " + m.image());
+    }
+    // Its materials later: in a folder, the second of two, one nobody names.
+    struct Later {
+        std::string id, libraries, file;
+    };
+    for (const auto& l : {Later{"Library_folder", "mtllib materials\\wall.mtl\n", "materials/wall.mtl"}, Later{"Library_second", "mtllib one.mtl two.mtl\n", "two.mtl"}, Later{"Library_own", "", "wall.mtl"}}) {
+        for (const bool named : {true, false}) {
+            ModelProject m(work, l.id + (named ? "_named" : "_all"), "wall/wall.obj");
+            write(m.file("wall/wall.obj"), wall(l.libraries));
+            write(m.file("wall/one.mtl"), "newmtl b\nKd 0 0 1\n");
+            check(m.build() == "built" && m.says(ImportText::file_missing), l.id + ": an .mtl that is not there is said");
+            check(m.build() == "skipped", l.id + ": and not looked for again");
+            write(m.file("wall/" + l.file), "newmtl a\nKd 0 1 0\n");
+            check(m.build(named ? std::vector<std::string>{"Models/wall/" + l.file} : std::vector<std::string>{}) == "built" && !m.says(ImportText::file_missing) && !m.says(ImportText::material_missing),
+                  l.id + (named ? ": it came, named" : ": it came, all of it built"));
+            check(m.build() == "skipped", l.id + ": with it nothing to do");
+        }
+    }
+    { // A file saved while the model is being built: that is the next build's.
+        ModelProject m(work, "Saved_meanwhile", "wall/wall.obj");
+        write(m.file("wall/wall.obj"), wall("mtllib wall.mtl\n"));
+        write(m.file("wall/wall.mtl"), "newmtl a\nKd 1 0 0\n");
+        bool saved = false;
+        m.options.model_read = [&](const fs::path& file) {
+            if (file.extension() == ".mtl" && !std::exchange(saved, true)) write(file, "newmtl a\nKd 0 1 0\n");
+        };
+        check(m.build() == "built" && saved, "a build with its .mtl saved meanwhile");
+        const auto before = m.output("wall.obj.colour0.png.orc");
+        check(m.build() == "built" && !before.empty() && m.output("wall.obj.colour0.png.orc") != before, "what was saved meanwhile is built after");
+        check(m.build() == "skipped", "and once");
+        // The same of an image it looks into, and of a buffer.
+        write(m.file("wall/paint.png"), red);
+        write(m.file("wall/wall.mtl"), "newmtl a\nmap_Kd paint.png\n");
+        saved = false;
+        m.options.model_read = [&](const fs::path& file) {
+            if (file.extension() == ".png" && !std::exchange(saved, true)) write(file, green);
+        };
+        check(m.build() == "built" && saved && m.build() == "built" && m.build() == "skipped", "an image saved meanwhile");
+        ModelProject g(work, "Buffer_meanwhile", "part/part.gltf");
+        auto bin = model_files::gltf_parts().bin;
+        write(g.file("part/part.gltf"), model_files::make_gltf());
+        write(g.file("part/part.bin"), bin);
+        saved = false;
+        g.options.model_read = [&](const fs::path& file) {
+            if (file.extension() != ".bin" || std::exchange(saved, true)) return;
+            bin[15] = '\x40'; // the second corner's x: 1 to 3
+            bin[14] = '\x40';
+            write(file, bin);
+        };
+        g.build();
+        check(g.did == "built" && saved && g.model().bounds_high[0] < 2.0f, "a buffer saved meanwhile, " + g.last.message);
+        check(g.build() == "built" && g.model().bounds_high[0] > 2.5f && g.build() == "skipped", "is built after: " + std::to_string(g.model().bounds_high[0]));
+    }
+    { // No memory for one model, or its importer breaks: it alone fails, in words.
+        ModelProject m(work, "Fails_alone", "wall/wall.obj");
+        write(m.file("wall/wall.obj"), wall("mtllib wall.mtl\n"));
+        write(m.file("wall/wall.mtl"), "newmtl a\nKd 1 0 0\n");
+        write(m.file("fine.obj"), wall(""));
+        for (const bool memory : {true, false}) {
+            m.options.model_read = [memory](const fs::path&) {
+                if (memory) throw std::bad_alloc();
+                throw std::runtime_error("an importer broke");
+            };
+            check(m.build() == "failed" && m.says(memory ? ImportText::too_big : ImportText::damaged), "a model that breaks: " + m.did + " " + m.last.message);
+        }
+        check(!read(m.options.output / "Models" / "fine.obj.orc").empty() && m.output("wall.obj.orc").empty(), "the others are built");
+        m.options.model_read = nullptr;
+        check(m.build() == "built" && m.build() == "skipped", "and it, when it can be: " + m.last.message);
+    }
+    { // A glTF's buffer, on the disk in other letters: changed, cut short, gone, back.
+        ModelProject m(work, "Buffer", "part/part.gltf");
+        const auto bin = model_files::gltf_parts().bin;
+        write(m.file("part/part.gltf"), model_files::make_gltf("Данные\\\\Кузов.bin"));
+        const auto buffer = m.file("part/данные/кузов.BIN");
+        write(buffer, bin);
+        m.build();
+        check(m.did == "built", "a buffer in Cyrillic, its path with a backslash: " + m.last.message);
+        check(m.build() == "skipped", "and nothing to do then");
+        auto longer = bin;
+        longer[14] = longer[15] = '\x40';
+        write(buffer, longer);
+        m.build({"Models/part/данные/кузов.BIN"});
+        check(m.did == "built" && m.model().bounds_high[0] > 2.5f, "changed: " + m.last.message);
+        write(buffer, bin.substr(0, bin.size() / 2));
+        m.build();
+        check(m.did == "failed" && !m.last.message.empty() && !m.last.notes.empty(), "cut short, a failure in words: " + m.last.message);
+        fs::remove(buffer);
+        m.build();
+        check(m.did == "failed" && m.says(ImportText::file_missing), "gone: " + m.last.message);
+        check(m.model().bounds_high[0] > 2.5f, "its last good model kept");
+        write(buffer, bin);
+        m.build({"Models/part/данные"});
+        check(m.did == "built" && m.model().bounds_high[0] < 2.0f, "back: " + m.last.message);
+    }
+    { // Names in other letters, Cyrillic too, as the game compares them.
+        ModelProject m(work, "Letters", "вагон/Вагон.obj");
+        write(m.file("вагон/Вагон.obj"), wall("mtllib ВАГОН.mtl\n"));
+        write(m.file("вагон/вагон.MTL"), "newmtl a\nmap_Kd Текстуры\\Кузов.png\n");
+        write(m.file("вагон/текстуры/кузов.PNG"), red);
+        m.build();
+        check(m.did == "built" && m.last.notes.empty() && core::fold_case(m.image()) == "текстуры/кузов.png", "found in other letters: " + m.image() + " " + m.last.message);
+        check(m.build() == "skipped", "in other letters: nothing to do");
+        write(m.file("вагон/текстуры/кузов.PNG"), green);
+        check(m.build({"Models/ВАГОН/текстуры/кузов.PNG"}) == "built" && m.build() == "skipped", "in other letters: a change of it");
+    }
+    { // A folder of images moved as a whole: the watcher names only it.
+        ModelProject m(work, "Folder_moved", "wall/wall.obj");
+        write(m.file("wall/wall.obj"), wall("mtllib wall.mtl\n"));
+        write(m.file("wall/wall.mtl"), "newmtl a\nmap_Kd textures/paint.png\n");
+        write(m.file("wall/textures/paint.png"), red);
+        m.build();
+        check(m.did == "built" && m.last.notes.empty(), "a model with a folder of images: " + m.last.message);
+        fs::rename(m.file("wall/textures"), m.file("spare"));
+        check(m.build({"Models/wall/textures", "Models/spare"}) == "built" && m.says(ImportText::texture_missing), "the folder moved away");
+        fs::rename(m.file("spare"), m.file("wall/textures"));
+        check(m.build({"Models/wall/textures", "Models/spare"}) == "built" && m.last.notes.empty(), "and back");
+        check(m.build({"Models/other"}).empty(), "another folder is not its");
+    }
+    { // A texture of RTS's own kind inside an FBX.
+        ModelProject m(work, "Carried_ace", "wall/wall.fbx");
+        const auto ace = formats::encode_ace(4, 4, std::vector<std::uint8_t>(4 * 4 * 4, 255), {});
+        write(m.file("wall/wall.fbx"), model_files::binary_fbx(model_files::make_fbx({.image = "paint.ace", .image_bytes = ace.bytes})));
+        m.build();
+        check(m.did == "built" && m.last.notes.empty() && m.image() == "wall.fbx.image0.ace", "an .ace an FBX carries: " + m.image() + " " + m.last.message);
+        std::string e;
+        const auto c = assets::read_container(m.output("wall.fbx.image0.ace.orc"), e);
+        const auto texture = c ? assets::texture_from_container(*c, e) : std::nullopt;
+        check(texture && texture->image.width == 4 && texture->image.height == 4, "built as a texture beside the model: " + e);
+    }
+    { // Out of the project: not read, said as missing.
+        ModelProject m(work, "Outward", "wall/wall.obj");
+        write(work / "Outward" / "outside.mtl", "newmtl a\nKd 0 1 0\n");
+        write(work / "Outward" / "secret.png", red);
+        write(m.file("wall/wall.obj"), wall("mtllib ../../../outside.mtl ..\\..\\..\\outside.mtl wall.mtl\n"));
+        write(m.file("wall/wall.mtl"),
+              "newmtl a\nmap_Kd ../../../secret.png\nmap_Ke " + core::path_text(fs::absolute(work / "Outward" / "secret.png")) + "\nmap_Bump //server/share/secret.png\nmap_Pr \\\\server\\share\\secret.png\n");
+        std::vector<fs::path> opened;
+        m.options.model_read = [&](const fs::path& file) { opened.push_back(file); };
+        m.build();
+        check(m.did == "built" && m.says(ImportText::texture_missing), "paths that lead out of the project: " + m.last.message);
+        check(opened.size() == 1 && opened[0].filename() == "wall.mtl", "nothing out of it is opened: " + std::to_string(opened.size()));
+        ModelProject g(work, "Outward_buffer", "part/part.gltf");
+        write(work / "Outward_buffer" / "outside.bin", model_files::gltf_parts().bin);
+        for (const std::string uri : {"../../../outside.bin", "..%2F..%2F..%2Foutside.bin", "//server/share/outside.bin", "%5C%5Cserver/share/outside.bin", "C:/outside.bin", "file:///C:/outside.bin"}) {
+            write(g.file("part/part.gltf"), model_files::make_gltf(uri));
+            g.build();
+            check(g.did == "failed" && !g.last.notes.empty(), "a buffer out of the project, " + uri + ": " + g.last.message);
+        }
+    }
+}
+
 // A project's route described by itself (testers 2026-12-09, v0.66.0: a
 // new project's built route had no .trk, and the editor started on it
 // closed at once): the build makes <id>.trk when no source gives one and
@@ -428,6 +736,29 @@ void import_settings_checks() {
     const auto kept = project::parse_import_settings("{ mirror_z: false }", error);
     check(kept && !kept->mirror_z, "mirror_z: false keeps the axes");
     check(!project::parse_import_settings("{ mirror_z: 1 }", error) && error.find("mirror_z") != std::string::npos, "a wrong mirror_z refused");
+    // Another program's models: units, axes; what the editor writes read back.
+    const auto inches = project::parse_import_settings("{ unit: 'in', up: 'z', two_sided: true, on_ground: true }", error);
+    check(inches && std::abs(inches->unit - 0.0254f) < 1e-6f && inches->up == assets::UpAxis::z && inches->two_sided && inches->on_ground, "inches, z up: " + error);
+    check(!project::parse_import_settings("{ unit: 'mile' }", error) && error.find("unit") != std::string::npos, "an unknown unit refused");
+    check(!project::parse_import_settings("{ unit: 0 }", error), "a unit of nothing refused");
+    check(!project::parse_import_settings("{ up: 'x' }", error) && error.find("up") != std::string::npos, "x up refused");
+    check(project::import_settings_text({}).empty(), "nothing to write of the defaults");
+    project::ImportSettings all;
+    all.unit = 0.01f;
+    all.up = assets::UpAxis::y;
+    all.scale = 0.5f;
+    all.two_sided = all.on_ground = true;
+    all.mirror_z = all.mipmaps = false;
+    all.lod_distances = {50.0f, 300.0f};
+    all.max_size = 1024;
+    const auto again = project::parse_import_settings(project::import_settings_text(all), error);
+    check(again && again->unit == all.unit && again->up == all.up && again->scale == all.scale && again->two_sided && again->on_ground && !again->mirror_z
+              && !again->mipmaps && again->lod_distances == all.lod_distances && again->max_size == all.max_size,
+          "written and read back: " + error);
+    all = {};
+    all.unit = 0.37f;
+    const auto odd = project::parse_import_settings(project::import_settings_text(all), error);
+    check(odd && std::abs(odd->unit - 0.37f) < 1e-6f, "a unit without a name: " + error);
 }
 
 void atomic_checks(const fs::path& work) {
@@ -687,6 +1018,8 @@ int main(const int argc, char* argv[]) {
     fs::create_directories(work);
     project_file_checks(work);
     build_checks(work);
+    imported_model_checks(work);
+    files_beside_models_checks(work);
     track_build_checks(work);
     own_route_checks(work);
     terrain_checks(work);

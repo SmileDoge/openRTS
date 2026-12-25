@@ -4,6 +4,8 @@
 // Content/ goes to its importer by its extension or is carried over as it
 // is:
 //   .s                     -> <file>.orc, a model (its .sd's data in it)
+//   .gltf .glb .obj .fbx   -> <file>.orc, a model, the images it carries
+//                             beside it (assets/model_import.hpp)
 //   .ace .png .bmp .tga    -> <file>.orc, a texture
 //   <file>.import.json5    -> read as <file>'s import settings, not carried
 //   anything else          -> carried over as it is
@@ -15,8 +17,10 @@
 // its own: each scene using it is built with its objects in place of its
 // copies; the prefab's file is part of those scenes' keys.
 // A file's key is its bytes, its import settings, the rule and its version
-// and the bytes of what it depends on (a .s: its .sd); a file whose key and
-// outputs are as the last build left them (Library/build.db) is skipped.
+// and the bytes of what it depends on (a .s: its .sd; a glTF, an OBJ, an
+// FBX: every file its importer looked for, where it is, and the bytes of
+// those it read, as it read them); a file whose key and outputs are as the
+// last build left them (Library/build.db) is skipped.
 // The files are built in parallel, each written atomically; the outputs of
 // sources that are gone are deleted; the manifest (route.orc) is written
 // last. A folder that could not be read whole is a source that failed: what
@@ -43,6 +47,7 @@
 #include <string>
 #include <vector>
 
+#include <openrts/assets/model_import.hpp>
 #include <openrts/core/hash.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
@@ -53,7 +58,7 @@
 namespace openrts::project {
 
 // The rules' versions (part of every key: a new one builds its outputs again).
-inline constexpr std::uint32_t model_rule_version = 1;
+inline constexpr std::uint32_t model_rule_version = 2; // 2: what an importer looked at in the key
 inline constexpr std::uint32_t texture_rule_version = 1;
 inline constexpr std::uint32_t copy_rule_version = 1;
 // 2: the editor's own components (EditorState) left out.
@@ -86,6 +91,11 @@ struct ImportSettings {
     float scale = 1.0f;
     std::vector<float> lod_distances; // empty: the file's
     bool mirror_z = true;             // glTF: its right-handed axes made MSTS's (false: as they are)
+    // Of a glTF, an OBJ, an FBX (assets::ModelImportOptions).
+    float unit = 0.0f; // metres to its unit ("m", "cm", "mm", "in", "ft" or a number); 0: told or guessed
+    assets::UpAxis up = assets::UpAxis::automatic; // "y", "z"
+    bool two_sided = false;
+    bool on_ground = false;
     // Textures.
     std::uint32_t max_size = 0; // 0: as it is; else halved until no side is larger
     bool mipmaps = true;        // false: none kept (the renderer makes its own)
@@ -95,6 +105,11 @@ struct ImportSettings {
 };
 // Nullopt with `error` (with its line) when the file is wrong.
 [[nodiscard]] std::optional<ImportSettings> parse_import_settings(std::string_view text, std::string& error);
+// The file's text for `settings` (its `text` aside): only what differs from
+// the default; "" when nothing does.
+[[nodiscard]] std::string import_settings_text(const ImportSettings& settings);
+// What of them an importer takes.
+[[nodiscard]] assets::ModelImportOptions model_import_options(const ImportSettings& settings);
 
 struct BuildOptions {
     std::filesystem::path installation; // for the default output folder
@@ -108,6 +123,9 @@ struct BuildOptions {
     bool rebuild = false;
     // Added to every key (tests: a new importer version).
     std::uint64_t salt = 0;
+    // Told of each file beside a model its importer has just read (tests: a
+    // file that changes while the model is built).
+    std::function<void(const std::filesystem::path& file)> model_read;
     std::function<void(std::size_t done, std::size_t total)> progress;
     const std::atomic<bool>* cancel = nullptr;
 };
@@ -116,7 +134,10 @@ struct BuildOptions {
 struct SourceState {
     Source source; // a folder: it could not be read whole
     enum class State : std::uint8_t { built, skipped, failed, carried } state = State::built;
-    std::string message; // a failure's
+    std::string message; // a failure's, or what the build has to say of it
+    // The same of a model, for the interface's language (empty: only
+    // `message` says it).
+    std::vector<assets::ImportMessage> notes;
     std::vector<std::string> outputs;
 };
 

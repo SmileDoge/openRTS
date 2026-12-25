@@ -2,6 +2,7 @@
 
 #include "field_ui.hpp"
 
+#include <openrts/assets/model_import.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/json5.hpp>
@@ -141,11 +142,7 @@ look::Icon scene_icon(const SceneKey& key) {
     return key.prefab ? look::Icon::prefab : key.track ? look::Icon::track : key.route ? look::Icon::globe : look::Icon::tile;
 }
 
-bool model_file(const std::string& path) {
-    std::string lower = path;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return lower.ends_with(".s") || lower.ends_with(".gltf") || lower.ends_with(".glb");
-}
+bool model_file(const std::string& path) { return assets::model_file(path) != assets::ModelFile::none; }
 
 } // namespace
 

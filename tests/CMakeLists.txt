@@ -1417,7 +1417,7 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_asset_tiles_test PRIVATE openrts_editor)
     target_include_directories(openrts_editor_asset_tiles_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_asset_tiles COMMAND openrts_editor_asset_tiles_test)
-    # Models brought in from elsewhere (docs/editor.md 2.3): what goes with them.
+    # Models brought in from elsewhere (docs/editor.md 2.3): what goes with them, what is said.
     add_executable(openrts_editor_import_test editor_import_test.cpp)
     openrts_configure_target(openrts_editor_import_test)
     target_link_libraries(openrts_editor_import_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_ui openrts_core)
@@ -1532,6 +1532,13 @@ add_executable(openrts_bmp_tga_test bmp_tga_test.cpp)
 openrts_configure_target(openrts_bmp_tga_test)
 target_link_libraries(openrts_bmp_tga_test PRIVATE openrts_formats)
 add_test(NAME openrts.bmp_tga COMMAND openrts_bmp_tga_test)
+
+# The model importers (docs/editor.md 3.1): small models made by the test,
+# the files of each format spoilt and cut too.
+add_executable(openrts_model_import_test model_import_test.cpp)
+openrts_configure_target(openrts_model_import_test)
+target_link_libraries(openrts_model_import_test PRIVATE openrts_assets openrts_formats openrts_core)
+add_test(NAME openrts.model_import COMMAND openrts_model_import_test)
 
 # Projects and building them into routes (docs/editor.md, 2.3).
 add_executable(openrts_project_build_test project_build_test.cpp)

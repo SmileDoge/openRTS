@@ -1,18 +1,23 @@
 // Models brought into the editor from elsewhere (docs/editor.md 2.3, "Files
 // dropped in from Explorer"): a .gltf copied with the files it names,
 // whatever their letters, never one from another disk or machine and never
-// a fall.
+// a fall; what an importer says of a model in the interface's language, the
+// MCP server's in English.
 
 #include "project_work.hpp"
 
+#include <openrts/assets/model_import.hpp>
 #include <openrts/core/core.hpp>
+#include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "test_temp.hpp"
@@ -86,12 +91,35 @@ void dropped_checks(const fs::path& work) {
     check(editor::copy_dropped({from / "words.gltf"}, to, ask_nothing).copied.size() == 1, "a broken .gltf");
 }
 
+// A model an importer refuses: its words in the interface's language.
+void words_checks(const fs::path& work) {
+    editor::ProjectWork projects;
+    projects.auto_build = false;
+    projects.set_installation(work / "installation");
+    std::string error;
+    check(projects.create(work / "project", "Words", "Words", error), "a project: " + error);
+    if (!projects.project()) return;
+    write(projects.project()->content() / "Models" / "words.obj", "just words\n");
+    projects.build();
+    for (int i = 0; i < 3000 && projects.building(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    projects.update();
+    ui::set_ui_language(ui::UiLanguage::russian);
+    const auto russian = projects.source("Models/words.obj");
+    const std::string english = assets::import_text(assets::ImportText::not_obj);
+    check(russian.known && russian.state == project::SourceState::State::failed && russian.message == english, "a broken OBJ fails: " + russian.message);
+    check(russian.words == ui::tr(assets::import_text(assets::ImportText::not_obj)) && russian.words != english, "in Russian: " + russian.words);
+    ui::set_ui_language(ui::UiLanguage::english);
+    check(projects.source("Models/words.obj").words == english, "in English");
+    ui::set_ui_language(ui::UiLanguage::russian);
+}
+
 } // namespace
 
 int main() {
     const auto work = tests::test_temp_folder("openrts-editor-import-test");
     fs::remove_all(work);
     dropped_checks(work / "dropped");
+    words_checks(work / "words");
     std::error_code ec;
     fs::remove_all(work, ec);
     if (failures) {

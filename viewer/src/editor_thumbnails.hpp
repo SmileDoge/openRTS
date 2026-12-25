@@ -31,7 +31,7 @@ public:
     EditorThumbnails(const EditorThumbnails&) = delete;
     EditorThumbnails& operator=(const EditorThumbnails&) = delete;
 
-    // The picture of a VFS file (a model: .s, .gltf, .glb; an image: .ace,
+    // The picture of a VFS file (a model: .s, .gltf, .glb, .obj, .fbx; an image: .ace,
     // .png, .jpg, .tga, .bmp, .dds), asked for again each frame it is shown.
     [[nodiscard]] editor::Thumbnail get(const std::string& path);
     // Several models together (editor::Bridge::scene_thumbnail).

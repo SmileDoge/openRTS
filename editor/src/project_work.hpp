@@ -95,6 +95,7 @@ public:
         bool known = false;
         bool stale = false; // changed since the last build
         std::string message;
+        std::string words;  // the same in the interface's language
     };
     [[nodiscard]] SourceView source(const std::string& relative) const;
     [[nodiscard]] std::optional<project::BuildReport> last_report() const;
