@@ -366,6 +366,22 @@ int main() {
             check(!failed && read.find("SHAPES/c.s") != std::string::npos, "object_read: its model");
             call_tool(endpoint, "object_create", R"({"model":"SHAPES/c.s","tile_x":0,"tile_z":0,"x":1})", &failed);
             check(failed, "object_create without z refused");
+            // Lists and structures, whole, as object_read shows them.
+            const auto set = call_tool(endpoint, "object_set",
+                                       R"({"tile_x":0,"tile_z":0,"id":)" + std::to_string(key.id)
+                                           + R"(,"add_component":"MstsSpeedPost","component":"MstsSpeedPost","fields":{"digit_texture":"digits.ace",)"
+                                             R"("signs":[{"x":1,"y":2,"z":3,"turn":0.5},{"x":-1}],"text_size":[0.3,0.2,0],"none":1}})",
+                                       &failed);
+            const auto* post = objects.world().find(key)->get<assets::MstsSpeedPost>();
+            check(!failed && post && post->digit_texture == "digits.ace" && post->signs.size() == 2 && post->signs[0].y == 2.0f && post->signs[1].x == -1.0f
+                      && post->text_size[0] == 0.3f && set.find("no member none") != std::string::npos,
+                  "object_set: a list of structures, an array of numbers: " + set);
+            const auto wrong = call_tool(endpoint, "object_set",
+                                         R"({"tile_x":0,"tile_z":0,"id":)" + std::to_string(key.id) + R"(,"component":"MstsSpeedPost","fields":{"signs":7}})", &failed);
+            check(!failed && wrong.find("signs") != std::string::npos && objects.world().find(key)->get<assets::MstsSpeedPost>()->signs.size() == 2,
+                  "a number where a list goes: said, the list as it was: " + wrong);
+            call_tool(endpoint, "objects_history", R"({"action":"undo"})", &failed);
+            check(objects.world().find(key) && !objects.world().find(key)->get<assets::MstsSpeedPost>(), "and undone, one step");
             call_tool(endpoint, "objects_history", R"({"action":"undo"})", &failed);
             check(!failed && objects.world().find(key) == nullptr, "objects_history undo: gone");
             call_tool(endpoint, "objects_history", R"({"action":"redo"})", &failed);

@@ -169,6 +169,16 @@ void brushes() {
         (void)apply_terrain_patches(tiles, step.after);
         check(at(tiles, 1, 1, 1024, 0) == a, "redone");
         check(tiles.unsaved().size() == 4, "four tiles unsaved");
+        // Back as the files have it: nothing unsaved, by the undo or by a
+        // stroke cancelled.
+        (void)apply_terrain_patches(tiles, step.before);
+        check(tiles.unsaved().empty(), "undone: nothing unsaved: " + std::to_string(tiles.unsaved().size()));
+        TerrainEdit dropped(tiles, brush(BrushKind::raise, 30.0));
+        dropped.to({1024.0, 1024.0});
+        (void)dropped.take_changes();
+        check(tiles.unsaved().size() == 4, "a stroke under way: four tiles");
+        dropped.cancel();
+        check(tiles.unsaved().empty(), "a stroke cancelled: nothing unsaved");
     }
 
     // Lowered far below the tile's floor: the floor moves, the undo puts it back.
@@ -1164,6 +1174,11 @@ void in_a_project() {
             check(near(*ground(tools.tiles(), here), raised), "redone");
             check(tools.unsaved() == 1, "a tile unsaved");
             check(tools.save(error) && tools.unsaved() == 0, "saved: " + error);
+            // Undone past the save: not as the file any longer; redone: as it.
+            world.undo().undo();
+            check(tools.unsaved() == 1, "undone past the save: a tile unsaved");
+            world.undo().redo();
+            check(tools.unsaved() == 0, "redone to what was saved: none");
             auto again = folder_tiles(made->terrain());
             check(again.get(0, 0) && near(*ground(again, here), raised), "the project's Terrain source has it");
 
@@ -1193,6 +1208,7 @@ void in_a_project() {
             call_tool(endpoint, "terrain_stroke", R"({"brush":"ramp","points":[{"tile_x":0,"tile_z":0,"x":0,"z":0}]})", &failed);
             check(failed, "a ramp with one point refused");
             // A heightmap: previewed, applied as one step, undone.
+            check(tools.save(error) && tools.unsaved() == 0, "saved before the heightmap: " + error);
             std::vector<std::uint16_t> grey(9, 3000);
             write(made->root / "maps" / "hill.png", formats::encode_png_grey16(3, 3, grey));
             answer = call_tool(endpoint, "terrain_import",
@@ -1203,8 +1219,10 @@ void in_a_project() {
             answer = call_tool(endpoint, "terrain_import", R"({"action":"apply"})", &failed);
             check(!failed && !tools.previewing() && world.undo().undo_name() == std::string("MCP: ") + ui::tr("Import a heightmap"),
                   "applied as one step: " + answer + " " + world.undo().undo_name());
+            const auto imported = tools.unsaved();
             world.undo().undo();
-            check(near(*ground(tools.tiles(), {202.0, 198.0}), 100.0), "the import undone");
+            check(near(*ground(tools.tiles(), {202.0, 198.0}), 100.0) && imported > 0 && tools.unsaved() == 0,
+                  "the import undone, its tiles not unsaved any longer (" + std::to_string(imported) + " to " + std::to_string(tools.unsaved()) + ")");
             (void)call_tool(endpoint, "terrain_import", R"({"action":"preview","file":"maps/hill.png","x":200,"z":200,"tile_x":0,"tile_z":0})", &failed);
             answer = call_tool(endpoint, "terrain_import", R"({"action":"cancel"})", &failed);
             check(!failed && !world.stepping() && near(*ground(tools.tiles(), {202.0, 198.0}), 100.0), "a preview cancelled: " + answer);
@@ -1246,6 +1264,7 @@ void in_a_project() {
             const auto gone = tools.take_updates();
             check(!tools.has_ground(1, 0) && std::any_of(gone.begin(), gone.end(), [](const TerrainUpdate& u) { return u.tile_x == 1 && u.tile_z == 0 && !u.tile; }),
                   "undone: none there, the game told");
+            check(!tools.tiles().is_changed(1, 0), "undone: nothing to save there");
             world.undo().redo();
             check(tools.has_ground(1, 0), "redone");
             check(tools.save(error) && fs::exists(made->terrain() / "1_0.terrain.json5"), "saved as the project's own: " + error);
@@ -1273,15 +1292,19 @@ void in_a_project() {
                       tools.trash()[0].tile == TerrainKey{1, 0},
                   "saved: its source in the trash: " + error);
 
-            // Put back from the trash: refused while ground is there again
-            // (unsaved too) or its place has changes not saved.
+            // Put back from the trash: refused while ground is there again,
+            // in memory or in the files (undone past the save).
             const auto item = core::path_text(tools.trash()[0].folder.filename());
             std::string message;
             const std::vector<TerrainKey> refill{{1, 0}};
             check(tools.add_tiles(refill, 70.0).changed, "ground there again");
             check(!tools.restore_trashed(item, message) && message.find("1, 0") != std::string::npos, "put back: refused, ground there (" + message + ")");
             world.undo().undo();
-            check(!tools.has_ground(1, 0) && !tools.restore_trashed(item, message), "refused while not saved (" + message + ")");
+            check(!tools.has_ground(1, 0) && !tools.tiles().is_changed(1, 0), "undone: nothing to save there");
+            world.undo().redo();
+            check(tools.save(error), "saved: " + error);
+            world.undo().undo();
+            check(!tools.has_ground(1, 0) && tools.tiles().is_changed(1, 0) && !tools.restore_trashed(item, message), "refused while not saved");
             check(tools.save(error), "saved: " + error);
             (void)tools.take_updates();
             check(tools.restore_trashed(item, message) && tools.has_ground(1, 0) && fs::exists(made->terrain() / "1_0.terrain.json5") &&

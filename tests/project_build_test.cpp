@@ -667,6 +667,8 @@ void own_route_checks(const fs::path& work) {
     made = formats::parse_route_definition(read(out / "Own_route.trk"));
     check(r.ok() && r.built == 1 && made.ok() && made.route_id == "Own_route" && made.start && made.start->tile_x == -6085,
           "the route scene's .trk (" + std::to_string(r.built) + " built)");
+    check(std::abs(made.speed_limit - 120.0f / 3.6f) < 0.01f && std::abs(made.temp_restricted_speed - 25.0f / 3.6f) < 0.01f,
+          "a new route's speeds: 120 km/h, 25 at a restriction (" + std::to_string(made.speed_limit) + ")");
     r = project::build_project(p, options);
     check(r.ok() && r.built == 0 && fs::exists(out / "Own_route.trk"), "and a build with nothing changed keeps it");
 }

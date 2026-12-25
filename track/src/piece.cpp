@@ -55,6 +55,7 @@ void describe(reflect::Type<TrackPieceDefinition>& type) {
     type.field("model", &TrackPieceDefinition::model, {.label = "Model file", .asset = "model"});
     type.field("straight_frame", &TrackPieceDefinition::straight_frame, {.label = "Blades' frame: straight"});
     type.field("diverging_frame", &TrackPieceDefinition::diverging_frame, {.label = "Blades' frame: diverging"});
+    type.field("by_hand", &TrackPieceDefinition::by_hand, {.label = "Thrown by hand (a turnout)"});
 }
 
 Element PieceElement::element() const {
@@ -106,6 +107,7 @@ TrackPieceDefinition piece_from_msts(const formats::TrackShapeDefinition& shape,
     piece.model.path = shape.file_name;
     piece.main_route = shape.main_route;
     piece.clearance = shape.clearance_distance;
+    piece.by_hand = shape.manual_junction;
     bool gauge_set = false;
     // A connector: one already there within 1 cm and 1 degree, else a new one.
     const auto connector = [&](const glm::vec3& position, const double heading) -> std::uint32_t {

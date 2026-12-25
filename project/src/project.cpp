@@ -333,6 +333,11 @@ formats::RouteDefinition project_route_definition(const Project& project) {
     route.route_id = project.id;
     route.name = project.name.empty() ? project.id : project.name;
     route.start = formats::RoutePosition{.tile_x = project.start_tile_x, .tile_z = project.start_tile_z};
+    // A main line's: 120 km/h where no post says otherwise, 25 km/h at a
+    // restriction (0 was "not given": no limit at all). The route scene's
+    // Route holds them: the author's to change.
+    route.speed_limit = 120.0f / 3.6f;
+    route.temp_restricted_speed = 25.0f / 3.6f;
     return route;
 }
 

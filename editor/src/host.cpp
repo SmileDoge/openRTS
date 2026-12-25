@@ -489,6 +489,39 @@ struct Host::Impl {
             .call = [this](const json5::Value&, const mcp::Reply& reply) { reply(mcp::text_result(state_json())); },
         });
         endpoint->add_tool({
+            .name = "project_new",
+            .title = "Make a new project",
+            .description = "Makes an empty project and opens it, as File > New project does (docs/editor.md 2.2): name (its route's, as "
+                           "players see it), id (the built route's folder name: letters, digits, _ - .), folder (where the project's "
+                           "folder <id> is made; default the projects folder). Refused while the open project has edits not saved "
+                           "(objects_history save: another project closes its scenes). Then build_route, and open_project_route once "
+                           "project.building is false: the editor starts again on the empty route.",
+            .input_schema = object_schema({{"id", typed_schema("string", "The built route's id (letters, digits, _ - .).")},
+                                           {"name", typed_schema("string", "The route's name (default the id).")},
+                                           {"folder", typed_schema("string", "The folder the project's folder is made in.")}},
+                                          {"id"}),
+            .changes = true,
+            .call =
+                [this](const json5::Value& args, const mcp::Reply& reply) {
+                    const auto text_of = [&](const char* name) {
+                        const auto* v = args.find(name);
+                        return v && v->is_string() ? v->string : std::string{};
+                    };
+                    const auto id = text_of("id"), name = text_of("name"), base = text_of("folder");
+                    if (!project::valid_route_id(id)) return reply(mcp::text_result("not a valid route id (a folder name: letters, digits, _ - .): " + id, true));
+                    if (project.building() || project.converting()) return reply(mcp::text_result("a build or a conversion runs: ask again when it ends", true));
+                    if (unsaved_edits()) return reply(mcp::text_result("the open project has edits not saved: objects_history save first (or undo them)", true));
+                    const auto folder = (base.empty() ? project::default_projects_folder() : std::filesystem::path(std::u8string(base.begin(), base.end())))
+                                        / std::filesystem::path(std::u8string(id.begin(), id.end()));
+                    std::string error;
+                    if (!project.create(folder, name.empty() ? id : name, id, error)) return reply(mcp::text_result("not made: " + error, true));
+                    project_error.clear();
+                    save_settings();
+                    reply(mcp::text_result(json5::write(mcp::object_value({{"project", mcp::string_value(utf8_path(folder))}, {"id", mcp::string_value(id)}}),
+                                                        {.strict = true})));
+                },
+        });
+        endpoint->add_tool({
             .name = "build_route",
             .title = "Build the project",
             .description = "Builds the open project into its route (docs/editor.md, 2.3), as Route > Build (Ctrl+B) does: in the "
@@ -1758,6 +1791,11 @@ struct Host::Impl {
 
     [[nodiscard]] bool other_visible(const Tab which) const { return visible_[which == Tab::edit ? 1 : 0]; }
 
+    // Edits of the open project not in its files yet.
+    [[nodiscard]] bool unsaved_edits() {
+        return !objects.world().unsaved().empty() || !objects.world().unsaved_models().empty() || terrain.unsaved() > 0 || fill.unsaved() > 0;
+    }
+
     // Whether the open project's built route is there to be shown.
     [[nodiscard]] bool project_route_built() const {
         std::error_code ec;
@@ -2839,8 +2877,7 @@ std::vector<std::shared_ptr<const OverlayPicture>> Host::overlay_pictures() cons
 }
 
 bool Host::unsaved_objects() const {
-    return !impl_->objects.world().unsaved().empty() || !impl_->objects.world().unsaved_models().empty() || impl_->terrain.unsaved() > 0
-           || impl_->fill.unsaved() > 0;
+    return impl_->unsaved_edits();
 }
 
 bool Host::may_close() {

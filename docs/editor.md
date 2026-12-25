@@ -2736,6 +2736,19 @@ scene):**
   saved and read back), `editor_track` (a turnout laid mirrored over
   MCP: its diverging heel to the left).
 
+**Built 2026-12-25 (turnouts thrown by hand):**
+- On foot by a turnout (within 5 m) Enter throws it: any in a free run;
+  in a scenario and on a server only those thrown by hand, as in RTS,
+  the shapes `tsection.dat` marks `ManualJunctionShape` (GLOBAL's
+  `...Mnl.s`). The library's list says which are.
+- **Any laid turnout made one:** the object's field `TrackPiece.by_hand`
+  ("Thrown by hand"; over MCP `object_set`). The build gives it a shape
+  of the route's own ("shape N by hand") with `ManualJunctionShape`, its
+  model stays the piece's. An own piece's file has the same field,
+  `by_hand`, taken with a shape saved as one.
+- Tests: `track_build` (by the object's field and by the piece's file:
+  the junction's shape says so, the rest of it as it was).
+
 ## Stage 5: objects on the track
 
 - **`TrackAttachment`**:
@@ -3523,20 +3536,23 @@ under power: that needs the keyboard, which the run did not use.
    by stroke. Built 2026-12-25: embankments and cuttings along the
    track, a drawn track's profile along the ground (stage 5, part 8).
 5. *A new project over MCP.* Only File > New and `openrts-build --new`.
+   Built 2026-12-25: `project_new`.
 6. *Station tracks.* A loop's 200 m curves are reported against the
    main line's limits; a track cannot be marked as a station track.
 7. *Play before the first build of the track* starts under the ground
    with no train; opening the route again after the build helps. Built
    2026-12-25: the route is built and opened again by itself (stage 5,
    part 7).
-8. *Small things.* `object_set` does not take list fields (plates,
-   text sizes); after undoing a heightmap `unsaved_tiles` keeps its
-   count; the archive is zstd inside ZIP, which Windows' own unpacker
-   does not read (put the `.zip` into ROUTES_OPENRTS as it is, or
-   `openrts-pack unpack`); the library's turnouts are not hand switches
-   in the game; a new project's route has speed limit 0; a post's sign
-   changed by `track_speed_post` is drawn anew only after the route is
-   opened again; traffic without a path does not move.
+8. *Small things.* The archive is zstd inside ZIP, which Windows' own
+   unpacker does not read (put the `.zip` into ROUTES_OPENRTS as it is,
+   or `openrts-pack unpack`); a post's sign changed by
+   `track_speed_post` is drawn anew only after the route is opened
+   again; traffic without a path does not move. Mended 2026-12-25:
+   `object_set` takes list fields (plates, text sizes); a tile whose
+   edits are all undone is not unsaved any longer (`unsaved_tiles`, the
+   question at closing); any turnout can be made one thrown by hand
+   (stage 4, part 7); a new project's route has 120 km/h, 25 km/h at a
+   restriction.
 
 ## Stage 6: assets (plan, 2026-12-20)
 
@@ -4454,7 +4470,8 @@ by stage 3 (when the tools edit):
   where each name leads), `asset_move` (a move with the references
   rewritten), `assets_moved_outside` (files moved in Explorer),
   `assets_view` (what the "Assets" window shows), `asset_reimport`, `build_route`, `route_convert`,
-  `asset_picture`; (2026-12-25) `pack_route` (the built route to `<id>.zip`);
+  `asset_picture`; (2026-12-25) `pack_route` (the built route to `<id>.zip`),
+  `project_new` (an empty project, opened);
 - stage 3:
   - objects: the tree (by pages), reading an object, creating one from an
     asset at a point, fields, components, deleting, duplicating, the

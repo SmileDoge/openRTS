@@ -140,6 +140,7 @@ constexpr TextPair texts[] = {
     // Main or station track (stage 4, part 5), the converter's notes.
     {"A main track or a station track", "Назначение"},
     {"Mirrored (left for right)", "Зеркальная (левая вместо правой)"},
+    {"Thrown by hand (a turnout)", "Ручная (для стрелки)"},
     {"On the track object", "На объекте пути"},
     {"Its path (a line's track from the left)", "Его путь (у линии: путь слева)"},
     {"Distance along the path", "Расстояние вдоль пути"},

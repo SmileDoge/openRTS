@@ -699,6 +699,7 @@ constexpr TextPair texts[] = {
     {"%zu of %zu pieces (the project's own %zu, then tsection.dat's shapes).", "Секций: %zu из %zu (сначала свои секции проекта: %zu, затем формы tsection.dat)."},
     {"Own: %s: connectors %zu, paths %zu%s", "Своя: %s: стыков %zu, путей %zu%s"},
     {", no model (drawn as its paths)", ", без модели (рисуется осями путей)"},
+    {", thrown by hand", ", ручная"},
     {"Read the own pieces again", "Перечитать свои секции"},
     {"Save the shape as an own piece", "Сохранить форму своей секцией"},
     {"Lay as the mirror image (left for right; drawn by its paths)", "Укладывать зеркально (левую вместо правой; рисуется путями)"},

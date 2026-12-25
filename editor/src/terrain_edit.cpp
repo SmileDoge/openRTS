@@ -328,7 +328,32 @@ std::shared_ptr<assets::TerrainTile> TerrainTiles::shared(const std::int32_t til
         tile->tile_z = tile_z;
         if (tile->min_max.levels.empty()) assets::update_terrain_min_max(*tile);
     }
-    return tiles_.emplace(key, Entry{std::move(tile), false}).first->second.tile;
+    auto& made = entry(key);
+    made.tile = std::move(tile);
+    return made.tile;
+}
+
+TerrainTiles::Entry& TerrainTiles::entry(const TerrainKey& key) {
+    const auto [it, made] = tiles_.try_emplace(key);
+    if (made) it->second.state = it->second.saved = ++states_;
+    return it->second;
+}
+
+std::uint64_t TerrainTiles::state(const std::int32_t tile_x, const std::int32_t tile_z) const {
+    const auto it = tiles_.find({tile_x, tile_z});
+    return it == tiles_.end() ? 0 : it->second.state;
+}
+
+std::uint64_t TerrainTiles::new_state(const std::int32_t tile_x, const std::int32_t tile_z) {
+    auto& e = entry({tile_x, tile_z});
+    return e.state = ++states_;
+}
+
+void TerrainTiles::set_state(const std::int32_t tile_x, const std::int32_t tile_z, const std::uint64_t state) {
+    auto& e = entry({tile_x, tile_z});
+    ++edits_;
+    e.state = state;
+    e.changed = state != e.saved;
 }
 
 assets::TerrainTile* TerrainTiles::loaded(const std::int32_t tile_x, const std::int32_t tile_z) const {
@@ -338,7 +363,7 @@ assets::TerrainTile* TerrainTiles::loaded(const std::int32_t tile_x, const std::
 
 void TerrainTiles::put(std::shared_ptr<assets::TerrainTile> tile, const bool over_removed) {
     if (!tile) return;
-    auto& entry = tiles_[{tile->tile_x, tile->tile_z}];
+    auto& entry = this->entry({tile->tile_x, tile->tile_z});
     entry.tile = std::move(tile);
     entry.changed = true;
     ++edits_;
@@ -348,7 +373,7 @@ void TerrainTiles::put(std::shared_ptr<assets::TerrainTile> tile, const bool ove
 
 void TerrainTiles::put_back(std::shared_ptr<assets::TerrainTile> tile) {
     if (!tile) return;
-    auto& entry = tiles_[{tile->tile_x, tile->tile_z}];
+    auto& entry = this->entry({tile->tile_x, tile->tile_z});
     entry.tile = std::move(tile);
     entry.changed = true;
     ++edits_;
@@ -357,7 +382,7 @@ void TerrainTiles::put_back(std::shared_ptr<assets::TerrainTile> tile) {
 }
 
 void TerrainTiles::remove(const std::int32_t tile_x, const std::int32_t tile_z, const bool cleared) {
-    auto& entry = tiles_[{tile_x, tile_z}];
+    auto& entry = this->entry({tile_x, tile_z});
     entry.tile.reset();
     entry.changed = true;
     ++edits_;
@@ -461,6 +486,7 @@ bool TerrainTiles::save(const fs::path& folder, std::string& error, const fs::pa
             // An undone made tile: its sources deleted.
             for (const auto& file : sources_there()) fs::remove(file, ec);
             entry.changed = false;
+            entry.saved = entry.state;
             continue;
         }
         if (entry.put_back) {
@@ -493,6 +519,7 @@ bool TerrainTiles::save(const fs::path& folder, std::string& error, const fs::pa
             continue;
         }
         entry.changed = false;
+        entry.saved = entry.state;
     }
     return ok;
 }
@@ -1246,7 +1273,7 @@ struct PatchParts {
     bool layers = false;
 };
 
-[[nodiscard]] std::string make_patch(const TerrainKey& key, const int kind, const assets::TerrainTile* tile, const PatchParts& parts,
+[[nodiscard]] std::string make_patch(const TerrainKey& key, const std::uint64_t state, const int kind, const assets::TerrainTile* tile, const PatchParts& parts,
                                      const std::vector<std::uint16_t>* heights, double floor, double step,
                                      const std::array<std::vector<std::uint8_t>, 2>* weights, const std::vector<std::uint8_t>* holes,
                                      const std::vector<assets::TerrainLayer>* layers, const bool whole_weights) {
@@ -1258,6 +1285,7 @@ struct PatchParts {
     put_value(head, key.first);
     put_value(head, key.second);
     put_value(head, static_cast<std::uint8_t>(kind));
+    put_value(head, state);
     if ((kind == 1 || kind == 4 || kind == 5) && tile) {
         container.sections.push_back({assets::fourcc("HEAD"), head});
         container.sections.push_back({assets::fourcc("TILE"), assets::write_container(assets::terrain_tile_container(*tile), 1), false});
@@ -1327,18 +1355,19 @@ TerrainEdit::Step TerrainEdit::finish() {
         const bool heights = !w.samples_all.empty();
         const bool cells_changed = !w.cells_all.empty() || w.weights_made;
         if (!w.made && !w.removed && !heights && !cells_changed && !w.holes_changed && !w.layers_changed) continue;
+        const auto was = tiles_.state(key.first, key.second), now = tiles_.new_state(key.first, key.second);
         tiles_.mark_changed(key.first, key.second);
         if (w.removed) {
             // Undone: the tile as it was (its files back); redone: gone, its files to the trash.
-            step.before.push_back(make_patch(key, w.was_cleared ? 4 : 5, w.tile.get(), {}, nullptr, 0, 0, nullptr, nullptr, nullptr, false));
-            step.after.push_back(make_patch(key, 3, nullptr, {}, nullptr, 0, 0, nullptr, nullptr, nullptr, false));
+            step.before.push_back(make_patch(key, was, w.was_cleared ? 4 : 5, w.tile.get(), {}, nullptr, 0, 0, nullptr, nullptr, nullptr, false));
+            step.after.push_back(make_patch(key, now, 3, nullptr, {}, nullptr, 0, 0, nullptr, nullptr, nullptr, false));
             continue;
         }
         finished_.push_back({.tile = key, .whole = true});
         if (w.made) {
             // Undone: none there (a removed tile's place stays cleared).
-            step.before.push_back(make_patch(key, w.was_cleared ? 3 : 0, nullptr, {}, nullptr, 0, 0, nullptr, nullptr, nullptr, false));
-            step.after.push_back(make_patch(key, w.was_cleared ? 4 : 1, w.tile.get(), {}, nullptr, 0, 0, nullptr, nullptr, nullptr, false));
+            step.before.push_back(make_patch(key, was, w.was_cleared ? 3 : 0, nullptr, {}, nullptr, 0, 0, nullptr, nullptr, nullptr, false));
+            step.after.push_back(make_patch(key, now, w.was_cleared ? 4 : 1, w.tile.get(), {}, nullptr, 0, 0, nullptr, nullptr, nullptr, false));
             continue;
         }
         PatchParts parts;
@@ -1362,8 +1391,8 @@ TerrainEdit::Step TerrainEdit::finish() {
         parts.holes = w.holes_changed;
         parts.layers = w.layers_changed;
         const auto& tile = *w.tile;
-        step.before.push_back(make_patch(key, 2, nullptr, parts, &w.heights, w.floor, w.step, &w.weights, &w.holes, &w.layers, false));
-        step.after.push_back(make_patch(key, 2, nullptr, parts, &tile.heights, tile.floor, tile.step, &tile.weights, &tile.holes, &tile.layers,
+        step.before.push_back(make_patch(key, was, 2, nullptr, parts, &w.heights, w.floor, w.step, &w.weights, &w.holes, &w.layers, false));
+        step.after.push_back(make_patch(key, now, 2, nullptr, parts, &tile.heights, tile.floor, tile.step, &tile.weights, &tile.holes, &tile.layers,
                                         w.weights_made));
     }
     // The changes not taken (the last frame's rectangles) go before the wholes.
@@ -1399,6 +1428,7 @@ void TerrainEdit::cancel() {
         }
         tile.layers = w.layers;
         assets::update_terrain_min_max(tile);
+        tiles_.set_state(key.first, key.second, tiles_.state(key.first, key.second));
         if (!w.samples_all.empty() || !w.cells_all.empty() || w.layers_changed || w.weights_made || w.holes_changed)
             finished_.push_back({.tile = key, .whole = true});
     }
@@ -1418,10 +1448,12 @@ std::vector<TerrainChange> apply_terrain_patches(TerrainTiles& tiles, const std:
         std::string_view head = head_section->bytes;
         TerrainKey key;
         std::uint8_t kind = 0;
-        if (!get_value(head, key.first) || !get_value(head, key.second) || !get_value(head, kind)) continue;
+        std::uint64_t state = 0;
+        if (!get_value(head, key.first) || !get_value(head, key.second) || !get_value(head, kind) || !get_value(head, state)) continue;
         if (kind == 0 || kind == 3) {
             // None there (3: removed, its MSTS files deleted at the next save).
             tiles.remove(key.first, key.second, kind == 3);
+            tiles.set_state(key.first, key.second, state);
             out.push_back({.tile = key, .removed = true});
             continue;
         }
@@ -1436,6 +1468,7 @@ std::vector<TerrainChange> apply_terrain_patches(TerrainTiles& tiles, const std:
             shared->tile_z = key.second;
             if (kind == 5) tiles.put_back(std::move(shared));
             else tiles.put(std::move(shared), kind == 4);
+            tiles.set_state(key.first, key.second, state);
             out.push_back({.tile = key, .whole = true});
             continue;
         }
@@ -1502,14 +1535,14 @@ std::vector<TerrainChange> apply_terrain_patches(TerrainTiles& tiles, const std:
         }
         if (whole || !has_heights) {
             assets::update_terrain_min_max(*tile);
-            tiles.mark_changed(key.first, key.second);
+            tiles.set_state(key.first, key.second, state);
             out.push_back({.tile = key, .whole = true});
             continue;
         }
         const auto mr0 = r0 > 0 ? r0 - 1 : 0, mc0 = c0 > 0 ? c0 - 1 : 0;
         const auto mr1 = (std::min)(r1, static_cast<std::uint32_t>(cells - 1)), mc1 = (std::min)(c1, static_cast<std::uint32_t>(cells - 1));
         assets::update_terrain_min_max(*tile, mr0, mc0, mr1 - mr0 + 1, mc1 - mc0 + 1);
-        tiles.mark_changed(key.first, key.second);
+        tiles.set_state(key.first, key.second, state);
         TerrainChange change{.tile = key, .heights = true, .cells = has_weights != 0};
         Rect rect;
         rect.add(mr0, mc0);

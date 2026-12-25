@@ -1415,7 +1415,7 @@ void TrackTools::library_ui() {
                                                       entry.piece->paths.size(), entry.file.empty() ? tr(", no model (drawn as its paths)") : "")
                                                  : trf("%s (shape %u): connectors %zu, paths %zu", entry.file.c_str(), entry.shape,
                                                        entry.piece->connectors.size(), entry.piece->paths.size()))
-                                   + "##piece" + std::to_string(entry.shape);
+                                   + (entry.piece->by_hand ? tr(", thrown by hand") : "") + "##piece" + std::to_string(entry.shape);
                 if (ImGui::Selectable(label.c_str(), chosen_shape && *chosen_shape == entry.shape)) chosen_shape = entry.shape;
             }
     }
@@ -2076,7 +2076,9 @@ void TrackTools::add_tools(mcp::Endpoint& endpoint) {
         .description = "The pieces track_lay_piece lays (docs/editor.md stage 4, part 7): the project's own pieces first "
                        "(.trackpiece.json5 files in Content: piece, its file; name; own: true; file, its model, may be empty: drawn as "
                        "its paths), then the route's tsection.dat TrackShapes (shape, its number; file, its model), each with its "
-                       "connectors and paths; errors: own pieces' files not read. filter: part of the name; offset, limit (up to "
+                       "connectors and paths; by_hand: true, a turnout thrown by hand (in a scenario and on a server only these are "
+                       "thrown on foot; any laid turnout is made one by its TrackPiece's by_hand, object_set); errors: own pieces' "
+                       "files not read. filter: part of the name; offset, limit (up to "
                        "500); reload: the own pieces read again; save_shape: a shape saved as an own piece's file in Content/Track "
                        "(its path answered as saved).",
         .input_schema = object_schema({{"filter", typed_schema("string", "Part of the name (the model's file, an own piece's name and file).")},
@@ -2117,6 +2119,7 @@ void TrackTools::add_tools(mcp::Endpoint& endpoint) {
                     members.emplace_back("file", mcp::string_value(entry.file));
                     members.emplace_back("paths", mcp::number_value(static_cast<double>(entry.piece->paths.size())));
                     if (entry.piece->main_route) members.emplace_back("main_route", mcp::number_value(*entry.piece->main_route));
+                    if (entry.piece->by_hand) members.emplace_back("by_hand", mcp::boolean_value(true));
                     members.emplace_back("connectors", mcp::array_value(std::move(connectors)));
                     list.push_back(mcp::object_value(std::move(members)));
                 }

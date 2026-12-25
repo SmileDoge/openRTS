@@ -1539,7 +1539,8 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
         .name = "object_set",
         .title = "Set an object's fields",
         .description = "Sets fields of a component of an object (its members by name, as object_read shows them; a vector as an "
-                       "array, a turn as [x, y, z, w]), or its name, or its place: route_place {tile_x, tile_z, x, y, z} and yaw "
+                       "array, a turn as [x, y, z, w]; a list whole, its items as object_read shows them), or its name, or its "
+                       "place: route_place {tile_x, tile_z, x, y, z} and yaw "
                        "(degrees). add_component / remove_component by type name (object_read lists them; Light, Model ...). One step "
                        "of the undo. Fixed objects (locked, tied to the track) refuse all but the EditorState component.",
         .input_schema = object_schema(key_schema({{"component", typed_schema("string", "The component's type name.")},
@@ -1580,6 +1581,17 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                                 const auto* member = c->type().find(member_name);
                                 if (!member) {
                                     notes += "no member " + member_name + "; ";
+                                    continue;
+                                }
+                                if (member->type.kind == reflect::Kind::list || member->type.kind == reflect::Kind::structure) {
+                                    // As the scene's file has it.
+                                    if (member->read_only) {
+                                        notes += member_name + " not set (read only); ";
+                                        continue;
+                                    }
+                                    reflect::Reading reading{.live = true};
+                                    reflect::from_json5(c->type(), c->data(), mcp::object_value({{member->name, value}}), reading);
+                                    for (const auto& issue : reading.issues) notes += issue + "; ";
                                     continue;
                                 }
                                 reflect::Value v;

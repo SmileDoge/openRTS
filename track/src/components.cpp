@@ -18,6 +18,7 @@ void describe(reflect::Type<TrackPiece>& type) {
     type.field("joints", &TrackPiece::joints, {.label = "Joints by connector"});
     type.choice("use", &TrackPiece::use, {{TrackUse::main, "main_track"}, {TrackUse::station, "station_track"}}, {.label = "A main track or a station track"});
     type.field("mirrored", &TrackPiece::mirrored, {.label = "Mirrored (left for right)"});
+    type.field("by_hand", &TrackPiece::by_hand, {.label = "Thrown by hand (a turnout)"});
 }
 
 void describe(reflect::Type<AlignmentPoint>& type) {

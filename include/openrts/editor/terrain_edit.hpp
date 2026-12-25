@@ -159,6 +159,12 @@ public:
     // In memory already: whether it has ground (nullopt: not asked yet).
     [[nodiscard]] std::optional<bool> held(std::int32_t tile_x, std::int32_t tile_z) const;
     void mark_changed(std::int32_t tile_x, std::int32_t tile_z, bool changed = true);
+    // What a tile holds has a number of its own: as it was read, after each
+    // edit; the undo's patches carry them. Back at the number saved (or
+    // read) the tile is not changed any longer.
+    [[nodiscard]] std::uint64_t state(std::int32_t tile_x, std::int32_t tile_z) const;
+    std::uint64_t new_state(std::int32_t tile_x, std::int32_t tile_z); // an edit's end
+    void set_state(std::int32_t tile_x, std::int32_t tile_z, std::uint64_t state); // an undo, a redo
     [[nodiscard]] bool is_changed(std::int32_t tile_x, std::int32_t tile_z) const;
     // Another number whenever some tile holds something else: what was
     // worked out of the ground is worked out anew.
@@ -197,7 +203,10 @@ private:
         bool changed = false;
         bool cleared = false;  // the files there a removed tile's
         bool put_back = false; // a removed tile put back: its files back from the trash
+        std::uint64_t state = 0, saved = 0; // what it holds; what its files do
     };
+    std::uint64_t states_ = 0;
+    Entry& entry(const TerrainKey& key); // made with a number of its own
     std::map<TerrainKey, Entry> tiles_;
     std::uint64_t edits_ = 0;
     std::map<TerrainKey, std::filesystem::path> trashed_; // the trash's item a save made for each
