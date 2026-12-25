@@ -120,10 +120,10 @@ by fours, for the pixels' groups of 64 and the vertices' alike:
 
 So a pixel shader and its vertex shader stay within 256 together, better
 with at most 128 for the pixels. The models' took 168 and 92 from v0.77.0
-on, 260 together, and the cab on an RX 580 was 2.4 times slower than in
-v0.75.1 (testers; [the RX 580
-again](benchmark.md#the-rx-580-again-v0751-and-v0780-2026-12-25)), though a
-pixel ran only 4 % more instructions.
+on, 260 together, though a pixel ran only 4 % more instructions. That is the
+likely cause of the cab being 2.4 times slower on an RX 580 than in v0.75.1
+(testers): worked out, not seen on the card ([the RX 580
+again](benchmark.md#the-rx-580-again-v0751-and-v0780-2026-12-25)).
 
 So the models' shader has a short variant (`override plain` in
 `model/interface`; `PipelineKey::plain` and `Impl::plain_for` in
