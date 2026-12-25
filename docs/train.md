@@ -1763,6 +1763,12 @@ Brakes.dll's does, set against it run by run:
   wherever there are no codes (`LegacyConsist::recorder_after`, test
   `openrts.content.recorder_cars_ahead_own`). The DLLs' ALSN arrays are
   given as before.
+  A shunting signal gives no codes on those cabs either (2026-12-25,
+  testers: the КЛУБ, the speed recorder and the КПД on one principle):
+  Б before a closed one, КЖ only for a train come in the train order (a З
+  or Ж taken since the ЭПК key was turned on). A shunting signal is told by
+  its lamps (`simulation::shunting_signal`, docs/brakes-dll-replacement.md;
+  test `openrts.content.recorder_shunting_own`).
 - **The signal beyond the yellow one is taken as closed** (2026-12-21,
   testers: the КЛУБ does not see past its target; before, since
   2026-12-17, openRTS looked at that signal's real aspect, for a short

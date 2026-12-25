@@ -112,6 +112,7 @@ formats::SignalAspect SignalHead::aspect() const noexcept {
 struct SignalSystem::Impl {
     TrackNetwork* network = nullptr;
     std::vector<std::vector<std::uint32_t>> node_heads; // by node: heads sorted by offset
+    std::vector<char> shunting;                         // by object: shunting_signal()
     std::map<const formats::SignalScript*, std::vector<float>> locals;
     std::map<std::uint32_t, std::vector<Interval>> occupancy, previous_occupancy;
     std::vector<std::pair<std::uint32_t, bool>> junctions; // by node: selected, occupied
@@ -238,6 +239,13 @@ SignalSystem::SignalSystem(TrackNetwork& network, std::shared_ptr<const formats:
     impl.junctions.assign(network.node_count(), {no_index, false});
     impl.looked_at_by.resize(network.node_count());
     stats_.heads = n;
+    impl.shunting.assign(objects_.size(), char{0});
+    for (std::size_t o = 0; config_ && o < objects_.size(); ++o) {
+        std::vector<const formats::SignalType*> types;
+        for (const auto h : objects_[o].heads)
+            if (h < n) types.push_back(heads_[h].type);
+        impl.shunting[o] = shunting_signal(types, *config_);
+    }
 }
 
 SignalSystem::~SignalSystem() = default;
@@ -1213,6 +1221,7 @@ std::vector<SignalPosition> SignalSystem::positions(const Train& train, const bo
         p.object = node.object;
         p.distance = node.distance;
         p.speed = node.speed;
+        p.shunting = node.object < impl_->shunting.size() && impl_->shunting[node.object];
         // 0x508520: NORMAL -> Aspect[0] (flag 1), DISTANCE -> [1] (2),
         // SHUNTING -> [2] (4), INFO -> [3] (8); the highest state of each.
         for (const auto h : node.heads) {
@@ -1400,6 +1409,24 @@ InvitationLamps invitation_lamps(const std::span<const formats::SignalType* cons
         }
     }
     return out;
+}
+
+bool shunting_signal(const std::span<const formats::SignalType* const> types, const formats::SignalConfig& config) {
+    const float size = lens_size(types, config);
+    bool white = false;
+    for (const auto* type : types) {
+        if (!type) continue;
+        // The white and red signal covering a bridge or a crossing opens to trains with its white (CLEAR_2).
+        const bool opens = std::any_of(type->aspects.begin(), type->aspects.end(), [](const formats::SignalAspectEntry& entry) {
+            return entry.aspect == formats::SignalAspect::clear_1 || entry.aspect == formats::SignalAspect::clear_2;
+        });
+        for (const auto& light : type->lights) {
+            const auto colour = lamp_colour(light, config);
+            if (colour == LightColour::yellow || colour == LightColour::green) return false;
+            if (colour == LightColour::white && light.radius >= 0.5f * size && !opens) white = true;
+        }
+    }
+    return white && size > 0.0f; // with a red or a blue lens: a white one alone is a marker
 }
 
 bool white_lens_apart(const std::span<const formats::SignalType* const> mast, const std::span<const formats::SignalType* const> apart,

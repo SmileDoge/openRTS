@@ -180,6 +180,9 @@ struct LegacyConsist::RecorderCar {
     // is Б unless the last code was КЖ (alsn_after_kzh, var + 4 0x100000).
     bool takes_alsn = false;
     bool alsn_after_kzh = false;
+    // The train came in the train order: a З or Ж taken since the ЭПК key was
+    // turned on (KlubState::train_order, the same rule).
+    bool train_order = false;
     // What the cab shows without Brakes.dll: the accepted aspect (8: none yet).
     std::uint32_t shown_aspect = 8;
 
@@ -2743,6 +2746,8 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         if (other >= 0.0f && g.distance > other && simulation::klub_real_rules()) k.flags |= 0x10u;
         k.speed_limit = g.speed_limit;
         k.unit = g.unit; // the ЭК's target found by it (KlubState::stop_beyond)
+        const auto& shunting = request.train_direction ? world.shunting_ahead : world.shunting_behind;
+        k.shunting = std::find(shunting.begin(), shunting.end(), g.distance) != shunting.end();
         signals.push_back(k);
     }
     // The route's limit at the front: the КЛУБ holds a rise for the entered
@@ -3445,6 +3450,17 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
     // had КЖ in the cab facing them). No code is Б, К after КЖ (alsn below).
     const float other = !simulation::klub_real_rules() ? -1.0f : request.train_direction ? world.other_train_ahead : world.other_train_behind;
     const bool shunted = other >= 0.0f && !request.signals_ahead.empty() && request.signals_ahead.front().distance > other;
+    // The next one a shunting signal: it gives no codes, a КЖ there is taken
+    // only by a train come in the train order, as the КЛУБ takes it (testers
+    // 2026-12-25: every device on one principle).
+    bool shunting = false;
+    const auto& shunting_at = request.train_direction ? world.shunting_ahead : world.shunting_behind;
+    if (simulation::klub_real_rules()) {
+        for (const auto& g : request.train_direction ? request.alsn_ahead : request.alsn_behind) {
+            shunting = std::find(shunting_at.begin(), shunting_at.end(), g.distance) != shunting_at.end();
+            if (shunting || (g.flags & 1u)) break;
+        }
+    }
     bool white_marker = false;
     for (const auto& g : request.train_direction ? request.alsn_ahead : request.alsn_behind) {
         if (other >= 0.0f && g.distance > other) break;
@@ -3455,7 +3471,9 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
         if (g.flags & 1u) break;
     }
     const auto run_aspect = [&](const std::size_t i, RecorderCar& car, const std::uint32_t aspect) {
-        const auto code = car.alsn(i == leading && shunted ? 0u : aspect);
+        if (i == leading && !shunted && aspect >= 3 && aspect <= 7) car.train_order = true;
+        const bool none = i == leading && (shunted || (shunting && aspect == 1 && !car.train_order));
+        const auto code = car.alsn(none ? 0u : aspect);
         return i == leading && white_marker ? 2u : code;
     };
     for (std::size_t i = 0; i < cars_.size() && i < outputs_->cars.size() && i < request.cars.size(); ++i) {
@@ -3522,6 +3540,11 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
         };
         const auto on = [&](const std::int32_t id) { return state_in(car.switches, id) != 0; };
         const auto moved = [&](const std::int32_t id) { return id >= 0 && state_in(car.switches, id) != state_in(out.switches, id); };
+        // Every ЭПК key out: the codes taken are forgotten.
+        const auto& keyed = p.settings.cabs;
+        if (std::any_of(keyed.begin(), keyed.end(), [](const auto& c) { return c.epk_key >= 0; })
+            && std::none_of(keyed.begin(), keyed.end(), [&](const auto& c) { return on(c.epk_key); }))
+            car.train_order = false;
         std::vector<simulation::RecorderCabInputs> cabs;
         for (const auto& c : p.settings.cabs) {
             simulation::RecorderCabInputs ci;

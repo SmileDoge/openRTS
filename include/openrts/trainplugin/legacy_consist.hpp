@@ -329,6 +329,9 @@ struct LegacyWorld {
     // none; SignalSystem::other_train): openRTS's КЛУБ takes no codes of the
     // signals beyond it (not the DLLs' arrays).
     float other_train_ahead = -1.0f, other_train_behind = -1.0f;
+    // The distances of the shunting signals among alsn_ahead and alsn_behind
+    // (SignalPosition::shunting): openRTS's КЛУБ's too.
+    std::vector<float> shunting_ahead, shunting_behind;
     float next_limit = -1.0f;
     float next_limit_distance = -1.0f;
     // The route database the SignalInputs' units index (RTSSignalData), the

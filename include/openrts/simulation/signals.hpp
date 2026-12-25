@@ -168,6 +168,12 @@ inline constexpr double invitation_head_reach = 10.0;
 // invitation_head_reach of it (those at one offset together, white_lens_apart).
 [[nodiscard]] InvitationLamps invitation_lamps(std::span<const SignalHead> all, std::span<const std::uint32_t> heads, const formats::SignalConfig& config);
 
+// A shunting signal by its lamps: a white lens with a blue or a red one, no yellow and no green on any
+// head, the white one's head never at CLEAR (a covering signal's, "Светофор прикрытия", is). By the head's function it is not told: the routes' "Маневровый ... БС" (blue, white) are of
+// function INFO or DISTANCE, "... КБ" (red, white) of NORMAL, none of SHUNTING (the test installs,
+// 2026-12-25). It gives no ALSN codes.
+[[nodiscard]] bool shunting_signal(std::span<const formats::SignalType* const> types, const formats::SignalConfig& config);
+
 // A signal object along a train's way as RTS hands it to a locomotive DLL's
 // ALSN (SignalsInfo, 0x508520): the strongest aspect of its heads of each
 // function, which functions it has, and the speed the train obeys there.
@@ -178,6 +184,7 @@ struct SignalPosition {
     std::uint32_t aspect[4]{};
     std::uint32_t flags{}; // 1 normal, 2 distance, 4 shunting, 8 info (ts.h SignalsInfo::Flags)
     float speed = -1.0f;   // m/s
+    bool shunting = false; // shunting_signal(): openRTS's КЛУБ's, not the DLLs'
 };
 
 // A train's leading end passed a signal object.

@@ -859,6 +859,20 @@ void test_train_order() {
     rig.powered = true;
     rig.run(6.0f);
     check(!rig.state.train_order && rig.state.signal.aspect[0] == 2, "switched off and on before the shunting signal: Б");
+    // The routes' own: the blue and white one's head is INFO, the red and
+    // white one's NORMAL, both told by their lamps.
+    for (const auto& own : {std::vector<KlubSignal>{{.distance = 100.0f, .aspect = {0, 0, 0, 1}, .flags = 8, .shunting = true}, {.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1}},
+                            std::vector<KlubSignal>{{.distance = 100.0f, .aspect = {1, 0, 0, 0}, .flags = 1, .shunting = true}}}) {
+        Rig depot;
+        depot.signals = own;
+        depot.run(6.0f);
+        check(depot.state.signal.aspect[0] == 2, "taken over before a route's shunting signal: Б (aspect " + std::to_string(depot.state.signal.aspect[0]) + ")");
+        depot.signals = {KlubSignal{.distance = 1500.0f, .aspect = {4, 0, 0, 0}, .flags = 1}};
+        depot.run(6.0f);
+        depot.signals = own;
+        depot.run(6.0f);
+        check(depot.state.signal.aspect[0] == 1, "come to it in the train order: КЖ");
+    }
     // Brakes.dll's rules (the shadow): КЖ at once.
     klub_real_rules() = false;
     Rig old;

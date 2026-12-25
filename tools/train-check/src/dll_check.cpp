@@ -569,6 +569,7 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
         double at{};
         std::uint32_t aspect{};
         float limit = -1.0f; // m/s, -1 none
+        bool shunting = false;
     };
     struct LinePost {
         double at{};
@@ -586,6 +587,7 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
         world.alsn_ahead.clear();
         world.alsn_passing.clear();
         world.signals_ahead.clear();
+        world.shunting_ahead.clear();
         std::sort(line_signals.begin(), line_signals.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
         std::sort(line_posts.begin(), line_posts.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
         for (const auto& s : line_signals) {
@@ -596,6 +598,7 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
             in.speed_limit = s.limit;
             if (s.at > front) {
                 if (world.alsn_ahead.size() < 16) world.alsn_ahead.push_back(in);
+                if (s.shunting) world.shunting_ahead.push_back(in.distance);
             } else if (s.at > last_front) {
                 world.alsn_passing.push_back(in);
                 signal_limit = s.limit;
@@ -1388,11 +1391,13 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
                     world.alsn_ahead.push_back(signal);
                 }
             } else if (c.verb == "line_signal" && c.args.size() >= 3) {
-                // line_signal <name> <metres> <aspect> [limit km/h]: a signal on the line
+                // line_signal <name> <metres> <aspect> [limit km/h, -1 none] [shunting]: a signal
+                // on the line; shunting: with the lamps of a shunting signal alone
                 line = true;
                 line_signals.push_back({c.args[0], std::atof(c.args[1].c_str()),
                                         static_cast<std::uint32_t>(std::atoi(c.args[2].c_str())),
-                                        c.args.size() > 3 ? static_cast<float>(std::atof(c.args[3].c_str()) / 3.6) : -1.0f});
+                                        c.args.size() > 3 ? static_cast<float>(std::atof(c.args[3].c_str()) / 3.6) : -1.0f,
+                                        c.args.size() > 4 && c.args[4] == "shunting"});
             } else if (c.verb == "line_train" && !c.args.empty()) {
                 // line_train <metres>|off: another train's cars standing on the line from there on
                 line_train = c.args[0] == "off" ? std::nullopt : std::optional{std::atof(c.args[0].c_str())};

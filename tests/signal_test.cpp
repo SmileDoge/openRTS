@@ -1092,6 +1092,21 @@ SignalTypes ( 10
 			SignalAspect ( RESTRICTING "White" )
 		)
 	)
+	SignalType ( "T_Cover_WR"
+		SignalFnType ( INFO )
+		SignalLights ( 2
+			SignalLight ( 0 "White Light" Position ( 0 1 0 ) Radius ( 0.3 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 0.7 0 ) Radius ( 0.3 ) )
+		)
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( CLEAR_2 "White" )
+		)
+	)
 	SignalType ( "T_Head_Route_1"
 		SignalFnType ( INFO )
 		SignalLights ( 2
@@ -1221,6 +1236,16 @@ void test_invitation_lamps() {
     const std::vector<const formats::SignalType*> mast{config.find_type("T_Head_YRY"), nullptr, config.find_type("T_Head_Yx_RY_I")};
     check(!simulation::invitation_lamps(mast, config).missing() && simulation::invitation_lamps(std::vector<const formats::SignalType*>{mast[0]}, config).missing(),
           "the same by the heads' types, a null one passed over");
+    // A shunting signal by its lamps: blue or red with a white lens, no yellow, no green.
+    const auto shunting = [&](const std::vector<const char*>& names) {
+        std::vector<const formats::SignalType*> of;
+        for (const char* name : names) of.push_back(config.find_type(name));
+        return simulation::shunting_signal(of, config);
+    };
+    check(shunting({"T_Small_WB"}), "blue and white: a shunting signal");
+    check(!shunting({"T_Cover_WR"}), "white and red, the white CLEAR: the signal covering a crossing, not a shunting one");
+    check(!shunting({"T_Head_YG_RW"}) && !shunting({"T_Head_YRY"}) && !shunting({"T_Head_YG_R", "T_Small_WB"}), "with a yellow or a green lamp on the mast: a train signal");
+    check(!shunting({"T_Head_Route_1"}) && !shunting({}) && !simulation::shunting_signal(std::vector<const formats::SignalType*>{nullptr}, config), "a route indicator, no head: none");
     // The white lens standing apart: a head of one white lamp (the routes' T_Head_I), a signal item of
     // its own some metres along the track from the mast's.
     const auto types = [&](const std::initializer_list<const char*> names) {
