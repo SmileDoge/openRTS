@@ -659,8 +659,13 @@ struct SceneEffects::Impl {
             // without its group, the first frame of the light thrown back.
             kept_light = make_texture(device, ray_light_format, usage, (ao.width + 1) / 2, (ao.height + 1) / 2, 1, WGPUTextureViewDimension_2D);
             if (!cache_words) {
-                cache_words = make_buffer(device, WGPUBufferUsage_Storage,
-                                          std::uint64_t{cache_cell_count} * (1 + cache_sum_words) * sizeof(std::uint32_t));
+                cache_words = make_buffer(device, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc,
+                                          cache_list_at + std::uint64_t{cache_list_words} * sizeof(std::uint32_t));
+                cache_dispatch = make_buffer(device, WGPUBufferUsage_Indirect, 3 * sizeof(std::uint32_t));
+                const std::array<std::uint32_t, 3> workgroups{0u, 1u, 1u};
+                const auto queue = wgpuDeviceGetQueue(device);
+                wgpuQueueWriteBuffer(queue, cache_dispatch, 0, workgroups.data(), sizeof(workgroups));
+                wgpuQueueRelease(queue);
                 cache_cells = make_buffer(device, WGPUBufferUsage_Storage, std::uint64_t{cache_cell_count} * cache_cell_bytes);
             }
         }
@@ -696,9 +701,15 @@ struct SceneEffects::Impl {
     // (effects/radiance_cache: cache_resolve, cache_update), read by the
     // light thrown back's rays, fed by keep_frame. Made with the sky's
     // textures, kept over a resize.
-    static constexpr std::uint32_t cache_cell_count = 1u << 18;  // 29 MB of cells, 9 MB of words
+    static constexpr std::uint32_t cache_cell_count = 1u << 18;  // 29 MB of cells, 10 MB of words
     static constexpr std::uint64_t cache_cell_bytes = 112;
     static constexpr std::uint32_t cache_sum_words = 8;
+    // The words' end: the cells worked out this frame (cache_list): their
+    // workgroups (copied into cache_dispatch, cache_update's), how many, the
+    // cells.
+    static constexpr std::uint64_t cache_list_at = std::uint64_t{cache_cell_count} * (1 + cache_sum_words) * sizeof(std::uint32_t);
+    static constexpr std::uint32_t cache_list_words = 2 + cache_cell_count;
+    WGPUBuffer cache_dispatch = nullptr;
     WGPUBuffer cache_words = nullptr;
     WGPUBuffer cache_cells = nullptr;
     WGPUBindGroupLayout cache_layout = nullptr;
@@ -1033,7 +1044,7 @@ struct SceneEffects::Impl {
             if (layout) wgpuBindGroupLayoutRelease(layout);
         }
         if (hits_pipeline) wgpuRenderPipelineRelease(hits_pipeline);
-        for (const auto buffer : {cache_words, cache_cells}) {
+        for (const auto buffer : {cache_words, cache_cells, cache_dispatch}) {
             if (buffer) wgpuBufferRelease(buffer);
         }
         depth.release();
@@ -3058,16 +3069,26 @@ void SceneEffects::Impl::record_camera(const WGPUCommandEncoder encoder, const D
                 wgpuCommandEncoderClearBuffer(encoder, cache_cells, 0, WGPU_WHOLE_SIZE);
                 cache_clear = false;
             }
-            const auto cache_writes = compute_pass_timestamps(GpuPass::light_cache);
-            const WGPUComputePassDescriptor cache_descriptor{.timestampWrites = cache_writes ? &*cache_writes : nullptr};
-            const auto cache = wgpuCommandEncoderBeginComputePass(encoder, &cache_descriptor);
-            wgpuComputePassEncoderSetBindGroup(cache, 0, cache_group, 0, nullptr);
-            wgpuComputePassEncoderSetPipeline(cache, cache_resolve);
-            wgpuComputePassEncoderDispatchWorkgroups(cache, (cache_cell_count + 63) / 64, 1, 1);
-            wgpuComputePassEncoderSetPipeline(cache, cache_update);
-            wgpuComputePassEncoderDispatchWorkgroups(cache, (cache_cell_count + 63) / 64, 1, 1);
-            wgpuComputePassEncoderEnd(cache);
-            wgpuComputePassEncoderRelease(cache);
+            // Two passes (their time the two's sum): the list's length goes
+            // into the second's dispatch between them.
+            const auto cache_pass = [&](const WGPUComputePipeline pipeline, const auto& dispatch) {
+                const auto cache_writes = compute_pass_timestamps(GpuPass::light_cache);
+                const WGPUComputePassDescriptor cache_descriptor{.timestampWrites = cache_writes ? &*cache_writes : nullptr};
+                const auto cache = wgpuCommandEncoderBeginComputePass(encoder, &cache_descriptor);
+                wgpuComputePassEncoderSetBindGroup(cache, 0, cache_group, 0, nullptr);
+                wgpuComputePassEncoderSetPipeline(cache, pipeline);
+                dispatch(cache);
+                wgpuComputePassEncoderEnd(cache);
+                wgpuComputePassEncoderRelease(cache);
+            };
+            wgpuCommandEncoderClearBuffer(encoder, cache_words, cache_list_at, 2 * sizeof(std::uint32_t));
+            cache_pass(cache_resolve, [](const WGPUComputePassEncoder pass) {
+                wgpuComputePassEncoderDispatchWorkgroups(pass, (cache_cell_count + 63) / 64, 1, 1);
+            });
+            wgpuCommandEncoderCopyBufferToBuffer(encoder, cache_words, cache_list_at, cache_dispatch, 0, sizeof(std::uint32_t));
+            cache_pass(cache_update, [&](const WGPUComputePassEncoder pass) {
+                wgpuComputePassEncoderDispatchWorkgroupsIndirect(pass, cache_dispatch, 0);
+            });
         }
         const auto writes = compute_pass_timestamps(GpuPass::ray_sky);
         const WGPUComputePassDescriptor compute_descriptor{.timestampWrites = writes ? &*writes : nullptr};
