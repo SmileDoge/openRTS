@@ -96,6 +96,7 @@
 #include <webgpu/wgpu.h>
 
 #include "exit_codes.hpp"
+#include "file_dialog.hpp"
 #include "gamepad.hpp"
 #include "update_parts.hpp"
 #include "hang_watch.hpp"
@@ -5519,6 +5520,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                         return consist_studio->memory() + consist_pictures->memory();
                     },
             .consist_car_picture = [&](const std::string& folder, const std::string& name, const bool engine) { return consist_pictures->get(folder, name, engine); },
+            .open_files = [](const std::string& description, const std::string& pattern) {
+                return open_files_dialog({}, core::utf8_path(description).wstring(), core::utf8_path(pattern).wstring());
+            },
             .mods = [&](const std::string& request, const bool may_change) { return game_mods.command(request, may_change); },
 #ifdef _WIN32
             .pick_folder =

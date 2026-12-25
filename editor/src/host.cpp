@@ -1,5 +1,6 @@
 #include <openrts/editor/host.hpp>
 
+#include "asset_import.hpp"
 #include "assets_window.hpp"
 #include "asset_links.hpp"
 #include "asset_move.hpp"
@@ -350,6 +351,8 @@ struct Host::Impl {
     ConsistWindow consist;
     // The shared materials (3.1): their steps on the objects' undo.
     MaterialWindow materials;
+    // Models from the disk (2.3): their steps on the objects' undo.
+    AssetImport from_disk;
     bool build_after_save = false; // Ctrl+S during a build: built again after it
     bool model_tab_seen = false;   // the viewer's Model window docked beside the Inspector
 
@@ -1037,6 +1040,7 @@ struct Host::Impl {
         overlays.add_tools(*endpoint);
         consist.add_tools(*endpoint);
         materials.add_tools(*endpoint);
+        from_disk.add_tools(*endpoint);
         endpoint->add_resource({
             .uri = "openrts://editor/state",
             .name = "Editor state",
@@ -1340,6 +1344,8 @@ struct Host::Impl {
             }
             if (ImGui::MenuItem(tr("Close the project"), nullptr, false, project.project().has_value())) project.close();
             if (ImGui::MenuItem(tr("Convert an RTS route..."), nullptr, false, !project.building() && !project.converting())) convert_open = true;
+            ImGui::Separator();
+            if (ImGui::MenuItem(tr("Import..."), nullptr, false, project.project().has_value())) from_disk.choose_files();
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Save the windows' layout"))) ImGui::SaveIniSettingsToDisk(layout_text.c_str());
             ImGui::Separator();
@@ -2557,6 +2563,18 @@ void Host::begin_frame(const FrameState& state) {
                            .bridge = &impl.bridge,
                            .project = impl.project.project() ? &*impl.project.project() : nullptr,
                            .world = &impl.objects.world()});
+    impl.from_disk.update({.frame = &impl.frame,
+                           .bridge = &impl.bridge,
+                           .work = &impl.project,
+                           .world = &impl.objects.world(),
+                           .assets_folder = impl.assets.source_folder});
+    // What came in, where "Assets" shows it.
+    if (const auto imported = impl.from_disk.take_imported(); !imported.empty()) {
+        impl.assets.source_folder = imported.substr(0, (std::min)(imported.rfind('/'), imported.size()));
+        if (impl.assets.source_folder == imported) impl.assets.source_folder.clear();
+        impl.assets.chosen_source = imported;
+        impl.assets_open = true;
+    }
     impl.terrain.update({.frame = &impl.frame,
                          .bridge = &impl.bridge,
                          .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -2749,18 +2767,20 @@ void Host::end_frame(const core::Vfs* vfs) {
             self->wanted_window = "###editor_consist";
         };
         impl.assets.open_material = [&impl](const std::string& source) { impl.materials.open_material(source); };
+        impl.assets.open_import = [&impl](const std::string& source) { impl.from_disk.open_model(source); };
         impl.assets.links = impl.links.links();
         impl.assets.moved_outside = impl.moves.offers().size();
         impl.assets.links_wanted = false;
         draw_assets_window(title.c_str(), &impl.assets_open, impl.assets, vfs, &impl.project);
         if (impl.assets.links_wanted) impl.links.want();
     }
+    impl.from_disk.draw();
     if (impl.mcp_open) impl.mcp_panel();
     if (impl.help_open) impl.help_panel();
 }
 
 void Host::drop_files(const std::vector<std::filesystem::path>& files) {
-    impl_->project.drop(files, {});
+    impl_->from_disk.drop(files);
     impl_->assets_open = true;
 }
 

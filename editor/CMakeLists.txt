@@ -11,6 +11,8 @@ add_library(openrts_editor STATIC
     src/project_work.cpp
     src/play_start.cpp
     src/start_screen.cpp
+    src/import_files.cpp
+    src/asset_import.cpp
     src/undo.cpp
     src/consist.cpp
     src/consist_scene.cpp

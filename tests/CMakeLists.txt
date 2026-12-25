@@ -1429,10 +1429,10 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_asset_tiles_test PRIVATE openrts_editor)
     target_include_directories(openrts_editor_asset_tiles_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_asset_tiles COMMAND openrts_editor_asset_tiles_test)
-    # Models brought in from elsewhere (docs/editor.md 2.3): what goes with them, what is said.
+    # Models brought in from elsewhere (docs/editor.md 2.3): what goes with them, their window.
     add_executable(openrts_editor_import_test editor_import_test.cpp)
     openrts_configure_target(openrts_editor_import_test)
-    target_link_libraries(openrts_editor_import_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_ui openrts_core)
+    target_link_libraries(openrts_editor_import_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_mcp openrts_ui openrts_core)
     target_include_directories(openrts_editor_import_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_import COMMAND openrts_editor_import_test)
     # Its train paths (docs/editor.md stage 5): drawn, changed, checked, built, read back.

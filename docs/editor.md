@@ -660,12 +660,45 @@ imported when loaded. There is no tool from a built route to a project.
 - **Onto the game view (Edit):** copied into the folder by type
   (`Content/Models`, `Textures`, `Sounds`, `Scripts`, … as set in the
   project) and, for a model, placed as one dragged from "Assets": the
-  ghost on the ground under the cursor once its import is done.
+  ghost on the ground under the cursor once its import is done (a glTF,
+  an OBJ or an FBX: "Models from the disk" below).
 - **From inside the project:** not copied, only chosen in "Assets".
 - **Unknown types:** copied as "Other" (bytes), with a line in the log.
 - The copying and the import go in the background, their progress in
   the status bar. Placing the model is one undo step; the copied files
-  stay (deleted in "Assets").
+  stay (deleted in "Assets"; a model's import below is taken back whole).
+
+**Models from the disk** (2026-12-25; `editor/src/asset_import.*`,
+`import_files.*`): File > Import..., or files and folders let go on the
+editor's window.
+- **What a model is made of** goes with it, as its importer finds it: the
+  `.mtl`, the `.bin`, the images, an image's own material. A model with
+  such files gets a folder of its own, `Content/Models/<name>/`; one alone
+  in its file goes into `Content/Models/`. An image from outside the
+  model's folder goes to `textures/` beside it. A folder goes whole, but
+  for other programs' scenes and the models that do not read: both are
+  named.
+- **The unit and which way is up,** when the file does not say, are
+  guessed (3.1) and written into the model's `.import.json5`: the model
+  exported again comes out the same. One whose origin lies aside from it,
+  or in its very middle, is stood on the ground.
+- **Its card:** a picture beside a person, the height, the width and the
+  length, what it lacks; the file's unit, each with the height it would
+  give, the axis, two ticks. Each change is one undo step, the model built
+  again. "Unit and axes..." in "Assets" opens the card of any model of the
+  project.
+- **One question at most:** another file of that name is in the project:
+  "Replace", "Keep both (a number added)" or "Skip", for all at once.
+- **Undo** takes all its files out of the project, with the folders made
+  for them, and puts back those they replaced; redo brings them again.
+  They lie in `Library/Undo/` for a week.
+- Let go over the Edit picture, a single model is placed there once it is
+  built; over "Assets", the files go into the folder open in it.
+- A `.blend`, an archive and the like are refused, with what to do.
+- Reading, copying and the pictures are the workers'; "Cancel" leaves the
+  project as it was.
+- **MCP:** `asset_import`, `asset_import_settings`. **Test:**
+  `editor_import`.
 
 **Tests:**
 - a `.gltf` dropped: its `.bin` and textures copied beside it, the model
@@ -903,7 +936,7 @@ converts in the background, then opens and builds the project.
   the chosen objects.
 - A model is dragged from "Assets" into the view: a ghost on the ground,
   let go and it is placed, Esc cancels. One dragged in from Explorer
-  is copied into the project first (2.3, "Files dropped in").
+  is copied into the project first (2.3, "Models from the disk").
 - An object moved into another tile goes into that tile's scene with the
   same id.
 
@@ -4513,7 +4546,8 @@ by stage 3 (when the tools edit):
   `build_route`, `route_convert`, `asset_picture`; (2026-12-25)
   `pack_route` (the built route to `<id>.zip`), `project_new` (an empty
   project, opened), `materials_list`, `material_read`, `material_edit`,
-  `material_apply`, `material_drop` (3.1);
+  `material_apply`, `material_drop` (3.1), `asset_import`,
+  `asset_import_settings` (2.3);
 - stage 3:
   - objects: the tree (by pages), reading an object, creating one from an
     asset at a point, fields, components, deleting, duplicating, the

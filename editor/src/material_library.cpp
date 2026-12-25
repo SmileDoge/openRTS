@@ -167,9 +167,12 @@ MaterialListing read_materials(const fs::path& content, const std::atomic<bool>*
 
 assets::PreviewMap read_map(const fs::path& file) {
     const auto bytes = read_text(file);
-    if (!bytes) return {};
-    const auto extension = core::fold_case(utf8(file.extension()));
-    const auto texture = extension == ".ace" ? assets::import_ace(*bytes) : assets::import_image(*bytes, extension);
+    return bytes ? read_map(*bytes, utf8(file.extension())) : assets::PreviewMap{};
+}
+
+assets::PreviewMap read_map(const std::string_view bytes, const std::string_view extension) {
+    const auto kind = core::fold_case(extension);
+    const auto texture = kind == ".ace" ? assets::import_ace(bytes) : assets::import_image(bytes, kind);
     return texture.ok() ? preview_of(texture.image) : assets::PreviewMap{};
 }
 

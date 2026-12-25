@@ -364,6 +364,10 @@ struct Bridge {
     // A car's picture for its card in the catalogue, asked for again each
     // frame the card is shown (TRAINS/TRAINSET/<folder>/<name>.eng or .wag).
     std::function<CarPicture(const std::string& folder, const std::string& name, bool engine)> consist_car_picture;
+    // The system's "Open" dialog for several files (File > Import...),
+    // showing those that match `pattern` ("*.fbx;*.obj") as `description`;
+    // none when it is cancelled.
+    std::function<std::vector<std::filesystem::path>(const std::string& description, const std::string& pattern)> open_files;
     // The script mods' status and debugger: one JSON5 request, its answer
     // (GameMods::command, docs/mods-api.md §1.14); `may_change` false:
     // status and breakpoints only.
@@ -442,8 +446,9 @@ public:
     // system's. The viewer installs the editor's look at it (ui/look.hpp).
     [[nodiscard]] float ui_scale() const noexcept;
 
-    // Files dropped on the window from Explorer: into the project (on the
-    // Assets window: the folder by kind; see docs/editor.md, 2.3).
+    // Files dropped on the window from Explorer: into the project (over the
+    // Assets window: into the folder open in it; a model over the Edit
+    // picture: onto the map too; docs/editor.md, 2.3).
     void drop_files(const std::vector<std::filesystem::path>& files);
 
     [[nodiscard]] Commands take_commands();

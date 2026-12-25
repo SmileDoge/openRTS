@@ -29,7 +29,14 @@ enum class ImportText : std::uint8_t {
     no_faces,
     too_detailed,
     too_big,
+    // Brought in from the disk (the editor's): it is not one of these.
+    unreadable,
+    other_program,
+    archive,
+    too_many_files,
     // Taken, with a word about it.
+    files_left,
+    left_behind,
     texture_missing,
     texture_unread,
     texture_kind,
@@ -71,6 +78,12 @@ enum class ImportText : std::uint8_t {
     case ImportText::no_faces: return "nothing to draw in it: no faces";
     case ImportText::too_detailed: return "too detailed: %s triangles, openRTS takes up to %s";
     case ImportText::too_big: return "the file takes too much memory";
+    case ImportText::unreadable: return "the file cannot be read";
+    case ImportText::other_program: return "%s files are not read: export the model as glTF (.glb), FBX or OBJ";
+    case ImportText::archive: return "an archive: unpack it and bring in the folder";
+    case ImportText::too_many_files: return "more than %s files in the folder: bring in the model's own one";
+    case ImportText::files_left: return "not copied with it: %s";
+    case ImportText::left_behind: return "%s is not copied: it lies too far from the model";
     case ImportText::texture_missing: return "no texture %s beside the model: its colour is drawn instead";
     case ImportText::texture_unread: return "the texture %s is damaged: its colour is drawn instead";
     case ImportText::texture_kind: return "the texture %s is of a kind openRTS does not read: save it as PNG";

@@ -103,6 +103,9 @@ struct AssetsBrowser {
     // A shared material of the project (its path in Content/) opened in the
     // Materials window: a double click, its menu.
     std::function<void(const std::string& source)> open_material;
+    // The card of a model of another program (asset_import.hpp): its unit,
+    // which way is up.
+    std::function<void(const std::string& source)> open_import;
 };
 
 // With a project open: its sources (state, import again, Explorer) in a

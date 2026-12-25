@@ -1,6 +1,7 @@
 #include "assets_window.hpp"
 
 #include "consist_window.hpp"
+#include "import_files.hpp"
 #include "material_library.hpp"
 #include "project_work.hpp"
 
@@ -601,6 +602,7 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
         if (!ImGui::BeginPopupContextItem()) return;
         if (scene::prefab_file(source) && ImGui::MenuItem(tr("Open the prefab")) && browser.open_prefab) browser.open_prefab(source);
         if (browser.open_material && shared_material(source) && ImGui::MenuItem(tr("Open the material"))) browser.open_material(source);
+        if (browser.open_import && foreign_model(content_path(content, source)) && ImGui::MenuItem(tr("Unit and axes..."))) browser.open_import(source);
         if (ImGui::MenuItem(tr("Rename or move..."), "F2") && browser.move) browser.move(source, false);
         if (ImGui::MenuItem(tr("Import again"), nullptr, false, !work.building())) work.build({{project::Root::content, source}}, true);
         if (ImGui::MenuItem(tr("Show in Explorer"))) show_in_explorer(content / std::filesystem::path(std::u8string(source.begin(), source.end())));

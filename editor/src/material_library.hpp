@@ -64,6 +64,7 @@ struct MaterialListing {
 
 // An image's file for the previews (at most 512 px a side), and an image.
 [[nodiscard]] assets::PreviewMap read_map(const std::filesystem::path& file);
+[[nodiscard]] assets::PreviewMap read_map(std::string_view bytes, std::string_view extension);
 [[nodiscard]] assets::PreviewMap preview_of(const formats::AceRgbaImage& image);
 // The maps read lately kept, so that a slider's ball does not wait for them
 // (any thread).
