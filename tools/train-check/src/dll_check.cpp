@@ -33,6 +33,7 @@
 //   0    line_signal S1 1500 3  # name, metres, RTS aspect [limit km/h]
 //   0    line_post 2500 80      # metres, km/h
 //   90   line_aspect S1 7       # the signal cleared
+//   0    line_train 40          # another train's cars standing from there on (off: gone)
 //   0    when 2650 switch 2 5   # a command once the front is that far
 //   0    then 3 switch 2 2      # so many seconds after the `when` above
 //
@@ -579,6 +580,7 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
     double front = 0.0, last_front = 0.0; // the train's front along the line, m
     float line_limit = 120.0f / 3.6f;     // before the first post
     float signal_limit = -1.0f;           // the last signal passed's
+    std::optional<double> line_train;     // another train's nearest car on the line, m
     const auto fill_line = [&] {
         if (!line) return;
         world.alsn_ahead.clear();
@@ -600,6 +602,7 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
             }
         }
         if (!world.alsn_ahead.empty()) world.signals_ahead.push_back(world.alsn_ahead.front());
+        world.other_train_ahead = line_train && *line_train >= front ? static_cast<float>(*line_train - front) : -1.0f;
         float limit = line_limit;
         const LinePost* next = nullptr;
         for (const auto& p : line_posts) {
@@ -1390,6 +1393,9 @@ int dll_check(const core::Vfs& vfs, const std::filesystem::path& root, const std
                 line_signals.push_back({c.args[0], std::atof(c.args[1].c_str()),
                                         static_cast<std::uint32_t>(std::atoi(c.args[2].c_str())),
                                         c.args.size() > 3 ? static_cast<float>(std::atof(c.args[3].c_str()) / 3.6) : -1.0f});
+            } else if (c.verb == "line_train" && !c.args.empty()) {
+                // line_train <metres>|off: another train's cars standing on the line from there on
+                line_train = c.args[0] == "off" ? std::nullopt : std::optional{std::atof(c.args[0].c_str())};
             } else if (c.verb == "line_aspect" && c.args.size() >= 2) {
                 // line_aspect <name> <aspect>: the signal cleared or put back
                 for (auto& s : line_signals)

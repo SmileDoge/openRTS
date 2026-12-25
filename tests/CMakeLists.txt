@@ -966,6 +966,10 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
     add_test(NAME openrts.content.recorder_vk_white_own COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
         --dll mdd_2TE116-773 mdd_2te116-773a mdd_2te116-773b --start on --seconds 41
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/recorder_vk_white.script" --klub openrts --brakes openrts --brakes-dll none)
+    # The same cab before another train's cars: no code past them (2026-12-25).
+    add_test(NAME openrts.content.recorder_cars_ahead_own COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
+        --dll mdd_2TE116-773 mdd_2te116-773a mdd_2te116-773b --start on --seconds 47
+        --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/recorder_cars_ahead.script" --klub openrts --brakes openrts --brakes-dll none)
     # openRTS's brake gauges on the cab's displays the train's DLL reads:
     # the 2ЭС6's ТЦ1 from its ТЦ2 (testers 2026-12-10).
     add_test(NAME openrts.content.2es6_cylinder_gauges COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"

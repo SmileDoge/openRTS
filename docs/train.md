@@ -1757,7 +1757,12 @@ Brakes.dll's does, set against it run by run:
   beyond the nearest car of another train, whichever mode (2026-12-17,
   testers: on a track a train occupied in front of the coding signal the
   КЛУБ took its codes; `SignalSystem::other_train`, the КЛУБ's signal
-  flag 0x10). The DLLs' ALSN arrays are given as before.
+  flag 0x10). The same for the cabs with a speed recorder on openRTS's
+  own ALSN (without Brakes.dll; 2026-12-25, testers: a ВЛ60ПК before the
+  cars it was to couple to showed КЖ): Б behind the cars, К after КЖ, as
+  wherever there are no codes (`LegacyConsist::recorder_after`, test
+  `openrts.content.recorder_cars_ahead_own`). The DLLs' ALSN arrays are
+  given as before.
 - **The signal beyond the yellow one is taken as closed** (2026-12-21,
   testers: the КЛУБ does not see past its target; before, since
   2026-12-17, openRTS looked at that signal's real aspect, for a short

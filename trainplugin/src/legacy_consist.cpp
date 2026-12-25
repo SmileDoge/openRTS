@@ -3429,7 +3429,6 @@ void LegacyConsist::epk_watch(const StepRequest& request) {
 }
 
 void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld& world) {
-    (void)world;
     if (outputs_->klub_vent.size() != outputs_->cars.size()) outputs_->klub_vent.assign(outputs_->cars.size(), 0);
     // Without Brakes.dll the leading cab's aspect is RTS's next train
     // signal's: a white marker before it (a DISTANCE head at RESTRICTING,
@@ -3440,15 +3439,25 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
     const std::size_t first = train_first_.size() > 1 ? train_first_[0] : 0;
     const std::size_t end = train_first_.size() > 1 ? train_first_[1] : 0;
     const std::size_t leading = request.train_direction ? first : (end > first ? end - 1 : first);
+    // Another train's cars standing before that signal: its first wheels shunt
+    // the code, none reaches the engine, as in openRTS's КЛУБ (klub_after;
+    // testers 2026-12-25: a ВЛ60 placed before the cars it is to couple to
+    // had КЖ in the cab facing them). No code is Б, К after КЖ (alsn below).
+    const float other = !simulation::klub_real_rules() ? -1.0f : request.train_direction ? world.other_train_ahead : world.other_train_behind;
+    const bool shunted = other >= 0.0f && !request.signals_ahead.empty() && request.signals_ahead.front().distance > other;
     bool white_marker = false;
     for (const auto& g : request.train_direction ? request.alsn_ahead : request.alsn_behind) {
+        if (other >= 0.0f && g.distance > other) break;
         if ((g.flags & 2u) && g.aspect[1] == 2) {
             white_marker = true;
             break;
         }
         if (g.flags & 1u) break;
     }
-    const auto run_aspect = [&](const std::size_t i, const std::uint32_t aspect) { return i == leading && white_marker ? 2u : aspect; };
+    const auto run_aspect = [&](const std::size_t i, RecorderCar& car, const std::uint32_t aspect) {
+        const auto code = car.alsn(i == leading && shunted ? 0u : aspect);
+        return i == leading && white_marker ? 2u : code;
+    };
     for (std::size_t i = 0; i < cars_.size() && i < outputs_->cars.size() && i < request.cars.size(); ++i) {
         auto* found = recorder_car(i);
         if (!found || !found->on) continue;
@@ -3483,7 +3492,7 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
             // vigilance standing and whistle on (testers 2026-11-27).
             if (i < stubbed_.size() && stubbed_[i]) {
                 car.alsn_after_kzh = false;
-                car.accepted_aspect = car.previous_aspect = car.shown_aspect = run_aspect(i, car.alsn(out.run_aspect));
+                car.accepted_aspect = car.previous_aspect = car.shown_aspect = run_aspect(i, car, out.run_aspect);
                 car.delay_timer = 0.0f;
                 car.state.aspect_seen = static_cast<float>(car.accepted_aspect);
             }
@@ -3559,7 +3568,7 @@ void LegacyConsist::recorder_after(const StepRequest& request, const LegacyWorld
             // for the car's cab, as the train's DLL left it, without the ВК's
             // 2 written after: CarOutput::run_aspect) through openRTS's ALSN
             // delay.
-            std::uint32_t aspect = run_aspect(i, car.alsn(out.run_aspect));
+            std::uint32_t aspect = run_aspect(i, car, out.run_aspect);
             if (aspect == car.accepted_aspect) {
                 car.delay_timer = 0.0f;
             } else if (car.alsn_delay >= car.delay_timer) {
