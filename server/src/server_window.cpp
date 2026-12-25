@@ -51,6 +51,7 @@
 #include <openrts/server/packet_dump.hpp>
 #include <openrts/server/server_log.hpp>
 #include <openrts/server/signalling_route_host.hpp>
+#include <openrts/server/spawn_points.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/trackmap/track_map.hpp>
@@ -575,8 +576,12 @@ public:
         panel(tr("Signals"), "signals", [&] { signals_tab(); });
         panel(tr("Players"), "players", [&] { players_tab(); });
         panel(tr("Industry"), "industry", [&] { industry_tab(); });
+        // A layout kept from before this panel was: beside the industry's.
+        if (const auto* beside = ImGui::FindWindowByName(window_name("industry").c_str()); beside && beside->DockId != 0)
+            ImGui::SetNextWindowDockID(beside->DockId, ImGuiCond_FirstUseEver);
+        panel(tr("Train points"), "spawn", [&] { spawn_tab(); });
         panel(tr("Time and weather"), "clock", [&] { clock_tab(); });
-        // OPENRTS_SERVER_TAB=power|mods|clock (automated captures): that panel
+        // OPENRTS_SERVER_TAB=power|mods|clock|spawn (automated captures): that panel
         // shown first (the line on the map; the mods' settings open).
         static const std::string first_tab = [] {
             const char* tab = std::getenv("OPENRTS_SERVER_TAB");
@@ -594,7 +599,7 @@ public:
             show_tab("trains");
             show_tab("log");
         }
-        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods" || first_tab == "clock")) show_tab(first_tab);
+        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods" || first_tab == "clock" || first_tab == "spawn")) show_tab(first_tab);
         const std::string map_name = std::string(tr("Map")) + "###map";
         if (ImGui::Begin(map_name.c_str(), nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoCollapse)) {
             map_layers_bar();
@@ -619,7 +624,7 @@ public:
         ImGuiID map = 0;
         ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.32f, &bottom, &map);
         for (const char* id : {"trains", "routes", "signals", "players"}) ImGui::DockBuilderDockWindow(window_name(id).c_str(), left);
-        for (const char* id : {"log", "clock", "industry", "power", "retarders", "mods"}) ImGui::DockBuilderDockWindow(window_name(id).c_str(), bottom);
+        for (const char* id : {"log", "clock", "industry", "spawn", "power", "retarders", "mods"}) ImGui::DockBuilderDockWindow(window_name(id).c_str(), bottom);
         ImGui::DockBuilderDockWindow(window_name("map").c_str(), map);
         if (auto* node = ImGui::DockBuilderGetNode(map))
             node->LocalFlags |= ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
@@ -634,6 +639,7 @@ public:
                             : id == "signals"   ? tr("Signals")
                             : id == "players"   ? tr("Players")
                             : id == "industry"  ? tr("Industry")
+                            : id == "spawn"     ? tr("Train points")
                             : id == "clock"     ? tr("Time and weather")
                             : id == "power"     ? tr("Power supply")
                             : id == "retarders" ? tr("Track retarders")
@@ -941,6 +947,7 @@ private:
         }
         map_.overlay = [this](ImDrawList* draw) {
             draw_route_marks(draw);
+            draw_spawn_points(draw);
             if (placing_.active) draw_placement(draw);
             if (routing_.active) draw_routing(draw);
         };
@@ -982,11 +989,15 @@ private:
         } else if (routing_.active) {
             const auto& io = ImGui::GetIO();
             if (!io.WantTextInput && !menu_open && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) routing_.active = false;
+        } else if (const auto point = frame.left_click ? spawn_point_at(frame.mouse) : 0u; point != 0) {
+            selected_point_ = point;
+            show_tab("spawn");
         } else if (frame.left_click && frame.left_click->kind == trackmap::PickKind::train) {
             selected_train_ = static_cast<std::uint32_t>(frame.left_click->train);
         }
         if (frame.right_click) {
             menu_ = *frame.right_click;
+            menu_point_ = routing_.active || placing_.active ? 0u : spawn_point_at(frame.mouse);
             std::memset(menu_filter_, 0, sizeof menu_filter_);
             ImGui::OpenPopup("map_menu");
         }
@@ -1729,6 +1740,11 @@ private:
             ImGui::EndPopup();
             return;
         }
+        if (menu_point_ != 0) {
+            spawn_point_menu();
+            ImGui::EndPopup();
+            return;
+        }
         auto& game = s_.game();
         auto& route = s_.route();
         std::string error;
@@ -1998,6 +2014,13 @@ private:
             }
             if (selected_train_ && ImGui::MenuItem(trf("Route for train %u to here", selected_train_).c_str())) {
                 route_to(selected_train_, location);
+            }
+            if (ImGui::MenuItem(tr("Point where trains appear"))) add_spawn_point(location);
+            if (const auto chosen = spawn_row(selected_point_); chosen && ImGui::MenuItem(trf("Move \"%s\" here", chosen->title.c_str()).c_str())) {
+                auto moved = chosen->point;
+                moved.node = location.node;
+                moved.offset = location.offset;
+                change_spawn_point(moved);
             }
             // A route without a train over this track: who took it, cancel.
             for (const auto& f : game.free_routes()) {
@@ -3037,6 +3060,201 @@ private:
 
     // The hump's track retarders: what the map shows, how they are set, and
     // each one's points with a slider.
+    // ---- the points where trains appear (spawn_points.hpp) ----
+    [[nodiscard]] std::optional<SpawnPoints::Row> spawn_row(const std::uint32_t id) const {
+        for (auto& row : s_.spawn_points().rows())
+            if (row.point.id == id) return std::move(row);
+        return std::nullopt;
+    }
+    void change_spawn_point(const SpawnPoint& point) {
+        std::string error;
+        if (!s_.spawn_points().change(point, error)) report(false, {}, error);
+    }
+    void add_spawn_point(const simulation::TrackLocation& at) {
+        std::string error;
+        const auto id = s_.spawn_points().add({.node = at.node, .offset = at.offset, .forward = at.forward}, error);
+        report(id.has_value(), id ? trf("point %u is put", static_cast<unsigned>(*id)) : std::string(), error);
+        if (!id) return;
+        selected_point_ = *id;
+        show_tab("spawn");
+    }
+    void remove_spawn_point(const std::uint32_t id) {
+        report(s_.spawn_points().remove(id), trf("point %u is removed, its trains stay", static_cast<unsigned>(id)), {});
+        if (selected_point_ == id) selected_point_ = 0;
+    }
+    void spawn_now(const std::uint32_t id) {
+        const auto answer = s_.spawn_points().place_now(id);
+        if (is_error_answer(answer)) {
+            set_status(answer, true);
+            log(status_);
+        } else {
+            report(true, answer, {});
+        }
+    }
+    [[nodiscard]] std::uint32_t spawn_point_at(const ImVec2 mouse) const {
+        std::uint32_t found = 0;
+        float nearest = 14.0f;
+        for (const auto& row : s_.spawn_points().rows()) {
+            const auto at = s_.route().network().point(row.point.node, row.point.offset);
+            if (!at) continue;
+            const auto p = map_.screen(*at);
+            const float d = std::hypot(p.x - mouse.x, p.y - mouse.y);
+            if (d > nearest) continue;
+            nearest = d;
+            found = row.point.id;
+        }
+        return found;
+    }
+    // Each point: where its trains' front stands and the way they face, its
+    // name, how many of its trains there are.
+    void draw_spawn_points(ImDrawList* draw) const {
+        for (const auto& row : s_.spawn_points().rows()) {
+            const auto pose = s_.route().network().point(row.point.node, row.point.offset);
+            if (!pose) continue;
+            const auto p = map_.screen(*pose);
+            const float heading = pose->heading + (row.point.forward ? 0.0f : 3.14159265f);
+            const ImVec2 along(std::sin(heading), -std::cos(heading));
+            const ImU32 colour = row.trouble ? IM_COL32(210, 60, 40, 255) : row.point.on ? IM_COL32(0, 140, 130, 255) : IM_COL32(120, 120, 120, 255);
+            const ImU32 rim = row.point.id == selected_point_ ? IM_COL32(255, 200, 0, 255) : IM_COL32(255, 255, 255, 255);
+            draw->AddCircleFilled(p, 8.0f, colour);
+            draw->AddCircle(p, 8.0f, rim, 0, 2.5f);
+            trackmap::draw_direction_arrow(draw, ImVec2(p.x + along.x * 9.0f, p.y + along.y * 9.0f), p, colour, rim, 18.0f);
+            const auto text = row.title + (row.point.on ? " " + std::to_string(row.there) + "/" + std::to_string(row.point.keep) : std::string());
+            const auto size = ImGui::CalcTextSize(text.c_str());
+            const ImVec2 at(p.x - 18.0f - size.x, p.y - size.y * 0.5f); // on the left: its train's own name is on the right
+            draw->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 2.0f), ImVec2(at.x + size.x + 4.0f, at.y + size.y + 2.0f), IM_COL32(255, 255, 255, 215), 3.0f);
+            draw->AddText(at, colour, text.c_str());
+        }
+    }
+    void spawn_point_menu() {
+        const auto row = spawn_row(menu_point_);
+        if (!row) {
+            ImGui::TextDisabled("%s", tr("nothing here"));
+            return;
+        }
+        ImGui::TextDisabled("%s", row->title.c_str());
+        ImGui::TextDisabled("%s", row->state.c_str());
+        if (ImGui::MenuItem(tr("Put a train now"))) spawn_now(row->point.id);
+        auto point = row->point;
+        if (ImGui::MenuItem(tr("Trains come by themselves"), nullptr, point.on)) {
+            point.on = !point.on;
+            change_spawn_point(point);
+        }
+        if (ImGui::MenuItem(tr("Turn round"))) {
+            point.forward = !point.forward;
+            change_spawn_point(point);
+        }
+        if (ImGui::MenuItem(tr("Settings"))) {
+            selected_point_ = point.id;
+            show_tab("spawn");
+        }
+        if (ImGui::MenuItem(tr("Remove the point"))) remove_spawn_point(point.id);
+    }
+    void spawn_tab() {
+        auto& points = s_.spawn_points();
+        const auto rows = points.rows();
+        if (rows.empty()) {
+            ImGui::TextWrapped("%s", tr("No points. Right-click a track on the map: \"Point where trains appear\"."));
+            return;
+        }
+        if (std::none_of(rows.begin(), rows.end(), [&](const auto& r) { return r.point.id == selected_point_; })) selected_point_ = rows.front().point.id;
+        // The list and the chosen one's settings side by side where they fit.
+        const bool wide = ImGui::GetContentRegionAvail().x > 760.0f;
+        if (!ImGui::BeginTable("spawn", wide ? 2 : 1, ImGuiTableFlags_SizingStretchSame | (wide ? ImGuiTableFlags_BordersInnerV : 0))) return;
+        ImGui::TableNextColumn();
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::Text("%s", trf("Trains from the points: %u", static_cast<unsigned>(points.trains())).c_str());
+        ImGui::SetNextItemWidth(110.0f);
+        int limit = static_cast<int>(points.limit());
+        if (ImGui::InputInt(tr("at most, all the points together"), &limit)) points.set_limit(static_cast<std::uint32_t>((std::max)(1, limit)));
+        for (const auto& row : rows) {
+            ImGui::PushID(static_cast<int>(row.point.id));
+            ImGui::Separator();
+            if (ImGui::Selectable(row.title.c_str(), row.point.id == selected_point_)) selected_point_ = row.point.id;
+            if (row.trouble) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.4f, 1.0f));
+            ImGui::TextWrapped("%s", row.state.c_str());
+            if (row.trouble) ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::TableNextColumn();
+        const auto chosen = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.point.id == selected_point_; });
+        if (chosen != rows.end()) spawn_settings(*chosen);
+        ImGui::EndTable();
+    }
+    void spawn_settings(const SpawnPoints::Row& row) {
+        ImGui::PushID(static_cast<int>(row.point.id));
+        // As it is now, but for what is being typed.
+        if (spawn_form_.id != row.point.id || !spawn_typing_) {
+            spawn_form_ = row.point;
+            std::snprintf(spawn_name_, sizeof spawn_name_, "%s", row.point.name.c_str());
+            std::snprintf(spawn_consists_, sizeof spawn_consists_, "%s", row.point.consists.c_str());
+        }
+        spawn_typing_ = false;
+        bool done = false;
+        const auto typed = [&] {
+            spawn_typing_ = spawn_typing_ || ImGui::IsItemActive();
+            done = done || ImGui::IsItemDeactivatedAfterEdit();
+        };
+        done = ImGui::Checkbox(tr("Trains come by themselves"), &spawn_form_.on) || done;
+        const float width = (std::min)(260.0f, ImGui::GetContentRegionAvail().x * 0.5f);
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputTextWithHint(tr("name"), row.title.c_str(), spawn_name_, sizeof spawn_name_);
+        typed();
+        int keep = static_cast<int>(spawn_form_.keep), every = static_cast<int>(spawn_form_.every);
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::InputInt(tr("trains kept on the track"), &keep)) spawn_form_.keep = static_cast<std::uint32_t>(std::clamp(keep, 1, static_cast<int>(SpawnPoints::most_kept)));
+        typed();
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::InputInt(tr("looks every, s"), &every, 10, 60)) spawn_form_.every = (std::max)(1, every);
+        typed();
+        ImGui::SetNextItemWidth(width);
+        ImGui::InputTextWithHint(tr("word of the consist's name"), tr("any"), spawn_consists_, sizeof spawn_consists_);
+        typed();
+        const auto place_name = [](const RoutePlace& p) { return ui::work_place_text(p.name, p.tracks) + (p.purpose.empty() ? "" : " (" + p.purpose + ")"); };
+        const auto places = s_.game().work_places();
+        std::string shown = spawn_form_.industry.empty() ? std::string(tr("any place")) : spawn_form_.industry;
+        for (const auto& p : places)
+            if (p.key == spawn_form_.industry) shown = place_name(p);
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo(tr("cars for the place"), shown.c_str())) {
+            if (ImGui::Selectable(tr("any place"), spawn_form_.industry.empty())) {
+                spawn_form_.industry.clear();
+                done = true;
+            }
+            for (const auto& p : places) {
+                if (!p.loads) continue; // the cars come empty
+                ImGui::PushID(static_cast<int>(p.number));
+                if (ImGui::Selectable(place_name(p).c_str(), p.key == spawn_form_.industry)) {
+                    spawn_form_.industry = p.key;
+                    done = true;
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        if (done) {
+            spawn_form_.name = spawn_name_;
+            spawn_form_.consists = spawn_consists_;
+            change_spawn_point(spawn_form_);
+        }
+        if (ImGui::Button(tr("Put a train now"))) spawn_now(row.point.id);
+        ui::same_line_for(tr("Show on the map"));
+        if (ImGui::Button(tr("Show on the map"))) {
+            if (const auto at = s_.route().network().point(row.point.node, row.point.offset)) map_.centre_on(*at, 1.0);
+            seen_train_ = true; // the map stays there
+        }
+        ui::same_line_for(tr("Turn round"));
+        if (ImGui::Button(tr("Turn round"))) {
+            auto turned = row.point;
+            turned.forward = !turned.forward;
+            change_spawn_point(turned);
+        }
+        ui::same_line_for(tr("Remove the point"));
+        if (ImGui::Button(tr("Remove the point"))) remove_spawn_point(row.point.id);
+        ImGui::PopID();
+    }
+
     void retarders_tab() {
         auto* retarders = s_.route().network().retarders();
         if (!retarders) return;
@@ -3347,6 +3565,13 @@ private:
     bool status_error_ = false;
     double status_until_ = 0.0; // ImGui time it is shown until
     std::uint32_t selected_train_ = 0;
+    // The points where trains appear: the one chosen, the map menu's, the
+    // settings as they are typed.
+    std::uint32_t selected_point_ = 0, menu_point_ = 0;
+    SpawnPoint spawn_form_;
+    bool spawn_typing_ = false;
+    char spawn_name_[96]{};
+    char spawn_consists_[128]{};
     trackmap::Pick menu_;
     // The map's "Задать маршрут" mode: the train, what is asked so far, the
     // way it would take (renewed when asked or every second).
@@ -3602,6 +3827,8 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                        capabilities.driver.c_str()));
     }
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+    // A capture is drawn into its file alone: no window comes up over what is on the screen.
+    if (!capture.empty()) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     GLFWwindow* window = glfwCreateWindow(1500, 900, "openRTS server", nullptr, nullptr);
     if (!window) {
         std::cerr << "error: the window could not be made; run with --no-window" << std::endl;

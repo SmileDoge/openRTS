@@ -25,6 +25,7 @@ namespace openrts::server {
 
 class SignallingHost;
 class SignallingRouteHost;
+class SpawnPoints;
 
 struct SessionSettings {
     std::filesystem::path root;  // the RTS installation
@@ -154,6 +155,8 @@ public:
     [[nodiscard]] SignallingHost* signalling() noexcept { return signalling_.get(); }
     // The interlocking on the route; null without it (--signalling-route).
     [[nodiscard]] SignallingRouteHost* signalling_route() noexcept { return signalling_route_.get(); }
+    // The points where freight trains appear (spawn_points.hpp).
+    [[nodiscard]] SpawnPoints& spawn_points() noexcept { return *spawn_points_; }
 
 private:
     ServerSession() = default;
@@ -168,6 +171,8 @@ private:
     // build without the diagrams' library has only the class's name.
     std::shared_ptr<SignallingHost> signalling_;
     std::shared_ptr<SignallingRouteHost> signalling_route_;
+    // After game_ and route_: its trains' making reads them.
+    std::unique_ptr<SpawnPoints> spawn_points_;
     double autosaved_at_ = 0.0; // `now` of the last autosave
     // The journal's status line a minute (server_log.hpp): its last `now`,
     // the network's counters then, the steps since.

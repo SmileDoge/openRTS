@@ -24,6 +24,7 @@
 #include <openrts/net/v2/messages.hpp>
 #include <openrts/server/console.hpp>
 #include <openrts/server/server_log.hpp>
+#include <openrts/server/spawn_points.hpp>
 #include <openrts/simulation/car_data.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -205,6 +206,9 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
                               std::string(line).c_str()));
             return std::string(tr("the script mods' settings, reloads and pauses are the server admin's: not from a dispatcher's console"));
         }
+        // The points where trains appear are the host's; what they do anyone sees.
+        if (words.size() > 1 && core::fold_case(words[0]) == "spawn") return std::string(tr("the points where trains appear are the server's host's: not from a dispatcher's console"));
+        if (!words.empty() && core::fold_case(words[0]) == "spawn") return s.spawn_points_->command(words);
         bool ignored = false;
         return run_command(game, route, line, ignored);
     });
@@ -214,6 +218,8 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     // The industry's statistics go on from the last run on this route.
     if (const auto line = load_industry(game, route); !line.empty()) lines.push_back(line);
     s.industry_saved_ = game.industry().changes();
+    s.spawn_points_ = std::make_unique<SpawnPoints>(game, SpawnPoints::Route::of(route));
+    if (const auto line = s.spawn_points_->load(); !line.empty()) lines.push_back(line);
     if (!settings.mods.empty()) s.start_mods(lines);
     // The dispatchers' consoles' line (signalling_host.hpp).
     if (!settings.signalling_line.empty()) {
@@ -706,6 +712,7 @@ std::string ServerSession::mods_command(const std::vector<std::string>& words) {
 ServerSession::~ServerSession() {
     // The mods first: MOD.Unloading while the game is there.
     mods_.reset();
+    spawn_points_.reset();
     server_activity(ServerActivity::saving);
     if (game_ && route_ && settings_.autosave_minutes > 0.0) (void)autosave_placement(*game_, *route_);
     if (game_ && route_ && game_->industry().changes() != industry_saved_) (void)save_industry(*game_, *route_);
@@ -785,6 +792,7 @@ void ServerSession::step(const double now) {
     // Trains lifted off the track once their player's openRTS sent their
     // state (lift_train; told in the journal and to the consoles).
     (void)finish_lifts(*game_, *route_);
+    spawn_points_->step(now);
     // The packet dump stopped by itself (its size limit, a write error).
     if (const auto stopped = dump_->take_stopped(); !stopped.empty()) game_->log_line(stopped);
     if (settings_.autosave_minutes > 0.0 && now - autosaved_at_ >= settings_.autosave_minutes * 60.0) {
@@ -842,6 +850,7 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
     const auto words = command_words(line);
     const auto first = words.empty() ? std::string{} : core::fold_case(words[0]);
     if (first == "mods" || first == "mod") return mods_command(words);
+    if (first == "spawn") return spawn_points_->command(words);
 #ifdef OPENRTS_SERVER_SIGNALLING
     if (first == "signalling" && signalling_) return signalling_->command(words);
     if (first == "signalling" && signalling_route_) return signalling_route_->command(words);
@@ -863,6 +872,17 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
                      "  mod native allow <sha256>      a native module's file confirmed: it may be loaded");
         answer += '\n';
         answer += tr("  signalling [pause|go|speed <n>|restart]  the dispatchers' consoles' line: who sits where, its time, its scenario anew");
+        answer += '\n';
+        answer += tr("  spawn                          the points where freight trains appear: how many of each's trains are there, what holds it\n"
+                     "  spawn add <node> <offset> <forward|back> [name]  a point put: the trains' front there; the cars suit the route's industries,\n"
+                     "                                 the engine the line; each comes on a free track, stands and waits for a driver\n"
+                     "  spawn <point> now              one train more, by the host's word\n"
+                     "  spawn <point> on|off|remove    trains by themselves or not; the point removed (its trains stay)\n"
+                     "  spawn <point> keep <trains>    so many of its trains on the track; every <s>: how often it looks\n"
+                     "  spawn <point> consists <text>|any  cars only of the consists with the text in their name or folder\n"
+                     "  spawn <point> place <industry>|any  cars only for one place (its number: destination)\n"
+                     "  spawn <point> name <text> | move <node> <offset> <forward|back>\n"
+                     "  spawn limit <trains>           the most trains of all the points together");
     }
     return answer;
 }

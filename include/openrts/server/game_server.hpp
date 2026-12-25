@@ -308,6 +308,16 @@ public:
     // The dispatcher's actions. Each sends what RTS's server sends for it.
     // A train is not put where another stands ("occupied by train N").
     [[nodiscard]] std::optional<std::uint32_t> add_train(NewTrain train, std::string& error);
+    // Whether a train `length` m long may be put there now by the server
+    // itself (spawn_points.hpp), stricter than add_train: the whole of it on
+    // the track, no other train on it, near it or running at it, none of it
+    // on a route, no junction under it or by its ends in use or locked.
+    struct PlaceCheck {
+        enum class Why : std::uint8_t { free, no_track, junction, train, route };
+        Why why = Why::free;
+        std::uint32_t by{}; // the train's id, the junction's node; 0: not known
+    };
+    [[nodiscard]] PlaceCheck check_place(std::uint32_t node, double offset, bool forward, double length) const;
     bool assign(std::uint32_t train, std::string_view nick, std::string& error);
     bool unassign(std::uint32_t train, std::string& error);
     // A TDB signal item's name for the journal (the route database's).
@@ -564,6 +574,9 @@ public:
     // them from train_structure) in car_ids' order: the script mods' car
     // ids (docs/mods-api.md §4.2). Empty when the two lists differ.
     [[nodiscard]] std::vector<std::uint64_t> car_numbers(std::uint32_t train) const;
+    // The numbers up to this one were cars' in an earlier run and are still
+    // known by them (spawn_points.hpp): a new car gets a higher one.
+    void keep_car_numbers(std::uint64_t highest);
     // A train's cars' definitions in car_ids' order (null where a car has
     // none): the mods' car components read theirs (docs/mods-api.md §6.4).
     [[nodiscard]] std::vector<const formats::WagonDefinition*> car_definitions(std::uint32_t train) const;
@@ -983,6 +996,14 @@ public:
         [[nodiscard]] virtual std::optional<std::string> throw_junction(std::uint32_t node, std::uint32_t branch) = 0;
         // Who asks the ways from now on, in words (RouteOrigin); empty: the server itself.
         virtual void set_origin(std::string) {}
+        // Whether a train may not be put on a stretch of track now (`node`, m along it): a section
+        // under it is locked in a route, occupied, blocked or closed.
+        struct Stretch {
+            std::uint32_t node{};
+            double low{}, high{};
+            bool forward = true; // the train's front toward the node's end
+        };
+        [[nodiscard]] virtual bool track_taken(const std::vector<Stretch>&) const { return false; }
     };
     void set_route_system(RouteSystem* system) noexcept;
     [[nodiscard]] RouteSystem* route_system() const noexcept;

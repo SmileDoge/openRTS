@@ -62,7 +62,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--command "<line>"` | a console line run at the start (repeatable) |
 | `--run <s>` | stop after so many seconds (tests); runs at the console |
 | `--no-window` | run at the console, without the window (`--route` needed) |
-| `--capture <file.ppm>`, `--capture-at <s>` | the window's picture `s` seconds after the server started (3 by default), then it closes (a check) |
+| `--capture <file.ppm>`, `--capture-at <s>` | the window's picture `s` seconds after the server started (3 by default), then it closes (a check; the window itself is not shown) |
 | `--crash-test access\|exception\|thread\|stack\|abort` | crashes so on purpose at the start: a check of the crash report ("The journal and crash reports" below); `window`: the window's frame fails 3 s after the start, the server goes on ("The window") |
 
 The start menu starts it too ("Сетевая игра", "Свой сервер": "Открыть
@@ -249,7 +249,10 @@ wgpu-native, which tells the refusal by the frame's status;
     automatic block, close, back to its default;
   - the track: "Поставить поезд" (the consist picked in "Поезда" first,
     then any found by part of its name), a route for the selected train
-    to here (from its head, or its rear when the place is behind it).
+    to here (from its head, or its rear when the place is behind it),
+    "Точка появления поездов" ("Points where trains appear");
+  - such a point: "Поставить поезд сейчас", on or off, "Развернуть", its
+    settings, "Убрать точку".
 - **Placing a train** is seen first: the consist stands on the map
   outlined, its first car orange with a big arrow the way it faces, red
   where it does not fit or runs into a train; a bar over the map says
@@ -286,6 +289,9 @@ wgpu-native, which tells the refusal by the frame's status;
     second), MB in and out in all; the table scrolls sideways when the
     window is narrow. A packet: an RTS package or a v2 frame read, a
     batch written to the socket, a UDP datagram.
+  - "Появление поездов" (2026-12-25): the points where freight trains
+    appear, each with what it has and what holds it, the chosen one's
+    settings and the limit of all ("Points where trains appear").
   - "Моды" (2026-12-18): the script mods, each with its state, time a
     tick, memory, timers, handlers, errors and last lines, and the buttons
     "Приостановить мод", "Снова запустить мод", "Перезагрузить мод",
@@ -385,6 +391,14 @@ and stopped from its menu ("Traffic").
 | `cut <train> <car>` | cut before car `car` (from 0): the cars from it on are a train of their own, kind and owner as the train's; `0x460E` to everyone, the owner too |
 | `destination [<train>]` | the route's places where cars are loaded and unloaded, with their numbers; for a train where its cars go and the places that suit them (`cargo.md`, "Destinations") |
 | `destination <train> [car <n>] <place>\|none\|auto` | the train's cars, or the one (from 1), sent to a place by its number, nowhere, or as the server chooses |
+| `spawn` | the points where freight trains appear ("Points where trains appear"): how many of its trains each has, what holds it; the trains of all and their limit |
+| `spawn add <node> <offset> <forward\|back> [name]` | a point put: its trains' front there, facing along the node or against it; its first train comes after 60 s |
+| `spawn <point> now` | one train more, whatever the point keeps, and when it is switched off; what comes of it is in the journal |
+| `spawn <point> on\|off\|remove` | its trains come by themselves or not; the point removed, its trains stay |
+| `spawn <point> keep <trains>`, `every <s>` | so many of its trains on the track (1 to 20); how often it looks (10 s and more) |
+| `spawn <point> consists <text>\|any`, `place <number>\|any` | the cars only from consists with the text in their name or folder; the cars only for one place of the route (its number in `destination`) |
+| `spawn <point> name <text>`, `move <node> <offset> <forward\|back>` | its name; the point elsewhere |
+| `spawn limit <trains>` | the most trains of all the points together (10; 1 to 100) |
 | `helper <nick> <train\|off>` | the player is the helper (помощник машиниста) on the train's cab, or no more (openRTS players: "Helpers" below) |
 | `derail on\|off` | cars of the trains the server runs come off the rails (on by default) or never (`--no-derail`), from their next step; a car off the rails stays off |
 | `threads [<n>\|auto]` | how many threads step the trains the server runs (`--tick-threads`), from their next step; alone: the number now |
@@ -1388,6 +1402,73 @@ RTS's ДСП works a traffic train:
   stops, timetables; step 7); a TRAFFIC train drives no DLLs (a body moved
   by the server, as Track control's traffic).
 
+## Points where trains appear (2026-12-25)
+
+The server's host puts points on the track; at each, freight trains appear
+by themselves or by his word, made of what is installed. Without a point
+nothing appears: there are none until he puts one.
+
+- **A point:** a place of the track and a way (the front of its trains
+  stands there), a name, on or off, how many trains it keeps (1), how often
+  it looks (60 s), which consists the cars are from (any) and for which
+  place of the route (any). Put on the window's map or by `spawn add`,
+  changed in the "Появление поездов" tab or by `spawn`. Its first look is a
+  whole interval after it is put, moved, or the server starts.
+- **Kept** in `<data>/server/<route>/spawn_points.json5`, written at every
+  change. A file that does not read is put aside as
+  `spawn_points.json5.broken`, the journal says so, the server runs on
+  without points. A point off the route's track is left out and counted.
+- **The cars** (`server/src/freight_maker.cpp`): of the installed freight
+  consists, one chosen at random; of its cars only those some industry of
+  the route works (`cargo.md`, "Destinations") and the track leads to from
+  the point. Consists with five such cars or more come first. Each car goes
+  to the place that suits it best, of equal ones to where fewer cars go
+  already, then to the nearer one; it has that destination in the step the
+  train appears.
+- **The engine:** of the installed consists of engines alone, all of one
+  kind (50 t or more, not a passenger one). An electric one only where it
+  runs on every current along the way to where most of the cars go, and
+  the wire hangs where the train stands and on that way, but for gaps up to 300 m and
+  the last 3 km; on a route whose line gives no current by its files, any
+  electric one; else a diesel. It pulls the cars loaded (2.5 of its own
+  mass where a car's file gives no limit): 11 N a kN of the train within
+  its force and a quarter of its weight, 500 W a tonne. Not
+  more than 2.5 times stronger than the weakest that does, one of up to
+  121 km/h before a faster one. Where the engine or the track (10 m to
+  spare) takes fewer cars, the rest are left out.
+- **Where a train is put** (`GameServer::check_place`): whole on the
+  track, neither over nor within 50 m of a junction that is locked, on a
+  route or lies for another track, 50 m from standing trains, 300 m and a minute's way from running ones, on nobody's
+  route, a train's, a free one or the interlocking's. Taken: the point
+  waits for its next look and says what is in the way.
+- **The train** is STATIC and nobody's: it stands and waits for a driver,
+  who takes it as any other. Its number is the first free one of
+  2001–2998, even or odd by the direction as the signals ahead name it
+  (Ч even, Н odd, the automatic block's by their numbers), any where they
+  do not tell.
+- **How many it has:** its trains on the track by their ids; one put
+  elsewhere, lifted and put again, put back by a placement in the
+  server's next run, or taken into another train by its cars' lasting
+  numbers and files (half of them or more); the numbers the points know
+  are given to no new car. A train that has
+  arrived counts until the host removes it: the server removes none.
+- **Limits:** all the points' trains together (10), at most one train a
+  step; none while the game is paused or the server is late (five late
+  steps in a minute). The train is made up on a thread of its own, its
+  car files read one a step. Where nothing suits, the journal says why
+  once and the point looks again in 10 minutes, at once when it is
+  changed or asked.
+- **Whose:** the server's host's, in the window and at its console. A
+  dispatcher's console may list the points (`spawn`), not change them.
+- **Not yet:** the server does not drive these trains. TRAFFIC goes the
+  way the junctions lie and `lay_free_route_to` holds one way whole to its
+  end, without reversing: a train to a quarry would hold the line for
+  tens of kilometres. It needs routes in pieces from station to station,
+  meetings on a single track, the choice of a track to arrive on,
+  reversing and the uncoupling of cars by where they go. The cars come
+  empty, for the installed consists name no loads: to be loaded, not
+  unloaded.
+
 ## Industry statistics (2026-12-09)
 
 For an event that works the industry, the server counts what each player
@@ -1708,6 +1789,8 @@ line from the route and its files for the consoles).
 | `server/src/tcp_server.cpp` | TCP: an accepting thread, a reader and a sender per connection; RTS's limits (a login of 64 bytes, packages of `0x3C00`) |
 | `server/src/console.cpp` | the commands |
 | `server/src/industry_stats.cpp` | the industry's statistics: loading, unloading, the loaded cars' runs; JSON and CSV |
+| `server/src/freight_maker.cpp` | a freight train made of what is installed for a place of the route: the cars by its industries, the engine by the line and the load |
+| `server/src/spawn_points.cpp` | the points where trains appear: their file, their trains counted, the trains put, the `spawn` command |
 | `server/src/session.cpp` | a running server: the route loaded, the port open, the game, console lines; the program and the window run one |
 | `server/src/server_window.cpp` | the window: the start form and the console on the map (built when ImGui, GLFW and WebGPU are; `wgpu_native.dll` is loaded only when the window opens) |
 | `trackmap/src/track_map.cpp` | the route's map, shared with the viewer's Track control: track, junctions, signals, places, stations, trains, lines and marks of its owner, picking, tooltips |
@@ -1722,6 +1805,19 @@ line from the route and its files for the consoles).
   `tests/server_test.cpp` through the server: Alice's `0x461C` loads 60 t,
   Bob's positions at 10 m/s for 30 s make 300 m and 18 tonne-km, a
   standing train none, Bob's unloading, the `industry` command.
+- `tests/spawn_points_test.cpp`: on a made-up station and stock the
+  engine by the line (no wire, one current, sections, two currents on the
+  way, a gap, a section switched off), only the cars that suit with their
+  destinations, the host's choice of consists and place, the room and the
+  load; a train on its free track with its number and destinations in one
+  step, one kept and no more, the track taken, a train put again counted
+  by its cars, the server's next run not taking other cars for them, the limit, the pause, a late server, "nothing suits" told
+  once; `check_place` by junctions, standing and running trains and
+  routes; the file back and forth, broken, newer, with values out of
+  bounds; the `spawn` command. With an installation
+  (`openrts.content.spawn_points`): Kuban, electrified, and Uspensk,
+  without a wire: trains for a fifth of the long tracks, every engine
+  by the line, every car with a way to its place.
 - `tests/server_test.cpp` `traffic()`: a TRAFFIC train stands till RTS's
   `0x4505`, sends its place every 0.5 s and its motion while it moves,
   stops 10 m short of the track's end over the junction as it lies,

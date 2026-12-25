@@ -319,9 +319,20 @@ void run(const std::filesystem::path& root) {
         check(st.signals[ix(pick.signal)].shown == sg::Aspect::red && signals.unit_mode(pick.unit) == simulation::UnitMode::manual,
               name + ": " + sig.name + " is closed with no route, in the interlocking and in the game");
 
+        // A place past the signal where the server could put a train of its own (spawn_points.hpp).
+        using Why = server::GameServer::PlaceCheck::Why;
+        std::optional<simulation::TrackLocation> spot;
+        for (double ahead = 60.0; ahead < 600.0 && !spot; ahead += 20.0) {
+            simulation::TrackTraveller on(network, pick.head->node, pick.head->offset, pick.head->forward);
+            if (!on.move(ahead).ok()) break;
+            if (game.check_place(on.node(), on.offset(), on.forward(), 40.0).why == Why::free) spot = simulation::TrackLocation{on.node(), on.offset(), on.forward()};
+        }
+        check(spot.has_value(), "past the signal, no route yet: a train may be put there");
+
         const auto answer = host->command({"signalling", "route", name, sig.name, in.at(r.destination).name});
         std::cout << "signalling server: " << answer << '\n';
         rig.run(2.5);
+        check(!spot || game.check_place(spot->node, spot->offset, spot->forward, 40.0).why != Why::free, "on the interlocking's route none is put");
         check(permissive_now(host->world().state(), pick.signal), name + ": " + r.name + " is set and " + sig.name + " is open in the interlocking");
         check(signals.unit_mode(pick.unit) == simulation::UnitMode::open, "and its unit is open in the game (RTS's open: its scripts light it)");
         std::string not_held;
@@ -386,6 +397,7 @@ void run(const std::filesystem::path& root) {
         game.remove_train(id, error);
         rig.run(1.0);
         check(host->world().state().trains.empty(), "the train removed: its sections are free");
+        check(!spot || game.check_place(spot->node, spot->offset, spot->forward, 40.0).why == Why::free, "the route gone, a train may be put there again");
         // The train graph on a real line: the events are found from the sections the train took.
         {
             const auto& log = host->room().simulator().graph_log();

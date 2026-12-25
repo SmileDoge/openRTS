@@ -70,10 +70,15 @@ void ServerRoute::start_consist_summaries() {
         // Its own cars (the shared ones are the commands' thread's), read
         // without the stock scripts (a Luau state is one thread's), let go
         // when done.
-        std::map<std::string, std::unique_ptr<formats::WagonDefinition>> wagons;
+        struct Read {
+            std::unique_ptr<formats::WagonDefinition> definition;
+            std::optional<std::uint32_t> vehicle; // its place in `vehicles`
+        };
+        std::map<std::string, Read> wagons;
         const auto files = consist_files();
         summaries_total_ = files.size();
         std::vector<ConsistSummary> out;
+        std::vector<Vehicle> vehicles;
         for (const auto& file : files) {
             if (summaries_stop_) return;
             ++summaries_read_;
@@ -84,7 +89,8 @@ void ServerRoute::start_consist_summaries() {
             std::size_t cars = 0;
             for (const auto& entry : consist.entries) {
                 const auto key = lower(entry.folder + "\\" + entry.name + (entry.engine ? ".eng" : ".wag"));
-                auto& d = wagons[key];
+                auto& read = wagons[key];
+                auto& d = read.definition;
                 if (!d) d = std::make_unique<formats::WagonDefinition>(formats::load_wagon(vfs_, entry.folder, entry.name, entry.engine));
                 if (!d->ok()) {
                     installed = false; // its cars not installed
@@ -101,6 +107,29 @@ void ServerRoute::start_consist_summaries() {
                 }
                 s.passenger = s.passenger || formats::carries_passengers(*d);
                 s.freight = s.freight || d->kind == formats::WagonKind::freight;
+                if (!read.vehicle) {
+                    read.vehicle = static_cast<std::uint32_t>(vehicles.size());
+                    Vehicle v{.folder = entry.folder,
+                              .name = entry.name,
+                              .engine = entry.engine,
+                              .passenger = formats::carries_passengers(*d),
+                              .mass = d->mass / 1000.0f,
+                              .width = d->width,
+                              .height = d->height,
+                              .length = d->length};
+                    if (d->engine) {
+                        v.kind = d->engine->kind;
+                        v.power = d->engine->max_power;
+                        v.force = d->engine->max_force;
+                        v.top_speed = d->engine->max_velocity;
+                        v.lines = d->engine->line_voltages;
+                    }
+                    vehicles.push_back(std::move(v));
+                }
+                s.cars.push_back(*read.vehicle);
+                s.loaded = s.loaded || std::any_of(entry.freight.begin(), entry.freight.end(), [](const formats::ConsistFreight& f) {
+                               return !f.cargo_type.empty() || !f.cargo_object.empty();
+                           });
             }
             if (!installed || s.length <= 0.0) continue;
             s.locomotive = engines_only && cars <= 4 && s.length <= 70.0;
@@ -108,6 +137,7 @@ void ServerRoute::start_consist_summaries() {
             out.push_back(std::move(s));
         }
         summaries_ = std::move(out);
+        vehicles_ = std::move(vehicles);
         summaries_ready_ = true;
     });
 }
@@ -192,6 +222,8 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     if (!electrification.error.empty()) r.notes_.push_back(trf("electrification: %s", electrification.error.c_str()));
     if (electrification.has_types && electrification.has_database)
         r.electrification_ = std::make_unique<simulation::Electrification>(electrification, *r.network_);
+    else
+        r.line_ = std::make_unique<simulation::Electrification>(electrification, *r.network_);
     // The hump's retarders (.objectindex): the server's trains feel them,
     // the dispatchers set them.
     if (const auto retarders = simulation::load_retarders(r.vfs_, r.route_, *r.network_); !retarders.error.empty()) {

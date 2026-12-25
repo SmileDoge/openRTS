@@ -6367,6 +6367,119 @@ std::optional<std::uint32_t> GameServer::add_train(NewTrain made, std::string& e
     return id;
 }
 
+GameServer::PlaceCheck GameServer::check_place(const std::uint32_t node, const double offset, const bool forward, const double length) const {
+    using Why = PlaceCheck::Why;
+    constexpr double by_junction = 50.0;      // m from its ends: a junction there is in its way, or it in the junction's
+    constexpr double standing_apart = 50.0;   // m to a standing train
+    constexpr double running_apart = 300.0;   // m to a running one, and the way it makes in a minute
+    constexpr double look = 3000.0;           // m
+    const auto& impl = *impl_;
+    const auto* start = impl.network.node(node);
+    if (!start || start->kind != formats::TrackNodeKind::vector || offset < 0.0 || offset > start->length) return {.why = Why::no_track};
+    // Along the junctions as they lie, as Impl::extent.
+    struct Step {
+        Impl::Covered covered;
+        double from{}; // m of the walk
+        bool forward = true;
+    };
+    struct Walk {
+        std::vector<Step> steps;
+        std::vector<std::pair<simulation::JunctionPass, double>> junctions; // with their distance; the last may lie for another track: the walk ends there
+        double length{};
+        bool against = false; // it does
+    };
+    const auto walk = [&](std::uint32_t at, double from, bool on, const double distance) {
+        Walk out;
+        for (int guard = 0; guard < 1000 && out.length < distance - 1e-6; ++guard) {
+            const auto* info = impl.network.node(at);
+            if (!info) break;
+            const double take = (std::min)(on ? info->length - from : from, distance - out.length);
+            out.steps.push_back({on ? Impl::Covered{at, from, from + take} : Impl::Covered{at, from - take, from}, out.length, on});
+            out.length += take;
+            if (out.length >= distance - 1e-6) break;
+            simulation::MoveStop stop = simulation::MoveStop::completed;
+            simulation::NodeStep next;
+            const bool goes_on = simulation::next_vector_node(impl.network, at, on, stop, nullptr, next);
+            for (const auto& pass : next.junctions) out.junctions.emplace_back(pass, out.length);
+            out.against = stop == simulation::MoveStop::junction_obstructed && !out.junctions.empty();
+            if (!goes_on) break;
+            at = next.node;
+            on = next.forward;
+            const auto* info2 = impl.network.node(at);
+            from = on || !info2 ? 0.0 : info2->length;
+        }
+        return out;
+    };
+    const auto body = walk(node, offset, !forward, length);
+    if (body.against) return {.why = Why::junction, .by = body.junctions.back().first.junction};
+    if (body.length < length - 1e-3 || body.steps.empty()) return {.why = Why::no_track};
+    const auto& tail = body.steps.back();
+    const auto ahead = walk(node, offset, forward, look);
+    const auto behind = walk(tail.covered.node, tail.forward ? tail.covered.high : tail.covered.low, tail.forward, look);
+
+    // Junctions: under it and by its ends each lies for its track (else it
+    // stands in the way of the track the junction lies for) and nobody has it.
+    std::vector<std::uint32_t> near;
+    for (const auto& [pass, _] : body.junctions) near.push_back(pass.junction);
+    for (const auto* side : {&ahead, &behind})
+        if (side->against && side->junctions.back().second <= by_junction) return {.why = Why::junction, .by = side->junctions.back().first.junction};
+    for (const auto* side : {&ahead, &behind})
+        for (const auto& [pass, at] : side->junctions)
+            if (at <= by_junction) near.push_back(pass.junction);
+    for (const auto junction : near) {
+        const auto* state = impl.network.junction(junction);
+        if (const auto held = impl.holder(junction)) return {.why = Why::route, .by = Impl::route_train(*held, impl.routes.at(*held))};
+        if (const auto* releasing = impl.release_lock(junction, 0, std::nullopt)) return {.why = Why::route, .by = releasing->train};
+        if (impl.locked.contains(junction) || (state && (state->occupied || !state->reservations.empty()))) return {.why = Why::junction, .by = junction};
+    }
+
+    // The other trains: on its track, near it, running at it or after it.
+    std::vector<Impl::Covered> covered;
+    for (const auto& s : body.steps) covered.push_back(s.covered);
+    const auto shared = [](const std::vector<Impl::Covered>& a, const Impl::Covered& b) {
+        return std::any_of(a.begin(), a.end(), [&](const Impl::Covered& c) { return c.node == b.node && c.high >= b.low && c.low <= b.high; });
+    };
+    for (const auto& [id, t] : impl.trains) {
+        if (!t.run.train || !t.run.train->placed()) continue;
+        const auto extent = impl.extent(*t.run.train);
+        if (std::any_of(extent.begin(), extent.end(), [&](const Impl::Covered& c) { return shared(covered, c); })) return {.why = Why::train, .by = id};
+        const bool here = t.by_server || t.traffic_driven() || t.loose_here;
+        const double speed = here ? std::abs(t.run.train->speed()) : t.record.pos ? std::abs(static_cast<double>(t.record.pos->speed)) : 0.0;
+        const double apart = speed < 0.5 ? standing_apart : running_apart + speed * 60.0;
+        for (const auto* side : {&ahead, &behind}) {
+            for (const auto& s : side->steps) {
+                if (s.from > apart) break;
+                for (const auto& c : extent) {
+                    if (c.node != s.covered.node || c.high < s.covered.low || c.low > s.covered.high) continue;
+                    const double at = s.from + (std::max)(0.0, s.forward ? c.low - s.covered.low : s.covered.high - c.high);
+                    if (at <= apart) return {.why = Why::train, .by = id};
+                }
+            }
+        }
+    }
+
+    // The routes: what of each is still ahead of its train's tail.
+    const auto on_way = [&](const std::uint32_t tid, const Impl::HeldRoute& route, const double until) {
+        double from = 0.0;
+        if (const auto* t = impl.train(Impl::route_train(tid, route)); t && t->run.train && t->run.train->placed()) {
+            const auto end = route.rear_first ? t->run.train->front_end() : t->run.train->rear_end();
+            if (end)
+                if (const auto at = route.leg.locate(end->node(), end->offset())) from = *at;
+        }
+        return impl.covers(covered, route.leg, from, until);
+    };
+    for (const auto& [tid, route] : impl.routes)
+        if (on_way(tid, route, route.leg.length())) return {.why = Why::route, .by = Impl::route_train(tid, route)};
+    for (const auto& r : impl.releasing)
+        if (on_way(r.train, r.route, Impl::releasing_end(r))) return {.why = Why::route, .by = r.train};
+    if (impl.route_system) {
+        std::vector<RouteSystem::Stretch> stretches;
+        for (const auto& s : body.steps) stretches.push_back({s.covered.node, s.covered.low, s.covered.high, !s.forward});
+        if (impl.route_system->track_taken(stretches)) return {.why = Why::route};
+    }
+    return {};
+}
+
 void GameServer::set_spawning(std::function<void(TrainDraft&)> ask) {
     impl_->spawning = std::move(ask);
 }
@@ -6980,6 +7093,8 @@ std::vector<std::uint64_t> GameServer::car_numbers(const std::uint32_t train) co
     for (const auto& car : it->second.record.cars) out.push_back(car.lasting);
     return out;
 }
+
+void GameServer::keep_car_numbers(const std::uint64_t highest) { impl_->car_numbers.seen(static_cast<net::v2::CarId>(highest)); }
 
 std::vector<const formats::WagonDefinition*> GameServer::car_definitions(const std::uint32_t train) const {
     std::vector<const formats::WagonDefinition*> out;

@@ -318,6 +318,17 @@ if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.car_destinations COMMAND openrts_car_destinations_test "${OPENRTS_TEST_ROOT}")
 endif()
 
+# The points where freight trains appear (docs/server.md): the train made of
+# what is installed, the track it is put on, how many are kept, their file;
+# with the content, an electrified route's and one without a wire.
+add_executable(openrts_spawn_points_test spawn_points_test.cpp)
+openrts_configure_target(openrts_spawn_points_test)
+target_link_libraries(openrts_spawn_points_test PRIVATE openrts_server)
+add_test(NAME openrts.spawn_points COMMAND openrts_spawn_points_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.spawn_points COMMAND openrts_spawn_points_test "${OPENRTS_TEST_ROOT}")
+endif()
+
 add_executable(openrts_net_world_test net_world_test.cpp)
 openrts_configure_target(openrts_net_world_test)
 target_link_libraries(openrts_net_world_test PRIVATE openrts_net_world openrts_formats)

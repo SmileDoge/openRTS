@@ -422,6 +422,20 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     [[nodiscard]] bool live(const sg::RouteInstanceId id) const { return state().instance(id) != nullptr; }
 
     void set_origin(std::string who) override { origin = std::move(who); }
+    [[nodiscard]] bool track_taken(const std::vector<Stretch>& track) const override {
+        const auto& in = infra();
+        const auto& st = state();
+        sg::TrainPlace place;
+        // From its rear end, as the trains' places are.
+        for (auto it = track.rbegin(); it != track.rend(); ++it) place.spans.push_back({it->node, it->low, it->high, it->forward});
+        const auto under = occupancy->extent(place);
+        return std::any_of(under.edges.begin(), under.edges.end(), [&](const std::uint32_t edge) {
+            const auto section = in.edges[edge].section;
+            if (section == sg::SectionId::none) return false;
+            const auto& s = st.sections[ix(section)];
+            return s.locked_by != sg::RouteInstanceId::none || s.occupancy != sg::Occupancy::free || s.blocked || s.closed;
+        });
+    }
     // Who asked a way's routes, for the consoles' queue (SetRoute::source): «сервер: поезд № 2001»,
     // «игрок … с карты (поезд № 2001)», «мод … (маршрут № 3 без поезда)».
     [[nodiscard]] std::string way_source(const std::uint32_t way) const {

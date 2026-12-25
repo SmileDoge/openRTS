@@ -83,6 +83,10 @@ public:
     // its substations and electrosections for the dispatcher (GameServer's
     // power_*); nullptr on a route not electrified by sections.
     [[nodiscard]] simulation::Electrification* electrification() noexcept { return electrification_.get(); }
+    // The line as its files have it, whatever they are (Electrification::mode:
+    // a route with nothing but .trk's Electrified, one without a wire): what
+    // an engine for this route is chosen by. The one above when there is one.
+    [[nodiscard]] const simulation::Electrification& line() const noexcept { return electrification_ ? *electrification_ : *line_; }
     [[nodiscard]] const std::vector<formats::TrainPath>& paths() const noexcept { return paths_; }
     // A path by file stem or TrPathName, case ignored.
     [[nodiscard]] const formats::TrainPath* path(std::string_view name) const;
@@ -111,9 +115,24 @@ public:
         double length = 0.0;
         // Each electric engine's WorksOnLineVoltages (empty: any line).
         std::vector<std::vector<formats::LineVoltageRange>> electric;
+        std::vector<std::uint32_t> cars; // front to back, by their place in consist_vehicles()
+        bool loaded = false;             // its file puts a cargo on a car
+    };
+    // A car the consists name, as the freight trains' maker weighs it (freight_maker.hpp).
+    struct Vehicle {
+        std::string folder, name; // name: the file's stem
+        bool engine = false;      // an .eng
+        bool passenger = false;
+        float mass = 0.0f; // t
+        float width = 0.0f, height = 0.0f, length = 0.0f;
+        formats::EngineKind kind = formats::EngineKind::unknown; // an engine's
+        float power = 0.0f, force = 0.0f, top_speed = 0.0f;      // W, N, m/s; 0: its file gives none
+        std::vector<formats::LineVoltageRange> lines;            // an electric one's WorksOnLineVoltages (empty: any)
     };
     void start_consist_summaries();
     [[nodiscard]] const std::vector<ConsistSummary>* consist_summaries() const noexcept;
+    // The cars of those consists; ready with them.
+    [[nodiscard]] const std::vector<Vehicle>& consist_vehicles() const noexcept { return vehicles_; }
     [[nodiscard]] std::pair<std::size_t, std::size_t> consist_summaries_read() const noexcept { return {summaries_read_, summaries_total_}; }
     // A consist's cars; `number` goes into each car's uid (number << 18 |
     // index). The wagon files are read once and kept for the server's life.
@@ -172,6 +191,7 @@ private:
     std::atomic<bool> summaries_stop_{false}, summaries_ready_{false};
     std::atomic<std::size_t> summaries_read_{0}, summaries_total_{0};
     std::vector<ConsistSummary> summaries_; // written once, before summaries_ready_
+    std::vector<Vehicle> vehicles_;         // with them
 
     // A consist's car's load for its record (ConsistTrain::cargo).
     [[nodiscard]] net::Bytes consist_cargo(const formats::ConsistEntry& entry, const formats::WagonDefinition& definition);
@@ -194,6 +214,7 @@ private:
     std::shared_ptr<const formats::SignalScriptFile> signal_scripts_;
     std::unique_ptr<simulation::SignalSystem> signals_;
     std::unique_ptr<simulation::Electrification> electrification_;
+    std::unique_ptr<simulation::Electrification> line_; // line(), when that is null
     std::vector<formats::TrainPath> paths_;
     std::map<std::string, std::unique_ptr<formats::WagonDefinition>> wagons_; // by folder\name.ext, lower case
     std::vector<std::pair<std::string, std::uint32_t>> signal_names_;           // name, TDB item; by name

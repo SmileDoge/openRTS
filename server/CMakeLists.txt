@@ -6,12 +6,14 @@ add_library(openrts_server STATIC
     src/car_destinations.cpp
     src/console.cpp
     src/forms.cpp
+    src/freight_maker.cpp
     src/game_server.cpp
     src/industry_stats.cpp
     src/packet_dump.cpp
     src/proxy_protocol.cpp
     src/session.cpp
     src/session_mods.cpp
+    src/spawn_points.cpp
     src/server_log.cpp
     src/server_route.cpp
     src/tcp_server.cpp

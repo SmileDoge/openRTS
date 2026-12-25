@@ -310,12 +310,6 @@ std::string time_text(const double seconds) {
 
 } // namespace
 
-namespace {
-
-// The cars made a train, its subtype from them: passenger cars make it
-// "Пассажирский", else freight cars "Грузовой", else "Прочий"; a number of
-// a passenger or freight range decides first (category_by_number, testers
-// 2026-12-21).
 NewTrain made_train(ConsistTrain made, const std::uint32_t number) {
     bool passenger = false, freight = false;
     for (const auto& car : made.cars) {
@@ -331,8 +325,6 @@ NewTrain made_train(ConsistTrain made, const std::uint32_t number) {
     train.subtype = category_by_number(number).value_or(category_by_cars(passenger, freight));
     return train;
 }
-
-} // namespace
 
 std::optional<NewTrain> train_at(ServerRoute& route, const std::string_view consist, const simulation::TrackLocation& front,
                                  const std::uint32_t number, std::string& error) {

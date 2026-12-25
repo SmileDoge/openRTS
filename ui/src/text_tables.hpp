@@ -50,5 +50,7 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> look_texts();
 // Where the cars go to be loaded and unloaded (text_cargo.cpp).
 [[nodiscard]] std::span<const TextPair> cargo_texts();
+// The points where freight trains appear by themselves (text_spawn.cpp).
+[[nodiscard]] std::span<const TextPair> spawn_texts();
 
 } // namespace openrts::ui
