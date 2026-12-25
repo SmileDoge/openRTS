@@ -1011,8 +1011,10 @@ two direction lamps (the arrow of the set direction lit, the other dark:
 yellow when the station is set to receive on that track, green when it is
 set to send; both flashing while the change waits for consent, as the
 dispatcher confirmed), the «Смена направления»
-button (the sending station's ДСП) and the «Дача согласия» button (the
-receiving one's, lit while a change waits for it). The order is the same
+button (the ДСП of the station that wants to send and is set to receive
+now) and the «Дача согласия» button (the ДСП of the station that sends
+now, lit while a change waits for it). Where nobody controls that station,
+or the same person does, the consent is given by itself. The order is the same
 on single- and double-track stretches and for turning back: change, then
 consent, then the block signals of the opposing direction go dark and
 those of the set one light (two-way automatic block); refused while the
