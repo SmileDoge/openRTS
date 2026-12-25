@@ -274,6 +274,8 @@ std::span<const TextPair> signalling_texts() {
         {"train %s: run %d car(s) on and stand", "поезд %s: проехать %d ваг. и встать"},
         {"train %s: the order is called off", "поезд %s: приказ отменён"},
         {"train %s has run as far as it was told and stands", "поезд %s проехал, сколько было сказано, и стоит"},
+        {"train %s has nowhere to run yet: the order waits", "поезду %s пока некуда ехать: приказ ждёт"},
+        {"train %s runs on to leave room for train %s", "поезд %s проезжает дальше, чтобы за ним встал %s"},
         {"train %s has stopped before cars %s: %d m to them", "поезд %s остановился перед вагонами %s: до них %d м"},
         {"train %s has stopped before train %s: %d m to it", "поезд %s остановился перед поездом %s: до него %d м"},
         {"An order to the driver", "Приказ машинисту"},

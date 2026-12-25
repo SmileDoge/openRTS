@@ -107,8 +107,22 @@ namespace openrts::signalling {
 // the direction stands 5 minutes or until a train has gone over the track,
 // his refusal 5 minutes (rules 11 to 13: a minute); on a track both ways run
 // on, the train that has waited longer goes first once it is free.
+// Rules 15 (2026-12-25), the simulator's shunting moves: one that stands
+// right behind the shunting signal facing back (rules 7) runs on for the
+// shunting move coming in after it, as far as that one needs to stand behind
+// the signal too and the section has room (rules 7 to 14: it stayed, and the
+// second stood across the signal); and a driver's order («Проехать N ваг. и
+// встать») runs it on past that place, to the way's own end (rules 7 to 14:
+// the order stood and nothing moved).
+// Rules 15 too, the interlocking: a route a train has used is hostile to a
+// route onto the same track from the other end while it holds that track;
+// the track taken out of it by the artificial release, it no longer is,
+// whatever of its throat is still locked (rules 1 to 14: for as long as one
+// section of it was). And the artificial release of a section no train has
+// come to yet closes the route's signal at once (rules 1 to 14: it stayed
+// open over an unlocked section).
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 14;
+inline constexpr int rules_version = 15;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

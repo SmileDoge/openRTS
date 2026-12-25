@@ -213,7 +213,16 @@ Both files have two numbers.
   automation's request 5 minutes (under rules 11 to 13 it asked again a
   minute later); on a track both ways run on (a whole line's single
   track) the train that has waited longer goes first once the track is
-  free.
+  free; 15 (2026-12-25) — a shunting move that stands right behind the
+  signal facing back runs on for the shunting move coming in after it, as
+  far as that one needs to stand behind the signal too, where under rules
+  7 to 14 it stayed and the second stood across the signal; and an
+  `order` runs a move past that place, to the way's own end, where under
+  rules 7 to 14 the order stood and nothing moved. In the interlocking,
+  with the same number: a route a train has used, its track taken out of
+  it by the artificial release, is no longer hostile to a route onto that
+  track from the other end, where under rules 1 to 14 it was while any
+  section of it was left locked.
 
 ## Recordings as tests
 
@@ -391,6 +400,21 @@ The other recordings the program writes (01, 02, 03, 05, 06) were not
 written again: their scripts make files that differ from the ones kept
 (03 one input less, 06 another end) by changes older than these rules,
 so they stay as they were made and were only blessed.
+
+### Rules 15 and these recordings
+
+Rules 15 change the trainer's shunting moves: one with another
+coming in after it behind the same signal, and one given an order past
+its place there. No recording here has either: each has at most one
+shunting unit, М5, and none has an `order`. They change the hostile
+routes too, once a receiving track is released artificially: the one
+artificial release of the set, in `03-invitation.json5`, is of a section
+of the throat, 9СП. Nor is there one under an open signal, which rules 15
+close at once. So they end in their states
+of rules 14, hash for hash, and were not written again: the seven of the
+program keep `rules: 14`, the testers' hour its 11. The rule's own checks
+are `test_room_behind` and `test_released_route` in
+`tests/signalling_test.cpp`.
 
 ## Pictures of a moment
 

@@ -593,10 +593,15 @@ occupied → `cancel_train_s` / `cancel_shunting_s`; **interrupted** if the
 section beyond the signal becomes occupied (the train passed the signal);
 across districts, each district's part by its own controller.
 **Artificial release** of sections: prepared, then executed as a group,
-timed as a cancel, interrupted by opening a signal over them. On the
-console (the dispatcher, 2026-12-14): a cancelled route's band stays until
+timed as a cancel. A signal is open only while every section of its route
+ahead of the train is locked by it: one open over them closes as the
+release begins, with a line in the protocol, and does not open again
+without them (rules 15; before, it stayed open over an unlocked section).
+On the console (the dispatcher, 2026-12-14): a cancelled route's band stays until
 its time delay ends, its signal closed at once; the sections of an
-artificial release flash until they are released.
+artificial release flash until they are released. A route that a train has
+used and whose track is released so is no longer hostile to a route onto
+that track from the other end (rules 15, below).
 
 ### Occupancy
 
@@ -4578,7 +4583,10 @@ and the login are what remains of this stage.
     и встать» — the train runs so many cars' lengths the way it faces (its
     own cars' length, 14 m for a locomotive alone), as far as the signals
     and what stands on its way let it, and then stands held («задержан
-    тренажёром»; «Отпустить» or a new order moves it on); the list shows
+    тренажёром»; «Отпустить» or a new order moves it on). It runs past the
+    place it would stand at by itself behind a signal (rules 7) too, under
+    rules 15; with nowhere to run at all the order waits, and the protocol
+    says so («поезду М51 пока некуда ехать: приказ ждёт»). The list shows
     «приказ: ещё 42 м», the button «Приказ: отменить (осталось 42 м)»
     calls it off. That is «осадить на пять вагонов»: turn the train round,
     set its route, give the order. The protocol carries the reports a ДСП
@@ -4690,6 +4698,37 @@ and the login are what remains of this stage.
   train at once, as before. `openrts_signalling_replay --train <number
   or id>` prints where a train's head and tail are each time it stops,
   starts or turns round: the tool this was found with.
+- **The second move behind the same signal** (rules 15, 2026-12-25;
+  `signalling/sim/simulator.cpp`, `room_behind`). The testers
+  (Краснодар-1, М3) sent a shunting engine behind М3 and a second one
+  after it. The first stood right behind the signal (rules 7), its tail
+  3 m past the joint of a section 200 m long; the second stood 10 m
+  before it, on the throat's section, its route still locked and no way
+  back by М3. «Проехать 3 ваг. и встать» did not move the first one on
+  either: the place behind the signal was as hard a stop to it as a
+  closed signal, the order stood in the list («приказ: ещё 42 м») and
+  nothing moved. Now the place of rules 7 is where a move stands with no
+  word to its driver and nobody after it:
+  - as soon as a shunting route is open for another move onto that
+    section, the one that stands there runs on by that move's length and
+    10 m more, no farther than the section lets it (2 m before its far
+    joint, 15 m before a closed signal, 10 m before a dead end); the
+    protocol says «поезд ТЭМ2-7014 проезжает дальше, чтобы за ним встал
+    ТЭМ2-6061». With a third one coming both move up. The moves coming in
+    are found along the track from its tail, over the joints they may
+    pass now; one held («Стоять»), turned round or run by the train
+    signals makes no room, and nobody makes room for one that is turned
+    round or runs by the train signals;
+  - a driver's order runs past that place to the way's own end: the
+    joint, the closed signal, the dead end, the cars or the train before
+    it.
+  Alone and with no order a move stands right behind the signal as
+  before. In a section too short for both the second stands with its tail
+  in the throat, as a move longer than the section does.
+  `openrts.signalling` (`test_room_behind`): two units behind М3, the
+  second whole behind it and brought back by М3; a held first one; an
+  order to a locomotive alone and to one with cars; an order with nowhere
+  to run.
 - **The aspects follow РУ-56-2018** (rules 7, 2026-12-19;
   `signalling/src/world.cpp`, `World::Impl::aspect`). The interlocking's
   aspects were compared with «Руководящие указания по применению
@@ -4941,6 +4980,32 @@ and the login are what remains of this stage.
   the tests' six recordings two set such routes, and their ends differ
   by the sections' change counters alone (rules 9); under rules 10 all
   six end as under rules 9.
+- **A route taken apart is no longer hostile** (rules 15, 2026-12-25;
+  `World::Impl::check`, `let_track_go` in `signalling/src/commands.cpp`).
+  The testers (Краснодар-1 on Kuban): a freight train of 1 500 m, 2501,
+  was received Н → IАП and stood with its tail in the throat, so its
+  route was not released behind it, and the shunting route ЧМ3АП → IАП
+  onto the same track from the other end was refused, «враждебный маршрут
+  Н → IАП». That is right and stays so. Then they took the route apart by
+  the artificial release, eight sections of the nine, the track among
+  them; К1607, a piece of track between 21СП and 29СП, was left locked,
+  and under a train a section is red whether it is locked or not. The
+  shunting route was refused with the same words: a route onto the same
+  track from the other end was hostile for as long as anything of it was
+  left. Now a route that a train has used is hostile while it holds the
+  track it leads onto. That track released, what is left of the route
+  holds its own sections only (nothing is set over them, and it ends when
+  its train leaves them), and the shunting route onto the occupied track
+  is set, locks the track and opens its signal as onto any occupied one.
+  Hostile as before are:
+  - a route whose track is still locked in it, whatever of its throat is
+    released;
+  - a route no train has come by yet, its track released or not: its
+    signal may be open, or be opened again. It is cancelled, and so is an
+    invitation's route, with a train on it too;
+  - a shunting move let out past an entry signal, until it is back.
+  `openrts.signalling` (`test_released_route`): a train of 1 500 m on
+  track I of Берёзово, its tail on 1СП, and the shunting route М2 → IП.
 - **An exit signal's invitation only onto a double-track stretch with
   an automatic block** (rules 8, 2026-12-19; РУ-56-2018, 9.2, p. 11;
   `World::Impl::invitation_out`). An exit signal has an invitation

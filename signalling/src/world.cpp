@@ -519,6 +519,26 @@ bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
         why = Reason{ReasonCode::switch_no_control, ref(w.sw), {}, -1, false};
         return false;
     }
+    // The whole way before the train is locked by this route: a section the artificial release has taken out
+    // of it, or is taking out, closes the signal (rules 15). Behind a shunting move the sections go by themselves.
+    bool passed = r.kind == RouteKind::shunting;
+    for (std::size_t k = 0; k < r.sections.size() && k < inst.progress.size(); ++k) {
+        const auto sec = r.sections[k];
+        if (inst.progress[k] == 2) {
+            if (passed) continue;
+            why = Reason{ReasonCode::not_locked, ref(sec), {}, -1, false};
+            return false;
+        }
+        passed = false;
+        if (st.sections[ix(sec)].release_at == 0) continue;
+        why = Reason{ReasonCode::release_running, ref(sec), {}, -1, false};
+        return false;
+    }
+    if (r.locks_destination())
+        if (const auto& track = st.sections[ix(r.destination)]; track.locked_by == inst.id && track.release_at != 0) {
+            why = Reason{ReasonCode::release_running, ref(r.destination), {}, -1, false};
+            return false;
+        }
     const bool in_use = !inst.progress.empty() && inst.progress[0] != 0;
     if (r.kind == RouteKind::train) {
         for (const auto sec : r.sections)

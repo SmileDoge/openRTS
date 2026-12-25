@@ -40,6 +40,18 @@ std::string names(const std::vector<SectionId>& sections, const Infrastructure& 
     return text;
 }
 
+// Asked of a route that does not hold the lock of the track it leads onto: has it let that track go for
+// good? It locked the track when it was set, and a train has used it since, so its signal is closed and is
+// not opened again (Reopen): the track was taken out of it by the artificial release. What is left of such
+// a route holds its own sections and nothing more (rules 15; the testers, 2026-12-24: a shunting route onto
+// the track was refused for as long as any section of the old one was left locked). A route no train has
+// come by may still bring one onto the track, a way out past an entry signal never locks the track the move
+// comes back to: these stay hostile.
+bool let_track_go(const Route& r, const RouteInstance& inst) {
+    if (inst.phase != Phase::closed_by_train || r.beyond_entry || !(r.track_end || r.locks_destination())) return false;
+    return inst.beyond_entered || std::any_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p == 2; });
+}
+
 } // namespace
 
 bool responsible(const CommandBody& body) {
@@ -224,7 +236,8 @@ void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, s
         for (const auto& other : st.routes) {
             if (other.id == self || other.phase == Phase::waiting) continue;
             const auto& o = in.at(other.route);
-            if (o.destination == r.destination && o.dir != r.dir && st.sections[ix(r.destination)].locked_by != other.id)
+            if (o.destination == r.destination && o.dir != r.dir && st.sections[ix(r.destination)].locked_by != other.id &&
+                !let_track_go(o, other))
                 reasons.push_back(reason(ReasonCode::conflicting_route, ref(other.route), {}, true));
         }
     }
