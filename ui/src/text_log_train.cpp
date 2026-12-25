@@ -221,6 +221,7 @@ constexpr TextPair texts[] = {
     {"activity: sound object %zu (%s): no car %s", "сценарий: звуковой объект %zu (%s): нет вагона %s"},
     {"activity: %s: consist %s: %s", "сценарий: %s: состав %s: %s"},
     {"activity: %s (%s): no track at its place", "сценарий: %s (%s): на его месте нет пути"},
+    {"activity: %s (%s): the scenario gives it no place", "сценарий: %s (%s): в сценарии не указано его место"},
     {"activity: %s: no path %s", "сценарий: %s: нет маршрута %s"},
     {"activity: %s: SERIAL starts as SINGLE", "сценарий: %s: SERIAL запускается как SINGLE"},
     {"activity: block point %u %d is not on the path of %s", "сценарий: блок-точка %u %d не на маршруте %s"},

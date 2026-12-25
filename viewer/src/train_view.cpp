@@ -7071,9 +7071,18 @@ std::string TrainView::start_activity(const formats::Activity& activity, const c
             }
             add(service, *train, Role::driven, rear);
         } else if (service.type == formats::ActivityServiceType::standing) {
+            // At its own points or the service's; else at the start of the
+            // service's path (activity.pdf 5: a service has the one or the other).
+            const auto* path = service.path.empty() ? nullptr : find_activity_path(service.path);
             for (const auto& train : service.trains) {
-                add(service, train, Role::standing,
-                    train.start && train.heading ? placement_rear(to_route(*train.start), to_route(*train.heading)) : std::nullopt);
+                const bool points = train.start && train.heading;
+                if (!points && !path) {
+                    if (!train.consist.empty())
+                        std::cout << trf("activity: %s (%s): the scenario gives it no place", service.name.c_str(), train.consist.c_str()) << '\n';
+                    ++unplaced;
+                    continue;
+                }
+                add(service, train, Role::standing, points ? placement_rear(to_route(*train.start), to_route(*train.heading)) : path_rear(*path));
             }
         } else if (service.type == formats::ActivityServiceType::traffic) {
             // ServiceStarts NONE: started by hand or by the events (not run

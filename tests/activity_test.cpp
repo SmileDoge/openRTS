@@ -100,6 +100,13 @@ NumPasses: 1 ) Enabled ( 1 ) ReleaseOnTime ( 09:50:00 ) )
 			BlockPoint ( ID ( 2 ) Enabled ( 1 ) Location ( 1 2 3 4 5 ) NumPassed ( 1 ) ReleaseOnReach ( -2 1 ) ReleaseOnApproach ( 3 -1 ) ReleaseManual ( 1 ) SuppressErrors ( ) )
 		)
 	)
+	Service ( ID ( 5 ) Name ( "Placed whole" ) Type ( STATIC )
+		ServicePlacement ( PointStart ( -4736 15189 908.5129 120.0970 -300.6658 ) PointHeading ( -4736 15189 923.3712 120.0970 -206.8349 ) )
+		ServiceTrains ( 2
+			Train ( ID ( 1 ) Consist ( A 1 ) )
+			Train ( ID ( 2 ) Consist ( B 1 ) TrainPlacement ( PointStart ( -4496 14566 1 2 3 ) PointHeading ( -4496 14566 4 5 6 ) ) )
+		)
+	)
 )
 )";
 
@@ -122,7 +129,7 @@ int main(int argc, char* argv[]) {
         check(!a.player_train && a.player_position && a.player_position->tile_x == -4495 && a.player_position->tile_z == 14567
                   && std::abs(a.player_position->x + 828.0731) < 1e-3,
               "the player starts on foot at the header's place");
-        check(a.services.size() == 4, "four services");
+        check(a.services.size() == 5, "five services");
         const auto* player = a.player_service();
         check(player && player->id == 1 && player->path == "Shunt", "the player's service: the PLAYER one with a start time");
         check(player && player->trains.size() == 1 && player->trains.front().consist == "My loco"
@@ -148,6 +155,17 @@ int main(int argc, char* argv[]) {
         check(standing && standing->trains[0].start && standing->trains[0].heading && standing->trains[0].heading->tile_z == 14567
                   && !standing->trains[1].start,
               "its trains' placements");
+        // ServicePlacement: the place of its trains that have none of their own.
+        if (const auto* placed = a.service(5); placed && placed->trains.size() == 2) {
+            const auto& own = placed->trains[1];
+            const auto& given = placed->trains[0];
+            check(given.start && given.heading && given.start->tile_x == -4736 && std::abs(given.start->x - 908.5129f) < 1e-3f
+                      && std::abs(given.heading->z + 206.8349f) < 1e-3f,
+                  "a service placed whole: its train stands there");
+            check(own.start && own.start->tile_x == -4496 && own.heading && own.heading->x == 4.0f, "and one with points of its own at those");
+        } else {
+            check(false, "the service placed whole has its two trains");
+        }
         check(a.service(4) && a.service(4)->type == ActivityServiceType::traffic, "the TRAFFIC service");
         // TrainSchedule (RTS 0x4751E4), the timetable's tolerance and doors.
         if (const auto* later = a.service(3); later && later->trains.size() == 1) {

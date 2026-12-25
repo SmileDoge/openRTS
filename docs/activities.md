@@ -42,7 +42,9 @@ enabled, `Permanent`, conditions and outcomes, kept as written).
   (the last car's rear there; RTS UNKNOWN) or its `TrainPlacement`; every
   `STATIC` service's trains, the last car's rear at `PointStart`, the train
   towards `PointHeading` (activity.pdf: "a point setting the train's
-  direction"). Each train and each car keeps its scenario ID (the service
+  direction"); a service placed whole (`ServicePlacement`) gives its two
+  points to its trains without a `TrainPlacement`, one with a `Path` and no
+  points puts them at the path's start. Each train and each car keeps its scenario ID (the service
   and train it started in; a car's ID adds its consist UiD), as RTS's
   14-character wagon IDs `ssss-tttt-nnnn` name them. A train whose stock is
   missing is left out (the log names the car).
