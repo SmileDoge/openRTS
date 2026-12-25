@@ -1,6 +1,7 @@
 #include "asset_tiles.hpp"
 
 #include <openrts/assets/model_import.hpp>
+#include <openrts/project/materials.hpp>
 #include <openrts/scene/prefab.hpp>
 #include <openrts/ui/look.hpp>
 
@@ -66,8 +67,10 @@ std::string kind_letters(const std::string_view name) {
     return out;
 }
 
-// Its picture has a ground of its own (a prefab's is of its models).
-bool is_model(const std::string& path) { return assets::model_file(path) != assets::ModelFile::none || scene::prefab_file(path); }
+// Its picture has a ground of its own (a prefab's is of its models, a material's its ball).
+bool is_model(const std::string& path) {
+    return assets::model_file(path) != assets::ModelFile::none || scene::prefab_file(path) || project::material_file(path);
+}
 
 // A file with no picture: a sheet with a turned corner, its kind on it.
 // Quiet: the pictures beside it are what one looks at.

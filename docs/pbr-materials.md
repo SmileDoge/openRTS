@@ -19,6 +19,7 @@ without touching the content (PBR stage 4, 2026-11-17).
 | `body.material.json5` beside `body.ace` | every model drawing that texture | `openrts-material/1` |
 | `MATERIALS/body.material.json5`, `MATERIALS/<train>/body.material.json5` | every `body.ace` wherever it lies; below a folder, only in the train folders whose name holds it (`#`: any characters) | `openrts-material/1` |
 | `loco.s.material.json5` beside `loco.s` | some parts of that shape | `openrts-shape-material/1` |
+| `Materials/steel.material.json5` in a project of the map editor (any folder) | the parts of the project's models it is laid on (below, "A shared material") | `openrts-material/1` |
 
 A texture's file comes first (one texture is often drawn by dozens of
 models through alias folders: written once). A shape's file is for the
@@ -104,7 +105,7 @@ map with no factor anywhere takes 1; without a map nothing glows.
 | `specular` | 0..1 | the share of a dielectric's reflection (KHR_materials_specular) |
 | `reflectance` | 0..1 | a dielectric's F0 (0.04: IOR 1.5) |
 | `base_color_factor` | [r, g, b] or [r, g, b, a], 0..1 | times the texture, linear |
-| `base_color` | a file | instead of the shape's texture (a repainted colour) |
+| `base_color` | a file, or `null` | instead of the shape's texture (a repainted colour); `null`, only in a project's shared material: no picture, `base_color_factor` alone |
 | `orm` | a file | packed occlusion, roughness, metallic |
 | `layout` | `"orm"`, `"mrao"`, `"hdrp_mask"` | the packed map's channels (below) |
 | `ao_map`, `roughness_map`, `metallic_map` | a file each | one map each (its red), over orm's channel |
@@ -322,6 +323,33 @@ the name when no other part has it (74 % of the installation's shapes name
 every part, but only 54 % uniquely), else the image and the node, else the
 index with the image. `openrts-shape export` writes each part's steadiest
 `match` into the glTF; the inspector picks it the same way.
+
+### A shared material (2026-12-25)
+
+In a project of the map editor an entry can name a material's own file
+instead of saying its fields, and many models can name the same one:
+
+```json5
+// Content/Models/wagon/wagon.glb.material.json5
+{
+  format: "openrts-shape-material/1",
+  primitives: [
+    { match: { name: "Frame" }, material: "../../Materials/steel.material.json5" },
+    // the fields beside it go over it
+    { match: { name: "Buffers" }, material: "../../Materials/steel.material.json5", roughness: 0.2 },
+  ],
+}
+```
+
+- The path is from the model's folder.
+- It stands for the part's material whole: the roughness, the colour and
+  the maps the model itself brought (a glTF's, an FBX's) are not under it.
+  Without `base_color` the part keeps its own picture.
+- The build writes it out into the built model's file: in a built route
+  there is no `material` field, and the game does not read one (in a mod's
+  or a route's file it is a warning, the entry's other fields apply).
+- Made and laid on in the editor's window "Materials" (docs/editor.md 3.1,
+  "Materials of their own").
 
 ## Making a material, step by step
 

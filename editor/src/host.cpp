@@ -8,6 +8,7 @@
 #include "play_start.hpp"
 #include "consist_window.hpp"
 #include "fill_tools.hpp"
+#include "material_window.hpp"
 #include "terrain_tools.hpp"
 #include "track_ground_tools.hpp"
 #include "track_object_tools.hpp"
@@ -347,6 +348,8 @@ struct Host::Impl {
     OverlayTools overlays;
     // The consist editor (docs/consist-editor.md): its steps on the objects' undo.
     ConsistWindow consist;
+    // The shared materials (3.1): their steps on the objects' undo.
+    MaterialWindow materials;
     bool build_after_save = false; // Ctrl+S during a build: built again after it
     bool model_tab_seen = false;   // the viewer's Model window docked beside the Inspector
 
@@ -808,9 +811,10 @@ struct Host::Impl {
                            "log (the Log, its kinds' ticks), assets (opened if closed), hierarchy, inspector, overlays (the map "
                            "overlays' window, opened if closed), track (the Track window, opened if closed), problems (the "
                            "track's Problems list, opened if closed), track_map (the Track map, opened if closed), fill (the Fill "
-                           "tool's window, opened if closed), make_prefab (\"Make a prefab\" of the chosen objects: the person names it).",
+                           "tool's window, opened if closed), make_prefab (\"Make a prefab\" of the chosen objects: the person names it), "
+                           "materials (the project's shared materials, opened if closed).",
             .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector", "overlays", "track", "problems", "track_map", "consist", "fill",
-                                                                   "make_prefab"},
+                                                                   "make_prefab", "materials"},
                                                                   "Which window.")}},
                                           {"window"}),
             .changes = false,
@@ -829,7 +833,8 @@ struct Host::Impl {
                     else if (name == "consist") wanted_window = "###editor_consist", consist.open_window();
                     else if (name == "fill") wanted_window = "###editor_fill", fill.open_window();
                     else if (name == "make_prefab") objects.ask_prefab();
-                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map, consist, fill or make_prefab", true));
+                    else if (name == "materials") wanted_window = "###editor_materials", materials.open_window();
+                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map, consist, fill, make_prefab or materials", true));
                     reply(mcp::text_result("window: " + name + " (in front with the next frame)"));
                 },
         });
@@ -1031,6 +1036,7 @@ struct Host::Impl {
         track_ground.add_tools(*endpoint);
         overlays.add_tools(*endpoint);
         consist.add_tools(*endpoint);
+        materials.add_tools(*endpoint);
         endpoint->add_resource({
             .uri = "openrts://editor/state",
             .name = "Editor state",
@@ -1283,6 +1289,7 @@ struct Host::Impl {
         ImGui::DockBuilderDockWindow("###inspector_properties", right);
         ImGui::DockBuilderDockWindow("###inspector_model", right);
         ImGui::DockBuilderDockWindow("###viewer", right);
+        ImGui::DockBuilderDockWindow("###editor_materials", right);
         ImGui::DockBuilderDockWindow("###console", bottom);
         ImGui::DockBuilderDockWindow(assets_window, bottom);
         ImGui::DockBuilderDockWindow(mcp_window, bottom);
@@ -1376,6 +1383,7 @@ struct Host::Impl {
             if (ImGui::MenuItem(tr("The game over the whole window"), "Shift+Space", maximized)) maximized = !maximized;
             ImGui::Separator();
             ImGui::MenuItem(tr("Assets"), nullptr, &assets_open);
+            if (ImGui::MenuItem(tr("Materials"), nullptr, materials.window_open())) wanted_window = "###editor_materials", materials.open_window();
             ImGui::MenuItem(tr("MCP server"), nullptr, &mcp_open);
             if (ImGui::MenuItem(tr("Consist"), nullptr, consist.window_open())) wanted_window = "###editor_consist", consist.open_window();
             ImGui::Separator();
@@ -1986,6 +1994,7 @@ struct Host::Impl {
         ui::set_game_view({.pos = at, .size = size}, ImGui::GetWindowDrawList());
         // The live world's objects: the button the last item (a drop from the Assets).
         if (which == Tab::edit) {
+            materials.draw_in_picture(at, size);
             // The consist on the track first: a click on its car is not the objects'.
             consist.draw_in_picture(at, size, game_hovered, tool == Tool::select);
             objects.draw_in_picture(at, size, game_hovered && !consist.has_mouse());
@@ -2544,6 +2553,10 @@ void Host::begin_frame(const FrameState& state) {
                          .tab = impl.tab,
                          .tool = impl.tool,
                          .snap = &impl.snap});
+    impl.materials.update({.frame = &impl.frame,
+                           .bridge = &impl.bridge,
+                           .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                           .world = &impl.objects.world()});
     impl.terrain.update({.frame = &impl.frame,
                          .bridge = &impl.bridge,
                          .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -2709,6 +2722,12 @@ void Host::end_frame(const core::Vfs* vfs) {
         impl.place_consist();
         impl.consist.draw_window();
     }
+    // The Materials window beside the Inspector the first time it shows.
+    if (impl.materials.take_shown()) impl.wanted_window = "###editor_materials";
+    if (impl.materials.window_open() && !ImGui::FindWindowByName("###editor_materials") && !ImGui::FindWindowSettingsByID(ImHashStr("###editor_materials")))
+        if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockId)
+            ImGui::DockBuilderDockWindow("###editor_materials", inspector->DockId);
+    impl.materials.draw_window();
     // The viewer's Model window (lamps, materials) beside the Inspector, the
     // first time it shows.
     if (impl.objects.active() && !ImGui::FindWindowByName("###inspector_model") && !ImGui::FindWindowSettingsByID(ImHashStr("###inspector_model")))
@@ -2729,6 +2748,7 @@ void Host::end_frame(const core::Vfs* vfs) {
             self->consist.open_from_game(path);
             self->wanted_window = "###editor_consist";
         };
+        impl.assets.open_material = [&impl](const std::string& source) { impl.materials.open_material(source); };
         impl.assets.links = impl.links.links();
         impl.assets.moved_outside = impl.moves.offers().size();
         impl.assets.links_wanted = false;

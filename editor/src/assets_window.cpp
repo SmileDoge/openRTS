@@ -1,8 +1,11 @@
 #include "assets_window.hpp"
+
 #include "consist_window.hpp"
+#include "material_library.hpp"
 #include "project_work.hpp"
 
 #include <openrts/assets/model_import.hpp>
+#include <openrts/project/materials.hpp>
 #include <openrts/scene/prefab.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
@@ -123,6 +126,20 @@ void model_drag_source(std::string path) {
 // The row just drawn, a prefab's: opened by a double click.
 void prefab_row(const AssetsBrowser& browser, const std::string& source) {
     if (browser.open_prefab && scene::prefab_file(source) && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) browser.open_prefab(source);
+}
+
+// A shared material of the project (docs/editor.md 3.1, "Materials of their
+// own"): opened by a double click, dragged onto a model in the Edit picture.
+bool shared_material(const std::string& source) { return project::material_file(source) && project::material_model(source).empty(); }
+void material_row(AssetsBrowser& browser, std::string source) {
+    std::replace(source.begin(), source.end(), '\\', '/');
+    if (!shared_material(source)) return;
+    if (browser.open_material && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) browser.open_material(source);
+    if (!ImGui::BeginDragDropSource()) return;
+    ImGui::SetDragDropPayload(material_payload, source.data(), source.size());
+    ImGui::TextUnformatted(source.substr(source.rfind('/') + 1).c_str());
+    ImGui::TextDisabled("%s", tr("Drag it onto a model"));
+    ImGui::EndDragDropSource();
 }
 
 // The list, a splitter, the chosen file's picture and name at the window's
@@ -580,8 +597,10 @@ void draw_project_sources(AssetsBrowser& browser, ProjectWork& work, const core:
     };
     const auto source_menu = [&](const std::string& source) {
         model_drag_source(source);
+        material_row(browser, source);
         if (!ImGui::BeginPopupContextItem()) return;
         if (scene::prefab_file(source) && ImGui::MenuItem(tr("Open the prefab")) && browser.open_prefab) browser.open_prefab(source);
+        if (browser.open_material && shared_material(source) && ImGui::MenuItem(tr("Open the material"))) browser.open_material(source);
         if (ImGui::MenuItem(tr("Rename or move..."), "F2") && browser.move) browser.move(source, false);
         if (ImGui::MenuItem(tr("Import again"), nullptr, false, !work.building())) work.build({{project::Root::content, source}}, true);
         if (ImGui::MenuItem(tr("Show in Explorer"))) show_in_explorer(content / std::filesystem::path(std::u8string(source.begin(), source.end())));

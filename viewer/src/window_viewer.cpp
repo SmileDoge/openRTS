@@ -6239,6 +6239,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 .preview_note = !tone || !panel.experimental_supported
                                     ? std::string(tr("The material views need the new renderer, and it does not run on OpenGL: choose Vulkan or DirectX 12 (Graphics API) and restart."))
                                     : std::string{},
+                .rts_shading = renderer.shading_path() != renderer::ShadingPath::experimental,
                 .edit_camera = edit_camera_seen,
                 .route_content = loading.done ? scene.editor_route_content() : nullptr,
                 .track = !loading.done || scene.editor_has_track(),

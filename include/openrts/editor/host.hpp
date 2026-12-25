@@ -181,6 +181,7 @@ struct FrameState {
     std::string selection;     // what the inspector has chosen ("" nothing)
     std::string session_note;  // what Play starts
     std::string preview_note;  // why the preview modes do nothing now ("" they work)
+    bool rts_shading = false;  // RTS's own lighting draws: of a material only its colour shows
     EditCamera edit_camera;
     // The route the game shows (null: none yet): the live world works on it
     // when it is the open project's built route.

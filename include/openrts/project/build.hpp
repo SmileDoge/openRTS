@@ -7,6 +7,9 @@
 //   .gltf .glb .obj .fbx   -> <file>.orc, a model, the images it carries
 //                             beside it (assets/model_import.hpp)
 //   .ace .png .bmp .tga    -> <file>.orc, a texture
+//   <model>.material.json5 -> itself, the shared materials it names written
+//                             out in it (project/materials.hpp); a shared
+//                             one: itself, and its colour's picture
 //   <file>.import.json5    -> read as <file>'s import settings, not carried
 //   anything else          -> carried over as it is
 // Scenes/**/*.scene.json5, Terrain/<x>_<z>.terrain.json5 (its images
@@ -58,7 +61,9 @@
 namespace openrts::project {
 
 // The rules' versions (part of every key: a new one builds its outputs again).
-inline constexpr std::uint32_t model_rule_version = 2; // 2: what an importer looked at in the key
+// 2: what an importer looked at in the key; 3: a part's shared material
+// instead of the model's own.
+inline constexpr std::uint32_t model_rule_version = 3;
 inline constexpr std::uint32_t texture_rule_version = 1;
 inline constexpr std::uint32_t copy_rule_version = 1;
 // 2: the editor's own components (EditorState) left out.
@@ -78,7 +83,8 @@ inline constexpr std::uint32_t manifest_version = 1;
 // scatter: Scatter/<x>_<z>.scatter.json5, built into the route's Scatter/
 // (assets/scatter.hpp).
 // prefab: Content's *.prefab.json5: read through, nothing written.
-enum class Rule : std::uint8_t { model, texture, copy, settings, scene, terrain, scatter, prefab };
+// material: *.material.json5 (project/materials.hpp).
+enum class Rule : std::uint8_t { model, texture, copy, settings, scene, terrain, scatter, prefab, material };
 // The images a terrain tile's source reads beside it, by their suffix after
 // "<x>_<z>".
 inline constexpr const char* terrain_image_suffixes[] = {".height.png", ".splat0.png", ".splat1.png", ".holes.png", ".water.png"};

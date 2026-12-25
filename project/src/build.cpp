@@ -28,9 +28,11 @@
 #include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/core/zip_archive.hpp>
+#include <openrts/formats/material.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/shape_description.hpp>
 #include <openrts/formats/shape_file.hpp>
+#include <openrts/project/materials.hpp>
 #include <openrts/track/components.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -421,6 +423,7 @@ Rule rule_for(const fs::path& file) {
     if (scene::prefab_file(name)) return Rule::prefab;
     if (ends_with(name, ".terrain.json5")) return Rule::terrain;
     if (ends_with(name, ".scatter.json5")) return Rule::scatter;
+    if (material_file(name)) return Rule::material;
     const auto extension = lower(utf8(file.extension()));
     if (assets::model_file(name) != assets::ModelFile::none) return Rule::model;
     if (extension == ".ace" || extension == ".png" || extension == ".bmp" || extension == ".tga" || extension == ".jpg" || extension == ".jpeg")
@@ -803,7 +806,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     if (!track_unread.empty() && track_inputs && track_inputs->ok()) track_inputs->error = track_unread;
     // A file of Content where the project's own scene, ground or planting is built:
     // the project's is.
-    const auto output_name_of = [](const Job& job) { return job.rule == Rule::copy ? route_name(job.source) : route_name(job.source) + ".orc"; };
+    const auto output_name_of = [](const Job& job) { return job.rule == Rule::copy || job.rule == Rule::material ? route_name(job.source) : route_name(job.source) + ".orc"; };
     std::map<std::string, const Source*> own_outputs;
     for (const auto& job : jobs)
         if (job.source.root != Root::content) own_outputs.emplace(core::fold_case(output_name_of(job)), &job.source);
@@ -862,8 +865,9 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 if (touched({job.source.root, stem + suffix})) return true;
         }
         // A file a model's importer looked for, or a place where it would
-        // find an image before the one it has.
-        const auto old = job.rule == Rule::model ? db.entries.find(shown_name(job.source)) : db.entries.end();
+        // find an image before the one it has; a shared material a model's
+        // material file names.
+        const auto old = job.rule == Rule::model || job.rule == Rule::material ? db.entries.find(shown_name(job.source)) : db.entries.end();
         if (old == db.entries.end()) return false;
         const auto folder = folder_of(job.source.path);
         bool hit = false;
@@ -942,6 +946,8 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             if (!fs::exists(description, ec)) description = fs::path(job.file).replace_extension(".SD");
             if (const auto sd = fs::exists(description, ec) ? read_file(description) : std::nullopt) key.add(core::hash128(*sd));
             else description.clear();
+        } else if (job.rule == Rule::material) {
+            key.add(std::uint64_t{material_rule_version});
         } else if (job.rule == Rule::texture) {
             key.add(std::uint64_t{texture_rule_version})
                 .add(std::uint64_t{assets::ace_importer_version})
@@ -1003,14 +1009,20 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             }
             return whole.digest();
         };
+        // The bytes of a file beside it that count: of the model's own material
+        // file only where shared materials lie.
+        const auto materials_name = imported_model ? formats::shape_material_name(utf8(job.file.filename())) : std::string();
+        const auto counted = [&](const std::string_view file, const std::string& contents) {
+            return imported_model && file == materials_name ? core::hash128(shared_parts(contents)) : core::hash128(contents);
+        };
         const auto known = db.entries.find(shown_name(job.source));
         r.key = own_key;
-        if (imported_model)
+        if (imported_model || job.rule == Rule::material)
             r.key = key_with(known != db.entries.end() ? known->second.beside : std::vector<Beside>{}, [&](const Beside& b) { return place_now(job.source.path, b); },
                              [&](const std::string& place) -> std::optional<core::Hash128> {
                                  const auto* file = beside_file(source_folder, place);
                                  const auto contents = file ? read_file(*file) : std::nullopt;
-                                 return contents ? std::optional(core::hash128(*contents)) : std::nullopt;
+                                 return contents ? std::optional(counted(place, *contents)) : std::nullopt;
                              });
         const auto output = report.output / from_utf8(output_name);
         if (!options.rebuild && known != db.entries.end() && known->second.key == r.key && known->second.error.empty()
@@ -1030,26 +1042,47 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         }
         std::string written;
         std::string extra_output; // a route scene's .trk, at the route's root
-        std::vector<std::string> more_outputs; // the images a model carries
+        std::vector<std::string> more_outputs; // the images a model carries, a material's colour
+        bool made = false;                     // a material file: not carried as it is
+        // A file beside it as it is read, and the key made of the bytes given,
+        // not of those there when all of it has been read: a file saved
+        // meanwhile is the next build's.
+        std::map<std::string, core::Hash128, std::less<>> given;
+        const auto read_beside = [&](const std::string_view file) -> std::optional<std::string> {
+            const auto* there = beside_file(source_folder, file);
+            auto contents = there ? read_file(*there) : std::nullopt;
+            if (contents) given.try_emplace(std::string(file), counted(file, *contents));
+            if (there && options.model_read) options.model_read(*there);
+            return contents;
+        };
+        const auto key_of_given = [&] {
+            return key_with(r.beside, [](const Beside& b) { return b.found ? b.file : std::string(); },
+                            [&](const std::string& place) -> std::optional<core::Hash128> {
+                                const auto it = given.find(place);
+                                return it != given.end() ? std::optional(it->second) : std::nullopt;
+                            });
+        };
         if (imported_model) {
             auto import_options = model_import_options(settings);
             import_options.exists = [&](const std::string_view file) { return beside_file(source_folder, file) != nullptr; };
-            // The bytes it was given, not those there when it has ended: a
-            // file saved meanwhile is the next build's.
-            std::map<std::string, core::Hash128, std::less<>> given;
-            auto imported = assets::import_model(model_kind, *bytes, utf8(job.file.filename()), [&](const std::string_view file) -> std::optional<std::string> {
-                const auto* there = beside_file(source_folder, file);
-                auto contents = there ? read_file(*there) : std::nullopt;
-                if (contents) given.try_emplace(std::string(file), core::hash128(*contents));
-                if (there && options.model_read) options.model_read(*there);
-                return contents;
-            }, import_options);
+            auto imported = assets::import_model(model_kind, *bytes, utf8(job.file.filename()), read_beside, import_options);
             for (const auto& file : imported.files) r.beside.push_back({.file = file.name, .written = file.written, .read = file.read, .found = file.found});
-            r.key = key_with(r.beside, [](const Beside& b) { return b.found ? b.file : std::string(); },
-                             [&](const std::string& place) -> std::optional<core::Hash128> {
-                                 const auto it = given.find(place);
-                                 return it != given.end() ? std::optional(it->second) : std::nullopt;
-                             });
+            // Its material file, and the shared materials that lie on its
+            // parts (only whether they are there: their numbers are not in
+            // the model).
+            const auto materials_text = read_beside(materials_name);
+            r.beside.push_back({.file = materials_name, .written = {}, .read = true, .found = materials_text.has_value()});
+            auto shared = formats::parse_shape_material(materials_text.value_or(std::string()), materials_name, true);
+            std::erase_if(shared.primitives, [&](const formats::ShapeMaterialEntry& entry) {
+                if (!entry.material) return true;
+                auto file = entry.material->path;
+                std::replace(file.begin(), file.end(), '\\', '/');
+                const bool there = beside_file(source_folder, file) != nullptr;
+                if (std::none_of(r.beside.begin(), r.beside.end(), [&](const Beside& b) { return b.file == file; }))
+                    r.beside.push_back({.file = file, .written = {}, .read = false, .found = there});
+                return !there;
+            });
+            r.key = key_of_given();
             if (!imported.ok()) {
                 r.state.state = SourceState::State::failed;
                 r.state.message = imported.model.error;
@@ -1075,6 +1108,13 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 more_outputs.push_back(image_output);
             }
             auto& model = imported.model;
+            // A shared material stands for the part's own, whole.
+            if (!shared.empty() && !model.material_patches.empty()) {
+                std::vector<std::string> unused;
+                for (const auto& chosen : formats::select_primitives(assets::material_signatures(model), shared, unused))
+                    for (const auto part : chosen)
+                        if (part < model.material_patches.size()) model.material_patches[part] = {};
+            }
             model.origin.source = in_route;
             model.origin.key = r.key;
             std::set<std::string> dependencies;
@@ -1275,6 +1315,36 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             auto container = assets::scatter_tile_container(tile);
             container.key = r.key;
             written = assets::write_container(container);
+        } else if (job.rule == Rule::material) {
+            if (!material_model(job.source.path).empty()) {
+                auto out = write_out_materials(*bytes, job.source.path, read_beside);
+                for (const auto& file : out.files) r.beside.push_back({.file = file.name, .written = {}, .read = true, .found = file.found});
+                r.key = key_of_given();
+                made = out.shared;
+                written = std::move(out.text);
+                r.state.message = out.error;
+                for (const auto& note : out.notes) r.state.message += (r.state.message.empty() ? "" : "; ") + note.english();
+                r.state.notes = std::move(out.notes);
+            } else {
+                // A shared one with no picture of its own: its colour's.
+                const auto own = formats::parse_material(*bytes, job.source.path, true);
+                r.key = key_of_given();
+                if (own.ok() && own.patch.base_color && own.patch.base_color->path.empty()) {
+                    auto texture = assets::import_image(colour_picture(own.patch), ".png");
+                    const auto picture = colour_picture_name(job.source.path);
+                    texture.origin.source = lower(picture);
+                    texture.origin.key = r.key;
+                    if (!write_file_atomically(report.output / from_utf8(picture + ".orc"), assets::write_container(assets::texture_container(texture)))) {
+                        r.state.state = SourceState::State::failed;
+                        r.state.message = picture + ".orc: cannot be written";
+                        return r;
+                    }
+                    more_outputs.push_back(picture + ".orc");
+                    made = true;
+                }
+                r.state.message = own.error;
+                written = *bytes;
+            }
         } else {
             written = *bytes;
         }
@@ -1283,7 +1353,7 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             r.state.message = utf8(output) + ": cannot be written";
             return r;
         }
-        r.state.state = job.rule == Rule::copy ? SourceState::State::carried : SourceState::State::built;
+        r.state.state = job.rule == Rule::copy || (job.rule == Rule::material && !made) ? SourceState::State::carried : SourceState::State::built;
         r.state.outputs = {output_name};
         if (!extra_output.empty()) r.state.outputs.push_back(extra_output);
         r.state.outputs.insert(r.state.outputs.end(), more_outputs.begin(), more_outputs.end());

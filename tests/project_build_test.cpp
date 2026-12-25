@@ -35,6 +35,7 @@
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
 #include <openrts/project/build.hpp>
+#include <openrts/project/materials.hpp>
 #include <openrts/project/project.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/track/build.hpp>
@@ -400,6 +401,119 @@ void imported_model_checks(const fs::path& work) {
     check(built(State::failed) && notes(assets::ImportText::not_obj) && fs::exists(out / "Models" / "wall" / "wall.obj.orc"), "a broken OBJ fails, says why, its last output kept");
     write(folder / "wall.obj", obj);
     check(built(State::built), "mended");
+}
+
+// Shared materials (project/materials.hpp): written out into the models'
+// own files with their maps found from there, instead of the model's own
+// ones; a changed one builds the models it lies on again, not their meshes.
+void shared_material_checks(const fs::path& work) {
+    std::string error;
+    auto p = *project::create_project(work / "shared", "Shared", "Test_shared", error);
+    const auto content = p.content();
+    write(content / "Models" / "wall" / "wall.obj", "mtllib wall.mtl\nv 0 0 0\nv 2 0 0\nv 2 1 0\nv 0 1 0\nusemtl Paint\nf 1 2 3\nusemtl Glass\nf 1 3 4\n");
+    write(content / "Models" / "wall" / "wall.mtl", "newmtl Paint\nKd 1 0 0\nNs 100\nnewmtl Glass\nKd 0 0 1\nNs 500\n");
+    write(content / "Materials" / "steel.material.json5",
+          "{ format: \"openrts-material/1\", base_color: null, base_color_factor: [0.5, 0.5, 0.5], metallic: 1, roughness: 0.3, normal: \"maps/scratches.png\" }");
+    write(content / "Models" / "wall" / "wall.obj.material.json5",
+          "{ format: \"openrts-shape-material/1\", primitives: [ { match: { name: \"Paint\" }, material: \"../../Materials/steel.material.json5\", roughness: 0.4 } ] }");
+    const auto out = work / "out" / "Test_shared";
+    project::BuildOptions options{.output = out, .jobs = 2, .version = "test"};
+    project::BuildReport r;
+    using State = project::SourceState::State;
+    const auto of = [](const std::string& source) { return project::Source{project::Root::content, source}; };
+    const auto state = [&](const std::string& source) {
+        const auto it = std::find_if(r.sources.begin(), r.sources.end(), [&](const auto& s) { return s.source == of(source); });
+        return it != r.sources.end() ? std::optional(it->state) : std::nullopt;
+    };
+    const auto build = [&] { r = project::build_project(p, options); };
+    const std::string model = "Models/wall/wall.obj", own = model + ".material.json5", steel = "Materials/steel.material.json5";
+    const auto entries = [&] { return formats::parse_shape_material(read(out / "Models" / "wall" / "wall.obj.material.json5"), "Models/wall/wall.obj.material.json5"); };
+    const auto patches = [&] {
+        std::string e;
+        const auto c = assets::read_container(read(out / "Models" / "wall" / "wall.obj.orc"), e);
+        const auto m = c ? assets::model_from_container(*c, e) : std::nullopt;
+        check(m.has_value() && m->materials.size() == 2, "the model built: " + e);
+        return m ? m->material_patches : std::vector<formats::MaterialPatch>{};
+    };
+    build();
+    check(r.failed == 0 && state(own) == State::built && state(steel) == State::built, "a model's file with a shared material, and the shared one, are built");
+    auto written = entries();
+    check(written.ok() && written.warnings.empty() && written.primitives.size() == 1 && !written.primitives[0].material, "the game reads it cleanly");
+    if (written.primitives.size() == 1) {
+        const auto& patch = written.primitives[0].patch;
+        check(patch.metallic == 1.0f && patch.roughness == 0.4f && patch.specular == 1.0f, "its numbers, the entry's own over them");
+        check(patch.normal && patch.normal->path == "../../Materials/maps/scratches.png", "its map found from the model's folder: " + (patch.normal ? patch.normal->path : ""));
+        check(patch.base_color && patch.base_color->path == "../../Materials/steel.material.png" && patch.base_color_factor == std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f},
+              "no picture: its colour's");
+    }
+    {
+        std::string e;
+        const auto c = assets::read_container(read(out / "Materials" / "steel.material.png.orc"), e);
+        const auto picture = c ? assets::texture_from_container(*c, e) : std::nullopt;
+        check(picture && !picture->image.pixels.empty() && picture->image.pixels[0] == 186 && picture->image.pixels[3] == 255,
+              "the colour's picture: 0.5 is 186 of 255 as a texture has it: " + e);
+    }
+    const auto parts = patches();
+    check(parts.size() == 2 && parts[0].empty() != parts[1].empty(), "the part's own material gave way, the other's stayed");
+    build();
+    check(r.built == 0 && r.failed == 0, "nothing changed, nothing built");
+    // The shared one changed: the model's file with it, the mesh not.
+    write(content / "Materials" / "steel.material.json5", "{ format: \"openrts-material/1\", base_color_factor: [0.2, 0.2, 0.2], metallic: 1, roughness: 0.2 }");
+    options.only = {of(steel)};
+    build();
+    check(state(own) == State::built && state(model) == State::skipped && state(steel) == State::carried, "a changed one: the models it lies on again, their meshes as they were");
+    written = entries();
+    check(written.primitives.size() == 1 && !written.primitives[0].patch.base_color && (*written.primitives[0].patch.base_color_factor)[0] == 0.2f
+              && !fs::exists(out / "Materials" / "steel.material.png.orc"),
+          "without a word of a picture: the part's own, tinted; the colour's picture gone");
+    // A number of the model's own file changed: that file, not the mesh.
+    write(content / "Models" / "wall" / "wall.obj.material.json5",
+          "{ format: \"openrts-shape-material/1\", primitives: [ { match: { name: \"Paint\" }, material: \"../../Materials/steel.material.json5\", roughness: 0.5 } ] }");
+    options.only = {of(own)};
+    build();
+    check(state(own) == State::built && state(model) != State::built && !entries().primitives.empty() && entries().primitives[0].patch.roughness == 0.5f, "a number of its own: its file alone");
+    // Gone, and back.
+    fs::rename(content / "Materials" / "steel.material.json5", content / "Materials" / "brass.txt");
+    options.only.clear();
+    build();
+    const auto told = [&] {
+        for (const auto& s : r.sources)
+            if (s.source == of(own)) return std::any_of(s.notes.begin(), s.notes.end(), [](const auto& n) { return n.text == assets::ImportText::shared_missing; });
+        return false;
+    };
+    check(told() && state(model) == State::built && !patches().empty() && !patches()[0].empty() && !patches()[1].empty(), "a shared one that is gone is said, the part's own back");
+    fs::rename(content / "Materials" / "brass.txt", content / "Materials" / "steel.material.json5");
+    options.only = {of(steel)};
+    build();
+    check(!told() && state(model) == State::built && state(own) == State::built, "it came back: the model with it");
+    // No memory while the shared one is read, or it breaks there: the model's
+    // file alone fails, in words, and is built once it can be.
+    write(content / "Models" / "wall" / "wall.obj.material.json5",
+          "{ format: \"openrts-shape-material/1\", primitives: [ { match: { name: \"Paint\" }, material: \"../../Materials/steel.material.json5\", roughness: 0.6 } ] }");
+    options.only = {of(own)};
+    for (const bool memory : {true, false}) {
+        options.model_read = [memory](const fs::path& file) {
+            if (file.filename() != "steel.material.json5") return;
+            if (memory) throw std::bad_alloc();
+            throw std::runtime_error("the disk went away");
+        };
+        build();
+        const auto failed = std::find_if(r.sources.begin(), r.sources.end(), [&](const auto& s) { return s.source == of(own); });
+        check(r.failed == 1 && failed != r.sources.end() && failed->state == State::failed
+                  && failed->message.find(memory ? assets::import_text(assets::ImportText::too_big) : "the disk went away") != std::string::npos,
+              "a shared one that breaks the reader: its model's file fails alone" + (failed != r.sources.end() ? ", " + failed->message : ""));
+        check(!entries().primitives.empty() && entries().primitives[0].patch.roughness == 0.5f, "the last good one stays");
+    }
+    options.model_read = nullptr;
+    build();
+    check(state(own) == State::built && !entries().primitives.empty() && entries().primitives[0].patch.roughness == 0.6f, "and later it is built");
+
+    check(project::rebased_path("a.png", "Materials/", "Models/wall/") == "../../Materials/a.png" && project::rebased_path("..\\t\\a.png", "Materials/", "") == "t/a.png"
+              && project::rebased_path("a.png", "Models/", "Models/") == "a.png" && project::rebased_path("../../../GLOBAL/a.ace", "Materials/", "Models/") == "../../../GLOBAL/a.ace"
+              && project::rebased_path("a.png", "Models/x/", "Models/wall/") == "../x/a.png",
+          "a path from another folder");
+    check(project::material_model("Models/wagon.GLB.material.json5") == "Models/wagon.GLB" && project::material_model("Materials/steel.material.json5").empty(),
+          "whose file it is");
 }
 
 // One model with the files beside it in a project of its own, built again
@@ -1021,6 +1135,7 @@ int main(const int argc, char* argv[]) {
     project_file_checks(work);
     build_checks(work);
     imported_model_checks(work);
+    shared_material_checks(work);
     files_beside_models_checks(work);
     track_build_checks(work);
     own_route_checks(work);

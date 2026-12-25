@@ -1075,6 +1075,46 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
     several images layered on one material (one is drawn).
   - Checked on one wagon written by Blender 5.3 as OBJ, FBX, glTF and
     GLB: the same sizes, sides, nodes and materials.
+- **Materials of their own** (2026-12-25): one material for many models.
+  - **The file:** `Content/Materials/<name>.material.json5` (any folder of
+    the project will do), in the format of a texture's
+    (`pbr-materials.md`); `base_color: null` is a plain colour without a
+    picture. A model's part takes it by an entry of the model's own file,
+    `{ match: { ... }, material: "../Materials/steel.material.json5" }`;
+    the entry's other fields go over it.
+  - **What it replaces:** the part's look whole, the colour and the maps
+    the model came with. Only the part's picture stays when the material
+    names none. A file beside the texture itself still lies under it.
+  - **The build** writes the material out into the built model's own file,
+    its maps by their paths from there, so the game reads nothing new. A
+    material or a map of it changed: the models it lies on are built again,
+    at once in the editor. One that is not there is a warning in the log,
+    the part drawn as the model has it.
+  - **The window "Materials"** (View; `editor/src/material_window.*`):
+    each material a lit ball, the search, "New" with fourteen to begin with
+    (paint, steel, glass...); an empty project shows them at once. The
+    chosen one: its ball, name, colour and picture, roughness, metallic,
+    relief; the rest of its fields under "More"; the models it lies on,
+    each with a cross to take it off. The file is written when the mouse is
+    let go, in its places, its comments kept: one step of the undo.
+  - **A picture of a set** (`..._Color`, `..._NormalGL`, `..._Roughness`,
+    `..._ARM`, as the material sites name them) chosen for a material
+    without maps brings the others of its name.
+  - **Onto a model:** the ball, or the file in "Assets", dragged over the
+    Edit picture shows the part under the mouse with the material on it,
+    outlined; let go, it lies there; with Ctrl on the whole model. Another
+    route's model, a train's or GLOBAL's is not the project's to change:
+    said by the mouse.
+  - **Undo** puts the files back byte for byte. One changed by another
+    program meanwhile is left as it is, and said.
+  - The balls are worked out on the processor as the physically based light
+    does it, in one studio for all (`assets/material_preview.*`); a
+    material's file in "Assets" has one as its picture. RTS's own light
+    draws the colour and the picture only, and the window says so.
+  - **MCP:** `materials_list`, `material_read` (a model's parts too),
+    `material_edit` (make, change, rename, delete), `material_apply`,
+    `material_drop` (the drag). **Tests:** `editor_materials`,
+    `material_preview`, `material`, `project_build`.
 - **`Light`**: a lamp of openRTS's own, a cone along its +Z or a sphere;
   colour × intensity, reach, half angle; always lit. An object with a
   `Light` (alone, or a child of a model, a lamp post's) is built into its
@@ -3588,7 +3628,7 @@ F12 inspector's PBR material (`inspector.md`).
   FBX").
 - **Materials as assets of their own:** the PBR material in a file,
   shared by models, with a preview on a lit sphere, dropped onto a
-  model's part.
+  model's part. Built 2026-12-25 (3.1, "Materials of their own").
 - **"Assets" in two views** (the user, 2026-12-20): a table as now
   (name, kind, "In the route", size) and tiles, each file its thumbnail
   with the name under it, the tiles' size set by a slider. The view and
@@ -4469,9 +4509,11 @@ by stage 3 (when the tools edit):
   search over objects and `.s` alone), `asset_needs` (what a file needs and
   where each name leads), `asset_move` (a move with the references
   rewritten), `assets_moved_outside` (files moved in Explorer),
-  `assets_view` (what the "Assets" window shows), `asset_reimport`, `build_route`, `route_convert`,
-  `asset_picture`; (2026-12-25) `pack_route` (the built route to `<id>.zip`),
-  `project_new` (an empty project, opened);
+  `assets_view` (what the "Assets" window shows), `asset_reimport`,
+  `build_route`, `route_convert`, `asset_picture`; (2026-12-25)
+  `pack_route` (the built route to `<id>.zip`), `project_new` (an empty
+  project, opened), `materials_list`, `material_read`, `material_edit`,
+  `material_apply`, `material_drop` (3.1);
 - stage 3:
   - objects: the tree (by pages), reading an object, creating one from an
     asset at a point, fields, components, deleting, duplicating, the
@@ -4599,6 +4641,10 @@ splines.
 - `editor/src/overlays.cpp`, `overlay_tools.cpp`,
   `viewer/src/editor_overlay_decal.cpp` and `platform/src/http.cpp`: the
   map overlays (3.4).
+- `editor/src/material_library.cpp`, `material_window.cpp`,
+  `picture_maker.cpp`, `assets/src/material_preview.cpp`,
+  `project/src/materials.cpp` and `core/src/json5_edit.cpp`: the shared
+  materials (3.1).
 - `assets/src/terrain_holes.cpp`: a tile's holes and what covers them;
   `renderer/src/terrain_renderer.cpp`: MSTS tiles' hidden quads left
   out, the uncovered holes told (3.5).

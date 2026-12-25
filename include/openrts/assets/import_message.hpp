@@ -51,6 +51,9 @@ enum class ImportText : std::uint8_t {
     unit_centimetres,
     unit_millimetres,
     up_is_z,
+    // A model's shared materials (project/materials.hpp).
+    shared_missing,
+    shared_unread,
     count
 };
 
@@ -89,6 +92,8 @@ enum class ImportText : std::uint8_t {
     case ImportText::unit_centimetres: return "its unit is not in the file: centimetres taken by its size";
     case ImportText::unit_millimetres: return "its unit is not in the file: millimetres taken by its size";
     case ImportText::up_is_z: return "which way is up is not in the file: Z taken by its shape";
+    case ImportText::shared_missing: return "the material %s is not in the project: the part's own is drawn";
+    case ImportText::shared_unread: return "the material does not read: %s";
     case ImportText::count: break;
     }
     return "";

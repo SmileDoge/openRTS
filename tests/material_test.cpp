@@ -12,6 +12,7 @@
 
 #include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/core/json5.hpp>
+#include <openrts/core/json5_edit.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/ace_file.hpp>
 #include <openrts/formats/material.hpp>
@@ -69,6 +70,97 @@ two',
     check(!json5::parse("/* open").ok(), "an unclosed comment");
     check(json5::number(0.5) == "0.5" && json5::number(3.0) == "3" && json5::number(0.1) == "0.1" && json5::number(0.1f, true) == "0.1", "numbers written short");
     check(json5::quote("a\"b") == "\"a\\\"b\"", "quotes written");
+}
+
+// A text changed in one place (core/json5_edit.hpp): the comments, the order
+// and the line ends stay.
+void json5_edit_checks() {
+    namespace json5 = core::json5;
+    const auto same = [](const std::optional<std::string>& now, const std::string& wanted, const std::string& what) {
+        check(now.has_value() && *now == wanted, what + ": " + (now ? *now : std::string("nothing")));
+    };
+    const std::string hand = "// paint\n{\n  format: \"x/1\",\n  roughness: 0.450, // 0 a mirror\n  /* the\n  shine */ metallic: 0\n}\n";
+    same(json5::set_member(hand, {}, "roughness", "0.3"), "// paint\n{\n  format: \"x/1\",\n  roughness: 0.3, // 0 a mirror\n  /* the\n  shine */ metallic: 0\n}\n",
+         "a value in its place");
+    same(json5::set_member(hand, {}, "normal", "\"n.png\""),
+         "// paint\n{\n  format: \"x/1\",\n  roughness: 0.450, // 0 a mirror\n  /* the\n  shine */ metallic: 0,\n  normal: \"n.png\",\n}\n", "a member added on its own line");
+    same(json5::remove_member(hand, {}, "roughness"), "// paint\n{\n  format: \"x/1\",\n  /* the\n  shine */ metallic: 0\n}\n", "a member's line taken out, its comment with it");
+    same(json5::remove_member(hand, {}, "snow"), hand, "a member that is not there");
+    const std::string windows = "{\r\n  a: 1, // one\r\n  b: [\r\n    { c: 1 }, // the first\r\n  ],\r\n}\r\n";
+    same(json5::set_member(windows, {}, "d", "2"), "{\r\n  a: 1, // one\r\n  b: [\r\n    { c: 1 }, // the first\r\n  ],\r\n  d: 2,\r\n}\r\n", "the file's own line ends");
+    same(json5::add_item(windows, {"b"}, "{ c: 2 }"), "{\r\n  a: 1, // one\r\n  b: [\r\n    { c: 1 }, // the first\r\n    { c: 2 },\r\n  ],\r\n}\r\n",
+         "an item after the last one's line");
+    same(json5::remove_item(windows, {"b"}, 0), "{\r\n  a: 1, // one\r\n  b: [\r\n  ],\r\n}\r\n", "an item taken out");
+    same(json5::set_member(windows, {"b", std::size_t{0}}, "c", "5"), "{\r\n  a: 1, // one\r\n  b: [\r\n    { c: 5 }, // the first\r\n  ],\r\n}\r\n", "inside an item");
+    same(json5::set_member(windows, {"b", std::size_t{0}}, "d", "'x'"), "{\r\n  a: 1, // one\r\n  b: [\r\n    { c: 1, d: 'x' }, // the first\r\n  ],\r\n}\r\n",
+         "beside the others on a line");
+    same(json5::set_member("{}", {}, "a-b", "1"), "{ \"a-b\": 1 }", "into an empty object");
+    same(json5::set_member("{\n  // nothing yet\n}", {}, "a", "1"), "{\n  // nothing yet\n  a: 1,\n}", "under a comment");
+    same(json5::add_item("[ 1, 2, ]", {}, "3"), "[ 1, 2, 3, ]", "an item beside the others");
+    same(json5::remove_item("[ 1, 2, 3 ]", {}, 2), "[ 1, 2 ]", "the last of a line");
+    same(json5::remove_item("[ 1, 2, 3 ]", {}, 0), "[ 2, 3 ]", "the first of a line");
+    same(json5::remove_member("{ a: 1, /* two */ b: 2 }", {}, "b"), "{ a: 1, /* two */ }", "a comment before it stays");
+    same(json5::set_member("{ 'a': \"x, } // y\", a: { b: '\\'' } }", {"a"}, "b", "2"), "{ 'a': \"x, } // y\", a: { b: 2 } }", "strings, quotes and the last of a name");
+    check(!json5::set_member("{ a: ", {}, "a", "1") && !json5::set_member("[1]", {}, "a", "1") && !json5::add_item("{ a: 1 }", {"a"}, "1")
+              && !json5::remove_item("[1]", {}, 1) && !json5::set_member("{ a: 1 }", {}, "b", "}"),
+          "broken text, a wrong place, a wrong value: nothing");
+}
+
+// A shared material (a map editor's project's): its own fields, its file
+// changed in place, laid on a part of a model.
+void shared_material_checks() {
+    using namespace formats;
+    const auto plain = parse_material("{ format: \"openrts-material/1\", base_color: null, base_color_factor: [0.5, 0.1, 0.1] }", "Materials/red.material.json5", true);
+    check(plain.ok() && plain.warnings.empty() && plain.patch.base_color && plain.patch.base_color->path.empty(), "no picture, the colour alone");
+    const auto game = parse_material("{ format: \"openrts-material/1\", base_color: null }", "red.material.json5");
+    check(game.ok() && game.warnings.size() == 1 && !game.patch.base_color, "the game itself leaves it out, with a warning");
+    const auto whole = whole_material(plain.patch);
+    check(whole.roughness == 1.0f && whole.metallic == 0.0f && whole.specular == 1.0f && whole.reflectance == 0.04f && (*whole.base_color_factor)[3] == 1.0f,
+          "what it leaves out is said");
+    check(whole_material({.metallic_map = MaterialMap{.path = "m.png"}}).metallic == 1.0f, "a map's factor is 1");
+
+    const std::string hand = "// Steel, by hand.\n{\n  format: \"openrts-material/1\",\n  metallic: 1,       // bare metal\n  roughness: 0.300,  // brushed\n"
+                             "  ao: \"o.png\",\n  mine: 1,\n}\n";
+    auto steel = parse_material(hand, "", true).patch;
+    std::string error;
+    check(edit_material(hand, steel, error) == hand, "nothing changed, nothing written");
+    steel.roughness = 0.5f;
+    steel.normal = MaterialMap{.path = "n.png"};
+    steel.ao_map = MaterialMap{.path = "o2.png"};
+    const auto edited = edit_material(hand, steel, error);
+    check(edited == "// Steel, by hand.\n{\n  format: \"openrts-material/1\",\n  metallic: 1,       // bare metal\n  roughness: 0.5,  // brushed\n"
+                    "  ao: \"o2.png\",\n  mine: 1,\n  normal: \"n.png\",\n}\n",
+          "a number, a map in their places, a new one after them: " + edited.value_or(error));
+    if (edited) check(parse_material(*edited, "", true).patch == steel, "read back the same");
+    check(!edit_material("{ format: \"other/1\" }", steel, error) && !error.empty(), "not a material: refused");
+    const auto made = write_material(steel, "Steel");
+    check(made.starts_with("// Steel\n{\n") && parse_material(made, "", true).patch == steel, "a new file reads back the same: " + made);
+
+    // On a part.
+    const PrimitiveSelector wheel{.name = "Wheel"}, frame{.image = "body.png", .matrix = "MAIN"};
+    const auto first = assign_material("", wheel, "../Materials/steel.material.json5", error);
+    check(first.has_value(), "a new file: " + error);
+    if (!first) return;
+    auto read = parse_shape_material(*first, "Models/wagon.glb.material.json5", true);
+    check(read.ok() && read.warnings.empty() && read.primitives.size() == 1 && read.primitives[0].match == wheel && read.primitives[0].material
+              && read.primitives[0].material->path == "../Materials/steel.material.json5" && read.primitives[0].patch.empty(),
+          "its entry: " + *first);
+    check(parse_shape_material(*first, "x").warnings.size() == 1, "the game's own files name none: a warning");
+    const auto second = assign_material(*first, frame, "../Materials/red.material.json5", error);
+    const auto third = second ? assign_material(*second, wheel, "../Materials/red.material.json5", error) : std::nullopt;
+    read = parse_shape_material(third.value_or(""), "", true);
+    check(read.primitives.size() == 2 && read.primitives[0].match == frame && read.primitives[1].match == wheel
+              && read.primitives[1].material->path == "../Materials/red.material.json5",
+          "another material on the same part: one entry, the last: " + third.value_or(error));
+    const auto off = third ? assign_material(*third, wheel, "", error) : std::nullopt;
+    const auto none = off ? assign_material(*off, frame, "", error) : std::nullopt;
+    check(none && parse_shape_material(*none, "", true).primitives.empty(), "taken off again");
+    const std::string own = "{\n  format: \"openrts-shape-material/1\",\n  primitives: [\n    // The glass.\n    { match: { name: \"Glass\" }, roughness: 0.05 },\n"
+                            "    { match: { name: \"wheel\" }, roughness: 0.9 }, // by hand\n  ],\n}\n";
+    const auto kept = assign_material(own, wheel, "steel.material.json5", error);
+    check(kept && kept->find("// The glass.") != std::string::npos && kept->find("0.05") != std::string::npos, "the others and their comments stay: " + kept.value_or(error));
+    read = parse_shape_material(kept.value_or(""), "", true);
+    check(read.primitives.size() == 3 && read.primitives[2].material, "an entry that selects it otherwise stays under it");
 }
 
 void material_checks() {
@@ -609,7 +701,9 @@ void sdk_checks() {
 
 int main() {
     json5_checks();
+    json5_edit_checks();
     material_checks();
+    shared_material_checks();
     selector_checks();
     tangent_checks();
     loading_checks();

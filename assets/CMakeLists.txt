@@ -6,6 +6,7 @@ add_library(openrts_assets STATIC
     src/fbx_import.cpp
     src/gltf_import.cpp
     src/height_field.cpp
+    src/material_preview.cpp
     src/thumbnail.cpp
     src/side_picture.cpp
     src/model.cpp

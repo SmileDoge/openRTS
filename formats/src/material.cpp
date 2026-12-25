@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include <openrts/core/json5.hpp>
+#include <openrts/core/json5_edit.hpp>
 #include <openrts/formats/shape_binary.hpp>
 #include <openrts/formats/shape_override.hpp>
 
@@ -397,12 +398,15 @@ namespace {
 // left to the caller (`rest`).
 class PatchReader {
 public:
-    PatchReader(const std::string_view file, std::vector<std::string>& warnings) : file_(file), warnings_(warnings) {}
+    PatchReader(const std::string_view file, std::vector<std::string>& warnings, const bool shared) : file_(file), warnings_(warnings), shared_(shared) {}
 
     // Whether `key` is a material field (read into `patch`, or warned about).
     bool read(const std::string& key, const json5::Value& value, MaterialPatch& patch) {
         if (key == "base_color_factor") {
             patch.base_color_factor = colour<4>(key, value, 0.0f, 1.0f, true);
+        } else if (key == "base_color" && value.is_null()) {
+            if (shared_) patch.base_color = MaterialMap{};
+            else warn(value, "base_color: null (no picture) is for a project's shared material: left out");
         } else if (key == "base_color") {
             patch.base_color = map(key, value);
             if (patch.base_color && patch.base_color->uv != 0) {
@@ -492,6 +496,17 @@ public:
         return true;
     }
 
+    // A shape's entry's shared material (`material`), or a warning.
+    std::optional<MaterialMap> material(const json5::Value& value) {
+        if (!shared_) {
+            warn(value, "material: a shared material is for a project (its build writes it out): left out");
+            return std::nullopt;
+        }
+        auto named = map("material", value);
+        if (named) named->uv = 0;
+        return named;
+    }
+
     void warn(const json5::Value& value, const std::string& what) {
         warnings_.push_back(std::string(file_) + ": " + what + " (" + value.where() + ")");
     }
@@ -499,6 +514,7 @@ public:
 private:
     std::string_view file_;
     std::vector<std::string>& warnings_;
+    bool shared_;
 
     std::optional<float> number(const std::string& key, const json5::Value& value, const float low, const float high) {
         if (!value.is_number() || !std::isfinite(value.number)) {
@@ -645,7 +661,7 @@ private:
 
 } // namespace
 
-MaterialFile parse_material(const std::string_view text, const std::string_view file) {
+MaterialFile parse_material(const std::string_view text, const std::string_view file, const bool shared) {
     MaterialFile result;
     const auto parsed = json5::parse(text);
     if (!parsed.ok()) {
@@ -661,7 +677,7 @@ MaterialFile parse_material(const std::string_view text, const std::string_view 
         result.error = std::string(file) + ": " + problem;
         return result;
     }
-    PatchReader reader(file, result.warnings);
+    PatchReader reader(file, result.warnings, shared);
     for (const auto& [key, value] : root.members) {
         if (key == "format") continue;
         if (!reader.read(key, value, result.patch)) reader.warn(value, "unknown key \"" + key + "\"");
@@ -669,7 +685,17 @@ MaterialFile parse_material(const std::string_view text, const std::string_view 
     return result;
 }
 
-ShapeMaterialFile parse_shape_material(const std::string_view text, const std::string_view file) {
+MaterialPatch whole_material(MaterialPatch patch) {
+    const bool metallic_map = patch.orm || patch.metallic_map;
+    if (!patch.base_color_factor) patch.base_color_factor = std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f};
+    if (!patch.roughness) patch.roughness = 1.0f; // a map's factor, or matt
+    if (!patch.metallic) patch.metallic = metallic_map ? 1.0f : 0.0f;
+    if (!patch.reflectance) patch.reflectance = 0.04f;
+    if (!patch.specular) patch.specular = 1.0f;
+    return patch;
+}
+
+ShapeMaterialFile parse_shape_material(const std::string_view text, const std::string_view file, const bool shared) {
     ShapeMaterialFile result;
     const auto parsed = json5::parse(text);
     if (!parsed.ok()) {
@@ -685,7 +711,7 @@ ShapeMaterialFile parse_shape_material(const std::string_view text, const std::s
         result.error = std::string(file) + ": " + problem;
         return result;
     }
-    PatchReader reader(file, result.warnings);
+    PatchReader reader(file, result.warnings, shared);
     for (const auto& [key, value] : root.members) {
         if (key == "format") continue;
         if (key != "primitives") {
@@ -731,6 +757,8 @@ ShapeMaterialFile parse_shape_material(const std::string_view text, const std::s
                 } else if (field == "all") {
                     if (field_value.is_boolean()) entry.match.all = field_value.boolean;
                     else reader.warn(field_value, "all: true or false expected");
+                } else if (field == "material") {
+                    entry.material = reader.material(field_value);
                 } else if (!reader.read(field, field_value, entry.patch)) {
                     reader.warn(field_value, "unknown key \"" + field + "\"");
                 }
@@ -746,22 +774,21 @@ ShapeMaterialFile parse_shape_material(const std::string_view text, const std::s
     return result;
 }
 
-namespace {
-
-void write_patch(std::ostream& out, const MaterialPatch& p) {
+std::vector<std::pair<std::string, std::string>> material_fields(const MaterialPatch& p) {
+    std::vector<std::pair<std::string, std::string>> out;
     const auto num = [](const float value) { return json5::number(static_cast<double>(value), true); };
     // A map: its file, or { texture, uv } on the second UV set.
     const auto map = [](const MaterialMap& m) {
         return m.uv == 0 ? json5::quote(m.path) : "{ texture: " + json5::quote(m.path) + ", uv: " + std::to_string(m.uv) + " }";
     };
-    const auto field = [&](const char* key, const std::string& value) { out << ", " << key << ": " << value; };
+    const auto field = [&](const char* key, std::string value) { out.emplace_back(key, std::move(value)); };
     const auto colour = [&](const auto& c, const std::size_t n) {
         std::string text = "[";
         for (std::size_t i = 0; i < n; ++i) text += (i ? ", " : "") + num(c[i]);
         return text + "]";
     };
     if (p.base_color_factor) field("base_color_factor", colour(*p.base_color_factor, 4));
-    if (p.base_color) field("base_color", json5::quote(p.base_color->path));
+    if (p.base_color) field("base_color", p.base_color->path.empty() ? "null" : json5::quote(p.base_color->path));
     if (p.orm) field("orm", map(*p.orm));
     if (p.layout) field("layout", json5::quote(layout_name(*p.layout)));
     if (p.ao_map) field("ao_map", map(*p.ao_map));
@@ -797,6 +824,7 @@ void write_patch(std::ostream& out, const MaterialPatch& p) {
         }
         field("layers", text + "]");
     }
+    if (p.double_sided) field("double_sided", *p.double_sided ? "true" : "false");
     if (p.wet) field("wet", *p.wet ? "true" : "false");
     if (p.alpha_mode)
         field("alpha_mode", json5::quote(*p.alpha_mode == AlphaMode::opaque ? "opaque" : *p.alpha_mode == AlphaMode::mask ? "mask" : "blend"));
@@ -810,28 +838,126 @@ void write_patch(std::ostream& out, const MaterialPatch& p) {
                                                                       : "auto"));
     }
     if (p.shadow_transmission) field("shadow_transmission", colour(*p.shadow_transmission, 3));
+    return out;
+}
+
+std::string write_material(const MaterialPatch& patch, const std::string_view comment) {
+    std::string out;
+    if (!comment.empty()) out += "// " + std::string(comment) + "\n";
+    out += "{\n  format: \"openrts-material/1\",\n";
+    for (const auto& [key, value] : material_fields(patch)) out += "  " + key + ": " + value + ",\n";
+    return out + "}\n";
+}
+
+std::optional<std::string> edit_material(const std::string_view text, const MaterialPatch& patch, std::string& error) {
+    const auto now = parse_material(text, "", true);
+    if (!now.ok()) {
+        error = now.error;
+        return std::nullopt;
+    }
+    std::string out(text);
+    const auto failed = [&] {
+        error = "the file cannot be changed in place";
+        return std::nullopt;
+    };
+    const auto before = material_fields(now.patch), after = material_fields(patch);
+    const auto value_of = [](const auto& fields, const std::string& key) -> const std::string* {
+        for (const auto& [name, value] : fields)
+            if (name == key) return &value;
+        return nullptr;
+    };
+    // The occlusion map's other name.
+    const auto root = json5::parse(text);
+    const auto written = [&](const std::string& key) -> std::string {
+        return key == "ao_map" && root.ok() && root.value->find("ao") && !root.value->find("ao_map") ? "ao" : key;
+    };
+    for (const auto& [key, value] : before) {
+        if (value_of(after, key)) continue;
+        auto next = json5::remove_member(out, {}, written(key));
+        if (!next) return failed();
+        out = std::move(*next);
+    }
+    for (const auto& [key, value] : after) {
+        if (const auto* old = value_of(before, key); old && *old == value) continue;
+        auto next = json5::set_member(out, {}, written(key), value);
+        if (!next) return failed();
+        out = std::move(*next);
+    }
+    return out;
+}
+
+namespace {
+
+// A selector as an entry's `match`: { name: "x", all: true }.
+[[nodiscard]] std::string match_text(const PrimitiveSelector& match) {
+    std::string out = "{";
+    const auto item = [&](const char* key, const std::string& value) { out += (out.size() > 1 ? ", " : " ") + std::string(key) + ": " + value; };
+    if (match.name) item("name", json5::quote(*match.name));
+    if (match.image) item("image", json5::quote(*match.image));
+    if (match.matrix) item("matrix", json5::quote(*match.matrix));
+    if (match.index) item("index", std::to_string(*match.index));
+    if (match.all) item("all", "true");
+    return out + " }";
+}
+
+void write_patch(std::ostream& out, const MaterialPatch& p) {
+    for (const auto& [key, value] : material_fields(p)) out << ", " << key << ": " << value;
 }
 
 } // namespace
 
-std::string write_shape_material(const ShapeMaterialFile& data) {
+std::optional<std::string> assign_material(const std::string_view text, const PrimitiveSelector& match, const std::string_view material,
+                                           std::string& error) {
+    std::string out(text);
+    if (text.find_first_not_of(" \t\r\n") == std::string_view::npos)
+        out = "// openRTS: the materials of this model's parts (docs/pbr-materials.md).\n"
+              "{\n  format: \"openrts-shape-material/1\",\n  primitives: [\n  ],\n}\n";
+    const auto now = parse_shape_material(out, "", true);
+    if (!now.ok()) {
+        error = now.error;
+        return std::nullopt;
+    }
+    const auto failed = [&] {
+        error = "the file cannot be changed in place";
+        return std::nullopt;
+    };
+    const auto root = json5::parse(out);
+    const auto* list = root.ok() ? root.value->find("primitives") : nullptr;
+    if (!list) {
+        auto next = json5::set_member(out, {}, "primitives", "[]");
+        if (!next) return failed();
+        out = std::move(*next);
+    } else if (!list->is_array()) {
+        error = "primitives: a list [ ... ] expected";
+        return std::nullopt;
+    } else {
+        // The part's entries out, the last first (their numbers stay).
+        for (std::size_t i = list->items.size(); i-- > 0;) {
+            const auto& item = list->items[i];
+            const auto entry = std::find_if(now.primitives.begin(), now.primitives.end(), [&](const auto& e) { return e.line == item.line && e.match == match; });
+            if (!item.is_object() || entry == now.primitives.end()) continue;
+            auto next = json5::remove_item(out, {"primitives"}, i);
+            if (!next) return failed();
+            out = std::move(*next);
+        }
+    }
+    if (material.empty()) return out;
+    auto next = json5::add_item(out, {"primitives"}, "{ match: " + match_text(match) + ", material: " + json5::quote(material) + " }");
+    if (!next) return failed();
+    return next;
+}
+
+std::string write_shape_material(const ShapeMaterialFile& data, const std::string_view comment) {
     std::ostringstream out;
-    out << "// openRTS: changes to this shape's materials made in the inspector.\n"
-           "// Machine-written into openrts_edits; a file of your own is never changed.\n"
-           "{\n  format: \"openrts-shape-material/1\",\n  primitives: [\n";
+    if (comment.empty())
+        out << "// openRTS: changes to this shape's materials made in the inspector.\n"
+               "// Machine-written into openrts_edits; a file of your own is never changed.\n";
+    else
+        out << "// " << comment << '\n';
+    out << "{\n  format: \"openrts-shape-material/1\",\n  primitives: [\n";
     for (const auto& entry : data.primitives) {
-        out << "    { match: {";
-        bool first = true;
-        const auto item = [&](const char* key, const std::string& value) {
-            out << (first ? " " : ", ") << key << ": " << value;
-            first = false;
-        };
-        if (entry.match.name) item("name", json5::quote(*entry.match.name));
-        if (entry.match.image) item("image", json5::quote(*entry.match.image));
-        if (entry.match.matrix) item("matrix", json5::quote(*entry.match.matrix));
-        if (entry.match.index) item("index", std::to_string(*entry.match.index));
-        if (entry.match.all) item("all", "true");
-        out << " }";
+        out << "    { match: " << match_text(entry.match);
+        if (entry.material) out << ", material: " << json5::quote(entry.material->path);
         write_patch(out, entry.patch);
         out << " },\n";
     }

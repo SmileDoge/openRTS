@@ -1398,6 +1398,12 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_prefab_links_test PRIVATE openrts_editor openrts_project openrts_assets openrts_scene openrts_text openrts_core)
     target_include_directories(openrts_prefab_links_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.prefab_links COMMAND openrts_prefab_links_test)
+    # Its shared materials (docs/editor.md 3.1): the files' changes, the window, the tools.
+    add_executable(openrts_editor_materials_test editor_materials_test.cpp)
+    openrts_configure_target(openrts_editor_materials_test)
+    target_link_libraries(openrts_editor_materials_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_scene openrts_ui openrts_core)
+    target_include_directories(openrts_editor_materials_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_materials COMMAND openrts_editor_materials_test)
     # Its terrain tools (docs/editor.md 3.3): brushes, undo, heightmaps.
     add_executable(openrts_editor_terrain_test editor_terrain_test.cpp)
     openrts_configure_target(openrts_editor_terrain_test)
@@ -1551,6 +1557,12 @@ add_executable(openrts_model_import_test model_import_test.cpp)
 openrts_configure_target(openrts_model_import_test)
 target_link_libraries(openrts_model_import_test PRIVATE openrts_assets openrts_formats openrts_core)
 add_test(NAME openrts.model_import COMMAND openrts_model_import_test)
+
+# The map editor's pictures of a material: the lit ball, a model's part.
+add_executable(openrts_material_preview_test material_preview_test.cpp)
+openrts_configure_target(openrts_material_preview_test)
+target_link_libraries(openrts_material_preview_test PRIVATE openrts_assets openrts_formats openrts_core)
+add_test(NAME openrts.material_preview COMMAND openrts_material_preview_test)
 
 # Projects and building them into routes (docs/editor.md, 2.3).
 add_executable(openrts_project_build_test project_build_test.cpp)

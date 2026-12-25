@@ -100,6 +100,9 @@ struct AssetsBrowser {
     // A file to show in the game's files tab (MCP's asset_picture): its
     // folder opened, it chosen, the tab brought to the front.
     std::string reveal;
+    // A shared material of the project (its path in Content/) opened in the
+    // Materials window: a double click, its menu.
+    std::function<void(const std::string& source)> open_material;
 };
 
 // With a project open: its sources (state, import again, Explorer) in a

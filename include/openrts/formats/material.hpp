@@ -9,7 +9,12 @@
 //    `body.material.json5`, format "openrts-material/1";
 //  - beside a shape, for some of its primitives: `<shape file>.material.json5`
 //    (`loco.s.material.json5`), format "openrts-shape-material/1", entries
-//    selecting primitives by name, image and node, or index and image.
+//    selecting primitives by name, image and node, or index and image;
+//  - in a map editor's project, anywhere: a shared material
+//    (`Materials/steel.material.json5`, "openrts-material/1"), which the
+//    entries of any model name (`material: "../Materials/steel.material.json5"`).
+//    The project's build writes its fields out into them: the game knows only
+//    the two above.
 //
 // A primitive's material is RTS's (its light material, renderer/pbr.hpp),
 // then the texture's file, then the shape's entries, then the inspector's
@@ -23,6 +28,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openrts::formats {
@@ -57,7 +63,7 @@ enum class ShadowMode : std::uint8_t { automatic, opaque, mask, transmission, no
 // `vertex_uvs ( 2 ... )`, glTF's TEXCOORD_1; the first where a model has
 // none). The base colour is always read by the first.
 struct MaterialMap {
-    std::string path; // as written, '/' or '\'
+    std::string path; // as written, '/' or '\'; empty (base_color: null, a shared material's): no picture, the colour alone
     std::string from; // the material file's virtual path
     std::uint8_t uv = 0;
     bool operator==(const MaterialMap&) const = default;
@@ -257,8 +263,27 @@ struct MaterialFile {
     std::string error;                 // the file is not taken
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
 };
-// `file`: its virtual path, for the maps' `from` and the messages.
-[[nodiscard]] MaterialFile parse_material(std::string_view text, std::string_view file);
+// `file`: its virtual path, for the maps' `from` and the messages. `shared`:
+// a project's shared material, whose base_color may be null (no picture).
+[[nodiscard]] MaterialFile parse_material(std::string_view text, std::string_view file, bool shared = false);
+
+// A shared material as it lies on a part, every number said: what its file
+// leaves out is not the part's own but a plain matt surface (roughness 1,
+// or its map's; metallic 0, or its map's; the reflection whole). Its picture
+// left out (no base_color): the part keeps its own.
+[[nodiscard]] MaterialPatch whole_material(MaterialPatch patch);
+
+// The fields as a file has them: the key and its value's JSON5, in the
+// documents' order.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> material_fields(const MaterialPatch& patch);
+// A new material's file ("openrts-material/1"), a line a field; `comment`:
+// its first line, without the //.
+[[nodiscard]] std::string write_material(const MaterialPatch& patch, std::string_view comment = {});
+// A material's file with its fields made `patch`'s: only those that differ
+// are written, in their places (core/json5_edit.hpp): the comments, the order
+// and the keys openRTS does not know stay. nullopt with `error`: `text` is no
+// material.
+[[nodiscard]] std::optional<std::string> edit_material(std::string_view text, const MaterialPatch& patch, std::string& error);
 
 // Which primitives of a shape an entry is for. Every field given has to
 // match: `name` the primitive state's label in the shape, `image` its
@@ -278,6 +303,7 @@ struct ShapeMaterialEntry {
     PrimitiveSelector match;
     MaterialPatch patch;
     int line = 0; // in its file
+    std::optional<MaterialMap> material; // a shared material's file, under `patch` (a project's: the build writes it out)
 };
 
 // A shape's material file (`<shape>.material.json5`, "openrts-shape-material/1").
@@ -288,10 +314,20 @@ struct ShapeMaterialFile {
     [[nodiscard]] bool ok() const noexcept { return error.empty(); }
     [[nodiscard]] bool empty() const noexcept { return primitives.empty(); }
 };
-[[nodiscard]] ShapeMaterialFile parse_shape_material(std::string_view text, std::string_view file);
+// `shared`: a project's, its entries may name shared materials (else a
+// warning: only the build reads them).
+[[nodiscard]] ShapeMaterialFile parse_shape_material(std::string_view text, std::string_view file, bool shared = false);
 // As the inspector writes it (machine-written: its own file in a mod, no
 // comments kept); maps named relative to `file`'s folder as they came.
-[[nodiscard]] std::string write_shape_material(const ShapeMaterialFile& data);
+// `comment`: its first line instead of the inspector's.
+[[nodiscard]] std::string write_shape_material(const ShapeMaterialFile& data, std::string_view comment = {});
+// A shape's material file with the shared material `material` (a path from
+// its folder) laid on the part `match`: the part's entry made only that, and
+// the last, so no other lies over it; `material` empty: the part's entry taken
+// out. The other entries and the comments stay; `text` empty: a new file.
+// nullopt with `error`: `text` is no shape's material file.
+[[nodiscard]] std::optional<std::string> assign_material(std::string_view text, const PrimitiveSelector& match, std::string_view material,
+                                                         std::string& error);
 
 // What identifies a primitive state of a shape.
 struct PrimitiveSignature {

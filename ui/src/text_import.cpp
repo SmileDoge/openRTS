@@ -1,6 +1,7 @@
-// The import of models in Russian: what the importers say of a file
-// (assets/import_message.hpp: every ImportText is here, tests/ui_text_test.cpp
-// goes over them), "%s" kept in their order.
+// The import of models and the shared materials in Russian: what the
+// importers say of a file (assets/import_message.hpp: every ImportText is
+// here, tests/ui_text_test.cpp goes over them), "%s" kept in their order;
+// the editor's Materials window.
 
 #include "text_tables.hpp"
 
@@ -46,6 +47,90 @@ constexpr TextPair texts[] = {
     {"its unit is not in the file: centimetres taken by its size", "единиц в файле нет: по размеру взяты сантиметры"},
     {"its unit is not in the file: millimetres taken by its size", "единиц в файле нет: по размеру взяты миллиметры"},
     {"which way is up is not in the file: Z taken by its shape", "где верх, в файле не сказано: по форме взята ось Z"},
+    // A model's shared materials (project/materials.hpp).
+    {"the material %s is not in the project: the part's own is drawn", "материала %s нет в проекте: часть рисуется со своим"},
+    {"the material does not read: %s", "материал не читается: %s"},
+    // The editor's shared materials (editor/src/material_window.cpp, its
+    // list material_library.cpp).
+    {"Find a material", "Найти материал"},
+    {"New", "Новый"},
+    {"Reading the materials...", "Читаю материалы..."},
+    {"No materials yet. What to begin with?", "Материалов пока нет. С чего начать?"},
+    {"Its materials will be here.", "Здесь будут его материалы."},
+    {"No such material.", "Такого материала нет."},
+    {"Open the material", "Открыть материал"},
+    {"The material of %s", "Материал текстуры %s"},
+    // What a new one begins as.
+    {"Paint", "Краска"},
+    {"Matt paint", "Матовая краска"},
+    {"Plastic", "Пластик"},
+    {"Rubber", "Резина"},
+    {"Concrete", "Бетон"},
+    {"Wood", "Дерево"},
+    {"Steel", "Сталь"},
+    {"Chrome", "Хром"},
+    {"Aluminium", "Алюминий"},
+    {"Brass", "Латунь"},
+    {"Copper", "Медь"},
+    {"Rust", "Ржавчина"},
+    {"Glass", "Стекло"},
+    {"Lit lamp", "Горящая лампа"},
+    // Its properties.
+    {"plain colour", "ровный цвет"},
+    {"the model's own", "как у модели"},
+    {"the model's own picture", "картинка модели"},
+    {"Relief", "Рельеф"},
+    {"Relief's strength", "Сила рельефа"},
+    {"RTS's own light shows only the colour.", "Обычный рендер показывает только цвет."},
+    {"More##material", "Ещё##material"},
+    {"Green points down (DirectX)", "Зелёный вниз (DirectX)"},
+    {"Roughness map", "Карта шероховатости"},
+    {"Metallic map", "Карта металличности"},
+    {"Occlusion map", "Карта затенения"},
+    {"All three in one (ORM)", "Все три в одной (ORM)"},
+    {"Its channels", "Её каналы"},
+    {"Occlusion", "Затенение"},
+    {"Glow strength", "Сила свечения"},
+    {"Emission map", "Карта свечения"},
+    {"Reflection", "Отражение"},
+    {"Reflection straight on", "Отражение в упор"},
+    {"Height map", "Карта высот"},
+    {"Its depth, cm", "Глубина, см"},
+    {"Transparency", "Прозрачность"},
+    {"as the model has it", "как у модели"},
+    {"solid", "сплошной"},
+    {"cut out", "с вырезами"},
+    {"see-through", "просвечивает"},
+    {"Density", "Плотность"},
+    {"Cut below", "Порог выреза"},
+    {"Find an image", "Найти картинку"},
+    {"No such image in the project.", "Такой картинки в проекте нет."},
+    {"%s is not in the project", "%s: в проекте нет"},
+    {"Taken with it: %zu more maps", "Вместе с ней взято карт: %zu"},
+    // Laid on models.
+    {"On the models", "На моделях"},
+    {"Nowhere yet: drag the ball onto a model.", "Пока нигде: перетащите шар на модель."},
+    {"Drag it onto a model", "Перетащите на модель"},
+    {"Ctrl: the whole model", "Ctrl: вся модель"},
+    {"the whole model", "вся модель"},
+    {"part %u", "часть %u"},
+    {"There is no model here", "Здесь нет модели"},
+    {"This takes no material", "Сюда материал не положить"},
+    {"The model is not the project's", "Модель не из проекта"},
+    {"The model's file is not there", "Файла модели нет"},
+    {"The model does not read", "Модель не читается"},
+    {"The game shows another route, not the project's", "Открыт другой маршрут, не маршрут проекта"},
+    // The undo's steps, and why a change is not made.
+    {"New material: %s", "Новый материал: %s"},
+    {"Material: %s", "Материал: %s"},
+    {"Material's name: %s", "Имя материала: %s"},
+    {"Delete the material %s", "Удалить материал %s"},
+    {"Material %s on %s", "Материал %s на %s"},
+    {"Material off %s", "Снять материал с %s"},
+    {"the file cannot be read", "файл не читается"},
+    {"%s was changed elsewhere meanwhile", "%s тем временем изменили в другой программе"},
+    {"A name cannot have / \\ : * ? \" < > |", "В имени не может быть / \\ : * ? \" < > |"},
+    {"There is a material %s already", "Материал %s уже есть"},
 };
 
 } // namespace

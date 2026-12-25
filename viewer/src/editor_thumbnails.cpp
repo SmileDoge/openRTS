@@ -5,12 +5,16 @@
 
 #include <openrts/core/load_budget.hpp>
 #include <openrts/assets/content_resolver.hpp>
+#include <openrts/assets/material_preview.hpp>
 #include <openrts/assets/model_import.hpp>
+#include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/assets/thumbnail.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/block_compression.hpp>
+#include <openrts/formats/material.hpp>
 #include <openrts/formats/png_file.hpp>
+#include <openrts/project/materials.hpp>
 #include <openrts/renderer/model_assets.hpp>
 
 #include "ui_text.hpp"
@@ -31,6 +35,9 @@ std::string without_orc(const std::string& path) {
 bool is_image(const std::string& kind) {
     return kind == ".ace" || kind == ".png" || kind == ".jpg" || kind == ".jpeg" || kind == ".tga" || kind == ".bmp" || kind == ".dds";
 }
+
+// A material's own file (not a model's list of its parts').
+bool is_material(const std::string& path) { return project::material_file(path) && project::material_model(path).empty(); }
 
 // An image's level 0 as RGBA8 (decoded from its blocks when it kept none).
 const std::vector<std::uint8_t>* level0(const formats::AceRgbaImage& image, std::vector<std::uint8_t>& decoded) {
@@ -86,7 +93,7 @@ bool EditorThumbnails::pictured(const std::string& path) {
     const auto parsed = core::VirtualPath::parse(without_orc(path));
     if (!parsed) return false;
     const auto kind = core::fold_case(parsed->extension());
-    return is_model(kind) || is_image(kind);
+    return is_model(kind) || is_image(kind) || is_material(parsed->str());
 }
 
 void EditorThumbnails::drop(Entry& entry) {
@@ -175,6 +182,36 @@ EditorThumbnails::Made EditorThumbnails::make(const core::Vfs& vfs, const std::s
             return made;
         }
         made.pixels = assets::model_thumbnail(drawn.asset.model, drawn.images, size);
+        made.png = formats::encode_png(size, size, made.pixels);
+        return made;
+    }
+    if (is_material(parsed->str())) {
+        // On a ball in a studio, its maps as the game finds them; a texture's
+        // own on that texture.
+        const auto text = vfs.read(*parsed);
+        auto material = formats::parse_material(text ? *text : std::string(), parsed->str(), true);
+        if (!text || !material.ok()) {
+            made.error = text ? material.error : "cannot be read";
+            return made;
+        }
+        if (!material.patch.base_color) {
+            const auto name = std::string(parsed->filename());
+            for (const char* image : {".ace", ".png", ".jpg", ".tga", ".bmp"}) {
+                auto file = name.substr(0, name.size() - project::material_file_suffix.size()) + image;
+                if (const auto beside = parsed->parent().resolve(file); beside && assets::exists(vfs, *beside)) {
+                    material.patch.base_color = formats::MaterialMap{.path = std::move(file), .from = parsed->str()};
+                    break;
+                }
+            }
+        }
+        const auto preview = assets::preview_material(material.patch, [&](const formats::MaterialMap& map) {
+            const auto file = parsed->parent().resolve(map.path);
+            const auto image = file ? assets::load_texture_image(vfs, *file) : formats::AceDecodeResult{};
+            std::vector<std::uint8_t> decoded;
+            const auto* pixels = image.ok() ? level0(*image.image, decoded) : nullptr;
+            return pixels ? assets::preview_map(image.image->width, image.image->height, *pixels) : assets::PreviewMap{};
+        });
+        made.pixels = assets::material_ball(preview, size);
         made.png = formats::encode_png(size, size, made.pixels);
         return made;
     }

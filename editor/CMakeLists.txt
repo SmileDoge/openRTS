@@ -19,6 +19,9 @@ add_library(openrts_editor STATIC
     src/consist_views.cpp
     src/consist_window.cpp
     src/consist_settings.cpp
+    src/picture_maker.cpp
+    src/material_library.cpp
+    src/material_window.cpp
     src/world.cpp
     src/field_ui.cpp
     src/objects.cpp
