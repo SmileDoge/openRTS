@@ -651,7 +651,7 @@ struct SceneEffects::Impl {
             sky_fresh = make_texture(device, ray_light_format, usage, grid_width, grid_height, 2, WGPUTextureViewDimension_2DArray);
             sky_filtered = make_texture(device, ray_light_format, usage, grid_width, grid_height, 2, WGPUTextureViewDimension_2DArray);
             for (auto& kept : sky_kept_frames)
-                kept = make_texture(device, ray_light_format, usage, grid_width, grid_height, 2, WGPUTextureViewDimension_2DArray);
+                kept = make_texture(device, ray_light_format, usage, grid_width, grid_height, 3, WGPUTextureViewDimension_2DArray);
             ao_sky = make_texture(device, ray_light_format, usage, ao.width, ao.height, layers, WGPUTextureViewDimension_2DArray);
             // The frame's light kept (keep_frame), at half the size: made here,
             // as the frame begins. Made by keep_frame, after the main pass, it
@@ -1307,7 +1307,7 @@ struct SceneEffects::Impl {
                 blur_entries[1] = {.binding = 1, .textureView = depth.view};
                 blur_entries[2] = {.binding = 2, .textureView = sky_raw.view};
                 blur_entries[3] = {.binding = 3, .textureView = sky_fresh.view};
-                blur_entries[4] = {.binding = 4, .textureView = ao.view};
+                blur_entries[4] = {.binding = 4, .textureView = sky_guide.view};
                 blur_entries[5] = {.binding = 5, .textureView = thrown_up.view};
                 blur_entries[6] = {.binding = 6, .textureView = thrown_down.view};
                 blur_entries[7] = {.binding = 7, .textureView = sky.on() ? sky.prefiltered : sky_cube_stand_in.view};
@@ -1809,7 +1809,7 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
                 wgpuShaderModuleRelease(shader);
             }
             // Its blur: the sums read (2, 5, 6), the two layers written (3),
-            // the occlusion read (4), the sky's probe and its sampler (7, 8).
+            // the normals read (4), the sky's probe and its sampler (7, 8).
             std::array<WGPUBindGroupLayoutEntry, 9> blur_entries{};
             blur_entries[0] = entries[0];
             blur_entries[1] = entries[1];
