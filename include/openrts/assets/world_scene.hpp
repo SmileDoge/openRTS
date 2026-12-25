@@ -9,7 +9,8 @@
 // Each placement is one object: its Transform (the position in the tile's
 // metres, the rotation applied: the conjugate of the file's QDirection, as
 // route_space.cpp has it), MstsLink (tile, UiD), Model (its shape file,
-// when it has one), MstsObject (its kind and flags) and the kind's own
+// when it has one), MstsObject (its kind and flags), MstsTrackItems (its
+// items of the track, no crossing's and no spawner's) and the kind's own
 // component with every value the file gave (MstsSignal, MstsTransfer,
 // Forest, MstsLevelCrossing, MstsCarSpawner, MstsSpeedPost, MstsPickup,
 // MstsDyntrack). Back, a placement is exactly the one read: the same bits
@@ -29,6 +30,7 @@
 namespace openrts::assets {
 
 struct MstsObject;
+struct MstsTrackItems;
 struct MstsSignalUnit;
 struct MstsSignal;
 struct MstsTransfer;
@@ -47,6 +49,7 @@ void describe(reflect::Type<MstsWorldFile>& type);
 void describe(reflect::Type<RouteEnvironmentEntry>& type);
 void describe(reflect::Type<Route>& type);
 void describe(reflect::Type<MstsObject>& type);
+void describe(reflect::Type<MstsTrackItems>& type);
 void describe(reflect::Type<MstsSignalUnit>& type);
 void describe(reflect::Type<MstsSignal>& type);
 void describe(reflect::Type<MstsTransfer>& type);
@@ -66,6 +69,16 @@ struct MstsObject final : scene::ComponentOf<MstsObject> {
     std::uint32_t collide_flags{};
     // Its fields openRTS does not read, as the .w had them.
     std::vector<std::string> other;
+};
+
+// The TDB's (rail) and the RDB's (road) items a speed post, a platform, a
+// siding or a pickup is tied to (TrItemId). A level crossing's are in
+// MstsLevelCrossing, a car spawner's in MstsCarSpawner; until 2026-12-25
+// every kind's were in MstsLevelCrossing, and a scene that has them there
+// is read as before.
+struct MstsTrackItems final : scene::ComponentOf<MstsTrackItems> {
+    std::vector<std::uint32_t> rail_items;
+    std::vector<std::uint32_t> road_items;
 };
 
 // The tile's .w blocks that are no placement (VDbIdCount, ViewDbSphere,

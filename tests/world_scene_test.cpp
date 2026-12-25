@@ -103,7 +103,39 @@ void unit_checks() {
     u.pickup_type = 7;
     u.pickup_type_value = 1.0f;
     tile.objects.push_back(u);
+    // A speed post's items of the track are its own, no level crossing's
+    // (an Inspector's card "MSTS level crossing" on a post, 2026-12-25).
+    formats::WorldObjectPlacement p;
+    p.kind = formats::WorldObjectKind::speed_post;
+    p.uid = 17;
+    p.speed_digit_texture = "digits.ace";
+    p.rail_items = {435, 436};
+    p.road_items = {7};
+    tile.objects.push_back(p);
+    formats::WorldObjectPlacement c;
+    c.kind = formats::WorldObjectKind::level_crossing;
+    c.uid = 18;
+    c.rail_items = {21, 22};
+    c.road_items = {23};
+    tile.objects.push_back(c);
     check(round_trip(tile, "the made tile"), "the made tile round trip");
+    const auto scene = assets::world_tile_to_scene(tile);
+    for (auto* object : scene->ordered()) {
+        const auto* msts = object->get<assets::MstsObject>();
+        if (!msts) continue;
+        const bool crossing = msts->kind == formats::WorldObjectKind::level_crossing;
+        check((object->get<assets::MstsLevelCrossing>() != nullptr) == crossing, object->name + ": a crossing's component on a crossing alone");
+        check((object->get<assets::MstsTrackItems>() != nullptr) == (msts->kind == formats::WorldObjectKind::speed_post),
+              object->name + ": the post's items in their own component");
+        if (msts->kind != formats::WorldObjectKind::speed_post) continue;
+        // As converted before: the post's items in a crossing's component.
+        object->remove(*object->get<assets::MstsTrackItems>());
+        object->add<assets::MstsLevelCrossing>().rail_items = p.rail_items;
+        object->get<assets::MstsLevelCrossing>()->road_items = p.road_items;
+    }
+    const auto old = assets::scene_to_world_tile(*scene, tile.tile_x, tile.tile_z);
+    std::string what;
+    check(old.objects.size() == tile.objects.size() && assets::same_placement(old.objects[5], tile.objects[5], &what), "a scene converted before: " + what);
     check(assets::parse_tile_scene_name("-6085_14945.scene.json5") == std::pair<std::int32_t, std::int32_t>{-6085, 14945}
               && assets::parse_tile_scene_name(assets::tile_scene_name(3, -4) + ".orc") == std::pair<std::int32_t, std::int32_t>{3, -4}
               && !assets::parse_tile_scene_name("x.scene.json5"),

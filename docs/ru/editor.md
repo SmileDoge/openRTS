@@ -810,7 +810,8 @@ SOUND, MATERIALS.
 - время сборки (ACE как есть — быстро);
 - верность связей UiD.
 **Сделано 2026-12-08:** `assets/world_scene.*`: компоненты MSTS
-(`MstsObject` — вид и флаги, `MstsSignal`, `MstsTransfer`, `Forest`,
+(`MstsObject` — вид и флаги, `MstsTrackItems` — TrItemId знака,
+платформы, пути станции или экипировки, `MstsSignal`, `MstsTransfer`, `Forest`,
 `MstsLevelCrossing`, `MstsCarSpawner`, `MstsSpeedPost`, `MstsPickup`,
 `MstsDyntrack`; вместе с `Transform`, `MstsLink`, `Model`) и мост в обе
 стороны, `world_tile_to_scene` / `scene_to_world_tile`. Сборка компилирует

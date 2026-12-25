@@ -38,6 +38,12 @@ void describe(reflect::Type<MstsObject>& type) {
     type.field("other", &MstsObject::other, {.label = "Other .w fields"});
 }
 
+void describe(reflect::Type<MstsTrackItems>& type) {
+    type.name("MstsTrackItems");
+    type.field("rail_items", &MstsTrackItems::rail_items, {.label = "Rail items"});
+    type.field("road_items", &MstsTrackItems::road_items, {.label = "Road items"});
+}
+
 void describe(reflect::Type<MstsWorldFile>& type) {
     type.name("MstsWorldFile");
     type.field("other", &MstsWorldFile::other, {.label = "Other .w blocks"});
@@ -201,6 +207,7 @@ std::optional<RouteFile> scene_route_file(const scene::Scene& scene) {
 void register_world_components(scene::Registry& registry) {
     scene::register_scene_components(registry);
     registry.add<MstsObject>();
+    registry.add<MstsTrackItems>();
     registry.add<MstsSignal>();
     registry.add<MstsTransfer>();
     registry.add<Forest>();
@@ -281,10 +288,16 @@ std::unique_ptr<scene::Scene> world_tile_to_scene(const formats::WorldTile& tile
         }
         const bool crossing = p.kind == WorldObjectKind::level_crossing || p.crossing_parameters != defaults.crossing_parameters
                               || p.crash_probability != 0.0f || p.crossing_flags != 0 || p.crossing_tracks != 0
-                              || p.crossing_timing != defaults.crossing_timing || !p.rail_items.empty();
+                              || p.crossing_timing != defaults.crossing_timing;
         const bool spawner = p.kind == WorldObjectKind::car_spawner || p.car_frequency != defaults.car_frequency
                              || p.car_average_speed != defaults.car_average_speed;
-        if (crossing || (!spawner && !p.road_items.empty())) {
+        // A crossing's and a spawner's items are in their own components.
+        if (!crossing && (!p.rail_items.empty() || (!spawner && !p.road_items.empty()))) {
+            auto& s = object.add<MstsTrackItems>();
+            s.rail_items = p.rail_items;
+            if (!spawner) s.road_items = p.road_items;
+        }
+        if (crossing) {
             auto& s = object.add<MstsLevelCrossing>();
             s.parameters = p.crossing_parameters;
             s.crash_probability = p.crash_probability;
@@ -491,6 +504,10 @@ std::optional<WorldObjectPlacement> placement_of(const scene::Object& object, co
             p.population = s->population;
             p.tree_size = s->tree_size;
             p.forest_complete = s->complete;
+        }
+        if (const auto* s = object.get<MstsTrackItems>()) {
+            p.rail_items = s->rail_items;
+            p.road_items = s->road_items;
         }
         if (const auto* s = object.get<MstsLevelCrossing>()) {
             p.crossing_parameters = s->parameters;

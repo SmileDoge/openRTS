@@ -428,6 +428,7 @@ constexpr TextPair texts[] = {
     {"MSTS transfer (a decal)", "Декаль MSTS (transfer)"},
     {"Forest", "Лес"},
     {"MSTS level crossing", "Переезд MSTS"},
+    {"Its items of the track", "Его объекты пути"},
     {"MSTS car spawner", "Источник машин MSTS"},
     {"MSTS speed post", "Знак скорости MSTS"},
     {"MSTS pickup", "Точка загрузки MSTS"},

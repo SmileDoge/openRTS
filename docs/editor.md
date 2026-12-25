@@ -816,7 +816,8 @@ TEXTURES with the seasons and night, TERRTEX, ENVFILES, SOUND, MATERIALS.
 - build time (ACE carried as it is keeps it short);
 - the UiD links kept right.
 **Built 2026-12-08:** `assets/world_scene.*`: the MSTS components
-(`MstsObject` kind and flags, `MstsSignal`, `MstsTransfer`, `Forest`,
+(`MstsObject` kind and flags, `MstsTrackItems` the TrItemIds of a post, a
+platform, a siding or a pickup, `MstsSignal`, `MstsTransfer`, `Forest`,
 `MstsLevelCrossing`, `MstsCarSpawner`, `MstsSpeedPost`, `MstsPickup`,
 `MstsDyntrack`; with `Transform`, `MstsLink`, `Model`) and the bridge both
 ways, `world_tile_to_scene` / `scene_to_world_tile`. The build compiles
