@@ -1642,6 +1642,26 @@ int main(int argc, char* argv[]) {
                 }
             }
             check(asked > 0, "Прокопьевск's tracks (Novokuznetsk)");
+            // Новокузнецк-Пассажирский out of 5 (testers 2026-12-25): no
+            // route from it onto 2, the main one onto 3м. Ч2М of 2 beside
+            // was taken for the next signal, "без ЭК" 30 m past Ч5: ЧМ3,
+            // then "без ЭК". 3 entered past Ч5: ЧМ3, then Ч3.
+            const auto* out5 = ek.route("Новокузнецк-Пассажирский", "Ч5 => ЧМ3 => Ч3 => ЧПО рзд. Водный");
+            check(out5 && !out5->signals.empty(), "Новокузнецк-Пассажирский's route Ч5 => ЧМ3 => Ч3 => ЧПО рзд. Водный (Novokuznetsk)");
+            if (out5 && !out5->signals.empty()) {
+                for (const auto& j : out5->leg.junctions) net->throw_junction(j.junction, j.branch);
+                if (const auto ch5 = out5->leg.at(out5->signals.front().distance)) {
+                    const auto a = drive_ek(ek, *ch5, 600.0, 1700.0, 5, 5, 0.0, "Новокузнецк-Пассажирский, out of 5 onto 3м");
+                    check(shown_at(a, -300.0) == "Ч5" && shown_at(a, 10.0) == "ЧМ3" && shown_at(a, 100.0) == "ЧМ3" && shown_at(a, 600.0) == "ЧМ3" &&
+                              shown_at(a, 700.0) == "без ЭК",
+                          "Новокузнецк-Пассажирский, out of 5: Ч5, ЧМ3, then без ЭК, got " + shown_at(a, -300.0) + ", " + shown_at(a, 10.0) + ", " +
+                              shown_at(a, 100.0) + ", " + shown_at(a, 600.0) + ", " + shown_at(a, 700.0));
+                    const auto b = drive_ek(ek, *ch5, 600.0, 1700.0, 5, 3, -100.0, "Новокузнецк-Пассажирский, out of 5, 3 past Ч5");
+                    check(shown_at(b, 150.0) == "ЧМ3" && shown_at(b, 600.0) == "ЧМ3" && shown_at(b, 700.0) == "Ч3" && shown_at(b, 1650.0) == "Ч3",
+                          "Новокузнецк-Пассажирский, out of 5, 3 entered past Ч5: ЧМ3, then Ч3, got " + shown_at(b, 150.0) + ", " +
+                              shown_at(b, 600.0) + ", " + shown_at(b, 700.0) + ", " + shown_at(b, 1650.0));
+                }
+            }
         } else {
             std::cout << "electronic_map_test: no Novokuznetsk, its check skipped" << std::endl;
         }

@@ -1063,8 +1063,11 @@ Brakes.dll's way above.
     run backwards only where none starts there. Park by park: onto a track
     of the entered number (the nearest park's, whose routes go on from its
     end); without one, the default, even trains (a route named Ч…) onto
-    track 2, odd (Н…) onto 1, and from that park's 2 / 1 where its track has
-    none; out of the last park onto the line by the route that keeps the
+    track 2, odd (Н…) onto 1; where its track has no route there, its own
+    «Главный путь» onto another track (testers 2026-12-25: out of
+    Новокузнецк-Пассажирский's 5 only onto 3м; past Ч5 the ЭК showed Ч2М of
+    track 2 beside and "без ЭК" at once, now ЧМ3), and with none such from
+    that park's 2 / 1; out of the last park onto the line by the route that keeps the
     train's parity, onto the main track, not onto the wrong one (with 1 or
     2 entered onto the line track of that number first). Numbers 1 and 2
     go on to the line; another stops past the route out of its last park.
@@ -1246,7 +1249,8 @@ Brakes.dll's way above.
   Лесной Посёлок with the corrections, 1 and 2; Novokuznetsk's б/п 343 км: an even train along 1 with 1
   entered and along 2 with 2, on to Зеньково along 2 with 1 (ЧД), the
   …УКСПС units on their heads; Прокопьевск: every number after every other
-  one, standing on every track; Uspensk's Пост 890 км: II, I and the single
+  one, standing on every track; Новокузнецк-Пассажирский: out of 5 onto 3м
+  with 5, and with 3 entered past Ч5; Uspensk's Пост 890 км: II, I and the single
   line numbered 2, 1, 1; out of Малохитовка's 4 onto line 2 and onto the
   wrong track 1 with 1 entered on the way: «1» with its back, and with 2
   entered past Ч4: ЧII beside, then «2», in steps of 5 m and 0.25 m; every

@@ -2243,6 +2243,16 @@ std::optional<std::size_t> ElectronicMap::pick(const std::vector<std::size_t>& c
     std::vector<std::size_t> beside;
     if (usual != 0) {
         if (const auto own = onto(candidates, usual)) return own;
+        // Out of the entered track its own «Главный путь» onto another one,
+        // not the way of the track beside it (testers 2026-12-25,
+        // Новокузнецк-Пассажирский: out of 5 only onto 3м, the signals of 2
+        // beside taken for its own, "без ЭК" right past Ч5).
+        std::optional<std::size_t> main_on;
+        if (line_of(number) > 2 && track && answers(*track, number))
+            for (const auto c : candidates) {
+                const auto& r = routes_[c];
+                if (r.main_track && r.to_track && r.parity == parity && (!main_on || r.length < routes_[*main_on].length)) main_on = c;
+            }
         if (track && !answers(*track, usual)) {
             const auto& own = tracks_[*track];
             for (std::size_t t = 0; t < tracks_.size(); ++t) {
@@ -2250,7 +2260,7 @@ std::optional<std::size_t> ElectronicMap::pick(const std::vector<std::size_t>& c
                 if (other.station != own.station || other.park != own.park || !answers(t, usual)) continue;
                 const auto from = routes_from(other.station, other.name, heading);
                 if (const auto entered = onto(from, number)) return entered;
-                if (const auto by_default = onto(from, usual)) return by_default;
+                if (const auto by_default = onto(from, usual)) return main_on ? main_on : by_default;
                 beside.insert(beside.end(), from.begin(), from.end());
             }
         }
@@ -2558,7 +2568,15 @@ std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackN
             auto way = walk(network, node, offset, forward, 0.0, horizon, &*start, true);
             if (!way.stopped) return false;
             // Where the start of the track it runs onto lies along the entered one's route.
-            const auto beside = along_route(routes_[planned.front()], network, start->node, start->offset, start->forward, std::nullopt, 150.0);
+            const auto& entered = routes_[planned.front()];
+            const auto beside = along_route(entered, network, start->node, start->offset, start->forward, std::nullopt, 150.0);
+            // That route all behind, by the way here and by the way at its
+            // end: the entered track is left already (Новокузнецк-
+            // Пассажирский: out of 5 over 3м, 3ч ahead).
+            const double dx = onto.start_x - entered.end_x, dz = onto.start_z - entered.end_z;
+            if (!beside && dx * std::sin(onto.start_heading) + dz * std::cos(onto.start_heading) > 0.0 &&
+                dx * std::sin(entered.end_heading) + dz * std::cos(entered.end_heading) > 0.0)
+                continue;
             chain = std::move(planned);
             prefix = std::move(way);
             along = beside.value_or(0.0) - *prefix.stopped;
